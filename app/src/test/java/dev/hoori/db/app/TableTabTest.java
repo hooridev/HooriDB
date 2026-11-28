@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
@@ -44,6 +45,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 import java.util.regex.Pattern;
@@ -248,6 +250,195 @@ class TableTabTest {
     assertTrue(line(c.tree("next"), "#count").contains("\"2 of 4+\""), c.tree("next"));
     assertEquals(
         List.of(), servers.calls.subList(before, servers.calls.size()), "find reads nothing");
+  }
+
+  @Test
+  void theStatusLineSumsTheSelectedNumbers() throws Exception {
+    servers.values(
+        PG + "/shop.public.customers",
+        List.of(List.of(1, "Ann"), List.of(2, "Bo"), List.of(4, "Cy")));
+    var app = shop();
+    c.run(app, open("customers") + SETTLE + table("customers") + SETTLE);
+    // One number shows in its cell: nothing more in the status line.
+    c.run(app, "press #cell-0-0\nframe\nsnap one\n");
+    assertFalse(c.tree("one").contains("label=\"Count\""), c.tree("one"));
+    c.run(app, "key ArrowDown shift\nkey ArrowDown shift\nframe\nsnap ids\n");
+    String ids = c.tree("ids");
+    assertTrue(ids.contains("role=group label=\"Count\""), ids);
+    assertTrue(ids.contains("\"Count 3\""), ids);
+    assertTrue(ids.contains("\"Sum 7\""), ids);
+    assertTrue(ids.contains("\"Avg 2.3333333333333333\""), ids);
+    assertTrue(ids.contains("\"Min 1\""), ids);
+    assertTrue(ids.contains("\"Max 4\""), ids);
+    // The names beside them are not numbers.
+    c.run(app, "key ArrowRight shift\nframe\nsnap both\n");
+    assertTrue(c.tree("both").contains("\"Count 3\""), c.tree("both"));
+    c.run(app, "press #cell-0-1\nkey ArrowDown shift\nkey ArrowDown shift\nframe\nsnap names\n");
+    assertFalse(c.tree("names").contains("label=\"Count\""), c.tree("names"));
+  }
+
+  /** The numbers in the numeric columns of the rows read: id, customer_id and total. */
+  private static long numbersRead(TableTab tab) {
+    return tab.pages.values().stream()
+        .flatMap(List::stream)
+        .mapToLong(row -> IntStream.of(0, 1, 3).filter(c -> row.get(c) != null).count())
+        .sum();
+  }
+
+  private static long count(String tree) {
+    var count = Pattern.compile("\"Count (\\d+)\"").matcher(tree);
+    assertTrue(count.find(), tree);
+    return Long.parseLong(count.group(1));
+  }
+
+  @Test
+  void theSumLeavesOutRowsNotReadTillTheyComeAndTooLargeASelection() throws Exception {
+    servers.rows(ORDERS, 1000, OptionalLong.of(1000));
+    servers.rows(BIG, 1_000_000, OptionalLong.of(1_000_000));
+    // Read-only, so that no staged edits stand between the grid and the pages read.
+    var profile = SHOP.withReadOnly(true);
+    var app = c.app(profile);
+    c.ready(app, profile);
+    c.run(
+        app,
+        START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE
+            + open("orders") + SETTLE + table("orders") + SETTLE
+            + "press #cell-0-0\nkey A control\nframe\nsnap orders\n");
+    var tab = tab(app);
+    assertTrue(tab.edits.changes == null, "not editable");
+    long first = numbersRead(tab);
+    assertTrue(first > 0 && first < 3 * 1000, String.valueOf(first));
+    assertEquals(first, count(c.tree("orders")));
+    // Scrolling through the rows read sums nothing anew.
+    var summed = tab.summed.summary();
+    int calls = servers.calls.size();
+    c.run(app, scroll(50) + "frame\n");
+    assertEquals(calls, servers.calls.size(), "nothing read");
+    assertSame(summed, tab.summed.summary());
+    // Pages far from a selection of early rows come without summing anew.
+    c.run(app, scroll(0) + "press #cell-0-3\n" + "key ArrowDown shift\n".repeat(5) + "frame\n");
+    var early = tab.summed.summary();
+    assertTrue(early != null && early.count() == 6, String.valueOf(early));
+    c.run(app, scroll(800) + SETTLE);
+    assertTrue(servers.calls.contains("read " + ORDERS + " 800-1000"), servers.calls.toString());
+    assertSame(early, tab.summed.summary());
+    // Pages that come later count, at the same selection.
+    c.run(app, "press #cell-800-0\nkey A control\nframe\n" + scroll(600) + SETTLE + "snap later\n");
+    assertTrue(tab.selection.contains(999, 3), "all selected still");
+    long later = numbersRead(tab);
+    assertTrue(later > first, later + " after " + first);
+    assertEquals(later, count(c.tree("later")));
+    // Far pages the tab lets go, away from the selection, take nothing from its sum either.
+    c.run(app, open("big") + SETTLE + table("big") + SETTLE);
+    var big = app.state().tables(null).stream()
+        .filter(t -> t.table.name().equals("big"))
+        .findFirst()
+        .orElseThrow();
+    for (int row = 200; row <= 2600; row += 200) {
+      c.run(app, scroll(row) + SETTLE);
+    }
+    c.run(app, "press #cell-2600-0\n" + "key ArrowDown shift\n".repeat(3) + "frame\n");
+    var ids = big.summed.summary();
+    assertTrue(ids != null && ids.count() == 4, String.valueOf(ids));
+    var held = Set.copyOf(big.pages.keySet());
+    c.run(app, scroll(2800) + SETTLE + scroll(3000) + SETTLE);
+    assertTrue(big.pages.containsKey(13L), big.pages.keySet().toString());
+    assertFalse(big.pages.keySet().containsAll(held), held + " all kept: " + big.pages.keySet());
+    assertSame(ids, big.summed.summary());
+    // A million rows are more than the status line sums in a frame: it says nothing.
+    c.run(app, scroll(0) + "press #cell-0-0\nkey A control\nframe\nsnap big\n");
+    assertFalse(c.tree("big").contains("label=\"Count\""), c.tree("big"));
+  }
+
+  @Test
+  void theSumFollowsEditsUndoAndTheRowsSelected() throws Exception {
+    servers.values(
+        PG + "/shop.public.customers",
+        List.of(List.of(1, "Ann"), List.of(2, "Bo"), List.of(4, "Cy")));
+    var app = shop();
+    c.run(app, open("customers") + SETTLE + table("customers") + SETTLE);
+    var tab = tab(app);
+    c.run(app, "press #cell-0-0\ntype \"10\"\nkey Enter\nframe\n");
+    assertTrue(tab.edits.changes != null && tab.edits.changes.count() == 1, "an edit staged");
+    String select = "press #cell-0-0\nkey ArrowDown shift\nkey ArrowDown shift\nframe\n";
+    c.run(app, select + "snap edited\n");
+    assertTrue(c.tree("edited").contains("\"Sum 16\""), c.tree("edited"));
+    // Undo, at the same selection, sums what the cells hold again.
+    c.run(app, "key Z control\nframe\nsnap undone\n");
+    assertTrue(c.tree("undone").contains("\"Sum 7\""), c.tree("undone"));
+    // With an edit staged, a new row above the selection, undone: the selection moves up with its
+    // rows, which the sum follows in the same frame.
+    c.run(app, """
+        press #cell-0-1
+        type "Annie"
+        key Enter
+        frame
+        press #cell-0-1
+        frame
+        key Insert
+        frame
+        press #cell-2-0
+        key ArrowDown shift
+        frame
+        snap below
+        """);
+    String below = c.tree("below");
+    assertTrue(line(below, "#row-1 role=row").contains("value=\"new\""), below);
+    assertTrue(below.contains("\"Sum 6\""), below);
+    // Undone as the history does, outside an input, so that one build alone follows: its sum is of
+    // the rows the grid moved the selection to in that build.
+    var edits = tab.edits;
+    edits.changes.undo();
+    edits.undoable--;
+    edits.redoable++;
+    edits.revision++;
+    tab.afterChange();
+    app.invalidate();
+    app.frame();
+    var first = tab.summed.summary();
+    assertTrue(first != null && first.count() == 2, String.valueOf(first));
+    assertEquals(new BigDecimal("6"), first.sum());
+    c.run(app, "frame\nsnap moved\n");
+    String moved = c.tree("moved");
+    assertTrue(tab.selection.contains(1, 0) && tab.selection.contains(2, 0), moved);
+    assertTrue(moved.contains("\"Count 2\""), moved);
+    assertTrue(moved.contains("\"Sum 6\""), moved);
+  }
+
+  @Test
+  void theSumLeavesOutRowsACountDropsWhileAnEditKeepsTheirPlaces() throws Exception {
+    servers.rows(BIG, 1_000, OptionalLong.empty());
+    var pageGate = servers.hold("read " + BIG + " 600-800");
+    var countGate = servers.hold("count " + BIG);
+    var app = shop();
+    c.run(app, table("big") + SETTLE);
+    var tab = tab(app);
+    c.run(app, scroll(215) + SETTLE);
+    assertTrue(tab.pages.containsKey(2L), tab.pages.keySet().toString());
+    // The table has five rows by the time it is counted, which Last page asks for.
+    servers.rows(BIG, 5, OptionalLong.empty());
+    c.run(app, """
+        press role=button label="Last page"
+        frame
+        %sframe
+        press #cell-599-1
+        type "staged"
+        key Enter
+        frame
+        press #cell-596-0
+        key ArrowDown shift
+        frame
+        """.formatted(scroll(580)));
+    pageGate.countDown();
+    c.run(app, "await \"read rows of big\"\nframe\nframe\nsnap before\n");
+    assertEquals(600, tab.shown());
+    assertTrue(c.tree("before").contains("\"Sum 1195\""), c.tree("before"));
+    countGate.countDown();
+    c.run(app, SETTLE + "snap after\n");
+    assertTrue(!tab.loaded(596) && !tab.loaded(597), "the selected rows are dropped");
+    assertTrue(tab.selection.contains(596, 0) && tab.selection.contains(597, 0), "still selected");
+    assertNull(tab.summed.summary());
+    assertFalse(c.tree("after").contains("label=\"Count\""), c.tree("after"));
   }
 
   @Test

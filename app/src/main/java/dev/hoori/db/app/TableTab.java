@@ -62,6 +62,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongPredicate;
@@ -165,6 +166,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   String said; // what the tab says for a while in its status line, in its own window; or null
   private int says;
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
+  final DocumentPresentation.Summed summed = new DocumentPresentation.Summed();
   final DataGrid.Find find = new DataGrid.Find();
   final Menu.State menu = new Menu.State();
   final Menu.State treeMenu = new Menu.State();
@@ -1888,7 +1890,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         shows.note(),
         shows.waiting(),
         () -> inViewText(ofDocuments),
-        () -> gridPaging(s));
+        () -> gridPaging(s),
+        summed::summary);
   }
 
   /**
@@ -2258,11 +2261,61 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .defaultFocus()
         // Any user scroll of the grid's rows or columns cancels a pending jump to the end.
         .onUserScroll(() -> toLast = false);
+    // After the grid has moved the selection with its rows.
+    summed.build(
+        shown,
+        selection,
+        count,
+        this::gridRowLoaded,
+        selectedPages(count, shown.size()),
+        changes,
+        edits.revision);
     if (edited) {
       Predicate<Key> guard = k -> ResultEdits.rejectUnloadedKey(app, this, k);
       grid.onKeyFirst(guard);
     }
     return grid;
+  }
+
+  /**
+   * The pages that hold the selected rows, null where one is not read, which the selection's sum
+   * reads; none where it holds more cells than are summed.
+   */
+  private List<List<List<Object>>> selectedPages(int count, int columns) {
+    var ranges = new ArrayList<DataGrid.Range>();
+    for (var r : selection.ranges()) {
+      if (r.top() < count && r.left() < columns) {
+        ranges.add(new DataGrid.Range(
+            r.top(), r.left(), Math.min(r.bottom(), count - 1), Math.min(r.right(), columns - 1)));
+      }
+    }
+    if (DataGrid.cellCount(ranges, columns) > DocumentPresentation.SUMMARY_CELLS) {
+      return List.of();
+    }
+    var numbers = new TreeSet<Long>();
+    for (var r : ranges) {
+      addPages(r, numbers);
+    }
+    var held = new ArrayList<List<List<Object>>>(numbers.size());
+    numbers.forEach(p -> held.add(pages.get(p)));
+    return held;
+  }
+
+  /** Adds the numbers of the pages that hold the table's rows of the range, past new rows. */
+  private void addPages(DataGrid.Range range, Set<Long> numbers) {
+    int top = range.top();
+    while (top <= range.bottom() && positionOf(top) < 0) {
+      top++;
+    }
+    int bottom = range.bottom();
+    while (bottom >= top && positionOf(bottom) < 0) {
+      bottom--;
+    }
+    if (top <= bottom) {
+      for (long p = positionOf(top) / PAGE; p <= positionOf(bottom) / PAGE; p++) {
+        numbers.add(p);
+      }
+    }
   }
 
   /** The grid's column c, sortable from its header where the language and column allow it. */
@@ -2309,10 +2362,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
 
   private boolean gridRowLoaded(int gridRow) {
     var changes = edits.changes;
-    if (changes == null || changes.isEmpty()) {
-      return loaded(gridRow);
-    }
-    long key = changes.key(gridRow);
+    long key = changes == null ? gridRow : changes.key(gridRow); // a staged new row's is below 0
     return key < 0 || loaded((int) key);
   }
 

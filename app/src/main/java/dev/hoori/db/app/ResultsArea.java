@@ -358,7 +358,8 @@ final class ResultsArea {
         note,
         cell != null && row >= o.rows.size(),
         null,
-        null);
+        null,
+        o.summed::summary);
   }
 
   /** The cell's whole value for the value panel, cached across frames while on the same cell. */
@@ -461,6 +462,17 @@ final class ResultsArea {
     }
     El grid =
         DataGrid.dataGrid(columns, count, options).key("grid").label("Rows of result " + o.number);
+    // After the grid has moved the selection with its rows. A result's rows only grow, or change in
+    // place where a commit wrote them, which counts as a change of its edits.
+    o.summed.build(
+        columns,
+        o.selection,
+        count,
+        row -> row < o.rows.size(),
+        List.of(),
+        o.rows.size(),
+        changes,
+        o.edits.revision);
     if (editable != null && changes != null) {
       Predicate<Key> guard = k ->
           ResultEdits.rejectUnloadedKey(app, o, k) || copiesOneWhole(app, o, k, zone, nullText);

@@ -8,6 +8,7 @@ import com.rethinkj.ui.El;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Button;
+import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
@@ -20,9 +21,11 @@ import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.ExtendedJson;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
+import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 
 /**
@@ -35,6 +38,12 @@ final class DocumentPresentation {
 
   /** The most rows a grid shows: it counts them in an int. */
   static final int GRID_ROWS = Integer.MAX_VALUE;
+
+  /**
+   * The most selected cells whose numbers the status line sums, in each build that shows the
+   * grid: a millisecond or two, where a hundred thousand would take a frame of their own.
+   */
+  static final long SUMMARY_CELLS = 10_000;
 
   /** How rows or documents show. */
   enum Mode {
@@ -70,8 +79,8 @@ final class DocumentPresentation {
 
   /**
    * What the grid strategy needs to render the grid, its value panel, and optional grid paging.
-   * {@code range} and {@code paging} are evaluated after {@code grid} is built so they observe the
-   * rows in view from that build.
+   * {@code range}, {@code paging} and {@code summary} are evaluated after {@code grid} is built so
+   * they observe the rows in view and the selection from that build.
    */
   record GridView(
       Supplier<El> grid,
@@ -80,7 +89,66 @@ final class DocumentPresentation {
       String note,
       boolean waiting,
       Supplier<String> range,
-      Supplier<Paging> paging) {}
+      Supplier<Paging> paging,
+      Supplier<DataGrid.Summary> summary) {}
+
+  /**
+   * The numbers among the selected cells of a grid's rows read, as it shows them; null where fewer
+   * than two are, as one shows in its cell, or where more than {@link #SUMMARY_CELLS} are selected.
+   * Kept per grid, and made again only where the selection or what its cells read changed, so that
+   * scrolling does not sum anew.
+   */
+  static final class Summed {
+    private List<Object> key;
+    private List<?> read = List.of();
+    private DataGrid.Summary summary;
+
+    /** The summary of the last build. */
+    DataGrid.Summary summary() {
+      return summary;
+    }
+
+    /**
+     * Sums the selection anew where it, the rows or what its cells read changed since the last
+     * build: {@code same}, by identity, as the pages that hold the selected rows, and {@code
+     * equal}, by value, as revisions of the rows held and edited.
+     */
+    void build(
+        List<DataGrid.Column> shown,
+        DataGrid.Selection selection,
+        int rows,
+        IntPredicate loaded,
+        List<?> same,
+        Object... equal) {
+      var ranges = selection.ranges();
+      var now = new ArrayList<Object>(List.of(ranges, rows, shown.size()));
+      now.addAll(Arrays.asList(equal));
+      if (now.equals(key) && same(same, read)) {
+        return;
+      }
+      // shortcut: the kit's summary reads the cells of rows its grid's loading says are not read
+      // (rethinkj/ui#966); drop this once it leaves them out.
+      var columns = shown.stream()
+          .map(c -> c.cell(row -> loaded.test(row) ? c.cell().apply(row) : null))
+          .toList();
+      var made = DataGrid.summary(columns, ranges, rows, SUMMARY_CELLS);
+      summary = made != null && made.count() > 1 ? made : null;
+      key = now;
+      read = same;
+    }
+
+    private static boolean same(List<?> a, List<?> b) {
+      if (a.size() != b.size()) {
+        return false;
+      }
+      for (int i = 0; i < a.size(); i++) {
+        if (a.get(i) != b.get(i)) {
+          return false;
+        }
+      }
+      return true;
+    }
+  }
 
   /**
    * A page of whole documents for the JSON and Tree strategies.
@@ -156,7 +224,7 @@ final class DocumentPresentation {
       var g = gridSource.get();
       El built = g.grid().get();
       El body = g.valuePanel().around(app, zone, built, g.cell(), g.note(), g.waiting());
-      var footer = new ArrayList<El>();
+      var footer = new ArrayList<El>(DataGrid.summaryGroups(g.summary().get()));
       if (g.range() != null) {
         footer.add(Label.label(Label.Variant.MUTED, g.range().get()).key("rows-in-view"));
       }
