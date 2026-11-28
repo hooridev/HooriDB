@@ -251,6 +251,52 @@ class TableTabTest {
   }
 
   @Test
+  void theStatusLineSumsTheSelectedNumbers() throws Exception {
+    servers.values(
+        PG + "/shop.public.customers",
+        List.of(List.of(1, "Ann"), List.of(2, "Bo"), List.of(4, "Cy")));
+    var app = shop();
+    c.run(app, open("customers") + SETTLE + table("customers") + SETTLE);
+    // One number shows in its cell: nothing more in the status line.
+    c.run(app, "press #cell-0-0\nframe\nsnap one\n");
+    assertFalse(c.tree("one").contains("label=\"Count\""), c.tree("one"));
+    c.run(app, "key ArrowDown shift\nkey ArrowDown shift\nframe\nsnap ids\n");
+    String ids = c.tree("ids");
+    assertTrue(ids.contains("role=group label=\"Count\""), ids);
+    assertTrue(ids.contains("\"Count 3\""), ids);
+    assertTrue(ids.contains("\"Sum 7\""), ids);
+    assertTrue(ids.contains("\"Avg 2.3333333333333333\""), ids);
+    assertTrue(ids.contains("\"Min 1\""), ids);
+    assertTrue(ids.contains("\"Max 4\""), ids);
+    // The names beside them are not numbers.
+    c.run(app, "key ArrowRight shift\nframe\nsnap both\n");
+    assertTrue(c.tree("both").contains("\"Count 3\""), c.tree("both"));
+    c.run(app, "press #cell-0-1\nkey ArrowDown shift\nkey ArrowDown shift\nframe\nsnap names\n");
+    assertFalse(c.tree("names").contains("label=\"Count\""), c.tree("names"));
+  }
+
+  @Test
+  void theSumLeavesOutRowsNotReadAndTooLargeASelection() throws Exception {
+    servers.rows(ORDERS, 1000, OptionalLong.of(1000));
+    servers.rows(BIG, 1_000_000, OptionalLong.of(1_000_000));
+    var app = shop();
+    // Four columns of a thousand rows, of which the first pages are read: three of numbers.
+    c.run(
+        app,
+        open("orders") + SETTLE + table("orders") + SETTLE
+            + "press #cell-0-0\nkey A control\nframe\nsnap orders\n");
+    var count = Pattern.compile("\"Count (\\d+)\"").matcher(c.tree("orders"));
+    assertTrue(count.find(), c.tree("orders"));
+    assertTrue(Integer.parseInt(count.group(1)) < 3 * 1000, count.group());
+    // A million rows are more than the status line sums in a frame: it says nothing.
+    c.run(
+        app,
+        open("big") + SETTLE + table("big") + SETTLE
+            + "press #cell-0-0\nkey A control\nframe\nsnap big\n");
+    assertFalse(c.tree("big").contains("label=\"Count\""), c.tree("big"));
+  }
+
+  @Test
   void findSearchesAgainWhenARefreshBringsOtherRowsAtTheSameCount() throws Exception {
     var at = OffsetDateTime.of(2026, 1, 1, 9, 0, 0, 0, ZoneOffset.UTC);
     var r1 = List.<Object>of(1L, 20, at, new BigDecimal("50.00"));

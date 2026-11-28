@@ -165,6 +165,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   String said; // what the tab says for a while in its status line, in its own window; or null
   private int says;
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
+  private DataGrid.Summary summary; // of the selection, as the grid's last build has it; or null
   final DataGrid.Find find = new DataGrid.Find();
   final Menu.State menu = new Menu.State();
   final Menu.State treeMenu = new Menu.State();
@@ -1888,7 +1889,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         shows.note(),
         shows.waiting(),
         () -> inViewText(ofDocuments),
-        () -> gridPaging(s));
+        () -> gridPaging(s),
+        () -> summary);
   }
 
   /**
@@ -2252,6 +2254,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     if (edited) {
       ResultEdits.configureGrid(s, this, options, free, true);
     }
+    summary = DocumentPresentation.summary(shown, selection, count, this::gridRowLoaded);
     El grid = DataGrid.dataGrid(shown, count, options)
         .key("grid")
         .label("Rows of " + table.name())

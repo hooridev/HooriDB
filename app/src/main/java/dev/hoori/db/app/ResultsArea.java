@@ -45,6 +45,7 @@ final class ResultsArea {
 
   private final ConsoleTab tab;
   private final DataGrid.Selection logSelection = new DataGrid.Selection(DataGrid.Mode.CELLS);
+  private DataGrid.Summary summary; // of the selection, as the last build of a result's grid has it
   // The whole document value last read for the value panel, reused across frames while on the same
   // cell so JSON is neither serialized nor formatted anew on every frame.
   private Document wholeDocument;
@@ -358,7 +359,8 @@ final class ResultsArea {
         note,
         cell != null && row >= o.rows.size(),
         null,
-        null);
+        null,
+        () -> summary);
   }
 
   /** The cell's whole value for the value panel, cached across frames while on the same cell. */
@@ -459,6 +461,7 @@ final class ResultsArea {
     } else {
       count = (int) Math.min(o.rows.size() + (o.more ? 1L : 0L), DocumentPresentation.GRID_ROWS);
     }
+    summary = DocumentPresentation.summary(columns, o.selection, count, row -> row < o.rows.size());
     El grid =
         DataGrid.dataGrid(columns, count, options).key("grid").label("Rows of result " + o.number);
     if (editable != null && changes != null) {

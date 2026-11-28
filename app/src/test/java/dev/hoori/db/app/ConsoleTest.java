@@ -49,6 +49,7 @@ class ConsoleTest {
   static final String ORDERS = "SELECT * FROM orders";
   static final String PAY = "UPDATE orders SET paid = true WHERE id < 4";
   static final String MISSING = "SELECT * FROM missing";
+  static final String NAMES = "SELECT name FROM customers";
   static final ConnectionProfile RED = SHOP.withColor(Color.RED);
 
   @TempDir
@@ -170,6 +171,33 @@ class ConsoleTest {
     c.run(app, "key Enter\nframe\n");
     assertEquals(90, o.selection.row());
     assertFalse(servers.calls.contains("next " + PG + " " + ORDERS + " 200"), "find reads nothing");
+  }
+
+  @Test
+  void theStatusLineSumsTheSelectedNumbersOfAResult() throws Exception {
+    servers.statement(NAMES, List.of(FakeServers.made(3, "name: text")));
+    var app = console(SHOP);
+    // Totals 0.99, 2.24 and 3.49 in the first three rows.
+    c.run(app, type(ORDERS) + RUN + "press #cell-0-1\nframe\nsnap one\n");
+    assertFalse(c.tree("one").contains("role=group label=\"Count\""), c.tree("one"));
+    c.run(app, "key ArrowDown shift\nkey ArrowDown shift\nframe\nsnap totals\n");
+    String totals = c.tree("totals");
+    assertTrue(totals.contains("role=group label=\"Count\""), totals);
+    for (var text : List.of("Count 3", "Sum 6.72", "Avg 2.24", "Min 0.99", "Max 3.49")) {
+      assertTrue(totals.contains("\"" + text + "\""), text + " in\n" + totals);
+    }
+    // Every cell of the rows read, the row that asks for more left out.
+    c.run(app, "key A control\nframe\nsnap all\n");
+    var count = java.util.regex.Pattern.compile("\"Count (\\d+)\"").matcher(c.tree("all"));
+    assertTrue(count.find(), c.tree("all"));
+    assertEquals(2 * tab(app).outputs.getFirst().rows.size(), Integer.parseInt(count.group(1)));
+    c.run(
+        app,
+        menu(SHOP.name(), "New console") + SETTLE + type(NAMES) + RUN
+            + "press #cell-0-0\nkey ArrowDown shift\nkey ArrowDown shift\nframe\nsnap names\n");
+    String names = c.tree("names");
+    assertTrue(cell(names, 0, 0).contains("\"name 1\""), names);
+    assertFalse(names.contains("role=group label=\"Count\""), names);
   }
 
   @Test

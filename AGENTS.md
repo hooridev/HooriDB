@@ -55,9 +55,11 @@ first rows once, and a table's fit again where a refresh finds other columns. A 
 with a time zone, shows and is copied in the computer's time zone, with the offset it has there.
 Control+F in the grid of a table, a collection, a console's result or the statement log opens the
 kit's find bar, which finds a value in the rows read, without filtering them or reading more to
-search, and selects each match in turn, scrolling to it as a user would. Shift+Enter in a grid, or the button in its
-status line, opens a panel beside it with the value of the current cell, which follows the
-selection: JSON (PostgreSQL's `json` and `jsonb`, MySQL's and MariaDB's `json`) formatted and
+search, and selects each match in turn, scrolling to it as a user would. Two or more numbers
+selected in the grid of a table, a collection or a console's result, of the rows read and up to
+10,000 cells, show their count, sum, average, minimum and maximum in its status line. Shift+Enter in
+a grid, or the button in its status line, opens a panel beside it with the value of the current
+cell, which follows the selection: JSON (PostgreSQL's `json` and `jsonb`, MySQL's and MariaDB's `json`) formatted and
 colored, and with its first problem marked and shown after its line where it is not valid; a table reads a value cut short
 whole by its row's primary key, a console's result keeps long values whole up to a budget and
 their start beyond it, and a MongoDB console's shows the value in its document. A connection can
