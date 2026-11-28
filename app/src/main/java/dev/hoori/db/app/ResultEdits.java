@@ -445,9 +445,10 @@ final class ResultEdits {
     if (gridRow < 0) {
       return -1;
     }
-    if (changes == null || changes.isEmpty()) {
+    if (changes == null) {
       return gridRow;
     }
+    // The key alone, which is the row where nothing is staged: isEmpty() counts every change.
     long key = changes.key(gridRow);
     return key < 0 ? -1 : (int) key;
   }

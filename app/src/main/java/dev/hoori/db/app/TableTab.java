@@ -2358,10 +2358,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
 
   private boolean gridRowLoaded(int gridRow) {
     var changes = edits.changes;
-    if (changes == null || changes.isEmpty()) {
-      return loaded(gridRow);
-    }
-    long key = changes.key(gridRow);
+    long key = changes == null ? gridRow : changes.key(gridRow); // a staged new row's is below 0
     return key < 0 || loaded((int) key);
   }
 

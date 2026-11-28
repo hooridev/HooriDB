@@ -45,6 +45,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 import java.util.regex.Pattern;
@@ -314,7 +315,7 @@ class TableTabTest {
     c.run(app, scroll(50) + "frame\n");
     assertEquals(calls, servers.calls.size(), "nothing read");
     assertSame(summed, tab.summed.summary());
-    // Pages far from a selection of early rows come and go without summing anew.
+    // Pages far from a selection of early rows come without summing anew.
     c.run(app, scroll(0) + "press #cell-0-3\n" + "key ArrowDown shift\n".repeat(5) + "frame\n");
     var early = tab.summed.summary();
     assertTrue(early != null && early.count() == 6, String.valueOf(early));
@@ -327,11 +328,25 @@ class TableTabTest {
     long later = numbersRead(tab);
     assertTrue(later > first, later + " after " + first);
     assertEquals(later, count(c.tree("later")));
+    // Far pages the tab lets go, away from the selection, take nothing from its sum either.
+    c.run(app, open("big") + SETTLE + table("big") + SETTLE);
+    var big = app.state().tables(null).stream()
+        .filter(t -> t.table.name().equals("big"))
+        .findFirst()
+        .orElseThrow();
+    for (int row = 200; row <= 2600; row += 200) {
+      c.run(app, scroll(row) + SETTLE);
+    }
+    c.run(app, "press #cell-2600-0\n" + "key ArrowDown shift\n".repeat(3) + "frame\n");
+    var ids = big.summed.summary();
+    assertTrue(ids != null && ids.count() == 4, String.valueOf(ids));
+    var held = Set.copyOf(big.pages.keySet());
+    c.run(app, scroll(2800) + SETTLE + scroll(3000) + SETTLE);
+    assertTrue(big.pages.containsKey(13L), big.pages.keySet().toString());
+    assertFalse(big.pages.keySet().containsAll(held), held + " all kept: " + big.pages.keySet());
+    assertSame(ids, big.summed.summary());
     // A million rows are more than the status line sums in a frame: it says nothing.
-    c.run(
-        app,
-        open("big") + SETTLE + table("big") + SETTLE
-            + "press #cell-0-0\nkey A control\nframe\nsnap big\n");
+    c.run(app, scroll(0) + "press #cell-0-0\nkey A control\nframe\nsnap big\n");
     assertFalse(c.tree("big").contains("label=\"Count\""), c.tree("big"));
   }
 
