@@ -185,27 +185,46 @@ final class LogPanel {
         .minSize(0, 0);
   }
 
+  // The entries shown, searched again where their connections' names or their zone changed.
+  private List<Logged> shown(State s, StatementLog log) {
+    var entries = admitted(s, log);
+    // Replaced, never changed in place, and also by an equal list, as a query's edit does.
+    if (s.profiles != seenProfiles) {
+      boolean differ = !s.profiles.equals(seenProfiles);
+      seenProfiles = s.profiles;
+      var names = differ ? names(s, entries) : seenNames;
+      if (!names.equals(seenNames)) {
+        seenNames = names;
+        find.refresh(); // other connection names in the same rows
+      }
+    }
+    if (s.zone != seenZone) {
+      seenZone = s.zone;
+      find.refresh(); // other times in the same rows
+    }
+    return entries;
+  }
+
+  // The names shown of the connections of the entries.
+  private static Map<UUID, String> names(State s, List<Logged> entries) {
+    var names = new HashMap<UUID, String>();
+    entries.stream()
+        .map(Logged::connection)
+        .distinct()
+        .forEach(id -> names.put(id, connection(s, id)));
+    return names;
+  }
+
   // The entries the filter admits, found again where the log or the filter changed; the rows
   // follow the newest as it comes, unless another was chosen.
-  private List<Logged> shown(State s, StatementLog log) {
-    boolean renamed = false;
-    if (s.profiles != seenProfiles) {
-      seenProfiles = s.profiles; // replaced, never changed in place, also where equal
-      var names = new HashMap<UUID, String>();
-      s.profiles.forEach(p -> names.put(p.id(), connection(s, p.id())));
-      renamed = !names.equals(seenNames);
-      seenNames = names;
-    }
-    if (renamed || s.zone != seenZone) {
-      seenZone = s.zone;
-      find.refresh(); // other times or connection names in the same rows
-    }
+  private List<Logged> admitted(State s, StatementLog log) {
     if (log.changes() == seen && filter.equals(seenFilter)) {
       return shown;
     }
     seen = log.changes();
     seenFilter = filter;
     shown = log.entries().stream().filter(filter::admits).toList();
+    seenNames = names(s, shown);
     // Other entries at the same count, as by another filter or past the kept ones, which the
     // kit's find does not notice; found here, as the rows are, before the grid is built.
     find.refresh();

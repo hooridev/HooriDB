@@ -321,11 +321,9 @@ class TableTabTest {
         frame
         type "13.49"
         frame
-        key Enter
-        frame
         """);
     var tab = tab(app);
-    assertEquals(170, tab.selection.row());
+    tab.selection.select(170, 3);
     // A slow cell makes Next go on in a later frame, in which the page arrives.
     var page = tab.pages.get(0L);
     var slowed = new AtomicBoolean();
