@@ -39,9 +39,13 @@ import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.AbstractList;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
@@ -297,12 +301,17 @@ class TableTabTest {
 
   @Test
   void aPageArrivingDoesNotStopTheFindsNext() throws Exception {
+    var at = OffsetDateTime.of(2026, 1, 1, 9, 0, 0, 0, ZoneOffset.UTC);
+    var rows = new ArrayList<List<Object>>();
+    for (long i = 0; i < 600; i++) {
+      var total = new BigDecimal(i == 10 || i == 170 ? "13.49" : "1.00");
+      rows.add(List.of(i + 1, 20, at, total));
+    }
+    servers.values(ORDERS, rows);
     var app = shop();
-    servers.rows(ORDERS, 1_000_000, OptionalLong.of(1_000_000));
-    // The page ahead is held: 13.49 is in rows 10 and 170 of the first page alone, so Next from
-    // 170 walks the millions of rows not read, over frames, to come round to 10.
+    // The page ahead, without a match, is held; Next from 170 comes round to 10.
     var held = servers.hold("read " + ORDERS + " 200-400");
-    c.run(app, open("orders") + SETTLE + table("orders") + """
+    c.run(app, table("orders") + """
         await
         frame
         press #cell-0-0
@@ -315,10 +324,35 @@ class TableTabTest {
         key Enter
         frame
         """);
-    assertEquals(170, tab(app).selection.row());
+    var tab = tab(app);
+    assertEquals(170, tab.selection.row());
+    // A slow cell makes Next go on in a later frame, in which the page arrives.
+    var page = tab.pages.get(0L);
+    var slowed = new AtomicBoolean();
+    tab.pages.put(0L, new AbstractList<>() {
+      @Override
+      public int size() {
+        return page.size();
+      }
+
+      @Override
+      public List<Object> get(int index) {
+        if (index == 171 && slowed.compareAndSet(false, true)) {
+          long until = System.nanoTime() + Duration.ofMillis(30).toNanos();
+          while (System.nanoTime() < until) {
+            LockSupport.parkNanos(until - System.nanoTime());
+          }
+        }
+        return page.get(index);
+      }
+    });
+    tab.find.next();
+    assertTrue(slowed.get());
+    assertEquals(170, tab.selection.row(), "Next goes on later");
     held.countDown();
-    c.run(app, "key Enter\n" + SETTLE + "advance 0.1\nframe\n".repeat(100));
-    assertEquals(10, tab(app).selection.row());
+    c.run(app, "await\nframe\n" + "advance 0.1\nframe\n".repeat(10));
+    assertTrue(tab.loaded(200));
+    assertEquals(10, tab.selection.row());
   }
 
   @Test

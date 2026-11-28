@@ -35,6 +35,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -269,6 +270,30 @@ class StatementLogTest {
     app.post(() -> app.state().choose(Settings.DEFAULT.withTimeZone(ZoneId.of("UTC"))));
     c.run(app, "await\nframe\nframe\nsnap utc\n");
     assertTrue(line(c.tree("utc"), "#count").contains("\"No results\""), c.tree("utc"));
+  }
+
+  @Test
+  void findSearchesAgainWhenAConnectionIsRenamed() throws Exception {
+    var app = c.app(SHOP);
+    c.run(app, START);
+    var at = Instant.parse("2026-01-15T10:30:00Z");
+    var count =
+        new Sent(at, Purpose.STATEMENT, "shop", COUNT, Duration.ofMillis(4), Outcome.rows(1));
+    app.state().statements.add(new Logged(SHOP.id(), count));
+    c.run(app, SETTLE + TOGGLE + """
+        press #cell-0-0
+        key F control
+        frame
+        advance 1
+        frame
+        type "shop-prod"
+        frame
+        snap named
+        """);
+    assertTrue(line(c.tree("named"), "#count").contains("\"1 of 1\""), c.tree("named"));
+    app.post(() -> app.state().profiles = List.of(SHOP.withName("billing")));
+    c.run(app, "await\nframe\nframe\nsnap renamed\n");
+    assertTrue(line(c.tree("renamed"), "#count").contains("\"No results\""), c.tree("renamed"));
   }
 
   @Test

@@ -33,7 +33,9 @@ import dev.hoori.db.core.log.Purpose;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -76,6 +78,7 @@ final class LogPanel {
   // What the rows' text was shown in, which the find searches again where it changes.
   private ZoneId seenZone;
   private List<ConnectionProfile> seenProfiles;
+  private Map<UUID, String> seenNames;
   private Logged newest; // the last entry shown then
 
   /** Applies the open state, height and detail split kept from the last run. */
@@ -185,9 +188,16 @@ final class LogPanel {
   // The entries the filter admits, found again where the log or the filter changed; the rows
   // follow the newest as it comes, unless another was chosen.
   private List<Logged> shown(State s, StatementLog log) {
-    if (s.zone != seenZone || s.profiles != seenProfiles) {
+    boolean renamed = false;
+    if (s.profiles != seenProfiles) {
+      seenProfiles = s.profiles; // replaced, never changed in place, also where equal
+      var names = new HashMap<UUID, String>();
+      s.profiles.forEach(p -> names.put(p.id(), connection(s, p.id())));
+      renamed = !names.equals(seenNames);
+      seenNames = names;
+    }
+    if (renamed || s.zone != seenZone) {
       seenZone = s.zone;
-      seenProfiles = s.profiles; // replaced, never changed in place
       find.refresh(); // other times or connection names in the same rows
     }
     if (log.changes() == seen && filter.equals(seenFilter)) {
