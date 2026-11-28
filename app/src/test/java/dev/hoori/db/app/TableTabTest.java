@@ -314,8 +314,15 @@ class TableTabTest {
     c.run(app, scroll(50) + "frame\n");
     assertEquals(calls, servers.calls.size(), "nothing read");
     assertSame(summed, tab.summed.summary());
+    // Pages far from a selection of early rows come and go without summing anew.
+    c.run(app, scroll(0) + "press #cell-0-3\n" + "key ArrowDown shift\n".repeat(5) + "frame\n");
+    var early = tab.summed.summary();
+    assertTrue(early != null && early.count() == 6, String.valueOf(early));
+    c.run(app, scroll(800) + SETTLE);
+    assertTrue(servers.calls.contains("read " + ORDERS + " 800-1000"), servers.calls.toString());
+    assertSame(early, tab.summed.summary());
     // Pages that come later count, at the same selection.
-    c.run(app, scroll(600) + SETTLE + "snap later\n");
+    c.run(app, "press #cell-800-0\nkey A control\nframe\n" + scroll(600) + SETTLE + "snap later\n");
     assertTrue(tab.selection.contains(999, 3), "all selected still");
     long later = numbersRead(tab);
     assertTrue(later > first, later + " after " + first);
@@ -354,11 +361,65 @@ class TableTabTest {
     String below = c.tree("below");
     assertTrue(line(below, "#row-1 role=row").contains("value=\"new\""), below);
     assertTrue(below.contains("\"Sum 6\""), below);
-    c.run(app, "key Z control\nframe\nsnap moved\n");
+    // Undone as the history does, outside an input, so that one build alone follows: its sum is of
+    // the rows the grid moved the selection to in that build.
+    var edits = tab.edits;
+    edits.changes.undo();
+    edits.undoable--;
+    edits.redoable++;
+    edits.revision++;
+    tab.afterChange();
+    app.invalidate();
+    app.frame();
+    var first = tab.summed.summary();
+    assertTrue(first != null && first.count() == 2, String.valueOf(first));
+    assertEquals(new BigDecimal("6"), first.sum());
+    c.run(app, "frame\nsnap moved\n");
     String moved = c.tree("moved");
     assertTrue(tab.selection.contains(1, 0) && tab.selection.contains(2, 0), moved);
     assertTrue(moved.contains("\"Count 2\""), moved);
     assertTrue(moved.contains("\"Sum 6\""), moved);
+  }
+
+  /** Runs frames until the condition holds, while the gates of other calls stay closed. */
+  private static void framesUntil(App<State> app, java.util.function.BooleanSupplier condition)
+      throws InterruptedException {
+    for (int i = 0; !condition.getAsBoolean(); i++) {
+      assertTrue(i < 500, "it did not happen");
+      app.advance(1 / 60.0);
+      app.frame();
+      Thread.sleep(10);
+    }
+  }
+
+  @Test
+  void theSumLeavesOutRowsACountDropsWhileAnEditKeepsTheirPlaces() throws Exception {
+    servers.rows(BIG, 1_000, OptionalLong.empty());
+    var pageGate = servers.hold("read " + BIG + " 600-800");
+    var countGate = servers.hold("count " + BIG);
+    var app = shop();
+    c.run(app, table("big") + SETTLE);
+    var tab = tab(app);
+    c.run(app, scroll(215));
+    framesUntil(app, () -> tab.pages.containsKey(2L));
+    // The table has five rows by the time it is counted.
+    servers.rows(BIG, 5, OptionalLong.empty());
+    c.run(app, "press role=button label=\"Last page\"\nframe\n");
+    framesUntil(app, () -> servers.calls.contains("count " + BIG));
+    c.run(
+        app,
+        scroll(580) + "frame\npress #cell-599-1\ntype \"staged\"\nkey Enter\nframe\n"
+            + "press #cell-596-0\nkey ArrowDown shift\nframe\n");
+    pageGate.countDown();
+    framesUntil(app, () -> tab.shown() == 600);
+    c.run(app, "frame\nsnap before\n");
+    assertTrue(c.tree("before").contains("\"Sum 1195\""), c.tree("before"));
+    countGate.countDown();
+    c.run(app, SETTLE + "snap after\n");
+    assertTrue(!tab.loaded(596) && !tab.loaded(597), "the selected rows are dropped");
+    assertTrue(tab.selection.contains(596, 0) && tab.selection.contains(597, 0), "still selected");
+    assertNull(tab.summed.summary());
+    assertFalse(c.tree("after").contains("label=\"Count\""), c.tree("after"));
   }
 
   @Test

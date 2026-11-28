@@ -469,6 +469,7 @@ final class ResultsArea {
         o.selection,
         count,
         row -> row < o.rows.size(),
+        List.of(),
         o.rows.size(),
         changes,
         o.edits.revision);

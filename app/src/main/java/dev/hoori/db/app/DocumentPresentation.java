@@ -100,6 +100,7 @@ final class DocumentPresentation {
    */
   static final class Summed {
     private List<Object> key;
+    private List<?> read = List.of();
     private DataGrid.Summary summary;
 
     /** The summary of the last build. */
@@ -108,28 +109,44 @@ final class DocumentPresentation {
     }
 
     /**
-     * Sums the selection anew where it, the rows or {@code data} changed since the last build:
-     * {@code data} stands for the values the cells read, as revisions of the rows read and edited.
+     * Sums the selection anew where it, the rows or what its cells read changed since the last
+     * build: {@code same}, by identity, as the pages that hold the selected rows, and {@code
+     * equal}, by value, as revisions of the rows held and edited.
      */
     void build(
         List<DataGrid.Column> shown,
         DataGrid.Selection selection,
         int rows,
-        IntPredicate read,
-        Object... data) {
-      var now = new ArrayList<Object>(List.of(selection.ranges(), rows, shown.size()));
-      now.addAll(Arrays.asList(data));
-      if (now.equals(key)) {
+        IntPredicate loaded,
+        List<?> same,
+        Object... equal) {
+      var ranges = selection.ranges();
+      var now = new ArrayList<Object>(List.of(ranges, rows, shown.size()));
+      now.addAll(Arrays.asList(equal));
+      if (now.equals(key) && same(same, read)) {
         return;
       }
-      key = now;
       // shortcut: the kit's summary reads the cells of rows its grid's loading says are not read
       // (rethinkj/ui#966); drop this once it leaves them out.
       var columns = shown.stream()
-          .map(c -> c.cell(row -> read.test(row) ? c.cell().apply(row) : null))
+          .map(c -> c.cell(row -> loaded.test(row) ? c.cell().apply(row) : null))
           .toList();
-      var made = DataGrid.summary(columns, selection.ranges(), rows, SUMMARY_CELLS);
+      var made = DataGrid.summary(columns, ranges, rows, SUMMARY_CELLS);
       summary = made != null && made.count() > 1 ? made : null;
+      key = now;
+      read = same;
+    }
+
+    private static boolean same(List<?> a, List<?> b) {
+      if (a.size() != b.size()) {
+        return false;
+      }
+      for (int i = 0; i < a.size(); i++) {
+        if (a.get(i) != b.get(i)) {
+          return false;
+        }
+      }
+      return true;
     }
   }
 
