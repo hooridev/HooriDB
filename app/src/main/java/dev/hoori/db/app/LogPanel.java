@@ -198,7 +198,7 @@ final class LogPanel {
         find.refresh(); // other connection names in the same rows
       }
     }
-    if (s.zone != seenZone) {
+    if (!s.zone.equals(seenZone)) {
       seenZone = s.zone;
       find.refresh(); // other times in the same rows
     }
