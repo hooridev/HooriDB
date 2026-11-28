@@ -64,8 +64,10 @@ selection: JSON (PostgreSQL's `json` and `jsonb`, MySQL's and MariaDB's `json`) 
 colored, and with its first problem marked and shown after its line where it is not valid; a table reads a value cut short
 whole by its row's primary key, a console's result keeps long values whole up to a budget and
 their start beyond it, and a MongoDB console's shows the value in its document. A connection can
-carry a color, which marks its row and its tabs. "New console", in a connection's menu or the File
-menu, opens a tab with an SQL editor that runs the statement at the caret, which it outlines, the
+carry a color, which marks its row and its tabs and softly washes a window from its top left
+corner while one of its tabs is in front (green while none with a color is); the main window's
+title bar names the active tab's connection, with the tree's menu of it. "New console", in a
+connection's menu or the File menu, opens a tab with an SQL editor that runs the statement at the caret, which it outlines, the
 selection or all of them on a connection of its own, with each result's rows read in portions as they scroll, its
 open cursor shown with the planner's estimate and Stop reading and given up by itself after 30 s
 idle or at 100,000 rows, a

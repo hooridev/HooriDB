@@ -3,6 +3,7 @@ package dev.hoori.db.app;
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Work;
 import com.rethinkj.ui.kit.CommandPalette;
+import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.MenuBar;
 import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.TabGroups;
@@ -46,10 +47,11 @@ final class State {
   App<State> app; // runs the clock and the windows, and says whether the window is maximized
   Settings settings = Settings.DEFAULT;
   SystemAppearance appearance = new SystemAppearance(SystemAppearance.Scheme.UNKNOWN, 0, false);
-  Theme theme = Theme.DARK;
+  Theme theme = Keeping.DARK;
   ZoneId zone = ZoneId.systemDefault(); // the computer's, in which moments show
   Split.Position sidebar = DEFAULT_SIDEBAR;
   final MenuBar.State bar = new MenuBar.State();
+  final Menu.State connectionMenu = new Menu.State(); // the title bar's switcher
   // The tabs of every window: the first window's, and those torn off into windows of their own.
   final TabGroups<Tab> tabs = new TabGroups<Tab>(List.of(), this::openWindow)
       .onCloseTab(this::closeTab)

@@ -23,7 +23,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.ConsoleStore;
 import dev.hoori.db.core.connection.HistoryEntry;
@@ -550,7 +549,7 @@ class ConsoleHistoryTest {
     assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
     var out = Files.createDirectories(Path.of(review));
     var app = ran();
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     app.invalidate(); // built again in it, without an input
     Script.run(
         "frame\nadvance 1\nframe\nsnap console-toolbar-" + look + "\n" + HISTORY + "snap history-"

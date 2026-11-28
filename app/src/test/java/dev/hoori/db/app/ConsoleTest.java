@@ -21,7 +21,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
@@ -1008,7 +1007,7 @@ class ConsoleTest {
     assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
     var out = Files.createDirectories(Path.of(review));
     var app = console(SHOP.withColor(Color.TEAL));
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     var multi = "SELECT id, total\nFROM orders\nWHERE total > 10";
     servers.statement(multi, List.of(FakeServers.made(1000, "id: bigint", "total: numeric(12,2)")));
     var held = servers.hold("run " + PG + " " + multi);

@@ -11,7 +11,6 @@ import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.Symbol;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connect.ConnectionException.Failure;
@@ -1646,7 +1645,7 @@ class CatalogTreeTest {
     servers.serve(DocumentConsoleTest.MONGO, Provider.MONGODB, "8.0.4", MONGO_INDEX_OUTLINE);
     var docs = DocumentConsoleTest.DOCS;
     var app = app(docs);
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     app.state().sidebar = Split.Position.first(440); // room for the indexes' keys and details
     ready(app, docs);
     Script.run(

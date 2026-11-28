@@ -79,7 +79,7 @@ class SettingsTest {
         frame
         snap appearance
         """, first, out);
-    assertSame(Theme.LIGHT, first.state().theme);
+    assertSame(Keeping.LIGHT, first.state().theme);
     assertEquals(Settings.Look.LIGHT, first.state().settings.look());
     var appearance = Files.readString(out.resolve("settings-appearance.tree.txt"));
     assertTrue(line(appearance, "role=radio label=\"Light\"").endsWith(" checked"), appearance);
@@ -97,7 +97,7 @@ class SettingsTest {
         frame
         """, first, out);
 
-    assertSame(Theme.DARK, first.state().theme);
+    assertSame(Keeping.DARK, first.state().theme);
     assertEquals(Settings.Look.DARK, first.state().settings.look());
     var saved = Files.readString(config.resolve(SettingsStore.FILE));
     assertTrue(saved.contains("\"theme\"") && saved.contains("\"dark\""), saved);
@@ -115,7 +115,7 @@ class SettingsTest {
         frame
         snap second-appearance
         """, second, out);
-    assertSame(Theme.DARK, second.state().theme);
+    assertSame(Keeping.DARK, second.state().theme);
     assertEquals(Settings.Look.DARK, second.state().settings.look());
     var secondAppearance = Files.readString(out.resolve("settings-second-appearance.tree.txt"));
     assertTrue(
@@ -137,7 +137,7 @@ class SettingsTest {
         frame
         snap broken
         """, app, out);
-    assertSame(Theme.DARK, app.state().theme);
+    assertSame(Keeping.DARK, app.state().theme);
     assertEquals(Settings.DEFAULT, app.state().settings);
     assertEquals(1, app.state().notices.size());
     var broken = Files.readString(out.resolve("broken.tree.txt"));
@@ -184,7 +184,7 @@ class SettingsTest {
     assertTrue(notice.what().contains("theme") && notice.what().contains("accent"), notice.what());
     assertFalse(notice.what().contains("sepia") || notice.what().contains("42"), notice.what());
     assertEquals(Settings.Density.COMPACT, app.state().settings.density());
-    assertTrue(app.state().theme.grid().rowHeight() < Theme.DARK.grid().rowHeight());
+    assertTrue(app.state().theme.grid().rowHeight() < Keeping.DARK.grid().rowHeight());
   }
 
   /**
@@ -199,7 +199,7 @@ class SettingsTest {
     var customZone = ZoneId.of("Pacific/Auckland");
 
     var app = app(config);
-    app.state().theme = Theme.LIGHT;
+    app.state().theme = Keeping.LIGHT;
     app.state().zone = customZone;
     Script.run("""
         size 1200 760
@@ -208,27 +208,27 @@ class SettingsTest {
         frame
         """, app, out);
     // Default settings equal the initial state, so test overrides survive the load.
-    assertSame(Theme.LIGHT, app.state().theme);
+    assertSame(Keeping.LIGHT, app.state().theme);
     assertEquals(customZone, app.state().zone);
 
     var s = app.state();
     // System appearance takes effect when look is SYSTEM.
     s.systemChanged(new SystemAppearance(SystemAppearance.Scheme.LIGHT, 0, false));
-    assertSame(Theme.LIGHT, s.theme);
+    assertSame(Keeping.LIGHT, s.theme);
     s.systemChanged(new SystemAppearance(SystemAppearance.Scheme.DARK, 0, false));
-    assertSame(Theme.DARK, s.theme);
+    assertSame(Keeping.DARK, s.theme);
 
-    // Explicit DARK with default accent and density resolves to Theme.DARK; ignores system Light.
+    // Explicit DARK with default accent and density resolves to Keeping.DARK; ignores system Light.
     s.choose(Settings.DEFAULT.withLook(Settings.Look.DARK));
-    assertEquals(Theme.DARK, s.theme);
-    assertSame(Theme.DARK, s.theme);
+    assertEquals(Keeping.DARK, s.theme);
+    assertSame(Keeping.DARK, s.theme);
     s.systemChanged(new SystemAppearance(SystemAppearance.Scheme.LIGHT, 0, false));
-    assertSame(Theme.DARK, s.theme);
+    assertSame(Keeping.DARK, s.theme);
 
     // Accent and density apply on top of the look.
     s.choose(s.settings.withAccent(Color.TEAL).withDensity(Settings.Density.COMFORTABLE));
     assertEquals(Theme.Hue.TEAL.dark(), s.theme.accent());
-    assertTrue(s.theme.grid().rowHeight() > Theme.DARK.grid().rowHeight());
+    assertTrue(s.theme.grid().rowHeight() > Keeping.DARK.grid().rowHeight());
 
     // Time zone resolves to the setting or back to the computer's zone.
     s.choose(s.settings.withTimeZone(ZoneId.of("UTC")));
@@ -290,7 +290,7 @@ class SettingsTest {
     state.keeping.takeStart(initial);
 
     assertEquals(savedSettings, state.settings);
-    assertEquals(Theme.LIGHT.withAccent(Theme.Hue.GREEN), state.theme);
+    assertEquals(Keeping.LIGHT.withAccent(Theme.Hue.GREEN), state.theme);
     assertTrue(state.keeping.settingsKept.canSave);
   }
 
@@ -334,7 +334,7 @@ class SettingsTest {
 
       for (var look : new Settings.Look[] {Settings.Look.DARK, Settings.Look.LIGHT}) {
         String suffix = look == Settings.Look.DARK ? "dark" : "light";
-        Theme base = look == Settings.Look.DARK ? Theme.DARK : Theme.LIGHT;
+        Theme base = look == Settings.Look.DARK ? Keeping.DARK : Keeping.LIGHT;
 
         // Default accent (blue) and default density (24 px).
         s.choose(Settings.DEFAULT.withLook(look));

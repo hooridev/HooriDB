@@ -1282,21 +1282,21 @@ class TableTabTest {
     var app = shop();
     c.run(app, table("big") + SETTLE + "press #cell-2-1\nadvance 1\nframe\nsnap top\n");
     String top = c.tree("top");
-    assertTrue(inView(top).contains("\"Rows 1–22\""), top);
+    assertTrue(inView(top).contains("\"Rows 1–21\""), top);
     assertTrue(off(top, "First page") && off(top, "Previous page"), top);
     assertFalse(off(top, "Next page") || off(top, "Last page"), top);
     int before = servers.calls.size();
     c.run(app, page("Next page") + SETTLE + "snap next\n");
     String next = c.tree("next");
-    assertTrue(inView(next).contains("\"Rows 23–44\""), next);
+    assertTrue(inView(next).contains("\"Rows 22–42\""), next);
     assertFalse(off(next, "First page") || off(next, "Previous page"), next);
     // The rows of the next page were read with the first.
     assertEquals(before, servers.calls.size(), servers.calls.toString());
     c.run(app, page("Previous page") + SETTLE + "snap back\n");
-    assertTrue(inView(c.tree("back")).contains("\"Rows 1–22\""), c.tree("back"));
+    assertTrue(inView(c.tree("back")).contains("\"Rows 1–21\""), c.tree("back"));
     c.run(app, page("Last page") + SETTLE + "snap last\n");
     String last = c.tree("last");
-    assertTrue(inView(last).contains("\"Rows 9,979–10,000\""), last);
+    assertTrue(inView(last).contains("\"Rows 9,980–10,000\""), last);
     assertTrue(cell(last, 9_999, 0).contains("\"10000\""), last);
     assertTrue(off(last, "Next page") && off(last, "Last page"), last);
     assertFalse(off(last, "First page") || off(last, "Previous page"), last);
@@ -1305,7 +1305,7 @@ class TableTabTest {
         List.of("read " + BIG + " 9800-10000", "read " + BIG + " 9600-9800"),
         servers.calls.subList(before, servers.calls.size()));
     c.run(app, page("First page") + SETTLE + "snap first\n");
-    assertTrue(inView(c.tree("first")).contains("\"Rows 1–22\""), c.tree("first"));
+    assertTrue(inView(c.tree("first")).contains("\"Rows 1–21\""), c.tree("first"));
     var selection = tab(app).selection;
     assertEquals(List.of(2, 1), List.of(selection.row(), selection.column()));
     assertFalse(servers.overlapped);
@@ -1320,12 +1320,12 @@ class TableTabTest {
     // The grid tells the rows in view in the frame after it moved them.
     c.run(app, table("big") + SETTLE + "wheel #rows 0 24\nframe\nframe\nsnap one\n");
     String one = c.tree("one");
-    assertTrue(inView(one).contains("\"Rows 2–23\""), one);
+    assertTrue(inView(one).contains("\"Rows 2–22\""), one);
     assertFalse(off(one, "First page") || off(one, "Previous page"), one);
     assertFalse(off(one, "Next page") || off(one, "Last page"), one);
     c.run(app, "wheel #rows 0 -24\nframe\nframe\nsnap back\n");
     String back = c.tree("back");
-    assertTrue(inView(back).contains("\"Rows 1–22\""), back);
+    assertTrue(inView(back).contains("\"Rows 1–21\""), back);
     assertTrue(off(back, "First page") && off(back, "Previous page"), back);
   }
 
@@ -1334,9 +1334,9 @@ class TableTabTest {
   void theLastRowsOfATableOfAPageShowAsTheWheelGetsThere() throws Exception {
     servers.rows(BIG, 25, OptionalLong.of(25));
     var app = shop();
-    c.run(app, table("big") + SETTLE + "wheel #rows 0 72\nframe\nframe\nsnap end\n");
+    c.run(app, table("big") + SETTLE + "wheel #rows 0 96\nframe\nframe\nsnap end\n");
     String end = c.tree("end");
-    assertTrue(inView(end).contains("\"Rows 4–25\""), end);
+    assertTrue(inView(end).contains("\"Rows 5–25\""), end);
     assertTrue(off(end, "Next page") && off(end, "Last page"), end);
     assertFalse(off(end, "First page") || off(end, "Previous page"), end);
   }
@@ -1375,7 +1375,7 @@ class TableTabTest {
     assertTrue(inView(end).contains("–1,000\""), end);
     assertTrue(off(end, "Next page") && off(end, "Last page"), end);
     c.run(app, "press role=tab label=\"big\"\nframe\nadvance 1\nframe\nframe\nsnap big\n");
-    assertTrue(inView(c.tree("big")).contains("\"Rows 23–44\""), c.tree("big"));
+    assertTrue(inView(c.tree("big")).contains("\"Rows 22–42\""), c.tree("big"));
   }
 
   /** The row that asks whether there are more is not said to be in view. */
@@ -2269,7 +2269,7 @@ class TableTabTest {
     var held = servers.hold(countKey);
     c.run(app, page("Last page"));
     eventually(() -> servers.calls.contains(countKey));
-    c.run(app, "wheel #rows 0 72\nframe\nframe\n");
+    c.run(app, "wheel #rows 0 96\nframe\nframe\n");
     int scrolledTo = tab(app).selection.firstRowInView();
     assertTrue(scrolledTo > 0, "wheel scrolled the grid");
     assertEquals(0, tab(app).selection.row(), "wheel leaves selection unchanged");

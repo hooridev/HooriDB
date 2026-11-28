@@ -20,7 +20,6 @@ import com.rethinkj.ui.App;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Menu;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
@@ -836,7 +835,7 @@ class PaletteTest {
     assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
     var out = Files.createDirectories(Path.of(review));
     var app = connected(SHOP.withColor(Color.TEAL), INVENTORY.withColor(Color.ORANGE));
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     var held = c.servers.hold("schemas " + PG + "/analytics");
     var close = "key Escape\n" + SHOWN;
     Script.run(

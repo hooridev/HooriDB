@@ -7,8 +7,11 @@ import static com.rethinkj.ui.kit.EmptyState.emptyState;
 import static com.rethinkj.ui.kit.Label.label;
 
 import com.rethinkj.ui.App;
+import com.rethinkj.ui.Background;
+import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
+import com.rethinkj.ui.Len;
 import com.rethinkj.ui.kit.AppIcon;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
@@ -34,11 +37,13 @@ import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.kit.Tree;
 import com.rethinkj.ui.window.Windows;
 import dev.hoori.db.core.catalog.Table;
+import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.update.Channel;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Predicate;
 
 /** The main window: menus in the title bar, the catalog beside the tabs, the status line. */
@@ -67,10 +72,16 @@ final class Frame {
         .wFull()
         .hFull()
         .fill(t.surface().window())
+        .background(wash(s, main))
         .onKey(keys(MenuBar.keys(s.bar, menus), s.bar, s.palette(main), modal, tabs))
         .onKeyUp(MenuBar.keysUp(s.bar, menus))
         .child(TitleBar.titleBar(
-            icon(), HooriDb.NAME, List.of(MenuBar.menuBar(s.bar, menus)), null, List.of()))
+                icon(),
+                HooriDb.NAME,
+                switcher(s, main, modal, MenuBar.menuBar(s.bar, menus)),
+                null,
+                List.of())
+            .fill(Colors.TRANSPARENT))
         .child(s.logPanel
             .around(
                 s,
@@ -248,8 +259,9 @@ final class Frame {
         .wFull()
         .hFull()
         .fill(t.surface().window())
+        .background(wash(s, group))
         .onKey(keys(Menu.shortcuts(menus), null, s.palette(group), modal, tabs))
-        .child(TitleBar.titleBar(icon(), title(s, group.activeTab())))
+        .child(TitleBar.titleBar(icon(), title(s, group.activeTab())).fill(Colors.TRANSPARENT))
         .child(col()
             .grow(1)
             .minSize(0, 0)
@@ -260,6 +272,51 @@ final class Frame {
         .overlay(confirmation)
         .overlay(confirmation == null ? null : historyQuestion(s, group))
         .overlay(modal ? null : palette(s, group, menus));
+  }
+
+  /** The connection of a tab, null for none, as a workspace query's before its first run. */
+  private static UUID connection(Tab tab) {
+    return switch (tab) {
+      case null -> null;
+      case TableTab x -> x.id;
+      case ConsoleTab x -> x.id;
+      case MonitorTab x -> x.id;
+    };
+  }
+
+  /**
+   * A soft wash from the window's top left corner across the window, through its title bar and the
+   * gaps between its cards: of the color of its active connection, or else in green.
+   */
+  private static Background wash(State s, TabGroups.Group<Tab> group) {
+    var id = connection(group.activeTab());
+    Color color = id == null ? null : s.color(id);
+    int edge = ConnectionColors.edge(color == null ? Color.GREEN : color);
+    var glow = TitleBar.glow(edge);
+    return Background.radial(
+        Len.ZERO, Len.ZERO, Len.percent(1), Len.percent(1), glow.inner(), glow.outer());
+  }
+
+  /**
+   * The parts at the start of the main window's title bar: the menu bar, then a switcher of the
+   * active tab's connection, with the tree's mark of it and the tree's menu of it.
+   */
+  private static List<El> switcher(State s, TabGroups.Group<Tab> group, boolean modal, El menuBar) {
+    var id = connection(group.activeTab());
+    var profile = id == null ? null : s.profile(id);
+    if (profile == null) {
+      s.connectionMenu.close();
+      return List.of(menuBar);
+    }
+    var node = new Node.Connection(id);
+    El switcher = Button.menu(
+            Button.Variant.GHOST,
+            profile.name(),
+            s.connectionMenu,
+            modal ? List.of() : s.catalog.items(s, node),
+            Button.options().mark(new CatalogModel(Theme.CURRENT.get(), s).connection(node)))
+        .key("connection-switcher");
+    return List.of(menuBar, switcher);
   }
 
   /** The app's icon before a title bar's title, as the window's. */

@@ -196,7 +196,7 @@ record CatalogModel(Theme t, State s) implements Tree.Model<Node> {
   }
 
   // The kind of server is the row's muted text; the icon's color says whether it is connected.
-  private El connection(Node.Connection n) {
+  El connection(Node.Connection n) {
     var live = s.catalog.lives.get(n.id());
     Live.Phase phase = live == null ? null : live.phase;
     El icon = switch (phase) {

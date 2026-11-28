@@ -130,6 +130,25 @@ final class Keeping {
     }
   }
 
+  /** The kit's themes with a taller title bar and a softer wash of a connection's color. */
+  static final Theme DARK = withCaption(Theme.DARK);
+
+  static final Theme LIGHT = withCaption(Theme.LIGHT);
+
+  private static Theme withCaption(Theme theme) {
+    var c = theme.caption();
+    return theme.withCaption(new Theme.Caption(
+        c.closeHover(),
+        c.onClose(),
+        c.closePressed(),
+        c.tall(),
+        c.tall(),
+        c.button(),
+        c.glyph(),
+        c.glow() * 0.3f,
+        c.glowRadius()));
+  }
+
   /** Resolves the theme from the settings and the operating system's appearance. */
   static Theme theme(Settings settings, SystemAppearance appearance) {
     boolean light = switch (settings.look()) {
@@ -137,7 +156,7 @@ final class Keeping {
       case DARK -> false;
       case SYSTEM -> appearance != null && appearance.scheme() == SystemAppearance.Scheme.LIGHT;
     };
-    Theme resolved = light ? Theme.LIGHT : Theme.DARK;
+    Theme resolved = light ? LIGHT : DARK;
     if (settings.accent() != Settings.DEFAULT.accent()) {
       resolved = resolved.withAccent(ConnectionColors.hue(settings.accent()));
     }

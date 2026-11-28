@@ -23,7 +23,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
@@ -440,7 +439,7 @@ class FoldersTest {
     var prod = folder("Production", true, shop, eu);
     var app =
         c.app(new Workspace(List.of(prod, folder("Staging", false), folder("Archive", true))));
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     c.ready(app, shop);
     c.secrets.refused.add(INVENTORY.id()); // what Delete contents cannot take at the end
     var close = "key Escape\n" + SHOWN;
