@@ -25,13 +25,17 @@ import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Toggle;
+import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.UiState;
 import dev.hoori.db.core.log.Logged;
 import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -71,6 +75,10 @@ final class LogPanel {
   private List<Logged> shown = List.of();
   private int seen = -1;
   private LogFilter seenFilter;
+  // What the rows' text was shown in, which the find searches again where it changes.
+  private ZoneId seenZone;
+  private List<ConnectionProfile> seenProfiles;
+  private Map<UUID, String> seenNames;
   private Logged newest; // the last entry shown then
 
   /** Applies the open state, height and detail split kept from the last run. */
@@ -140,7 +148,7 @@ final class LogPanel {
     Theme t = Theme.CURRENT.get();
     var log = s.statements;
     var all = log.entries();
-    var entries = shown(log);
+    var entries = shown(s, log);
     El top = Card.toolbar(
         TITLE,
         filter.narrows()
@@ -177,15 +185,49 @@ final class LogPanel {
         .minSize(0, 0);
   }
 
+  // The entries shown, searched again where their connections' names or their zone changed.
+  private List<Logged> shown(State s, StatementLog log) {
+    var entries = admitted(s, log);
+    // Replaced, never changed in place, and also by an equal list, as a query's edit does.
+    if (s.profiles != seenProfiles) {
+      boolean differ = !s.profiles.equals(seenProfiles);
+      seenProfiles = s.profiles;
+      var names = differ ? names(s, entries) : seenNames;
+      if (!names.equals(seenNames)) {
+        seenNames = names;
+        find.refresh(); // other connection names in the same rows
+      }
+    }
+    if (!s.zone.equals(seenZone)) {
+      seenZone = s.zone;
+      find.refresh(); // other times in the same rows
+    }
+    return entries;
+  }
+
+  // The names shown of the connections of the entries.
+  private static Map<UUID, String> names(State s, List<Logged> entries) {
+    var names = new HashMap<UUID, String>();
+    entries.stream()
+        .map(Logged::connection)
+        .distinct()
+        .forEach(id -> names.put(id, connection(s, id)));
+    return names;
+  }
+
   // The entries the filter admits, found again where the log or the filter changed; the rows
   // follow the newest as it comes, unless another was chosen.
-  private List<Logged> shown(StatementLog log) {
+  private List<Logged> admitted(State s, StatementLog log) {
     if (log.changes() == seen && filter.equals(seenFilter)) {
       return shown;
     }
     seen = log.changes();
     seenFilter = filter;
     shown = log.entries().stream().filter(filter::admits).toList();
+    seenNames = names(s, shown);
+    // Other entries at the same count, as by another filter or past the kept ones, which the
+    // kit's find does not notice; found here, as the rows are, before the grid is built.
+    find.refresh();
     if (shown.isEmpty()) {
       selection.clear();
       choose(null);

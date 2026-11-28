@@ -262,6 +262,28 @@ class ConsoleTest {
   }
 
   @Test
+  void findSearchesAgainWhenTheLastRowIsReadInPlaceOfItsLoadingRow() throws Exception {
+    var last = "SELECT * FROM last";
+    servers.statement(last, List.of(FakeServers.made(201, "id: bigint")));
+    var app = console(SHOP);
+    // Ids 20, 120 and 200 are read; 201 is the loading row after them, at the same count.
+    c.run(app, type(last) + RUN + """
+        press #cell-0-0
+        key F control
+        frame
+        advance 1
+        frame
+        type "20"
+        frame
+        snap found
+        """);
+    assertTrue(line(c.tree("found"), "#count").contains("\"1 of 3+\""), c.tree("found"));
+    c.run(app, "scroll #grid row 180\nframe\nframe\n" + SETTLE + "frame\nsnap all\n");
+    String all = c.tree("all");
+    assertTrue(line(all, "#count").contains("\"1 of 4\""), all);
+  }
+
+  @Test
   void aFailedContinuationMarksTheRowsReadAsPartial() throws Exception {
     var partial = "SELECT * FROM partial";
     servers.statement(
