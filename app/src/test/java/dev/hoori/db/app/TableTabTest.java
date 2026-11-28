@@ -368,11 +368,20 @@ class TableTabTest {
     assertTrue(c.tree("undone").contains("\"Sum 7\""), c.tree("undone"));
     // With an edit staged, a new row above the selection, undone: the selection moves up with its
     // rows, which the sum follows in the same frame.
-    c.run(
-        app,
-        "press #cell-0-1\ntype \"Annie\"\nkey Enter\nframe\n"
-            + "press #cell-0-1\nframe\nkey Insert\nframe\n"
-            + "press #cell-2-0\nkey ArrowDown shift\nframe\nsnap below\n");
+    c.run(app, """
+        press #cell-0-1
+        type "Annie"
+        key Enter
+        frame
+        press #cell-0-1
+        frame
+        key Insert
+        frame
+        press #cell-2-0
+        key ArrowDown shift
+        frame
+        snap below
+        """);
     String below = c.tree("below");
     assertTrue(line(below, "#row-1 role=row").contains("value=\"new\""), below);
     assertTrue(below.contains("\"Sum 6\""), below);
@@ -396,17 +405,6 @@ class TableTabTest {
     assertTrue(moved.contains("\"Sum 6\""), moved);
   }
 
-  /** Runs frames until the condition holds, while the gates of other calls stay closed. */
-  private static void framesUntil(App<State> app, java.util.function.BooleanSupplier condition)
-      throws InterruptedException {
-    for (int i = 0; !condition.getAsBoolean(); i++) {
-      assertTrue(i < 500, "it did not happen");
-      app.advance(1 / 60.0);
-      app.frame();
-      Thread.sleep(10);
-    }
-  }
-
   @Test
   void theSumLeavesOutRowsACountDropsWhileAnEditKeepsTheirPlaces() throws Exception {
     servers.rows(BIG, 1_000, OptionalLong.empty());
@@ -415,19 +413,25 @@ class TableTabTest {
     var app = shop();
     c.run(app, table("big") + SETTLE);
     var tab = tab(app);
-    c.run(app, scroll(215));
-    framesUntil(app, () -> tab.pages.containsKey(2L));
-    // The table has five rows by the time it is counted.
+    c.run(app, scroll(215) + SETTLE);
+    assertTrue(tab.pages.containsKey(2L), tab.pages.keySet().toString());
+    // The table has five rows by the time it is counted, which Last page asks for.
     servers.rows(BIG, 5, OptionalLong.empty());
-    c.run(app, "press role=button label=\"Last page\"\nframe\n");
-    framesUntil(app, () -> servers.calls.contains("count " + BIG));
-    c.run(
-        app,
-        scroll(580) + "frame\npress #cell-599-1\ntype \"staged\"\nkey Enter\nframe\n"
-            + "press #cell-596-0\nkey ArrowDown shift\nframe\n");
+    c.run(app, """
+        press role=button label="Last page"
+        frame
+        %sframe
+        press #cell-599-1
+        type "staged"
+        key Enter
+        frame
+        press #cell-596-0
+        key ArrowDown shift
+        frame
+        """.formatted(scroll(580)));
     pageGate.countDown();
-    framesUntil(app, () -> tab.shown() == 600);
-    c.run(app, "frame\nsnap before\n");
+    c.run(app, "await \"read rows of big\"\nframe\nframe\nsnap before\n");
+    assertEquals(600, tab.shown());
     assertTrue(c.tree("before").contains("\"Sum 1195\""), c.tree("before"));
     countGate.countDown();
     c.run(app, SETTLE + "snap after\n");

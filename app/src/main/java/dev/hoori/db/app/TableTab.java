@@ -2294,24 +2294,28 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     var numbers = new TreeSet<Long>();
     for (var r : ranges) {
-      // The first and last rows read from the table, past staged new rows.
-      int top = r.top();
-      while (top <= r.bottom() && positionOf(top) < 0) {
-        top++;
-      }
-      int bottom = r.bottom();
-      while (bottom >= top && positionOf(bottom) < 0) {
-        bottom--;
-      }
-      if (top <= bottom) {
-        for (long p = positionOf(top) / PAGE; p <= positionOf(bottom) / PAGE; p++) {
-          numbers.add(p);
-        }
-      }
+      addPages(r, numbers);
     }
     var held = new ArrayList<List<List<Object>>>(numbers.size());
     numbers.forEach(p -> held.add(pages.get(p)));
     return held;
+  }
+
+  /** Adds the numbers of the pages that hold the table's rows of the range, past new rows. */
+  private void addPages(DataGrid.Range range, Set<Long> numbers) {
+    int top = range.top();
+    while (top <= range.bottom() && positionOf(top) < 0) {
+      top++;
+    }
+    int bottom = range.bottom();
+    while (bottom >= top && positionOf(bottom) < 0) {
+      bottom--;
+    }
+    if (top <= bottom) {
+      for (long p = positionOf(top) / PAGE; p <= positionOf(bottom) / PAGE; p++) {
+        numbers.add(p);
+      }
+    }
   }
 
   /** The grid's column c, sortable from its header where the language and column allow it. */
