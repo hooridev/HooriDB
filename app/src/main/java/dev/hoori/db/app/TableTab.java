@@ -271,6 +271,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     countedFirst = false;
     pages.clear();
     documents.clear();
+    // The rows go at the same count, as they come anew, which the kit's find does not notice.
+    find.refresh();
     if (columns == null) {
       treeColumns(s);
     }
@@ -337,6 +339,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       counted = estimate.isPresent() ? Counted.ESTIMATED : Counted.AT_LEAST;
     }
     arrived(s, from / PAGE, opened.page(), opened.took());
+    find.refresh();
     want(s, first, last);
     if (!presentation.isGrid()) {
       turn(s, presentation.page()); // as it was turned to while it opened
@@ -482,7 +485,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       pages.remove(page);
       documents.remove(page);
     }
-    find.refresh(); // other rows at the same count, as after a refresh, the kit does not notice
     if (n < PAGE) {
       endsIn(s, page, n);
     } else if (from + PAGE > rows || from + PAGE == rows && counted != Counted.EXACT) {

@@ -272,6 +272,56 @@ class TableTabTest {
   }
 
   @Test
+  void findForgetsTheRowsOfAHeldRefresh() throws Exception {
+    var at = OffsetDateTime.of(2026, 1, 1, 9, 0, 0, 0, ZoneOffset.UTC);
+    servers.values(ORDERS, List.of(List.of(1L, 20, at, new BigDecimal("50.00"))));
+    var app = shop();
+    c.run(app, table("orders") + SETTLE + """
+        press #cell-0-0
+        key F control
+        frame
+        advance 1
+        frame
+        type "50.00"
+        frame
+        snap found
+        """);
+    assertTrue(line(c.tree("found"), "#count").contains("\"1 of 1\""), c.tree("found"));
+    var held = servers.hold("columns " + ORDERS);
+    c.run(app, "press #refresh\nframe\nframe\nsnap held\n");
+    String during = c.tree("held");
+    assertFalse(line(during, "#count").contains("\"1 of 1\""), during);
+    held.countDown();
+    c.run(app, SETTLE);
+  }
+
+  @Test
+  void aPageArrivingDoesNotStopTheFindsNext() throws Exception {
+    var app = shop();
+    servers.rows(ORDERS, 1_000_000, OptionalLong.of(1_000_000));
+    // The page ahead is held: 13.49 is in rows 10 and 170 of the first page alone, so Next from
+    // 170 walks the millions of rows not read, over frames, to come round to 10.
+    var held = servers.hold("read " + ORDERS + " 200-400");
+    c.run(app, open("orders") + SETTLE + table("orders") + """
+        await
+        frame
+        press #cell-0-0
+        key F control
+        frame
+        advance 1
+        frame
+        type "13.49"
+        frame
+        key Enter
+        frame
+        """);
+    assertEquals(170, tab(app).selection.row());
+    held.countDown();
+    c.run(app, "key Enter\n" + SETTLE + "advance 0.1\nframe\n".repeat(100));
+    assertEquals(10, tab(app).selection.row());
+  }
+
+  @Test
   void twoTablesOfOneNameSayWhereTheyLive() throws Exception {
     var app = shop();
     c.run(

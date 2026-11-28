@@ -248,6 +248,30 @@ class StatementLogTest {
   }
 
   @Test
+  void findSearchesAgainWhenTheTimeZoneChangesTheTimes() throws Exception {
+    var app = c.app(SHOP);
+    c.run(app, START);
+    var at = Instant.parse("2026-01-15T10:30:00Z");
+    var count =
+        new Sent(at, Purpose.STATEMENT, "shop", COUNT, Duration.ofMillis(4), Outcome.rows(1));
+    app.state().statements.add(new Logged(SHOP.id(), count));
+    c.run(app, SETTLE + TOGGLE + """
+        press #cell-0-0
+        key F control
+        frame
+        advance 1
+        frame
+        type "11:30"
+        frame
+        snap berlin
+        """);
+    assertTrue(line(c.tree("berlin"), "#count").contains("\"1 of 1\""), c.tree("berlin"));
+    app.post(() -> app.state().choose(Settings.DEFAULT.withTimeZone(ZoneId.of("UTC"))));
+    c.run(app, "await\nframe\nframe\nsnap utc\n");
+    assertTrue(line(c.tree("utc"), "#count").contains("\"No results\""), c.tree("utc"));
+  }
+
+  @Test
   void theSearchComparesCharactersInAnyCase() {
     assertTrue(LogFilter.holds("SELECT * FROM t", "from"));
     // The final sigma's upper case is the other sigma's.
