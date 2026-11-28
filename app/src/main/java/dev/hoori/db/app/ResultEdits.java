@@ -197,6 +197,9 @@ final class ResultEdits {
   // new rows and lose the edits under deletion marks.
   int undoable;
   int redoable;
+  // shortcut: counts the changes of what is staged, which a selection's summary keys on, as
+  // GridChanges keeps its own revision to itself; drop it once the kit shows that one.
+  int revision;
   ConsoleTab.Problem writeProblem; // why the last commit did not succeed, or null
   boolean unknown; // whether a commit's outcome is not known, until one commits or all is dropped
   String committedHint; // shown after Committed until the next edit or refresh/run
@@ -421,6 +424,7 @@ final class ResultEdits {
     if (!before.equals(edits.changes.changes())) { // a step always changes what is staged
       edits.undoable++;
       edits.redoable = 0;
+      edits.revision++;
     }
   }
 
@@ -428,6 +432,7 @@ final class ResultEdits {
   void forgetHistory() {
     undoable = 0;
     redoable = 0;
+    revision++; // with every clear of what is staged, and after a commit changed the rows
   }
 
   /** Whether undo or redo may take a step. */
@@ -1518,6 +1523,7 @@ final class ResultEdits {
                   changes.undo();
                   edits.undoable--;
                   edits.redoable++;
+                  edits.revision++;
                   target.afterChange();
                 }
               }
@@ -1529,6 +1535,7 @@ final class ResultEdits {
                   changes.redo();
                   edits.redoable--;
                   edits.undoable++;
+                  edits.revision++;
                   target.afterChange();
                 }
               }

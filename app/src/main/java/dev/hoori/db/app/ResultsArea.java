@@ -45,7 +45,6 @@ final class ResultsArea {
 
   private final ConsoleTab tab;
   private final DataGrid.Selection logSelection = new DataGrid.Selection(DataGrid.Mode.CELLS);
-  private DataGrid.Summary summary; // of the selection, as the last build of a result's grid has it
   // The whole document value last read for the value panel, reused across frames while on the same
   // cell so JSON is neither serialized nor formatted anew on every frame.
   private Document wholeDocument;
@@ -360,7 +359,7 @@ final class ResultsArea {
         cell != null && row >= o.rows.size(),
         null,
         null,
-        () -> summary);
+        o.summed::summary);
   }
 
   /** The cell's whole value for the value panel, cached across frames while on the same cell. */
@@ -461,9 +460,18 @@ final class ResultsArea {
     } else {
       count = (int) Math.min(o.rows.size() + (o.more ? 1L : 0L), DocumentPresentation.GRID_ROWS);
     }
-    summary = DocumentPresentation.summary(columns, o.selection, count, row -> row < o.rows.size());
     El grid =
         DataGrid.dataGrid(columns, count, options).key("grid").label("Rows of result " + o.number);
+    // After the grid has moved the selection with its rows. A result's rows only grow, or change in
+    // place where a commit wrote them, which counts as a change of its edits.
+    o.summed.build(
+        columns,
+        o.selection,
+        count,
+        row -> row < o.rows.size(),
+        o.rows.size(),
+        changes,
+        o.edits.revision);
     if (editable != null && changes != null) {
       Predicate<Key> guard = k ->
           ResultEdits.rejectUnloadedKey(app, o, k) || copiesOneWhole(app, o, k, zone, nullText);

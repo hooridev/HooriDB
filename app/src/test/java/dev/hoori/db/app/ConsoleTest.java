@@ -190,7 +190,10 @@ class ConsoleTest {
     c.run(app, "key A control\nframe\nsnap all\n");
     var count = java.util.regex.Pattern.compile("\"Count (\\d+)\"").matcher(c.tree("all"));
     assertTrue(count.find(), c.tree("all"));
-    assertEquals(2 * tab(app).outputs.getFirst().rows.size(), Integer.parseInt(count.group(1)));
+    var o = tab(app).outputs.getFirst();
+    assertTrue(o.more, "the cursor is open");
+    assertTrue(o.selection.contains(o.rows.size(), 1), "the loading row is selected");
+    assertEquals(2 * o.rows.size(), Integer.parseInt(count.group(1)));
     c.run(
         app,
         menu(SHOP.name(), "New console") + SETTLE + type(NAMES) + RUN

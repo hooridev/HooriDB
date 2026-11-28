@@ -165,7 +165,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   String said; // what the tab says for a while in its status line, in its own window; or null
   private int says;
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
-  private DataGrid.Summary summary; // of the selection, as the grid's last build has it; or null
+  final DocumentPresentation.Summed summed = new DocumentPresentation.Summed();
+  private int pagesRevision; // counts the pages read, dropped or cleared, which the sum keys on
   final DataGrid.Find find = new DataGrid.Find();
   final Menu.State menu = new Menu.State();
   final Menu.State treeMenu = new Menu.State();
@@ -272,6 +273,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     countedFirst = false;
     pages.clear();
     documents.clear();
+    pagesRevision++;
     // The rows go at the same count, as they come anew, which the kit's find does not notice.
     find.refresh();
     if (columns == null) {
@@ -486,6 +488,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       pages.remove(page);
       documents.remove(page);
     }
+    pagesRevision++;
     if (n < PAGE) {
       endsIn(s, page, n);
     } else if (from + PAGE > rows || from + PAGE == rows && counted != Counted.EXACT) {
@@ -557,6 +560,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     for (int i = 0; i < far.size() && pages.size() > KEPT + pinned.size(); i++) {
       pages.remove(far.get(i));
       documents.remove(far.get(i));
+      pagesRevision++;
     }
   }
 
@@ -1890,7 +1894,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         shows.waiting(),
         () -> inViewText(ofDocuments),
         () -> gridPaging(s),
-        () -> summary);
+        summed::summary);
   }
 
   /**
@@ -2254,13 +2258,15 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     if (edited) {
       ResultEdits.configureGrid(s, this, options, free, true);
     }
-    summary = DocumentPresentation.summary(shown, selection, count, this::gridRowLoaded);
     El grid = DataGrid.dataGrid(shown, count, options)
         .key("grid")
         .label("Rows of " + table.name())
         .defaultFocus()
         // Any user scroll of the grid's rows or columns cancels a pending jump to the end.
         .onUserScroll(() -> toLast = false);
+    // After the grid has moved the selection with its rows.
+    summed.build(
+        shown, selection, count, this::gridRowLoaded, pagesRevision, changes, edits.revision);
     if (edited) {
       Predicate<Key> guard = k -> ResultEdits.rejectUnloadedKey(app, this, k);
       grid.onKeyFirst(guard);

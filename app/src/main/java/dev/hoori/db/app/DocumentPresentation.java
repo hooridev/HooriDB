@@ -21,6 +21,7 @@ import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.ExtendedJson;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -92,18 +93,44 @@ final class DocumentPresentation {
       Supplier<DataGrid.Summary> summary) {}
 
   /**
-   * The numbers among the selected cells of the rows read, as the grid shows them; null where fewer
+   * The numbers among the selected cells of a grid's rows read, as it shows them; null where fewer
    * than two are, as one shows in its cell, or where more than {@link #SUMMARY_CELLS} are selected.
+   * Kept per grid, and made again only where the selection or what its cells read changed, so that
+   * scrolling does not sum anew.
    */
-  static DataGrid.Summary summary(
-      List<DataGrid.Column> shown, DataGrid.Selection selection, int rows, IntPredicate read) {
-    // shortcut: the kit's summary reads the cells of rows its grid's loading says are not read;
-    // drop this once it leaves them out.
-    var columns = shown.stream()
-        .map(c -> c.cell(row -> read.test(row) ? c.cell().apply(row) : null))
-        .toList();
-    var summary = DataGrid.summary(columns, selection.ranges(), rows, SUMMARY_CELLS);
-    return summary != null && summary.count() > 1 ? summary : null;
+  static final class Summed {
+    private List<Object> key;
+    private DataGrid.Summary summary;
+
+    /** The summary of the last build. */
+    DataGrid.Summary summary() {
+      return summary;
+    }
+
+    /**
+     * Sums the selection anew where it, the rows or {@code data} changed since the last build:
+     * {@code data} stands for the values the cells read, as revisions of the rows read and edited.
+     */
+    void build(
+        List<DataGrid.Column> shown,
+        DataGrid.Selection selection,
+        int rows,
+        IntPredicate read,
+        Object... data) {
+      var now = new ArrayList<Object>(List.of(selection.ranges(), rows, shown.size()));
+      now.addAll(Arrays.asList(data));
+      if (now.equals(key)) {
+        return;
+      }
+      key = now;
+      // shortcut: the kit's summary reads the cells of rows its grid's loading says are not read
+      // (rethinkj/ui#966); drop this once it leaves them out.
+      var columns = shown.stream()
+          .map(c -> c.cell(row -> read.test(row) ? c.cell().apply(row) : null))
+          .toList();
+      var made = DataGrid.summary(columns, selection.ranges(), rows, SUMMARY_CELLS);
+      summary = made != null && made.count() > 1 ? made : null;
+    }
   }
 
   /**
