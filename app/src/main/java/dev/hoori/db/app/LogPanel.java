@@ -186,6 +186,9 @@ final class LogPanel {
     seen = log.changes();
     seenFilter = filter;
     shown = log.entries().stream().filter(filter::admits).toList();
+    // Other entries at the same count, as by another filter or past the kept ones, which the
+    // kit's find does not notice; found here, as the rows are, before the grid is built.
+    find.refresh();
     if (shown.isEmpty()) {
       selection.clear();
       choose(null);

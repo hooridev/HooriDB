@@ -1681,6 +1681,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         when r.from() > 0 && reading != null -> {
           reading.rows.addAll(r.rows());
           reading.documents.addAll(r.documents());
+          // The last rows may take the place of the loading row, at the same count.
+          reading.find.refresh();
         }
         case Result.Rows r -> {
           finished();

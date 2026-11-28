@@ -482,6 +482,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       pages.remove(page);
       documents.remove(page);
     }
+    find.refresh(); // other rows at the same count, as after a refresh, the kit does not notice
     if (n < PAGE) {
       endsIn(s, page, n);
     } else if (from + PAGE > rows || from + PAGE == rows && counted != Counted.EXACT) {

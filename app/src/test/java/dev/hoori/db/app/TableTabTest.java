@@ -247,6 +247,31 @@ class TableTabTest {
   }
 
   @Test
+  void findSearchesAgainWhenARefreshBringsOtherRowsAtTheSameCount() throws Exception {
+    var at = OffsetDateTime.of(2026, 1, 1, 9, 0, 0, 0, ZoneOffset.UTC);
+    var r1 = List.<Object>of(1L, 20, at, new BigDecimal("50.00"));
+    var r2 = List.<Object>of(2L, 10, at, new BigDecimal("50.00"));
+    var r3 = List.<Object>of(3L, 30, at, new BigDecimal("10.00"));
+    servers.values(ORDERS, List.of(r1, r2, r3));
+    var app = shop();
+    c.run(app, table("orders") + SETTLE + """
+        press #cell-0-0
+        key F control
+        frame
+        advance 1
+        frame
+        type "50.00"
+        frame
+        snap found
+        """);
+    assertTrue(line(c.tree("found"), "#count").contains("\"1 of 2\""), c.tree("found"));
+    servers.values(ORDERS, List.of(r1, List.of(2L, 10, at, new BigDecimal("10.00")), r3));
+    c.run(app, "press #refresh\nframe\n" + SETTLE + "frame\nsnap refreshed\n");
+    String refreshed = c.tree("refreshed");
+    assertTrue(line(refreshed, "#count").contains("\"1 of 1\""), refreshed);
+  }
+
+  @Test
   void twoTablesOfOneNameSayWhereTheyLive() throws Exception {
     var app = shop();
     c.run(

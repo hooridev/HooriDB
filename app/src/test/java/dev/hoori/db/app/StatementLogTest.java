@@ -220,6 +220,34 @@ class StatementLogTest {
   }
 
   @Test
+  void findSearchesAgainWhenAFilterShowsOtherEntriesAtTheSameCount() throws Exception {
+    var app = c.app(SHOP);
+    c.run(app, START);
+    var at = Instant.parse("2026-01-15T10:30:00Z");
+    var count =
+        new Sent(at, Purpose.STATEMENT, "shop", COUNT, Duration.ofMillis(4), Outcome.rows(1));
+    app.state().statements.add(new Logged(SHOP.id(), count));
+    var read =
+        new Sent(at, Purpose.CATALOG, "shop", MISSING, Duration.ofMillis(4), Outcome.rows(1));
+    app.state().statements.add(new Logged(SHOP.id(), read));
+    // Console shows the count alone, Tree the other one alone: one row each.
+    c.run(app, SETTLE + TOGGLE + filter("Part", "Console") + """
+        press #cell-0-0
+        key F control
+        frame
+        advance 1
+        frame
+        type "COUNT("
+        frame
+        snap found
+        """);
+    assertTrue(line(c.tree("found"), "#count").contains("\"1 of 1\""), c.tree("found"));
+    c.run(app, filter("Part", "Tree") + "frame\nsnap tree\n");
+    String tree = c.tree("tree");
+    assertTrue(line(tree, "#count").contains("\"No results\""), tree);
+  }
+
+  @Test
   void theSearchComparesCharactersInAnyCase() {
     assertTrue(LogFilter.holds("SELECT * FROM t", "from"));
     // The final sigma's upper case is the other sigma's.
