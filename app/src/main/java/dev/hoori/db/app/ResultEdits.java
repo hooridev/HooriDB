@@ -198,7 +198,7 @@ final class ResultEdits {
   int undoable;
   int redoable;
   // shortcut: counts the changes of what is staged, which a selection's summary keys on, as
-  // GridChanges keeps its own revision to itself; drop it once the kit shows that one.
+  // GridChanges keeps its own revision to itself (rethinkj/ui#968); drop it once the kit shows it.
   int revision;
   ConsoleTab.Problem writeProblem; // why the last commit did not succeed, or null
   boolean unknown; // whether a commit's outcome is not known, until one commits or all is dropped
