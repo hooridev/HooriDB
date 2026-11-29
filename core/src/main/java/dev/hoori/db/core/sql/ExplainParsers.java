@@ -11,11 +11,12 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -72,9 +73,9 @@ final class ExplainParsers {
       Pattern.compile("\\(cost=" + NUMBER + "(?:\\.\\." + NUMBER + ")?\\s+rows=" + NUMBER + "\\)");
   private static final Pattern TREE_ACTUAL = Pattern.compile("\\(actual time=" + NUMBER + "\\.\\."
       + NUMBER + "\\s+rows=" + NUMBER + "\\s+loops=(\\d+)\\)");
-  // Found, not matched: the operation is what comes before the first such "on".
+  // Matched from each "on" after white space: the operation is what comes before the first one.
   private static final Pattern TREE_RELATION =
-      Pattern.compile("\\s++on\\s++([\\w.$`\"-]++)(?:\\s++(.*+))?+$");
+      Pattern.compile("on\\s++([\\w.$`\"-]++)(?:\\s++(.*+))?+");
 
   private ExplainParsers() {}
 
@@ -957,11 +958,11 @@ final class ExplainParsers {
       return new TreeLabel(
           operation, null, detail, List.of(new Detail(GROUP_CONDITIONS, operation, detail)));
     }
-    var relMatcher = TREE_RELATION.matcher(desc);
-    if (!relMatcher.find()) {
+    var relMatcher = relation(desc);
+    if (relMatcher == null) {
       return new TreeLabel(desc, null, null, List.of());
     }
-    var operation = desc.substring(0, relMatcher.start()).strip();
+    var operation = desc.substring(0, relMatcher.regionStart()).strip();
     var relation = relMatcher.group(1).strip();
     var access = relMatcher.group(2);
     if (access == null || access.isBlank()) {
@@ -972,13 +973,25 @@ final class ExplainParsers {
         operation, relation, detail, List.of(new Detail(GROUP_INDEX, "Access", detail)));
   }
 
+  // The first "on <name>" after white space that white space or the end follows, or null.
+  private static Matcher relation(String desc) {
+    var matcher = TREE_RELATION.matcher(desc);
+    for (int at = desc.indexOf("on", 1); at > 0; at = desc.indexOf("on", at + 1)) {
+      if (Character.isWhitespace(desc.charAt(at - 1))
+          && matcher.region(at, desc.length()).matches()) {
+        return matcher;
+      }
+    }
+    return null;
+  }
+
   private static Node withSelf(Node node, boolean keepExistingSelf) {
     var selfCost = keepExistingSelf && node.selfCost() != null
         ? node.selfCost()
-        : exclusive(node.totalCost(), node.children(), Node::totalCost);
+        : exclusive(node.totalCost(), node.children().stream().map(Node::totalCost));
     var selfTime = keepExistingSelf && node.selfTimeMs() != null
         ? node.selfTimeMs()
-        : exclusive(node.actualTimeMs(), node.children(), Node::actualTimeMs);
+        : exclusive(node.actualTimeMs(), node.children().stream().map(Node::actualTimeMs));
     return new Node(
         node.operation(),
         node.relation(),
@@ -1006,18 +1019,14 @@ final class ExplainParsers {
   }
 
   // What of the total is the node's own, past its children's; null without a total.
-  private static Double exclusive(Double total, List<Node> children, Function<Node, Double> of) {
+  private static Double exclusive(Double total, Stream<Double> children) {
     if (total == null) {
       return null;
     }
-    double kids = 0;
-    for (var c : children) {
-      var value = of.apply(c);
-      if (value != null) {
-        kids += value;
-      }
-    }
-    return Math.max(0.0, total - kids);
+    return Math.max(
+        0.0,
+        total
+            - children.filter(Objects::nonNull).mapToDouble(Double::doubleValue).sum());
   }
 
   private static Node applySharesAndFindings(
