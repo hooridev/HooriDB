@@ -520,13 +520,16 @@ final class Frame {
 
   static final int NOTICES_PANEL = 1;
 
+  /** The notices' panel, its title and the rail's item that opens it. */
+  private static final String NOTICES = "Notices";
+
   /**
    * The rail along the main window's left edge: Workspace and Notices, which open in the sidebar,
    * and the settings at its bottom. The statement log stays in the status line, which shows whether
    * it is open.
    */
   private static El rail(State s, boolean modal) {
-    var notices = Rail.item(Symbol.ALERT, "Notices");
+    var notices = Rail.item(Symbol.ALERT, NOTICES);
     if (!s.notices.isEmpty()) {
       boolean failed = s.notices.stream().anyMatch(State.Notice::failure);
       notices = notices.count(
@@ -571,7 +574,7 @@ final class Frame {
   /** The notices of what finishing something on a console's session did, or that there are none. */
   private static El noticesPanel(State s) {
     return Card.flush(
-            Card.toolbar("Notices", null),
+            Card.toolbar(NOTICES, null),
             s.notices.isEmpty()
                 ? emptyState(
                     Symbol.ALERT,
@@ -643,7 +646,7 @@ final class Frame {
   private static El notices(State s) {
     Theme t = Theme.CURRENT.get();
     int shown = s.notices.getLast().number(); // the newest this view shows
-    var list = col().gap(t.space().s()).key("notices").label("Notices");
+    var list = col().gap(t.space().s()).key("notices").label(NOTICES);
     for (var notice : s.notices.reversed()) {
       list.child(Callout.callout(
               notice.failure() ? Callout.Kind.DANGER : Callout.Kind.WARNING,
@@ -993,6 +996,13 @@ final class Frame {
 
   /** Gives the focus to the tree of the workspace. */
   private static void focusTree(State s) {
+    if (s.panel != WORKSPACE_PANEL) {
+      // The tree is built only while Workspace is open: open it, and focus it once it is built.
+      s.panel = WORKSPACE_PANEL;
+      s.app.invalidate();
+      s.app.after(0, () -> focusTree(s));
+      return;
+    }
     focus(s.app, find(s.app.tree(), "connections"));
   }
 
