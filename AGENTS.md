@@ -4,10 +4,11 @@ A database manager for the desktop: connect to databases, browse their schemas, 
 and edit data. It is written in Java and draws its windows with
 [rethinkj UI](https://ui.rethinkj.com), a native, GPU-rendered UI framework, whose first app it is.
 
-Status: early. The app opens a frameless window with its menus, the workspace beside empty tabs, and
-a status line that counts the open connections and the consoles that may hold uncommitted work, and
-shows the version, which opens About; connections can be created, edited, duplicated and deleted,
-with their passwords in the system keyring and the rest in the workspace (`workspace.json`), a tree
+Status: early. The app opens a frameless window with its menus behind a button in its title bar (or
+F10), the workspace beside empty tabs, and a status line that counts the open connections and the
+consoles that may hold uncommitted work, and shows the version, which opens About; connections can
+be created, edited, duplicated and deleted, with their passwords in the system keyring and the rest
+in the workspace (`workspace.json`), a tree
 of folders and connections, which the first start fills from an earlier version's `connections.json`
 where it is missing, and tested from their dialog, which downloads the JDBC driver from Maven
 Central after asking: the recommended version, or one the connection chose from the repository's

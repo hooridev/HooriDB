@@ -1,6 +1,7 @@
 package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
+import static com.rethinkj.ui.El.el;
 import static com.rethinkj.ui.El.row;
 import static com.rethinkj.ui.kit.Button.button;
 import static com.rethinkj.ui.kit.EmptyState.emptyState;
@@ -12,6 +13,8 @@ import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Len;
+import com.rethinkj.ui.Style;
+import com.rethinkj.ui.WindowState;
 import com.rethinkj.ui.kit.AppIcon;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
@@ -23,7 +26,6 @@ import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Markdown;
 import com.rethinkj.ui.kit.Menu;
-import com.rethinkj.ui.kit.MenuBar;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Properties;
 import com.rethinkj.ui.kit.Split;
@@ -73,14 +75,9 @@ final class Frame {
         .hFull()
         .fill(t.surface().window())
         .background(wash(s, main))
-        .onKey(keys(MenuBar.keys(s.bar, menus), s.bar, s.palette(main), modal, tabs))
-        .onKeyUp(MenuBar.keysUp(s.bar, menus))
+        .onKey(keys(mainMenuKeys(s.mainMenu, menus), s.mainMenu, s.palette(main), modal, tabs))
         .child(TitleBar.titleBar(
-                icon(),
-                HooriDb.NAME,
-                switcher(s, main, modal, MenuBar.menuBar(s.bar, menus)),
-                null,
-                List.of())
+                null, null, switcher(s, main, modal, mainMenu(s, menus)), null, List.of())
             .fill(Colors.TRANSPARENT))
         .child(s.logPanel
             .around(
@@ -145,14 +142,14 @@ final class Frame {
 
   /**
    * A window's keys: the tabs' first, also while the focus is outside them, as in the tree, so that
-   * they go through the tabs as inside them, closing the menu open in the bar; then its menus'
+   * they go through the tabs as inside them, closing the main menu; then its menus'
    * combinations, and the palette's own while no dialog is open. None of the tabs' while empty.
    *
-   * @param bar the window's menu bar, null for a window without one
+   * @param mainMenu the window's main menu, null for a window without one
    */
   private static Predicate<Key> keys(
       Predicate<Key> menus,
-      MenuBar.State bar,
+      Menu.State mainMenu,
       CommandPalette.State palette,
       boolean modal,
       El tabs) {
@@ -165,8 +162,8 @@ final class Frame {
           if (!ofTabs.test(k)) {
             return false;
           }
-          if (bar != null) {
-            bar.close();
+          if (mainMenu != null) {
+            mainMenu.close();
           }
           return true;
         })
@@ -297,16 +294,56 @@ final class Frame {
         Len.ZERO, Len.ZERO, Len.percent(1), Len.percent(1), glow.inner(), glow.outer());
   }
 
+  /** The main window's menus behind a button at the start of its title bar. */
+  private static El mainMenu(State s, List<Menu.Item> menus) {
+    return Menu.dropdown(
+        Button.icon(Button.Variant.GHOST, Symbol.NAVIGATION, "Main menu", s.mainMenu::toggle)
+            .key("main-menu"),
+        s.mainMenu,
+        menus);
+  }
+
+  /** The menus' combinations, and F10, which opens or closes the main menu. */
+  private static Predicate<Key> mainMenuKeys(Menu.State mainMenu, List<Menu.Item> menus) {
+    return Menu.shortcuts(menus).or(k -> {
+      if (!k.name().equals("F10") || k.modifiers() != 0) {
+        return false;
+      }
+      if (mainMenu.isOpen()) {
+        mainMenu.close();
+      } else {
+        mainMenu.openByKey();
+      }
+      return true;
+    });
+  }
+
   /**
-   * The parts at the start of the main window's title bar: the menu bar, then a switcher of the
-   * active tab's connection, with the tree's mark of it and the tree's menu of it.
+   * HooriDB's icon and name after the main menu, as a title bar's own title, which comes first,
+   * muted while the window is inactive.
    */
-  private static List<El> switcher(State s, TabGroups.Group<Tab> group, boolean modal, El menuBar) {
+  private static El brand() {
+    Theme t = Theme.CURRENT.get();
+    int color =
+        WindowState.CURRENT.get().active() ? t.text().primary() : t.text().muted();
+    return row()
+        .gap(t.space().m())
+        .align(Style.Align.CENTER)
+        .shrink(0)
+        .child(el().size(t.size().icon(), t.size().icon()).shrink(0).child(icon()))
+        .child(label(Label.Variant.STRONG, HooriDb.NAME).color(color));
+  }
+
+  /**
+   * The parts at the start of the main window's title bar: the main menu, HooriDB's name, then a
+   * switcher of the active tab's connection, with the tree's mark of it and the tree's menu of it.
+   */
+  private static List<El> switcher(State s, TabGroups.Group<Tab> group, boolean modal, El menu) {
     var id = connection(group.activeTab());
     var profile = id == null ? null : s.profile(id);
     if (profile == null) {
       s.connectionMenu.close();
-      return List.of(menuBar);
+      return List.of(menu, brand());
     }
     var node = new Node.Connection(id);
     El switcher = Button.menu(
@@ -316,7 +353,7 @@ final class Frame {
             modal ? List.of() : s.catalog.items(s, node),
             Button.options().mark(new CatalogModel(Theme.CURRENT.get(), s).connection(node)))
         .key("connection-switcher");
-    return List.of(menuBar, switcher);
+    return List.of(menu, brand(), switcher);
   }
 
   /** The app's icon before a title bar's title, as the window's. */
@@ -752,7 +789,7 @@ final class Frame {
         group == s.tabs.main().active() && s.loaded && !s.workspace().entries().isEmpty();
     return List.of(
         Menu.submenu(
-            "&File",
+            "File",
             List.of(
                 Menu.item(
                         "New connection…",
@@ -789,7 +826,7 @@ final class Frame {
                 Menu.separator(),
                 Menu.item("Exit", s::quit))),
         Menu.submenu(
-            "&View",
+            "View",
             List.of(
                 Menu.item("Command palette…", modal ? null : palette::open)
                     .icon(Symbol.SEARCH)
@@ -798,7 +835,7 @@ final class Frame {
                     .icon(Symbol.TEXT_BULLET_LIST_LTR)
                     .checked(s.logPanel.open))),
         Menu.submenu(
-            "&Go",
+            "Go",
             List.of(
                 Menu.item("Go to table…", modal ? null : () -> palette.open(GoTo.PREFIX))
                     .icon(Symbol.TABLE)
@@ -816,7 +853,7 @@ final class Frame {
                 Menu.item("Tab content", close == null ? null : () -> focusContent(s, group))
                     .shortcut(Key.CONTROL, "1"))),
         Menu.submenu(
-            "&Help",
+            "Help",
             List.of(
                 Menu.item(
                     "Restart to update",

@@ -54,6 +54,10 @@ class ConsoleHistoryTest {
   static final String SAVED = "frame\nadvance 1.5\nframe\n" + SETTLE; // past the pause after typing
   static final String HISTORY = "press role=button label=\"History\"\nframe\nadvance 1\nframe\n";
   static final String EXIT = """
+      press #main-menu
+      frame
+      advance 1
+      frame
       press role=menuitem label="File"
       frame
       advance 0.3

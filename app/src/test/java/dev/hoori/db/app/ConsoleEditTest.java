@@ -272,8 +272,9 @@ class ConsoleEditTest {
     c.run(app, "press #answer-cancel\nframe\n" + OPENED);
     assertEquals(null, app.state().dialogs.deleting);
 
-    String exit = "press role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
-        + "press role=menuitem label=\"Exit\"\nframe\n" + OPENED;
+    String exit =
+        "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
+            + "press role=menuitem label=\"Exit\"\nframe\n" + OPENED;
     c.run(app, exit + "snap exit-asked\n");
     assertTrue(c.tree("exit-asked").contains("Discard 1 change?"), c.tree("exit-asked"));
     c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE);

@@ -109,7 +109,7 @@ class StatementLogTest {
     var app = shop();
     c.run(
         app,
-        "press role=menuitem label=\"View\"\nframe\nadvance 0.3\nframe\n"
+        "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"View\"\nframe\nadvance 0.3\nframe\n"
             + "press role=menuitem label=\"Statement log\"\nframe\nadvance 1\nframe\nsnap menu\n");
     assertTrue(c.tree("menu").contains("#statement-log "), c.tree("menu"));
     c.run(

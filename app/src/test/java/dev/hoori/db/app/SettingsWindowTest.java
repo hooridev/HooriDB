@@ -82,7 +82,7 @@ class SettingsWindowTest {
       assertEquals(2, app.windows().all().size());
       c.run(
           app,
-          "window main\npress role=menuitem label=\"File\"\n"
+          "window main\npress #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\n"
               + OPENED
               + "press role=menuitem label=\"Settings…\"\nframe\n");
       assertEquals(3, app.windows().all().size());
@@ -104,7 +104,7 @@ class SettingsWindowTest {
       // Exit closes all windows including Settings.
       c.run(
           app,
-          "window main\npress role=menuitem label=\"File\"\n"
+          "window main\npress #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\n"
               + OPENED
               + "press role=menuitem label=\"Exit\"\nframe\nawait\nframe\n");
       assertTrue(app.windows().all().isEmpty());

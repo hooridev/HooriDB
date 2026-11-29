@@ -194,6 +194,10 @@ class DriversTest {
   }
 
   static final String OPEN_DRIVERS = """
+      press #main-menu
+      frame
+      advance 1
+      frame
       press role=menuitem label="File"
       frame
       advance 1
@@ -396,6 +400,10 @@ class DriversTest {
     run(app, START);
     repository.opening = new CountDownLatch(1);
     run(app, """
+        press #main-menu
+        frame
+        advance 1
+        frame
         press role=menuitem label="File"
         frame
         advance 1

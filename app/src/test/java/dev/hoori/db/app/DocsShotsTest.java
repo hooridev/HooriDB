@@ -600,7 +600,8 @@ class DocsShotsTest {
     var app = app(look);
     shot(
         app,
-        START + SHOP_TREE + table("orders") + SETTLE + "press role=menuitem label=\"Help\"\n"
+        START + SHOP_TREE + table("orders") + SETTLE
+            + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Help\"\n"
             + SHOWN + "press role=menuitem label=\"About HooriDB\"\n" + SHOWN,
         "about",
         look);

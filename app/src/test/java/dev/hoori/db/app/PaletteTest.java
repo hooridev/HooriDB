@@ -162,8 +162,10 @@ class PaletteTest {
     var app = c.app(SHOP);
     c.run(
         app,
-        START + "press role=menuitem label=\"Go\"\n" + SHOWN + "snap go\n"
-            + "press role=menuitem label=\"View\"\n" + SHOWN
+        START + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Go\"\n"
+            + SHOWN + "snap go\n"
+            + "press role=menuitem label=\"View\"\n"
+            + SHOWN
             + "press role=menuitem label=\"Command palette…\"\n" + SHOWN + "snap palette\n");
     var go = c.tree("go");
     assertTrue(line(go, "role=menuitem label=\"Next tab\"").contains("disabled"), go);
@@ -381,7 +383,8 @@ class PaletteTest {
   @Test
   void aTabsKeyClosesTheMenuOpenInTheBarAndThenActs() throws Exception {
     var app = connected();
-    var go = "press role=menuitem label=\"Go\"\n" + SHOWN;
+    var go =
+        "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Go\"\n" + SHOWN;
     c.run(
         app,
         GO_TO + "type \"orders\"\nframe\nkey Enter\n" + SHOWN + SETTLE
@@ -850,7 +853,8 @@ class PaletteTest {
         SETTLE + "snap palette-read-" + look + "\n" + close + GO_TO
             + "type \"orders\"\nframe\nkey Enter\n" + SHOWN + SETTLE
             + GO_TO + "type \"stock\"\nframe\nkey Enter\n" + SHOWN + SETTLE
-            + "press role=menuitem label=\"Go\"\n" + SHOWN + "snap menu-go-" + look + "\n"
+            + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Go\"\n"
+            + SHOWN + "snap menu-go-" + look + "\n"
             + close + "press role=treeitem label=\"shop-prod\"\nframe\ntype \"ord\"\nframe\n"
             + "snap tree-find-" + look + "\n",
         app,

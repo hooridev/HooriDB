@@ -256,6 +256,10 @@ class SettingsTest {
         press role=radio label="Light"
         frame
         window main
+        press #main-menu
+        frame
+        advance 1
+        frame
         press role=menuitem label="File"
         """ + OPENED + """
         press role=menuitem label="Exit"
