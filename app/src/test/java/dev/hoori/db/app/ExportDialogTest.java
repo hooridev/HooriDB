@@ -271,7 +271,7 @@ class ExportDialogTest {
     c.run(
         app,
         "press role=treeitem label=\"orders_pkey\"\nframe\n"
-            + "press role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
+            + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
             + "press role=menuitem label=\"Export to SQL…\"\nframe\n" + SETTLE + "snap index\n");
     assertTrue(c.tree("index").contains("\"Export shop.public to SQL\""), c.tree("index"));
   }
@@ -288,7 +288,7 @@ class ExportDialogTest {
     c.run(
         app,
         "press role=treeitem label=\"accounts\"\nframe\n"
-            + "press role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
+            + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
             + "press role=menuitem label=\"Export to SQL…\"\nframe\n" + SETTLE + "snap mysql\n");
     var tree = c.tree("mysql");
     assertTrue(tree.contains("\"Export legacy to SQL\""), tree);
