@@ -56,5 +56,6 @@ class ParametersTest {
   @Test
   void leavesArraySlicesAlone() {
     assertEquals(List.of(), Parameters.names("SELECT vals[:upper] FROM t", POSTGRESQL));
+    assertEquals(List.of(), Parameters.names("SELECT vals[ :upper] FROM t", POSTGRESQL));
   }
 }

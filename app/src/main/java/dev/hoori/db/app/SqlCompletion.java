@@ -13,6 +13,7 @@ import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Keywords;
 import dev.hoori.db.core.sql.Names;
 import dev.hoori.db.core.sql.Ranking;
+import dev.hoori.db.core.sql.Statements;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -218,19 +219,29 @@ record SqlCompletion() implements Suggestions.Strategy {
         replaceFrom = qStart;
       }
     }
-    // Only a projection's star: after SELECT, DISTINCT or a comma, not count(*) or a product.
-    int before = replaceFrom;
-    while (before > 0 && Character.isWhitespace(statement.charAt(before - 1))) {
+    // Only a projection's star: after SELECT, DISTINCT, ALL or a comma, not count(*) or a
+    // product; comments before it count as white space.
+    var code = new StringBuilder(statement.substring(0, replaceFrom));
+    for (var piece : Statements.pieces(code.toString(), known.provider)) {
+      if (piece.kind() == Statements.Piece.Kind.COMMENT) {
+        for (int i = piece.start(); i < piece.end(); i++) {
+          code.setCharAt(i, ' ');
+        }
+      }
+    }
+    int before = code.length();
+    while (before > 0 && Character.isWhitespace(code.charAt(before - 1))) {
       before--;
     }
     int word = before;
-    while (word > 0 && Character.isLetter(statement.charAt(word - 1))) {
+    while (word > 0 && Character.isLetter(code.charAt(word - 1))) {
       word--;
     }
-    var previous = statement.substring(word, before);
-    if (!(before > 0 && statement.charAt(before - 1) == ',')
+    var previous = code.substring(word, before);
+    if (!(before > 0 && code.charAt(before - 1) == ',')
         && !previous.equalsIgnoreCase("SELECT")
-        && !previous.equalsIgnoreCase("DISTINCT")) {
+        && !previous.equalsIgnoreCase("DISTINCT")
+        && !previous.equalsIgnoreCase("ALL")) {
       return;
     }
     var expanded = new ArrayList<String>();

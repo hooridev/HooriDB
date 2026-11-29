@@ -56,7 +56,11 @@ public final class Parameters {
         boolean precededByColon = pos > 0 && sql.charAt(pos - 1) == ':';
         boolean followedByColon = pos + 1 < sql.length() && sql.charAt(pos + 1) == ':';
         boolean precededByWord = pos > 0 && isIdentChar(sql.charAt(pos - 1));
-        boolean slice = pos > 0 && sql.charAt(pos - 1) == '[';
+        int back = pos;
+        while (back > 0 && Character.isWhitespace(sql.charAt(back - 1))) {
+          back--;
+        }
+        boolean slice = back > 0 && sql.charAt(back - 1) == '[';
         if (!precededByColon && !followedByColon && !precededByWord && !slice) {
           int end = readIdent(sql, pieces, i + 1);
           if (end > i + 1) {

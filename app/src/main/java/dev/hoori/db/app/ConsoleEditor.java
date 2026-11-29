@@ -102,6 +102,8 @@ final class ConsoleEditor {
   private String checkedText; // last text live checks ran on
   private Provider checkedProvider; // last provider live checks ran for
   private long checkedCatalog = -1; // cached catalog version for unknown-column checks
+  // Unknown-column findings by statement text, for that catalog version and provider.
+  private final Map<String, List<Checks.Finding>> columnFindings = new HashMap<>();
   private final Map<String, Table> navigable = new HashMap<>(); // targets handed to onOpen
   private final Completion.State completion = new Completion.State().openAfter(".");
   private Described described; // the highlighted completion's documentation, or null
@@ -248,16 +250,28 @@ final class ConsoleEditor {
 
   private void updateLiveChecks(State s, Provider provider) {
     var live = tab.id == null ? null : s.catalog.live(tab.id);
-    long catalogVersion = live == null ? -1 : (live.forgetting << 20) + live.levels.size();
+    // Levels read, not held: a table's columns arriving turn its Reading into Read.
+    long catalogVersion = live == null
+        ? -1
+        : (live.forgetting << 20)
+            + live.levels.values().stream()
+                .filter(CatalogTree.Read.class::isInstance)
+                .count();
     if (tab.text.equals(checkedText)
         && provider == checkedProvider
         && catalogVersion == checkedCatalog) {
       return;
     }
+    if (provider != checkedProvider
+        || catalogVersion != checkedCatalog
+        || columnFindings.size() > 256) {
+      columnFindings.clear();
+    }
     checkedText = tab.text;
     checkedProvider = provider;
     checkedCatalog = catalogVersion;
-    var findings = Checks.check(tab.text, provider, ref -> cachedColumns(s, live, provider, ref));
+    var findings = Checks.check(
+        tab.text, provider, ref -> cachedColumns(s, live, provider, ref), columnFindings);
     if (findings.isEmpty()) {
       tab.editor.noMarkup(LIVE_LAYER);
       return;
@@ -280,6 +294,7 @@ final class ConsoleEditor {
       checkedText = null;
       checkedProvider = null;
       checkedCatalog = -1;
+      columnFindings.clear();
     }
   }
 

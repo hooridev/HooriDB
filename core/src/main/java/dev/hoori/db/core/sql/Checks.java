@@ -4,8 +4,10 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Statements.Piece;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Function;
 
 /**
@@ -39,6 +41,20 @@ public final class Checks {
    */
   public static List<Finding> check(
       String text, Provider provider, Function<Context.Reference, List<String>> cachedColumns) {
+    return check(text, provider, cachedColumns, new HashMap<>());
+  }
+
+  /**
+   * As {@link #check(String, Provider, Function)}, with {@code known} the unknown-column findings
+   * of each statement's text, from its start, that an earlier check found: typing changes one
+   * statement, and only that one is checked against the catalog again. The caller empties it where
+   * the columns or the provider change.
+   */
+  public static List<Finding> check(
+      String text,
+      Provider provider,
+      Function<Context.Reference, List<String>> cachedColumns,
+      Map<String, List<Finding>> known) {
     if (text == null || text.isEmpty() || provider == null || text.length() > MAX_LENGTH) {
       return List.of();
     }
@@ -55,7 +71,15 @@ public final class Checks {
       // shortcut: each qualified column parses its statement again, so long ones go unchecked;
       // parse once per statement if long statements need the check.
       if (cachedColumns != null && !hasUnclosed && sql.length() <= COLUMNS_MAX_LENGTH) {
-        checkUnknownColumns(sql, stmt.start(), provider, cachedColumns, findings);
+        var columns = known.computeIfAbsent(sql, one -> {
+          var found = new ArrayList<Finding>();
+          checkUnknownColumns(one, 0, provider, cachedColumns, found);
+          return List.copyOf(found);
+        });
+        for (var f : columns) {
+          findings.add(new Finding(
+              f.start() + stmt.start(), f.end() + stmt.start(), f.level(), f.message()));
+        }
       }
     }
     return List.copyOf(findings);
