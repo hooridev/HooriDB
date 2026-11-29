@@ -60,7 +60,7 @@ public final class Parameters {
         while (back > 0 && Character.isWhitespace(sql.charAt(back - 1))) {
           back--;
         }
-        boolean slice = back > 0 && sql.charAt(back - 1) == '[';
+        boolean slice = back > 0 && sql.charAt(back - 1) == '[' && !afterArray(sql, back - 1);
         if (!precededByColon && !followedByColon && !precededByWord && !slice) {
           int end = readIdent(sql, pieces, i + 1);
           if (end > i + 1) {
@@ -137,6 +137,19 @@ public final class Parameters {
     boolean escapeBackslash = provider != null && provider.dialect().syntax().backslashEscapes();
     var escaped = escapeBackslash ? raw.replace("\\", "\\\\") : raw;
     return "'" + escaped.replace("'", "''") + "'";
+  }
+
+  /** Whether the {@code [} at {@code bracket} opens an {@code ARRAY[…]} constructor. */
+  private static boolean afterArray(String sql, int bracket) {
+    int end = bracket;
+    while (end > 0 && Character.isWhitespace(sql.charAt(end - 1))) {
+      end--;
+    }
+    int start = end;
+    while (start > 0 && isIdentChar(sql.charAt(start - 1))) {
+      start--;
+    }
+    return sql.substring(start, end).equalsIgnoreCase("ARRAY");
   }
 
   /** Whether {@code text} is a single string literal, as {@code 'it''s'}, and nothing more. */

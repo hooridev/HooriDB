@@ -31,6 +31,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * What a console's editor shows beyond the kit's: the place of the last run's error in its own
@@ -102,6 +103,7 @@ final class ConsoleEditor {
   private String checkedText; // last text live checks ran on
   private Provider checkedProvider; // last provider live checks ran for
   private long checkedCatalog = -1; // cached catalog version for unknown-column checks
+  private String checkedDatabase; // the console's database the checks last ran on
   // Unknown-column findings by statement text, for that catalog version and provider.
   private final Map<String, List<Checks.Finding>> columnFindings = new HashMap<>();
   private final Map<String, Table> navigable = new HashMap<>(); // targets handed to onOpen
@@ -259,14 +261,17 @@ final class ConsoleEditor {
                 .count();
     if (tab.text.equals(checkedText)
         && provider == checkedProvider
-        && catalogVersion == checkedCatalog) {
+        && catalogVersion == checkedCatalog
+        && Objects.equals(tab.database, checkedDatabase)) {
       return;
     }
     if (provider != checkedProvider
         || catalogVersion != checkedCatalog
+        || !Objects.equals(tab.database, checkedDatabase)
         || columnFindings.size() > 256) {
       columnFindings.clear();
     }
+    checkedDatabase = tab.database;
     checkedText = tab.text;
     checkedProvider = provider;
     checkedCatalog = catalogVersion;
@@ -294,6 +299,7 @@ final class ConsoleEditor {
       checkedText = null;
       checkedProvider = null;
       checkedCatalog = -1;
+      checkedDatabase = null;
       columnFindings.clear();
     }
   }

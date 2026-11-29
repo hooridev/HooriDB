@@ -1091,6 +1091,14 @@ class ConsoleTest {
         tree);
   }
 
+  /** Explain on a console whose connection is not open opens it and then asks for the plan. */
+  @Test
+  void anExplainWaitsForTheConnection() throws Exception {
+    var app = console(SHOP);
+    c.run(app, type(COUNT) + "press #explain\nframe\n" + SETTLE + SETTLE + "snap waited\n");
+    assertTrue(servers.calls.contains("explain " + PG + " " + COUNT), servers.calls.toString());
+  }
+
   /**
    * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
    * names; skipped without it.

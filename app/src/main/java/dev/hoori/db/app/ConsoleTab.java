@@ -23,6 +23,7 @@ import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.HistoryEntry;
 import dev.hoori.db.core.connection.HistoryEntry.Outcome;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.StoredConsole;
 import dev.hoori.db.core.connection.Workspace;
@@ -385,6 +386,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   Confirm confirming;
   ParameterPrompt parameterPrompt;
   final Map<String, String> lastParameters = new HashMap<>();
+  private String explainWaiting; // the statement Explain asked for while the connection opened
   String said; // what the tab says for a while in its status line, or null
   private int says;
   // Auto-commit as the session last had it from the server, or what the next session takes.
@@ -867,6 +869,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       explain(s, provider, params.isEmpty() ? one : Parameters.bind(one, provider, params));
       return;
     }
+    explainWaiting = null; // a run takes its place
     var sql = help.sent(text, from, chosen); // where an error of each is, from now on
     if (!params.isEmpty() && provider != null) {
       sql = sql.stream()
@@ -914,17 +917,32 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * console's session, transaction, history and gutter markers stay as they were.
    */
   private void explain(State s, Provider provider, String sql) {
+    explainWaiting = null;
+    if (closed) {
+      return;
+    }
+    if (provider != null && (!s.catalog.connected(id) || picks(s))) {
+      explainWaiting = sql; // asked once the connection and its databases are there
+      if (!s.catalog.active(id)) {
+        s.catalog.connect(s, id); // as a run does
+        askHere(s);
+      }
+      return;
+    }
+    // The planner of a server without a connection per database stays on the last one it was
+    // put on, maybe another console's: without a database of its own, unqualified names would
+    // be planned there.
+    if (provider != null
+        && database.isEmpty()
+        && !provider.supports(Capability.CONNECTION_PER_DATABASE, ServerVersion.UNKNOWN)) {
+      log.add(new Logged(Level.ERROR, brief(sql), null, "No plan: choose a database first"));
+      return;
+    }
     var planner = provider == null || !Language.of(provider).estimates()
         ? null
         : s.catalog.planner(s, id, database);
     if (planner == null) {
-      var why = "No plan: the connection is not open";
-      if (provider != null && !s.catalog.connected(id) && !s.catalog.active(id)) {
-        s.catalog.connect(s, id); // as a run does, so that Explain works once it is open
-        askHere(s);
-        why += "; it opens now";
-      }
-      log.add(new Logged(Level.ERROR, brief(sql), null, why));
+      log.add(new Logged(Level.ERROR, brief(sql), null, "No plan: the connection is not open"));
       return;
     }
     clearUnpinned();
@@ -959,10 +977,20 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           if (closed || error instanceof InterruptedException) {
             return;
           }
-          problem = heard("No plan", State.messageOf(error));
+          // Checked against the password of the connection the plan was asked on.
+          var live = s.catalog.live(id);
+          problem = new Problem(
+              "No plan", words(live == null ? null : live.password, State.messageOf(error)));
           log.add(new Logged(Level.ERROR, brief(sql), null, problem.title()));
           shown = null;
         });
+  }
+
+  /** An Explain that waited for the connection asks for its plan now that it can. */
+  private void explainWaited(State s) {
+    if (explainWaiting != null && s.catalog.connected(id) && !picks(s)) {
+      explain(s, provider(s), explainWaiting);
+    }
   }
 
   /** Runs on where it can, waits for the tree's connection where it connects, else is stranded. */
@@ -978,6 +1006,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** The tree's connection connected: what waited for it runs; what was stranded is let go. */
   void connected(State s) {
+    explainWaited(s);
     switch (activity) {
       case Waiting _ -> {
         if (picks(s)) {
@@ -997,6 +1026,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   /** The tree read the connection's databases, or could not: what waited for them goes on. */
   void databasesRead(State s) {
     take(s);
+    explainWaited(s);
     if (activity instanceof Waiting) {
       activity = new Idle();
       follow(s);
