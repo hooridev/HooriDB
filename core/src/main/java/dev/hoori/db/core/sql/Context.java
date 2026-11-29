@@ -123,6 +123,7 @@ public record Context(
   private static final String LATERAL = "LATERAL";
   private static final String FETCH = "FETCH";
   private static final String UPDATE = "UPDATE";
+  private static final String VALUES = "VALUES";
   // Words that start a clause, so they are not taken for an alias without AS, nor for a condition
   // after ON.
   private static final Set<String> CLAUSES = Set.of(
@@ -148,7 +149,7 @@ public record Context(
       WINDOW,
       "FOR",
       "SET",
-      "VALUES",
+      VALUES,
       "RETURNING",
       LATERAL,
       "STRAIGHT_JOIN",
@@ -773,7 +774,7 @@ public record Context(
       case HAVING -> Clause.HAVING;
       case GROUP -> i + 1 >= limit || word(tokens, i + 1, "BY") ? Clause.GROUP_BY : current;
       case ORDER -> i + 1 >= limit || word(tokens, i + 1, "BY") ? Clause.ORDER_BY : current;
-      case "INSERT", "VALUES" -> Clause.NONE;
+      case "INSERT", VALUES -> Clause.NONE;
       case UPDATE -> introduces(tokens, i) ? Clause.FROM : current;
       case "SET" -> sawUpdate ? Clause.SET : current;
       default -> current;
@@ -783,7 +784,7 @@ public record Context(
   // Whether an INSERT's column list may still come after the word: from INSERT until its source,
   // VALUES or a SELECT, whose parentheses are no column list.
   private static boolean insertsAfter(String upper, boolean before) {
-    return upper.equals("INSERT") || before && !upper.equals("VALUES") && !upper.equals(SELECT);
+    return upper.equals("INSERT") || before && !upper.equals(VALUES) && !upper.equals(SELECT);
   }
 
   // The columns an INSERT's list, open at insertOpen, already names, but the one at the cursor.

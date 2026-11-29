@@ -31,17 +31,25 @@ public final class Export {
   public static String refusal(List<List<Object>> rows, boolean sql) {
     for (var row : rows) {
       for (var value : row) {
-        if (value instanceof Cut || value instanceof Binary b && b.cut()) {
-          return "some values were read only in part";
-        }
-        if (sql && value instanceof Binary) {
-          return "binary data cannot be written as SQL text";
-        }
-        // A client such as mysql ends a quoted string at a NUL character.
-        if (sql && value instanceof String text && text.indexOf('\0') >= 0) {
-          return "a text holds a NUL character, which SQL text cannot carry";
+        var why = refusal(value, sql);
+        if (why != null) {
+          return why;
         }
       }
+    }
+    return null;
+  }
+
+  private static String refusal(Object value, boolean sql) {
+    if (value instanceof Cut || value instanceof Binary b && b.cut()) {
+      return "some values were read only in part";
+    }
+    if (sql && value instanceof Binary) {
+      return "binary data cannot be written as SQL text";
+    }
+    // A client such as mysql ends a quoted string at a NUL character.
+    if (sql && value instanceof String text && text.indexOf('\0') >= 0) {
+      return "a text holds a NUL character, which SQL text cannot carry";
     }
     return null;
   }
