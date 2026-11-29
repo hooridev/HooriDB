@@ -291,6 +291,7 @@ final class Frame {
       case TableTab x -> x.id;
       case ConsoleTab x -> x.id;
       case MonitorTab x -> x.id;
+      case SyncTab x -> x.id;
     };
   }
 
