@@ -316,7 +316,7 @@ final class ConsoleEditor {
   // Looks up already-cached columns for a table reference without starting any background read.
   private List<String> cachedColumns(State s, Live live, Provider provider, Context.Reference ref) {
     if (live == null || tab.id == null) {
-      return null;
+      return List.of();
     }
     boolean exact = provider.dialect().syntax().caseSensitiveNames();
     Table matched = null;
@@ -329,15 +329,15 @@ final class ConsoleEditor {
         continue;
       }
       if (matched != null) {
-        return null; // ambiguous across multiple cached schemas; do not guess
+        return List.of(); // ambiguous across multiple cached schemas; do not guess
       }
       matched = table;
     }
     if (matched == null) {
-      return null;
+      return List.of();
     }
     var cols = s.catalog.columns(tab.id, matched);
-    return cols == null ? null : cols.stream().map(Column::name).toList();
+    return cols == null ? List.of() : cols.stream().map(Column::name).toList();
   }
 
   /** Whether a reference names the table, in the database where one is chosen. */

@@ -1044,10 +1044,14 @@ class ConsoleTest {
     assertEquals("paid", tab(app).lastParameters.get("status"));
 
     // 2. Result export copies CSV to the clipboard.
-    c.run(
-        app,
-        "press #export\nframe\nadvance 1\nframe\n"
-            + "press role=menuitem label=\"Copy as CSV\"\nframe\n");
+    c.run(app, """
+        press #export
+        frame
+        advance 1
+        frame
+        press role=menuitem label="Copy as CSV"
+        frame
+        """);
     assertEquals("id,status\n101,paid\n102,paid", app.clipboard().read());
 
     // 3. Explain asks the planner with remembered parameters and shows the Plan tree.

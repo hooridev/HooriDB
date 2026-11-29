@@ -82,17 +82,18 @@ public final class Ranking {
     char want = lowerTyped.charAt(ti);
     int n = candidate.length();
     // Contiguous continuation from the previously matched character.
-    if (contiguous && ci < n && Character.toLowerCase(candidate.charAt(ci)) == want) {
-      if (matchBoundary(candidate, lowerTyped, ci + 1, ti + 1, true, failed)) {
-        return true;
-      }
+    if (contiguous
+        && ci < n
+        && Character.toLowerCase(candidate.charAt(ci)) == want
+        && matchBoundary(candidate, lowerTyped, ci + 1, ti + 1, true, failed)) {
+      return true;
     }
     // Jump to the next word boundary matching want.
     for (int i = ci; i < n; i++) {
-      if (isWordStart(candidate, i) && Character.toLowerCase(candidate.charAt(i)) == want) {
-        if (matchBoundary(candidate, lowerTyped, i + 1, ti + 1, true, failed)) {
-          return true;
-        }
+      if (isWordStart(candidate, i)
+          && Character.toLowerCase(candidate.charAt(i)) == want
+          && matchBoundary(candidate, lowerTyped, i + 1, ti + 1, true, failed)) {
+        return true;
       }
     }
     if (contiguous) {

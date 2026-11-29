@@ -49,14 +49,11 @@ public final class Parameters {
         i++;
         continue;
       }
-      char c = sql.charAt(piece.start());
-      if (c == ':') {
-        i = colonParameter(sql, pieces, i, found);
-      } else if (c == '$') {
-        i = braceParameter(sql, pieces, i, found);
-      } else {
-        i++;
-      }
+      i = switch (sql.charAt(piece.start())) {
+        case ':' -> colonParameter(sql, pieces, i, found);
+        case '$' -> braceParameter(sql, pieces, i, found);
+        default -> i + 1;
+      };
     }
     return List.copyOf(found);
   }

@@ -429,7 +429,7 @@ public record Context(
     // [queryStart, end), scan this scope for outer tables and descend into the subquery.
     if (cursor >= queryStart && cursor <= end) {
       var sub = enclosingSubquery(tokens, queryStart, end, cursor);
-      if (sub != null) {
+      if (sub.length == 2) {
         var outerScan = scan(tokens, reserved, null, queryStart, end, -1, -1);
         var nextOuter = new ArrayList<Reference>(outerScan.tables.size() + outerTables.size());
         nextOuter.addAll(outerScan.tables);
@@ -565,7 +565,7 @@ public record Context(
       }
       i++;
     }
-    return null;
+    return new int[0];
   }
 
   // Whether the tokens at from (ignoring nested opening parentheses) begin a SELECT or WITH query.
@@ -961,11 +961,14 @@ public record Context(
       List<Virtual> derived) {
     int depth = 0;
     boolean inFrom = false;
+    int skipTo = start; // past a nested subquery, whose inner tables stay out of the outer scope
     for (int i = start; i < end; i++) {
       var token = tokens.get(i);
+      if (i < skipTo) {
+        continue;
+      }
       if (token.kind() == Kind.OPEN && startsQuery(tokens, i + 1, end)) {
-        // Skip nested subqueries so their inner tables do not leak into the outer scope.
-        i = skipParens(tokens, i, end) - 1;
+        skipTo = skipParens(tokens, i, end);
         continue;
       }
       depth = Math.max(0, depth + nesting(token));

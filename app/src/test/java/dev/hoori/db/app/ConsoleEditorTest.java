@@ -1552,12 +1552,18 @@ class ConsoleEditorTest {
             + "move #line-0\nframe\npress #fold-line-0\nframe\nsnap folded\n");
     assertTrue(console.c.tree("folded").contains("#fold-0"), console.c.tree("folded"));
     // Unfold, then jump between statements with Ctrl+Alt+ArrowDown and Ctrl+Alt+ArrowUp.
-    console.c.run(
-        app,
-        "press #fold-0\nframe\n"
-            + "key Home control\nframe\n"
-            + "key ArrowDown control alt\nframe\nsnap nextStmt\n"
-            + "key ArrowUp control alt\nframe\nsnap prevStmt\n");
+    console.c.run(app, """
+        press #fold-0
+        frame
+        key Home control
+        frame
+        key ArrowDown control alt
+        frame
+        snap nextStmt
+        key ArrowUp control alt
+        frame
+        snap prevStmt
+        """);
     assertEquals(
         String.valueOf(multi.indexOf("SELECT id\nFROM customers")),
         caret(console.c.tree("nextStmt")));

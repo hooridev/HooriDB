@@ -22,9 +22,10 @@ class ExportTest {
   @Test
   void formatsCsvJsonMarkdownAndSqlInserts() {
     var csv = Export.csv(COLS, ROWS, Object::toString);
-    assertEquals(
-        "id,name,total,active\n" + "1,\"Ada, \"\"L\"\"\",19.50,true\n" + "2,O'Brien | Co,,false",
-        csv);
+    assertEquals("""
+        id,name,total,active
+        1,"Ada, ""L\""",19.50,true
+        2,O'Brien | Co,,false""", csv);
 
     var json = Export.json(COLS, ROWS, Object::toString);
     assertTrue(json.contains("\"id\" : 1"));

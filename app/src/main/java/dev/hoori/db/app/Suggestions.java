@@ -169,10 +169,8 @@ final class Suggestions {
     var around = tab.statements(language, provider).around(caret);
     var statement = text.substring(around.start(), around.end());
     entries = make(
-        s,
         language,
-        provider,
-        tab.database,
+        new Known(s, provider, tab.database, language.completion().exactNames(provider)),
         statement,
         caret - around.start(),
         word,
@@ -204,7 +202,14 @@ final class Suggestions {
     if (!same) {
       askAgain();
     }
-    entries = make(s, Language.of(provider), provider, database, statement, at, word, 0);
+    var language = Language.of(provider);
+    entries = make(
+        language,
+        new Known(s, provider, database, language.completion().exactNames(provider)),
+        statement,
+        at,
+        word,
+        0);
     made++;
     madeFor = statement;
     madeAt = at;
@@ -257,16 +262,8 @@ final class Suggestions {
   }
 
   private List<Completion.Entry> make(
-      State s,
-      Language language,
-      Provider provider,
-      String database,
-      String statement,
-      int caret,
-      String word,
-      int statementOffset) {
+      Language language, Known known, String statement, int caret, String word, int offset) {
     var strategy = language.completion();
-    var known = new Known(s, provider, database, strategy.exactNames(provider));
     var ranked = Ranking.rank(
         strategy.candidates(known, statement, caret, word),
         Candidate::name,
@@ -282,8 +279,8 @@ final class Suggestions {
           boolean repeated = c.target() != null && named.getOrDefault(repeats(c), 0) >= 2;
           String insert =
               repeated && c.qualifier() != null ? c.qualifier() + "." + c.text() : c.text();
-          int from = c.from() >= 0 ? statementOffset + c.from() : -1;
-          int to = c.to() >= 0 ? statementOffset + c.to() : -1;
+          int from = c.from() >= 0 ? offset + c.from() : -1;
+          int to = c.to() >= 0 ? offset + c.to() : -1;
           return new Completion.Entry(
               c.shown(), c.symbol(), c.kind(), insert, detail(c, named), from, to, List.of());
         })

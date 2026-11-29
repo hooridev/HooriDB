@@ -114,9 +114,12 @@ record SqlCompletion() implements Suggestions.Strategy {
   private static List<Suggestions.Candidate> deduplicate(List<Suggestions.Candidate> candidates) {
     var once = new LinkedHashMap<String, Suggestions.Candidate>();
     for (var c : candidates) {
-      var of = c.target() instanceof Suggestions.Target.OfColumn(var column)
-          ? column.table() + "\0" + c.label()
-          : c.label() != null ? c.label() : "";
+      String of;
+      if (c.target() instanceof Suggestions.Target.OfColumn(var column)) {
+        of = column.table() + "\0" + c.label();
+      } else {
+        of = c.label() != null ? c.label() : "";
+      }
       once.putIfAbsent(c.text() + "\0" + c.symbol() + "\0" + of, c);
     }
     return List.copyOf(once.values());

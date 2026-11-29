@@ -68,8 +68,8 @@ public final class Checks {
     for (var stmt : split.statements()) {
       var sql = text.substring(stmt.start(), stmt.end());
       checkEveryRow(sql, stmt.start(), provider, findings);
-      // shortcut: each qualified column parses its statement again, so long ones go unchecked;
-      // parse once per statement if long statements need the check.
+      // shortcut: long statements go unchecked, as each qualified column parses its statement
+      // again. Upgrade to one parse per statement where long ones need the check.
       if (cachedColumns != null && !hasUnclosed && sql.length() <= COLUMNS_MAX_LENGTH) {
         var columns = known.computeIfAbsent(sql, one -> {
           var found = new ArrayList<Finding>();
