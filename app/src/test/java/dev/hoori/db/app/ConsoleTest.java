@@ -1103,6 +1103,24 @@ class ConsoleTest {
     assertTrue(servers.calls.contains("explain " + PG + " " + COUNT), servers.calls.toString());
   }
 
+  /** Explain shows Explaining while in flight and can be cancelled after STOP_AFTER. */
+  @Test
+  void anExplainShowsProgressAndCanBeCancelled() throws Exception {
+    var app = console(SHOP);
+    var held = servers.hold("explain " + PG + " " + COUNT);
+    c.run(
+        app,
+        open(SHOP.name()) + SETTLE + type(COUNT)
+            + "press #explain\nframe\nadvance 1\nframe\nsnap explaining\n");
+    var tree = c.tree("explaining");
+    assertTrue(tree.contains("Explaining…"), tree);
+    assertTrue(tree.contains("#cancel"), tree);
+    c.run(app, "advance 1\nframe\npress #cancel\nframe\n");
+    held.countDown();
+    c.run(app, SETTLE + "snap cancelled\n");
+    assertTrue(c.tree("cancelled").contains("Cancelled"), c.tree("cancelled"));
+  }
+
   /**
    * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
    * names; skipped without it.

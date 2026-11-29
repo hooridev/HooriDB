@@ -107,8 +107,16 @@ final class ConsoleView {
     return button(
             Button.Variant.GHOST,
             "Explain",
-            tab.firm() || tab.working() || locked != null ? null : () -> tab.explain(s),
-            Button.options().icon(Symbol.FLASH).shortcut(Key.CONTROL | Key.SHIFT, "E"))
+            tab.firm() || tab.working() || tab.explaining() || locked != null
+                ? null
+                : () -> tab.explain(s),
+            Button.options()
+                .icon(Symbol.FLASH)
+                .state(
+                    tab.explaining() && !tab.firm() && locked == null
+                        ? Button.State.BUSY
+                        : Button.State.READY)
+                .shortcut(Key.CONTROL | Key.SHIFT, "E"))
         .key("explain")
         .keepFocus();
   }
@@ -311,11 +319,12 @@ final class ConsoleView {
     if (tab.confirming != null) {
       return Label.label(Label.Variant.MUTED, "Waiting for your answer");
     }
-    if (tab.busy()) {
+    if (tab.busy() || tab.explaining()) {
       return row()
           .gap(t.space().s())
           .align(Style.Align.CENTER)
-          .child(Progress.spinner().label("Running"))
+          .child(Progress.spinner()
+              .label(tab.explaining() && !tab.working() ? "Explaining" : "Running"))
           .child(Label.label(Label.Variant.MUTED, underWay()));
     }
     return Label.label(Label.Variant.MUTED, tab.status(s)).ellipsis();
@@ -323,6 +332,9 @@ final class ConsoleView {
 
   /** What runs or waits, as the status line says it. */
   private String underWay() {
+    if (tab.explaining() && !tab.working()) {
+      return tab.explainWaiting() ? "Connecting…" : "Explaining…";
+    }
     if (tab.activity instanceof ConsoleTab.Waiting) {
       return "Connecting…";
     }

@@ -150,8 +150,6 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     final boolean ofDocuments; // from the console's language as it ran, also where none came
     final DocumentPresentation presentation;
     final ResultEdits edits = new ResultEdits();
-    boolean explainRun;
-    Provider explainProvider;
     Explain.Plan plan;
     boolean showRawPlan;
     final Set<String> closedPlanNodes = new HashSet<>();
@@ -931,6 +929,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         askHere(s);
       }
       // Asked once this connection and its databases are there; not on one opened later.
+      started(s);
       explainWaiting = sql;
       explainOn = s.catalog.live(id);
       return;
@@ -956,6 +955,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     clearUnpinned();
     stopEstimate();
     stopExplain();
+    started(s);
     var on = database;
     var asked = s.catalog.live(id); // whose password the planner's connection has
     long began = System.nanoTime();
@@ -974,8 +974,6 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
               false,
               DocumentPresentation.Mode.GRID);
           output.rows.add(List.of(plan));
-          output.explainRun = true;
-          output.explainProvider = provider;
           output.plan = Explain.parse(output.rows).orElse(null);
           outputs.add(output);
           shown = output;
@@ -2238,6 +2236,13 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       decline();
       return;
     }
+    if (explaining() && !working()) {
+      explainWaiting = null;
+      explainOn = null;
+      stopExplain();
+      say(s, CANCELLED_TEXT);
+      return;
+    }
     switch (activity) {
       case Waiting _ -> {
         activity = new Idle();
@@ -2476,6 +2481,21 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   /** Whether the call under way may change data or the transaction beyond a plain read. */
   boolean changes() {
     return writes() && !plain;
+  }
+
+  /** Whether an explicit Explain is currently waiting for a connection or running on the server. */
+  boolean explaining() {
+    return explaining != null || explainWaiting != null;
+  }
+
+  /** Whether an explicit Explain is waiting for the connection to open first. */
+  boolean explainWaiting() {
+    return explainWaiting != null;
+  }
+
+  /** Whether Explain can be triggered right now in this console. */
+  boolean canExplain(State s) {
+    return !documents(s) && !firm() && !working() && !explaining() && s.guard.locked(this) == null;
   }
 
   /** Whether something runs or waits to. */
@@ -2771,7 +2791,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * does not cancel the run it started.
    */
   private void started(State s) {
-    if (working()) {
+    if (working() || explaining()) {
       return;
     }
     int at = ++starts;
@@ -2783,7 +2803,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** Whether Run shows Cancel in its place: work that Cancel stops has run for a while. */
   boolean stoppable() {
-    return stoppable && working() && !firm();
+    return stoppable && (working() || explaining()) && !firm();
   }
 
   /** The act that waits for this console's question, or null. */

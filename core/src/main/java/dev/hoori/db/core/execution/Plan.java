@@ -29,6 +29,9 @@ public final class Plan {
    */
   public static final Duration LIMIT = Duration.ofSeconds(2);
 
+  /** How long an explicit {@link #text} explain may take before it is given up. */
+  public static final Duration EXPLAIN_LIMIT = Duration.ofSeconds(30);
+
   private Plan() {}
 
   /**
@@ -68,29 +71,24 @@ public final class Plan {
 
   /**
    * The statement's plan as the server gives it, without running it: the {@link Explain#command},
-   * JSON on PostgreSQL, MariaDB and MySQL, its rows' first cells joined by lines. It runs as {@link
-   * #rows} does, in a read-only transaction of its own that it rolls back, given up after {@link
-   * #LIMIT}.
+   * JSON on PostgreSQL, MariaDB and MySQL, its rows' first cells joined by lines. It runs in a
+   * read-only transaction of its own that it rolls back, given up after {@link #EXPLAIN_LIMIT}.
+   * Unlike background {@link #rows} estimates, an explicit explain is not refused merely because
+   * the database contains user functions.
    *
    * @param database as {@link #rows} takes it
-   * @throws QueryException as {@link #rows} throws it, and where planning may run functions that
-   *     reach beyond the transaction, where {@link #rows} gives no estimate
+   * @throws QueryException as {@link #rows} throws it
    */
   public static String text(Connection connection, Provider provider, String database, String sql)
       throws QueryException {
     return readOnly(connection, provider, database, () -> {
-      if (callsOut(connection, provider)) {
-        throw QueryException.of(
-            QueryException.Failure.OTHER,
-            "No plan: planning may run functions that reach beyond a read-only transaction");
-      }
       var explain = Explain.command(sql, provider);
       return Journal.sql(
           provider,
           Purpose.ESTIMATE,
           explain,
           text -> Outcome.rows(1),
-          () -> query(connection, provider, explain, rows -> {
+          () -> query(connection, provider, explain, EXPLAIN_LIMIT, rows -> {
             var text = new StringBuilder();
             while (rows.next()) {
               if (!text.isEmpty()) {
@@ -173,13 +171,19 @@ public final class Plan {
     return null;
   }
 
-  // The text as a plain query, read so, given up after LIMIT by the driver's own timeout.
+  // The text as a plain query, read so, given up after limit by the driver's own timeout.
   private static <T> T query(
       Connection connection, Provider provider, String sql, Query.Result<T> result)
       throws QueryException {
+    return query(connection, provider, sql, LIMIT, result);
+  }
+
+  private static <T> T query(
+      Connection connection, Provider provider, String sql, Duration limit, Query.Result<T> result)
+      throws QueryException {
     try (var statement = connection.createStatement()) {
       statement.setEscapeProcessing(false);
-      statement.setQueryTimeout((int) LIMIT.toSeconds());
+      statement.setQueryTimeout((int) limit.toSeconds());
       return Query.run(
           connection,
           provider,

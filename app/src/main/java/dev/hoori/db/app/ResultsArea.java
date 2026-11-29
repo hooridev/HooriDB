@@ -72,16 +72,17 @@ final class ResultsArea {
     Theme t = Theme.CURRENT.get();
     El note = note(s);
     boolean none = tab.outputs.isEmpty() && tab.log.isEmpty();
-    if (none && tab.working()) {
+    if (none && (tab.working() || tab.explaining())) {
+      var message = tab.activity instanceof ConsoleTab.Waiting || tab.explainWaiting()
+          ? "Connecting…"
+          : tab.explaining() && !tab.working() ? "Explaining…" : "Running…";
       return col()
           .grow(1)
           .center()
           .gap(t.space().m())
           .label("Results")
           .child(Progress.spinner())
-          .child(Label.label(
-              Label.Variant.MUTED,
-              tab.activity instanceof ConsoleTab.Waiting ? "Connecting…" : "Running…"));
+          .child(Label.label(Label.Variant.MUTED, message));
     }
     El body = none
         ? EmptyState.emptyState(

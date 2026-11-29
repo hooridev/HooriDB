@@ -85,11 +85,26 @@ public final class Explain {
   private static final String ORDERING = "ordering_operation";
   private static final String GROUPING = "grouping_operation";
 
+  /**
+   * Whether {@code sql} already begins with an {@code EXPLAIN} statement (ignoring leading
+   * whitespace and comments).
+   */
+  public static boolean isExplain(String sql, Provider provider) {
+    if (sql == null || sql.isBlank() || provider == null || provider.keepsDocuments()) {
+      return false;
+    }
+    var tokens = Tokens.of(sql, provider, Tokens.readings(provider).getFirst());
+    return !tokens.isEmpty() && tokens.getFirst().is("EXPLAIN");
+  }
+
   /** Builds a read-only {@code EXPLAIN} command for {@code sql} on {@code provider}. */
   public static String command(String sql, Provider provider) {
     var trimmed = sql.strip();
     if (trimmed.endsWith(";")) {
       trimmed = trimmed.substring(0, trimmed.length() - 1).stripTrailing();
+    }
+    if (isExplain(trimmed, provider)) {
+      return trimmed;
     }
     return provider.dialect().plan().explainJson(trimmed);
   }
