@@ -996,6 +996,78 @@ class ConsoleTest {
         .count();
   }
 
+  @Test
+  void namedParametersExplainPlanAndResultExportWorkInConsole() throws Exception {
+    var bound = "SELECT id, status FROM orders WHERE customer_id = 42 AND status = 'paid'";
+    var planJson = """
+        [
+          {
+            "Plan": {
+              "Node Type": "Seq Scan",
+              "Relation Name": "orders",
+              "Total Cost": 420.5,
+              "Plan Rows": 12000
+            },
+            "Planning Time": 0.35
+          }
+        ]""";
+    servers
+        .statement(
+            bound,
+            List.of(new Result.Rows(
+                List.of(
+                    new dev.hoori.db.core.data.Field(
+                        "id", "bigint", dev.hoori.db.core.data.Kind.INTEGER),
+                    new dev.hoori.db.core.data.Field(
+                        "status", "text", dev.hoori.db.core.data.Kind.TEXT)),
+                0,
+                List.of(List.of(101L, "paid"), List.of(102L, "paid")))))
+        .statement(
+            "EXPLAIN (FORMAT JSON) " + bound,
+            List.of(new Result.Rows(
+                List.of(new dev.hoori.db.core.data.Field(
+                    "QUERY PLAN", "json", dev.hoori.db.core.data.Kind.JSON)),
+                0,
+                List.of(List.of(planJson)))));
+
+    var app = console(SHOP);
+    // 1. Named parameters open the parameter dialog, bind values and remember them.
+    c.run(
+        app,
+        type("SELECT id, status FROM orders WHERE customer_id = :cid AND status = :status")
+            + "key Enter control\nframe\nadvance 1\nframe\nsnap params\n");
+    assertTrue(c.tree("params").contains("#parameters-dialog"), c.tree("params"));
+    c.run(
+        app,
+        "press #param-cid\nframe\ntype \"42\"\nframe\n"
+            + "press #param-status\nframe\ntype \"paid\"\nframe\n"
+            + "press #parameters-run\nframe\nadvance 1\nframe\n"
+            + SETTLE
+            + "snap ran\n");
+    assertEquals(2, tab(app).outputs.getFirst().rows.size());
+    assertEquals("42", tab(app).lastParameters.get("cid"));
+    assertEquals("paid", tab(app).lastParameters.get("status"));
+
+    // 2. Result export copies CSV to the clipboard.
+    c.run(
+        app,
+        "press #export\nframe\nadvance 1\nframe\n"
+            + "press role=menuitem label=\"Copy as CSV\"\nframe\n");
+    assertEquals("id,status\n101,paid\n102,paid", app.clipboard().read());
+
+    // 3. Explain runs EXPLAIN (FORMAT JSON) with remembered parameters and shows the Plan tree.
+    c.run(
+        app,
+        "press #explain\nframe\nadvance 1\nframe\n"
+            + "press #parameters-run\nframe\nadvance 1\nframe\n"
+            + SETTLE
+            + "snap plan\n");
+    var planTree = c.tree("plan");
+    assertTrue(planTree.contains("#plan-tree"), planTree);
+    assertTrue(planTree.contains("Seq Scan on orders"), planTree);
+    assertTrue(planTree.contains("1 full scan"), planTree);
+  }
+
   /**
    * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
    * names; skipped without it.

@@ -10,6 +10,7 @@ import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Len;
+import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.kit.Breadcrumb;
 import com.rethinkj.ui.kit.Button;
@@ -38,6 +39,7 @@ import dev.hoori.db.core.data.ColumnFilter;
 import dev.hoori.db.core.data.Condition;
 import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.data.Editable;
+import dev.hoori.db.core.data.Export;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.data.Page;
@@ -172,6 +174,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   private final Breadcrumb.State breadcrumb = new Breadcrumb.State();
   final Menu.State menu = new Menu.State();
   final Menu.State treeMenu = new Menu.State();
+  private final Menu.State exportMenu = new Menu.State();
   final ValuePanel value = new ValuePanel();
   Rows.Filter filter = Rows.Filter.NONE; // the clauses applied to reads and counts
   private int query; // counts the applied queries, so that JSON and Tree start anew with each
@@ -1820,9 +1823,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       }
       actions.add(toolbarDivider(t));
     }
-    actions.add(row()
-        .gap(t.space().xs())
-        .align(Style.Align.CENTER)
+    var buttons = row().gap(t.space().xs()).align(Style.Align.CENTER);
+    if (!ofDocuments) {
+      buttons.child(exportMenu(s));
+    }
+    buttons
         .child(Button.icon(GHOST, Symbol.CODE, "Open in console", () -> openInConsole(s))
             .key("open-in-console"))
         .child(Button.icon(
@@ -1832,7 +1837,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
                 connected ? () -> refresh(s) : null,
                 Button.options()
                     .state(opening != null && connected ? Button.State.BUSY : Button.State.READY))
-            .key("refresh")));
+            .key("refresh"));
+    actions.add(buttons);
     return actions;
   }
 
@@ -1959,6 +1965,56 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       end.addAll(presented.footer());
     }
     return end;
+  }
+
+  private El exportMenu(State s) {
+    boolean ready = columns != null && !pages.isEmpty();
+    var profile = s.profile(id);
+    var provider = profile == null ? null : profile.provider();
+    var cols =
+        columns == null ? List.<String>of() : columns.stream().map(Column::name).toList();
+    var items = ready
+        ? List.of(
+            Menu.item(
+                "Copy as CSV",
+                () -> copyExport(
+                    s, "CSV", loaded -> Export.csv(cols, loaded, v -> Cells.text(v, s.zone)))),
+            Menu.item(
+                "Copy as JSON",
+                () -> copyExport(
+                    s, "JSON", loaded -> Export.json(cols, loaded, v -> Cells.text(v, s.zone)))),
+            Menu.item(
+                "Copy as Markdown",
+                () -> copyExport(
+                    s,
+                    "Markdown",
+                    loaded -> Export.markdown(cols, loaded, v -> Cells.text(v, s.zone)))),
+            Menu.item(
+                "Copy as SQL INSERT",
+                () -> copyExport(
+                    s,
+                    "SQL INSERT",
+                    loaded -> Export.sqlInserts(
+                        table.name(), provider, cols, loaded, v -> Cells.text(v, s.zone)))))
+        : List.<Menu.Item>of();
+    El trigger = Button.icon(
+            GHOST, Symbol.ARROW_EXPORT_LTR, "Export", ready ? exportMenu::toggle : null)
+        .expanded(exportMenu.isOpen())
+        .key("export");
+    return Menu.dropdown(trigger, exportMenu, items, Side.BOTTOM, Style.Align.END);
+  }
+
+  private void copyExport(
+      State s, String format, java.util.function.Function<List<List<Object>>, String> formatter) {
+    var loaded = new ArrayList<List<Object>>();
+    pages.entrySet().stream()
+        .sorted(Map.Entry.comparingByKey())
+        .forEach(e -> loaded.addAll(e.getValue()));
+    if (loaded.isEmpty()) {
+      return;
+    }
+    s.app.clipboard().write(formatter.apply(loaded));
+    say(s, "Copied " + ConsoleTab.rows(loaded.size(), false) + " as " + format);
   }
 
   /**

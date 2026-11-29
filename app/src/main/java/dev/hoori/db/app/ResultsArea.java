@@ -1,6 +1,7 @@
 package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
+import static com.rethinkj.ui.El.row;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
 
@@ -8,25 +9,34 @@ import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Len;
+import com.rethinkj.ui.Side;
+import com.rethinkj.ui.Style;
+import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.DataGrid.CellIcon;
+import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
+import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
+import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Tabs;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
+import com.rethinkj.ui.kit.Tree;
 import dev.hoori.db.core.data.Cut;
+import dev.hoori.db.core.data.Export;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.execution.Transaction;
+import dev.hoori.db.core.sql.Explain;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
@@ -90,7 +100,8 @@ final class ResultsArea {
   private El tabs(State s, App<State> app) {
     var tabs = new ArrayList<Tabs.Tab>();
     for (var o : tab.outputs) {
-      tabs.add(new Tabs.Tab("Result " + o.number, false, false, icon(o)));
+      var title = o.plan != null ? "Plan " + o.number : "Result " + o.number;
+      tabs.add(new Tabs.Tab(title, false, false, icon(o)));
     }
     tabs.add(new Tabs.Tab("Messages", false, false, Symbol.TEXT_BULLET_LIST_LTR));
     int at = tab.shown == null ? -1 : tab.outputs.indexOf(tab.shown);
@@ -106,10 +117,13 @@ final class ResultsArea {
         .grow(1);
   }
 
-  /** A result's tab's icon: pinned, a count, or rows. */
+  /** A result's tab's icon: pinned, plan, a count, or rows. */
   private static Symbol icon(ConsoleTab.Output o) {
     if (o.pinned) {
       return Symbol.PIN;
+    }
+    if (o.plan != null) {
+      return Symbol.FLASH;
     }
     return o.fields == null ? Symbol.CHECKMARK_CIRCLE : Symbol.TABLE;
   }
@@ -192,22 +206,23 @@ final class ResultsArea {
 
   /** A result: its rows in the grid, documents whole, or the number of rows it changed. */
   private El output(State s, App<State> app, ConsoleTab.Output o) {
+    Theme t = Theme.CURRENT.get();
     El pin = Button.toggleIcon(
             Symbol.PIN, o.pinned ? "Unpin" : "Pin", o.pinned, on -> o.pinned = on)
         .key("pin");
     if (o.fields == null) {
       return changed(s, o, pin);
     }
+    if (o.plan != null && !o.showRawPlan) {
+      return planOutput(o, pin);
+    }
     boolean ofDocuments = o.ofDocuments;
     String about = about(o, ofDocuments);
     var presented = o.presentation.view(
         app, s.zone, ofDocuments, () -> gridView(s, app, o), () -> documentPage(s, o));
     var footer = new ArrayList<El>();
-    if (tab.canStopReading(s, o)) {
-      // An icon, as Pin: the footer of an open MongoDB cursor holds the switcher and paging too.
-      footer.add(
-          Button.icon(Button.Variant.GHOST, Symbol.STOP, "Stop reading", () -> tab.stopReading(s))
-              .key("stop-reading"));
+    if (o.plan != null) {
+      footer.add(planSwitcher(o));
     }
     if (ofDocuments) {
       footer.add(o.presentation.picker("result-shown", o.presentation::mode));
@@ -220,8 +235,25 @@ final class ResultsArea {
         why = e.text().string();
       }
     }
-    footer.addAll(presented.footer());
-    footer.add(pin);
+    var actions = row().gap(t.space().xs()).align(Style.Align.CENTER);
+    if (tab.canStopReading(s, o)) {
+      // An icon, as Pin: the footer of an open MongoDB cursor holds the switcher and paging too.
+      actions.child(
+          Button.icon(Button.Variant.GHOST, Symbol.STOP, "Stop reading", () -> tab.stopReading(s))
+              .key("stop-reading"));
+    }
+    if (!ofDocuments && o.plan == null && !o.rows.isEmpty()) {
+      actions.child(exportMenu(s, app, o));
+    }
+    for (El e : presented.footer()) {
+      if ("value-toggle".equals(e.key())) {
+        actions.child(e);
+      } else {
+        footer.add(e);
+      }
+    }
+    actions.child(pin);
+    footer.add(actions);
     El label = Label.label(Label.Variant.MUTED, about).key("result-status").ellipsis();
     El status = why == null
         ? Tooltip.whenShortened(label, about)
@@ -234,6 +266,139 @@ final class ResultsArea {
         .child(ResultEdits.writeProblemCallout(o.edits))
         .child(presented.body().grow(1))
         .child(Card.footer(status, footer.toArray(El[]::new)));
+  }
+
+  private El planOutput(ConsoleTab.Output o, El pin) {
+    Theme t = Theme.CURRENT.get();
+    var plan = o.plan;
+    var header = row()
+        .padding(t.space().s(), t.space().xl())
+        .gap(t.space().m())
+        .align(Style.Align.CENTER)
+        .shrink(0)
+        .child(Icon.icon(Symbol.FLASH, Icon.Variant.ACCENT))
+        .child(Label.label(plan.summary()).key("plan-summary").grow(1).ellipsis());
+    if (plan.warnings() > 0) {
+      header.child(Badge.badge(
+          Badge.Kind.WARNING,
+          plan.warnings() == 1 ? "1 full scan" : plan.warnings() + " full scans"));
+    }
+    record PlanItem(String key, Explain.Node node) {}
+    var rootItem = new PlanItem("0", plan.root());
+    var model = new Tree.Model<PlanItem>() {
+      @Override
+      public List<PlanItem> roots() {
+        return List.of(rootItem);
+      }
+
+      @Override
+      public Tree.Children<PlanItem> children(PlanItem item) {
+        var kids = item.node().children();
+        var list = new ArrayList<PlanItem>(kids.size());
+        for (int i = 0; i < kids.size(); i++) {
+          list.add(new PlanItem(item.key() + "." + i, kids.get(i)));
+        }
+        return Tree.ready(list);
+      }
+
+      @Override
+      public boolean isLeaf(PlanItem item) {
+        return item.node().children().isEmpty();
+      }
+
+      @Override
+      public String label(PlanItem item) {
+        return item.node().title();
+      }
+
+      @Override
+      public El icon(PlanItem item) {
+        return item.node().warning()
+            ? Icon.icon(Symbol.WARNING, Icon.Variant.WARNING)
+            : Icon.icon(Symbol.FLASH, Icon.Variant.MUTED);
+      }
+
+      @Override
+      public String detail(PlanItem item) {
+        return item.node().metrics();
+      }
+
+      @Override
+      public String key(PlanItem item) {
+        return item.key();
+      }
+    };
+    El tree = Tree.tree(
+            model,
+            new Tree.Options<PlanItem>()
+                .open(item -> !o.closedPlanNodes.contains(item.key()), (item, open) -> {
+                  if (open) {
+                    o.closedPlanNodes.remove(item.key());
+                  } else {
+                    o.closedPlanNodes.add(item.key());
+                  }
+                }))
+        .key("plan-tree")
+        .label("Execution plan")
+        .grow(1);
+    return col()
+        .grow(1)
+        .minSize(0, 0)
+        .child(header)
+        .child(Divider.divider())
+        .child(tree)
+        .child(Card.footer(
+            Label.label(Label.Variant.MUTED, ConsoleTab.brief(o.statement)).ellipsis(),
+            planSwitcher(o),
+            pin));
+  }
+
+  private static El planSwitcher(ConsoleTab.Output o) {
+    return Segmented.segmented(
+            List.of("Plan", "Raw"),
+            o.showRawPlan ? "Raw" : "Plan",
+            s -> s,
+            choice -> o.showRawPlan = choice.equals("Raw"))
+        .key("plan-mode")
+        .label("Plan view");
+  }
+
+  private El exportMenu(State s, App<State> app, ConsoleTab.Output o) {
+    var profile = tab.id == null ? null : s.profile(tab.id);
+    var provider = profile == null ? null : profile.provider();
+    var cols = o.fields.stream().map(Field::name).toList();
+    var items = List.of(
+        Menu.item(
+            "Copy as CSV",
+            () ->
+                copyExport(s, app, o, "CSV", Export.csv(cols, o.rows, v -> Cells.text(v, s.zone)))),
+        Menu.item(
+            "Copy as JSON",
+            () -> copyExport(
+                s, app, o, "JSON", Export.json(cols, o.rows, v -> Cells.text(v, s.zone)))),
+        Menu.item(
+            "Copy as Markdown",
+            () -> copyExport(
+                s, app, o, "Markdown", Export.markdown(cols, o.rows, v -> Cells.text(v, s.zone)))),
+        Menu.item(
+            "Copy as SQL INSERT",
+            () -> copyExport(
+                s,
+                app,
+                o,
+                "SQL INSERT",
+                Export.sqlInserts("results", provider, cols, o.rows, v -> Cells.text(v, s.zone)))));
+    El trigger = Button.icon(
+            Button.Variant.GHOST, Symbol.ARROW_EXPORT_LTR, "Export", o.exportMenu::toggle)
+        .expanded(o.exportMenu.isOpen())
+        .key("export");
+    return Menu.dropdown(trigger, o.exportMenu, items, Side.TOP, Style.Align.END);
+  }
+
+  private void copyExport(
+      State s, App<State> app, ConsoleTab.Output o, String format, String text) {
+    app.clipboard().write(text);
+    tab.say(s, "Copied " + ConsoleTab.rows(o.rows.size(), false) + " as " + format);
   }
 
   /** A count: the number of rows, or documents, the statement changed. */

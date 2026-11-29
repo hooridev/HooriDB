@@ -20,6 +20,7 @@ import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Symbol;
+import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.text.Font;
@@ -72,6 +73,12 @@ final class ConsoleView {
       switch (key.name()) {
         case "C" -> tab.commitTransaction(s);
         case "R" -> tab.rollBackTransaction(s);
+        case "E" -> {
+          if (tab.documents(s)) {
+            return false;
+          }
+          tab.explain(s);
+        }
         default -> {
           return false;
         }
@@ -80,15 +87,28 @@ final class ConsoleView {
     };
   }
 
-  /** The toolbar's actions: the runs, and the statements kept at the end. */
+  /** The toolbar's actions: the runs, explain (SQL), and the statements kept at the end. */
   List<El> actions(State s) {
     String locked = s.guard.locked(tab);
     var actions = new ArrayList<El>();
     actions.add(runs(s, locked));
     actions.add(runAllButton(s, locked));
+    if (!tab.documents(s)) {
+      actions.add(explainButton(s, locked));
+    }
     actions.add(Card.spacer());
     actions.addAll(kept(s));
     return actions;
+  }
+
+  private El explainButton(State s, String locked) {
+    return button(
+            Button.Variant.GHOST,
+            "Explain",
+            tab.firm() || tab.working() || locked != null ? null : () -> tab.explain(s),
+            Button.options().icon(Symbol.FLASH).shortcut(Key.CONTROL | Key.SHIFT, "E"))
+        .key("explain")
+        .keepFocus();
   }
 
   private El runAllButton(State s, String locked) {
@@ -514,6 +534,9 @@ final class ConsoleView {
 
   /** What is asked before a statement is sent, while it is; in the console's window. */
   El confirmation(State s) {
+    if (tab.parameterPrompt != null) {
+      return parametersDialog(tab.parameterPrompt);
+    }
     Theme t = Theme.CURRENT.get();
     var asked = tab.confirming;
     if (asked == null) {
@@ -541,5 +564,50 @@ final class ConsoleView {
             () -> tab.answer(s, ConsoleTab.GO_ON),
             Button.options().tone(Button.Tone.DANGER))
         .key("answer-go-on");
+  }
+
+  private El parametersDialog(ConsoleTab.ParameterPrompt prompt) {
+    Theme t = Theme.CURRENT.get();
+    El fields = col().w(ConnectionDialog.width()).gap(t.space().s());
+    fields.child(Label.label(
+            Label.Variant.MUTED,
+            "Enter parameter values. Numbers, true/false and NULL stay unquoted; text is quoted"
+                + " automatically.")
+        .wrapText());
+    boolean first = true;
+    for (var name : prompt.names) {
+      var val = prompt.draft.getOrDefault(name, "");
+      El input = TextField.textField(val, "NULL", v -> prompt.draft.put(name, v))
+          .key("param-" + name)
+          .label(name)
+          .font(t.type().mono().font().get())
+          .fontSize(t.type().mono().size())
+          .grow(1);
+      if (first) {
+        input.autofocus(prompt);
+        first = false;
+      }
+      fields.child(row()
+          .gap(t.space().m())
+          .align(Style.Align.CENTER)
+          .child(Label.label(":" + name)
+              .font(t.type().mono().font().get())
+              .fontSize(t.type().mono().size())
+              .w(4.5f * t.size().control())
+              .shrink(0))
+          .child(input));
+    }
+    El run = button(
+            PRIMARY, "Run", () -> prompt.onRun.accept(new java.util.LinkedHashMap<>(prompt.draft)))
+        .key("parameters-run");
+    El cancel =
+        button(SECONDARY, ConsoleTab.CANCEL_BUTTON, prompt.onCancel).key("parameters-cancel");
+    return Dialog.dialog(
+            "Query parameters",
+            fields,
+            List.of(cancel, run),
+            prompt.onCancel,
+            Dialog.options().defaultButton(run))
+        .key("parameters-dialog");
   }
 }

@@ -38,6 +38,8 @@ import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.EditableQuery;
 import dev.hoori.db.core.sql.EveryRow;
+import dev.hoori.db.core.sql.Explain;
+import dev.hoori.db.core.sql.Parameters;
 import dev.hoori.db.core.sql.Reads;
 import dev.hoori.db.core.sql.Statement;
 import dev.hoori.db.core.sql.Statements;
@@ -48,10 +50,15 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -142,6 +149,12 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     final boolean ofDocuments; // from the console's language as it ran, also where none came
     final DocumentPresentation presentation;
     final ResultEdits edits = new ResultEdits();
+    boolean explainRun;
+    Provider explainProvider;
+    Explain.Plan plan;
+    boolean showRawPlan;
+    final Set<String> closedPlanNodes = new HashSet<>();
+    final Menu.State exportMenu = new Menu.State();
 
     Output(
         int number,
@@ -369,6 +382,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   // The statement held before it is sent until the user says whether it runs, or null. Beside the
   // activity, as the transaction's question may commit or roll back while it is asked.
   Confirm confirming;
+  ParameterPrompt parameterPrompt;
+  final Map<String, String> lastParameters = new HashMap<>();
+  private boolean explaining;
   String said; // what the tab says for a while in its status line, or null
   private int says;
   // Auto-commit as the session last had it from the server, or what the next session takes.
@@ -448,9 +464,34 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
     // A query's gutter marker, placed before the dialect was known: the statement starting there.
     record Marker(int at) implements PendingRun {}
+
+    // Explain the selected statement or the statement at the caret.
+    record ExplainRun(int from, int to, int caret) implements PendingRun {}
   }
 
-  private record ResolvedRun(int from, List<Statement> chosen) {}
+  /** Modal prompt collecting named SQL parameter values before executing a statement. */
+  static final class ParameterPrompt {
+    final List<String> names;
+    final Map<String, String> draft;
+    final Runnable onCancel;
+    final java.util.function.Consumer<Map<String, String>> onRun;
+
+    ParameterPrompt(
+        List<String> names,
+        Map<String, String> initial,
+        Runnable onCancel,
+        java.util.function.Consumer<Map<String, String>> onRun) {
+      this.names = names;
+      this.draft = new LinkedHashMap<>();
+      for (var name : names) {
+        this.draft.put(name, initial.getOrDefault(name, ""));
+      }
+      this.onCancel = onCancel;
+      this.onRun = onRun;
+    }
+  }
+
+  private record ResolvedRun(int from, List<Statement> chosen, boolean explain) {}
 
   ConsoleTab(UUID id, String database, Mode initial) {
     this(id, database, initial, null, null);
@@ -595,6 +636,14 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     runOrChoose(s, new PendingRun.All());
   }
 
+  /** Control+Shift+E and Explain: shows the execution plan for the statement at the caret. */
+  void explain(State s) {
+    if (documents(s)) {
+      return;
+    }
+    runOrChoose(s, new PendingRun.ExplainRun(selectionStart(), selectionEnd(), editor.caret()));
+  }
+
   /** Runs one statement from the editor's current text, as its gutter marker does. */
   void runStatement(State s, Statement statement) {
     runOrChoose(
@@ -701,13 +750,14 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     outputs.clear();
     shown = null;
     preview = null;
+    parameterPrompt = null;
     problem = null;
     recorded = null;
   }
 
   private void executePending(State s, Provider provider, PendingRun pending) {
     var resolved = resolve(provider, pending);
-    start(s, resolved.from(), resolved.chosen());
+    start(s, resolved.from(), resolved.chosen(), resolved.explain());
   }
 
   private ResolvedRun resolve(Provider provider, PendingRun pending) {
@@ -716,14 +766,15 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         int end = Math.min(to, text.length());
         int start = Math.min(from, end);
         var selected = text.substring(start, end);
-        yield new ResolvedRun(start, Statements.split(selected, provider));
+        yield new ResolvedRun(start, Statements.split(selected, provider), false);
       }
       case PendingRun.Caret(var at) ->
         new ResolvedRun(
             0,
-            statements(provider).at(Math.min(at, text.length())).map(List::of).orElse(List.of()));
-      case PendingRun.All _ -> new ResolvedRun(0, statements(provider).statements());
-      case PendingRun.One(var statement) -> new ResolvedRun(0, List.of(statement));
+            statements(provider).at(Math.min(at, text.length())).map(List::of).orElse(List.of()),
+            false);
+      case PendingRun.All _ -> new ResolvedRun(0, statements(provider).statements(), false);
+      case PendingRun.One(var statement) -> new ResolvedRun(0, List.of(statement), false);
       case PendingRun.Marker(var at) ->
         new ResolvedRun(
             0,
@@ -731,7 +782,21 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
                 .at(Math.min(at, text.length()))
                 .filter(st -> st.start() == at)
                 .map(List::of)
-                .orElse(List.of()));
+                .orElse(List.of()),
+            false);
+      case PendingRun.ExplainRun(var from, var to, var at) -> {
+        if (from < to) {
+          int end = Math.min(to, text.length());
+          int start = Math.min(from, end);
+          var split = Statements.split(text.substring(start, end), provider);
+          yield new ResolvedRun(
+              start, split.isEmpty() ? List.of() : List.of(split.getFirst()), true);
+        }
+        yield new ResolvedRun(
+            0,
+            statements(provider).at(Math.min(at, text.length())).map(List::of).orElse(List.of()),
+            true);
+      }
     };
   }
 
@@ -755,9 +820,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   }
 
   /** The statements, with offsets from {@code from} in the text, run once the console takes them. */
-  private void start(State s, int from, List<Statement> chosen) {
+  private void start(State s, int from, List<Statement> chosen, boolean explain) {
     s.acted();
-    if (busy() || preview != null || locked(s) != null) {
+    if (busy() || preview != null || parameterPrompt != null || locked(s) != null) {
       return; // refused: what the run under way sent stays its own
     }
     if (chosen.isEmpty()) {
@@ -769,11 +834,43 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         new Guard.Act("run", this),
         "the statement runs",
         List.of(this),
-        () -> start(s, from, chosen),
+        () -> start(s, from, chosen, explain),
         Guard.Scope.CHANGES)) {
       return;
     }
+    var provider = provider(s);
+    if (!documents(s) && provider != null) {
+      var names = new LinkedHashSet<String>();
+      for (var stmt : chosen) {
+        var one = text.substring(from + stmt.start(), from + stmt.end());
+        names.addAll(Parameters.names(one, provider));
+      }
+      if (!names.isEmpty()) {
+        parameterPrompt = new ParameterPrompt(
+            List.copyOf(names), lastParameters, () -> parameterPrompt = null, values -> {
+              parameterPrompt = null;
+              lastParameters.putAll(values);
+              startBound(s, from, chosen, explain, values);
+            });
+        return;
+      }
+    }
+    startBound(s, from, chosen, explain, Map.of());
+  }
+
+  private void startBound(
+      State s, int from, List<Statement> chosen, boolean explain, Map<String, String> params) {
+    var provider = provider(s);
     var sql = help.sent(text, from, chosen); // where an error of each is, from now on
+    if (!params.isEmpty() && provider != null) {
+      sql = sql.stream().map(one -> Parameters.bind(one, provider, params)).toList();
+    }
+    if (explain && provider != null && !sql.isEmpty()) {
+      sql = List.of(Explain.command(sql.getFirst(), provider));
+      explaining = true;
+    } else {
+      explaining = false;
+    }
     // A session open goes on, also after the tree lost its connection.
     if (lane == null && !s.catalog.connected(id) && !s.catalog.active(id)) {
       s.catalog.connect(s, id); // as the tree connects: the driver, the password, the server
@@ -1721,6 +1818,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
               ? DocumentPresentation.of(s.settings.documentView())
               : DocumentPresentation.Mode.GRID;
           var output = new Output(++results, sql, r.fields(), 0, ofDocuments, initial);
+          output.explainRun = explaining;
+          output.explainProvider = provider(s);
           output.rows.addAll(r.rows());
           output.documents.addAll(r.documents());
           output.dropped = dropped == null ? 0 : dropped.get(i);
@@ -1757,6 +1856,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     stopEstimate();
     if (reading != null) {
       reading.more = false;
+      if (reading.explainRun && reading.plan == null && reading.explainProvider != null) {
+        reading.plan = Explain.parse(reading.rows, reading.explainProvider).orElse(null);
+      }
       reading = null;
     }
   }
