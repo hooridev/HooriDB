@@ -11,34 +11,27 @@ import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Len;
 import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Style;
-import com.rethinkj.ui.editor.CodeEditor;
-import com.rethinkj.ui.json.Json;
-import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.DataGrid.CellIcon;
-import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
-import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Tabs;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
-import com.rethinkj.ui.kit.Tree;
 import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.data.Export;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.execution.Transaction;
-import dev.hoori.db.core.sql.Explain;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
@@ -219,7 +212,8 @@ final class ResultsArea {
       return changed(s, o, pin);
     }
     if (o.plan != null) {
-      return planOutput(s, app, o, pin);
+      return PlanView.view(
+          app, o.plan, o.planState, o.statement, o.planRolledBack, pin, msg -> tab.say(s, msg));
     }
     boolean ofDocuments = o.ofDocuments;
     String about = about(o, ofDocuments);
@@ -274,133 +268,6 @@ final class ResultsArea {
       }
     }
     return why;
-  }
-
-  private El planOutput(State s, App<State> app, ConsoleTab.Output o, El pin) {
-    Theme t = Theme.CURRENT.get();
-    var plan = o.plan;
-    var header = row()
-        .padding(t.space().s(), t.space().xl())
-        .gap(t.space().m())
-        .align(Style.Align.CENTER)
-        .shrink(0)
-        .child(Icon.icon(Symbol.FLASH, Icon.Variant.ACCENT))
-        .child(Label.label(plan.summary()).key("plan-summary").grow(1).ellipsis());
-    var findingSummary = plan.findingSummary();
-    if (findingSummary != null) {
-      header.child(Badge.badge(
-          plan.maxSeverity() == Explain.Severity.CRITICAL ? Badge.Kind.DANGER : Badge.Kind.WARNING,
-          findingSummary));
-    }
-    El body = switch (o.planMode) {
-      case PLAN -> planTree(o, plan);
-      case TEXT ->
-        CodeEditor.embedded(CodeEditor.codeEditor(app, plan.asText(), o.planTextEditor, null, null)
-                .key("plan-text")
-                .label("Execution plan text"))
-            .grow(1);
-      case RAW ->
-        CodeEditor.embedded(CodeEditor.codeEditor(
-                    app, plan.formattedRaw(), o.planRawEditor, plan.json() ? Json.of() : null, null)
-                .key("plan-raw")
-                .label("Raw execution plan"))
-            .grow(1);
-    };
-    var copyLabel = o.planMode == ConsoleTab.Output.PlanViewMode.TEXT
-        ? "Copy plan text"
-        : plan.json() ? "Copy plan JSON" : "Copy plan";
-    var copyText =
-        o.planMode == ConsoleTab.Output.PlanViewMode.TEXT ? plan.asText() : plan.formattedRaw();
-    El copy = Tooltip.tooltip(
-        Button.icon(Button.Variant.GHOST, Symbol.COPY, copyLabel, () -> {
-              app.clipboard().write(copyText);
-              tab.say(s, copyLabel + " copied");
-            })
-            .key("copy-plan"),
-        copyLabel);
-    var actions =
-        row().gap(t.space().xs()).align(Style.Align.CENTER).child(copy).child(pin);
-    return col()
-        .grow(1)
-        .minSize(0, 0)
-        .child(header)
-        .child(Divider.divider())
-        .child(body)
-        .child(Card.footer(
-            Label.label(Label.Variant.MUTED, ConsoleTab.brief(o.statement)).ellipsis(),
-            planSwitcher(o),
-            actions));
-  }
-
-  private El planTree(ConsoleTab.Output o, Explain.Plan plan) {
-    record PlanItem(String key, Explain.Node node) {}
-    var rootItem = new PlanItem("0", plan.root());
-    var model = new Tree.Model<PlanItem>() {
-      @Override
-      public List<PlanItem> roots() {
-        return List.of(rootItem);
-      }
-
-      @Override
-      public Tree.Children<PlanItem> children(PlanItem item) {
-        var kids = item.node().children();
-        var list = new ArrayList<PlanItem>(kids.size());
-        for (int i = 0; i < kids.size(); i++) {
-          list.add(new PlanItem(item.key() + "." + i, kids.get(i)));
-        }
-        return Tree.ready(list);
-      }
-
-      @Override
-      public boolean isLeaf(PlanItem item) {
-        return item.node().children().isEmpty();
-      }
-
-      @Override
-      public String label(PlanItem item) {
-        return item.node().title();
-      }
-
-      @Override
-      public El icon(PlanItem item) {
-        return item.node().warning()
-            ? Icon.icon(Symbol.WARNING, Icon.Variant.WARNING)
-            : Icon.icon(Symbol.FLASH, Icon.Variant.MUTED);
-      }
-
-      @Override
-      public String detail(PlanItem item) {
-        return item.node().metrics();
-      }
-
-      @Override
-      public String key(PlanItem item) {
-        return item.key();
-      }
-    };
-    return Tree.tree(
-            model,
-            new Tree.Options<PlanItem>()
-                .open(item -> !o.closedPlanNodes.contains(item.key()), (item, open) -> {
-                  if (open) {
-                    o.closedPlanNodes.remove(item.key());
-                  } else {
-                    o.closedPlanNodes.add(item.key());
-                  }
-                }))
-        .key("plan-tree")
-        .label("Execution plan")
-        .grow(1);
-  }
-
-  private static El planSwitcher(ConsoleTab.Output o) {
-    return Segmented.segmented(
-            List.of(ConsoleTab.Output.PlanViewMode.values()),
-            o.planMode,
-            m -> m.label,
-            choice -> o.planMode = choice)
-        .key("plan-mode")
-        .label("Plan view");
   }
 
   private El exportMenu(State s, App<State> app, ConsoleTab.Output o) {

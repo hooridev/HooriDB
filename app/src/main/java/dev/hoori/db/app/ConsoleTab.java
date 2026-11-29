@@ -52,14 +52,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -151,23 +149,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     final DocumentPresentation presentation;
     final ResultEdits edits = new ResultEdits();
 
-    enum PlanViewMode {
-      PLAN("Plan"),
-      TEXT("Text"),
-      RAW("Raw");
-
-      final String label;
-
-      PlanViewMode(String label) {
-        this.label = label;
-      }
-    }
-
     Explain.Plan plan;
-    PlanViewMode planMode = PlanViewMode.PLAN;
-    final CodeEditor.State planTextEditor = new CodeEditor.State().readOnly(true);
-    final CodeEditor.State planRawEditor = new CodeEditor.State().readOnly(true);
-    final Set<String> closedPlanNodes = new HashSet<>();
+    boolean planRolledBack;
+    final PlanView.State planState = new PlanView.State();
     final Menu.State exportMenu = new Menu.State();
 
     Output(

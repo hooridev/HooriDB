@@ -1063,8 +1063,11 @@ class ConsoleTest {
             + "snap plan\n");
     var planTree = c.tree("plan");
     assertTrue(planTree.contains("#plan-tree"), planTree);
+    assertTrue(planTree.contains("#plan-inspector"), planTree);
+    assertTrue(planTree.contains("#plan-share"), planTree);
     assertTrue(planTree.contains("Seq Scan on orders"), planTree);
     assertTrue(planTree.contains("1 full scan"), planTree);
+    assertTrue(planTree.contains("Full table scan"), planTree);
     // Switch to Text and Raw views and copy the plan.
     c.run(
         app,
