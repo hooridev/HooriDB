@@ -131,4 +131,27 @@ class ExplainTest {
         "Full Table Scan (ALL) on orders",
         plan.root().children().getFirst().children().getFirst().title());
   }
+
+  @Test
+  void findsTheScanInAMariaDbMaterializedTable() {
+    var json = """
+        {
+          "query_block": {
+            "table": {
+              "table_name": "<derived2>",
+              "access_type": "ALL",
+              "materialized": {
+                "query_block": {
+                  "table": { "table_name": "orders", "access_type": "ALL", "rows": 900 }
+                }
+              }
+            }
+          }
+        }""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    assertEquals(2, plan.warnings());
+    assertEquals(
+        "Full Table Scan (ALL) on orders",
+        plan.root().children().getFirst().children().getFirst().title());
+  }
 }

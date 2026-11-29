@@ -259,13 +259,15 @@ final class ConsoleEditor {
 
   private void updateLiveChecks(State s, Provider provider) {
     var live = tab.id == null ? null : s.catalog.live(tab.id);
-    // Levels read, not held: a table's columns arriving turn its Reading into Read.
+    // The levels read, each by its identity: columns arriving turn a Reading into a Read, and
+    // columns read anew put a new Read in place of the old one.
     long catalogVersion = live == null
         ? -1
-        : (live.forgetting << 20)
+        : (live.forgetting << 32)
             + live.levels.values().stream()
                 .filter(CatalogTree.Read.class::isInstance)
-                .count();
+                .mapToLong(level -> System.identityHashCode(level) + 1L)
+                .sum();
     if (tab.text.equals(checkedText)
         && provider == checkedProvider
         && catalogVersion == checkedCatalog
