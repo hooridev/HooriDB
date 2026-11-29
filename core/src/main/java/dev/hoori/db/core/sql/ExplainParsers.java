@@ -34,6 +34,7 @@ final class ExplainParsers {
   private static final String UNION_RESULT = "union_result";
   private static final String BUFFER_RESULT = "buffer_result";
   private static final String WINDOWING = "windowing";
+  private static final String BLOCK_NL_JOIN = "block-nl-join";
 
   private static final Set<String> KNOWN_MYSQL = Set.of(
       TABLE,
@@ -47,6 +48,7 @@ final class ExplainParsers {
       UNION_RESULT,
       BUFFER_RESULT,
       WINDOWING,
+      BLOCK_NL_JOIN,
       COST_INFO);
 
   private static final String GROUP_OPERATION = "Operation";
@@ -279,7 +281,7 @@ final class ExplainParsers {
     var actualLoops = optLong(json, "Actual Loops");
     var rawActualStartup = optDouble(json, "Actual Startup Time");
     var rawActualTotal = optDouble(json, "Actual Total Time");
-    var actualRows = optLong(json, "Actual Rows");
+    var actualRows = optDouble(json, "Actual Rows");
 
     double loopFactor =
         actualLoops != null ? (double) actualLoops / Math.max(1, parallelDivisor) : 1.0;
@@ -291,9 +293,6 @@ final class ExplainParsers {
         optLong(json, "Rows Removed by Join Filter"),
         optLong(json, "Rows Removed by Index Recheck"));
     var buffers = parsePostgresBuffers(json);
-    boolean diskSpill = "Disk".equalsIgnoreCase(sortSpaceType)
-        || (buffers != null && buffers.tempSpill())
-        || (hashBatches != null && hashBatches > 1);
 
     int childDivisor = ("Gather".equals(op) || "Gather Merge".equals(op)) && workersLaunched != null
         ? (int) workersLaunched.longValue() + 1
@@ -305,6 +304,16 @@ final class ExplainParsers {
         children.add(parsePostgresNode(child, childDivisor));
       }
     }
+    // A node's buffers count its children's too: only temp blocks of its own are its spill.
+    long childTemp = 0;
+    for (var child : children) {
+      if (child.buffers() != null) {
+        childTemp += child.buffers().tempRead() + child.buffers().tempWritten();
+      }
+    }
+    boolean diskSpill = "Disk".equalsIgnoreCase(sortSpaceType)
+        || (buffers != null && buffers.tempRead() + buffers.tempWritten() > childTemp)
+        || (hashBatches != null && hashBatches > 1);
 
     var rawNode = new Node(
         op,
@@ -397,12 +406,28 @@ final class ExplainParsers {
       return;
     }
     if (node.has(TABLE)) {
-      into.add(parseMySqlTable(node.get(TABLE)));
+      into.add(parseMySqlTable(node.get(TABLE), null));
+    }
+    if (node.has(BLOCK_NL_JOIN)) {
+      into.add(parseMariaDbJoinBuffer(node.get(BLOCK_NL_JOIN)));
     }
     if (node.has(NESTED_LOOP) && node.get(NESTED_LOOP).isArray()) {
       var joined = new ArrayList<Node>();
+      // MySQL's prefix_cost is the cost of the join so far: each table's own is its increment.
+      double previous = 0;
+      Double prefixTotal = null;
       for (var item : node.get(NESTED_LOOP)) {
-        collectMySqlChildren(item, joined);
+        var table = item.get(TABLE);
+        var prefix = table != null && table.has(COST_INFO)
+            ? optDouble(table.get(COST_INFO), "prefix_cost")
+            : null;
+        if (prefix != null) {
+          joined.add(parseMySqlTable(table, prefix - previous));
+          previous = prefix;
+          prefixTotal = prefix;
+        } else {
+          collectMySqlChildren(item, joined);
+        }
       }
       if (joined.size() > 1) {
         into.add(withSelf(
@@ -411,7 +436,7 @@ final class ExplainParsers {
                 null,
                 null,
                 null,
-                sumTotalCost(joined),
+                prefixTotal != null ? prefixTotal : sumTotalCost(joined),
                 0.0,
                 null,
                 null,
@@ -510,8 +535,67 @@ final class ExplainParsers {
         null,
         null,
         null,
-        temp,
+        false, // a temporary table may stay in memory: no evidence of a spill
         false,
+        List.of(),
+        List.copyOf(details),
+        List.copyOf(inner));
+    return withSelf(node, true);
+  }
+
+  // MariaDB's join of a table through a join buffer: the buffer's condition, loops and time, with
+  // the table it joins below it.
+  private static Node parseMariaDbJoinBuffer(JsonNode json) {
+    var details = new ArrayList<Detail>();
+    var summary = new ArrayList<String>();
+    var joinType = optText(json, "join_type");
+    addDetail(details, GROUP_OPERATION, "Join type", joinType);
+    addDetail(details, GROUP_SORT, "Buffer type", optText(json, "buffer_type"));
+    addDetail(details, GROUP_SORT, "Buffer size", optText(json, "buffer_size"));
+    addDetail(details, GROUP_INDEX, "MRR type", optText(json, "mrr_type"));
+    var cond = optText(json, "attached_condition");
+    if (cond != null) {
+      summary.add("filter: " + cond);
+      details.add(new Detail(GROUP_CONDITIONS, "Attached condition", cond));
+    }
+    var effective = optDouble(json, "r_effective_rows");
+    if (effective != null) {
+      details.add(new Detail(
+          GROUP_OPERATION, "Effective rows", String.format(Locale.ROOT, "%.2f", effective)));
+    }
+    var unpack = optDouble(json, "r_unpack_time_ms");
+    var other = optDouble(json, "r_other_time_ms");
+    Double selfTime = unpack == null && other == null
+        ? null
+        : (unpack != null ? unpack : 0.0) + (other != null ? other : 0.0);
+    var inner = new ArrayList<Node>();
+    collectMySqlChildren(json, inner);
+    var innerTime = sumActualTime(inner);
+    var actualTime =
+        selfTime == null ? innerTime : selfTime + (innerTime != null ? innerTime : 0.0);
+    // Batched Key Access joins by an index; the others find none for the join.
+    boolean bka = joinType != null && joinType.startsWith("BKA");
+    var node = new Node(
+        bka ? "Batched Key Access" : "Block Nested Loop",
+        null,
+        String.join(", ", summary),
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        actualTime,
+        selfTime,
+        null,
+        null,
+        optLong(json, "r_loops"),
+        null,
+        optDouble(json, "r_filtered"),
+        null,
+        false,
+        !bka,
         List.of(),
         List.copyOf(details),
         List.copyOf(inner));
@@ -535,7 +619,7 @@ final class ExplainParsers {
     }
     var actualTime = optDouble(json, "r_total_time_ms");
     var loops = optLong(json, "r_loops");
-    var outputRows = optLong(json, "r_output_rows");
+    var outputRows = optDouble(json, "r_output_rows");
     var inner = new ArrayList<Node>();
     collectMySqlChildren(json, inner);
     var node = new Node(
@@ -575,7 +659,8 @@ final class ExplainParsers {
     }
   }
 
-  private static Node parseMySqlTable(JsonNode t) {
+  // ownCost, where not null, is the table's share of its join's prefix cost.
+  private static Node parseMySqlTable(JsonNode t, Double ownCost) {
     var access = text(t, "access_type", "scan");
     var name = optText(t, "table_name");
     var key = optText(t, "key");
@@ -627,7 +712,7 @@ final class ExplainParsers {
     if (filtered == null) {
       filtered = optDouble(t, "filtered");
     }
-    var actualRows = optLong(t, "r_rows");
+    var actualRows = optDouble(t, "r_rows");
     var actualLoops = optLong(t, "r_loops");
     var actualTime = optDouble(t, "r_total_time_ms");
     if (actualTime == null) {
@@ -659,6 +744,9 @@ final class ExplainParsers {
       }
       totalCost = prefixCost != null ? prefixCost : selfCost;
     }
+    if (ownCost != null) {
+      selfCost = ownCost;
+    }
 
     boolean fullTable = "ALL".equalsIgnoreCase(access);
     var inner = new ArrayList<Node>();
@@ -687,7 +775,7 @@ final class ExplainParsers {
         null,
         filtered,
         null,
-        temp,
+        false, // a temporary table may stay in memory: no evidence of a spill
         joinBuffer,
         List.of(),
         List.copyOf(details),
@@ -703,7 +791,7 @@ final class ExplainParsers {
     final Long planRows;
     final Double actualStartupTimeMs;
     final Double actualTimeMs;
-    final Long actualRows;
+    final Double actualRows;
     final Long actualLoops;
     final List<Detail> details;
     final List<String> extraLines = new ArrayList<>();
@@ -718,7 +806,7 @@ final class ExplainParsers {
         Long planRows,
         Double actualStartupTimeMs,
         Double actualTimeMs,
-        Long actualRows,
+        Double actualRows,
         Long actualLoops,
         List<Detail> details) {
       this.operation = operation;
@@ -774,7 +862,7 @@ final class ExplainParsers {
     Long planRows = null;
     Double actualStartup = null;
     Double actualTotal = null;
-    Long actualRows = null;
+    Double actualRows = null;
     Long actualLoops = null;
 
     var desc = body;
@@ -782,14 +870,14 @@ final class ExplainParsers {
     if (actualMatcher.find()) {
       double startPerLoop = parseDoubleSafe(actualMatcher.group(1));
       double totalPerLoop = parseDoubleSafe(actualMatcher.group(2));
-      actualRows = Math.round(parseDoubleSafe(actualMatcher.group(3)));
+      actualRows = parseDoubleSafe(actualMatcher.group(3)); // an average, as 0.1 over 1000 loops
       actualLoops = Long.parseLong(actualMatcher.group(4));
       actualStartup = startPerLoop * actualLoops;
       actualTotal = totalPerLoop * actualLoops;
       desc =
           (desc.substring(0, actualMatcher.start()) + desc.substring(actualMatcher.end())).strip();
     } else if (desc.contains("(never executed)")) {
-      actualRows = 0L;
+      actualRows = 0.0;
       actualLoops = 0L;
       actualTotal = 0.0;
       desc = desc.replace("(never executed)", "").strip();
@@ -1017,9 +1105,6 @@ final class ExplainParsers {
               + " work_mem or reducing input rows.",
           buffers.tempRead(),
           buffers.tempWritten());
-    } else if (node.operation().equals("Temporary Table")
-        || node.details().stream().anyMatch(d -> d.name().equals("Temporary table"))) {
-      detail = "Uses a temporary table; indexing the GROUP BY or ORDER BY columns may avoid it.";
     } else {
       detail = "Spilled sort or hash state to disk; consider increasing work_mem or indexing"
           + " sort/join keys.";
@@ -1032,7 +1117,7 @@ final class ExplainParsers {
       return;
     }
     long est = node.planRows();
-    long act = node.actualRows();
+    long act = Math.round(node.actualRows());
     if (Math.max(est, act) < 100) {
       return;
     }
@@ -1059,11 +1144,15 @@ final class ExplainParsers {
   }
 
   private static void diagnoseFilterDiscard(Node node, List<Finding> findings) {
-    if (node.rowsRemovedByFilter() != null && node.rowsRemovedByFilter() >= 1_000) {
+    // PostgreSQL removes rows per loop, as it keeps them: both over all loops here.
+    long removed = node.rowsRemovedByFilter() == null
+        ? 0L
+        : node.rowsRemovedByFilter() * (node.actualLoops() != null ? node.actualLoops() : 1L);
+    if (removed >= 1_000) {
       long kept = node.totalActualRows() != null ? node.totalActualRows() : 0L;
-      if (node.rowsRemovedByFilter() >= 10L * Math.max(1L, kept)) {
-        long read = node.rowsRemovedByFilter() + kept;
-        double pct = read > 0 ? (100.0 * node.rowsRemovedByFilter() / read) : 100.0;
+      if (removed >= 10L * Math.max(1L, kept)) {
+        long read = removed + kept;
+        double pct = read > 0 ? (100.0 * removed / read) : 100.0;
         findings.add(new Finding(
             Severity.WARNING,
             FindingKind.FILTER_DISCARD,
@@ -1072,7 +1161,7 @@ final class ExplainParsers {
                 Locale.ROOT,
                 "Removed %,d rows (%.0f%% of rows read); a more selective or composite index may"
                     + " eliminate this work.",
-                node.rowsRemovedByFilter(),
+                removed,
                 pct)));
         return;
       }

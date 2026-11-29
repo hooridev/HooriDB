@@ -508,6 +508,11 @@ public final class PostgreSql implements Dialect {
       return "ROLLBACK";
     }
 
+    @Override
+    public boolean rollsBackWrites() {
+      return true;
+    }
+
     // A function outside the system's schemas that the planner evaluates, immutable or stable, in
     // a language that can call other code, as one that calls dblink_exec, unless an extension
     // owns it.

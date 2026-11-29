@@ -122,6 +122,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     }
 
     @Override
+    public boolean rollsBackWrites() {
+      return false;
+    }
+
+    @Override
     public String beginReadOnly() {
       return "START TRANSACTION READ ONLY";
     }

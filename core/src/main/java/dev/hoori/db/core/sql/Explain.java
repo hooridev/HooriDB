@@ -118,7 +118,7 @@ public final class Explain {
       Double actualTimeMs,
       Double selfTimeMs,
       Double timeShare,
-      Long actualRows,
+      Double actualRows,
       Long actualLoops,
       Long rowsRemovedByFilter,
       Double filteredPercent,
@@ -152,13 +152,16 @@ public final class Explain {
       return relation == null || relation.isEmpty() ? operation : operation + " on " + relation;
     }
 
-    /** Total actual rows produced across all loops, or null when not analyzed. */
+    /**
+     * Total actual rows produced across all loops, the average per loop times the loops, rounded
+     * once at the end; or null when not analyzed.
+     */
     public Long totalActualRows() {
       if (actualRows == null) {
         return null;
       }
       long loops = actualLoops == null ? 1L : actualLoops;
-      return loops == 0 ? 0L : actualRows * loops;
+      return loops == 0 ? 0L : Math.round(actualRows * loops);
     }
 
     /** Primary share of plan work (exclusive time share when analyzed, else exclusive cost share). */

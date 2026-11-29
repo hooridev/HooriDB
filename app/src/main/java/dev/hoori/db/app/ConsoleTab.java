@@ -967,14 +967,33 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         say(s, "Read-only connection: cannot analyze write statements");
         return;
       }
+      if (provider != null && !provider.dialect().plan().rollsBackWrites()) {
+        log.add(new Logged(
+            Level.ERROR,
+            brief(sql),
+            null,
+            "Explain Analyze cannot execute write statements: the server may not roll them back"));
+        say(s, "Cannot analyze write statements on this server");
+        return;
+      }
+      // The rolled-back transaction holds this statement alone, however the server reads it.
+      if (provider != null && !Reads.single(sql, provider)) {
+        log.add(new Logged(
+            Level.ERROR,
+            brief(sql),
+            null,
+            "Explain Analyze executes one write statement at a time"));
+        say(s, "Cannot analyze: more than one statement");
+        return;
+      }
       if (!confirmed) {
         confirming = new Confirm(
             sql,
             "Run EXPLAIN ANALYZE on a write statement?",
             brief(sql)
                 + " is not a plain read. EXPLAIN ANALYZE actually executes the statement inside a"
-                + " transaction that HooriDB rolls back afterwards, but triggers, sequences or"
-                + " non-transactional changes may still have side effects.",
+                + " transaction that HooriDB rolls back afterwards, but sequences it advances and"
+                + " what its triggers or functions do outside the database stay done.",
             true,
             true);
         return;

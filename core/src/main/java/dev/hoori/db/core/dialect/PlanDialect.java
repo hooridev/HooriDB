@@ -26,7 +26,10 @@ public interface PlanDialect {
   /** The statement that shows the plan of the given one. */
   String explain(String sql);
 
-  /** The statement that shows the plan of the given one as JSON, for the plan view. */
+  /**
+   * The statement that shows the plan of the given one for the plan view: as JSON where the
+   * server's JSON is readable, else its tree text.
+   */
   String explainJson(String sql);
 
   /**
@@ -34,6 +37,13 @@ public interface PlanDialect {
    * else TREE), including buffers where supported.
    */
   String explainAnalyze(String sql);
+
+  /**
+   * Whether rolling back undoes every write an analyzed statement made. MariaDB's and MySQL's
+   * ROLLBACK leaves a write to a table of a non-transactional engine, as MyISAM, in place and only
+   * warns, so a write is not analyzed there.
+   */
+  boolean rollsBackWrites();
 
   /** The rows the plan, the result of {@link #explain}, estimates the statement to give. */
   OptionalLong rows(ResultSet plan, String sql, Provider provider) throws SQLException;

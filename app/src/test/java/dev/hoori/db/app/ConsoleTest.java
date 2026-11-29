@@ -1215,6 +1215,34 @@ class ConsoleTest {
   }
 
   /**
+   * Explain Analyze runs no write that the rollback may not undo: none on MariaDB, whose ROLLBACK
+   * leaves a MyISAM table's rows written, and none that a server may read as two statements.
+   */
+  @Test
+  void explainAnalyzeRefusesWritesItCannotRollBack() throws Exception {
+    var maria = console(INVENTORY);
+    c.run(
+        maria,
+        type("UPDATE stock SET qty = 0 WHERE id = 1")
+            + "key A control shift\nframe\nadvance 1\nframe\nsnap maria\n");
+    var refused = c.tree("maria");
+    assertFalse(refused.contains("#run-question"), refused);
+    assertTrue(refused.contains("Cannot analyze write statements on this server"), refused);
+    // One statement where a backslash does not escape, an UPDATE and a COMMIT where it does.
+    var twice = "UPDATE orders SET status = 'x\\' WHERE '; COMMIT; --'";
+    var pg = console(SHOP);
+    c.run(
+        pg,
+        open(SHOP.name()) + SETTLE + type(twice.replace("\\", "\\\\"))
+            + "key A control shift\nframe\nadvance 1\nframe\nsnap pg\n");
+    var split = c.tree("pg");
+    assertFalse(split.contains("#run-question"), split);
+    assertTrue(split.contains("Cannot analyze: more than one statement"), split);
+    assertTrue(
+        servers.calls.stream().noneMatch(k -> k.startsWith("analyze ")), servers.calls.toString());
+  }
+
+  /**
    * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
    * names; skipped without it.
    */

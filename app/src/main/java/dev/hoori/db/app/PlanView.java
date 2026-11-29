@@ -321,7 +321,7 @@ final class PlanView {
     if (node.actualRows() != null) {
       var total = node.totalActualRows();
       var text = node.actualLoops() != null && node.actualLoops() > 1
-          ? String.format(Locale.ROOT, "%,d (%,d / loop)", total, node.actualRows())
+          ? String.format(Locale.ROOT, "%,d (%,.2f / loop)", total, node.actualRows())
           : String.format(Locale.ROOT, "%,d", total);
       rows.add(Properties.property("Actual rows", text));
     }
@@ -329,7 +329,7 @@ final class PlanView {
       rows.add(Properties.property("Loops", String.format(Locale.ROOT, "%,d", node.actualLoops())));
     }
     if (node.planRows() != null && node.actualRows() != null) {
-      var ratioText = estimateAccuracy(node.planRows(), node.actualRows());
+      var ratioText = estimateAccuracy(node.planRows(), Math.round(node.actualRows()));
       if (ratioText != null) {
         rows.add(Properties.property("Estimate accuracy", ratioText));
       }

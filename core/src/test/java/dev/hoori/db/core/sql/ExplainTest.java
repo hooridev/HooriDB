@@ -19,7 +19,7 @@ class ExplainTest {
         "EXPLAIN (FORMAT JSON) SELECT * FROM orders",
         Explain.command("SELECT * FROM orders;", POSTGRESQL));
     assertEquals(
-        "EXPLAIN FORMAT=JSON SELECT * FROM orders",
+        "EXPLAIN FORMAT=TREE SELECT * FROM orders",
         Explain.command("SELECT * FROM orders;", MYSQL));
     assertEquals("EXPLAIN FORMAT=JSON SELECT 1", Explain.command("SELECT 1", MARIADB));
     assertEquals(
@@ -262,7 +262,7 @@ class ExplainTest {
     assertTrue(orders.detail().contains("key idx_status"), orders.detail());
     assertTrue(orders.detail().contains("orders.total > 100"), orders.detail());
     assertEquals(25.0, orders.filteredPercent(), 0.01);
-    assertEquals(180L, orders.actualRows());
+    assertEquals(180.0, orders.actualRows(), 0.001);
     assertTrue(customers.joinBuffer());
     assertEquals(180L, customers.totalActualRows());
   }
@@ -276,6 +276,8 @@ class ExplainTest {
         """;
     var plan = Explain.parse(List.of(List.of(tree))).orElseThrow();
     assertFalse(plan.json());
+    // MySQL's plan view asks for the tree: its raw view shows the text as the server gave it.
+    assertEquals(tree.strip(), plan.formattedRaw());
     assertTrue(plan.analyzed());
     assertEquals("Nested loop inner join", plan.root().operation());
     assertEquals(1.200, plan.root().actualTimeMs(), 0.001);
@@ -377,5 +379,223 @@ class ExplainTest {
     assertTrue(kinds.contains(Explain.FindingKind.HIGH_LOOPS), kinds.toString());
     assertEquals(Explain.Severity.CRITICAL, plan.maxSeverity());
     assertTrue(plan.findingSummary().contains("critical"), plan.findingSummary());
+  }
+
+  /** A write analyzed in a transaction is one statement under every reading of its strings. */
+  @Test
+  void aStatementIsSingleUnderEveryReading() {
+    assertTrue(Reads.single("UPDATE t SET a = 1;", POSTGRESQL));
+    assertTrue(Reads.single("UPDATE t SET a = ';'", MARIADB));
+    assertFalse(Reads.single("UPDATE t SET a = 1; COMMIT", POSTGRESQL));
+    assertFalse(Reads.single("UPDATE t SET a = 'x\\'; COMMIT; --'", POSTGRESQL));
+    // One statement where a backslash does not escape, two where it does.
+    assertFalse(Reads.single("UPDATE t SET a = 'x\\' WHERE '; COMMIT; --'", POSTGRESQL));
+    assertFalse(Reads.single("UPDATE t SET a = 1 /*!50000 ; COMMIT */", MYSQL));
+  }
+
+  /** Temp blocks count a node's children's: only the node that wrote them spills. */
+  @Test
+  void aSpillIsFoundOnTheNodeThatWroteTheTempBlocks() {
+    var json = """
+        [
+          {
+            "Plan": {
+              "Node Type": "Limit",
+              "Total Cost": 900.0,
+              "Plan Rows": 10,
+              "Actual Total Time": 80.0,
+              "Actual Rows": 10,
+              "Actual Loops": 1,
+              "Temp Read Blocks": 300,
+              "Temp Written Blocks": 300,
+              "Plans": [
+                {
+                  "Node Type": "Sort",
+                  "Sort Key": ["created_at"],
+                  "Total Cost": 880.0,
+                  "Plan Rows": 10,
+                  "Actual Total Time": 79.0,
+                  "Actual Rows": 10,
+                  "Actual Loops": 1,
+                  "Temp Read Blocks": 300,
+                  "Temp Written Blocks": 300,
+                  "Plans": [
+                    {
+                      "Node Type": "Index Scan",
+                      "Relation Name": "events",
+                      "Index Name": "events_pkey",
+                      "Total Cost": 50.0,
+                      "Plan Rows": 10,
+                      "Actual Total Time": 5.0,
+                      "Actual Rows": 10,
+                      "Actual Loops": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            "Execution Time": 80.0
+          }
+        ]""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    var spills = plan.findings().stream()
+        .filter(f -> f.kind() == Explain.FindingKind.DISK_SPILL)
+        .count();
+    assertEquals(1, spills, plan.findings().toString());
+    assertFalse(plan.root().diskSpill());
+    assertTrue(plan.root().children().getFirst().diskSpill());
+    // The buffers shown stay as the server reported them.
+    assertEquals(300, plan.root().buffers().tempWritten());
+  }
+
+  /** MySQL's and MariaDB's temporary table may stay in memory: a detail, not a spill. */
+  @Test
+  void aTemporaryTableIsNoSpill() {
+    var json = """
+        {
+          "query_block": {
+            "grouping_operation": {
+              "using_temporary_table": true,
+              "table": { "table_name": "t", "access_type": "index", "rows": 10 }
+            },
+            "temporary_table": {
+              "table": { "table_name": "u", "access_type": "ref", "rows": 10 }
+            }
+          }
+        }""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    assertTrue(
+        plan.findings().stream().noneMatch(f -> f.kind() == Explain.FindingKind.DISK_SPILL),
+        plan.findings().toString());
+    var group = plan.root().children().getFirst();
+    assertTrue(group.details().stream().anyMatch(d -> d.name().equals("Temporary table")));
+  }
+
+  /** Rows are the average per loop times the loops, rounded once at the end. */
+  @Test
+  void rowsOfManyLoopsAreRoundedAtTheEnd() {
+    var tree = """
+        -> Nested loop inner join  (actual time=0.1..9.0 rows=100 loops=1)
+            -> Table scan on a  (actual time=0.01..1.0 rows=1000 loops=1)
+            -> Index lookup on b using k (x=a.x)  (actual time=0.001..0.002 rows=0.1 loops=1000)
+        """;
+    var plan = Explain.parse(List.of(List.of(tree))).orElseThrow();
+    assertEquals(100L, plan.root().children().get(1).totalActualRows());
+    var maria = """
+        {
+          "query_block": {
+            "table": { "table_name": "t", "access_type": "ref", "r_loops": 10, "r_rows": 0.5 }
+          }
+        }""";
+    var table =
+        Explain.parse(List.of(List.of(maria))).orElseThrow().root().children().getFirst();
+    assertEquals(5L, table.totalActualRows());
+  }
+
+  /** PostgreSQL's rows removed by a filter are per loop, as its rows kept are. */
+  @Test
+  void rowsRemovedAndKeptCompareOverAllLoops() {
+    var json = """
+        [
+          {
+            "Plan": {
+              "Node Type": "Index Scan",
+              "Relation Name": "items",
+              "Index Name": "items_order_idx",
+              "Total Cost": 1.2,
+              "Plan Rows": 50,
+              "Actual Total Time": 0.01,
+              "Actual Rows": 50,
+              "Actual Loops": 100,
+              "Filter": "(kind = 1)",
+              "Rows Removed by Filter": 2000
+            },
+            "Execution Time": 1.0
+          }
+        ]""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    var discard = plan.findings().stream()
+        .filter(f -> f.kind() == Explain.FindingKind.FILTER_DISCARD)
+        .findFirst()
+        .orElseThrow(() -> new AssertionError(plan.findings().toString()));
+    assertTrue(discard.detail().contains("200,000"), discard.detail());
+  }
+
+  /** MariaDB's join buffer is a join node over the table it joins, with its own measures. */
+  @Test
+  void aMariaDbJoinBufferIsAJoinNode() {
+    var json = """
+        {
+          "query_block": {
+            "select_id": 1,
+            "r_total_time_ms": 20.0,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "t1", "access_type": "ALL", "rows": 10,
+                  "r_loops": 1, "r_rows": 10, "r_table_time_ms": 1.0
+                }
+              },
+              {
+                "block-nl-join": {
+                  "table": {
+                    "table_name": "t2", "access_type": "ALL", "rows": 10,
+                    "r_loops": 1, "r_rows": 10, "r_table_time_ms": 2.0
+                  },
+                  "buffer_type": "flat",
+                  "buffer_size": "256Kb",
+                  "join_type": "BNL",
+                  "attached_condition": "t2.a = t1.a",
+                  "r_loops": 1,
+                  "r_filtered": 10,
+                  "r_unpack_time_ms": 3.0,
+                  "r_other_time_ms": 4.0,
+                  "r_effective_rows": 10
+                }
+              }
+            ]
+          }
+        }""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    var join = plan.root().children().getFirst().children().get(1);
+    assertEquals("Block Nested Loop", join.operation());
+    assertEquals("t2", join.children().getFirst().relation());
+    assertTrue(join.detail().contains("t2.a = t1.a"), join.detail());
+    assertEquals(1L, join.actualLoops());
+    assertEquals(10.0, join.filteredPercent(), 0.001);
+    assertEquals(7.0, join.selfTimeMs(), 0.001);
+    assertEquals(9.0, join.actualTimeMs(), 0.001);
+    assertTrue(join.findings().stream().anyMatch(f -> f.kind() == Explain.FindingKind.JOIN_BUFFER));
+  }
+
+  /** MySQL's prefix_cost is cumulative: the join costs its last, each table its increment. */
+  @Test
+  void aMySqlJoinCostsItsLastPrefix() {
+    var json = """
+        {
+          "query_block": {
+            "cost_info": { "query_cost": "30.00" },
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "a", "access_type": "ALL", "rows_examined_per_scan": 10,
+                  "cost_info": { "read_cost": "8.00", "eval_cost": "2.00", "prefix_cost": "10.00" }
+                }
+              },
+              {
+                "table": {
+                  "table_name": "b", "access_type": "ref", "rows_examined_per_scan": 1,
+                  "cost_info": { "read_cost": "15.00", "eval_cost": "1.00", "prefix_cost": "30.00" }
+                }
+              }
+            ]
+          }
+        }""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    var join = plan.root().children().getFirst();
+    assertEquals("Nested Loop", join.operation());
+    assertEquals(30.0, join.totalCost(), 0.001);
+    assertEquals(10.0, join.children().get(0).selfCost(), 0.001);
+    assertEquals(20.0, join.children().get(1).selfCost(), 0.001);
   }
 }
