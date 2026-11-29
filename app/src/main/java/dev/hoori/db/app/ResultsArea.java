@@ -231,12 +231,7 @@ final class ResultsArea {
     }
     ResultEdits.editControls(s, tab, o, footer, footer);
     // The edit feedback may shorten to nothing, so the status's tooltip has it too.
-    String why = null;
-    for (El e : footer) {
-      if ("edit-status".equals(e.key())) {
-        why = e.text().string();
-      }
-    }
+    String why = editStatus(footer);
     var actions = row().gap(t.space().xs()).align(Style.Align.CENTER);
     if (tab.canStopReading(s, o)) {
       // An icon, as Pin: the footer of an open MongoDB cursor holds the switcher and paging too.
@@ -268,6 +263,17 @@ final class ResultsArea {
         .child(ResultEdits.writeProblemCallout(o.edits))
         .child(presented.body().grow(1))
         .child(Card.footer(status, footer.toArray(El[]::new)));
+  }
+
+  /** The text of the footer's edit status, or null where it has none. */
+  private static String editStatus(List<El> footer) {
+    String why = null;
+    for (El e : footer) {
+      if ("edit-status".equals(e.key())) {
+        why = e.text().string();
+      }
+    }
+    return why;
   }
 
   private El planOutput(ConsoleTab.Output o, El pin) {

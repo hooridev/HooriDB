@@ -292,36 +292,7 @@ final class Frame {
         col().w(540).align(Style.Align.CENTER).gap(t.space().xl()).child(hero).child(grid);
 
     if (!s.profiles.isEmpty()) {
-      El chips = row().wrap().justify(Style.Content.CENTER).gap(t.space().s());
-      int limit = Math.min(4, s.profiles.size());
-      for (int i = 0; i < limit; i++) {
-        ConnectionProfile p = s.profiles.get(i);
-        El chip = row()
-            .h(t.size().control() + t.space().s())
-            .padding(0, t.space().l())
-            .gap(t.space().s())
-            .align(Style.Align.CENTER)
-            .radius(t.radius().medium())
-            .fill(t.surface().band())
-            .border(t.size().stroke(), t.border().subtle())
-            .child(
-                p.color() == null
-                    ? null
-                    : el().size(6, 6).radius(3).fill(ConnectionColors.edge(p.color())))
-            .child(Icon.icon(Logos.plain(p.provider()), Icon.Variant.MUTED))
-            .child(label(Label.Variant.STRONG, State.name(p)));
-        chips.child(Card.pressable(
-            chip,
-            "Open console on " + State.name(p),
-            false,
-            free ? () -> s.openConsole(p.id(), group) : null));
-      }
-      inner.child(col()
-          .wFull()
-          .align(Style.Align.CENTER)
-          .gap(t.space().s())
-          .child(label(Label.Variant.SMALL, "Quick console"))
-          .child(chips));
+      inner.child(quickConsole(s, group, free));
     }
 
     int glow = Colors.alpha(HooriDb.COLOR, 0.08f);
@@ -339,6 +310,41 @@ final class Frame {
             glow,
             Colors.alpha(HooriDb.COLOR, 0)))
         .child(inner);
+  }
+
+  /** Launchers of a console on each of the first saved connections. */
+  private static El quickConsole(State s, TabGroups.Group<Tab> group, boolean free) {
+    Theme t = Theme.CURRENT.get();
+    El chips = row().wrap().justify(Style.Content.CENTER).gap(t.space().s());
+    int limit = Math.min(4, s.profiles.size());
+    for (int i = 0; i < limit; i++) {
+      ConnectionProfile p = s.profiles.get(i);
+      El chip = row()
+          .h(t.size().control() + t.space().s())
+          .padding(0, t.space().l())
+          .gap(t.space().s())
+          .align(Style.Align.CENTER)
+          .radius(t.radius().medium())
+          .fill(t.surface().band())
+          .border(t.size().stroke(), t.border().subtle())
+          .child(
+              p.color() == null
+                  ? null
+                  : el().size(6, 6).radius(3).fill(ConnectionColors.edge(p.color())))
+          .child(Icon.icon(Logos.plain(p.provider()), Icon.Variant.MUTED))
+          .child(label(Label.Variant.STRONG, State.name(p)));
+      chips.child(Card.pressable(
+          chip,
+          "Open console on " + State.name(p),
+          false,
+          free ? () -> s.openConsole(p.id(), group) : null));
+    }
+    return col()
+        .wFull()
+        .align(Style.Align.CENTER)
+        .gap(t.space().s())
+        .child(label(Label.Variant.SMALL, "Quick console"))
+        .child(chips);
   }
 
   private static El welcomeAction(

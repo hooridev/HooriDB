@@ -118,7 +118,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
 
     @Override
     public String explainJson(String sql) {
-      return "EXPLAIN FORMAT=JSON " + sql;
+      return PLAN_JSON + sql;
     }
 
     @Override

@@ -111,10 +111,22 @@ public record Context(
       List<Reference> tables) {}
 
   private static final String SELECT = "SELECT";
+  private static final String WHERE = "WHERE";
+  private static final String GROUP = "GROUP";
+  private static final String ORDER = "ORDER";
+  private static final String HAVING = "HAVING";
+  private static final String LIMIT = "LIMIT";
+  private static final String UNION = "UNION";
+  private static final String EXCEPT = "EXCEPT";
+  private static final String INTERSECT = "INTERSECT";
+  private static final String WINDOW = "WINDOW";
+  private static final String LATERAL = "LATERAL";
+  private static final String FETCH = "FETCH";
+  private static final String UPDATE = "UPDATE";
   // Words that start a clause, so they are not taken for an alias without AS, nor for a condition
   // after ON.
   private static final Set<String> CLAUSES = Set.of(
-      "WHERE",
+      WHERE,
       "JOIN",
       "INNER",
       "LEFT",
@@ -125,22 +137,22 @@ public record Context(
       "OUTER",
       "ON",
       "USING",
-      "GROUP",
-      "ORDER",
-      "HAVING",
-      "LIMIT",
+      GROUP,
+      ORDER,
+      HAVING,
+      LIMIT,
       "OFFSET",
-      "UNION",
-      "EXCEPT",
-      "INTERSECT",
-      "WINDOW",
+      UNION,
+      EXCEPT,
+      INTERSECT,
+      WINDOW,
       "FOR",
       "SET",
       "VALUES",
       "RETURNING",
-      "LATERAL",
+      LATERAL,
       "STRAIGHT_JOIN",
-      "FETCH",
+      FETCH,
       SELECT,
       "PARTITION",
       "TABLESAMPLE",
@@ -153,35 +165,24 @@ public record Context(
   // are not read as FROM-list items; only where the server reserves them, as a column may be named
   // LOCK, or on MySQL OFFSET or RETURNING.
   private static final Set<String> FROM_ENDERS = Set.of(
-      "WHERE",
-      "GROUP",
-      "ORDER",
-      "HAVING",
-      "LIMIT",
-      "UNION",
-      "EXCEPT",
-      "INTERSECT",
-      "WINDOW",
+      WHERE,
+      GROUP,
+      ORDER,
+      HAVING,
+      LIMIT,
+      UNION,
+      EXCEPT,
+      INTERSECT,
+      WINDOW,
       "FOR",
       "RETURNING",
-      "FETCH",
+      FETCH,
       SELECT,
       "INTO");
   private static final Set<String> SELECT_ENDERS = Set.of(
-      "FROM",
-      "WHERE",
-      "GROUP",
-      "ORDER",
-      "HAVING",
-      "LIMIT",
-      "UNION",
-      "EXCEPT",
-      "INTERSECT",
-      "WINDOW",
-      "FOR",
-      "FETCH",
+      "FROM", WHERE, GROUP, ORDER, HAVING, LIMIT, UNION, EXCEPT, INTERSECT, WINDOW, "FOR", FETCH,
       "INTO");
-  private static final Set<String> INTRODUCERS = Set.of("FROM", "JOIN", "INTO", "UPDATE");
+  private static final Set<String> INTRODUCERS = Set.of("FROM", "JOIN", "INTO", UPDATE);
   private static final Context NOTHING = new Context(
       Asked.NOTHING,
       Clause.NONE,
@@ -227,7 +228,7 @@ public record Context(
         ? cursor
         : -1;
     var resolved = resolveScope(tokens, reserved, null, cursor, skip);
-    var clauseInfo = activeClause(tokens, reserved, resolved.scopeStart, resolved.scopeEnd, cursor);
+    var clauseInfo = activeClause(tokens, resolved.scopeStart, resolved.scopeEnd, cursor);
     if (!path.isEmpty()) {
       return new Context(
           Asked.MEMBER,
@@ -407,10 +408,6 @@ public record Context(
       for (int i = 0; i < block.ctes.size(); i++) {
         var cte = block.ctes.get(i);
         if (cursor >= 0 && cursor >= cte.bodyStart && cursor <= cte.bodyEnd) {
-          var cteVirtuals = new ArrayList<>(visibleVirtuals);
-          if (block.recursive) {
-            cteVirtuals.add(new Virtual(cte.name, cte.explicitColumns, List.of()));
-          }
           return resolveIn(
               tokens,
               reserved,
@@ -420,7 +417,7 @@ public record Context(
               cursor,
               skip,
               outerTables,
-              cteVirtuals);
+              cteScope(visibleVirtuals, block.recursive, cte));
         }
         visibleVirtuals.add(toVirtual(tokens, cte, reserved));
       }
@@ -461,6 +458,15 @@ public record Context(
         scan.joinOn);
   }
 
+  // What a CTE's body sees: the CTEs before it, and itself where they are recursive.
+  private static List<Virtual> cteScope(List<Virtual> before, boolean recursive, CteDef cte) {
+    var visible = new ArrayList<>(before);
+    if (recursive) {
+      visible.add(new Virtual(cte.name, cte.explicitColumns, List.of()));
+    }
+    return visible;
+  }
+
   // Parses "WITH [RECURSIVE] name [(col, …)] AS [[NOT] MATERIALIZED] (body), …" starting at start.
   private static CteBlock parseCtes(List<Token> tokens, int start, int end) {
     var ctes = new ArrayList<CteDef>();
@@ -470,40 +476,10 @@ public record Context(
       i++;
     }
     while (i < end) {
-      if (!tokens.get(i).name()) {
+      int close = parseCte(tokens, i, end, ctes);
+      if (close < 0) {
         break;
       }
-      var name = tokens.get(i).identifier();
-      int next = i + 1;
-      var explicitCols = new ArrayList<String>();
-      if (next < end && tokens.get(next).kind() == Kind.OPEN) {
-        int close = skipParens(tokens, next, end);
-        for (int k = next + 1; k < close - 1; k++) {
-          if (tokens.get(k).name()) {
-            explicitCols.add(tokens.get(k).identifier());
-          }
-        }
-        next = close;
-      }
-      if (next >= end || !word(tokens, next, "AS")) {
-        break;
-      }
-      next++;
-      if (next < end && word(tokens, next, "NOT")) {
-        next++;
-      }
-      if (next < end && word(tokens, next, "MATERIALIZED")) {
-        next++;
-      }
-      if (next >= end || tokens.get(next).kind() != Kind.OPEN) {
-        break;
-      }
-      int bodyStart = next + 1;
-      int close = skipParens(tokens, next, end);
-      int bodyEnd = close > bodyStart && tokens.get(close - 1).text().equals(")")
-          ? close - 1
-          : Math.min(close, end);
-      ctes.add(new CteDef(name, List.copyOf(explicitCols), bodyStart, bodyEnd));
       i = close;
       if (i < end && tokens.get(i).kind() == Kind.COMMA) {
         i++;
@@ -512,6 +488,53 @@ public record Context(
       }
     }
     return new CteBlock(ctes, recursive, i);
+  }
+
+  // Parses "name [(col, …)] AS [[NOT] MATERIALIZED] (body)" at i into ctes: the index after it, or
+  // -1 where there is none.
+  private static int parseCte(List<Token> tokens, int i, int end, List<CteDef> ctes) {
+    if (!tokens.get(i).name()) {
+      return -1;
+    }
+    var name = tokens.get(i).identifier();
+    int next = i + 1;
+    List<String> explicitCols = List.of();
+    if (next < end && tokens.get(next).kind() == Kind.OPEN) {
+      int close = skipParens(tokens, next, end);
+      explicitCols = namesBetween(tokens, next + 1, close - 1);
+      next = close;
+    }
+    if (next >= end || !word(tokens, next, "AS")) {
+      return -1;
+    }
+    next++;
+    if (next < end && word(tokens, next, "NOT")) {
+      next++;
+    }
+    if (next < end && word(tokens, next, "MATERIALIZED")) {
+      next++;
+    }
+    if (next >= end || tokens.get(next).kind() != Kind.OPEN) {
+      return -1;
+    }
+    int bodyStart = next + 1;
+    int close = skipParens(tokens, next, end);
+    int bodyEnd = close > bodyStart && tokens.get(close - 1).text().equals(")")
+        ? close - 1
+        : Math.min(close, end);
+    ctes.add(new CteDef(name, List.copyOf(explicitCols), bodyStart, bodyEnd));
+    return close;
+  }
+
+  // The names among the tokens from from to before to.
+  private static List<String> namesBetween(List<Token> tokens, int from, int to) {
+    var names = new ArrayList<String>();
+    for (int k = from; k < to; k++) {
+      if (tokens.get(k).name()) {
+        names.add(tokens.get(k).identifier());
+      }
+    }
+    return names;
   }
 
   private static Virtual toVirtual(List<Token> tokens, CteDef cte, Set<String> reserved) {
@@ -566,7 +589,16 @@ public record Context(
     if (start >= to || !word(tokens, start, SELECT)) {
       return new Virtual(name, List.of(), List.of());
     }
-    int i = start + 1;
+    int i = selectListStart(tokens, start + 1, to);
+    var columns = new LinkedHashSet<String>();
+    var wildcardQualifiers = new ArrayList<String>();
+    boolean allWildcard = readProjection(tokens, i, to, columns, wildcardQualifiers);
+    var wildcards = wildcardSources(tokens, reserved, start, to, allWildcard, wildcardQualifiers);
+    return new Virtual(name, List.copyOf(columns), List.copyOf(wildcards));
+  }
+
+  // Where a SELECT's list starts after its word at i - 1: past DISTINCT [ON (…)] or ALL.
+  private static int selectListStart(List<Token> tokens, int i, int to) {
     if (i < to && word(tokens, i, "DISTINCT")) {
       i++;
       if (i < to && word(tokens, i, "ON") && i + 1 < to && tokens.get(i + 1).kind() == Kind.OPEN) {
@@ -575,9 +607,14 @@ public record Context(
     } else if (i < to && word(tokens, i, "ALL")) {
       i++;
     }
-    var columns = new LinkedHashSet<String>();
+    return i;
+  }
+
+  // Reads a SELECT's list from i into its columns and the qualifiers of its "t.*": whether an
+  // item is a bare "*".
+  private static boolean readProjection(
+      List<Token> tokens, int i, int to, Set<String> columns, List<String> wildcardQualifiers) {
     boolean allWildcard = false;
-    var wildcardQualifiers = new ArrayList<String>();
     int itemStart = i;
     int depth = 0;
     int selectEnd = to;
@@ -586,9 +623,7 @@ public record Context(
       int n = nesting(token);
       if (depth == 0 && (token.kind() == Kind.COMMA || isSelectEnder(token))) {
         collectProjectionItem(tokens, itemStart, k, columns, wildcardQualifiers);
-        if (isAllWildcard(tokens, itemStart, k)) {
-          allWildcard = true;
-        }
+        allWildcard |= isAllWildcard(tokens, itemStart, k);
         if (token.kind() == Kind.COMMA) {
           itemStart = k + 1;
         } else {
@@ -601,28 +636,38 @@ public record Context(
     }
     if (selectEnd == to && itemStart < to) {
       collectProjectionItem(tokens, itemStart, to, columns, wildcardQualifiers);
-      if (isAllWildcard(tokens, itemStart, to)) {
-        allWildcard = true;
-      }
+      allWildcard |= isAllWildcard(tokens, itemStart, to);
+    }
+    return allWildcard;
+  }
+
+  // The tables a SELECT's stars take their columns from: all of them for a bare "*", else those
+  // a "t.*" names.
+  private static List<Reference> wildcardSources(
+      List<Token> tokens,
+      Set<String> reserved,
+      int start,
+      int to,
+      boolean allWildcard,
+      List<String> wildcardQualifiers) {
+    if (!allWildcard && wildcardQualifiers.isEmpty()) {
+      return List.of();
+    }
+    var inner = scan(tokens, reserved, null, start, to, -1, -1);
+    if (allWildcard) {
+      return inner.tables;
     }
     var wildcards = new ArrayList<Reference>();
-    if (allWildcard || !wildcardQualifiers.isEmpty()) {
-      var inner = scan(tokens, reserved, null, start, to, -1, -1);
-      if (allWildcard) {
-        wildcards.addAll(inner.tables);
-      } else {
-        for (var q : wildcardQualifiers) {
-          for (var ref : inner.tables) {
-            if (ref.alias() != null
-                ? ref.alias().equalsIgnoreCase(q)
-                : ref.name().equalsIgnoreCase(q)) {
-              wildcards.add(ref);
-            }
-          }
+    for (var q : wildcardQualifiers) {
+      for (var ref : inner.tables) {
+        if (ref.alias() != null
+            ? ref.alias().equalsIgnoreCase(q)
+            : ref.name().equalsIgnoreCase(q)) {
+          wildcards.add(ref);
         }
       }
     }
-    return new Virtual(name, List.copyOf(columns), List.copyOf(wildcards));
+    return wildcards;
   }
 
   private static boolean isSelectEnder(Token token) {
@@ -640,11 +685,7 @@ public record Context(
       return;
     }
     if (tokens.get(b - 1).text().equals("*")) {
-      if (b >= a + 3
-          && tokens.get(b - 2).kind() == Kind.DOT
-          && tokens.get(b - 3).name()) {
-        wildcardQualifiers.add(tokens.get(b - 3).identifier());
-      }
+      collectWildcardQualifier(tokens, a, b, wildcardQualifiers);
       return;
     }
     // Explicit "AS alias".
@@ -658,7 +699,7 @@ public record Context(
     }
     // Bare identifier or qualified "t.col" (not a keyword like TRUE/NULL unless alone).
     if (b == a + 1 || (b >= a + 2 && tokens.get(b - 2).kind() == Kind.DOT)) {
-      if (last.kind() == Kind.QUOTED || !CLAUSES.contains(last.upper())) {
+      if (columnName(last)) {
         columns.add(last.identifier());
       }
       return;
@@ -666,17 +707,29 @@ public record Context(
     // Implicit alias "expr alias" (e.g. "sum(total) rev" or "count(*) cnt").
     var prev = tokens.get(b - 2);
     boolean prevEndsExpr = prev.name() || prev.text().equals(")") || prev.text().equals("]");
-    if (prevEndsExpr && (last.kind() == Kind.QUOTED || !CLAUSES.contains(last.upper()))) {
+    if (prevEndsExpr && columnName(last)) {
       columns.add(last.identifier());
     }
+  }
+
+  // The qualifier of a "t.*" item from a to b.
+  private static void collectWildcardQualifier(
+      List<Token> tokens, int a, int b, List<String> wildcardQualifiers) {
+    if (b >= a + 3 && tokens.get(b - 2).kind() == Kind.DOT && tokens.get(b - 3).name()) {
+      wildcardQualifiers.add(tokens.get(b - 3).identifier());
+    }
+  }
+
+  // Whether a name that ends an item names its column: a quoted one, or a word no clause starts by.
+  private static boolean columnName(Token last) {
+    return last.kind() == Kind.QUOTED || !CLAUSES.contains(last.upper());
   }
 
   // Active clause detection inside the innermost scope [start, end).
 
   private record ClauseInfo(Clause clause, Set<String> usedColumns) {}
 
-  private static ClauseInfo activeClause(
-      List<Token> tokens, Set<String> reserved, int start, int end, int cursor) {
+  private static ClauseInfo activeClause(List<Token> tokens, int start, int end, int cursor) {
     if (cursor < start) {
       return new ClauseInfo(Clause.NONE, Set.of());
     }
@@ -688,78 +741,60 @@ public record Context(
     int depth = 0;
     for (int i = start; i < limit; i++) {
       var token = tokens.get(i);
-      if (depth == 0) {
+      if (depth == 0 && token.kind() == Kind.WORD) {
         var upper = token.upper();
-        if (token.kind() == Kind.WORD) {
-          switch (upper) {
-            case SELECT -> clause = Clause.SELECT;
-            case "FROM" -> {
-              if (introduces(tokens, i)) {
-                clause = Clause.FROM;
-              }
-            }
-            case "WHERE" -> clause = Clause.WHERE;
-            case "HAVING" -> clause = Clause.HAVING;
-            case "GROUP" -> {
-              if (i + 1 >= limit || word(tokens, i + 1, "BY")) {
-                clause = Clause.GROUP_BY;
-              }
-            }
-            case "ORDER" -> {
-              if (i + 1 >= limit || word(tokens, i + 1, "BY")) {
-                clause = Clause.ORDER_BY;
-              }
-            }
-            case "INSERT" -> {
-              sawInsert = true;
-              clause = Clause.NONE;
-            }
-            case "UPDATE" -> {
-              if (introduces(tokens, i)) {
-                sawUpdate = true;
-                clause = Clause.FROM;
-              }
-            }
-            case "SET" -> {
-              if (sawUpdate) {
-                clause = Clause.SET;
-              }
-            }
-            case "VALUES" -> {
-              sawInsert = false;
-              clause = Clause.NONE;
-            }
-            default -> {
-              // stay in current clause
-            }
-          }
-        }
+        clause = clauseAt(tokens, i, limit, clause, sawUpdate);
+        sawUpdate |= upper.equals(UPDATE) && introduces(tokens, i);
+        sawInsert = insertsAfter(upper, sawInsert);
       }
       int n = nesting(token);
-      if (n > 0) {
-        if (depth == 0 && sawInsert && token.kind() == Kind.OPEN) {
-          insertOpen = i;
-        }
-        depth++;
-      } else if (n < 0) {
-        depth = Math.max(0, depth - 1);
-        if (depth == 0 && insertOpen >= 0) {
-          insertOpen = -1;
-          sawInsert = false;
-        }
+      if (n > 0 && depth == 0 && sawInsert && token.kind() == Kind.OPEN) {
+        insertOpen = i;
+      }
+      depth = Math.max(0, depth + n);
+      if (n < 0 && depth == 0 && insertOpen >= 0) {
+        insertOpen = -1;
+        sawInsert = false;
       }
     }
     if (depth == 1 && insertOpen >= 0) {
-      int close = skipParens(tokens, insertOpen, end);
-      var used = new HashSet<String>();
-      for (int k = insertOpen + 1; k < close && k < end; k++) {
-        if (k != cursor && tokens.get(k).name()) {
-          used.add(tokens.get(k).identifier());
-        }
-      }
-      return new ClauseInfo(Clause.INSERT_COLUMNS, Set.copyOf(used));
+      return insertColumns(tokens, insertOpen, end, cursor);
     }
     return new ClauseInfo(clause, Set.of());
+  }
+
+  // The clause a word at the top level starts, or else the one it stays in.
+  private static Clause clauseAt(
+      List<Token> tokens, int i, int limit, Clause current, boolean sawUpdate) {
+    return switch (tokens.get(i).upper()) {
+      case SELECT -> Clause.SELECT;
+      case "FROM" -> introduces(tokens, i) ? Clause.FROM : current;
+      case WHERE -> Clause.WHERE;
+      case HAVING -> Clause.HAVING;
+      case GROUP -> i + 1 >= limit || word(tokens, i + 1, "BY") ? Clause.GROUP_BY : current;
+      case ORDER -> i + 1 >= limit || word(tokens, i + 1, "BY") ? Clause.ORDER_BY : current;
+      case "INSERT", "VALUES" -> Clause.NONE;
+      case UPDATE -> introduces(tokens, i) ? Clause.FROM : current;
+      case "SET" -> sawUpdate ? Clause.SET : current;
+      default -> current;
+    };
+  }
+
+  // Whether an INSERT's column list may still come after the word: from INSERT until VALUES.
+  private static boolean insertsAfter(String upper, boolean before) {
+    return upper.equals("INSERT") || before && !upper.equals("VALUES");
+  }
+
+  // The columns an INSERT's list, open at insertOpen, already names, but the one at the cursor.
+  private static ClauseInfo insertColumns(List<Token> tokens, int insertOpen, int end, int cursor) {
+    int close = skipParens(tokens, insertOpen, end);
+    var used = new HashSet<String>();
+    for (int k = insertOpen + 1; k < close && k < end; k++) {
+      if (k != cursor && tokens.get(k).name()) {
+        used.add(tokens.get(k).identifier());
+      }
+    }
+    return new ClauseInfo(Clause.INSERT_COLUMNS, Set.copyOf(used));
   }
 
   // Whether the token names a table after it: not the FROM of IS [NOT] DISTINCT FROM, nor the
@@ -769,7 +804,7 @@ public record Context(
     if (!INTRODUCERS.contains(upper)) {
       return false;
     }
-    if (upper.equals("UPDATE") && (word(tokens, i - 1, "FOR") || word(tokens, i - 1, "ON"))) {
+    if (upper.equals(UPDATE) && (word(tokens, i - 1, "FOR") || word(tokens, i - 1, "ON"))) {
       return false;
     }
     boolean distinct = upper.equals("FROM")
@@ -935,25 +970,23 @@ public record Context(
       if (depth == 0 && inFrom && endsFrom(tokens, reserved, i)) {
         inFrom = false;
       }
-      if (introduces(tokens, i)) {
-        boolean from = token.upper().equals("FROM");
-        inFrom |= from && depth == 0;
-        if (tryDerived(tokens, reserved, i + 1, end, i, found, spans, derived)) {
-          continue;
-        }
-        readTable(tokens, reserved, i + 1, end, i, skip, found, spans, tableTokens);
-        // Not the FROM of EXTRACT(YEAR FROM (…)).
-        if (!from || depth == 0) {
-          readParen(tokens, reserved, i + 1, end, skip, parenthesized);
-        }
-      } else if (depth == 0 && inFrom && token.kind() == Kind.COMMA) {
-        if (tryDerived(tokens, reserved, i + 1, end, i, found, spans, derived)) {
-          continue;
-        }
-        readTable(tokens, reserved, i + 1, end, i, skip, found, spans, tableTokens);
+      boolean from = introduces(tokens, i) && token.upper().equals("FROM");
+      inFrom |= from && depth == 0;
+      if (!startsItem(tokens, i, depth, inFrom)
+          || tryDerived(tokens, reserved, i + 1, end, i, found, spans, derived)) {
+        continue;
+      }
+      readTable(tokens, reserved, i + 1, end, i, skip, found, spans, tableTokens);
+      // Not the FROM of EXTRACT(YEAR FROM (…)).
+      if (!from || depth == 0) {
         readParen(tokens, reserved, i + 1, end, skip, parenthesized);
       }
     }
+  }
+
+  // Whether a table may follow the token: it introduces one, or is a comma of a FROM list.
+  private static boolean startsItem(List<Token> tokens, int i, int depth, boolean inFrom) {
+    return introduces(tokens, i) || depth == 0 && inFrom && tokens.get(i).kind() == Kind.COMMA;
   }
 
   // Handles derived tables "FROM [LATERAL] (SELECT …) [AS] alias" in FROM/JOIN positions.
@@ -967,7 +1000,7 @@ public record Context(
       List<Span> spans,
       List<Virtual> derived) {
     int j = from;
-    if (j < end && word(tokens, j, "LATERAL")) {
+    if (j < end && word(tokens, j, LATERAL)) {
       j++;
     }
     if (j >= end || tokens.get(j).kind() != Kind.OPEN || !startsQuery(tokens, j + 1, end)) {
@@ -1035,7 +1068,7 @@ public record Context(
       List<Span> spans,
       Set<Integer> tableTokens) {
     // LATERAL reads a subquery or a call, whose names are not a table's.
-    if (j >= end || j == skip || !tokens.get(j).name() || word(tokens, j, "LATERAL")) {
+    if (j >= end || j == skip || !tokens.get(j).name() || word(tokens, j, LATERAL)) {
       return;
     }
     var parsed = reference(tokens, reserved, j, end, tableTokens);

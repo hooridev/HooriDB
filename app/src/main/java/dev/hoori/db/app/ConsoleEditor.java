@@ -231,17 +231,7 @@ final class ConsoleEditor {
     int line = 0;
     for (var stmt : statements) {
       var ran = outcomes.get(tab.text.substring(stmt.start(), stmt.end()));
-      Runnable runIt = () -> tab.runStatement(s, stmt);
-      if (ran == null) {
-        markers.add(new CodeEditor.Marker(
-            stmt.start(), Symbol.PLAY, Icon.Variant.ACCENT, "Run statement", runIt));
-      } else if (ran.failed()) {
-        markers.add(new CodeEditor.Marker(
-            stmt.start(), Symbol.ERROR_CIRCLE, Icon.Variant.DANGER, ran.tooltip(), runIt));
-      } else {
-        markers.add(new CodeEditor.Marker(
-            stmt.start(), Symbol.CHECKMARK_CIRCLE, Icon.Variant.SUCCESS, ran.tooltip(), runIt));
-      }
+      markers.add(marker(stmt.start(), ran, () -> tab.runStatement(s, stmt)));
       line += lines(tab.text, counted, stmt.start());
       counted = Math.max(counted, stmt.start());
       int firstLine = line;
@@ -252,6 +242,19 @@ final class ConsoleEditor {
     }
     tab.editor.markup(STATEMENTS_LAYER, tab.text, markers);
     tab.editor.foldRanges(folds);
+  }
+
+  /** A statement's gutter marker: to run it, or its last outcome, to run it again. */
+  private static CodeEditor.Marker marker(int start, Ran ran, Runnable runIt) {
+    if (ran == null) {
+      return new CodeEditor.Marker(start, Symbol.PLAY, Icon.Variant.ACCENT, "Run statement", runIt);
+    }
+    if (ran.failed()) {
+      return new CodeEditor.Marker(
+          start, Symbol.ERROR_CIRCLE, Icon.Variant.DANGER, ran.tooltip(), runIt);
+    }
+    return new CodeEditor.Marker(
+        start, Symbol.CHECKMARK_CIRCLE, Icon.Variant.SUCCESS, ran.tooltip(), runIt);
   }
 
   private void updateLiveChecks(State s, Provider provider) {
@@ -320,22 +323,7 @@ final class ConsoleEditor {
         continue;
       }
       var table = ofTable.table();
-      boolean nameMatch =
-          exact ? table.name().equals(ref.name()) : table.name().equalsIgnoreCase(ref.name());
-      if (!nameMatch) {
-        continue;
-      }
-      if (ref.schema() != null) {
-        var container = table.container().name();
-        boolean schemaMatch =
-            exact ? container.equals(ref.schema()) : container.equalsIgnoreCase(ref.schema());
-        if (!schemaMatch) {
-          continue;
-        }
-      }
-      // Also a qualified name: another database may have a schema and table of the same names.
-      if (!tab.database.isEmpty()
-          && !table.container().database().name().equalsIgnoreCase(tab.database)) {
+      if (!refersTo(ref, table, exact, tab.database)) {
         continue;
       }
       if (matched != null) {
@@ -348,6 +336,26 @@ final class ConsoleEditor {
     }
     var cols = s.catalog.columns(tab.id, matched);
     return cols == null ? null : cols.stream().map(Column::name).toList();
+  }
+
+  /** Whether a reference names the table, in the database where one is chosen. */
+  private static boolean refersTo(
+      Context.Reference ref, Table table, boolean exact, String database) {
+    boolean nameMatch =
+        exact ? table.name().equals(ref.name()) : table.name().equalsIgnoreCase(ref.name());
+    if (!nameMatch) {
+      return false;
+    }
+    if (ref.schema() != null) {
+      var container = table.container().name();
+      boolean schemaMatch =
+          exact ? container.equals(ref.schema()) : container.equalsIgnoreCase(ref.schema());
+      if (!schemaMatch) {
+        return false;
+      }
+    }
+    // Also a qualified name: another database may have a schema and table of the same names.
+    return database.isEmpty() || table.container().database().name().equalsIgnoreCase(database);
   }
 
   /** The line breaks in {@code text} from {@code from} to before {@code to}. */

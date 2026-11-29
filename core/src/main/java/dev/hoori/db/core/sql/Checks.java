@@ -168,34 +168,12 @@ public final class Checks {
     var reading = Tokens.readings(provider).getFirst();
     var tokens = Tokens.of(sql, provider, reading);
     for (int i = 1; i + 1 < tokens.size(); i++) {
-      if (!tokens.get(i).text().equals(".") || tokens.get(i).ident()) {
+      if (!qualifiedName(tokens, i)) {
         continue;
       }
-      var left = tokens.get(i - 1);
       var right = tokens.get(i + 1);
-      if (!left.name() || !right.name()) {
-        continue;
-      }
-      // Skip 3-part names (schema.table.col handled on the right dot; skip left dot) and function
-      // calls like pg_catalog.count().
-      if (i - 2 >= 0
-          && tokens.get(i - 2).text().equals(".")
-          && !tokens.get(i - 2).ident()) {
-        continue;
-      }
-      if (i + 2 < tokens.size()) {
-        var after = tokens.get(i + 2);
-        if (!after.ident() && (after.text().equals(".") || after.text().equals("("))) {
-          continue;
-        }
-      }
-      var context = Context.at(sql, provider, right.start());
-      if (context.asked() != Context.Asked.MEMBER || context.path().size() != 1) {
-        continue;
-      }
-      var qual = context.path().getFirst();
-      var ref = resolveReference(context, qual, exact);
-      if (ref == null || isVirtual(context, ref, exact)) {
+      var ref = memberOf(sql, provider, right.start(), exact);
+      if (ref == null) {
         continue;
       }
       var cols = cachedColumns.apply(ref);
@@ -213,6 +191,39 @@ public final class Checks {
             "Unknown column '" + colName + "' in '" + ref.name() + "'"));
       }
     }
+  }
+
+  /** Whether the token at {@code i} is the dot of a two-part name, as {@code t.c}. */
+  private static boolean qualifiedName(List<Tokens.Token> tokens, int i) {
+    if (!tokens.get(i).text().equals(".") || tokens.get(i).ident()) {
+      return false;
+    }
+    var left = tokens.get(i - 1);
+    var right = tokens.get(i + 1);
+    if (!left.name() || !right.name()) {
+      return false;
+    }
+    // Skip 3-part names (schema.table.col handled on the right dot; skip left dot) and function
+    // calls like pg_catalog.count().
+    if (i - 2 >= 0 && tokens.get(i - 2).text().equals(".") && !tokens.get(i - 2).ident()) {
+      return false;
+    }
+    if (i + 2 < tokens.size()) {
+      var after = tokens.get(i + 2);
+      return after.ident() || !after.text().equals(".") && !after.text().equals("(");
+    }
+    return true;
+  }
+
+  /** The table, not a CTE or derived table, whose member the name at {@code at} is, if any. */
+  private static Context.Reference memberOf(String sql, Provider provider, int at, boolean exact) {
+    var context = Context.at(sql, provider, at);
+    if (context.asked() != Context.Asked.MEMBER || context.path().size() != 1) {
+      return null;
+    }
+    var qual = context.path().getFirst();
+    var ref = resolveReference(context, qual, exact);
+    return ref == null || isVirtual(context, ref, exact) ? null : ref;
   }
 
   private static Context.Reference resolveReference(Context context, String qual, boolean exact) {

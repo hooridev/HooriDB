@@ -49,48 +49,69 @@ public final class Parameters {
         i++;
         continue;
       }
-      int pos = piece.start();
-      char c = sql.charAt(pos);
+      char c = sql.charAt(piece.start());
       if (c == ':') {
-        // Ignore PostgreSQL ::type casts, array slices as [:n], and words immediately before ':'.
-        boolean precededByColon = pos > 0 && sql.charAt(pos - 1) == ':';
-        boolean followedByColon = pos + 1 < sql.length() && sql.charAt(pos + 1) == ':';
-        boolean precededByWord = pos > 0 && isIdentChar(sql.charAt(pos - 1));
-        int back = pos;
-        while (back > 0 && Character.isWhitespace(sql.charAt(back - 1))) {
-          back--;
-        }
-        boolean slice = back > 0 && sql.charAt(back - 1) == '[' && !afterArray(sql, back - 1);
-        if (!precededByColon && !followedByColon && !precededByWord && !slice) {
-          int end = readIdent(sql, pieces, i + 1);
-          if (end > i + 1) {
-            int endOffset = pieces.get(end - 1).end();
-            found.add(new Occurrence(sql.substring(pos + 1, endOffset), pos, endOffset));
-            i = end;
-            continue;
-          }
-        }
-      } else if (c == '$'
-          && i + 2 < n
-          && pieces.get(i + 1).kind() == Piece.Kind.CODE
-          && pieces.get(i + 1).start() == pos + 1
-          && sql.charAt(pos + 1) == '{') {
-        int nameEnd = readIdent(sql, pieces, i + 2);
-        if (nameEnd > i + 2
-            && nameEnd < n
-            && pieces.get(nameEnd).kind() == Piece.Kind.CODE
-            && pieces.get(nameEnd).start() == pieces.get(nameEnd - 1).end()
-            && sql.charAt(pieces.get(nameEnd).start()) == '}') {
-          int closeEnd = pieces.get(nameEnd).end();
-          var name = sql.substring(pos + 2, closeEnd - 1);
-          found.add(new Occurrence(name, pos, closeEnd));
-          i = nameEnd + 1;
-          continue;
-        }
+        i = colonParameter(sql, pieces, i, found);
+      } else if (c == '$') {
+        i = braceParameter(sql, pieces, i, found);
+      } else {
+        i++;
       }
-      i++;
     }
     return List.copyOf(found);
+  }
+
+  /**
+   * Adds the {@code :name} whose colon is the piece at {@code i}, if it is one: the index of the
+   * piece after it, or after the colon.
+   */
+  private static int colonParameter(String sql, List<Piece> pieces, int i, List<Occurrence> found) {
+    int pos = pieces.get(i).start();
+    // Ignore PostgreSQL ::type casts, array slices as [:n], and words immediately before ':'.
+    boolean precededByColon = pos > 0 && sql.charAt(pos - 1) == ':';
+    boolean followedByColon = pos + 1 < sql.length() && sql.charAt(pos + 1) == ':';
+    boolean precededByWord = pos > 0 && isIdentChar(sql.charAt(pos - 1));
+    int back = pos;
+    while (back > 0 && Character.isWhitespace(sql.charAt(back - 1))) {
+      back--;
+    }
+    boolean slice = back > 0 && sql.charAt(back - 1) == '[' && !afterArray(sql, back - 1);
+    if (!precededByColon && !followedByColon && !precededByWord && !slice) {
+      int end = readIdent(sql, pieces, i + 1);
+      if (end > i + 1) {
+        int endOffset = pieces.get(end - 1).end();
+        found.add(new Occurrence(sql.substring(pos + 1, endOffset), pos, endOffset));
+        return end;
+      }
+    }
+    return i + 1;
+  }
+
+  /**
+   * Adds the {@code ${name}} whose dollar is the piece at {@code i}, if it is one: the index of the
+   * piece after it, or after the dollar.
+   */
+  private static int braceParameter(String sql, List<Piece> pieces, int i, List<Occurrence> found) {
+    int n = pieces.size();
+    int pos = pieces.get(i).start();
+    if (!(i + 2 < n
+        && pieces.get(i + 1).kind() == Piece.Kind.CODE
+        && pieces.get(i + 1).start() == pos + 1
+        && sql.charAt(pos + 1) == '{')) {
+      return i + 1;
+    }
+    int nameEnd = readIdent(sql, pieces, i + 2);
+    if (nameEnd > i + 2
+        && nameEnd < n
+        && pieces.get(nameEnd).kind() == Piece.Kind.CODE
+        && pieces.get(nameEnd).start() == pieces.get(nameEnd - 1).end()
+        && sql.charAt(pieces.get(nameEnd).start()) == '}') {
+      int closeEnd = pieces.get(nameEnd).end();
+      var name = sql.substring(pos + 2, closeEnd - 1);
+      found.add(new Occurrence(name, pos, closeEnd));
+      return nameEnd + 1;
+    }
+    return i + 1;
   }
 
   /**

@@ -88,7 +88,7 @@ record SqlCompletion() implements Suggestions.Strategy {
       return deduplicate(candidates);
     }
     switch (context.asked()) {
-      case MEMBER -> member(known, context, word, candidates);
+      case MEMBER -> member(known, context, candidates);
       case TABLE -> {
         virtualTables(known, context, candidates);
         schemas(known, candidates);
@@ -204,87 +204,17 @@ record SqlCompletion() implements Suggestions.Strategy {
     if (pos <= 0 || statement.charAt(pos - 1) != '*') {
       return;
     }
-    int replaceFrom = pos - 1;
-    String qualName = null;
-    if (pos >= 2 && statement.charAt(pos - 2) == '.') {
-      int qEnd = pos - 2;
-      int qStart = qEnd;
-      while (qStart > 0
-          && (Character.isLetterOrDigit(statement.charAt(qStart - 1))
-              || statement.charAt(qStart - 1) == '_')) {
-        qStart--;
-      }
-      if (qStart < qEnd) {
-        qualName = statement.substring(qStart, qEnd);
-        replaceFrom = qStart;
-      }
-    }
-    // Only a projection's star: after SELECT, DISTINCT, ALL or a comma, not count(*) or a
-    // product; comments, strings and quoted names before it count as white space.
-    var code = new StringBuilder(statement.substring(0, replaceFrom));
-    for (var piece : Statements.pieces(code.toString(), known.provider)) {
-      if (piece.kind() != Statements.Piece.Kind.CODE) {
-        for (int i = piece.start(); i < piece.end(); i++) {
-          code.setCharAt(i, ' ');
-        }
-      }
-    }
-    int before = code.length();
-    while (before > 0 && Character.isWhitespace(code.charAt(before - 1))) {
-      before--;
-    }
-    int word = before;
-    while (word > 0 && Character.isLetter(code.charAt(word - 1))) {
-      word--;
-    }
-    var previous = code.substring(word, before);
-    if (!(before > 0 && code.charAt(before - 1) == ',')
-        && !previous.equalsIgnoreCase("SELECT")
-        && !previous.equalsIgnoreCase("DISTINCT")
-        && !previous.equalsIgnoreCase("ALL")) {
+    int replaceFrom = qualifierStart(statement, pos);
+    String qualName = replaceFrom < pos - 1 ? statement.substring(replaceFrom, pos - 2) : null;
+    var code = codeOnly(statement.substring(0, replaceFrom), known.provider);
+    if (!startsProjectionItem(code)) {
       return;
     }
     boolean multi = context.tables().size() > 1;
-    if (qualName == null) {
-      // A bare star in parentheses, as a subquery's, would take the outer query's tables too; one
-      // over USING or NATURAL joins gives their shared columns once, which a list cannot.
-      int depth = 0;
-      for (int i = 0; i < code.length(); i++) {
-        if (code.charAt(i) == '(') {
-          depth++;
-        } else if (code.charAt(i) == ')') {
-          depth--;
-        }
-      }
-      var words = statement.toUpperCase(java.util.Locale.ROOT);
-      if (depth > 0
-          || multi
-              && (words.matches("(?s).*\\bUSING\\b.*") || words.matches("(?s).*\\bNATURAL\\b.*"))) {
-        return;
-      }
+    if (qualName == null && bareStarBlocked(code, statement, multi)) {
+      return;
     }
-    var expanded = new ArrayList<String>();
-    for (var ref : context.tables()) {
-      if (qualName != null) {
-        boolean matches = ref.alias() != null
-            ? known.same(ref.alias(), qualName)
-            : known.same(ref.name(), qualName);
-        if (!matches) {
-          continue;
-        }
-      }
-      String prefix = (qualName != null || multi) ? qualifier(ref, known.provider) + "." : "";
-      if (!expandable(known, context, ref)) {
-        return;
-      }
-      var names = columnNamesOf(known, context, ref);
-      if (names.isEmpty()) {
-        return; // a table's columns not read yet: no expansion that leaves them out
-      }
-      for (var col : names) {
-        expanded.add(prefix + Names.quoted(col, known.provider));
-      }
-    }
+    var expanded = expandedColumns(known, context, qualName, multi);
     if (expanded.isEmpty()) {
       return;
     }
@@ -302,6 +232,100 @@ record SqlCompletion() implements Suggestions.Strategy {
         null,
         replaceFrom,
         pos));
+  }
+
+  /** Where the name before a star at {@code pos - 1} starts, as in {@code alias.*}, or the star. */
+  private static int qualifierStart(String statement, int pos) {
+    if (pos < 2 || statement.charAt(pos - 2) != '.') {
+      return pos - 1;
+    }
+    int qEnd = pos - 2;
+    int qStart = qEnd;
+    while (qStart > 0
+        && (Character.isLetterOrDigit(statement.charAt(qStart - 1))
+            || statement.charAt(qStart - 1) == '_')) {
+      qStart--;
+    }
+    return qStart < qEnd ? qStart : pos - 1;
+  }
+
+  /** The text with its comments, strings and quoted names turned into white space. */
+  private static String codeOnly(String text, Provider provider) {
+    var code = new StringBuilder(text);
+    for (var piece : Statements.pieces(text, provider)) {
+      if (piece.kind() != Statements.Piece.Kind.CODE) {
+        for (int i = piece.start(); i < piece.end(); i++) {
+          code.setCharAt(i, ' ');
+        }
+      }
+    }
+    return code.toString();
+  }
+
+  // Only a projection's star: after SELECT, DISTINCT, ALL or a comma, not count(*) or a
+  // product; comments, strings and quoted names before it count as white space.
+  private static boolean startsProjectionItem(String code) {
+    int before = code.length();
+    while (before > 0 && Character.isWhitespace(code.charAt(before - 1))) {
+      before--;
+    }
+    int word = before;
+    while (word > 0 && Character.isLetter(code.charAt(word - 1))) {
+      word--;
+    }
+    var previous = code.substring(word, before);
+    return before > 0 && code.charAt(before - 1) == ','
+        || previous.equalsIgnoreCase("SELECT")
+        || previous.equalsIgnoreCase("DISTINCT")
+        || previous.equalsIgnoreCase("ALL");
+  }
+
+  // A bare star in parentheses, as a subquery's, would take the outer query's tables too; one
+  // over USING or NATURAL joins gives their shared columns once, which a list cannot.
+  private static boolean bareStarBlocked(String code, String statement, boolean multi) {
+    int depth = 0;
+    for (int i = 0; i < code.length(); i++) {
+      if (code.charAt(i) == '(') {
+        depth++;
+      } else if (code.charAt(i) == ')') {
+        depth--;
+      }
+    }
+    var words = statement.toUpperCase(java.util.Locale.ROOT);
+    return depth > 0
+        || multi
+            && (words.matches("(?s).*\\bUSING\\b.*") || words.matches("(?s).*\\bNATURAL\\b.*"));
+  }
+
+  /**
+   * The columns a star stands for, qualified where it is or where there are several tables, or
+   * none where a source's columns are not known in their order or not read yet.
+   */
+  private static List<String> expandedColumns(
+      Suggestions.Known known, Context context, String qualName, boolean multi) {
+    var expanded = new ArrayList<String>();
+    for (var ref : context.tables()) {
+      if (qualName != null && !named(known, ref, qualName)) {
+        continue;
+      }
+      String prefix = (qualName != null || multi) ? qualifier(ref, known.provider) + "." : "";
+      if (!expandable(known, context, ref)) {
+        return List.of();
+      }
+      var names = columnNamesOf(known, context, ref);
+      if (names.isEmpty()) {
+        return List.of(); // a table's columns not read yet: no expansion that leaves them out
+      }
+      for (var col : names) {
+        expanded.add(prefix + Names.quoted(col, known.provider));
+      }
+    }
+    return expanded;
+  }
+
+  /** Whether a reference goes by the name: its alias where it has one, else its table's name. */
+  private static boolean named(Suggestions.Known known, Context.Reference ref, String name) {
+    return known.same(ref.alias() != null ? ref.alias() : ref.name(), name);
   }
 
   /**
@@ -746,7 +770,7 @@ record SqlCompletion() implements Suggestions.Strategy {
 
   /** After {@code name.}: the columns of the table, CTE or alias, or else the tables of the schema. */
   private static void member(
-      Suggestions.Known known, Context context, String word, List<Suggestions.Candidate> into) {
+      Suggestions.Known known, Context context, List<Suggestions.Candidate> into) {
     var path = context.path();
     var last = path.getLast();
     if (path.size() >= 2) {
@@ -756,21 +780,8 @@ record SqlCompletion() implements Suggestions.Strategy {
       }
       return;
     }
-    for (var reference : context.tables()) {
-      if (reference.alias() != null
-          ? known.same(reference.alias(), last)
-          : known.same(reference.name(), last)) {
-        var virtual = findVirtual(known, context, reference);
-        if (virtual != null) {
-          virtualColumns(known, virtual, null, null, into);
-          return;
-        }
-        var table = known.table(reference.schema(), reference.name());
-        if (table != null) {
-          columns(known, table, into);
-        }
-        return;
-      }
+    if (referenceColumns(known, context, last, into)) {
+      return;
     }
     for (var virtual : context.virtuals()) {
       if (known.same(virtual.name(), last)) {
@@ -787,6 +798,27 @@ record SqlCompletion() implements Suggestions.Strategy {
     if (table != null) {
       columns(known, table, into);
     }
+  }
+
+  /** The columns of the table or CTE the statement names so, if it names one so: whether it does. */
+  private static boolean referenceColumns(
+      Suggestions.Known known, Context context, String name, List<Suggestions.Candidate> into) {
+    for (var reference : context.tables()) {
+      if (!named(known, reference, name)) {
+        continue;
+      }
+      var virtual = findVirtual(known, context, reference);
+      if (virtual != null) {
+        virtualColumns(known, virtual, null, null, into);
+        return true;
+      }
+      var table = known.table(reference.schema(), reference.name());
+      if (table != null) {
+        columns(known, table, into);
+      }
+      return true;
+    }
+    return false;
   }
 
   /** The schemas of its database, or where there are none within databases, the databases. */

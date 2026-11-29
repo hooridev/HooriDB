@@ -106,6 +106,28 @@ public final class Explain {
     if (raw.isEmpty()) {
       return Optional.empty();
     }
+    var json = parseJson(raw);
+    if (json.isPresent()) {
+      return json;
+    }
+    var children = new ArrayList<Node>();
+    for (var line : raw.lines().toList()) {
+      if (!line.isBlank()) {
+        boolean warn = line.contains("Seq Scan") || line.contains("ALL");
+        children.add(new Node(line.strip(), null, null, null, null, null, null, warn, List.of()));
+      }
+    }
+    if (children.isEmpty()) {
+      return Optional.empty();
+    }
+    var root = children.size() == 1
+        ? children.getFirst()
+        : new Node("Query Plan", null, null, null, null, null, null, false, children);
+    return Optional.of(new Plan(root, null, null, raw, countWarnings(root)));
+  }
+
+  /** The plan of PostgreSQL's or MariaDB's and MySQL's JSON, or empty where it is not one. */
+  private static Optional<Plan> parseJson(String raw) {
     try {
       var tree = JSON.readTree(raw);
       // PostgreSQL's plan is an array of objects with a Plan; MariaDB's and MySQL's an object.
@@ -125,20 +147,7 @@ public final class Explain {
     } catch (Exception _) {
       // Fall through to plain text representation.
     }
-    var children = new ArrayList<Node>();
-    for (var line : raw.lines().toList()) {
-      if (!line.isBlank()) {
-        boolean warn = line.contains("Seq Scan") || line.contains("ALL");
-        children.add(new Node(line.strip(), null, null, null, null, null, null, warn, List.of()));
-      }
-    }
-    if (children.isEmpty()) {
-      return Optional.empty();
-    }
-    var root = children.size() == 1
-        ? children.getFirst()
-        : new Node("Query Plan", null, null, null, null, null, null, false, children);
-    return Optional.of(new Plan(root, null, null, raw, countWarnings(root)));
+    return Optional.empty();
   }
 
   private static String collectText(List<List<Object>> rows) {
@@ -239,17 +248,19 @@ public final class Explain {
     }
     // Other operators, as MariaDB's filesort and read_sorted_file, hold their tables within.
     for (var field : node.properties()) {
-      var value = field.getValue();
-      if (KNOWN_MYSQL.contains(field.getKey())) {
-        continue;
+      if (!KNOWN_MYSQL.contains(field.getKey())) {
+        collectMySqlValue(field.getValue(), into);
       }
-      if (value.isArray()) {
-        for (var item : value) {
-          collectMySqlChildren(item, into);
-        }
-      } else {
-        collectMySqlChildren(value, into);
+    }
+  }
+
+  private static void collectMySqlValue(JsonNode value, List<Node> into) {
+    if (value.isArray()) {
+      for (var item : value) {
+        collectMySqlChildren(item, into);
       }
+    } else {
+      collectMySqlChildren(value, into);
     }
   }
 

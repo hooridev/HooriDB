@@ -46,45 +46,47 @@ final class ConsoleView {
 
   /** Keys go up from the focused element: these work from the editor and from the grids. */
   Predicate<Key> keys(State s) {
-    return key -> {
-      if (key.modifiers() == Key.ALT) {
-        switch (key.name()) {
-          case "PageUp" -> tab.jumpStatement(s, -1);
-          case "PageDown" -> tab.jumpStatement(s, 1);
-          default -> {
-            return false;
-          }
-        }
-        return true;
-      }
-      if (key.modifiers() == (Key.CONTROL | Key.ALT)) {
-        switch (key.name()) {
-          case "ArrowUp" -> tab.jumpStatement(s, -1);
-          case "ArrowDown" -> tab.jumpStatement(s, 1);
-          default -> {
-            return false;
-          }
-        }
-        return true;
-      }
-      if (key.modifiers() != (Key.CONTROL | Key.SHIFT)) {
-        return false;
-      }
+    return key -> handles(s, key);
+  }
+
+  private boolean handles(State s, Key key) {
+    if (key.modifiers() == Key.ALT) {
       switch (key.name()) {
-        case "C" -> tab.commitTransaction(s);
-        case "R" -> tab.rollBackTransaction(s);
-        case "E" -> {
-          if (tab.documents(s)) {
-            return false;
-          }
-          tab.explain(s);
-        }
+        case "PageUp" -> tab.jumpStatement(s, -1);
+        case "PageDown" -> tab.jumpStatement(s, 1);
         default -> {
           return false;
         }
       }
       return true;
-    };
+    }
+    if (key.modifiers() == (Key.CONTROL | Key.ALT)) {
+      switch (key.name()) {
+        case "ArrowUp" -> tab.jumpStatement(s, -1);
+        case "ArrowDown" -> tab.jumpStatement(s, 1);
+        default -> {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (key.modifiers() != (Key.CONTROL | Key.SHIFT)) {
+      return false;
+    }
+    switch (key.name()) {
+      case "C" -> tab.commitTransaction(s);
+      case "R" -> tab.rollBackTransaction(s);
+      case "E" -> {
+        if (tab.documents(s)) {
+          return false;
+        }
+        tab.explain(s);
+      }
+      default -> {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** The toolbar's actions: the runs, explain (SQL), and the statements kept at the end. */
