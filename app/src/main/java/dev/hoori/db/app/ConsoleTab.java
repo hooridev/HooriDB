@@ -497,6 +497,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     var tab = new ConsoleTab(
         profile == null ? null : target, database, initial, query.id(), query.language());
     tab.text = query.text();
+    tab.editor.baseText(tab.text);
     tab.editor.select(tab.text.length(), tab.text.length());
     return tab;
   }
@@ -558,6 +559,35 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     int to = selectionEnd();
     runOrChoose(
         s, from < to ? new PendingRun.Selection(from, to) : new PendingRun.Caret(editor.caret()));
+  }
+
+  /** Moves the caret to the previous ({@code delta < 0}) or next ({@code delta > 0}) statement. */
+  void jumpStatement(State s, int delta) {
+    var statements = statements(language(s), provider(s)).statements();
+    if (statements.isEmpty()) {
+      return;
+    }
+    int caret = Math.min(editor.caret(), text.length());
+    if (delta < 0) {
+      Statement target = statements.getFirst();
+      for (var stmt : statements) {
+        if (stmt.start() < caret) {
+          target = stmt;
+        } else {
+          break;
+        }
+      }
+      editor.select(target.start(), target.start());
+    } else {
+      for (var stmt : statements) {
+        if (stmt.start() > caret) {
+          editor.select(stmt.start(), stmt.start());
+          return;
+        }
+      }
+      var last = statements.getLast();
+      editor.select(last.start(), last.start());
+    }
   }
 
   /** Control+Shift+Enter and Run all: every statement, one after another, to the first error. */

@@ -46,6 +46,26 @@ final class ConsoleView {
   /** Keys go up from the focused element: these work from the editor and from the grids. */
   Predicate<Key> keys(State s) {
     return key -> {
+      if (key.modifiers() == Key.ALT) {
+        switch (key.name()) {
+          case "PageUp" -> tab.jumpStatement(s, -1);
+          case "PageDown" -> tab.jumpStatement(s, 1);
+          default -> {
+            return false;
+          }
+        }
+        return true;
+      }
+      if (key.modifiers() == (Key.CONTROL | Key.ALT)) {
+        switch (key.name()) {
+          case "ArrowUp" -> tab.jumpStatement(s, -1);
+          case "ArrowDown" -> tab.jumpStatement(s, 1);
+          default -> {
+            return false;
+          }
+        }
+        return true;
+      }
       if (key.modifiers() != (Key.CONTROL | Key.SHIFT)) {
         return false;
       }

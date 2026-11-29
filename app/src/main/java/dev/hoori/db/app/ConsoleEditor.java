@@ -18,6 +18,7 @@ import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.sql.Checks;
 import dev.hoori.db.core.sql.Context;
 import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Keywords;
@@ -43,6 +44,7 @@ final class ConsoleEditor {
   private static final String DOCUMENTATION = "document a completion";
 
   private static final String ERROR_LAYER = "error";
+  private static final String LIVE_LAYER = "live";
   private static final String STATEMENTS_LAYER = "statements";
 
   /**
@@ -95,6 +97,9 @@ final class ConsoleEditor {
   private final Map<String, Ran> outcomes = new HashMap<>(); // last outcome by exact statement text
   private Statements marked; // the statements scan markers were last built for, or null
   int markersBuilt; // how often statement markers were rebuilt, which a test counts
+  private String checkedText; // last text live checks ran on
+  private Provider checkedProvider; // last provider live checks ran for
+  private long checkedCatalog = -1; // cached catalog version for unknown-column checks
   private final Map<String, Table> navigable = new HashMap<>(); // targets handed to onOpen
   private final Completion.State completion = new Completion.State().openAfter(".");
   private Described described; // the highlighted completion's documentation, or null
@@ -176,13 +181,16 @@ final class ConsoleEditor {
           .documentation(offset -> documentation(s, provider, offset))
           .declaration(offset -> declaration(s, provider, offset))
           .onOpen(location -> open(s, location));
+      updateLiveChecks(s, provider);
     } else {
       navigable.clear();
       tab.editor.documentation(null).declaration(null).onOpen(null);
+      clearLiveChecks();
     }
     if (provider == null && !tab.isQuery()) {
       if (marked != null) {
         tab.editor.noMarkup(STATEMENTS_LAYER);
+        tab.editor.foldRanges(List.of());
         marked = null;
       }
       return;
@@ -196,9 +204,11 @@ final class ConsoleEditor {
     var statements = scanned.statements();
     if (statements.isEmpty()) {
       tab.editor.noMarkup(STATEMENTS_LAYER);
+      tab.editor.foldRanges(List.of());
       return;
     }
     var markers = new ArrayList<CodeEditor.Marker>(statements.size());
+    var folds = new ArrayList<El.Fold>();
     for (var stmt : statements) {
       var ran = outcomes.get(tab.text.substring(stmt.start(), stmt.end()));
       Runnable runIt = () -> tab.runStatement(s, stmt);
@@ -212,8 +222,102 @@ final class ConsoleEditor {
         markers.add(new CodeEditor.Marker(
             stmt.start(), Symbol.CHECKMARK_CIRCLE, Icon.Variant.SUCCESS, ran.tooltip(), runIt));
       }
+      int firstLine = lineOf(tab.text, stmt.start());
+      int lastLine = lineOf(tab.text, Math.max(stmt.start(), stmt.end() - 1));
+      if (lastLine > firstLine) {
+        folds.add(new El.Fold(firstLine, lastLine));
+      }
     }
     tab.editor.markup(STATEMENTS_LAYER, tab.text, markers);
+    tab.editor.foldRanges(folds);
+  }
+
+  private void updateLiveChecks(State s, Provider provider) {
+    var live = tab.id == null ? null : s.catalog.live(tab.id);
+    long catalogVersion = live == null ? -1 : (live.forgetting << 20) + live.levels.size();
+    if (tab.text.equals(checkedText)
+        && provider == checkedProvider
+        && catalogVersion == checkedCatalog) {
+      return;
+    }
+    checkedText = tab.text;
+    checkedProvider = provider;
+    checkedCatalog = catalogVersion;
+    var findings = Checks.check(tab.text, provider, ref -> cachedColumns(s, live, provider, ref));
+    if (findings.isEmpty()) {
+      tab.editor.noMarkup(LIVE_LAYER);
+      return;
+    }
+    var diagnostics = findings.stream()
+        .map(f -> new CodeEditor.Diagnostic(
+            f.start(),
+            f.end(),
+            f.level() == Checks.Level.ERROR
+                ? CodeEditor.Severity.ERROR
+                : CodeEditor.Severity.WARNING,
+            f.message()))
+        .toList();
+    tab.editor.markup(LIVE_LAYER, tab.text, diagnostics);
+  }
+
+  private void clearLiveChecks() {
+    if (checkedText != null) {
+      tab.editor.noMarkup(LIVE_LAYER);
+      checkedText = null;
+      checkedProvider = null;
+      checkedCatalog = -1;
+    }
+  }
+
+  // Looks up already-cached columns for a table reference without starting any background read.
+  private List<String> cachedColumns(State s, Live live, Provider provider, Context.Reference ref) {
+    if (live == null || tab.id == null) {
+      return null;
+    }
+    boolean exact = provider.dialect().syntax().caseSensitiveNames();
+    Table matched = null;
+    for (var entry : live.levels.entrySet()) {
+      if (!(entry.getKey() instanceof Node.OfTable ofTable)) {
+        continue;
+      }
+      var table = ofTable.table();
+      boolean nameMatch =
+          exact ? table.name().equals(ref.name()) : table.name().equalsIgnoreCase(ref.name());
+      if (!nameMatch) {
+        continue;
+      }
+      if (ref.schema() != null) {
+        var container = table.container().name();
+        boolean schemaMatch =
+            exact ? container.equals(ref.schema()) : container.equalsIgnoreCase(ref.schema());
+        if (!schemaMatch) {
+          continue;
+        }
+      } else if (!tab.database.isEmpty()
+          && !table.container().database().name().equalsIgnoreCase(tab.database)) {
+        continue;
+      }
+      if (matched != null) {
+        return null; // ambiguous across multiple cached schemas; do not guess
+      }
+      matched = table;
+    }
+    if (matched == null) {
+      return null;
+    }
+    var cols = s.catalog.columns(tab.id, matched);
+    return cols == null ? null : cols.stream().map(Column::name).toList();
+  }
+
+  private static int lineOf(String text, int offset) {
+    int line = 0;
+    int limit = Math.min(offset, text.length());
+    for (int i = 0; i < limit; i++) {
+      if (text.charAt(i) == '\n') {
+        line++;
+      }
+    }
+    return line;
   }
 
   /** The editor as built, with its completions. */
@@ -264,6 +368,8 @@ final class ConsoleEditor {
   /** The query tab switched target connection: forget old target's outcomes, errors and scans. */
   void clearForSwitch() {
     clear();
+    clearLiveChecks();
+    tab.editor.foldRanges(List.of());
     sent.clear();
     sentFrom = null;
     outcomes.clear();

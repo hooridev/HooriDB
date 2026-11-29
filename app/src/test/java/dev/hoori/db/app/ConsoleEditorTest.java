@@ -1521,6 +1521,55 @@ class ConsoleEditorTest {
     assertEquals("SELECT date_trunc()", console.tab(app).text);
   }
 
+  @Test
+  void liveChecksStatementFoldingNavigationAndCommentToggleWorkInConsole() throws Exception {
+    var app = console.console(SHOP);
+    // 1. Live warning on UPDATE without WHERE before running, cleared once WHERE is added.
+    console.c.run(app, type("UPDATE orders SET total = 0") + "frame\nsnap unbounded\n");
+    assertEquals(new Failure.Place(0, 6), underlined(app));
+    console.c.run(app, "type \" WHERE id = 1\"\nframe\n");
+    assertNull(underlined(app));
+
+    // 2. Live warning on unknown qualified column once table columns are cached.
+    console.c.run(
+        app,
+        TREE
+            + open("orders")
+            + SETTLE
+            + "press #sql\nframe\nkey A control\nkey Backspace\nframe\n"
+            + type("SELECT o.nope FROM orders o")
+            + "frame\nsnap unknown\n");
+    assertEquals(new Failure.Place(9, 13), underlined(app));
+
+    // 3. Multi-line SQL statement folding and Alt+Up/Alt+Down statement navigation.
+    var multi = "SELECT id\nFROM orders;\nSELECT id\nFROM customers;";
+    console.c.run(
+        app,
+        "key A control\nkey Backspace\n"
+            + type(multi)
+            + "frame\n"
+            + "key Home control\nframe\n"
+            + "move #line-0\nframe\npress #fold-line-0\nframe\nsnap folded\n");
+    assertTrue(console.c.tree("folded").contains("#fold-0"), console.c.tree("folded"));
+    // Unfold, then jump between statements with Ctrl+Alt+ArrowDown and Ctrl+Alt+ArrowUp.
+    console.c.run(
+        app,
+        "press #fold-0\nframe\n"
+            + "key Home control\nframe\n"
+            + "key ArrowDown control alt\nframe\nsnap nextStmt\n"
+            + "key ArrowUp control alt\nframe\nsnap prevStmt\n");
+    assertEquals(
+        String.valueOf(multi.indexOf("SELECT id\nFROM customers")),
+        caret(console.c.tree("nextStmt")));
+    assertEquals("0", caret(console.c.tree("prevStmt")));
+
+    // 4. Ctrl+/ toggles SQL line comments.
+    console.c.run(app, "key Home control\nkey / control\nframe\n");
+    assertTrue(console.tab(app).text.startsWith("-- SELECT id"), console.tab(app).text);
+    console.c.run(app, "key / control\nframe\n");
+    assertTrue(console.tab(app).text.startsWith("SELECT id"), console.tab(app).text);
+  }
+
   /**
    * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
    * names; skipped without it.
