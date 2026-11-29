@@ -5,9 +5,11 @@ import static dev.hoori.db.core.connection.Provider.MYSQL;
 import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /** Dialect EXPLAIN command generation and PostgreSQL/MySQL JSON plan parsing. */
@@ -561,7 +563,7 @@ class ExplainTest {
     assertEquals("Block Nested Loop", join.operation());
     assertEquals("t2", join.children().getFirst().relation());
     assertTrue(join.detail().contains("t2.a = t1.a"), join.detail());
-    assertEquals(1L, join.actualLoops());
+    assertNull(join.actualLoops());
     assertEquals(10.0, join.filteredPercent(), 0.001);
     assertEquals(7.0, join.selfTimeMs(), 0.001);
     assertEquals(9.0, join.actualTimeMs(), 0.001);
@@ -597,5 +599,117 @@ class ExplainTest {
     assertEquals(30.0, join.totalCost(), 0.001);
     assertEquals(10.0, join.children().get(0).selfCost(), 0.001);
     assertEquals(20.0, join.children().get(1).selfCost(), 0.001);
+  }
+
+  /** A table of a MySQL join costs its increment; the join's prefix cost so far is a detail. */
+  @Test
+  void aMySqlInnerScanCostsItsOwnShare() {
+    var json = """
+        {
+          "query_block": {
+            "cost_info": { "query_cost": "125.00" },
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "a", "access_type": "ref", "key": "k", "rows_examined_per_scan": 10,
+                  "cost_info": { "read_cost": "100.00", "eval_cost": "20.00", "prefix_cost": "120.00" }
+                }
+              },
+              {
+                "table": {
+                  "table_name": "b", "access_type": "ALL", "rows_examined_per_scan": 1,
+                  "cost_info": { "read_cost": "4.00", "eval_cost": "1.00", "prefix_cost": "125.00" }
+                }
+              }
+            ]
+          }
+        }""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    var scan = plan.root().children().getFirst().children().get(1);
+    assertEquals(5.0, scan.totalCost(), 0.001);
+    assertTrue(scan.details().stream()
+        .anyMatch(d -> d.name().equals("Prefix cost") && d.value().equals("125.00")));
+    assertTrue(
+        plan.findings().stream().noneMatch(f -> f.kind() == Explain.FindingKind.FULL_SCAN),
+        plan.findings().toString());
+  }
+
+  /**
+   * MySQL's tree of a single-table UPDATE or DELETE is a placeholder: its JSON is asked instead,
+   * whose table of the UPDATE is read as any other.
+   */
+  @Test
+  void aMySqlPlaceholderTreeIsAskedAgainAsJson() {
+    var placeholder = "-> <not executable by iterator executor>\n";
+    assertEquals(
+        Optional.of("EXPLAIN FORMAT=JSON UPDATE t SET a = 1"),
+        Explain.instead("UPDATE t SET a = 1;", MYSQL, placeholder));
+    assertEquals(
+        Optional.empty(), Explain.instead("SELECT 1", MYSQL, "-> Rows fetched before execution"));
+    assertEquals(
+        Optional.empty(),
+        Explain.instead("EXPLAIN FORMAT=TREE UPDATE t SET a = 1", MYSQL, placeholder));
+    assertEquals(Optional.empty(), Explain.instead("UPDATE t SET a = 1", MARIADB, placeholder));
+    var json = """
+        {
+          "query_block": {
+            "select_id": 1,
+            "table": {
+              "update": true,
+              "table_name": "t",
+              "access_type": "ALL",
+              "rows_examined_per_scan": 5000,
+              "filtered": "100.00",
+              "attached_condition": "(t.b = 2)"
+            }
+          }
+        }""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    assertEquals("Full Table Scan (ALL) on t", plan.root().children().getFirst().title());
+    assertTrue(
+        plan.findings().stream().anyMatch(f -> f.kind() == Explain.FindingKind.FULL_SCAN),
+        plan.findings().toString());
+  }
+
+  /** A tree's cost with a startup part reads both numbers. */
+  @Test
+  void aTreeCostReadsStartupAndTotal() {
+    var tree = """
+        -> Index lookup on t using PRIMARY (id=1)  (cost=0.85..0.85 rows=1) (actual time=1.5e-3..0.002 rows=1 loops=1)
+        """;
+    var root = Explain.parse(List.of(List.of(tree))).orElseThrow().root();
+    assertEquals(0.85, root.startupCost(), 0.001);
+    assertEquals(0.85, root.totalCost(), 0.001);
+    assertEquals(0.002, root.actualTimeMs(), 0.0001);
+    assertEquals(0.0015, root.actualStartupTimeMs(), 0.0001);
+  }
+
+  /** MariaDB's join buffer counts row combinations that came in, which are no loops. */
+  @Test
+  void aMariaDbJoinBuffersCombinationsAreNoLoops() {
+    var json = """
+        {
+          "query_block": {
+            "nested_loop": [
+              { "table": { "table_name": "t1", "access_type": "ref", "key": "k", "rows": 10 } },
+              {
+                "block-nl-join": {
+                  "table": { "table_name": "t2", "access_type": "ref", "key": "k", "rows": 10 },
+                  "join_type": "BNL",
+                  "r_loops": 12000,
+                  "r_unpack_time_ms": 30.0,
+                  "r_other_time_ms": 40.0
+                }
+              }
+            ]
+          }
+        }""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    var join = plan.root().children().getFirst().children().get(1);
+    assertTrue(join.details().stream()
+        .anyMatch(d -> d.name().equals("Incoming row combinations") && d.value().equals("12,000")));
+    assertTrue(
+        plan.findings().stream().noneMatch(f -> f.kind() == Explain.FindingKind.HIGH_LOOPS),
+        plan.findings().toString());
   }
 }

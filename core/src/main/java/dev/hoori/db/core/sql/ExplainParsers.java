@@ -59,10 +59,11 @@ final class ExplainParsers {
   private static final String GROUP_COST = "Cost";
 
   private static final Pattern TREE_LINE = Pattern.compile("^(\\s*)->\\s+(.*)$");
+  private static final String NUMBER = "([-+]?\\d+(?:\\.\\d+)?(?:[eE][-+]?\\d+)?)";
   private static final Pattern TREE_COST =
-      Pattern.compile("\\(cost=([\\d.eE+-]+)(?:\\.\\.([\\d.eE+-]+))?\\s+rows=([\\d.eE+-]+)\\)");
-  private static final Pattern TREE_ACTUAL = Pattern.compile(
-      "\\(actual time=([\\d.eE+-]+)\\.\\.([\\d.eE+-]+)\\s+rows=([\\d.eE+-]+)\\s+loops=(\\d+)\\)");
+      Pattern.compile("\\(cost=" + NUMBER + "(?:\\.\\." + NUMBER + ")?\\s+rows=" + NUMBER + "\\)");
+  private static final Pattern TREE_ACTUAL = Pattern.compile("\\(actual time=" + NUMBER + "\\.\\."
+      + NUMBER + "\\s+rows=" + NUMBER + "\\s+loops=(\\d+)\\)");
   private static final Pattern TREE_RELATION =
       Pattern.compile("^(.*?)\\s+on\\s+([\\w.$`\"-]+)(?:\\s+(.*))?$");
 
@@ -558,6 +559,11 @@ final class ExplainParsers {
       summary.add("filter: " + cond);
       details.add(new Detail(GROUP_CONDITIONS, "Attached condition", cond));
     }
+    // Its r_loops counts the row combinations that came in, not scans of the table.
+    var incoming = optLong(json, "r_loops");
+    if (incoming != null) {
+      details.add(new Detail(GROUP_OPERATION, "Incoming row combinations", formatLong(incoming)));
+    }
     var effective = optDouble(json, "r_effective_rows");
     if (effective != null) {
       details.add(new Detail(
@@ -590,7 +596,7 @@ final class ExplainParsers {
         selfTime,
         null,
         null,
-        optLong(json, "r_loops"),
+        null,
         null,
         optDouble(json, "r_filtered"),
         null,
@@ -746,6 +752,7 @@ final class ExplainParsers {
     }
     if (ownCost != null) {
       selfCost = ownCost;
+      totalCost = ownCost; // its prefix cost, the join's so far, stays a detail
     }
 
     boolean fullTable = "ALL".equalsIgnoreCase(access);

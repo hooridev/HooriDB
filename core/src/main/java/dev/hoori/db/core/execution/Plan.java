@@ -83,7 +83,11 @@ public final class Plan {
       throws QueryException {
     return readOnly(connection, provider, database, () -> {
       var explain = Explain.command(sql, provider);
-      return readPlanText(connection, provider, explain, EXPLAIN_LIMIT);
+      var plan = readPlanText(connection, provider, explain, EXPLAIN_LIMIT);
+      var instead = Explain.instead(sql, provider, plan);
+      return instead.isPresent()
+          ? readPlanText(connection, provider, instead.get(), EXPLAIN_LIMIT)
+          : plan;
     });
   }
 

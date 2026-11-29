@@ -329,7 +329,7 @@ final class PlanView {
       rows.add(Properties.property("Loops", String.format(Locale.ROOT, "%,d", node.actualLoops())));
     }
     if (node.planRows() != null && node.actualRows() != null) {
-      var ratioText = estimateAccuracy(node.planRows(), Math.round(node.actualRows()));
+      var ratioText = estimateAccuracy(node.planRows(), node.actualRows());
       if (ratioText != null) {
         rows.add(Properties.property("Estimate accuracy", ratioText));
       }
@@ -398,13 +398,16 @@ final class PlanView {
     return groups;
   }
 
-  private static String estimateAccuracy(long est, long act) {
+  // Per loop, unrounded: an average below one row, as 0.1, is compared as it is; no row at all
+  // counts as one.
+  static String estimateAccuracy(double est, double act) {
     if (est == act) {
       return "Exact";
     }
-    double ratio = Math.max(
-        (double) Math.max(1L, act) / Math.max(1L, est),
-        (double) Math.max(1L, est) / Math.max(1L, act));
+    double floor = Math.min(1.0, Math.min(est > 0 ? est : 1.0, act > 0 ? act : 1.0));
+    double e = Math.max(floor, est);
+    double a = Math.max(floor, act);
+    double ratio = Math.max(a / e, e / a);
     if (ratio < 2.0) {
       return "Accurate";
     }
