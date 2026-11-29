@@ -38,7 +38,6 @@ import com.rethinkj.ui.kit.TitleBar;
 import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.kit.Tree;
 import com.rethinkj.ui.window.Windows;
-import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.update.Channel;
 import java.time.LocalDate;
@@ -194,7 +193,7 @@ final class Frame {
                 s.title(x),
                 true,
                 x.atStake(),
-                x.table.kind() == Table.Kind.VIEW ? Symbol.EYE : Symbol.TABLE,
+                CatalogModel.tableIcon(s, x.id, x.table),
                 ConnectionColors.hue(s.color(x.id)),
                 x.opening != null || x.counting != null || x.writingChanges());
           // What may be open is changes not yet committed: the tab's dot.

@@ -1548,7 +1548,7 @@ class TableTabTest {
     assertEquals("orders", tabs(view));
     assertTrue(line(view, "role=tab label=\"orders\"").contains("selected"), view);
     assertEquals(dev.hoori.db.core.catalog.Table.Kind.VIEW, tab(app).table.kind());
-    assertTrue(view.substring(view.indexOf("#tab-0")).contains("label=\"eye\""), view);
+    assertTrue(view.substring(view.indexOf("#tab-0")).contains("label=\"view\""), view);
   }
 
   @Test

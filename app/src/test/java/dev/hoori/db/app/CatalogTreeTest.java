@@ -584,7 +584,7 @@ class CatalogTreeTest {
         List.of("      customers", "      orders", "      order_totals"),
         rows(tables).subList(3, 6));
     assertTrue(row(tables, "customers").contains("label=\"table\""), tables);
-    assertTrue(row(tables, "order_totals").contains("label=\"eye\""), tables);
+    assertTrue(row(tables, "order_totals").contains("label=\"view\""), tables);
     assertTrue(row(tables, "shop").contains("label=\"database\""), tables);
     assertTrue(row(tables, "public").contains("label=\"schema\""), tables);
     String columns = tree("columns");
@@ -630,7 +630,7 @@ class CatalogTreeTest {
         rows(tree("end")));
     String end = tree("end");
     assertTrue(row(end, "warehouse").contains("label=\"key\""), end);
-    assertTrue(row(end, "low_stock").contains("label=\"eye\""), end);
+    assertTrue(row(end, "low_stock").contains("label=\"view\""), end);
     assertFalse(servers.calls.stream().anyMatch(c -> c.startsWith("schemas")), "no schemas");
   }
 
@@ -1203,14 +1203,12 @@ class CatalogTreeTest {
     assertTrue(row(fkTree, "id").contains("\"bigint\""), row(fkTree, "id"));
     assertFalse(row(fkTree, "id").contains("→"), row(fkTree, "id"));
     assertTrue(
-        row(fkTree, "customer_id").contains("label=\"" + Symbol.LINK.label() + "\""),
-        row(fkTree, "customer_id"));
+        row(fkTree, "customer_id").contains("label=\"foreign key\""), row(fkTree, "customer_id"));
     assertTrue(
         row(fkTree, "customer_id").contains("\"integer → customers.id\""),
         row(fkTree, "customer_id"));
     assertTrue(
-        row(fkTree, "parent_id").contains("label=\"" + Symbol.LINK.label() + "\""),
-        row(fkTree, "parent_id"));
+        row(fkTree, "parent_id").contains("label=\"foreign key\""), row(fkTree, "parent_id"));
     assertTrue(
         row(fkTree, "parent_id").contains("\"bigint → orders.id\""), row(fkTree, "parent_id"));
     assertTrue(
@@ -1269,16 +1267,11 @@ class CatalogTreeTest {
         line(tree("opened-inc"), "role=tab label=\"order_items\"").contains("selected"),
         tree("opened-inc"));
 
-    // A column that is both primary key and foreign key keeps the primary key icon and shows
-    // target.
+    // A column that is both primary key and foreign key shows the foreign key's icon, in the
+    // primary key's color, and its target.
     run(app, open("order_items") + SETTLE + "snap pk-fk\n");
     var pkFk = tree("pk-fk");
-    assertTrue(
-        row(pkFk, "order_id").contains("label=\"" + Symbol.KEY.label() + "\""),
-        row(pkFk, "order_id"));
-    assertFalse(
-        row(pkFk, "order_id").contains("label=\"" + Symbol.LINK.label() + "\""),
-        row(pkFk, "order_id"));
+    assertTrue(row(pkFk, "order_id").contains("label=\"foreign key\""), row(pkFk, "order_id"));
     assertTrue(row(pkFk, "order_id").contains("\"bigint → orders.id\""), row(pkFk, "order_id"));
   }
 
