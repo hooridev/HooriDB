@@ -351,17 +351,6 @@ public final class Explain {
   }
 
   /**
-   * The command to ask instead where the plan that {@link #command} gave shows nothing of {@code
-   * sql}, or empty.
-   */
-  public static Optional<String> instead(String sql, Provider provider, String plan) {
-    var trimmed = stripSemicolon(sql);
-    return isExplain(trimmed, provider)
-        ? Optional.empty()
-        : provider.dialect().plan().instead(trimmed, plan);
-  }
-
-  /**
    * Builds a measured {@code EXPLAIN ANALYZE} command (with buffers where supported) for {@code
    * sql} on {@code provider}.
    */

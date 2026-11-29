@@ -3,7 +3,6 @@ package dev.hoori.db.core.dialect;
 import dev.hoori.db.core.connection.Provider;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.Optional;
 import java.util.OptionalLong;
 
 /** How a provider's planner is asked how many rows a statement gives, without running it. */
@@ -32,14 +31,6 @@ public interface PlanDialect {
    * server's JSON is readable, else its tree text.
    */
   String explainJson(String sql);
-
-  /**
-   * The statement to ask instead where the plan of {@link #explainJson} shows nothing of the given
-   * statement, or empty where it shows it.
-   */
-  default Optional<String> instead(String sql, String plan) {
-    return Optional.empty();
-  }
 
   /**
    * The statement that executes the given one and returns its measured plan (JSON where supported,

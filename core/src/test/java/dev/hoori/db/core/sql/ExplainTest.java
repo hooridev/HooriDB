@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /** Dialect EXPLAIN command generation and PostgreSQL/MySQL JSON plan parsing. */
@@ -631,43 +630,6 @@ class ExplainTest {
         .anyMatch(d -> d.name().equals("Prefix cost") && d.value().equals("125.00")));
     assertTrue(
         plan.findings().stream().noneMatch(f -> f.kind() == Explain.FindingKind.FULL_SCAN),
-        plan.findings().toString());
-  }
-
-  /**
-   * MySQL's tree of a single-table UPDATE or DELETE is a placeholder: its JSON is asked instead,
-   * whose table of the UPDATE is read as any other.
-   */
-  @Test
-  void aMySqlPlaceholderTreeIsAskedAgainAsJson() {
-    var placeholder = "-> <not executable by iterator executor>\n";
-    assertEquals(
-        Optional.of("EXPLAIN FORMAT=JSON UPDATE t SET a = 1"),
-        Explain.instead("UPDATE t SET a = 1;", MYSQL, placeholder));
-    assertEquals(
-        Optional.empty(), Explain.instead("SELECT 1", MYSQL, "-> Rows fetched before execution"));
-    assertEquals(
-        Optional.empty(),
-        Explain.instead("EXPLAIN FORMAT=TREE UPDATE t SET a = 1", MYSQL, placeholder));
-    assertEquals(Optional.empty(), Explain.instead("UPDATE t SET a = 1", MARIADB, placeholder));
-    var json = """
-        {
-          "query_block": {
-            "select_id": 1,
-            "table": {
-              "update": true,
-              "table_name": "t",
-              "access_type": "ALL",
-              "rows_examined_per_scan": 5000,
-              "filtered": "100.00",
-              "attached_condition": "(t.b = 2)"
-            }
-          }
-        }""";
-    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
-    assertEquals("Full Table Scan (ALL) on t", plan.root().children().getFirst().title());
-    assertTrue(
-        plan.findings().stream().anyMatch(f -> f.kind() == Explain.FindingKind.FULL_SCAN),
         plan.findings().toString());
   }
 

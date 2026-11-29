@@ -166,15 +166,6 @@ public final class MySql extends MySqlFamily {
       return explain(sql);
     }
 
-    // The tree of a single-table UPDATE or DELETE is a placeholder alone; the JSON of version 1,
-    // MySQL 8's default, gives its access path.
-    @Override
-    public Optional<String> instead(String sql, String plan) {
-      return plan.strip().equals("-> <not executable by iterator executor>")
-          ? Optional.of(PLAN_JSON + sql)
-          : Optional.empty();
-    }
-
     @Override
     public String explainAnalyze(String sql) {
       return "EXPLAIN ANALYZE " + sql;
