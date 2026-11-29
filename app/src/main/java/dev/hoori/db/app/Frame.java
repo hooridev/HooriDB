@@ -1061,6 +1061,20 @@ final class Frame {
                         console == null ? null : () -> s.openMonitor(console, group))
                     .icon(Symbol.SERVER),
                 Menu.item(
+                        "Explain",
+                        !modal && group.activeTab() instanceof ConsoleTab c && c.canExplain(s)
+                            ? () -> c.explain(s)
+                            : null)
+                    .icon(Symbol.FLASH)
+                    .shortcut(Key.CONTROL | Key.SHIFT, "E"),
+                Menu.item(
+                        "Explain Analyze",
+                        !modal && group.activeTab() instanceof ConsoleTab c && c.canExplain(s)
+                            ? () -> c.explainAnalyze(s)
+                            : null)
+                    .icon(Symbol.FLASH)
+                    .shortcut(Key.CONTROL | Key.SHIFT, "A"),
+                Menu.item(
                         "History…",
                         !modal && group.activeTab() instanceof ConsoleTab c && c.id != null
                             ? c::openHistory

@@ -11,32 +11,27 @@ import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Len;
 import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Style;
-import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.DataGrid.CellIcon;
-import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
-import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Tabs;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
-import com.rethinkj.ui.kit.Tree;
 import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.data.Export;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.execution.Transaction;
-import dev.hoori.db.core.sql.Explain;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
@@ -67,21 +62,28 @@ final class ResultsArea {
     this.tab = tab;
   }
 
+  // What the console waits for: its connection, a plan or a run.
+  private String busyMessage() {
+    if (tab.activity instanceof ConsoleTab.Waiting || tab.explainWaiting()) {
+      return "Connecting…";
+    }
+    return tab.explaining() && !tab.working() ? "Explaining…" : "Running…";
+  }
+
   /** The results of the last runs in tabs, with Messages; what went wrong above them. */
   El view(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
     El note = note(s);
     boolean none = tab.outputs.isEmpty() && tab.log.isEmpty();
-    if (none && tab.working()) {
+    if (none && (tab.working() || tab.explaining())) {
+      var message = busyMessage();
       return col()
           .grow(1)
           .center()
           .gap(t.space().m())
           .label("Results")
           .child(Progress.spinner())
-          .child(Label.label(
-              Label.Variant.MUTED,
-              tab.activity instanceof ConsoleTab.Waiting ? "Connecting…" : "Running…"));
+          .child(Label.label(Label.Variant.MUTED, message));
     }
     El body = none
         ? EmptyState.emptyState(
@@ -215,17 +217,15 @@ final class ResultsArea {
     if (o.fields == null) {
       return changed(s, o, pin);
     }
-    if (o.plan != null && !o.showRawPlan) {
-      return planOutput(o, pin);
+    if (o.plan != null) {
+      return PlanView.view(
+          app, o.plan, o.planState, o.statement, o.planRolledBack, pin, msg -> tab.say(s, msg));
     }
     boolean ofDocuments = o.ofDocuments;
     String about = about(o, ofDocuments);
     var presented = o.presentation.view(
         app, s.zone, ofDocuments, () -> gridView(s, app, o), () -> documentPage(s, o));
     var footer = new ArrayList<El>();
-    if (o.plan != null) {
-      footer.add(planSwitcher(o));
-    }
     if (ofDocuments) {
       footer.add(o.presentation.picker("result-shown", o.presentation::mode));
     }
@@ -274,101 +274,6 @@ final class ResultsArea {
       }
     }
     return why;
-  }
-
-  private El planOutput(ConsoleTab.Output o, El pin) {
-    Theme t = Theme.CURRENT.get();
-    var plan = o.plan;
-    var header = row()
-        .padding(t.space().s(), t.space().xl())
-        .gap(t.space().m())
-        .align(Style.Align.CENTER)
-        .shrink(0)
-        .child(Icon.icon(Symbol.FLASH, Icon.Variant.ACCENT))
-        .child(Label.label(plan.summary()).key("plan-summary").grow(1).ellipsis());
-    if (plan.warnings() > 0) {
-      header.child(Badge.badge(
-          Badge.Kind.WARNING,
-          plan.warnings() == 1 ? "1 full scan" : plan.warnings() + " full scans"));
-    }
-    record PlanItem(String key, Explain.Node node) {}
-    var rootItem = new PlanItem("0", plan.root());
-    var model = new Tree.Model<PlanItem>() {
-      @Override
-      public List<PlanItem> roots() {
-        return List.of(rootItem);
-      }
-
-      @Override
-      public Tree.Children<PlanItem> children(PlanItem item) {
-        var kids = item.node().children();
-        var list = new ArrayList<PlanItem>(kids.size());
-        for (int i = 0; i < kids.size(); i++) {
-          list.add(new PlanItem(item.key() + "." + i, kids.get(i)));
-        }
-        return Tree.ready(list);
-      }
-
-      @Override
-      public boolean isLeaf(PlanItem item) {
-        return item.node().children().isEmpty();
-      }
-
-      @Override
-      public String label(PlanItem item) {
-        return item.node().title();
-      }
-
-      @Override
-      public El icon(PlanItem item) {
-        return item.node().warning()
-            ? Icon.icon(Symbol.WARNING, Icon.Variant.WARNING)
-            : Icon.icon(Symbol.FLASH, Icon.Variant.MUTED);
-      }
-
-      @Override
-      public String detail(PlanItem item) {
-        return item.node().metrics();
-      }
-
-      @Override
-      public String key(PlanItem item) {
-        return item.key();
-      }
-    };
-    El tree = Tree.tree(
-            model,
-            new Tree.Options<PlanItem>()
-                .open(item -> !o.closedPlanNodes.contains(item.key()), (item, open) -> {
-                  if (open) {
-                    o.closedPlanNodes.remove(item.key());
-                  } else {
-                    o.closedPlanNodes.add(item.key());
-                  }
-                }))
-        .key("plan-tree")
-        .label("Execution plan")
-        .grow(1);
-    return col()
-        .grow(1)
-        .minSize(0, 0)
-        .child(header)
-        .child(Divider.divider())
-        .child(tree)
-        .child(Card.footer(
-            Label.label(Label.Variant.MUTED, ConsoleTab.brief(o.statement)).ellipsis(),
-            planSwitcher(o),
-            pin));
-  }
-
-  private static El planSwitcher(ConsoleTab.Output o) {
-    return Segmented.segmented(
-            List.of("Plan", "Raw"),
-            o.showRawPlan ? "Raw" : "Plan",
-            s -> s,
-            choice -> o.showRawPlan = choice.equals("Raw"))
-        .key("plan-mode")
-        .label("Plan view");
   }
 
   private El exportMenu(State s, App<State> app, ConsoleTab.Output o) {

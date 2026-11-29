@@ -39,6 +39,7 @@ final class ConsoleView {
 
   private final ConsoleTab tab;
   private final Menu.State databases = new Menu.State(); // the database switch's menu
+  private final Menu.State explainMenu = new Menu.State(); // Explain / Explain Analyze menu
 
   ConsoleView(ConsoleTab tab) {
     this.tab = tab;
@@ -82,6 +83,12 @@ final class ConsoleView {
         }
         tab.explain(s);
       }
+      case "A" -> {
+        if (tab.documents(s)) {
+          return false;
+        }
+        tab.explainAnalyze(s);
+      }
       default -> {
         return false;
       }
@@ -104,11 +111,27 @@ final class ConsoleView {
   }
 
   private El explainButton(State s, String locked) {
-    return button(
+    boolean disabled = tab.firm() || tab.working() || tab.explaining() || locked != null;
+    var items = List.of(
+        Menu.item("Explain", disabled ? null : () -> tab.explain(s))
+            .icon(Symbol.FLASH)
+            .shortcut(Key.CONTROL | Key.SHIFT, "E"),
+        Menu.item("Explain Analyze", disabled ? null : () -> tab.explainAnalyze(s))
+            .icon(Symbol.FLASH)
+            .shortcut(Key.CONTROL | Key.SHIFT, "A"));
+    return Button.split(
             Button.Variant.GHOST,
             "Explain",
-            tab.firm() || tab.working() || locked != null ? null : () -> tab.explain(s),
-            Button.options().icon(Symbol.FLASH).shortcut(Key.CONTROL | Key.SHIFT, "E"))
+            disabled ? null : () -> tab.explain(s),
+            explainMenu,
+            items,
+            Button.options()
+                .icon(Symbol.FLASH)
+                .state(
+                    tab.explaining() && !tab.firm() && locked == null
+                        ? Button.State.BUSY
+                        : Button.State.READY)
+                .shortcut(Key.CONTROL | Key.SHIFT, "E"))
         .key("explain")
         .keepFocus();
   }
@@ -311,11 +334,12 @@ final class ConsoleView {
     if (tab.confirming != null) {
       return Label.label(Label.Variant.MUTED, "Waiting for your answer");
     }
-    if (tab.busy()) {
+    if (tab.busy() || tab.explaining()) {
       return row()
           .gap(t.space().s())
           .align(Style.Align.CENTER)
-          .child(Progress.spinner().label("Running"))
+          .child(Progress.spinner()
+              .label(tab.explaining() && !tab.working() ? "Explaining" : "Running"))
           .child(Label.label(Label.Variant.MUTED, underWay()));
     }
     return Label.label(Label.Variant.MUTED, tab.status(s)).ellipsis();
@@ -323,6 +347,9 @@ final class ConsoleView {
 
   /** What runs or waits, as the status line says it. */
   private String underWay() {
+    if (tab.explaining() && !tab.working()) {
+      return tab.explainWaiting() ? "Connecting…" : "Explaining…";
+    }
     if (tab.activity instanceof ConsoleTab.Waiting) {
       return "Connecting…";
     }
