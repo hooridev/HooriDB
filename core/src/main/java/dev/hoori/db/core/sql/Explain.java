@@ -281,6 +281,7 @@ public final class Explain {
     // A derived table's own query, as MySQL materializes it, is planned within the table.
     var inner = new ArrayList<Node>();
     collectMySqlChildren(t.get("materialized_from_subquery"), inner);
+    collectMySqlChildren(t.get("materialized"), inner); // MariaDB's
     return new Node(
         warn ? "Full Table Scan (ALL)" : "Scan (" + access + ")",
         name,

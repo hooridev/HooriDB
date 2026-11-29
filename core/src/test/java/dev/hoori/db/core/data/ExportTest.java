@@ -66,4 +66,12 @@ class ExportTest {
         "INSERT INTO t (n, d) VALUES (42, 'Infinity');",
         Export.sqlInserts("t", POSTGRESQL, List.of("n", "d"), row, Object::toString));
   }
+
+  @Test
+  void keepsAMarkdownCellOnOneLineAndRefusesNulInSql() {
+    assertTrue(Export.markdown(List.of("t"), List.of(List.of("a\rb")), Object::toString)
+        .endsWith("| a b |"));
+    assertNotNull(Export.refusal(List.of(List.of("a\0b")), true));
+    assertNull(Export.refusal(List.of(List.of("a\0b")), false));
+  }
 }

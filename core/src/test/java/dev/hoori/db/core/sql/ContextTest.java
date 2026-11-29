@@ -4,6 +4,7 @@ import static dev.hoori.db.core.connection.Provider.MARIADB;
 import static dev.hoori.db.core.connection.Provider.MYSQL;
 import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.connection.Provider;
@@ -264,6 +265,17 @@ class ContextTest {
     var insert = at("INSERT INTO orders (customer_id, |) VALUES (1, 2)", POSTGRESQL);
     assertEquals(Context.Clause.INSERT_COLUMNS, insert.clause());
     assertEquals(java.util.Set.of("customer_id"), insert.usedColumns());
+    assertEquals(
+        Context.Clause.SELECT,
+        at("INSERT INTO archive SELECT coalesce(|) FROM orders", POSTGRESQL).clause());
+  }
+
+  @Test
+  void aNameOfManyLikeWordStartsIsRejectedQuickly() {
+    var name = "a_".repeat(27) + "z";
+    long began = System.nanoTime();
+    assertFalse(Ranking.boundaryMatch(name, "a".repeat(13) + "b"));
+    assertTrue(System.nanoTime() - began < 1_000_000_000L, "took too long");
   }
 
   @Test

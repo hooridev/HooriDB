@@ -352,8 +352,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   // The statement under way, set on the lane once it is about to be sent: null, it never was.
   private AtomicReference<Servers.Run> sent = new AtomicReference<>();
   private Output reading; // the result whose rows it has
-  // The planner's estimate of the open lazy read, or the plan Explain asked of it, or null.
-  private Lane.Asked estimating;
+  private Lane.Asked estimating; // the planner's estimate of the open lazy read, or null
+  // The plan Explain asked of the planner, or null: a read's end does not give it up.
+  private Lane.Asked explaining;
   private final ArrayDeque<String> queue = new ArrayDeque<>(); // the run's statements still to run
   Activity activity = new Idle(); // what it does on its session
   // The last call's statement, which Messages and notices name it by also after it ended, as the
@@ -871,6 +872,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       return;
     }
     explainWaiting = null; // a run takes its place
+    stopExplain();
     var sql = help.sent(text, from, chosen); // where an error of each is, from now on
     if (!params.isEmpty() && provider != null) {
       sql = sql.stream()
@@ -953,16 +955,17 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     }
     clearUnpinned();
     stopEstimate();
+    stopExplain();
     var on = database;
     var asked = s.catalog.live(id); // whose password the planner's connection has
     long began = System.nanoTime();
-    estimating = planner.ask(
+    explaining = planner.ask(
         s.app,
         "explain a statement",
         Lane.Priority.VIEW,
         link -> link.plan(on, sql),
         plan -> {
-          estimating = null;
+          explaining = null;
           var output = new Output(
               ++results,
               sql,
@@ -980,7 +983,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
               Level.RAN, brief(sql), Duration.ofNanos(System.nanoTime() - began), "Explained"));
         },
         error -> {
-          estimating = null;
+          explaining = null;
           if (closed || error instanceof InterruptedException) {
             return;
           }
@@ -1448,6 +1451,13 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     if (estimating != null) {
       estimating.cancel();
       estimating = null;
+    }
+  }
+
+  private void stopExplain() {
+    if (explaining != null) {
+      explaining.cancel();
+      explaining = null;
     }
   }
 
@@ -2453,6 +2463,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   @Override
   public void close() {
     closed = true;
+    stopExplain();
     help.close();
     end();
   }

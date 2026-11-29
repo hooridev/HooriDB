@@ -37,6 +37,10 @@ public final class Export {
         if (sql && value instanceof Binary) {
           return "binary data cannot be written as SQL text";
         }
+        // A client such as mysql ends a quoted string at a NUL character.
+        if (sql && value instanceof String text && text.indexOf('\0') >= 0) {
+          return "a text holds a NUL character, which SQL text cannot carry";
+        }
       }
     }
     return null;
@@ -148,7 +152,8 @@ public final class Export {
   private static void appendMdRow(StringBuilder sb, List<String> cells) {
     sb.append('|');
     for (var cell : cells) {
-      var clean = cell.replace("\r\n", " ").replace("\n", " ").replace("|", "\\|");
+      var clean =
+          cell.replace("\r\n", " ").replace("\n", " ").replace("\r", " ").replace("|", "\\|");
       sb.append(' ').append(clean).append(" |");
     }
   }

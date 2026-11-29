@@ -60,29 +60,43 @@ public final class Ranking {
     if (m > n) {
       return false;
     }
-    return matchBoundary(candidate, lowerTyped, 0, 0, false);
+    return matchBoundary(candidate, lowerTyped, 0, 0, false, new java.util.BitSet());
   }
 
+  // failed: the states (ci, ti) after a match that are known not to lead to one, so that a name of
+  // many like word starts is not tried in every order again.
   private static boolean matchBoundary(
-      String candidate, String lowerTyped, int ci, int ti, boolean contiguous) {
+      String candidate,
+      String lowerTyped,
+      int ci,
+      int ti,
+      boolean contiguous,
+      java.util.BitSet failed) {
     if (ti == lowerTyped.length()) {
       return true;
+    }
+    int state = ci * (lowerTyped.length() + 1) + ti;
+    if (contiguous && failed.get(state)) {
+      return false;
     }
     char want = lowerTyped.charAt(ti);
     int n = candidate.length();
     // Contiguous continuation from the previously matched character.
     if (contiguous && ci < n && Character.toLowerCase(candidate.charAt(ci)) == want) {
-      if (matchBoundary(candidate, lowerTyped, ci + 1, ti + 1, true)) {
+      if (matchBoundary(candidate, lowerTyped, ci + 1, ti + 1, true, failed)) {
         return true;
       }
     }
     // Jump to the next word boundary matching want.
     for (int i = ci; i < n; i++) {
       if (isWordStart(candidate, i) && Character.toLowerCase(candidate.charAt(i)) == want) {
-        if (matchBoundary(candidate, lowerTyped, i + 1, ti + 1, true)) {
+        if (matchBoundary(candidate, lowerTyped, i + 1, ti + 1, true, failed)) {
           return true;
         }
       }
+    }
+    if (contiguous) {
+      failed.set(state);
     }
     return false;
   }

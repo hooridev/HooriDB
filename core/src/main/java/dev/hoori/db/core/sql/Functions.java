@@ -42,7 +42,11 @@ public final class Functions {
       fn("lower", "lower(text)", "Converts text to lower case."),
       fn("upper", "upper(text)", "Converts text to upper case."),
       fn("trim", "trim(text)", "Removes leading and trailing whitespace."),
-      fn("length", "length(text)", "Number of characters in text."),
+      fn(
+          "length",
+          "length(text)",
+          "Length of text: characters on PostgreSQL, bytes on MariaDB and MySQL (char_length counts"
+              + " characters)."),
       fn("substring", "substring(text, start [, len])", "Extracts a substring."),
       fn("replace", "replace(text, from, to)", "Replaces all occurrences of a substring."),
       fn("left", "left(text, n)", "First n characters of text."),

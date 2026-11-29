@@ -780,9 +780,10 @@ public record Context(
     };
   }
 
-  // Whether an INSERT's column list may still come after the word: from INSERT until VALUES.
+  // Whether an INSERT's column list may still come after the word: from INSERT until its source,
+  // VALUES or a SELECT, whose parentheses are no column list.
   private static boolean insertsAfter(String upper, boolean before) {
-    return upper.equals("INSERT") || before && !upper.equals("VALUES");
+    return upper.equals("INSERT") || before && !upper.equals("VALUES") && !upper.equals(SELECT);
   }
 
   // The columns an INSERT's list, open at insertOpen, already names, but the one at the cursor.
