@@ -6,6 +6,7 @@ import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -739,5 +740,89 @@ class ExplainTest {
     var mysql = Explain.parse(List.of(List.of(tree))).orElseThrow();
     var b = mysql.root().children().get(1);
     assertTrue(b.findings().stream().noneMatch(f -> f.kind() == Explain.FindingKind.ROW_ESTIMATE));
+  }
+
+  /** Local buffers alone are counted in the plan's text too. */
+  @Test
+  void localBuffersAloneAreCounted() {
+    var buffers = new Explain.Buffers(0, 0, 0, 0, 5, 2, 0, 0);
+    assertTrue(buffers.any());
+    assertEquals("local hit 5 · local read 2", buffers.summary());
+  }
+
+  /** A write is not analyzed where the server's rollback may leave it in place. */
+  @Test
+  void aWriteIsNotAnalyzedWhereTheRollbackMayNotUndoIt() {
+    for (var provider : List.of(MYSQL, MARIADB)) {
+      // Refused before the connection is used: there is none.
+      var refused = assertThrows(
+          dev.hoori.db.core.query.QueryException.class,
+          () -> dev.hoori.db.core.execution.Plan.analyze(
+              null, provider, null, "UPDATE t SET a = 1", false));
+      assertTrue(refused.detail().contains("not analyzed"), refused.detail());
+    }
+  }
+
+  /** MySQL's Batched Key Access buffers rows it looks up by an index: no join-buffer finding. */
+  @Test
+  void batchedKeyAccessIsNoJoinWithoutAnIndex() {
+    var json = """
+        {
+          "query_block": {
+            "nested_loop": [
+              { "table": { "table_name": "a", "access_type": "ref", "key": "k", "rows": 10 } },
+              {
+                "table": {
+                  "table_name": "b", "access_type": "ref", "key": "PRIMARY", "rows": 1,
+                  "using_join_buffer": "Batched Key Access"
+                }
+              },
+              {
+                "table": {
+                  "table_name": "c", "access_type": "ALL", "rows": 5,
+                  "using_join_buffer": "hash join"
+                }
+              }
+            ]
+          }
+        }""";
+    var join =
+        Explain.parse(List.of(List.of(json))).orElseThrow().root().children().getFirst();
+    var bka = join.children().get(1);
+    assertFalse(bka.joinBuffer());
+    assertTrue(bka.details().stream()
+        .anyMatch(d -> d.name().equals("Join buffer") && d.value().equals("Batched Key Access")));
+    assertTrue(join.children().get(2).findings().stream()
+        .anyMatch(f -> f.kind() == Explain.FindingKind.JOIN_BUFFER));
+  }
+
+  /** MariaDB's estimated join buffer, without measures, is a join node without times. */
+  @Test
+  void anEstimatedMariaDbJoinBufferHasNoTimes() {
+    var json = """
+        {
+          "query_block": {
+            "select_id": 1,
+            "nested_loop": [
+              { "table": { "table_name": "t1", "access_type": "ALL", "rows": 10 } },
+              {
+                "block-nl-join": {
+                  "table": { "table_name": "t2", "access_type": "ALL", "rows": 10 },
+                  "buffer_type": "flat",
+                  "buffer_size": "256Kb",
+                  "join_type": "BNL",
+                  "attached_condition": "t2.a = t1.a"
+                }
+              }
+            ]
+          }
+        }""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    assertTrue(plan.json());
+    var join = plan.root().children().getFirst().children().get(1);
+    assertEquals("Block Nested Loop", join.operation());
+    assertNull(join.actualTimeMs());
+    assertNull(join.selfTimeMs());
+    assertEquals("t2", join.children().getFirst().relation());
   }
 }

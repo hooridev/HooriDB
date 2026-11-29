@@ -133,7 +133,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
 
     @Override
     public String beginReadWrite() {
-      return "START TRANSACTION";
+      return "START TRANSACTION READ WRITE"; // whatever transaction_read_only says
     }
 
     // MariaDB's and MySQL's ROLLBACK would chain or disconnect as completion_type says.

@@ -790,7 +790,8 @@ final class ExplainParsers {
     }
   }
 
-  // Filesort, temporary table and join buffer; whether it joins through a join buffer.
+  // Filesort, temporary table and join buffer; whether it joins through a join buffer for want of
+  // an index.
   private static boolean addMySqlTableExtras(
       JsonNode t, List<Detail> details, List<String> summaryParts) {
     if (optBool(t, "using_filesort")) {
@@ -807,7 +808,8 @@ final class ExplainParsers {
       summaryParts.add("join buffer");
       details.add(new Detail(GROUP_SORT, "Join buffer", joinBufText != null ? joinBufText : "Yes"));
     }
-    return joinBuffer;
+    // Batched Key Access buffers the rows it looks up by an index.
+    return joinBuffer && (joinBufText == null || !joinBufText.contains("Batched Key Access"));
   }
 
   private record Costs(Double self, Double total) {}

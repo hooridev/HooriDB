@@ -91,12 +91,22 @@ public final class Plan {
    * Runs {@link Explain#analyzeCommand} to execute the statement and collect real timings, row
    * counts, and buffers (where supported). Always executes inside a transaction that is rolled back
    * afterwards (read-only when {@code readOnly} is true, read-write otherwise) and is uncapped by
-   * a short timeout so slow queries can be analyzed and cancelled by the user.
+   * a short timeout so slow queries can be analyzed and cancelled by the user. Rolling back does
+   * not undo what a sequence, a trigger or a function did outside the transaction.
+   *
+   * @throws QueryException also, with nothing sent, where {@code readOnly} is false and the
+   *     dialect's rollback may leave writes in place ({@link
+   *     dev.hoori.db.core.dialect.PlanDialect#rollsBackWrites})
    */
   public static String analyze(
       Connection connection, Provider provider, String database, String sql, boolean readOnly)
       throws QueryException {
     var plan = provider.dialect().plan();
+    if (!readOnly && !plan.rollsBackWrites()) {
+      throw QueryException.of(
+          QueryException.Failure.OTHER,
+          "This server may not roll back the statement's writes, so it was not analyzed");
+    }
     var begin = readOnly ? plan.beginReadOnly() : plan.beginReadWrite();
     return inTransaction(connection, provider, database, begin, () -> {
       var explain = Explain.analyzeCommand(sql, provider);

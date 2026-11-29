@@ -58,6 +58,12 @@ public final class Explain {
       if (sharedWritten > 0) {
         parts.add(String.format(Locale.ROOT, "written %,d", sharedWritten));
       }
+      if (localHit > 0) {
+        parts.add(String.format(Locale.ROOT, "local hit %,d", localHit));
+      }
+      if (localRead > 0) {
+        parts.add(String.format(Locale.ROOT, "local read %,d", localRead));
+      }
       if (tempRead > 0) {
         parts.add(String.format(Locale.ROOT, "temp read %,d", tempRead));
       }

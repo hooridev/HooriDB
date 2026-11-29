@@ -419,4 +419,23 @@ class PlanServerTest {
             Duration.ofSeconds(10))
         .connection();
   }
+
+  /** A write is analyzed, and undone, where the session's transactions default to read-only. */
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"POSTGRESQL"})
+  void aWriteIsAnalyzedWhereTransactionsDefaultToReadOnly(Provider provider) throws Exception {
+    try (var connection = open(provider)) {
+      table(connection, provider);
+      try {
+        execute(connection, "SET default_transaction_read_only = on");
+        var plan = Plan.analyze(connection, provider, null, "DELETE FROM planned", false);
+        assertTrue(plan.contains("Delete"), plan);
+        assertEquals(5000, selectLong(connection, "SELECT count(*) FROM planned"));
+      } finally {
+        execute(connection, "SET default_transaction_read_only = off", "DROP TABLE planned");
+      }
+    }
+  }
 }

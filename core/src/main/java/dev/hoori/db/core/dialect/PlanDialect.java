@@ -11,7 +11,10 @@ public interface PlanDialect {
   /** The statement that begins a read-only transaction. */
   String beginReadOnly();
 
-  /** The statement that begins a read-write transaction (for rolling back EXPLAIN ANALYZE). */
+  /**
+   * The statement that begins a read-write transaction, whatever the session's default, for
+   * rolling back EXPLAIN ANALYZE.
+   */
   String beginReadWrite();
 
   /** The statement that rolls the transaction back, and does nothing else. */

@@ -375,7 +375,7 @@ final class PlanView {
     return rows;
   }
 
-  private static List<Properties.Property> buffers(Explain.Buffers buffers) {
+  static List<Properties.Property> buffers(Explain.Buffers buffers) {
     var bufProps = new ArrayList<Properties.Property>();
     if (buffers.cacheHitRatio() != null) {
       add(bufProps, "Cache hit ratio", PERCENT, buffers.cacheHitRatio() * 100);
@@ -384,6 +384,8 @@ final class PlanView {
     addBlocks(bufProps, "Shared read", buffers.sharedRead());
     addBlocks(bufProps, "Shared dirtied", buffers.sharedDirtied());
     addBlocks(bufProps, "Shared written", buffers.sharedWritten());
+    addBlocks(bufProps, "Local hit", buffers.localHit());
+    addBlocks(bufProps, "Local read", buffers.localRead());
     addBlocks(bufProps, "Temp read", buffers.tempRead());
     addBlocks(bufProps, "Temp written", buffers.tempWritten());
     return bufProps;

@@ -500,7 +500,7 @@ public final class PostgreSql implements Dialect {
 
     @Override
     public String beginReadWrite() {
-      return "BEGIN";
+      return "BEGIN READ WRITE"; // whatever default_transaction_read_only says
     }
 
     @Override
