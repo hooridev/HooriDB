@@ -20,7 +20,6 @@ import static dev.hoori.db.app.TableTabTest.scroll;
 import static dev.hoori.db.app.TableTabTest.table;
 
 import com.rethinkj.ui.App;
-import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.render.Png;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
@@ -291,7 +290,7 @@ class DocsShotsTest {
 
   App<State> start(String look) throws Exception {
     var app = c.app(workspace());
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     return app;
   }
 
@@ -495,7 +494,7 @@ class DocsShotsTest {
         folder("Production", true, SHOP, STATS),
         folder("Staging", true, SHOP_STAGING, STATS_STAGING),
         reports)));
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     c.ready(app, SHOP, SHOP_STAGING);
     shot(
         app,
@@ -601,7 +600,8 @@ class DocsShotsTest {
     var app = app(look);
     shot(
         app,
-        START + SHOP_TREE + table("orders") + SETTLE + "press role=menuitem label=\"Help\"\n"
+        START + SHOP_TREE + table("orders") + SETTLE
+            + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Help\"\n"
             + SHOWN + "press role=menuitem label=\"About HooriDB\"\n" + SHOWN,
         "about",
         look);
