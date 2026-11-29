@@ -23,7 +23,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
@@ -74,7 +73,8 @@ class FoldersTest {
   /** After a dialog or a menu opens or closes. */
   static final String SHOWN = "frame\nadvance 1\nframe\n";
 
-  static final String FILE = "press role=menuitem label=\"File\"\n" + SHOWN;
+  static final String FILE =
+      "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\n" + SHOWN;
 
   /** The sidebar's "+" and the item of its menu. */
   static String add(String item) {
@@ -283,7 +283,7 @@ class FoldersTest {
     c.run(app, "frame\n" + FILE + "snap deep\n");
     assertTrue(line(c.tree("deep"), "label=\"New folder…\"").endsWith("disabled"));
     app.state().selected = new Node.Connection(SHOP.id());
-    c.run(app, "key Escape\n" + SHOWN + FILE + "snap top\n");
+    c.run(app, "key Escape\nkey Escape\n" + SHOWN + FILE + "snap top\n");
     assertFalse(line(c.tree("top"), "label=\"New folder…\"").endsWith("disabled"));
   }
 
@@ -440,7 +440,7 @@ class FoldersTest {
     var prod = folder("Production", true, shop, eu);
     var app =
         c.app(new Workspace(List.of(prod, folder("Staging", false), folder("Archive", true))));
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     c.ready(app, shop);
     c.secrets.refused.add(INVENTORY.id()); // what Delete contents cannot take at the end
     var close = "key Escape\n" + SHOWN;

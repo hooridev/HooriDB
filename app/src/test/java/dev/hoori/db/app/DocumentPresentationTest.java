@@ -89,7 +89,8 @@ class DocumentPresentationTest {
                     order.add("paging");
                     return new DocumentPresentation.Paging(
                         false, true, () -> {}, () -> {}, () -> {}, () -> {});
-                  }),
+                  },
+                  () -> null),
               () -> {
                 throw new AssertionError("documentPage must not be called in Grid mode");
               });
@@ -132,7 +133,8 @@ class DocumentPresentationTest {
                   null,
                   false,
                   null,
-                  null),
+                  null,
+                  () -> null),
               () -> new DocumentPresentation.DocumentPage(
                   "p" + presentation.page(),
                   loading.get() ? null : docs,
@@ -236,7 +238,8 @@ class DocumentPresentationTest {
                   null,
                   false,
                   null,
-                  null),
+                  null,
+                  () -> null),
               () -> new DocumentPresentation.DocumentPage(
                   "p0",
                   docs,

@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connect.ConnectionException.Failure;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.SettingsStore;
@@ -783,7 +782,7 @@ class TestConnectionTest {
     downloaded();
     server.refuse(Failure.UNREACHABLE, "FATAL: the driver's words");
     var app = app();
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     Script.run(
         START + "press role=button label=\"New connection\"\nframe\nadvance 1\nframe\n" + SETTLE
             + SETTLE + "snap connection-new-" + look + "\nkey Escape\nframe\nadvance 1\nframe\n"

@@ -817,7 +817,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
     var out = Files.createDirectories(Path.of(review));
     var app = k.console(SHOP);
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     Script.run(
         type(COUNT) + RUN + "snap console-auto-" + look + "\n" + MANUAL + OPENED
             + "snap console-manual-" + look + "\n" + type(";\n" + PAY) + RUN

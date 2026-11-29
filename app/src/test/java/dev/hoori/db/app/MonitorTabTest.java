@@ -110,11 +110,15 @@ class MonitorTabTest {
     var app = monitor();
     c.run(app, "key W control\nframe\nadvance 1\nframe\n" + SETTLE);
     c.run(app, "press role=treeitem label=\"shop-prod\"\nframe\n");
-    c.run(app, "press role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n");
+    c.run(
+        app,
+        "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n");
     c.run(app, "press role=menuitem label=\"Server monitor\"\nframe\n" + SETTLE + "snap again\n");
     assertTrue(c.tree("again").contains("label=\"" + TAB + "\""), c.tree("again"));
     // A second time it goes to the tab it has.
-    c.run(app, "press role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n");
+    c.run(
+        app,
+        "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n");
     c.run(app, "press role=menuitem label=\"Server monitor\"\nframe\n" + SETTLE + "snap once\n");
     var tree = c.tree("once");
     assertEquals(1, tree.split("role=tab label=\"" + TAB, -1).length - 1, tree);

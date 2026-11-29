@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.SettingsStore;
@@ -83,7 +82,7 @@ class SettingsWindowTest {
       assertEquals(2, app.windows().all().size());
       c.run(
           app,
-          "window main\npress role=menuitem label=\"File\"\n"
+          "window main\npress #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\n"
               + OPENED
               + "press role=menuitem label=\"Settings…\"\nframe\n");
       assertEquals(3, app.windows().all().size());
@@ -105,7 +104,7 @@ class SettingsWindowTest {
       // Exit closes all windows including Settings.
       c.run(
           app,
-          "window main\npress role=menuitem label=\"File\"\n"
+          "window main\npress #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\n"
               + OPENED
               + "press role=menuitem label=\"Exit\"\nframe\nawait\nframe\n");
       assertTrue(app.windows().all().isEmpty());
@@ -346,19 +345,19 @@ class SettingsWindowTest {
         frame
         snap dark-before
         """, app, out);
-    assertSame(Theme.DARK, app.state().theme);
+    assertSame(Keeping.DARK, app.state().theme);
     int darkFill = app.tree().fill();
 
     // Press Light in the settings window, then ONE frame: main window must already have
-    // Theme.LIGHT.
+    // Keeping.LIGHT.
     Script.run("""
         window "Settings"
         press role=radio label="Light"
         frame
         """, app, out);
-    assertSame(Theme.LIGHT, app.state().theme);
+    assertSame(Keeping.LIGHT, app.state().theme);
     assertEquals(
-        Theme.LIGHT.surface().window(),
+        Keeping.LIGHT.surface().window(),
         app.tree().fill(),
         "main window switched to light in the same frame");
     assertNotEquals(darkFill, app.tree().fill());
