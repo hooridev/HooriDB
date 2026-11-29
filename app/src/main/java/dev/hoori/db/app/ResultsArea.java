@@ -446,6 +446,8 @@ final class ResultsArea {
         .onResize((c, w) -> o.widths[c] = w)
         .fitColumns(o.fit)
         .rowNumbers()
+        .columnLines(true)
+        .nullBadge(true)
         .copy(app.clipboard())
         .find(app, o.find)
         .nullText(nullText)
@@ -543,7 +545,9 @@ final class ResultsArea {
               case ERROR -> CellIcon.before(Symbol.ERROR_CIRCLE, Icon.Variant.DANGER);
             }));
     return DataGrid.dataGrid(
-            columns, tab.log.size(), DataGrid.options().select(logSelection).rowNumbers())
+            columns,
+            tab.log.size(),
+            DataGrid.options().select(logSelection).rowNumbers().columnLines(true))
         .key("messages")
         .label("Messages")
         .grow(1);

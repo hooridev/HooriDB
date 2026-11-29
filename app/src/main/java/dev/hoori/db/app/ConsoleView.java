@@ -62,11 +62,23 @@ final class ConsoleView {
 
   /** The toolbar's actions: the runs, and the statements kept at the end. */
   List<El> actions(State s) {
+    String locked = s.guard.locked(tab);
     var actions = new ArrayList<El>();
-    actions.add(runs(s, s.guard.locked(tab)));
+    actions.add(runs(s, locked));
+    actions.add(runAllButton(s, locked));
     actions.add(Card.spacer());
     actions.addAll(kept(s));
     return actions;
+  }
+
+  private El runAllButton(State s, String locked) {
+    return button(
+            Button.Variant.GHOST,
+            "Run all",
+            tab.firm() || tab.working() || locked != null ? null : () -> tab.runAll(s),
+            Button.options().icon(Symbol.PLAY).shortcut(Key.CONTROL | Key.SHIFT, "Enter"))
+        .key("run-all")
+        .keepFocus();
   }
 
   /** The database to switch to, which its window's title bar shows while the console is in front. */
@@ -145,29 +157,32 @@ final class ConsoleView {
    * a place of their own, which the focus stays in when one takes the other's place.
    */
   private El runs(State s, String locked) {
+    Theme t = Theme.CURRENT.get();
+    float width = 3.5f * t.size().control();
     El button;
     if (tab.stoppable()) {
-      button = Button.icon(
-              Button.Variant.GHOST,
-              Filled.STOP,
+      button = button(
+              Button.Variant.SECONDARY,
               ConsoleTab.CANCEL_BUTTON,
               () -> tab.cancel(s),
-              Button.options().tone(Button.Tone.DANGER))
+              Button.options().icon(Filled.STOP).tone(Button.Tone.DANGER))
+          .w(width)
           // Its own key: a press begun on Cancel does not end on Run, which takes its place.
           .key("cancel");
     } else {
-      button = Button.icon(
+      button = button(
               PRIMARY,
-              Filled.PLAY,
               "Run",
               tab.firm() || locked != null ? null : () -> tab.run(s),
               Button.options()
+                  .icon(Filled.PLAY)
                   // Off, not busy, while a change of its connection is saved or deleted.
                   .state(
                       tab.working() && !tab.firm() && locked == null
                           ? Button.State.BUSY
                           : Button.State.READY)
                   .shortcut(Key.CONTROL, "Enter"))
+          .w(width)
           .key("run");
     }
     return row().key("runs").child(button.keepFocus());

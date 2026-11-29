@@ -1,5 +1,6 @@
 package dev.hoori.db.app;
 
+import static com.rethinkj.ui.El.el;
 import static com.rethinkj.ui.El.row;
 
 import com.rethinkj.ui.El;
@@ -213,25 +214,41 @@ record CatalogModel(Theme t, State s) implements Tree.Model<Node> {
     };
   }
 
-  // The kind of server is the row's muted text; the icon's color says whether it is connected.
+  // The kind of server is the row's muted text; the logo stays calm while the trailing mark says
+  // whether the connection is live or connecting.
   El connection(Node.Connection n) {
     var live = s.catalog.lives.get(n.id());
     Live.Phase phase = live == null ? null : live.phase;
     var profile = s.profile(n.id());
     Icon logo = profile == null ? Symbol.SERVER : Logos.plain(profile.provider());
     El icon = switch (phase) {
-      case Live.Connected _ -> Icon.icon(logo, Icon.Variant.SUCCESS);
+      case Live.Connected _ -> Icon.icon(logo, Icon.Variant.NORMAL);
       case Live.Failed _, Live.Lost _ -> Icon.icon(logo, Icon.Variant.DANGER);
       case null, default -> Icon.icon(logo, Icon.Variant.MUTED);
     };
-    El mark = row()
+    return row()
         .gap(t.space().s())
         .align(Style.Align.CENTER)
         .child(ConnectionColors.mark(s.color(n.id())))
         .child(icon);
-    if (phase == null || phase instanceof Live.Connected || CatalogTree.ended(phase)) {
-      return mark;
+  }
+
+  @Override
+  public El trailing(Node node) {
+    if (!(node instanceof Node.Connection n)) {
+      return null;
     }
-    return mark.child(Progress.spinner().label("Connecting"));
+    var live = s.catalog.lives.get(n.id());
+    if (live == null) {
+      return null;
+    }
+    float dot = Math.max(t.size().dot() + t.space().xs(), 6);
+    return switch (live.phase) {
+      case Live.Connected _ ->
+        el().size(dot, dot).radius(dot / 2).fill(t.status().success()).shrink(0);
+      case Live.Failed _, Live.Lost _ ->
+        el().size(dot, dot).radius(dot / 2).fill(t.status().danger()).shrink(0);
+      default -> CatalogTree.ended(live.phase) ? null : Progress.spinner().label("Connecting");
+    };
   }
 }

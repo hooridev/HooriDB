@@ -13,7 +13,6 @@ import com.rethinkj.ui.Style;
 import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.DataGrid;
-import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Split;
@@ -2775,7 +2774,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     // are in the window's title bar.
     El top = Card.toolbar(null, null, ui.actions(s).toArray(El[]::new));
     El line = ConnectionColors.line(s.color(id));
-    El code = editor(s, app, language, provider);
+    El code = editor(s, app, language, provider, line != null);
     El panes = Split.split(
             Split.Direction.COLUMN,
             split,
@@ -2791,30 +2790,34 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         .minSize(0, 0)
         .onKey(ui.keys(s))
         .child(top)
-        .child(line == null ? Divider.divider() : line)
+        .child(line)
         .child(panes)
         .child(ui.footer(s));
   }
 
-  private El editor(State s, App<State> app, Language language, Provider provider) {
+  private El editor(
+      State s, App<State> app, Language language, Provider provider, boolean hasColorLine) {
     Highlighter syntax = provider != null ? Syntax.of(provider) : Syntax.of(language);
     var at = target(language, provider); // the lines of the statement Control+Enter runs
-    this.editor.block(at == null ? 0 : at.start(), at == null ? 0 : at.end()).blockOutline(true);
+    this.editor.block(at == null ? 0 : at.start(), at == null ? 0 : at.end()).blockOutline(false);
     this.editor.occurrences(s.settings.highlightOccurrences());
     help.prepare(s, language, provider);
-    El code = CodeEditor.codeEditor(app, text, this.editor, syntax, v -> {
-          text = v;
-          if (queryId != null) {
-            s.queryEdited(queryId, v);
-          } else {
-            s.keeping.edited();
-          }
-        })
-        .key("sql")
-        .label(language.label())
-        .autofocus(this)
-        .wFull()
+    El code = CodeEditor.embedded(CodeEditor.codeEditor(app, text, this.editor, syntax, v -> {
+              text = v;
+              if (queryId != null) {
+                s.queryEdited(queryId, v);
+              } else {
+                s.keeping.edited();
+              }
+            })
+            .key("sql")
+            .label(language.label())
+            .lineHeight(1.45f)
+            .autofocus(this))
         .grow(1);
+    if (hasColorLine) {
+      code.border(0, 0, 0, 0, 0).whenFocused(null);
+    }
     Predicate<Key> keys = key -> {
       if (!key.name().equals("Enter")) {
         return false;
