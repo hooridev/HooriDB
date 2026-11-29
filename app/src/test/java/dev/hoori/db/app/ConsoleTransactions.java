@@ -35,6 +35,10 @@ abstract class ConsoleTransactions {
   static final String CHAIN = "SET completion_type=1";
   static final String COMMITTING = "run " + PG + " COMMIT";
   static final String EXIT = """
+      press #main-menu
+      frame
+      advance 1
+      frame
       press role=menuitem label="File"
       frame
       advance 0.3

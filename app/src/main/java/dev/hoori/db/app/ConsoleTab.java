@@ -14,6 +14,7 @@ import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Divider;
+import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.Theme;
@@ -135,6 +136,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     float[] widths;
     final DataGrid.Fit fit = new DataGrid.Fit(); // once, in the first frame with rows
     final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
+    final DocumentPresentation.Summed summed = new DocumentPresentation.Summed();
+    final DataGrid.Find find = new DataGrid.Find();
     // Of a server of documents, the documents of the rows, whole, and how they show.
     final List<Document> documents = new ArrayList<>();
     final boolean ofDocuments; // from the console's language as it ran, also where none came
@@ -1684,6 +1687,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         when r.from() > 0 && reading != null -> {
           reading.rows.addAll(r.rows());
           reading.documents.addAll(r.documents());
+          // The last rows may take the place of the loading row, at the same count.
+          reading.find.refresh();
         }
         case Result.Rows r -> {
           finished();
@@ -2756,13 +2761,24 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     return statements(Language.of(provider), provider);
   }
 
+  /** The database to switch to, for its window's title bar. */
+  El databaseSwitch(State s) {
+    return ui.database(s);
+  }
+
+  /** Auto or Manual, Commit and Rollback, for its window's title bar; none without transactions. */
+  List<El> transactionParts(State s) {
+    return ui.transaction(s, language(s));
+  }
+
   /** The tab's content: its toolbar, the editor over the results, and its status line. */
   El view(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
     var provider = provider(s);
     var language = language(s);
-    // No title: the tab names the connection or query, and the database starts the row.
-    El top = Card.toolbar(null, null, ui.actions(s, language).toArray(El[]::new));
+    // No title: the tab names the connection or query; the database and the transaction's parts
+    // are in the window's title bar.
+    El top = Card.toolbar(null, null, ui.actions(s).toArray(El[]::new));
     El line = ConnectionColors.line(s.color(id));
     El code = editor(s, app, language, provider);
     El panes = Split.split(
@@ -2818,7 +2834,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       }
       return false;
     };
-    code.onKey(code.onKey() == null ? keys : keys.or(code.onKey()));
+    code.onKeyFirst(keys);
     if (targets.isOpen()) {
       code.overlay(Menu.menu(targets, targetItems)
           .key("targets")
@@ -3022,7 +3038,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** How the last run went, and its time on the server. */
   private String how() {
-    var ms = took.toMillis() + " ms";
+    var ms = Format.DURATION.text(took);
     if (cancelled) {
       return CANCELLED_TEXT;
     }

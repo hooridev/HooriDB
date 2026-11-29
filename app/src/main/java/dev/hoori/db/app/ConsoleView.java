@@ -19,7 +19,6 @@ import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Segmented;
-import com.rethinkj.ui.kit.Select;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
@@ -61,27 +60,33 @@ final class ConsoleView {
     };
   }
 
-  /**
-   * The toolbar's actions: the database at the start, the runs, the transaction's, and the
-   * statements kept at the end. All stay in place whatever the mode or the transaction, so nothing
-   * moves when they change; what cannot be used is off.
-   */
-  List<El> actions(State s, Language language) {
-    boolean busy = tab.busy();
-    var locked = s.guard.locked(tab);
+  /** The toolbar's actions: the runs, and the statements kept at the end. */
+  List<El> actions(State s) {
     var actions = new ArrayList<El>();
-    actions.add(databases(s));
-    actions.add(runs(s, locked));
-    if (language.transactions()) {
-      // Off where Manual cannot be made sure of, which its tooltip and a note say.
-      boolean switchable = !busy && locked == null && tab.unavailable == null;
-      actions.add(modes(s, switchable));
-      actions.add(commitButton(s));
-      actions.add(rollbackButton(s));
-    }
+    actions.add(runs(s, s.guard.locked(tab)));
     actions.add(Card.spacer());
     actions.addAll(kept(s));
     return actions;
+  }
+
+  /** The database to switch to, which its window's title bar shows while the console is in front. */
+  El database(State s) {
+    return databases(s);
+  }
+
+  /**
+   * The transaction's parts, which its window's title bar shows at its end while the console is in
+   * front: Auto or Manual, Commit and Rollback. All stay in place whatever the mode or the
+   * transaction, so nothing moves when they change; what cannot be used is off. None without
+   * transactions.
+   */
+  List<El> transaction(State s, Language language) {
+    if (!language.transactions()) {
+      return List.of();
+    }
+    // Off where Manual cannot be made sure of, which its tooltip and a note say.
+    boolean switchable = !tab.busy() && s.guard.locked(tab) == null && tab.unavailable == null;
+    return List.of(modes(s, switchable), commitButton(s), rollbackButton(s));
   }
 
   /** Auto or Manual, with what each does, or why Manual is unavailable. */
@@ -201,21 +206,32 @@ final class ConsoleView {
     return items;
   }
 
-  /** The databases to switch to: those the tree read, and the one it is on. */
+  /**
+   * The databases to switch to, those the tree read and the one it is on, behind a quiet button that
+   * names the one it is on, as the title bar's connection does.
+   */
   private El databases(State s) {
-    Theme t = Theme.CURRENT.get();
     var names = new LinkedHashSet<String>();
     names.add(tab.database);
     names.addAll(s.catalog.databases(tab.id));
-    return Select.select(
-            List.copyOf(names),
-            tab.database,
-            n -> n.isEmpty() ? "No database" : n,
+    var items = new ArrayList<Menu.Item>();
+    for (var name : names) {
+      items.add(Menu.item(name(name), tab.id == null ? null : () -> tab.use(s, name))
+          .icon(Symbol.DATABASE)
+          .checked(name.equals(tab.database)));
+    }
+    return Button.menu(
+            Button.Variant.GHOST,
+            name(tab.database),
             databases,
-            tab.id == null ? null : n -> tab.use(s, n))
+            items,
+            Button.options().icon(Symbol.DATABASE))
         .key("database")
-        .label("Database")
-        .w(6 * t.size().control());
+        .label("Database");
+  }
+
+  private static String name(String database) {
+    return database.isEmpty() ? "No database" : database;
   }
 
   /** The last run's time and rows, or that it runs. */

@@ -757,8 +757,7 @@ final class MonitorTab implements Tab {
     actions.add(Card.spacer());
     if (view == View.VARIABLES || view == View.STATUS) {
       var of = view;
-      actions.add(TextField.withIcon(
-              TextField.textField(search(of), "Search", v -> searches.put(of, v)), Symbol.SEARCH)
+      actions.add(TextField.searchField(search(of), "Search", v -> searches.put(of, v))
           .key("search")
           .label("Search " + of.what)
           .w(8 * t.size().control()));
@@ -1098,11 +1097,13 @@ final class MonitorTab implements Tab {
         Menu.item(
                 Action.CANCEL.title + "…",
                 session != null && session.cancellable() ? () -> ask(Action.CANCEL, session) : null)
-            .icon(Symbol.DISMISS_CIRCLE),
+            .icon(Symbol.DISMISS_CIRCLE)
+            .danger(),
         Menu.item(
                 Action.END.title + "…",
                 session != null && session.ends() ? () -> ask(Action.END, session) : null)
-            .icon(Symbol.PROHIBITED),
+            .icon(Symbol.PROHIBITED)
+            .danger(),
         Menu.separator(),
         Menu.item("Refresh", lane == null ? null : () -> read(s)).icon(Symbol.ARROW_CLOCKWISE));
   }

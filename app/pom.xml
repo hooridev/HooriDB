@@ -50,6 +50,11 @@
       <groupId>com.rethinkj.ui</groupId>
       <artifactId>rethinkj-ui-json</artifactId>
     </dependency>
+    <!-- The logos of the kinds of server, from SVG files. -->
+    <dependency>
+      <groupId>com.rethinkj.ui</groupId>
+      <artifactId>rethinkj-ui-svg</artifactId>
+    </dependency>
     <!-- The default fonts and the icon font hold no classes. -->
     <dependency>
       <groupId>com.rethinkj.ui</groupId>
