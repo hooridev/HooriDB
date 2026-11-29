@@ -5,28 +5,96 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.Set;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Builds dialect-specific {@code EXPLAIN} statements and parses JSON or text plans into a
+ * Builds dialect-specific {@code EXPLAIN} statements and parses JSON, TREE, or text plans into a
  * structured tree of {@link Node}s for display in the console.
  */
 public final class Explain {
 
-  private static final JsonMapper JSON = JsonMapper.builder().build();
+  /** Buffer and temporary I/O block counts reported by {@code EXPLAIN (ANALYZE, BUFFERS)}. */
+  public record Buffers(
+      long sharedHit,
+      long sharedRead,
+      long sharedDirtied,
+      long sharedWritten,
+      long localHit,
+      long localRead,
+      long tempRead,
+      long tempWritten) {
+
+    public boolean any() {
+      return sharedHit > 0
+          || sharedRead > 0
+          || sharedDirtied > 0
+          || sharedWritten > 0
+          || localHit > 0
+          || localRead > 0
+          || tempRead > 0
+          || tempWritten > 0;
+    }
+
+    public boolean tempSpill() {
+      return tempRead > 0 || tempWritten > 0;
+    }
+
+    /** Shared buffer cache hit ratio (0.0..1.0), or null when no shared buffers were accessed. */
+    public Double cacheHitRatio() {
+      long total = sharedHit + sharedRead;
+      return total > 0 ? (double) sharedHit / total : null;
+    }
+
+    public String summary() {
+      var parts = new ArrayList<String>();
+      if (sharedHit > 0) {
+        parts.add(String.format(Locale.ROOT, "hit %,d", sharedHit));
+      }
+      if (sharedRead > 0) {
+        parts.add(String.format(Locale.ROOT, "read %,d", sharedRead));
+      }
+      if (sharedDirtied > 0) {
+        parts.add(String.format(Locale.ROOT, "dirtied %,d", sharedDirtied));
+      }
+      if (sharedWritten > 0) {
+        parts.add(String.format(Locale.ROOT, "written %,d", sharedWritten));
+      }
+      if (tempRead > 0) {
+        parts.add(String.format(Locale.ROOT, "temp read %,d", tempRead));
+      }
+      if (tempWritten > 0) {
+        parts.add(String.format(Locale.ROOT, "temp written %,d", tempWritten));
+      }
+      return String.join(" · ", parts);
+    }
+  }
+
+  /** One structured key/value detail property belonging to a {@link Node}, grouped for display. */
+  public record Detail(String group, String name, String value) {}
 
   /** One operator node in an execution plan tree. */
   public record Node(
       String operation,
       String relation,
       String detail,
+      Double startupCost,
       Double totalCost,
+      Double selfCost,
+      Double costShare,
       Long planRows,
+      Integer planWidth,
+      Double actualStartupTimeMs,
       Double actualTimeMs,
+      Double selfTimeMs,
+      Double timeShare,
       Long actualRows,
+      Long actualLoops,
+      Long rowsRemovedByFilter,
+      Double filteredPercent,
+      Buffers buffers,
+      boolean diskSpill,
+      boolean joinBuffer,
       boolean warning,
+      List<Detail> details,
       List<Node> children) {
 
     /** Concise single-line label for tree views. */
@@ -34,32 +102,66 @@ public final class Explain {
       return relation == null || relation.isEmpty() ? operation : operation + " on " + relation;
     }
 
-    /** Right-hand metrics summary (cost, rows, actual time). */
+    /** Total actual rows produced across all loops, or null when not analyzed. */
+    public Long totalActualRows() {
+      if (actualRows == null) {
+        return null;
+      }
+      long loops = actualLoops == null ? 1L : actualLoops;
+      return loops == 0 ? 0L : actualRows * loops;
+    }
+
+    /** Primary share of plan work (exclusive time share when analyzed, else exclusive cost share). */
+    public Double primaryShare() {
+      return timeShare != null ? timeShare : costShare;
+    }
+
+    /** Right-hand metrics summary (share, self/total time or cost, rows, loops, concise detail). */
     public String metrics() {
       var parts = new ArrayList<String>();
-      if (totalCost != null) {
-        parts.add(String.format(Locale.ROOT, "cost %.1f", totalCost));
+      var share = primaryShare();
+      if (share != null && share >= 0.005) {
+        parts.add(String.format(Locale.ROOT, "%.0f%%", share * 100.0));
+      }
+      if (selfTimeMs != null && actualTimeMs != null) {
+        if (actualTimeMs - selfTimeMs >= 0.05) {
+          parts.add(
+              String.format(Locale.ROOT, "%.2f ms (total %.2f ms)", selfTimeMs, actualTimeMs));
+        } else {
+          parts.add(String.format(Locale.ROOT, "%.2f ms", actualTimeMs));
+        }
+      } else if (actualTimeMs != null) {
+        parts.add(String.format(Locale.ROOT, "%.2f ms", actualTimeMs));
+      } else if (totalCost != null) {
+        if (selfCost != null && totalCost - selfCost >= 0.5) {
+          parts.add(String.format(Locale.ROOT, "self %.1f / cost %.1f", selfCost, totalCost));
+        } else {
+          parts.add(String.format(Locale.ROOT, "cost %.1f", totalCost));
+        }
       }
       if (actualRows != null) {
-        parts.add(String.format(Locale.ROOT, "%,d actual rows", actualRows));
+        var totalRows = totalActualRows();
+        var loopsSuffix = actualLoops != null && actualLoops > 1
+            ? String.format(Locale.ROOT, " ×%,d", actualLoops)
+            : "";
+        parts.add(String.format(Locale.ROOT, "%,d rows%s", totalRows, loopsSuffix));
       } else if (planRows != null) {
         parts.add(String.format(Locale.ROOT, "~%,d rows", planRows));
       }
-      if (actualTimeMs != null) {
-        parts.add(String.format(Locale.ROOT, "%.2f ms", actualTimeMs));
-      }
       if (detail != null && !detail.isEmpty()) {
-        parts.add(detail);
+        parts.add(detail.length() > 64 ? detail.substring(0, 61) + "…" : detail);
       }
       return String.join(" · ", parts);
     }
   }
 
-  /** A parsed execution plan with its root node, optional timing summary, and raw text. */
+  /** A parsed execution plan with its root node, timing/buffer summary, and raw text. */
   public record Plan(
       Node root,
       Double planningTimeMs,
       Double executionTimeMs,
+      Buffers totalBuffers,
+      boolean analyzed,
       String raw,
       String formattedRaw,
       boolean json,
@@ -67,14 +169,19 @@ public final class Explain {
 
     public String summary() {
       var parts = new ArrayList<String>();
-      if (root.totalCost() != null) {
-        parts.add(String.format(Locale.ROOT, "Total cost %.1f", root.totalCost()));
+      if (executionTimeMs != null) {
+        parts.add(String.format(Locale.ROOT, "Execution %.2f ms", executionTimeMs));
+      } else if (root.actualTimeMs() != null) {
+        parts.add(String.format(Locale.ROOT, "Execution %.2f ms", root.actualTimeMs()));
       }
       if (planningTimeMs != null) {
         parts.add(String.format(Locale.ROOT, "Planning %.2f ms", planningTimeMs));
       }
-      if (executionTimeMs != null) {
-        parts.add(String.format(Locale.ROOT, "Execution %.2f ms", executionTimeMs));
+      if (root.totalCost() != null) {
+        parts.add(String.format(Locale.ROOT, "Total cost %.1f", root.totalCost()));
+      }
+      if (totalBuffers != null && totalBuffers.cacheHitRatio() != null) {
+        parts.add(String.format(Locale.ROOT, "Cache %.0f%%", totalBuffers.cacheHitRatio() * 100.0));
       }
       if (warnings > 0) {
         parts.add(warnings == 1 ? "1 full scan" : warnings + " full scans");
@@ -91,6 +198,9 @@ public final class Explain {
       }
       if (executionTimeMs != null) {
         sb.append(String.format(Locale.ROOT, "Execution Time: %.2f ms%n", executionTimeMs));
+      }
+      if (totalBuffers != null && totalBuffers.any()) {
+        sb.append("Buffers: ").append(totalBuffers.summary()).append('\n');
       }
       return sb.toString().stripTrailing();
     }
@@ -115,12 +225,6 @@ public final class Explain {
   }
 
   private Explain() {}
-
-  private static final String COST_INFO = "cost_info";
-  private static final String TABLE = "table";
-  private static final String NESTED_LOOP = "nested_loop";
-  private static final String ORDERING = "ordering_operation";
-  private static final String GROUPING = "grouping_operation";
 
   /**
    * Whether {@code sql} already begins with an {@code EXPLAIN} statement (ignoring leading
@@ -158,15 +262,42 @@ public final class Explain {
     if (raw.isEmpty()) {
       return Optional.empty();
     }
-    var json = parseJson(raw);
+    var json = ExplainParsers.parseJson(raw);
     if (json.isPresent()) {
       return json;
+    }
+    var tree = ExplainParsers.parseMySqlTree(raw);
+    if (tree.isPresent()) {
+      return tree;
     }
     var children = new ArrayList<Node>();
     for (var line : raw.lines().toList()) {
       if (!line.isBlank()) {
         boolean warn = line.contains("Seq Scan") || line.contains("ALL");
-        children.add(new Node(line.strip(), null, null, null, null, null, null, warn, List.of()));
+        children.add(new Node(
+            line.strip(),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            false,
+            false,
+            warn,
+            List.of(),
+            List.of()));
       }
     }
     if (children.isEmpty()) {
@@ -174,34 +305,31 @@ public final class Explain {
     }
     var root = children.size() == 1
         ? children.getFirst()
-        : new Node("Query Plan", null, null, null, null, null, null, false, children);
-    return Optional.of(new Plan(root, null, null, raw, raw, false, countWarnings(root)));
-  }
-
-  /** The plan of PostgreSQL's or MariaDB's and MySQL's JSON, or empty where it is not one. */
-  private static Optional<Plan> parseJson(String raw) {
-    try {
-      var tree = JSON.readTree(raw);
-      var pretty = JSON.writerWithDefaultPrettyPrinter().writeValueAsString(tree);
-      // PostgreSQL's plan is an array of objects with a Plan; MariaDB's and MySQL's an object.
-      if (tree.isArray() && !tree.isEmpty()) {
-        var first = tree.get(0);
-        if (first.has("Plan")) {
-          var root = parsePostgresNode(first.get("Plan"));
-          var planning = optDouble(first, "Planning Time");
-          var execution = optDouble(first, "Execution Time");
-          return Optional.of(
-              new Plan(root, planning, execution, raw, pretty, true, countWarnings(root)));
-        }
-      }
-      if (tree.isObject() && tree.has("query_block")) {
-        var root = parseMySqlBlock(tree.get("query_block"));
-        return Optional.of(new Plan(root, null, null, raw, pretty, true, countWarnings(root)));
-      }
-    } catch (Exception _) {
-      // Fall through to plain text representation.
-    }
-    return Optional.empty();
+        : new Node(
+            "Query Plan",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            false,
+            false,
+            false,
+            List.of(),
+            children);
+    return Optional.of(ExplainParsers.finalizePlan(root, null, null, raw, raw, false));
   }
 
   private static String collectText(List<List<Object>> rows) {
@@ -219,170 +347,5 @@ public final class Explain {
       }
     }
     return sb.toString().strip();
-  }
-
-  private static Node parsePostgresNode(JsonNode json) {
-    var op = text(json, "Node Type", "Step");
-    var relation = optText(json, "Relation Name");
-    var alias = optText(json, "Alias");
-    if (relation != null && alias != null && !alias.equals(relation)) {
-      relation = relation + " (" + alias + ")";
-    }
-    var details = new ArrayList<String>();
-    var index = optText(json, "Index Name");
-    if (index != null) {
-      details.add("index " + index);
-    }
-    var joinType = optText(json, "Join Type");
-    if (joinType != null) {
-      details.add(joinType);
-    }
-    var filter = optText(json, "Filter");
-    if (filter != null) {
-      details.add("filter: " + filter);
-    }
-    var cond = optText(json, "Index Cond");
-    if (cond != null) {
-      details.add("cond: " + cond);
-    }
-    var cost = optDouble(json, "Total Cost");
-    var rows = optLong(json, "Plan Rows");
-    var actualTime = optDouble(json, "Actual Total Time");
-    var actualRows = optLong(json, "Actual Rows");
-    boolean warning = "Seq Scan".equals(op)
-        && ((rows != null && rows >= 1_000) || (cost != null && cost >= 100.0));
-    var children = new ArrayList<Node>();
-    var plans = json.get("Plans");
-    if (plans != null && plans.isArray()) {
-      for (var child : plans) {
-        children.add(parsePostgresNode(child));
-      }
-    }
-    return new Node(
-        op,
-        relation,
-        String.join(", ", details),
-        cost,
-        rows,
-        actualTime,
-        actualRows,
-        warning,
-        List.copyOf(children));
-  }
-
-  private static Node parseMySqlBlock(JsonNode block) {
-    var cost = block.has(COST_INFO) ? optDouble(block.get(COST_INFO), "query_cost") : null;
-    var children = new ArrayList<Node>();
-    collectMySqlChildren(block, children);
-    return new Node(
-        "Query Block", null, null, cost, null, null, null, false, List.copyOf(children));
-  }
-
-  private static void collectMySqlChildren(JsonNode node, List<Node> into) {
-    if (node == null || !node.isObject()) {
-      return;
-    }
-    if (node.has(TABLE)) {
-      into.add(parseMySqlTable(node.get(TABLE)));
-    }
-    if (node.has(NESTED_LOOP) && node.get(NESTED_LOOP).isArray()) {
-      for (var item : node.get(NESTED_LOOP)) {
-        collectMySqlChildren(item, into);
-      }
-    }
-    if (node.has(ORDERING)) {
-      var inner = new ArrayList<Node>();
-      collectMySqlChildren(node.get(ORDERING), inner);
-      into.add(new Node("Sort", null, null, null, null, null, null, false, List.copyOf(inner)));
-    }
-    if (node.has(GROUPING)) {
-      var inner = new ArrayList<Node>();
-      collectMySqlChildren(node.get(GROUPING), inner);
-      into.add(new Node("Group", null, null, null, null, null, null, false, List.copyOf(inner)));
-    }
-    // Other operators, as MariaDB's filesort and read_sorted_file, hold their tables within.
-    for (var field : node.properties()) {
-      if (!KNOWN_MYSQL.contains(field.getKey())) {
-        collectMySqlValue(field.getValue(), into);
-      }
-    }
-  }
-
-  private static void collectMySqlValue(JsonNode value, List<Node> into) {
-    if (value.isArray()) {
-      for (var item : value) {
-        collectMySqlChildren(item, into);
-      }
-    } else {
-      collectMySqlChildren(value, into);
-    }
-  }
-
-  private static final Set<String> KNOWN_MYSQL =
-      Set.of(TABLE, NESTED_LOOP, ORDERING, GROUPING, COST_INFO);
-
-  private static Node parseMySqlTable(JsonNode t) {
-    var access = text(t, "access_type", "scan");
-    var name = optText(t, "table_name");
-    var key = optText(t, "key");
-    var detail = key != null ? "key " + key : optText(t, "attached_condition");
-    var rows = optLong(t, "rows_examined_per_scan");
-    if (rows == null) {
-      rows = optLong(t, "rows");
-    }
-    Double cost = t.has(COST_INFO) ? optDouble(t.get(COST_INFO), "read_cost") : null;
-    boolean warn = "ALL".equalsIgnoreCase(access);
-    // A derived table's own query, as MySQL materializes it, is planned within the table.
-    var inner = new ArrayList<Node>();
-    collectMySqlChildren(t.get("materialized_from_subquery"), inner);
-    collectMySqlChildren(t.get("materialized"), inner); // MariaDB's
-    return new Node(
-        warn ? "Full Table Scan (ALL)" : "Scan (" + access + ")",
-        name,
-        detail,
-        cost,
-        rows,
-        null,
-        null,
-        warn,
-        List.copyOf(inner));
-  }
-
-  private static int countWarnings(Node node) {
-    int count = node.warning() ? 1 : 0;
-    for (var child : node.children()) {
-      count += countWarnings(child);
-    }
-    return count;
-  }
-
-  private static String text(JsonNode node, String field, String fallback) {
-    var v = optText(node, field);
-    return v == null ? fallback : v;
-  }
-
-  private static String optText(JsonNode node, String field) {
-    var v = node.get(field);
-    return v != null && !v.isNull() ? v.asString() : null;
-  }
-
-  private static Double optDouble(JsonNode node, String field) {
-    var v = node.get(field);
-    if (v == null || v.isNull()) {
-      return null;
-    }
-    if (v.isNumber()) {
-      return v.asDouble();
-    }
-    try {
-      return Double.parseDouble(v.asString());
-    } catch (NumberFormatException _) {
-      return null;
-    }
-  }
-
-  private static Long optLong(JsonNode node, String field) {
-    var v = node.get(field);
-    return v != null && v.isNumber() ? v.asLong() : null;
   }
 }

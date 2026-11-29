@@ -123,9 +123,154 @@ class ExplainTest {
           }
         }""";
     var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    assertEquals("Filesort", plan.root().children().getFirst().operation());
     assertEquals(1, plan.warnings());
     assertEquals(
-        "Full Table Scan (ALL) on t1", plan.root().children().getFirst().title());
+        "Full Table Scan (ALL) on t1",
+        plan.root().children().getFirst().children().getFirst().title());
+  }
+
+  @Test
+  void computesSelfTimeLoopsBuffersAndDetailsForPostgresAnalyze() {
+    var json = """
+        [
+          {
+            "Plan": {
+              "Node Type": "Nested Loop",
+              "Join Type": "Inner",
+              "Startup Cost": 0.43,
+              "Total Cost": 250.0,
+              "Plan Rows": 100,
+              "Plan Width": 40,
+              "Actual Startup Time": 0.10,
+              "Actual Total Time": 50.0,
+              "Actual Rows": 500,
+              "Actual Loops": 1,
+              "Shared Hit Blocks": 1200,
+              "Shared Read Blocks": 300,
+              "Temp Written Blocks": 12,
+              "Plans": [
+                {
+                  "Node Type": "Seq Scan",
+                  "Relation Name": "orders",
+                  "Total Cost": 100.0,
+                  "Plan Rows": 100,
+                  "Actual Startup Time": 0.05,
+                  "Actual Total Time": 10.0,
+                  "Actual Rows": 100,
+                  "Actual Loops": 1,
+                  "Filter": "(status = 'open')",
+                  "Rows Removed by Filter": 9900
+                },
+                {
+                  "Node Type": "Index Scan",
+                  "Relation Name": "items",
+                  "Index Name": "items_order_idx",
+                  "Index Cond": "(order_id = orders.id)",
+                  "Total Cost": 1.2,
+                  "Plan Rows": 5,
+                  "Actual Startup Time": 0.02,
+                  "Actual Total Time": 0.30,
+                  "Actual Rows": 5,
+                  "Actual Loops": 100
+                }
+              ]
+            },
+            "Planning Time": 0.5,
+            "Execution Time": 50.0
+          }
+        ]""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    assertTrue(plan.analyzed());
+    var root = plan.root();
+    var scan = root.children().get(0);
+    var idx = root.children().get(1);
+    // Index scan: 0.30 ms * 100 loops = 30.0 ms; seq scan: 10.0 ms; root self: 50 - 40 = 10.0 ms.
+    assertEquals(30.0, idx.actualTimeMs(), 0.01);
+    assertEquals(30.0, idx.selfTimeMs(), 0.01);
+    assertEquals(0.60, idx.timeShare(), 0.01);
+    assertEquals(500L, idx.totalActualRows());
+    assertEquals(10.0, root.selfTimeMs(), 0.01);
+    assertEquals(0.20, root.timeShare(), 0.01);
+    assertEquals(9900L, scan.rowsRemovedByFilter());
+    assertTrue(root.diskSpill());
+    assertEquals(0.80, plan.totalBuffers().cacheHitRatio(), 0.01);
+    assertTrue(idx.details().stream().anyMatch(d -> d.name().equals("Index condition")));
+  }
+
+  @Test
+  void preservesAttachedConditionBesideKeyAndParsesMariaDbAnalyze() {
+    var json = """
+        {
+          "query_block": {
+            "select_id": 1,
+            "r_total_time_ms": 14.5,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "orders",
+                  "access_type": "ref",
+                  "key": "idx_status",
+                  "possible_keys": ["idx_status", "idx_customer"],
+                  "attached_condition": "orders.total > 100",
+                  "rows": 200,
+                  "r_loops": 1,
+                  "r_rows": 180,
+                  "r_total_time_ms": 4.5,
+                  "r_filtered": 25.0
+                }
+              },
+              {
+                "table": {
+                  "table_name": "customers",
+                  "access_type": "eq_ref",
+                  "key": "PRIMARY",
+                  "using_join_buffer": "flat, BNL join",
+                  "rows": 1,
+                  "r_loops": 180,
+                  "r_rows": 1,
+                  "r_total_time_ms": 9.0
+                }
+              }
+            ]
+          }
+        }""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    assertTrue(plan.analyzed());
+    assertEquals(14.5, plan.executionTimeMs(), 0.01);
+    var join = plan.root().children().getFirst();
+    assertEquals("Nested Loop", join.operation());
+    var orders = join.children().get(0);
+    var customers = join.children().get(1);
+    assertTrue(orders.detail().contains("key idx_status"), orders.detail());
+    assertTrue(orders.detail().contains("orders.total > 100"), orders.detail());
+    assertEquals(25.0, orders.filteredPercent(), 0.01);
+    assertEquals(180L, orders.actualRows());
+    assertTrue(customers.joinBuffer());
+    assertEquals(180L, customers.totalActualRows());
+  }
+
+  @Test
+  void parsesMySqlExplainAnalyzeTreeFormat() {
+    var tree = """
+        -> Nested loop inner join  (cost=12.4 rows=50) (actual time=0.045..1.200 rows=42 loops=1)
+            -> Table scan on orders  (cost=4.25 rows=100) (actual time=0.020..0.300 rows=100 loops=1)
+            -> Index lookup on customers using PRIMARY (id=orders.customer_id)  (cost=0.25 rows=1) (actual time=0.005..0.008 rows=1 loops=100)
+        """;
+    var plan = Explain.parse(List.of(List.of(tree))).orElseThrow();
+    assertFalse(plan.json());
+    assertTrue(plan.analyzed());
+    assertEquals("Nested loop inner join", plan.root().operation());
+    assertEquals(1.200, plan.root().actualTimeMs(), 0.001);
+    var scan = plan.root().children().get(0);
+    var lookup = plan.root().children().get(1);
+    assertEquals("Table scan on orders", scan.title());
+    assertEquals(0.300, scan.selfTimeMs(), 0.001);
+    assertEquals("Index lookup on customers", lookup.title());
+    assertEquals(0.800, lookup.actualTimeMs(), 0.001);
+    assertEquals(100L, lookup.totalActualRows());
+    // Root self time = 1.200 - (0.300 + 0.800) = 0.100 ms.
+    assertEquals(0.100, plan.root().selfTimeMs(), 0.001);
   }
 
   @Test
