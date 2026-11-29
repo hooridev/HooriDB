@@ -419,7 +419,8 @@ class TableFilesTest {
     var app = t.shop();
     c.run(
         app,
-        "press role=treeitem label=\"customers\"\nframe\n" + "press role=menuitem label=\"File\"\n"
+        "press role=treeitem label=\"customers\"\nframe\n"
+            + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\n"
             + SHOWN + "snap menu\n");
     var menu = c.tree("menu");
     assertFalse(line(menu, "label=\"" + CatalogTree.EXPORT + "\"").contains("disabled"), menu);
