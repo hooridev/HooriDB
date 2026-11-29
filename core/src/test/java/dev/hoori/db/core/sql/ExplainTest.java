@@ -22,18 +22,34 @@ class ExplainTest {
         "EXPLAIN FORMAT=JSON SELECT * FROM orders",
         Explain.command("SELECT * FROM orders;", MYSQL));
     assertEquals("EXPLAIN FORMAT=JSON SELECT 1", Explain.command("SELECT 1", MARIADB));
+    assertEquals(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT * FROM orders",
+        Explain.analyzeCommand("SELECT * FROM orders;", POSTGRESQL));
+    assertEquals(
+        "ANALYZE FORMAT=JSON SELECT * FROM orders",
+        Explain.analyzeCommand("SELECT * FROM orders;", MARIADB));
+    assertEquals(
+        "EXPLAIN ANALYZE SELECT * FROM orders",
+        Explain.analyzeCommand("SELECT * FROM orders;", MYSQL));
   }
 
   @Test
   void doesNotDoubleWrapExistingExplain() {
     assertTrue(Explain.isExplain("EXPLAIN SELECT 1", POSTGRESQL));
     assertTrue(Explain.isExplain("/* note */ explain (analyze) select 1", POSTGRESQL));
+    assertTrue(Explain.isExplain("ANALYZE FORMAT=JSON SELECT 1", MARIADB));
+    assertTrue(Explain.isExplain("ANALYZE SELECT 1", MARIADB));
+    assertFalse(Explain.isExplain("ANALYZE TABLE orders", MARIADB));
+    assertFalse(Explain.isExplain("ANALYZE orders", POSTGRESQL));
     assertFalse(Explain.isExplain("SELECT 1", POSTGRESQL));
     assertEquals(
         "EXPLAIN (ANALYZE, FORMAT JSON) SELECT * FROM orders",
         Explain.command("EXPLAIN (ANALYZE, FORMAT JSON) SELECT * FROM orders;", POSTGRESQL));
     assertEquals(
         "EXPLAIN FORMAT=JSON SELECT 1", Explain.command("EXPLAIN FORMAT=JSON SELECT 1;", MYSQL));
+    assertEquals(
+        "ANALYZE FORMAT=JSON SELECT 1",
+        Explain.analyzeCommand("ANALYZE FORMAT=JSON SELECT 1;", MARIADB));
   }
 
   @Test

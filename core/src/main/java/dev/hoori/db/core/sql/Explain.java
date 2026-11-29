@@ -312,28 +312,59 @@ public final class Explain {
 
   private Explain() {}
 
+  private static final java.util.Set<String> MARIADB_ANALYZE_NEXT =
+      java.util.Set.of("FORMAT", "SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "(");
+
   /**
-   * Whether {@code sql} already begins with an {@code EXPLAIN} statement (ignoring leading
-   * whitespace and comments).
+   * Whether {@code sql} already begins with an {@code EXPLAIN} (or MariaDB {@code ANALYZE} query)
+   * statement, ignoring leading whitespace and comments.
    */
   public static boolean isExplain(String sql, Provider provider) {
     if (sql == null || sql.isBlank() || provider == null || provider.keepsDocuments()) {
       return false;
     }
     var tokens = Tokens.of(sql, provider, Tokens.readings(provider).getFirst());
-    return !tokens.isEmpty() && tokens.getFirst().is("EXPLAIN");
+    if (tokens.isEmpty()) {
+      return false;
+    }
+    if (tokens.getFirst().is("EXPLAIN")) {
+      return true;
+    }
+    if (provider == Provider.MARIADB && tokens.getFirst().is("ANALYZE") && tokens.size() >= 2) {
+      var second = tokens.get(1);
+      return second.is("(")
+          || (!second.ident() && MARIADB_ANALYZE_NEXT.contains(Tokens.keyword(second.text())));
+    }
+    return false;
   }
 
   /** Builds a read-only {@code EXPLAIN} command for {@code sql} on {@code provider}. */
   public static String command(String sql, Provider provider) {
-    var trimmed = sql.strip();
-    if (trimmed.endsWith(";")) {
-      trimmed = trimmed.substring(0, trimmed.length() - 1).stripTrailing();
-    }
+    var trimmed = stripSemicolon(sql);
     if (isExplain(trimmed, provider)) {
       return trimmed;
     }
     return provider.dialect().plan().explainJson(trimmed);
+  }
+
+  /**
+   * Builds a measured {@code EXPLAIN ANALYZE} command (with buffers where supported) for {@code
+   * sql} on {@code provider}.
+   */
+  public static String analyzeCommand(String sql, Provider provider) {
+    var trimmed = stripSemicolon(sql);
+    if (isExplain(trimmed, provider)) {
+      return trimmed;
+    }
+    return provider.dialect().plan().explainAnalyze(trimmed);
+  }
+
+  private static String stripSemicolon(String sql) {
+    var trimmed = sql.strip();
+    if (trimmed.endsWith(";")) {
+      trimmed = trimmed.substring(0, trimmed.length() - 1).stripTrailing();
+    }
+    return trimmed;
   }
 
   /**

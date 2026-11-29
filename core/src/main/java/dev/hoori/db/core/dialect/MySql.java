@@ -160,6 +160,11 @@ public final class MySql extends MySqlFamily {
     }
 
     @Override
+    public String explainAnalyze(String sql) {
+      return "EXPLAIN ANALYZE " + sql;
+    }
+
+    @Override
     public OptionalLong rows(ResultSet plan, String sql, Provider provider) throws SQLException {
       return plan.next() ? Rows.planned(plan.getString(1)) : OptionalLong.empty();
     }

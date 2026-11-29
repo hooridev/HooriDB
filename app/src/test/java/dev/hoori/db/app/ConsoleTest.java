@@ -1139,6 +1139,82 @@ class ConsoleTest {
   }
 
   /**
+   * Explain Analyze executes reads immediately with Analyzed badge, confirms write statements and
+   * marks them Rolled back, and regular Run auto-upgrades manual EXPLAIN output into PlanView.
+   */
+  @Test
+  void explainAnalyzeAndManualExplainDetection() throws Exception {
+    var analyzedJson = """
+        [
+          {
+            "Plan": {
+              "Node Type": "Seq Scan",
+              "Relation Name": "orders",
+              "Total Cost": 220.0,
+              "Plan Rows": 1500,
+              "Actual Total Time": 4.25,
+              "Actual Rows": 1500,
+              "Actual Loops": 1
+            },
+            "Planning Time": 0.2,
+            "Execution Time": 4.25
+          }
+        ]""";
+    var update = "UPDATE orders SET status = 'paid' WHERE id = 1";
+    var manualExplain = "EXPLAIN (ANALYZE, FORMAT JSON) SELECT * FROM orders";
+    servers
+        .analyzes(COUNT, analyzedJson)
+        .analyzes(update, analyzedJson)
+        .statement(
+            manualExplain,
+            List.of(new Result.Rows(
+                List.of(new dev.hoori.db.core.data.Field(
+                    "QUERY PLAN", "text", dev.hoori.db.core.data.Kind.TEXT)),
+                0,
+                List.of(List.of(analyzedJson)))));
+
+    var app = console(SHOP);
+    // 1. Explain Analyze on a plain SELECT runs directly via Ctrl+Shift+A.
+    c.run(
+        app,
+        open(SHOP.name())
+            + SETTLE
+            + type(COUNT)
+            + "key A control shift\nframe\n"
+            + SETTLE
+            + "snap analyzed\n");
+    var analyzedTree = c.tree("analyzed");
+    assertTrue(servers.calls.contains("analyze " + PG + " " + COUNT), servers.calls.toString());
+    assertTrue(analyzedTree.contains("#plan-analyzed"), analyzedTree);
+    assertFalse(analyzedTree.contains("#plan-rolled-back"), analyzedTree);
+
+    // 2. Explain Analyze on an UPDATE asks confirmation first, then shows Rolled back badge.
+    c.run(
+        app,
+        "key A control\nkey Backspace\n"
+            + type(update)
+            + "key A control shift\nframe\nadvance 1\nframe\nsnap confirm\n");
+    assertTrue(c.tree("confirm").contains("#run-question"), c.tree("confirm"));
+    c.run(app, "press #confirm-run\nframe\n" + SETTLE + "snap rolled\n");
+    var rolledTree = c.tree("rolled");
+    assertTrue(servers.calls.contains("analyze " + PG + " " + update), servers.calls.toString());
+    assertTrue(rolledTree.contains("#plan-rolled-back"), rolledTree);
+
+    // 3. Manual EXPLAIN executed with normal Ctrl+Enter auto-upgrades to PlanView.
+    c.run(
+        app,
+        "key A control\nkey Backspace\n"
+            + type(manualExplain)
+            + "key Enter control\nframe\n"
+            + SETTLE
+            + "snap manual\n");
+    var manualTree = c.tree("manual");
+    assertTrue(manualTree.contains("#plan-tree"), manualTree);
+    assertTrue(manualTree.contains("#plan-inspector"), manualTree);
+    assertTrue(manualTree.contains("#plan-analyzed"), manualTree);
+  }
+
+  /**
    * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
    * names; skipped without it.
    */

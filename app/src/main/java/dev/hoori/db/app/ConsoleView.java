@@ -39,6 +39,7 @@ final class ConsoleView {
 
   private final ConsoleTab tab;
   private final Menu.State databases = new Menu.State(); // the database switch's menu
+  private final Menu.State explainMenu = new Menu.State(); // Explain / Explain Analyze menu
 
   ConsoleView(ConsoleTab tab) {
     this.tab = tab;
@@ -82,6 +83,12 @@ final class ConsoleView {
         }
         tab.explain(s);
       }
+      case "A" -> {
+        if (tab.documents(s)) {
+          return false;
+        }
+        tab.explainAnalyze(s);
+      }
       default -> {
         return false;
       }
@@ -104,12 +111,20 @@ final class ConsoleView {
   }
 
   private El explainButton(State s, String locked) {
-    return button(
+    boolean disabled = tab.firm() || tab.working() || tab.explaining() || locked != null;
+    var items = List.of(
+        Menu.item("Explain", disabled ? null : () -> tab.explain(s))
+            .icon(Symbol.FLASH)
+            .shortcut(Key.CONTROL | Key.SHIFT, "E"),
+        Menu.item("Explain Analyze", disabled ? null : () -> tab.explainAnalyze(s))
+            .icon(Symbol.FLASH)
+            .shortcut(Key.CONTROL | Key.SHIFT, "A"));
+    return Button.split(
             Button.Variant.GHOST,
             "Explain",
-            tab.firm() || tab.working() || tab.explaining() || locked != null
-                ? null
-                : () -> tab.explain(s),
+            disabled ? null : () -> tab.explain(s),
+            explainMenu,
+            items,
             Button.options()
                 .icon(Symbol.FLASH)
                 .state(

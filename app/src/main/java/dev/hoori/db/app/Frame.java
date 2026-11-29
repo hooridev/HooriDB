@@ -1068,6 +1068,13 @@ final class Frame {
                     .icon(Symbol.FLASH)
                     .shortcut(Key.CONTROL | Key.SHIFT, "E"),
                 Menu.item(
+                        "Explain Analyze",
+                        !modal && group.activeTab() instanceof ConsoleTab c && c.canExplain(s)
+                            ? () -> c.explainAnalyze(s)
+                            : null)
+                    .icon(Symbol.FLASH)
+                    .shortcut(Key.CONTROL | Key.SHIFT, "A"),
+                Menu.item(
                         "History…",
                         !modal && group.activeTab() instanceof ConsoleTab c && c.id != null
                             ? c::openHistory

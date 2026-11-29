@@ -146,6 +146,12 @@ interface Servers {
     /** The statement's plan as the server gives it, without running it, as {@link Plan#text}. */
     String plan(String database, String sql) throws QueryException;
 
+    /**
+     * Runs {@code EXPLAIN ANALYZE} in a transaction that is always rolled back, as {@link
+     * Plan#analyze}.
+     */
+    String analyze(String database, String sql, boolean readOnly) throws QueryException;
+
     /** The rows from {@code from} up to {@code to}, fewer at the end, as {@link Rows#read}. */
     default Page read(Table table, List<Column> columns, long from, long to) throws QueryException {
       return read(table, columns, from, to, Rows.Filter.NONE);
@@ -408,6 +414,11 @@ interface Servers {
     }
 
     @Override
+    public String analyze(String database, String sql, boolean readOnly) throws QueryException {
+      throw QueryException.of(QueryException.Failure.OTHER, "No plan on a server of documents");
+    }
+
+    @Override
     public Page read(Table table, List<Column> columns, long from, long to, Rows.Filter filter)
         throws QueryException {
       usable();
@@ -653,6 +664,12 @@ interface Servers {
     public String plan(String database, String sql) throws QueryException {
       usable();
       return Plan.text(connection, provider, database, sql);
+    }
+
+    @Override
+    public String analyze(String database, String sql, boolean readOnly) throws QueryException {
+      usable();
+      return Plan.analyze(connection, provider, database, sql, this.readOnly || readOnly);
     }
 
     @Override

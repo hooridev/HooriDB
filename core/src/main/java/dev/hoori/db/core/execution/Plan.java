@@ -83,22 +83,45 @@ public final class Plan {
       throws QueryException {
     return readOnly(connection, provider, database, () -> {
       var explain = Explain.command(sql, provider);
-      return Journal.sql(
-          provider,
-          Purpose.ESTIMATE,
-          explain,
-          text -> Outcome.rows(1),
-          () -> query(connection, provider, explain, EXPLAIN_LIMIT, rows -> {
-            var text = new StringBuilder();
-            while (rows.next()) {
-              if (!text.isEmpty()) {
-                text.append('\n');
-              }
-              text.append(rows.getString(1));
-            }
-            return text.toString();
-          }));
+      return readPlanText(connection, provider, explain, EXPLAIN_LIMIT);
     });
+  }
+
+  /**
+   * Runs {@link Explain#analyzeCommand} to execute the statement and collect real timings, row
+   * counts, and buffers (where supported). Always executes inside a transaction that is rolled back
+   * afterwards (read-only when {@code readOnly} is true, read-write otherwise) and is uncapped by
+   * a short timeout so slow queries can be analyzed and cancelled by the user.
+   */
+  public static String analyze(
+      Connection connection, Provider provider, String database, String sql, boolean readOnly)
+      throws QueryException {
+    var plan = provider.dialect().plan();
+    var begin = readOnly ? plan.beginReadOnly() : plan.beginReadWrite();
+    return inTransaction(connection, provider, database, begin, () -> {
+      var explain = Explain.analyzeCommand(sql, provider);
+      return readPlanText(connection, provider, explain, Duration.ZERO);
+    });
+  }
+
+  private static String readPlanText(
+      Connection connection, Provider provider, String explain, Duration limit)
+      throws QueryException {
+    return Journal.sql(
+        provider,
+        Purpose.ESTIMATE,
+        explain,
+        text -> Outcome.rows(1),
+        () -> query(connection, provider, explain, limit, rows -> {
+          var text = new StringBuilder();
+          while (rows.next()) {
+            if (!text.isEmpty()) {
+              text.append('\n');
+            }
+            text.append(rows.getString(1));
+          }
+          return text.toString();
+        }));
   }
 
   // On the database given, in a read-only transaction that is rolled back whatever planned does.
@@ -106,6 +129,19 @@ public final class Plan {
       Connection connection,
       Provider provider,
       String database,
+      Journal.Call<T, QueryException> planned)
+      throws QueryException {
+    return inTransaction(
+        connection, provider, database, provider.dialect().plan().beginReadOnly(), planned);
+  }
+
+  // On the database given, inside a transaction started with {@code begin} that is always rolled
+  // back.
+  private static <T> T inTransaction(
+      Connection connection,
+      Provider provider,
+      String database,
+      String begin,
       Journal.Call<T, QueryException> planned)
       throws QueryException {
     var plan = provider.dialect().plan();
@@ -120,7 +156,6 @@ public final class Plan {
             return null;
           }));
     }
-    var begin = plan.beginReadOnly();
     // Not cut short by an interrupt, so that the transaction it begins always reaches its end.
     Journal.sql(
         provider,
@@ -183,7 +218,9 @@ public final class Plan {
       throws QueryException {
     try (var statement = connection.createStatement()) {
       statement.setEscapeProcessing(false);
-      statement.setQueryTimeout((int) limit.toSeconds());
+      if (!limit.isZero() && !limit.isNegative()) {
+        statement.setQueryTimeout((int) limit.toSeconds());
+      }
       return Query.run(
           connection,
           provider,

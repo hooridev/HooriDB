@@ -224,6 +224,12 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     }
 
     @Override
+    public String analyze(String database, String sql, boolean readOnly) throws QueryException {
+      var on = database == null || database.isEmpty() ? null : database;
+      return recorded(on, () -> link.analyze(database, sql, readOnly));
+    }
+
+    @Override
     public Page read(Table table, List<Column> columns, long from, long to, Rows.Filter filter)
         throws QueryException {
       return recorded(of(table), () -> link.read(table, columns, from, to, filter));

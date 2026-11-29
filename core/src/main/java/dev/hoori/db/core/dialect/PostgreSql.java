@@ -499,6 +499,11 @@ public final class PostgreSql implements Dialect {
     }
 
     @Override
+    public String beginReadWrite() {
+      return "BEGIN";
+    }
+
+    @Override
     public String rollback() {
       return "ROLLBACK";
     }
@@ -530,6 +535,11 @@ public final class PostgreSql implements Dialect {
     @Override
     public String explainJson(String sql) {
       return "EXPLAIN (FORMAT JSON) " + sql;
+    }
+
+    @Override
+    public String explainAnalyze(String sql) {
+      return "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql;
     }
 
     @Override

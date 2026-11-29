@@ -158,6 +158,11 @@ public final class MariaDb extends MySqlFamily {
     }
 
     @Override
+    public String explainAnalyze(String sql) {
+      return "ANALYZE FORMAT=JSON " + sql;
+    }
+
+    @Override
     public OptionalLong rows(ResultSet rows, String sql, Provider provider) throws SQLException {
       var selects = new Selects();
       while (rows.next()) {
