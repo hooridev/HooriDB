@@ -23,7 +23,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.ConsoleStore;
 import dev.hoori.db.core.connection.HistoryEntry;
@@ -44,7 +43,6 @@ import java.time.ZoneId;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -55,7 +53,12 @@ class ConsoleHistoryTest {
 
   static final String SAVED = "frame\nadvance 1.5\nframe\n" + SETTLE; // past the pause after typing
   static final String HISTORY = "press role=button label=\"History\"\nframe\nadvance 1\nframe\n";
+  // Within the pause after typing, so that Exit, not the pause, saves the text.
   static final String EXIT = """
+      press #main-menu
+      frame
+      advance 0.3
+      frame
       press role=menuitem label="File"
       frame
       advance 0.3
@@ -134,7 +137,6 @@ class ConsoleHistoryTest {
   }
 
   @Test
-  @Disabled("An edit asked of an editor never built is lost: rethinkj/ui#545")
   void openInConsoleAddsToAKeptConsoleNeverShown() throws Exception {
     // The last one kept is the one shown; the console on shop was never built.
     new ConsoleStore(config())
@@ -227,7 +229,7 @@ class ConsoleHistoryTest {
     c.run(app, type("-- before\n\n-- after") + "key ArrowUp\n" + HISTORY + "snap history\n");
     String history = dialog(c.tree("history"));
     assertTrue(line(history, "role=dialog").contains("label=\"History of shop-prod\""), history);
-    assertTrue(line(history, "#history-search").contains("focused"), history);
+    assertTrue(line(history, "role=textbox label=\"Search\"").contains("focused"), history);
     assertTrue(cell(history, 0, 0).contains("\"" + ORDERS + "\""), history);
     assertTrue(cell(history, 3, 2).contains("\"4.0 ms\""), history);
     assertTrue(cell(history, 0, 3).contains("\"Cancelled\""), history);
@@ -552,7 +554,7 @@ class ConsoleHistoryTest {
     assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
     var out = Files.createDirectories(Path.of(review));
     var app = ran();
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     app.invalidate(); // built again in it, without an input
     Script.run(
         "frame\nadvance 1\nframe\nsnap console-toolbar-" + look + "\n" + HISTORY + "snap history-"

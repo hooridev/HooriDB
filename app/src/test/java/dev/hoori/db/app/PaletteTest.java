@@ -20,7 +20,6 @@ import com.rethinkj.ui.App;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Menu;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
@@ -170,8 +169,10 @@ class PaletteTest {
     var app = c.app(SHOP);
     c.run(
         app,
-        START + "press role=menuitem label=\"Go\"\n" + SHOWN + "snap go\n"
-            + "press role=menuitem label=\"View\"\n" + SHOWN
+        START + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Go\"\n"
+            + SHOWN + "snap go\n"
+            + "press role=menuitem label=\"View\"\n"
+            + SHOWN
             + "press role=menuitem label=\"Command palette…\"\n" + SHOWN + "snap palette\n");
     var go = c.tree("go");
     assertTrue(line(go, "role=menuitem label=\"Next tab\"").contains("disabled"), go);
@@ -317,11 +318,11 @@ class PaletteTest {
     c.run(
         app,
         "press role=treeitem label=\"shop-prod\"\nframe\nkey N control\nframe\n" + SETTLE
-            + "snap new\nfocus #database\nframe\nkey 0 control\nframe\nsnap tree\n"
+            + "snap new\nfocus #history-open\nframe\nkey 0 control\nframe\nsnap tree\n"
             + "key 1 control\nframe\nsnap back\n");
     assertTrue(focused(c.tree("new")).contains("#sql"), focused(c.tree("new")));
     assertTrue(focused(c.tree("tree")).contains("role=tree "), focused(c.tree("tree")));
-    assertTrue(focused(c.tree("back")).contains("#database"), focused(c.tree("back")));
+    assertTrue(focused(c.tree("back")).contains("#history-open"), focused(c.tree("back")));
   }
 
   @Test
@@ -389,7 +390,8 @@ class PaletteTest {
   @Test
   void aTabsKeyClosesTheMenuOpenInTheBarAndThenActs() throws Exception {
     var app = connected();
-    var go = "press role=menuitem label=\"Go\"\n" + SHOWN;
+    var go =
+        "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Go\"\n" + SHOWN;
     c.run(
         app,
         GO_TO + "type \"orders\"\nframe\nkey Enter\n" + SHOWN + SETTLE
@@ -843,7 +845,7 @@ class PaletteTest {
     assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
     var out = Files.createDirectories(Path.of(review));
     var app = connected(SHOP.withColor(Color.TEAL), INVENTORY.withColor(Color.ORANGE));
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     var held = c.servers.hold("schemas " + PG + "/analytics");
     var close = "key Escape\n" + SHOWN;
     Script.run(
@@ -858,7 +860,8 @@ class PaletteTest {
         SETTLE + "snap palette-read-" + look + "\n" + close + GO_TO
             + "type \"orders\"\nframe\nkey Enter\n" + SHOWN + SETTLE
             + GO_TO + "type \"stock\"\nframe\nkey Enter\n" + SHOWN + SETTLE
-            + "press role=menuitem label=\"Go\"\n" + SHOWN + "snap menu-go-" + look + "\n"
+            + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Go\"\n"
+            + SHOWN + "snap menu-go-" + look + "\n"
             + close + "press role=treeitem label=\"shop-prod\"\nframe\ntype \"ord\"\nframe\n"
             + "snap tree-find-" + look + "\n",
         app,

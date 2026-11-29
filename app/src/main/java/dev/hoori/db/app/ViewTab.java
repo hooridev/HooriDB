@@ -793,6 +793,7 @@ final class ViewTab implements Tab, Guard.Guarded {
   private El completing(State s, App<State> app, Provider provider, El code) {
     if (!completion.isOpen()) {
       suggestions.forget();
+      completion.loading(false);
     }
     var database = database();
     El completing =
@@ -800,14 +801,15 @@ final class ViewTab implements Tab, Guard.Guarded {
           var around = Statements.of(context.text(), provider).around(context.caret());
           var statement = context.text().substring(around.start(), around.end());
           int caret = context.caret() - around.start();
-          return suggestions.at(s, provider, database, statement, caret, context.word());
+          var entries = suggestions.at(s, provider, database, statement, caret, context.word());
+          completion.loading(suggestions.loading(s));
+          return entries;
         });
-    var keys = completing.onKey();
-    return completing.onKey(k -> {
+    return completing.onKeyFirst(k -> {
       if (k.name().equals("Space") && k.modifiers() == Key.CONTROL) {
         suggestions.forget();
       }
-      return keys != null && keys.test(k);
+      return false;
     });
   }
 
