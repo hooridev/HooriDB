@@ -250,7 +250,11 @@ record SqlCompletion() implements Suggestions.Strategy {
       // over USING or NATURAL joins gives their shared columns once, which a list cannot.
       int depth = 0;
       for (int i = 0; i < code.length(); i++) {
-        depth += code.charAt(i) == '(' ? 1 : code.charAt(i) == ')' ? -1 : 0;
+        if (code.charAt(i) == '(') {
+          depth++;
+        } else if (code.charAt(i) == ')') {
+          depth--;
+        }
       }
       var words = statement.toUpperCase(java.util.Locale.ROOT);
       if (depth > 0
@@ -270,6 +274,9 @@ record SqlCompletion() implements Suggestions.Strategy {
         }
       }
       String prefix = (qualName != null || multi) ? qualifier(ref, known.provider) + "." : "";
+      if (!expandable(known, context, ref)) {
+        return;
+      }
       var names = columnNamesOf(known, context, ref);
       if (names.isEmpty()) {
         return; // a table's columns not read yet: no expansion that leaves them out
@@ -295,6 +302,29 @@ record SqlCompletion() implements Suggestions.Strategy {
         null,
         replaceFrom,
         pos));
+  }
+
+  /**
+   * Whether a source's columns are known in their order: a CTE or derived table whose stars come
+   * with its own columns, or over a table whose columns are not read, keeps none, as its
+   * projection's order is not kept.
+   */
+  private static boolean expandable(
+      Suggestions.Known known, Context context, Context.Reference ref) {
+    var virtual = findVirtual(known, context, ref);
+    if (virtual == null || virtual.wildcards().isEmpty()) {
+      return true;
+    }
+    if (!virtual.columns().isEmpty()) {
+      return false;
+    }
+    for (var wc : virtual.wildcards()) {
+      var t = known.table(wc.schema(), wc.name());
+      if (t == null || known.columns(t).isEmpty()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static List<String> columnNamesOf(

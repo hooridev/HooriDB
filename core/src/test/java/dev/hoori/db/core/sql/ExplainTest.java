@@ -21,6 +21,7 @@ class ExplainTest {
     assertEquals(
         "EXPLAIN FORMAT=JSON SELECT * FROM orders",
         Explain.command("SELECT * FROM orders;", MYSQL));
+    assertEquals("EXPLAIN FORMAT=JSON SELECT 1", Explain.command("SELECT 1", MARIADB));
   }
 
   @Test
@@ -56,7 +57,7 @@ class ExplainTest {
             "Execution Time": 12.3
           }
         ]""";
-    var plan = Explain.parse(List.of(List.of(json)), POSTGRESQL).orElseThrow();
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
     assertEquals("Hash Join", plan.root().operation());
     assertEquals(1420.5, plan.root().totalCost());
     assertEquals(1, plan.warnings());
@@ -81,7 +82,7 @@ class ExplainTest {
             }
           }
         }""";
-    var plan = Explain.parse(List.of(List.of(json)), MYSQL).orElseThrow();
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
     assertEquals(42.5, plan.root().totalCost());
     assertEquals(1, plan.warnings());
     assertEquals(
@@ -102,7 +103,7 @@ class ExplainTest {
             }
           }
         }""";
-    var plan = Explain.parse(List.of(List.of(json)), MARIADB).orElseThrow();
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
     assertEquals(1, plan.warnings());
     assertEquals(
         "Full Table Scan (ALL) on t1", plan.root().children().getFirst().title());
@@ -124,7 +125,7 @@ class ExplainTest {
             }
           }
         }""";
-    var plan = Explain.parse(List.of(List.of(json)), MYSQL).orElseThrow();
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
     assertEquals(2, plan.warnings());
     assertEquals(
         "Full Table Scan (ALL) on orders",

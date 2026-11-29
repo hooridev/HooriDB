@@ -79,24 +79,26 @@ public final class Explain {
 
   private Explain() {}
 
+  private static final String COST_INFO = "cost_info";
+  private static final String TABLE = "table";
+  private static final String NESTED_LOOP = "nested_loop";
+  private static final String ORDERING = "ordering_operation";
+  private static final String GROUPING = "grouping_operation";
+
   /** Builds a read-only {@code EXPLAIN} command for {@code sql} on {@code provider}. */
   public static String command(String sql, Provider provider) {
     var trimmed = sql.strip();
     if (trimmed.endsWith(";")) {
       trimmed = trimmed.substring(0, trimmed.length() - 1).stripTrailing();
     }
-    return switch (provider) {
-      case POSTGRESQL -> "EXPLAIN (FORMAT JSON) " + trimmed;
-      case MYSQL, MARIADB -> "EXPLAIN FORMAT=JSON " + trimmed;
-      default -> "EXPLAIN " + trimmed;
-    };
+    return provider.dialect().plan().explainJson(trimmed);
   }
 
   /**
    * Parses the rows returned by {@link #command} into a structured {@link Plan}, or empty when
    * {@code rows} is empty.
    */
-  public static Optional<Plan> parse(List<List<Object>> rows, Provider provider) {
+  public static Optional<Plan> parse(List<List<Object>> rows) {
     if (rows == null || rows.isEmpty()) {
       return Optional.empty();
     }
@@ -106,7 +108,8 @@ public final class Explain {
     }
     try {
       var tree = JSON.readTree(raw);
-      if (provider == Provider.POSTGRESQL && tree.isArray() && !tree.isEmpty()) {
+      // PostgreSQL's plan is an array of objects with a Plan; MariaDB's and MySQL's an object.
+      if (tree.isArray() && !tree.isEmpty()) {
         var first = tree.get(0);
         if (first.has("Plan")) {
           var root = parsePostgresNode(first.get("Plan"));
@@ -205,7 +208,7 @@ public final class Explain {
   }
 
   private static Node parseMySqlBlock(JsonNode block) {
-    var cost = block.has("cost_info") ? optDouble(block.get("cost_info"), "query_cost") : null;
+    var cost = block.has(COST_INFO) ? optDouble(block.get(COST_INFO), "query_cost") : null;
     var children = new ArrayList<Node>();
     collectMySqlChildren(block, children);
     return new Node(
@@ -216,22 +219,22 @@ public final class Explain {
     if (node == null || !node.isObject()) {
       return;
     }
-    if (node.has("table")) {
-      into.add(parseMySqlTable(node.get("table")));
+    if (node.has(TABLE)) {
+      into.add(parseMySqlTable(node.get(TABLE)));
     }
-    if (node.has("nested_loop") && node.get("nested_loop").isArray()) {
-      for (var item : node.get("nested_loop")) {
+    if (node.has(NESTED_LOOP) && node.get(NESTED_LOOP).isArray()) {
+      for (var item : node.get(NESTED_LOOP)) {
         collectMySqlChildren(item, into);
       }
     }
-    if (node.has("ordering_operation")) {
+    if (node.has(ORDERING)) {
       var inner = new ArrayList<Node>();
-      collectMySqlChildren(node.get("ordering_operation"), inner);
+      collectMySqlChildren(node.get(ORDERING), inner);
       into.add(new Node("Sort", null, null, null, null, null, null, false, List.copyOf(inner)));
     }
-    if (node.has("grouping_operation")) {
+    if (node.has(GROUPING)) {
       var inner = new ArrayList<Node>();
-      collectMySqlChildren(node.get("grouping_operation"), inner);
+      collectMySqlChildren(node.get(GROUPING), inner);
       into.add(new Node("Group", null, null, null, null, null, null, false, List.copyOf(inner)));
     }
     // Other operators, as MariaDB's filesort and read_sorted_file, hold their tables within.
@@ -251,7 +254,7 @@ public final class Explain {
   }
 
   private static final Set<String> KNOWN_MYSQL =
-      Set.of("table", "nested_loop", "ordering_operation", "grouping_operation", "cost_info");
+      Set.of(TABLE, NESTED_LOOP, ORDERING, GROUPING, COST_INFO);
 
   private static Node parseMySqlTable(JsonNode t) {
     var access = text(t, "access_type", "scan");
@@ -262,7 +265,7 @@ public final class Explain {
     if (rows == null) {
       rows = optLong(t, "rows");
     }
-    Double cost = t.has("cost_info") ? optDouble(t.get("cost_info"), "read_cost") : null;
+    Double cost = t.has(COST_INFO) ? optDouble(t.get(COST_INFO), "read_cost") : null;
     boolean warn = "ALL".equalsIgnoreCase(access);
     // A derived table's own query, as MySQL materializes it, is planned within the table.
     var inner = new ArrayList<Node>();

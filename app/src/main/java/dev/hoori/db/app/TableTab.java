@@ -1973,6 +1973,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     var provider = profile == null ? null : profile.provider();
     var cols =
         columns == null ? List.<String>of() : columns.stream().map(Column::name).toList();
+    var target = provider == null ? table.name() : Rows.qualified(provider, table);
     var items = ready
         ? List.of(
             Menu.item(
@@ -1995,11 +1996,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
                     s,
                     "SQL INSERT",
                     loaded -> Export.sqlInserts(
-                        provider == null ? table.name() : Rows.qualified(provider, table),
-                        provider,
-                        cols,
-                        loaded,
-                        v -> Cells.text(v, s.zone)))))
+                        target, provider, cols, loaded, v -> Cells.text(v, s.zone)))))
         : List.<Menu.Item>of();
     El trigger = Button.icon(
             GHOST, Symbol.ARROW_EXPORT_LTR, "Export", ready ? exportMenu::toggle : null)

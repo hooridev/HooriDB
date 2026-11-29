@@ -23,6 +23,9 @@ public interface PlanDialect {
   /** The statement that shows the plan of the given one. */
   String explain(String sql);
 
+  /** The statement that shows the plan of the given one as JSON, for the plan view. */
+  String explainJson(String sql);
+
   /** The rows the plan, the result of {@link #explain}, estimates the statement to give. */
   OptionalLong rows(ResultSet plan, String sql, Provider provider) throws SQLException;
 }

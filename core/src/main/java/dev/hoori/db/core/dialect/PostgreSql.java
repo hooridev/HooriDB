@@ -528,6 +528,11 @@ public final class PostgreSql implements Dialect {
     }
 
     @Override
+    public String explainJson(String sql) {
+      return "EXPLAIN (FORMAT JSON) " + sql;
+    }
+
+    @Override
     public OptionalLong rows(ResultSet plan, String sql, Provider provider) throws SQLException {
       return plan.next() ? Rows.planned(plan.getString(1)) : OptionalLong.empty();
     }

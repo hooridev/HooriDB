@@ -973,7 +973,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           output.rows.add(List.of(plan));
           output.explainRun = true;
           output.explainProvider = provider;
-          output.plan = Explain.parse(output.rows, provider).orElse(null);
+          output.plan = Explain.parse(output.rows).orElse(null);
           outputs.add(output);
           shown = output;
           log.add(new Logged(

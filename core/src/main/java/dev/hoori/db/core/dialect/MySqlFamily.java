@@ -117,6 +117,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
   abstract static sealed class Plan implements PlanDialect permits MariaDb.Plan, MySql.Plan {
 
     @Override
+    public String explainJson(String sql) {
+      return "EXPLAIN FORMAT=JSON " + sql;
+    }
+
+    @Override
     public String beginReadOnly() {
       return "START TRANSACTION READ ONLY";
     }

@@ -160,7 +160,7 @@ final class ConsoleEditor {
 
   /** {@code to} goes to the server in place of {@code from}, which {@link #sent} returned. */
   String rewrite(String from, String to) {
-    if (to != from) {
+    if (!to.equals(from)) {
       rewritten.put(to, rewritten.getOrDefault(from, from));
     }
     return to;
