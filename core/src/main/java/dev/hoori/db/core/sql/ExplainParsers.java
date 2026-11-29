@@ -2,8 +2,11 @@ package dev.hoori.db.core.sql;
 
 import dev.hoori.db.core.sql.Explain.Buffers;
 import dev.hoori.db.core.sql.Explain.Detail;
+import dev.hoori.db.core.sql.Explain.Finding;
+import dev.hoori.db.core.sql.Explain.FindingKind;
 import dev.hoori.db.core.sql.Explain.Node;
 import dev.hoori.db.core.sql.Explain.Plan;
+import dev.hoori.db.core.sql.Explain.Severity;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -146,14 +149,14 @@ final class ExplainParsers {
                 null,
                 false,
                 false,
-                false,
+                List.of(),
                 List.of(),
                 roots.stream().map(MutableTreeNode::toNode).toList()),
             false);
     return Optional.of(finalizePlan(root, null, root.actualTimeMs(), raw, raw, false));
   }
 
-  /** Computes self metrics, normalized shares, total buffers, and summary counts for a plan. */
+  /** Computes self metrics, normalized shares, total buffers, and diagnostic findings for a plan. */
   static Plan finalizePlan(
       Node root,
       Double planningTimeMs,
@@ -169,7 +172,8 @@ final class ExplainParsers {
             : sumSelfTime(root);
     double totalCost =
         root.totalCost() != null && root.totalCost() > 0 ? root.totalCost() : sumSelfCost(root);
-    var normalized = applyShares(root, totalTime, totalCost);
+    var allFindings = new ArrayList<Finding>();
+    var normalized = applySharesAndFindings(root, totalTime, totalCost, allFindings);
     var buffers = root.buffers() != null && root.buffers().any() ? root.buffers() : null;
     return new Plan(
         normalized,
@@ -180,7 +184,7 @@ final class ExplainParsers {
         raw,
         formattedRaw,
         json,
-        countWarnings(normalized));
+        List.copyOf(allFindings));
   }
 
   private static Node parsePostgresNode(JsonNode json, int parallelDivisor) {
@@ -302,9 +306,6 @@ final class ExplainParsers {
       }
     }
 
-    boolean warning = "Seq Scan".equals(op)
-        && ((planRows != null && planRows >= 1_000) || (totalCost != null && totalCost >= 100.0));
-
     var rawNode = new Node(
         op,
         relation,
@@ -326,7 +327,7 @@ final class ExplainParsers {
         buffers,
         diskSpill,
         false,
-        warning,
+        List.of(),
         List.copyOf(details),
         List.copyOf(children));
     return withSelf(rawNode, false);
@@ -385,7 +386,7 @@ final class ExplainParsers {
         null,
         false,
         false,
-        false,
+        List.of(),
         List.copyOf(details),
         List.copyOf(children));
     return withSelf(node, true);
@@ -426,7 +427,7 @@ final class ExplainParsers {
                 null,
                 false,
                 false,
-                false,
+                List.of(),
                 List.of(),
                 List.copyOf(joined)),
             true));
@@ -511,7 +512,7 @@ final class ExplainParsers {
         null,
         temp,
         false,
-        false,
+        List.of(),
         List.copyOf(details),
         List.copyOf(inner));
     return withSelf(node, true);
@@ -558,7 +559,7 @@ final class ExplainParsers {
         null,
         false,
         false,
-        false,
+        List.of(),
         List.copyOf(details),
         List.copyOf(inner));
     return withSelf(node, true);
@@ -659,7 +660,7 @@ final class ExplainParsers {
       totalCost = prefixCost != null ? prefixCost : selfCost;
     }
 
-    boolean warn = "ALL".equalsIgnoreCase(access);
+    boolean fullTable = "ALL".equalsIgnoreCase(access);
     var inner = new ArrayList<Node>();
     collectMySqlChildren(t.get("materialized_from_subquery"), inner);
     collectMySqlChildren(t.get("materialized"), inner);
@@ -668,7 +669,7 @@ final class ExplainParsers {
     }
 
     return new Node(
-        warn ? "Full Table Scan (ALL)" : "Scan (" + access + ")",
+        fullTable ? "Full Table Scan (ALL)" : "Scan (" + access + ")",
         name,
         String.join(", ", summaryParts),
         null,
@@ -688,7 +689,7 @@ final class ExplainParsers {
         null,
         temp,
         joinBuffer,
-        warn,
+        List.of(),
         List.copyOf(details),
         List.copyOf(inner));
   }
@@ -704,7 +705,6 @@ final class ExplainParsers {
     final Double actualTimeMs;
     final Long actualRows;
     final Long actualLoops;
-    final boolean warning;
     final List<Detail> details;
     final List<String> extraLines = new ArrayList<>();
     final List<MutableTreeNode> children = new ArrayList<>();
@@ -720,7 +720,6 @@ final class ExplainParsers {
         Double actualTimeMs,
         Long actualRows,
         Long actualLoops,
-        boolean warning,
         List<Detail> details) {
       this.operation = operation;
       this.relation = relation;
@@ -732,7 +731,6 @@ final class ExplainParsers {
       this.actualTimeMs = actualTimeMs;
       this.actualRows = actualRows;
       this.actualLoops = actualLoops;
-      this.warning = warning;
       this.details = details;
     }
 
@@ -763,7 +761,7 @@ final class ExplainParsers {
           null,
           false,
           false,
-          warning,
+          List.of(),
           List.copyOf(allDetails),
           kids);
       return withSelf(node, false);
@@ -833,7 +831,6 @@ final class ExplainParsers {
         }
       }
     }
-    boolean warning = operation.toLowerCase(Locale.ROOT).contains("table scan");
     return new MutableTreeNode(
         operation,
         relation,
@@ -845,7 +842,6 @@ final class ExplainParsers {
         actualTotal,
         actualRows,
         actualLoops,
-        warning,
         details);
   }
 
@@ -891,21 +887,23 @@ final class ExplainParsers {
         node.buffers(),
         node.diskSpill(),
         node.joinBuffer(),
-        node.warning(),
+        node.findings(),
         node.details(),
         node.children());
   }
 
-  private static Node applyShares(Node node, double totalTime, double totalCost) {
+  private static Node applySharesAndFindings(
+      Node node, double totalTime, double totalCost, List<Finding> allFindings) {
     Double timeShare = node.selfTimeMs() != null && totalTime > 0
         ? Math.min(1.0, Math.max(0.0, node.selfTimeMs() / totalTime))
         : null;
     Double costShare = node.selfCost() != null && totalCost > 0
         ? Math.min(1.0, Math.max(0.0, node.selfCost() / totalCost))
         : null;
-    var children =
-        node.children().stream().map(c -> applyShares(c, totalTime, totalCost)).toList();
-    return new Node(
+    var children = node.children().stream()
+        .map(c -> applySharesAndFindings(c, totalTime, totalCost, allFindings))
+        .toList();
+    var withShares = new Node(
         node.operation(),
         node.relation(),
         node.detail(),
@@ -926,9 +924,203 @@ final class ExplainParsers {
         node.buffers(),
         node.diskSpill(),
         node.joinBuffer(),
-        node.warning(),
+        List.of(),
         node.details(),
         children);
+    var findings = diagnose(withShares);
+    allFindings.addAll(findings);
+    return new Node(
+        withShares.operation(),
+        withShares.relation(),
+        withShares.detail(),
+        withShares.startupCost(),
+        withShares.totalCost(),
+        withShares.selfCost(),
+        withShares.costShare(),
+        withShares.planRows(),
+        withShares.planWidth(),
+        withShares.actualStartupTimeMs(),
+        withShares.actualTimeMs(),
+        withShares.selfTimeMs(),
+        withShares.timeShare(),
+        withShares.actualRows(),
+        withShares.actualLoops(),
+        withShares.rowsRemovedByFilter(),
+        withShares.filteredPercent(),
+        withShares.buffers(),
+        withShares.diskSpill(),
+        withShares.joinBuffer(),
+        List.copyOf(findings),
+        withShares.details(),
+        children);
+  }
+
+  private static List<Finding> diagnose(Node node) {
+    var findings = new ArrayList<Finding>();
+    diagnoseFullScan(node, findings);
+    diagnoseDiskSpill(node, findings);
+    diagnoseRowEstimate(node, findings);
+    diagnoseFilterDiscard(node, findings);
+    diagnoseHighLoops(node, findings);
+    if (node.joinBuffer()) {
+      findings.add(new Finding(
+          Severity.WARNING,
+          FindingKind.JOIN_BUFFER,
+          "Join without index",
+          "Uses a join buffer because no usable index was found on the join column."));
+    }
+    return findings;
+  }
+
+  private static void diagnoseFullScan(Node node, List<Finding> findings) {
+    var op = node.operation();
+    var lower = op.toLowerCase(Locale.ROOT);
+    boolean fullTable = "Seq Scan".equals(op)
+        || "Full Table Scan (ALL)".equals(op)
+        || lower.contains("table scan")
+        || op.contains("Seq Scan");
+    boolean fullIndex = "Scan (index)".equals(op) || lower.contains("full index scan");
+    if (!fullTable && !fullIndex) {
+      return;
+    }
+    Long rows = node.totalActualRows() != null ? node.totalActualRows() : node.planRows();
+    boolean largeRows = rows != null && rows >= 1_000;
+    boolean largeCost = node.totalCost() != null && node.totalCost() >= 100.0;
+    boolean noMetrics = rows == null && node.totalCost() == null;
+    if (!largeRows && !largeCost && !noMetrics) {
+      return;
+    }
+    var share = node.primaryShare();
+    var severity = (share != null && share >= 0.5 && rows != null && rows >= 10_000)
+        ? Severity.CRITICAL
+        : Severity.WARNING;
+    var what = fullIndex ? "Full index scan" : "Full table scan";
+    var detail = rows != null
+        ? String.format(
+            Locale.ROOT,
+            "Reads %,d rows sequentially; check selective WHERE or JOIN columns for an index.",
+            rows)
+        : "Reads the relation sequentially without an index.";
+    findings.add(new Finding(severity, FindingKind.FULL_SCAN, what, detail));
+  }
+
+  private static void diagnoseDiskSpill(Node node, List<Finding> findings) {
+    if (!node.diskSpill()) {
+      return;
+    }
+    var buffers = node.buffers();
+    String detail;
+    if (buffers != null && buffers.tempSpill()) {
+      detail = String.format(
+          Locale.ROOT,
+          "Spilled temporary data to disk (temp read %,d, written %,d blocks); consider increasing"
+              + " work_mem or reducing input rows.",
+          buffers.tempRead(),
+          buffers.tempWritten());
+    } else if (node.operation().equals("Temporary Table")
+        || node.details().stream().anyMatch(d -> d.name().equals("Temporary table"))) {
+      detail = "Uses a temporary table; indexing the GROUP BY or ORDER BY columns may avoid it.";
+    } else {
+      detail = "Spilled sort or hash state to disk; consider increasing work_mem or indexing"
+          + " sort/join keys.";
+    }
+    findings.add(new Finding(Severity.CRITICAL, FindingKind.DISK_SPILL, "Spills to disk", detail));
+  }
+
+  private static void diagnoseRowEstimate(Node node, List<Finding> findings) {
+    if (node.planRows() == null || node.actualRows() == null) {
+      return;
+    }
+    long est = node.planRows();
+    long act = node.actualRows();
+    if (Math.max(est, act) < 100) {
+      return;
+    }
+    double ratio = Math.max(
+        (double) Math.max(1L, act) / Math.max(1L, est),
+        (double) Math.max(1L, est) / Math.max(1L, act));
+    if (ratio < 10.0) {
+      return;
+    }
+    boolean under = act > est;
+    var severity = ratio >= 100.0 ? Severity.CRITICAL : Severity.WARNING;
+    findings.add(new Finding(
+        severity,
+        FindingKind.ROW_ESTIMATE,
+        under ? "Row count underestimated" : "Row count overestimated",
+        String.format(
+            Locale.ROOT,
+            "Estimated %,d rows, actual %,d (%.0f× %s); table statistics may be stale — consider"
+                + " running ANALYZE.",
+            est,
+            act,
+            ratio,
+            under ? "underestimated" : "overestimated")));
+  }
+
+  private static void diagnoseFilterDiscard(Node node, List<Finding> findings) {
+    if (node.rowsRemovedByFilter() != null && node.rowsRemovedByFilter() >= 1_000) {
+      long kept = node.totalActualRows() != null ? node.totalActualRows() : 0L;
+      if (node.rowsRemovedByFilter() >= 10L * Math.max(1L, kept)) {
+        long read = node.rowsRemovedByFilter() + kept;
+        double pct = read > 0 ? (100.0 * node.rowsRemovedByFilter() / read) : 100.0;
+        findings.add(new Finding(
+            Severity.WARNING,
+            FindingKind.FILTER_DISCARD,
+            "Filter discards most rows",
+            String.format(
+                Locale.ROOT,
+                "Removed %,d rows (%.0f%% of rows read); a more selective or composite index may"
+                    + " eliminate this work.",
+                node.rowsRemovedByFilter(),
+                pct)));
+        return;
+      }
+    }
+    Long rows = node.totalActualRows() != null ? node.totalActualRows() : node.planRows();
+    if (node.filteredPercent() != null
+        && node.filteredPercent() <= 20.0
+        && rows != null
+        && rows >= 1_000) {
+      findings.add(new Finding(
+          Severity.WARNING,
+          FindingKind.FILTER_DISCARD,
+          "Low filter selectivity",
+          String.format(
+              Locale.ROOT,
+              "Only %.1f%% of %,d scanned rows match the filter; consider indexing the filtered"
+                  + " columns.",
+              node.filteredPercent(),
+              rows)));
+    }
+  }
+
+  private static void diagnoseHighLoops(Node node, List<Finding> findings) {
+    if (node.actualLoops() == null || node.actualLoops() < 1_000) {
+      return;
+    }
+    boolean noticeable = node.selfTimeMs() == null
+        || node.selfTimeMs() >= 1.0
+        || (node.timeShare() != null && node.timeShare() >= 0.15);
+    if (!noticeable) {
+      return;
+    }
+    var severity =
+        node.actualLoops() >= 10_000 || (node.timeShare() != null && node.timeShare() >= 0.40)
+            ? Severity.CRITICAL
+            : Severity.WARNING;
+    var timeNote = node.actualTimeMs() != null
+        ? String.format(Locale.ROOT, " (total %.2f ms)", node.actualTimeMs())
+        : "";
+    findings.add(new Finding(
+        severity,
+        FindingKind.HIGH_LOOPS,
+        "High loop count",
+        String.format(
+            Locale.ROOT,
+            "Executed %,d times%s; a hash or merge join may avoid repeated lookups.",
+            node.actualLoops(),
+            timeNote)));
   }
 
   private static boolean hasActuals(Node node) {
@@ -981,14 +1173,6 @@ final class ExplainParsers {
       }
     }
     return any ? sum : null;
-  }
-
-  private static int countWarnings(Node node) {
-    int count = node.warning() ? 1 : 0;
-    for (var child : node.children()) {
-      count += countWarnings(child);
-    }
-    return count;
   }
 
   private static void addDetail(List<Detail> list, String group, String name, String value) {

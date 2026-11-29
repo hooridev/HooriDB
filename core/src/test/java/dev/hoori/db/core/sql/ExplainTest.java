@@ -93,23 +93,24 @@ class ExplainTest {
         {
           "query_block": {
             "select_id": 1,
-            "cost_info": { "query_cost": "42.50" },
+            "cost_info": { "query_cost": "142.50" },
             "table": {
               "table_name": "orders",
               "access_type": "ALL",
-              "rows_examined_per_scan": 500
+              "rows_examined_per_scan": 5000
             }
           }
         }""";
     var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
-    assertEquals(42.5, plan.root().totalCost());
+    assertEquals(142.5, plan.root().totalCost());
     assertEquals(1, plan.warnings());
+    assertEquals(Explain.FindingKind.FULL_SCAN, plan.findings().getFirst().kind());
     assertEquals(
         "Full Table Scan (ALL) on orders", plan.root().children().getFirst().title());
   }
 
   @Test
-  void findsTheScanUnderMariaDbsFilesort() {
+  void findsTheScanUnderMariaDbsFilesortAndSkipsTinyScanWarning() {
     var json = """
         {
           "query_block": {
@@ -124,7 +125,7 @@ class ExplainTest {
         }""";
     var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
     assertEquals("Filesort", plan.root().children().getFirst().operation());
-    assertEquals(1, plan.warnings());
+    assertEquals(0, plan.warnings());
     assertEquals(
         "Full Table Scan (ALL) on t1",
         plan.root().children().getFirst().children().getFirst().title());
@@ -283,7 +284,7 @@ class ExplainTest {
               "access_type": "ALL",
               "materialized_from_subquery": {
                 "query_block": {
-                  "table": { "table_name": "orders", "access_type": "ALL", "rows": 900 }
+                  "table": { "table_name": "orders", "access_type": "ALL", "rows": 2500 }
                 }
               }
             }
@@ -306,7 +307,7 @@ class ExplainTest {
               "access_type": "ALL",
               "materialized": {
                 "query_block": {
-                  "table": { "table_name": "orders", "access_type": "ALL", "rows": 900 }
+                  "table": { "table_name": "orders", "access_type": "ALL", "rows": 2500 }
                 }
               }
             }
@@ -317,5 +318,48 @@ class ExplainTest {
     assertEquals(
         "Full Table Scan (ALL) on orders",
         plan.root().children().getFirst().children().getFirst().title());
+  }
+
+  @Test
+  void detectsSpillsEstimateMismatchFilterDiscardAndHighLoops() {
+    var json = """
+        [
+          {
+            "Plan": {
+              "Node Type": "Sort",
+              "Sort Key": ["created_at"],
+              "Sort Method": "external merge",
+              "Sort Space Type": "Disk",
+              "Sort Space Used": 4096,
+              "Total Cost": 500.0,
+              "Plan Rows": 10,
+              "Actual Total Time": 80.0,
+              "Actual Rows": 2500,
+              "Actual Loops": 1,
+              "Plans": [
+                {
+                  "Node Type": "Index Scan",
+                  "Relation Name": "events",
+                  "Index Name": "events_kind_idx",
+                  "Total Cost": 120.0,
+                  "Plan Rows": 50,
+                  "Actual Total Time": 0.02,
+                  "Actual Rows": 2,
+                  "Actual Loops": 2000,
+                  "Rows Removed by Filter": 50000
+                }
+              ]
+            },
+            "Execution Time": 80.0
+          }
+        ]""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    var kinds = plan.findings().stream().map(Explain.Finding::kind).toList();
+    assertTrue(kinds.contains(Explain.FindingKind.DISK_SPILL), kinds.toString());
+    assertTrue(kinds.contains(Explain.FindingKind.ROW_ESTIMATE), kinds.toString());
+    assertTrue(kinds.contains(Explain.FindingKind.FILTER_DISCARD), kinds.toString());
+    assertTrue(kinds.contains(Explain.FindingKind.HIGH_LOOPS), kinds.toString());
+    assertEquals(Explain.Severity.CRITICAL, plan.maxSeverity());
+    assertTrue(plan.findingSummary().contains("critical"), plan.findingSummary());
   }
 }

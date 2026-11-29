@@ -286,10 +286,11 @@ final class ResultsArea {
         .shrink(0)
         .child(Icon.icon(Symbol.FLASH, Icon.Variant.ACCENT))
         .child(Label.label(plan.summary()).key("plan-summary").grow(1).ellipsis());
-    if (plan.warnings() > 0) {
+    var findingSummary = plan.findingSummary();
+    if (findingSummary != null) {
       header.child(Badge.badge(
-          Badge.Kind.WARNING,
-          plan.warnings() == 1 ? "1 full scan" : plan.warnings() + " full scans"));
+          plan.maxSeverity() == Explain.Severity.CRITICAL ? Badge.Kind.DANGER : Badge.Kind.WARNING,
+          findingSummary));
     }
     El body = switch (o.planMode) {
       case PLAN -> planTree(o, plan);

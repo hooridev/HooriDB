@@ -68,6 +68,38 @@ public final class Explain {
     }
   }
 
+  /** Severity of a diagnostic finding on a plan node. */
+  public enum Severity {
+    INFO,
+    WARNING,
+    CRITICAL
+  }
+
+  /** Kind of performance finding detected on a plan node. */
+  public enum FindingKind {
+    FULL_SCAN("full scan", "full scans"),
+    DISK_SPILL("disk spill", "disk spills"),
+    ROW_ESTIMATE("estimate mismatch", "estimate mismatches"),
+    FILTER_DISCARD("heavy filter", "heavy filters"),
+    HIGH_LOOPS("high loop count", "high loop counts"),
+    JOIN_BUFFER("join buffer", "join buffers");
+
+    final String singular;
+    final String plural;
+
+    FindingKind(String singular, String plural) {
+      this.singular = singular;
+      this.plural = plural;
+    }
+
+    public String countLabel(int count) {
+      return count + " " + (count == 1 ? singular : plural);
+    }
+  }
+
+  /** One actionable diagnostic finding attached to a plan node. */
+  public record Finding(Severity severity, FindingKind kind, String title, String detail) {}
+
   /** One structured key/value detail property belonging to a {@link Node}, grouped for display. */
   public record Detail(String group, String name, String value) {}
 
@@ -93,9 +125,27 @@ public final class Explain {
       Buffers buffers,
       boolean diskSpill,
       boolean joinBuffer,
-      boolean warning,
+      List<Finding> findings,
       List<Detail> details,
       List<Node> children) {
+
+    /** Whether this node has any diagnostic findings. */
+    public boolean warning() {
+      return findings != null && !findings.isEmpty();
+    }
+
+    /** Highest severity among this node's findings, or null when it has none. */
+    public Severity maxSeverity() {
+      Severity max = null;
+      if (findings != null) {
+        for (var f : findings) {
+          if (max == null || f.severity().ordinal() > max.ordinal()) {
+            max = f.severity();
+          }
+        }
+      }
+      return max;
+    }
 
     /** Concise single-line label for tree views. */
     public String title() {
@@ -165,7 +215,41 @@ public final class Explain {
       String raw,
       String formattedRaw,
       boolean json,
-      int warnings) {
+      List<Finding> findings) {
+
+    /** Total count of diagnostic findings across the plan. */
+    public int warnings() {
+      return findings.size();
+    }
+
+    /** Highest severity across all findings, or null when there are none. */
+    public Severity maxSeverity() {
+      Severity max = null;
+      for (var f : findings) {
+        if (max == null || f.severity().ordinal() > max.ordinal()) {
+          max = f.severity();
+        }
+      }
+      return max;
+    }
+
+    /** Short badge text summarizing the findings, or null when there are none. */
+    public String findingSummary() {
+      if (findings.isEmpty()) {
+        return null;
+      }
+      var firstKind = findings.getFirst().kind();
+      boolean sameKind = findings.stream().allMatch(f -> f.kind() == firstKind);
+      if (sameKind) {
+        return firstKind.countLabel(findings.size());
+      }
+      long critical =
+          findings.stream().filter(f -> f.severity() == Severity.CRITICAL).count();
+      if (critical > 0) {
+        return findings.size() + " issues (" + critical + " critical)";
+      }
+      return findings.size() == 1 ? "1 warning" : findings.size() + " warnings";
+    }
 
     public String summary() {
       var parts = new ArrayList<String>();
@@ -183,8 +267,9 @@ public final class Explain {
       if (totalBuffers != null && totalBuffers.cacheHitRatio() != null) {
         parts.add(String.format(Locale.ROOT, "Cache %.0f%%", totalBuffers.cacheHitRatio() * 100.0));
       }
-      if (warnings > 0) {
-        parts.add(warnings == 1 ? "1 full scan" : warnings + " full scans");
+      var findingText = findingSummary();
+      if (findingText != null) {
+        parts.add(findingText);
       }
       return parts.isEmpty() ? "Execution plan" : String.join(" · ", parts);
     }
@@ -215,7 +300,8 @@ public final class Explain {
         sb.append(" (").append(metrics).append(')');
       }
       if (node.warning()) {
-        sb.append(" [!]");
+        var tags = node.findings().stream().map(Finding::title).toList();
+        sb.append(" [").append(String.join("; ", tags)).append(']');
       }
       sb.append('\n');
       for (var child : node.children()) {
@@ -273,7 +359,6 @@ public final class Explain {
     var children = new ArrayList<Node>();
     for (var line : raw.lines().toList()) {
       if (!line.isBlank()) {
-        boolean warn = line.contains("Seq Scan") || line.contains("ALL");
         children.add(new Node(
             line.strip(),
             null,
@@ -295,7 +380,7 @@ public final class Explain {
             null,
             false,
             false,
-            warn,
+            List.of(),
             List.of(),
             List.of()));
       }
@@ -326,7 +411,7 @@ public final class Explain {
             null,
             false,
             false,
-            false,
+            List.of(),
             List.of(),
             children);
     return Optional.of(ExplainParsers.finalizePlan(root, null, null, raw, raw, false));
