@@ -101,7 +101,7 @@ final class ResultsArea {
             i -> tab.shown = i < tab.outputs.size() ? tab.outputs.get(i) : null,
             i -> {},
             content,
-            Tabs.options().switchKeys(false))
+            Tabs.options().variant(Tabs.Variant.LINE).switchKeys(false))
         .key("results")
         .grow(1);
   }
@@ -358,7 +358,8 @@ final class ResultsArea {
         note,
         cell != null && row >= o.rows.size(),
         null,
-        null);
+        null,
+        o.summed::summary);
   }
 
   /** The cell's whole value for the value panel, cached across frames while on the same cell. */
@@ -446,6 +447,7 @@ final class ResultsArea {
         .fitColumns(o.fit)
         .rowNumbers()
         .copy(app.clipboard())
+        .find(app, o.find)
         .nullText(nullText)
         // Every copy whole; an editable result keeps the kit's limit, which also bounds a paste or
         // clear of a selection (rethinkj/ui#511).
@@ -460,10 +462,21 @@ final class ResultsArea {
     }
     El grid =
         DataGrid.dataGrid(columns, count, options).key("grid").label("Rows of result " + o.number);
+    // After the grid has moved the selection with its rows. A result's rows only grow, or change in
+    // place where a commit wrote them, which counts as a change of its edits.
+    o.summed.build(
+        columns,
+        o.selection,
+        count,
+        row -> row < o.rows.size(),
+        List.of(),
+        o.rows.size(),
+        changes,
+        o.edits.revision);
     if (editable != null && changes != null) {
       Predicate<Key> guard = k ->
           ResultEdits.rejectUnloadedKey(app, o, k) || copiesOneWhole(app, o, k, zone, nullText);
-      grid.onKey(grid.onKey() == null ? guard : guard.or(grid.onKey()));
+      grid.onKeyFirst(guard);
     }
     return grid;
   }

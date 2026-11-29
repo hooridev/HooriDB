@@ -77,7 +77,7 @@ final class ConnectionColors {
   }
 
   /** The line a color is drawn as, in its hue's edge, which stands out on every surface. */
-  private static int edge(Color color) {
+  static int edge(Color color) {
     Theme t = Theme.CURRENT.get();
     return t.withAccent(hue(color)).accent().edge();
   }
