@@ -387,6 +387,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   ParameterPrompt parameterPrompt;
   final Map<String, String> lastParameters = new HashMap<>();
   private String explainWaiting; // the statement Explain asked for while the connection opened
+  private Live explainOn; // the connection it waits for
   String said; // what the tab says for a while in its status line, or null
   private int says;
   // Auto-commit as the session last had it from the server, or what the next session takes.
@@ -918,15 +919,18 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    */
   private void explain(State s, Provider provider, String sql) {
     explainWaiting = null;
+    explainOn = null;
     if (closed) {
       return;
     }
     if (provider != null && (!s.catalog.connected(id) || picks(s))) {
-      explainWaiting = sql; // asked once the connection and its databases are there
       if (!s.catalog.active(id)) {
         s.catalog.connect(s, id); // as a run does
         askHere(s);
       }
+      // Asked once this connection and its databases are there; not on one opened later.
+      explainWaiting = sql;
+      explainOn = s.catalog.live(id);
       return;
     }
     // The planner of a server without a connection per database stays on the last one it was
@@ -936,6 +940,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         && database.isEmpty()
         && !provider.supports(Capability.CONNECTION_PER_DATABASE, ServerVersion.UNKNOWN)) {
       log.add(new Logged(Level.ERROR, brief(sql), null, "No plan: choose a database first"));
+      say(s, "No plan: choose a database first");
       return;
     }
     var planner = provider == null || !Language.of(provider).estimates()
@@ -943,11 +948,13 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         : s.catalog.planner(s, id, database);
     if (planner == null) {
       log.add(new Logged(Level.ERROR, brief(sql), null, "No plan: the connection is not open"));
+      say(s, "No plan: the connection is not open");
       return;
     }
     clearUnpinned();
     stopEstimate();
     var on = database;
+    var asked = s.catalog.live(id); // whose password the planner's connection has
     long began = System.nanoTime();
     estimating = planner.ask(
         s.app,
@@ -978,9 +985,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
             return;
           }
           // Checked against the password of the connection the plan was asked on.
-          var live = s.catalog.live(id);
-          problem = new Problem(
-              "No plan", words(live == null ? null : live.password, State.messageOf(error)));
+          problem = new Problem("No plan", CatalogTree.words(asked, State.messageOf(error)));
           log.add(new Logged(Level.ERROR, brief(sql), null, problem.title()));
           shown = null;
         });
@@ -988,6 +993,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** An Explain that waited for the connection asks for its plan now that it can. */
   private void explainWaited(State s) {
+    if (explainWaiting != null && s.catalog.live(id) != explainOn) {
+      explainWaiting = null; // that connection went; a later one is not asked for it
+    }
     if (explainWaiting != null && s.catalog.connected(id) && !picks(s)) {
       explain(s, provider(s), explainWaiting);
     }
@@ -1054,6 +1062,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** The tree's connection failed while the console waited for it: it says so, with Try again. */
   void unconnected() {
+    explainWaiting = null; // the connection it waited for is not there
     if (activity instanceof Waiting) {
       activity = new Stranded();
     }
