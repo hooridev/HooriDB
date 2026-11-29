@@ -267,7 +267,7 @@ class TableTabTest {
     assertTrue(ids.contains("role=group label=\"Count\""), ids);
     assertTrue(ids.contains("\"Count 3\""), ids);
     assertTrue(ids.contains("\"Sum 7\""), ids);
-    assertTrue(ids.contains("\"Avg 2.3333333333333333\""), ids);
+    assertTrue(ids.contains("\"Avg 2.33\""), ids);
     assertTrue(ids.contains("\"Min 1\""), ids);
     assertTrue(ids.contains("\"Max 4\""), ids);
     // The names beside them are not numbers.
