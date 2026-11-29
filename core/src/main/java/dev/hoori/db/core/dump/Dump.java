@@ -460,8 +460,8 @@ public final class Dump {
       progress.at(definition.item(), 0);
       if (definition.body() && delimiter) {
         out.write("DELIMITER ;;\n");
-        for (var sql : definition.create()) {
-          out.write(sql);
+        for (var created : definition.create()) {
+          out.write(created);
           out.write(";;\n");
         }
         out.write("DELIMITER ;\n");
@@ -685,8 +685,8 @@ public final class Dump {
     }
 
     private void statements(List<String> statements) throws IOException {
-      for (var sql : statements) {
-        statement(sql);
+      for (var each : statements) {
+        statement(each);
       }
     }
 
