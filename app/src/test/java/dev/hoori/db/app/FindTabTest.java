@@ -423,7 +423,9 @@ class FindTabTest {
     var app = find();
     c.run(app, "key W control\nframe\nadvance 1\nframe\n" + SETTLE);
     c.run(app, "press role=treeitem label=\"public\"\nframe\n");
-    c.run(app, "press role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n");
+    c.run(
+        app,
+        "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n");
     c.run(app, "press role=menuitem label=\"Find…\"\nframe\n" + SETTLE + "snap again\n");
     var tree = c.tree("again");
     assertEquals(1, tree.split("role=tab label=\"" + TAB, -1).length - 1, tree);
