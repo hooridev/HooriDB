@@ -597,7 +597,7 @@ final class FindTab implements Tab {
     var w = objectWidths.size(4);
     var columns = new ArrayList<DataGrid.Column>();
     columns.add(MonitorGrids.column(w, 0, "Name", 10, LEFT, shown, Found::name)
-        .cellIcon(i -> DataGrid.CellIcon.before(icon(shown.get(i).kind()), Icon.Variant.MUTED)));
+        .cellIcon(i -> DataGrid.CellIcon.before(icon(s, shown.get(i).kind()), Icon.Variant.MUTED)));
     columns.add(MonitorGrids.column(w, 1, "Kind", 5, LEFT, shown, f -> kind(f.kind())));
     columns.add(MonitorGrids.column(w, 2, "In", 8, LEFT, shown, this::in));
     columns.add(MonitorGrids.column(w, 3, "Match", 18, LEFT, shown, FindTab::matchText));
@@ -645,10 +645,11 @@ final class FindTab implements Tab {
     };
   }
 
-  private static Symbol icon(Found.Kind kind) {
+  // A table's and a view's as in the tree.
+  private Icon icon(State s, Found.Kind kind) {
     return switch (kind) {
-      case TABLE -> Symbol.TABLE;
-      case VIEW -> Symbol.EYE;
+      case TABLE -> documents(s) ? Glyphs.COLLECTION : Symbol.TABLE;
+      case VIEW -> Glyphs.VIEW;
       case COLUMN -> Symbol.COLUMN_SINGLE;
       case FUNCTION, PROCEDURE -> Symbol.CODE;
       case TRIGGER -> Symbol.FLASH;
@@ -690,8 +691,7 @@ final class FindTab implements Tab {
             .label("Search " + name(shown.get(i).table()))));
     columns.add(MonitorGrids.column(w, 1, tableTitle(s), 12, LEFT, shown, x -> name(x.table()))
         .cellIcon(i -> DataGrid.CellIcon.before(
-            shown.get(i).table().kind() == Table.Kind.VIEW ? Symbol.EYE : Symbol.TABLE,
-            Icon.Variant.MUTED)));
+            CatalogModel.tableIcon(s, id, shown.get(i).table()), Icon.Variant.MUTED)));
     columns.add(MonitorGrids.column(
         w,
         2,
