@@ -1151,7 +1151,10 @@ final class ExplainParsers {
   }
 
   private static void diagnoseRowEstimate(Node node, List<Finding> findings) {
-    if (node.planRows() == null || node.actualRows() == null) {
+    // A node never executed, as an inner side never reached, has no rows to compare.
+    if (node.planRows() == null
+        || node.actualRows() == null
+        || (node.actualLoops() != null && node.actualLoops() == 0)) {
       return;
     }
     long est = node.planRows();

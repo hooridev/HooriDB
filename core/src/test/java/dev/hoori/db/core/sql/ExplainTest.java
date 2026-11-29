@@ -674,4 +674,70 @@ class ExplainTest {
         plan.findings().stream().noneMatch(f -> f.kind() == Explain.FindingKind.HIGH_LOOPS),
         plan.findings().toString());
   }
+
+  /** Whether a statement already shows a plan is the dialect's: MariaDB's ANALYZE of a query. */
+  @Test
+  void theDialectTellsAStatementThatShowsAPlan() {
+    assertTrue(MARIADB.dialect().plan().plans("ANALYZE", "SELECT"));
+    assertTrue(MARIADB.dialect().plan().plans("ANALYZE", "("));
+    assertFalse(MARIADB.dialect().plan().plans("ANALYZE", "TABLE"));
+    assertFalse(MARIADB.dialect().plan().plans("ANALYZE", null));
+    assertFalse(MYSQL.dialect().plan().plans("ANALYZE", "SELECT"));
+    assertTrue(POSTGRESQL.dialect().plan().plans("EXPLAIN", "("));
+    assertFalse(Explain.isExplain("ANALYZE SELECT 1", MYSQL));
+    assertFalse(Explain.isExplain("ANALYZE", MARIADB));
+  }
+
+  /** A node never executed has no rows to hold against its estimate. */
+  @Test
+  void aNodeNeverExecutedHasNoEstimateMismatch() {
+    var json = """
+        [
+          {
+            "Plan": {
+              "Node Type": "Nested Loop",
+              "Total Cost": 50.0,
+              "Plan Rows": 10,
+              "Actual Total Time": 0.05,
+              "Actual Rows": 0,
+              "Actual Loops": 1,
+              "Plans": [
+                {
+                  "Node Type": "Index Scan",
+                  "Relation Name": "a",
+                  "Index Name": "a_pkey",
+                  "Total Cost": 8.0,
+                  "Plan Rows": 1,
+                  "Actual Total Time": 0.01,
+                  "Actual Rows": 0,
+                  "Actual Loops": 1
+                },
+                {
+                  "Node Type": "Index Scan",
+                  "Relation Name": "b",
+                  "Index Name": "b_pkey",
+                  "Total Cost": 40.0,
+                  "Plan Rows": 500,
+                  "Actual Total Time": 0.0,
+                  "Actual Rows": 0,
+                  "Actual Loops": 0
+                }
+              ]
+            },
+            "Execution Time": 0.1
+          }
+        ]""";
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    assertTrue(
+        plan.findings().stream().noneMatch(f -> f.kind() == Explain.FindingKind.ROW_ESTIMATE),
+        plan.findings().toString());
+    var tree = """
+        -> Nested loop inner join  (cost=60 rows=500) (actual time=0.01..0.01 rows=0 loops=1)
+            -> Index lookup on a using k (x=1)  (cost=0.35 rows=1) (actual time=0.01..0.01 rows=0 loops=1)
+            -> Index lookup on b using k (y=a.y)  (cost=50 rows=500) (never executed)
+        """;
+    var mysql = Explain.parse(List.of(List.of(tree))).orElseThrow();
+    var b = mysql.root().children().get(1);
+    assertTrue(b.findings().stream().noneMatch(f -> f.kind() == Explain.FindingKind.ROW_ESTIMATE));
+  }
 }

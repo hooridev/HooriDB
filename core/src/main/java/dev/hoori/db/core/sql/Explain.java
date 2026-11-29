@@ -324,12 +324,10 @@ public final class Explain {
 
   private Explain() {}
 
-  private static final java.util.Set<String> MARIADB_ANALYZE_NEXT =
-      java.util.Set.of("FORMAT", "SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "(");
-
   /**
-   * Whether {@code sql} already begins with an {@code EXPLAIN} (or MariaDB {@code ANALYZE} query)
-   * statement, ignoring leading whitespace and comments.
+   * Whether {@code sql} already is a statement that shows a plan, as the dialect's {@link
+   * dev.hoori.db.core.dialect.PlanDialect#plans} tells by its first words, ignoring leading
+   * whitespace and comments.
    */
   public static boolean isExplain(String sql, Provider provider) {
     if (sql == null || sql.isBlank() || provider == null || provider.keepsDocuments()) {
@@ -339,15 +337,11 @@ public final class Explain {
     if (tokens.isEmpty()) {
       return false;
     }
-    if (tokens.getFirst().is("EXPLAIN")) {
-      return true;
-    }
-    if (provider == Provider.MARIADB && tokens.getFirst().is("ANALYZE") && tokens.size() >= 2) {
-      var second = tokens.get(1);
-      return second.is("(")
-          || (!second.ident() && MARIADB_ANALYZE_NEXT.contains(Tokens.keyword(second.text())));
-    }
-    return false;
+    var first = tokens.getFirst();
+    var second = tokens.size() >= 2 && !tokens.get(1).ident()
+        ? Tokens.keyword(tokens.get(1).text())
+        : null;
+    return !first.ident() && provider.dialect().plan().plans(Tokens.keyword(first.text()), second);
   }
 
   /** Builds a read-only {@code EXPLAIN} command for {@code sql} on {@code provider}. */

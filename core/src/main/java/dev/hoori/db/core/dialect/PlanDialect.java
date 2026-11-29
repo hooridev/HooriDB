@@ -23,6 +23,18 @@ public interface PlanDialect {
    */
   String callsOut();
 
+  /**
+   * Whether a statement that begins with these words already shows a plan, so that it is run as it
+   * is rather than explained again.
+   *
+   * @param first its first word in upper case
+   * @param second its second word in upper case, or a character such as {@code (}; null where
+   *     there is none or it is a name
+   */
+  default boolean plans(String first, String second) {
+    return first.equals("EXPLAIN");
+  }
+
   /** The statement that shows the plan of the given one. */
   String explain(String sql);
 
