@@ -11,6 +11,8 @@ import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Len;
 import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Style;
+import com.rethinkj.ui.editor.CodeEditor;
+import com.rethinkj.ui.json.Json;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
@@ -216,17 +218,14 @@ final class ResultsArea {
     if (o.fields == null) {
       return changed(s, o, pin);
     }
-    if (o.plan != null && !o.showRawPlan) {
-      return planOutput(o, pin);
+    if (o.plan != null) {
+      return planOutput(s, app, o, pin);
     }
     boolean ofDocuments = o.ofDocuments;
     String about = about(o, ofDocuments);
     var presented = o.presentation.view(
         app, s.zone, ofDocuments, () -> gridView(s, app, o), () -> documentPage(s, o));
     var footer = new ArrayList<El>();
-    if (o.plan != null) {
-      footer.add(planSwitcher(o));
-    }
     if (ofDocuments) {
       footer.add(o.presentation.picker("result-shown", o.presentation::mode));
     }
@@ -277,7 +276,7 @@ final class ResultsArea {
     return why;
   }
 
-  private El planOutput(ConsoleTab.Output o, El pin) {
+  private El planOutput(State s, App<State> app, ConsoleTab.Output o, El pin) {
     Theme t = Theme.CURRENT.get();
     var plan = o.plan;
     var header = row()
@@ -292,6 +291,47 @@ final class ResultsArea {
           Badge.Kind.WARNING,
           plan.warnings() == 1 ? "1 full scan" : plan.warnings() + " full scans"));
     }
+    El body = switch (o.planMode) {
+      case PLAN -> planTree(o, plan);
+      case TEXT ->
+        CodeEditor.embedded(CodeEditor.codeEditor(app, plan.asText(), o.planTextEditor, null, null)
+                .key("plan-text")
+                .label("Execution plan text"))
+            .grow(1);
+      case RAW ->
+        CodeEditor.embedded(CodeEditor.codeEditor(
+                    app, plan.formattedRaw(), o.planRawEditor, plan.json() ? Json.of() : null, null)
+                .key("plan-raw")
+                .label("Raw execution plan"))
+            .grow(1);
+    };
+    var copyLabel = o.planMode == ConsoleTab.Output.PlanViewMode.TEXT
+        ? "Copy plan text"
+        : plan.json() ? "Copy plan JSON" : "Copy plan";
+    var copyText =
+        o.planMode == ConsoleTab.Output.PlanViewMode.TEXT ? plan.asText() : plan.formattedRaw();
+    El copy = Tooltip.tooltip(
+        Button.icon(Button.Variant.GHOST, Symbol.COPY, copyLabel, () -> {
+              app.clipboard().write(copyText);
+              tab.say(s, copyLabel + " copied");
+            })
+            .key("copy-plan"),
+        copyLabel);
+    var actions =
+        row().gap(t.space().xs()).align(Style.Align.CENTER).child(copy).child(pin);
+    return col()
+        .grow(1)
+        .minSize(0, 0)
+        .child(header)
+        .child(Divider.divider())
+        .child(body)
+        .child(Card.footer(
+            Label.label(Label.Variant.MUTED, ConsoleTab.brief(o.statement)).ellipsis(),
+            planSwitcher(o),
+            actions));
+  }
+
+  private El planTree(ConsoleTab.Output o, Explain.Plan plan) {
     record PlanItem(String key, Explain.Node node) {}
     var rootItem = new PlanItem("0", plan.root());
     var model = new Tree.Model<PlanItem>() {
@@ -337,7 +377,7 @@ final class ResultsArea {
         return item.key();
       }
     };
-    El tree = Tree.tree(
+    return Tree.tree(
             model,
             new Tree.Options<PlanItem>()
                 .open(item -> !o.closedPlanNodes.contains(item.key()), (item, open) -> {
@@ -350,24 +390,14 @@ final class ResultsArea {
         .key("plan-tree")
         .label("Execution plan")
         .grow(1);
-    return col()
-        .grow(1)
-        .minSize(0, 0)
-        .child(header)
-        .child(Divider.divider())
-        .child(tree)
-        .child(Card.footer(
-            Label.label(Label.Variant.MUTED, ConsoleTab.brief(o.statement)).ellipsis(),
-            planSwitcher(o),
-            pin));
   }
 
   private static El planSwitcher(ConsoleTab.Output o) {
     return Segmented.segmented(
-            List.of("Plan", "Raw"),
-            o.showRawPlan ? "Raw" : "Plan",
-            s -> s,
-            choice -> o.showRawPlan = choice.equals("Raw"))
+            List.of(ConsoleTab.Output.PlanViewMode.values()),
+            o.planMode,
+            m -> m.label,
+            choice -> o.planMode = choice)
         .key("plan-mode")
         .label("Plan view");
   }

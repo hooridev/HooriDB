@@ -57,7 +57,13 @@ public final class Explain {
 
   /** A parsed execution plan with its root node, optional timing summary, and raw text. */
   public record Plan(
-      Node root, Double planningTimeMs, Double executionTimeMs, String raw, int warnings) {
+      Node root,
+      Double planningTimeMs,
+      Double executionTimeMs,
+      String raw,
+      String formattedRaw,
+      boolean json,
+      int warnings) {
 
     public String summary() {
       var parts = new ArrayList<String>();
@@ -74,6 +80,37 @@ public final class Explain {
         parts.add(warnings == 1 ? "1 full scan" : warnings + " full scans");
       }
       return parts.isEmpty() ? "Execution plan" : String.join(" · ", parts);
+    }
+
+    /** Indented plain-text rendering of the execution plan tree and timing summary. */
+    public String asText() {
+      var sb = new StringBuilder();
+      appendText(sb, root, 0);
+      if (planningTimeMs != null) {
+        sb.append(String.format(Locale.ROOT, "Planning Time: %.2f ms%n", planningTimeMs));
+      }
+      if (executionTimeMs != null) {
+        sb.append(String.format(Locale.ROOT, "Execution Time: %.2f ms%n", executionTimeMs));
+      }
+      return sb.toString().stripTrailing();
+    }
+
+    private static void appendText(StringBuilder sb, Node node, int depth) {
+      if (depth > 0) {
+        sb.append("  ".repeat(depth - 1)).append("-> ");
+      }
+      sb.append(node.title());
+      var metrics = node.metrics();
+      if (!metrics.isEmpty()) {
+        sb.append(" (").append(metrics).append(')');
+      }
+      if (node.warning()) {
+        sb.append(" [!]");
+      }
+      sb.append('\n');
+      for (var child : node.children()) {
+        appendText(sb, child, depth + 1);
+      }
     }
   }
 
@@ -138,13 +175,14 @@ public final class Explain {
     var root = children.size() == 1
         ? children.getFirst()
         : new Node("Query Plan", null, null, null, null, null, null, false, children);
-    return Optional.of(new Plan(root, null, null, raw, countWarnings(root)));
+    return Optional.of(new Plan(root, null, null, raw, raw, false, countWarnings(root)));
   }
 
   /** The plan of PostgreSQL's or MariaDB's and MySQL's JSON, or empty where it is not one. */
   private static Optional<Plan> parseJson(String raw) {
     try {
       var tree = JSON.readTree(raw);
+      var pretty = JSON.writerWithDefaultPrettyPrinter().writeValueAsString(tree);
       // PostgreSQL's plan is an array of objects with a Plan; MariaDB's and MySQL's an object.
       if (tree.isArray() && !tree.isEmpty()) {
         var first = tree.get(0);
@@ -152,12 +190,13 @@ public final class Explain {
           var root = parsePostgresNode(first.get("Plan"));
           var planning = optDouble(first, "Planning Time");
           var execution = optDouble(first, "Execution Time");
-          return Optional.of(new Plan(root, planning, execution, raw, countWarnings(root)));
+          return Optional.of(
+              new Plan(root, planning, execution, raw, pretty, true, countWarnings(root)));
         }
       }
       if (tree.isObject() && tree.has("query_block")) {
         var root = parseMySqlBlock(tree.get("query_block"));
-        return Optional.of(new Plan(root, null, null, raw, countWarnings(root)));
+        return Optional.of(new Plan(root, null, null, raw, pretty, true, countWarnings(root)));
       }
     } catch (Exception _) {
       // Fall through to plain text representation.

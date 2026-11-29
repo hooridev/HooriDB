@@ -1065,6 +1065,20 @@ class ConsoleTest {
     assertTrue(planTree.contains("#plan-tree"), planTree);
     assertTrue(planTree.contains("Seq Scan on orders"), planTree);
     assertTrue(planTree.contains("1 full scan"), planTree);
+    // Switch to Text and Raw views and copy the plan.
+    c.run(
+        app,
+        "press role=radio label=\"Text\"\nframe\nadvance 1\nframe\nsnap plan-text\n"
+            + "press #copy-plan\nframe\n");
+    assertTrue(c.tree("plan-text").contains("#plan-text"), c.tree("plan-text"));
+    assertTrue(
+        app.clipboard().read().contains("Seq Scan on orders"), app.clipboard().read());
+    c.run(
+        app,
+        "press role=radio label=\"Raw\"\nframe\nadvance 1\nframe\nsnap plan-raw\n"
+            + "press #copy-plan\nframe\n");
+    assertTrue(c.tree("plan-raw").contains("#plan-raw"), c.tree("plan-raw"));
+    assertTrue(app.clipboard().read().contains("\"Node Type\""), app.clipboard().read());
     // On the planner's link, not the console's session, which ran the statement itself.
     var explained = servers.linked.stream()
         .filter(k -> k.endsWith(" explain " + PG + " " + bound))

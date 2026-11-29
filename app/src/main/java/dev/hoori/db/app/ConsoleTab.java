@@ -150,8 +150,23 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     final boolean ofDocuments; // from the console's language as it ran, also where none came
     final DocumentPresentation presentation;
     final ResultEdits edits = new ResultEdits();
+
+    enum PlanViewMode {
+      PLAN("Plan"),
+      TEXT("Text"),
+      RAW("Raw");
+
+      final String label;
+
+      PlanViewMode(String label) {
+        this.label = label;
+      }
+    }
+
     Explain.Plan plan;
-    boolean showRawPlan;
+    PlanViewMode planMode = PlanViewMode.PLAN;
+    final CodeEditor.State planTextEditor = new CodeEditor.State().readOnly(true);
+    final CodeEditor.State planRawEditor = new CodeEditor.State().readOnly(true);
     final Set<String> closedPlanNodes = new HashSet<>();
     final Menu.State exportMenu = new Menu.State();
 

@@ -78,6 +78,13 @@ class ExplainTest {
     assertEquals("Seq Scan on orders (o)", plan.root().children().get(0).title());
     assertFalse(plan.root().children().get(1).warning());
     assertTrue(plan.summary().contains("1 full scan"));
+    assertTrue(plan.json());
+    assertTrue(plan.formattedRaw().contains("\"Node Type\" : \"Hash Join\""));
+    var text = plan.asText();
+    assertTrue(text.contains("Hash Join"), text);
+    assertTrue(text.contains("-> Seq Scan on orders (o)"), text);
+    assertTrue(text.contains("Planning Time: 0.45 ms"), text);
+    assertTrue(text.contains("Execution Time: 12.30 ms"), text);
   }
 
   @Test
