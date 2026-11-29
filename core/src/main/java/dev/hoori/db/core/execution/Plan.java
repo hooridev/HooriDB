@@ -9,6 +9,7 @@ import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
+import dev.hoori.db.core.sql.Explain;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -56,6 +57,59 @@ public final class Plan {
    */
   public static OptionalLong rows(
       Connection connection, Provider provider, String database, String sql) throws QueryException {
+    return readOnly(
+        connection,
+        provider,
+        database,
+        () -> callsOut(connection, provider)
+            ? OptionalLong.empty()
+            : explain(connection, provider, sql));
+  }
+
+  /**
+   * The statement's plan as the server gives it, without running it: the {@link Explain#command},
+   * JSON on PostgreSQL, MariaDB and MySQL, its rows' first cells joined by lines. It runs as {@link
+   * #rows} does, in a read-only transaction of its own that it rolls back, given up after {@link
+   * #LIMIT}.
+   *
+   * @param database as {@link #rows} takes it
+   * @throws QueryException as {@link #rows} throws it, and where planning may run functions that
+   *     reach beyond the transaction, where {@link #rows} gives no estimate
+   */
+  public static String text(Connection connection, Provider provider, String database, String sql)
+      throws QueryException {
+    return readOnly(connection, provider, database, () -> {
+      if (callsOut(connection, provider)) {
+        throw QueryException.of(
+            QueryException.Failure.OTHER,
+            "No plan: planning may run functions that reach beyond a read-only transaction");
+      }
+      var explain = Explain.command(sql, provider);
+      return Journal.sql(
+          provider,
+          Purpose.ESTIMATE,
+          explain,
+          text -> Outcome.rows(1),
+          () -> query(connection, provider, explain, rows -> {
+            var text = new StringBuilder();
+            while (rows.next()) {
+              if (!text.isEmpty()) {
+                text.append('\n');
+              }
+              text.append(rows.getString(1));
+            }
+            return text.toString();
+          }));
+    });
+  }
+
+  // On the database given, in a read-only transaction that is rolled back whatever planned does.
+  private static <T> T readOnly(
+      Connection connection,
+      Provider provider,
+      String database,
+      Journal.Call<T, QueryException> planned)
+      throws QueryException {
     var plan = provider.dialect().plan();
     if (!provider.supports(Capability.CONNECTION_PER_DATABASE, ServerVersion.UNKNOWN)
         && database != null
@@ -77,9 +131,7 @@ public final class Plan {
         done -> Outcome.DONE,
         () -> Query.within(connection, provider, Query.GRACE, () -> execute(connection, begin)));
     try {
-      return callsOut(connection, provider)
-          ? OptionalLong.empty()
-          : explain(connection, provider, sql);
+      return planned.call();
     } finally {
       var rollback = plan.rollback();
       Journal.sql(

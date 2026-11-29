@@ -16,6 +16,7 @@ import static dev.hoori.db.app.TableTabTest.cell;
 import static dev.hoori.db.app.TableTabTest.tabs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -994,6 +995,112 @@ class ConsoleTest {
     return tree.lines()
         .filter(l -> l.contains("role=note label=\"The server cannot be reached\""))
         .count();
+  }
+
+  @Test
+  void namedParametersExplainPlanAndResultExportWorkInConsole() throws Exception {
+    var bound = "SELECT id, status FROM orders WHERE customer_id = 42 AND status = 'paid'";
+    var planJson = """
+        [
+          {
+            "Plan": {
+              "Node Type": "Seq Scan",
+              "Relation Name": "orders",
+              "Total Cost": 420.5,
+              "Plan Rows": 12000
+            },
+            "Planning Time": 0.35
+          }
+        ]""";
+    servers
+        .statement(
+            bound,
+            List.of(new Result.Rows(
+                List.of(
+                    new dev.hoori.db.core.data.Field(
+                        "id", "bigint", dev.hoori.db.core.data.Kind.INTEGER),
+                    new dev.hoori.db.core.data.Field(
+                        "status", "text", dev.hoori.db.core.data.Kind.TEXT)),
+                0,
+                List.of(List.of(101L, "paid"), List.of(102L, "paid")))))
+        .explains(bound, planJson);
+
+    var app = console(SHOP);
+    // 1. Named parameters open the parameter dialog, bind values and remember them.
+    c.run(
+        app,
+        type("SELECT id, status FROM orders WHERE customer_id = :cid AND status = :status")
+            + "key Enter control\nframe\nadvance 1\nframe\nsnap params\n");
+    assertTrue(c.tree("params").contains("#parameters-dialog"), c.tree("params"));
+    c.run(
+        app,
+        "press #param-cid\nframe\ntype \"42\"\nframe\n"
+            + "press #param-status\nframe\ntype \"paid\"\nframe\n"
+            + "press #parameters-run\nframe\nadvance 1\nframe\n"
+            + SETTLE
+            + "snap ran\n");
+    assertEquals(2, tab(app).outputs.getFirst().rows.size());
+    assertEquals("42", tab(app).lastParameters.get("cid"));
+    assertEquals("paid", tab(app).lastParameters.get("status"));
+
+    // 2. Result export copies CSV to the clipboard.
+    c.run(app, """
+        press #export
+        frame
+        advance 1
+        frame
+        press role=menuitem label="Copy as CSV"
+        frame
+        """);
+    assertEquals("id,status\n101,paid\n102,paid", app.clipboard().read());
+
+    // 3. Explain asks the planner with remembered parameters and shows the Plan tree.
+    c.run(
+        app,
+        "press #explain\nframe\nadvance 1\nframe\n"
+            + "press #parameters-run\nframe\nadvance 1\nframe\n"
+            + SETTLE
+            + "snap plan\n");
+    var planTree = c.tree("plan");
+    assertTrue(planTree.contains("#plan-tree"), planTree);
+    assertTrue(planTree.contains("Seq Scan on orders"), planTree);
+    assertTrue(planTree.contains("1 full scan"), planTree);
+    // On the planner's link, not the console's session, which ran the statement itself.
+    var explained = servers.linked.stream()
+        .filter(k -> k.endsWith(" explain " + PG + " " + bound))
+        .findFirst()
+        .orElseThrow();
+    var ran = servers.linked.stream()
+        .filter(k -> k.endsWith(" run " + PG + " " + bound))
+        .findFirst()
+        .orElseThrow();
+    assertNotEquals(ran.split(" ")[0], explained.split(" ")[0], servers.linked.toString());
+  }
+
+  /** An explained UPDATE is planned, never run: its gutter marker still offers to run it. */
+  @Test
+  void anExplainedUpdateStaysUnrun() throws Exception {
+    var update = "UPDATE orders SET status = 'paid'";
+    var app = console(SHOP);
+    c.run(
+        app,
+        open(SHOP.name()) + SETTLE + type(update) + "press #explain\nframe\n" + SETTLE
+            + "snap explained\n");
+    assertTrue(servers.calls.contains("explain " + PG + " " + update), servers.calls.toString());
+    assertFalse(
+        servers.calls.stream().anyMatch(k -> k.startsWith("run ")), servers.calls.toString());
+    var tree = c.tree("explained");
+    assertTrue(
+        ConsoleEditorTest.gutterLine(tree, 0).contains("role=button label=\"Run statement\""),
+        tree);
+  }
+
+  /** Explain on a console whose connection is not open opens it and then asks for the plan. */
+  @Test
+  void anExplainWaitsForTheConnection() throws Exception {
+    var app = console(SHOP);
+    c.run(app, type(COUNT) + "press #explain\nframe\n" + SETTLE + SETTLE + "snap waited\n");
+    assertTrue(servers.calls.contains("explain " + PG + " " + COUNT), servers.calls.toString());
   }
 
   /**
