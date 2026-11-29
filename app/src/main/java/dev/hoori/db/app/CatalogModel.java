@@ -199,10 +199,12 @@ record CatalogModel(Theme t, State s) implements Tree.Model<Node> {
   El connection(Node.Connection n) {
     var live = s.catalog.lives.get(n.id());
     Live.Phase phase = live == null ? null : live.phase;
+    var profile = s.profile(n.id());
+    Icon logo = profile == null ? Symbol.SERVER : Logos.plain(profile.provider());
     El icon = switch (phase) {
-      case Live.Connected _ -> Icon.icon(Symbol.SERVER, Icon.Variant.SUCCESS);
-      case Live.Failed _, Live.Lost _ -> Icon.icon(Symbol.SERVER, Icon.Variant.DANGER);
-      case null, default -> Icon.icon(Symbol.SERVER, Icon.Variant.MUTED);
+      case Live.Connected _ -> Icon.icon(logo, Icon.Variant.SUCCESS);
+      case Live.Failed _, Live.Lost _ -> Icon.icon(logo, Icon.Variant.DANGER);
+      case null, default -> Icon.icon(logo, Icon.Variant.MUTED);
     };
     El mark = row()
         .gap(t.space().s())
