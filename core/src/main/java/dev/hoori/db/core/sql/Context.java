@@ -946,8 +946,9 @@ public record Context(
         joinOn);
   }
 
-  // Reads the tables named after each introducer and FROM-list comma within [start, end), skipping
-  // nested subqueries while capturing aliased derived tables.
+  // Reads the tables named after each introducer and FROM-list comma within [start, end). A
+  // nested subquery is jumped over, as its tables are not this scope's; an aliased derived table
+  // is kept with its columns instead of read as a name.
   private static void named(
       List<Token> tokens,
       Set<String> reserved,
@@ -959,42 +960,49 @@ public record Context(
       List<Span> spans,
       List<Reference> parenthesized,
       List<Virtual> derived) {
-    int depth = 0;
-    boolean inFrom = false;
-    int skipTo = start; // past a nested subquery, whose inner tables stay out of the outer scope
-    for (int i = start; i < end; i++) {
-      var token = tokens.get(i);
-      int past = pastSubquery(tokens, i, end, skipTo);
-      if (past > i) {
-        skipTo = past;
+    int depth = 0; // of parentheses and brackets, from start
+    boolean inFrom = false; // in a FROM list at depth 0, where a comma starts another table
+    int i = start;
+    while (i < end) {
+      if (opensSubquery(tokens, i, end)) {
+        i = skipParens(tokens, i, end);
         continue;
       }
-      depth = Math.max(0, depth + nesting(token));
-      if (depth == 0 && inFrom && endsFrom(tokens, reserved, i)) {
-        inFrom = false;
+      depth = Math.max(0, depth + nesting(tokens.get(i)));
+      inFrom = inFrom(tokens, reserved, i, depth, inFrom);
+      if (startsItem(tokens, i, depth, inFrom)
+          && !tryDerived(tokens, reserved, i + 1, end, i, found, spans, derived)) {
+        readTable(tokens, reserved, i + 1, end, i, skip, found, spans, tableTokens);
+        // Not the parentheses after the FROM of EXTRACT(YEAR FROM (…)).
+        if (depth == 0 || !isFrom(tokens, i)) {
+          readParen(tokens, reserved, i + 1, end, skip, parenthesized);
+        }
       }
-      boolean from = introduces(tokens, i) && token.upper().equals("FROM");
-      inFrom |= from && depth == 0;
-      if (!startsItem(tokens, i, depth, inFrom)
-          || tryDerived(tokens, reserved, i + 1, end, i, found, spans, derived)) {
-        continue;
-      }
-      readTable(tokens, reserved, i + 1, end, i, skip, found, spans, tableTokens);
-      // Not the FROM of EXTRACT(YEAR FROM (…)).
-      if (!from || depth == 0) {
-        readParen(tokens, reserved, i + 1, end, skip, parenthesized);
-      }
+      i++;
     }
   }
 
-  // Where a nested subquery that holds the token ends, or the token itself outside of one.
-  private static int pastSubquery(List<Token> tokens, int i, int end, int skipTo) {
-    if (i < skipTo) {
-      return skipTo;
+  // Whether the token opens a parenthesized subquery.
+  private static boolean opensSubquery(List<Token> tokens, int i, int end) {
+    return tokens.get(i).kind() == Kind.OPEN && startsQuery(tokens, i + 1, end);
+  }
+
+  // Whether a FROM list goes on after the token: a FROM at depth 0 begins one, and a clause after
+  // it at depth 0 ends it.
+  private static boolean inFrom(
+      List<Token> tokens, Set<String> reserved, int i, int depth, boolean before) {
+    if (depth != 0) {
+      return before;
     }
-    return tokens.get(i).kind() == Kind.OPEN && startsQuery(tokens, i + 1, end)
-        ? skipParens(tokens, i, end)
-        : i;
+    if (isFrom(tokens, i)) {
+      return true;
+    }
+    return before && !endsFrom(tokens, reserved, i);
+  }
+
+  // Whether the token is a FROM that names a table after it.
+  private static boolean isFrom(List<Token> tokens, int i) {
+    return introduces(tokens, i) && tokens.get(i).upper().equals("FROM");
   }
 
   // Whether a table may follow the token: it introduces one, or is a comma of a FROM list.
