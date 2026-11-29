@@ -18,6 +18,7 @@ import com.rethinkj.ui.kit.Completion;
 import com.rethinkj.ui.kit.ConditionBuilder;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Divider;
+import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
@@ -46,6 +47,7 @@ import dev.hoori.db.core.document.DocumentFilters;
 import dev.hoori.db.core.document.Shell;
 import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.query.QueryException;
+import java.time.Duration;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -60,6 +62,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongPredicate;
@@ -163,6 +166,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   String said; // what the tab says for a while in its status line, in its own window; or null
   private int says;
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
+  final DocumentPresentation.Summed summed = new DocumentPresentation.Summed();
+  final DataGrid.Find find = new DataGrid.Find();
   final Menu.State menu = new Menu.State();
   final Menu.State treeMenu = new Menu.State();
   final ValuePanel value = new ValuePanel();
@@ -268,6 +273,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     countedFirst = false;
     pages.clear();
     documents.clear();
+    // The rows go at the same count, as they come anew, which the kit's find does not notice.
+    find.refresh();
     if (columns == null) {
       treeColumns(s);
     }
@@ -334,6 +341,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       counted = estimate.isPresent() ? Counted.ESTIMATED : Counted.AT_LEAST;
     }
     arrived(s, from / PAGE, opened.page(), opened.took());
+    find.refresh();
     want(s, first, last);
     if (!presentation.isGrid()) {
       turn(s, presentation.page()); // as it was turned to while it opened
@@ -1654,6 +1662,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     if (!clause.completion.isOpen()) {
       clause.suggestions.forget();
+      clause.completion.loading(false);
     }
     return connected ? completing(s, app, profile.provider(), clause, field) : field;
   }
@@ -1664,7 +1673,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    */
   private El completing(State s, App<State> app, Provider provider, Clause clause, El field) {
     field.onKey(k -> {
-      if (k.modifiers() == 0 && (k.name().equals("Enter") || k.name().equals("NumpadEnter"))) {
+      if (k.modifiers() == 0 && k.name().equals("Enter")) {
         apply(s);
         return true;
       }
@@ -1673,24 +1682,22 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     clause.completion.openAfter(Language.of(provider).opensCompletion());
     var prefix = completionPrefix(provider, clause);
     var database = table.container().database().name();
-    El completing = Completion.complete(
-        app,
-        field,
-        clause.caret,
-        clause.completion,
-        word -> clause.suggestions.at(
-            s,
-            provider,
-            database,
-            prefix + clause.text,
-            prefix.length() + Math.min(clause.caret, clause.text.length()),
-            word));
-    var keys = completing.onKey();
-    return completing.onKey(k -> {
+    El completing = Completion.complete(app, field, clause.caret, clause.completion, word -> {
+      var entries = clause.suggestions.at(
+          s,
+          provider,
+          database,
+          prefix + clause.text,
+          prefix.length() + Math.min(clause.caret, clause.text.length()),
+          word);
+      clause.completion.loading(clause.suggestions.loading(s));
+      return entries;
+    });
+    return completing.onKeyFirst(k -> {
       if (k.name().equals("Space") && k.modifiers() == Key.CONTROL) {
         clause.suggestions.forget();
       }
-      return keys != null && keys.test(k);
+      return false;
     });
   }
 
@@ -1853,7 +1860,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     } else if (ofDocuments && fields != null) {
       String why = documentReadOnlyReason(s);
       if (why != null) {
-        end.add(Tooltip.tooltip(
+        end.add(Tooltip.whenShortened(
             Label.label(Label.Variant.MUTED, why).key("edit-status").ellipsis(), why));
       }
     }
@@ -1883,7 +1890,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         shows.note(),
         shows.waiting(),
         () -> inViewText(ofDocuments),
-        () -> gridPaging(s));
+        () -> gridPaging(s),
+        summed::summary);
   }
 
   /**
@@ -2150,8 +2158,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     if (took < 0) {
       return "";
     }
-    long ms = Math.round(took / 1e6);
-    return "Read " + ConsoleTab.rows(got, documents) + " in " + ms + " ms";
+    return "Read " + ConsoleTab.rows(got, documents) + " in "
+        + Format.DURATION.text(Duration.ofNanos(took));
   }
 
   /** Why the tab cannot read, with what the user can do; null while it can. */
@@ -2238,6 +2246,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .contextMenu(menu, (row, column) -> ForeignKeys.gridMenu(s, this, ofDocuments, row, column))
         // The user's newer selection, even when nothing scrolls: no jump to the end at the count.
         .onSelect(() -> toLast = false)
+        .find(app, find)
         .loading(this::gridRowLoaded, (from, to) -> wantGrid(s, from, to))
         // Nothing to do: the build it causes brings the footer's rows in view along.
         .onRowsInView((from, to) -> {});
@@ -2252,11 +2261,61 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .defaultFocus()
         // Any user scroll of the grid's rows or columns cancels a pending jump to the end.
         .onUserScroll(() -> toLast = false);
+    // After the grid has moved the selection with its rows.
+    summed.build(
+        shown,
+        selection,
+        count,
+        this::gridRowLoaded,
+        selectedPages(count, shown.size()),
+        changes,
+        edits.revision);
     if (edited) {
       Predicate<Key> guard = k -> ResultEdits.rejectUnloadedKey(app, this, k);
-      grid.onKey(grid.onKey() == null ? guard : guard.or(grid.onKey()));
+      grid.onKeyFirst(guard);
     }
     return grid;
+  }
+
+  /**
+   * The pages that hold the selected rows, null where one is not read, which the selection's sum
+   * reads; none where it holds more cells than are summed.
+   */
+  private List<List<List<Object>>> selectedPages(int count, int columns) {
+    var ranges = new ArrayList<DataGrid.Range>();
+    for (var r : selection.ranges()) {
+      if (r.top() < count && r.left() < columns) {
+        ranges.add(new DataGrid.Range(
+            r.top(), r.left(), Math.min(r.bottom(), count - 1), Math.min(r.right(), columns - 1)));
+      }
+    }
+    if (DataGrid.cellCount(ranges, columns) > DocumentPresentation.SUMMARY_CELLS) {
+      return List.of();
+    }
+    var numbers = new TreeSet<Long>();
+    for (var r : ranges) {
+      addPages(r, numbers);
+    }
+    var held = new ArrayList<List<List<Object>>>(numbers.size());
+    numbers.forEach(p -> held.add(pages.get(p)));
+    return held;
+  }
+
+  /** Adds the numbers of the pages that hold the table's rows of the range, past new rows. */
+  private void addPages(DataGrid.Range range, Set<Long> numbers) {
+    int top = range.top();
+    while (top <= range.bottom() && positionOf(top) < 0) {
+      top++;
+    }
+    int bottom = range.bottom();
+    while (bottom >= top && positionOf(bottom) < 0) {
+      bottom--;
+    }
+    if (top <= bottom) {
+      for (long p = positionOf(top) / PAGE; p <= positionOf(bottom) / PAGE; p++) {
+        numbers.add(p);
+      }
+    }
   }
 
   /** The grid's column c, sortable from its header where the language and column allow it. */
@@ -2303,10 +2362,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
 
   private boolean gridRowLoaded(int gridRow) {
     var changes = edits.changes;
-    if (changes == null || changes.isEmpty()) {
-      return loaded(gridRow);
-    }
-    long key = changes.key(gridRow);
+    long key = changes == null ? gridRow : changes.key(gridRow); // a staged new row's is below 0
     return key < 0 || loaded((int) key);
   }
 
@@ -2471,7 +2527,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         Menu.item("Copy document…", free && doc != null ? () -> openCopyDocument(s, doc) : null)
             .icon(Symbol.COPY),
         Menu.item("Delete document…", free && doc != null ? () -> openDeleteDocument(s, doc) : null)
-            .icon(Symbol.DELETE),
+            .icon(Symbol.DELETE)
+            .danger(),
         Menu.separator(),
         Menu.item("Insert document…", free ? () -> openInsertDocument(s) : null).icon(Symbol.ADD),
         Menu.separator(),

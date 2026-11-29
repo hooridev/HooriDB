@@ -4,15 +4,16 @@ A database manager for the desktop: connect to databases, browse their schemas, 
 and edit data. It is written in Java and draws its windows with
 [rethinkj UI](https://ui.rethinkj.com), a native, GPU-rendered UI framework, whose first app it is.
 
-Status: early. The app opens a frameless window with its menus, the workspace beside empty tabs, and
-a status line that counts the open connections and the consoles that may hold uncommitted work, and
-shows the version, which opens About; connections can be created, edited, duplicated and deleted,
-with their passwords in the system keyring and the rest in the workspace (`workspace.json`), a tree
+Status: early. The app opens a frameless window with its menus behind a button in its title bar (or
+F10), the workspace beside empty tabs, and a status line that counts the open connections and the
+consoles that may hold uncommitted work, and shows the version, which opens About; connections can
+be created, edited, duplicated and deleted, with their passwords in the system keyring and the rest
+in the workspace (`workspace.json`), a tree
 of folders and connections, which the first start fills from an earlier version's `connections.json`
 where it is missing, and tested from their dialog, which downloads the JDBC driver from Maven
 Central after asking: the recommended version, or one the connection chose from the repository's
-list. The sidebar, Workspace, shows folders, nested to any depth up to 240, beside the connections and
-queries: its "+", the File menu and a folder's menu make a folder, named in a dialog, a connection,
+list. The sidebar, Workspace, which the rail closes and opens again, shows folders, nested to any
+depth up to 240, beside the connections and queries: its "+", the File menu and a folder's menu make a folder, named in a dialog, a connection,
 or a query (SQL or MongoDB shell, not bound to a connection), which go into the folder selected or
 that of the entry selected, and a duplicate goes right after its original; a folder or query is
 renamed in a dialog, folders, connections and queries move by Move to, which lists the top and every
@@ -53,15 +54,24 @@ database, or to a new console where none is or Settings asks for a new one; tabs
 windows of their own. The columns of a table and of a console's result fit their
 first rows once, and a table's fit again where a refresh finds other columns. A moment, a timestamp
 with a time zone, shows and is copied in the computer's time zone, with the offset it has there.
-Shift+Enter in a grid, or the button in its
-status line, opens a panel beside it with the value of the current cell, which follows the
+Control+F in the grid of a table, a collection, a console's result or the statement log opens the
+kit's find bar, which finds a value in the rows read, without filtering them or reading more to
+search, and selects each match in turn, scrolling to it as a user would. Two or more numbers of
+numeric columns selected in the grid of a table, a collection or a console's result, of the rows
+read and up to 10,000 cells, show their count, sum, average, minimum and maximum in its status line,
+summed again only where the selection or those rows change. Shift+Enter in a grid, or the button
+in its status line, opens a panel beside it with the value of the current cell, which follows the
 selection: JSON (PostgreSQL's `json` and `jsonb`, MySQL's and MariaDB's `json`) formatted and
 colored, and with its first problem marked and shown after its line where it is not valid; a table reads a value cut short
 whole by its row's primary key, a console's result keeps long values whole up to a budget and
 their start beyond it, and a MongoDB console's shows the value in its document. A connection can
-carry a color, which marks its row and its tabs. "New console", in a connection's menu or the File
-menu, opens a tab with an SQL editor that runs the statement at the caret, which it outlines, the
-selection or all of them on a connection of its own, with each result's rows read in portions as they scroll, its
+carry a color, which marks its row and its tabs and softly washes a window from its top left
+corner while one of its tabs is in front (green while none with a color is); the main window's
+title bar names the active tab's connection, with the tree's menu of it, and a console's database
+and, where the server has transactions, its Auto or Manual, Commit and Rollback, while the console
+is in front, and its middle opens the command palette. "New console", in a connection's menu or
+the File menu, opens a tab with an SQL editor that runs the statement at the caret, which it
+outlines, the selection or all of them on a connection of its own, with each result's rows read in portions as they scroll, its
 open cursor shown with the planner's estimate and Stop reading and given up by itself after 30 s
 idle or at 100,000 rows, a
 count for a change, and a log of what ran in Messages, a gutter marker on each statement's first
@@ -73,7 +83,9 @@ foreign key references (reading what the
 tree lacks for the next hover), Control+B and Control+click on a table or column name to open its
 table in a tab (or the referenced table where the column is in one outgoing foreign key), Control+Alt+L to lay its SQL out, changing only white space, and completions of
 keywords, foreign-key joins and ON conditions, and the schemas, tables and columns the tree read or
-reads for it; it switches
+reads for it, the list waiting on its loading row while it reads, with the quick documentation of
+the table or column highlighted beside it, and a column's table or a table's schema after a name
+that two of them share; it switches
 databases and cancels what runs. It commits each statement by itself in Auto, and in Manual Commit
 and Rollback end the transaction, whose state it
 shows as the server says it, and as possibly open where the server has not said; closing it,
@@ -88,7 +100,9 @@ off is not sent; such a connection may also be read-only as a whole, which makes
 planner's sessions read-only too and its tables not editable. What finishing a session's work
 reports, a read's commit as it is given up, Commit's or Rollback's failure or warnings, a closing session's
 failure, and any outcome of a call on its session that the console no longer takes, as when it was
-cancelled or closed, goes to a list of notices in the main window until dismissed, and stops what
+cancelled or closed, goes to a list of notices in the Notices panel, which the rail at the main
+window's left edge opens in place of Workspace and which counts them on its button, until
+dismissed, and stops what
 waited on it; a Commit or Rollback that fails or does not answer can be left by ending the
 connection; closing a session ends within a bound, and Exit, also without the workspace's file,
 waits for the sessions it ends and stays open on a failure. The system keyring's calls run one after
@@ -343,8 +357,11 @@ that GitHub-compatible REST API instead of api.github.com, to try updates betwee
   list opens from a word's second letter, and a `key Enter` after it takes a suggestion. Text that
   must go in as it is, in one edit, is pasted with `clipboard "…"` and `key V control`, as the
   console's tests do through `ConsoleTest.type`. A dot typed opens it at once, and Control+Space
-  anywhere. A list with nothing to show closes, so what the console reads for it shows at the next
-  keystroke.
+  anywhere. While what the console reads for it is under way, the list stays open on its loading
+  row, which keeps it open with nothing to show, and what the read brings shows in the frame after
+  the `await` that ends it, without another keystroke; a list with nothing to show and nothing to
+  wait for closes. The documentation beside it is made in the background after the tooltip's
+  delay, so a script runs `advance 1`, `frame`, `await` and `frame` before it looks.
 - A data grid tells the rows it built in the frame after the one that built them, so a script runs
   `frame` twice after `scroll`, and only then do the reads of those rows start. `FakeServers` makes
   up a table's rows from their position (`rows`, `values`), whose moments show in Europe/Berlin, as

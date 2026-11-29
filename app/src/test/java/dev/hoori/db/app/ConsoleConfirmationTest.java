@@ -28,7 +28,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Split;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.execution.Transaction;
@@ -681,7 +680,7 @@ class ConsoleConfirmationTest {
     assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
     var out = Files.createDirectories(Path.of(review));
     var app = t.open(SHOP);
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     Script.run(
         type(";\n" + BIG) + RUN + "snap console-large-read-" + look + "\n" + CANCEL
             + type(";\n" + WIPE) + RUN + "snap console-every-row-" + look + "\n" + CANCEL

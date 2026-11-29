@@ -12,6 +12,7 @@ import com.rethinkj.ui.kit.Tree;
 import dev.hoori.db.core.catalog.Table;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * The catalog's rows for the kit's tree, as the state holds them: the workspace's folders and
@@ -157,8 +158,7 @@ record CatalogModel(Theme t, State s) implements Tree.Model<Node> {
       case Node.Query(var id) -> icon(Glyphs.query(s.query(id).language()), false);
       case Node.OfDatabase n -> icon(Symbol.DATABASE, n.database().system());
       case Node.OfSchema n -> icon(Glyphs.SCHEMA, n.schema().system());
-      case Node.OfTable n ->
-        icon(n.table().kind() == Table.Kind.VIEW ? Symbol.EYE : Symbol.TABLE, system(n.table()));
+      case Node.OfTable n -> icon(tableIcon(s, n.id(), n.table()), system(n.table()));
       case Node.OfColumn n -> columnIcon(n);
       case Node.ForeignKeys _ -> icon(Symbol.LINK, false);
       case Node.KeyGroup n -> icon(n.incoming() ? Symbol.ARROW_LEFT : Symbol.ARROW_RIGHT, false);
@@ -172,15 +172,33 @@ record CatalogModel(Theme t, State s) implements Tree.Model<Node> {
     };
   }
 
-  private El columnIcon(Node.OfColumn n) {
-    if (n.column().keyPosition() > 0) {
-      return Icon.icon(Symbol.KEY, Icon.Variant.WARNING);
+  /** A table's icon, in the tree and on its tab: a view's, a collection's or a table's. */
+  static Icon tableIcon(State s, UUID id, Table table) {
+    if (table.kind() == Table.Kind.VIEW) {
+      return Glyphs.VIEW;
     }
+    var profile = s.profile(id);
+    return profile != null && profile.provider().keepsDocuments()
+        ? Glyphs.COLLECTION
+        : Symbol.TABLE;
+  }
+
+  // The key's color says the primary key, the blue arrow at its corner a foreign key.
+  private El columnIcon(Node.OfColumn n) {
+    boolean primary = n.column().keyPosition() > 0;
     if (ForeignKeys.isOutgoingColumn(
         n.column(), s.catalog.foreignKeys(n.id(), n.column().table()))) {
-      return Icon.icon(Symbol.LINK, Icon.Variant.MUTED);
+      return Icon.icon(Glyphs.foreignKey(), primary ? Icon.Variant.WARNING : Icon.Variant.MUTED);
     }
-    return icon(Symbol.COLUMN_SINGLE, false);
+    if (primary) {
+      return Icon.icon(Symbol.KEY, Icon.Variant.WARNING);
+    }
+    // A field of documents that holds only subdocuments or only arrays, where it has a value.
+    return switch (n.column().type().replace(" | null", "")) {
+      case "object" -> icon(Symbol.BRACES, false);
+      case "array" -> icon(Glyphs.ARRAY, false);
+      default -> icon(Symbol.COLUMN_SINGLE, false);
+    };
   }
 
   // A system object's icon is quieter too, as its name is muted.
@@ -196,13 +214,15 @@ record CatalogModel(Theme t, State s) implements Tree.Model<Node> {
   }
 
   // The kind of server is the row's muted text; the icon's color says whether it is connected.
-  private El connection(Node.Connection n) {
+  El connection(Node.Connection n) {
     var live = s.catalog.lives.get(n.id());
     Live.Phase phase = live == null ? null : live.phase;
+    var profile = s.profile(n.id());
+    Icon logo = profile == null ? Symbol.SERVER : Logos.plain(profile.provider());
     El icon = switch (phase) {
-      case Live.Connected _ -> Icon.icon(Symbol.SERVER, Icon.Variant.SUCCESS);
-      case Live.Failed _, Live.Lost _ -> Icon.icon(Symbol.SERVER, Icon.Variant.DANGER);
-      case null, default -> Icon.icon(Symbol.SERVER, Icon.Variant.MUTED);
+      case Live.Connected _ -> Icon.icon(logo, Icon.Variant.SUCCESS);
+      case Live.Failed _, Live.Lost _ -> Icon.icon(logo, Icon.Variant.DANGER);
+      case null, default -> Icon.icon(logo, Icon.Variant.MUTED);
     };
     El mark = row()
         .gap(t.space().s())

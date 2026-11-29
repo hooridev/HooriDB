@@ -21,7 +21,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
@@ -49,6 +48,7 @@ class ConsoleTest {
   static final String ORDERS = "SELECT * FROM orders";
   static final String PAY = "UPDATE orders SET paid = true WHERE id < 4";
   static final String MISSING = "SELECT * FROM missing";
+  static final String NAMES = "SELECT name FROM customers";
   static final ConnectionProfile RED = SHOP.withColor(Color.RED);
 
   @TempDir
@@ -142,6 +142,67 @@ class ConsoleTest {
   }
 
   @Test
+  void controlFFindsAValueInAResultAndInTheEditorItsText() throws Exception {
+    var app = console(SHOP);
+    c.run(app, type(ORDERS) + RUN + "press #sql\nkey F control\nframe\nadvance 1\nframe\n");
+    // In the editor, Control+F finds in its text.
+    var o = tab(app).outputs.getFirst();
+    assertFalse(o.find.isOpen(), "the editor's own find");
+    assertTrue(line(app.tree().dump(), "role=search").contains("Find"));
+    // Totals 13.49, 113.49 and 213.49 are in rows 10, 90 and 170 of the first portion; the row
+    // after it is not read, which find leaves out.
+    c.run(app, """
+        key Escape
+        frame
+        press #cell-0-0
+        key F control
+        frame
+        advance 1
+        frame
+        type "13.49"
+        frame
+        snap found
+        """);
+    String found = c.tree("found");
+    assertTrue(o.find.isOpen(), found);
+    assertTrue(line(found, "#count").contains("\"1 of 3+\""), found);
+    assertEquals(List.of(10, 1), List.of(o.selection.row(), o.selection.column()));
+    c.run(app, "key Enter\nframe\n");
+    assertEquals(90, o.selection.row());
+    assertFalse(servers.calls.contains("next " + PG + " " + ORDERS + " 200"), "find reads nothing");
+  }
+
+  @Test
+  void theStatusLineSumsTheSelectedNumbersOfAResult() throws Exception {
+    servers.statement(NAMES, List.of(FakeServers.made(3, "name: text")));
+    var app = console(SHOP);
+    // Totals 0.99, 2.24 and 3.49 in the first three rows.
+    c.run(app, type(ORDERS) + RUN + "press #cell-0-1\nframe\nsnap one\n");
+    assertFalse(c.tree("one").contains("role=group label=\"Count\""), c.tree("one"));
+    c.run(app, "key ArrowDown shift\nkey ArrowDown shift\nframe\nsnap totals\n");
+    String totals = c.tree("totals");
+    assertTrue(totals.contains("role=group label=\"Count\""), totals);
+    for (var text : List.of("Count 3", "Sum 6.72", "Avg 2.24", "Min 0.99", "Max 3.49")) {
+      assertTrue(totals.contains("\"" + text + "\""), text + " in\n" + totals);
+    }
+    // Every cell of the rows read, the row that asks for more left out.
+    c.run(app, "key A control\nframe\nsnap all\n");
+    var count = java.util.regex.Pattern.compile("\"Count (\\d+)\"").matcher(c.tree("all"));
+    assertTrue(count.find(), c.tree("all"));
+    var o = tab(app).outputs.getFirst();
+    assertTrue(o.more, "the cursor is open");
+    assertTrue(o.selection.contains(o.rows.size(), 1), "the loading row is selected");
+    assertEquals(2 * o.rows.size(), Integer.parseInt(count.group(1)));
+    c.run(
+        app,
+        menu(SHOP.name(), "New console") + SETTLE + type(NAMES) + RUN
+            + "press #cell-0-0\nkey ArrowDown shift\nkey ArrowDown shift\nframe\nsnap names\n");
+    String names = c.tree("names");
+    assertTrue(cell(names, 0, 0).contains("\"name 1\""), names);
+    assertFalse(names.contains("role=group label=\"Count\""), names);
+  }
+
+  @Test
   void controlEnterRunsTheStatementAtTheCaretAlone() throws Exception {
     var app = console(RED);
     c.run(app, "snap empty\n");
@@ -161,7 +222,7 @@ class ConsoleTest {
     assertTrue(tabs(one).startsWith("shop-prod: shop,Result 1,Messages"), tabs(one));
     assertTrue(line(one, "#column-0").contains("label=\"count\""), one);
     assertTrue(cell(one, 0, 0).contains("\"1\""), one);
-    assertTrue(status(one).contains("\"Ran in 4 ms · 1 row\""), one);
+    assertTrue(status(one).contains("\"Ran in 4.0 ms · 1 row\""), one);
     // Its own connection and the planner's, opened behind the tree's, which the status bar counts
     // alone.
     assertEquals(
@@ -231,6 +292,28 @@ class ConsoleTest {
   }
 
   @Test
+  void findSearchesAgainWhenTheLastRowIsReadInPlaceOfItsLoadingRow() throws Exception {
+    var last = "SELECT * FROM last";
+    servers.statement(last, List.of(FakeServers.made(201, "id: bigint")));
+    var app = console(SHOP);
+    // Ids 20, 120 and 200 are read; 201 is the loading row after them, at the same count.
+    c.run(app, type(last) + RUN + """
+        press #cell-0-0
+        key F control
+        frame
+        advance 1
+        frame
+        type "20"
+        frame
+        snap found
+        """);
+    assertTrue(line(c.tree("found"), "#count").contains("\"1 of 3+\""), c.tree("found"));
+    c.run(app, "scroll #grid row 180\nframe\nframe\n" + SETTLE + "frame\nsnap all\n");
+    String all = c.tree("all");
+    assertTrue(line(all, "#count").contains("\"1 of 4\""), all);
+  }
+
+  @Test
   void aFailedContinuationMarksTheRowsReadAsPartial() throws Exception {
     var partial = "SELECT * FROM partial";
     servers.statement(
@@ -284,7 +367,7 @@ class ConsoleTest {
     assertTrue(tabs(two).endsWith("Result 1,Result 2,Messages"), tabs(two));
     assertFalse(line(two, "role=tab label=\"Result 1\"").contains("selected"), two);
     assertTrue(two.contains("label=\"3 rows changed\""), two);
-    assertTrue(status(two).contains("\"Ran in 4 ms · 3 rows changed\""), two);
+    assertTrue(status(two).contains("\"Ran in 4.0 ms · 3 rows changed\""), two);
     // Unpinned, the next run replaces it.
     c.run(
         app,
@@ -424,7 +507,7 @@ class ConsoleTest {
     assertTrue(line(ready, "#run-status").contains("\"Ready\""), ready);
     c.run(app, type(COUNT) + RUN + "snap ran\n");
     String ran = c.tree("ran");
-    assertTrue(line(ran, "#run-status").contains("\"Ran in 4 ms · 1 row\""), ran);
+    assertTrue(line(ran, "#run-status").contains("\"Ran in 4.0 ms · 1 row\""), ran);
     c.run(app, menu(SHOP.name(), "Disconnect") + SETTLE + "snap gone\n");
     String gone = c.tree("gone");
     assertTrue(line(gone, "#run-status").contains("\"Not connected\""), gone);
@@ -613,7 +696,7 @@ class ConsoleTest {
         "window \"shop-prod: shop\"\npress role=button label=\"Try again\"\nframe\n" + SETTLE
             + "snap ran\n");
     window = c.tree("shop-prod-shop-ran");
-    assertTrue(status(window).contains("\"Ran in 4 ms · 1 row\""), window);
+    assertTrue(status(window).contains("\"Ran in 4.0 ms · 1 row\""), window);
     assertFalse(window.contains("#unconnected"), window);
   }
 
@@ -636,7 +719,7 @@ class ConsoleTest {
             + "press role=button label=\"Connect\"\nframe\nadvance 1\nframe\n" + SETTLE
             + "snap ran\n");
     window = c.tree("shop-prod-shop-ran");
-    assertTrue(status(window).contains("\"Ran in 4 ms · 1 row\""), window);
+    assertTrue(status(window).contains("\"Ran in 4.0 ms · 1 row\""), window);
   }
 
   @Test
@@ -720,7 +803,7 @@ class ConsoleTest {
     assertTrue(tabs(ended).endsWith("Result 1,Result 2,Messages"), tabs(ended));
     assertTrue(near(ended, "#result-status").contains("\"250 rows ·"), ended);
     // Not a plain read, it was read to its end: two portions' time.
-    assertTrue(status(ended).contains("\"Ran in 8 ms · 250 rows · 5 rows changed\""), ended);
+    assertTrue(status(ended).contains("\"Ran in 8.0 ms · 250 rows · 5 rows changed\""), ended);
   }
 
   @Test
@@ -737,7 +820,7 @@ class ConsoleTest {
     assertTrue(failed.contains("label=\"Try again\""), failed);
     servers.heal("open " + PG + "/shop");
     c.run(app, "press #try-again\nframe\n" + SETTLE + "snap ran\n");
-    assertTrue(status(c.tree("ran")).contains("\"Ran in 4 ms · 1 row\""), c.tree("ran"));
+    assertTrue(status(c.tree("ran")).contains("\"Ran in 4.0 ms · 1 row\""), c.tree("ran"));
   }
 
   @Test
@@ -841,7 +924,7 @@ class ConsoleTest {
     assertFalse(
         servers.calls.contains("next " + PG + " " + ORDERS + " 400"), servers.calls.toString());
     c.run(app, "press #sql\nkey A control\nkey Delete\n" + type(COUNT) + RUN + "snap next\n");
-    assertTrue(status(c.tree("next")).contains("\"Ran in 4 ms · 1 row\""), c.tree("next"));
+    assertTrue(status(c.tree("next")).contains("\"Ran in 4.0 ms · 1 row\""), c.tree("next"));
     // The tree's, the console's and the estimates' connection: the session is the same.
     assertEquals(
         3, servers.calls.stream().filter(k -> k.equals("open " + PG + "/shop")).count());
@@ -924,7 +1007,7 @@ class ConsoleTest {
     assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
     var out = Files.createDirectories(Path.of(review));
     var app = console(SHOP.withColor(Color.TEAL));
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     var multi = "SELECT id, total\nFROM orders\nWHERE total > 10";
     servers.statement(multi, List.of(FakeServers.made(1000, "id: bigint", "total: numeric(12,2)")));
     var held = servers.hold("run " + PG + " " + multi);
