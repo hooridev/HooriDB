@@ -107,4 +107,27 @@ class ExplainTest {
     assertEquals(
         "Full Table Scan (ALL) on t1", plan.root().children().getFirst().title());
   }
+
+  @Test
+  void findsTheScanInAMaterializedSubquery() {
+    var json = """
+        {
+          "query_block": {
+            "table": {
+              "table_name": "d",
+              "access_type": "ALL",
+              "materialized_from_subquery": {
+                "query_block": {
+                  "table": { "table_name": "orders", "access_type": "ALL", "rows": 900 }
+                }
+              }
+            }
+          }
+        }""";
+    var plan = Explain.parse(List.of(List.of(json)), MYSQL).orElseThrow();
+    assertEquals(2, plan.warnings());
+    assertEquals(
+        "Full Table Scan (ALL) on orders",
+        plan.root().children().getFirst().children().getFirst().title());
+  }
 }

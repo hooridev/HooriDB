@@ -56,4 +56,14 @@ class ExportTest {
     var cut = new Cut("abc", java.util.OptionalLong.empty());
     assertNotNull(Export.refusal(List.of(List.of(cut)), false));
   }
+
+  @Test
+  void writesBigIntegersAsNumbersAndInfinityAsText() {
+    var row =
+        List.<List<Object>>of(List.of(new java.math.BigInteger("42"), Double.POSITIVE_INFINITY));
+    assertTrue(Export.json(List.of("n", "d"), row, Object::toString).contains("\"n\" : 42"));
+    assertEquals(
+        "INSERT INTO t (n, d) VALUES (42, 'Infinity');",
+        Export.sqlInserts("t", POSTGRESQL, List.of("n", "d"), row, Object::toString));
+  }
 }

@@ -220,10 +220,10 @@ record SqlCompletion() implements Suggestions.Strategy {
       }
     }
     // Only a projection's star: after SELECT, DISTINCT, ALL or a comma, not count(*) or a
-    // product; comments before it count as white space.
+    // product; comments, strings and quoted names before it count as white space.
     var code = new StringBuilder(statement.substring(0, replaceFrom));
     for (var piece : Statements.pieces(code.toString(), known.provider)) {
-      if (piece.kind() == Statements.Piece.Kind.COMMENT) {
+      if (piece.kind() != Statements.Piece.Kind.CODE) {
         for (int i = piece.start(); i < piece.end(); i++) {
           code.setCharAt(i, ' ');
         }
@@ -244,8 +244,22 @@ record SqlCompletion() implements Suggestions.Strategy {
         && !previous.equalsIgnoreCase("ALL")) {
       return;
     }
-    var expanded = new ArrayList<String>();
     boolean multi = context.tables().size() > 1;
+    if (qualName == null) {
+      // A bare star in parentheses, as a subquery's, would take the outer query's tables too; one
+      // over USING or NATURAL joins gives their shared columns once, which a list cannot.
+      int depth = 0;
+      for (int i = 0; i < code.length(); i++) {
+        depth += code.charAt(i) == '(' ? 1 : code.charAt(i) == ')' ? -1 : 0;
+      }
+      var words = statement.toUpperCase(java.util.Locale.ROOT);
+      if (depth > 0
+          || multi
+              && (words.matches("(?s).*\\bUSING\\b.*") || words.matches("(?s).*\\bNATURAL\\b.*"))) {
+        return;
+      }
+    }
+    var expanded = new ArrayList<String>();
     for (var ref : context.tables()) {
       if (qualName != null) {
         boolean matches = ref.alias() != null

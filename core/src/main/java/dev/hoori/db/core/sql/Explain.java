@@ -264,6 +264,9 @@ public final class Explain {
     }
     Double cost = t.has("cost_info") ? optDouble(t.get("cost_info"), "read_cost") : null;
     boolean warn = "ALL".equalsIgnoreCase(access);
+    // A derived table's own query, as MySQL materializes it, is planned within the table.
+    var inner = new ArrayList<Node>();
+    collectMySqlChildren(t.get("materialized_from_subquery"), inner);
     return new Node(
         warn ? "Full Table Scan (ALL)" : "Scan (" + access + ")",
         name,
@@ -273,7 +276,7 @@ public final class Explain {
         null,
         null,
         warn,
-        List.of());
+        List.copyOf(inner));
   }
 
   private static int countWarnings(Node node) {

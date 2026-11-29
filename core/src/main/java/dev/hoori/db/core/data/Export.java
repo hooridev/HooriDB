@@ -3,6 +3,7 @@ package dev.hoori.db.core.data;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Names;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -113,6 +114,7 @@ public final class Export {
           case Double d -> obj.put(name, d);
           case Float f -> obj.put(name, f);
           case BigDecimal d -> obj.put(name, d);
+          case BigInteger n -> obj.put(name, n);
           default -> obj.put(name, text(val, format));
         }
       }
@@ -186,6 +188,9 @@ public final class Export {
     return switch (val) {
       case null -> "NULL";
       case Boolean b -> b ? "TRUE" : "FALSE";
+      // Infinity and NaN are no SQL numbers; PostgreSQL takes them as quoted text.
+      case Double d when !Double.isFinite(d) -> "'" + d + "'";
+      case Float f when !Float.isFinite(f) -> "'" + f + "'";
       case Number n -> n.toString();
       default -> {
         var text = format.apply(val);

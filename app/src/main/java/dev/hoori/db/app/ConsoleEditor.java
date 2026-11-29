@@ -227,6 +227,8 @@ final class ConsoleEditor {
     }
     var markers = new ArrayList<CodeEditor.Marker>(statements.size());
     var folds = new ArrayList<El.Fold>();
+    int counted = 0; // lines are counted on from the statement before, which comes earlier
+    int line = 0;
     for (var stmt : statements) {
       var ran = outcomes.get(tab.text.substring(stmt.start(), stmt.end()));
       Runnable runIt = () -> tab.runStatement(s, stmt);
@@ -240,8 +242,10 @@ final class ConsoleEditor {
         markers.add(new CodeEditor.Marker(
             stmt.start(), Symbol.CHECKMARK_CIRCLE, Icon.Variant.SUCCESS, ran.tooltip(), runIt));
       }
-      int firstLine = lineOf(tab.text, stmt.start());
-      int lastLine = lineOf(tab.text, Math.max(stmt.start(), stmt.end() - 1));
+      line += lines(tab.text, counted, stmt.start());
+      counted = Math.max(counted, stmt.start());
+      int firstLine = line;
+      int lastLine = firstLine + lines(tab.text, stmt.start(), stmt.end() - 1);
       if (lastLine > firstLine) {
         folds.add(new El.Fold(firstLine, lastLine));
       }
@@ -328,7 +332,9 @@ final class ConsoleEditor {
         if (!schemaMatch) {
           continue;
         }
-      } else if (!tab.database.isEmpty()
+      }
+      // Also a qualified name: another database may have a schema and table of the same names.
+      if (!tab.database.isEmpty()
           && !table.container().database().name().equalsIgnoreCase(tab.database)) {
         continue;
       }
@@ -344,10 +350,11 @@ final class ConsoleEditor {
     return cols == null ? null : cols.stream().map(Column::name).toList();
   }
 
-  private static int lineOf(String text, int offset) {
+  /** The line breaks in {@code text} from {@code from} to before {@code to}. */
+  private static int lines(String text, int from, int to) {
     int line = 0;
-    int limit = Math.min(offset, text.length());
-    for (int i = 0; i < limit; i++) {
+    int limit = Math.min(to, text.length());
+    for (int i = from; i < limit; i++) {
       if (text.charAt(i) == '\n') {
         line++;
       }
