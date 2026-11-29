@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -35,6 +37,12 @@ final class ExplainParsers {
   private static final String BUFFER_RESULT = "buffer_result";
   private static final String WINDOWING = "windowing";
   private static final String BLOCK_NL_JOIN = "block-nl-join";
+  private static final String R_LOOPS = "r_loops";
+  private static final String R_TOTAL_TIME = "r_total_time_ms";
+  private static final String USING_JOIN_BUFFER = "using_join_buffer";
+  private static final String FILTER_PREFIX = "filter: ";
+  private static final String FILESORT_LABEL = "Filesort";
+  private static final String NEVER_EXECUTED = "(never executed)";
 
   private static final Set<String> KNOWN_MYSQL = Set.of(
       TABLE,
@@ -58,14 +66,15 @@ final class ExplainParsers {
   private static final String GROUP_PARALLEL = "Parallel";
   private static final String GROUP_COST = "Cost";
 
-  private static final Pattern TREE_LINE = Pattern.compile("^(\\s*)->\\s+(.*)$");
+  private static final Pattern TREE_LINE = Pattern.compile("^(\\s*+)->\\s++(.*+)$");
   private static final String NUMBER = "([-+]?\\d+(?:\\.\\d+)?(?:[eE][-+]?\\d+)?)";
   private static final Pattern TREE_COST =
       Pattern.compile("\\(cost=" + NUMBER + "(?:\\.\\." + NUMBER + ")?\\s+rows=" + NUMBER + "\\)");
   private static final Pattern TREE_ACTUAL = Pattern.compile("\\(actual time=" + NUMBER + "\\.\\."
       + NUMBER + "\\s+rows=" + NUMBER + "\\s+loops=(\\d+)\\)");
+  // Found, not matched: the operation is what comes before the first such "on".
   private static final Pattern TREE_RELATION =
-      Pattern.compile("^(.*?)\\s+on\\s+([\\w.$`\"-]+)(?:\\s+(.*))?$");
+      Pattern.compile("\\s++on\\s++([\\w.$`\"-]++)(?:\\s++(.*+))?+$");
 
   private ExplainParsers() {}
 
@@ -86,7 +95,7 @@ final class ExplainParsers {
       if (tree.isObject() && tree.has("query_block")) {
         var block = tree.get("query_block");
         var root = parseMySqlBlock(block);
-        var execution = optDouble(block, "r_total_time_ms");
+        var execution = optDouble(block, R_TOTAL_TIME);
         return Optional.of(finalizePlan(root, null, execution, raw, pretty, true));
       }
     } catch (Exception _) {
@@ -101,6 +110,16 @@ final class ExplainParsers {
     if (lines.isEmpty() || !TREE_LINE.matcher(lines.getFirst()).matches()) {
       return Optional.empty();
     }
+    var roots = treeRoots(lines);
+    if (roots.isEmpty()) {
+      return Optional.empty();
+    }
+    Node root = roots.size() == 1 ? roots.getFirst().toNode() : queryPlan(roots);
+    return Optional.of(finalizePlan(root, null, root.actualTimeMs(), raw, raw, false));
+  }
+
+  // The nodes at the top of the tree's lines, each with the nodes indented below it.
+  private static List<MutableTreeNode> treeRoots(List<String> lines) {
     record Frame(int indent, MutableTreeNode node) {}
     var stack = new ArrayDeque<Frame>();
     var roots = new ArrayList<MutableTreeNode>();
@@ -125,38 +144,37 @@ final class ExplainParsers {
       }
       stack.push(new Frame(indent, parsed));
     }
-    if (roots.isEmpty()) {
-      return Optional.empty();
-    }
-    Node root = roots.size() == 1
-        ? roots.getFirst().toNode()
-        : withSelf(
-            new Node(
-                "Query Plan",
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                false,
-                false,
-                List.of(),
-                List.of(),
-                roots.stream().map(MutableTreeNode::toNode).toList()),
-            false);
-    return Optional.of(finalizePlan(root, null, root.actualTimeMs(), raw, raw, false));
+    return roots;
+  }
+
+  // Several top nodes under one.
+  private static Node queryPlan(List<MutableTreeNode> roots) {
+    return withSelf(
+        new Node(
+            "Query Plan",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            false,
+            false,
+            List.of(),
+            List.of(),
+            roots.stream().map(MutableTreeNode::toNode).toList()),
+        false);
   }
 
   /** Computes self metrics, normalized shares, total buffers, and diagnostic findings for a plan. */
@@ -168,11 +186,7 @@ final class ExplainParsers {
       String formattedRaw,
       boolean json) {
     boolean analyzed = executionTimeMs != null || hasActuals(root);
-    double totalTime = executionTimeMs != null && executionTimeMs > 0
-        ? executionTimeMs
-        : root.actualTimeMs() != null && root.actualTimeMs() > 0
-            ? root.actualTimeMs()
-            : sumSelfTime(root);
+    double totalTime = totalTime(root, executionTimeMs);
     double totalCost =
         root.totalCost() != null && root.totalCost() > 0 ? root.totalCost() : sumSelfCost(root);
     var allFindings = new ArrayList<Finding>();
@@ -190,105 +204,29 @@ final class ExplainParsers {
         List.copyOf(allFindings));
   }
 
+  // The time shares are of: the execution's, else the root's, else the sum of the nodes' own.
+  private static double totalTime(Node root, Double executionTimeMs) {
+    if (executionTimeMs != null && executionTimeMs > 0) {
+      return executionTimeMs;
+    }
+    if (root.actualTimeMs() != null && root.actualTimeMs() > 0) {
+      return root.actualTimeMs();
+    }
+    return sumSelfTime(root);
+  }
+
   private static Node parsePostgresNode(JsonNode json, int parallelDivisor) {
     var op = text(json, "Node Type", "Step");
-    var relation = optText(json, "Relation Name");
-    var alias = optText(json, "Alias");
-    if (relation != null && alias != null && !alias.equals(relation)) {
-      relation = relation + " (" + alias + ")";
-    }
     var details = new ArrayList<Detail>();
     var summaryParts = new ArrayList<String>();
-    addDetail(details, GROUP_OPERATION, "Schema", optText(json, "Schema"));
-    addDetail(details, GROUP_OPERATION, "Strategy", optText(json, "Strategy"));
-    addDetail(details, GROUP_OPERATION, "Subplan", optText(json, "Subplan Name"));
-    addDetail(details, GROUP_OPERATION, "Relationship", optText(json, "Parent Relationship"));
+    addPostgresOperation(json, details, summaryParts);
+    addPostgresConditions(json, details, summaryParts);
+    addPostgresSortAndMemory(json, details);
+    var workersLaunched = addPostgresParallel(json, details);
 
-    var index = optText(json, "Index Name");
-    if (index != null) {
-      summaryParts.add("index " + index);
-      details.add(new Detail(GROUP_INDEX, "Index", index));
-    }
-    addDetail(details, GROUP_INDEX, "Scan direction", optText(json, "Scan Direction"));
-    var heapFetches = optLong(json, "Heap Fetches");
-    if (heapFetches != null) {
-      details.add(new Detail(GROUP_INDEX, "Heap fetches", formatLong(heapFetches)));
-    }
-
-    var joinType = optText(json, "Join Type");
-    if (joinType != null) {
-      summaryParts.add(joinType);
-      details.add(new Detail(GROUP_OPERATION, "Join type", joinType));
-    }
-    var filter = optText(json, "Filter");
-    if (filter != null) {
-      summaryParts.add("filter: " + filter);
-      details.add(new Detail(GROUP_CONDITIONS, "Filter", filter));
-    }
-    var indexCond = optText(json, "Index Cond");
-    if (indexCond != null) {
-      summaryParts.add("cond: " + indexCond);
-      details.add(new Detail(GROUP_CONDITIONS, "Index condition", indexCond));
-    }
-    addDetail(details, GROUP_CONDITIONS, "Hash condition", optText(json, "Hash Cond"));
-    addDetail(details, GROUP_CONDITIONS, "Merge condition", optText(json, "Merge Cond"));
-    addDetail(details, GROUP_CONDITIONS, "Join filter", optText(json, "Join Filter"));
-    addDetail(details, GROUP_CONDITIONS, "Recheck condition", optText(json, "Recheck Cond"));
-    addDetail(details, GROUP_CONDITIONS, "One-time filter", optText(json, "One-Time Filter"));
-    addArrayDetail(details, GROUP_CONDITIONS, "Group key", json.get("Group Key"));
-    addArrayDetail(details, GROUP_CONDITIONS, "Output", json.get("Output"));
-
-    addArrayDetail(details, GROUP_SORT, "Sort key", json.get("Sort Key"));
-    var sortMethod = optText(json, "Sort Method");
-    var sortSpaceType = optText(json, "Sort Space Type");
-    var sortSpaceUsed = optLong(json, "Sort Space Used");
-    addDetail(details, GROUP_SORT, "Sort method", sortMethod);
-    if (sortSpaceType != null || sortSpaceUsed != null) {
-      var space = (sortSpaceUsed != null ? formatLong(sortSpaceUsed) + " kB" : "")
-          + (sortSpaceType != null
-              ? (sortSpaceUsed != null ? " (" + sortSpaceType + ")" : sortSpaceType)
-              : "");
-      details.add(new Detail(GROUP_SORT, "Sort space", space));
-    }
-    var hashBatches = optLong(json, "Hash Batches");
-    if (hashBatches != null) {
-      details.add(new Detail(GROUP_SORT, "Hash batches", formatLong(hashBatches)));
-    }
-    var hashBuckets = optLong(json, "Hash Buckets");
-    if (hashBuckets != null) {
-      details.add(new Detail(GROUP_SORT, "Hash buckets", formatLong(hashBuckets)));
-    }
-    var peakMemory = optLong(json, "Peak Memory Usage");
-    if (peakMemory != null) {
-      details.add(new Detail(GROUP_SORT, "Peak memory", formatLong(peakMemory) + " kB"));
-    }
-
-    var workersPlanned = optLong(json, "Workers Planned");
-    var workersLaunched = optLong(json, "Workers Launched");
-    if (workersPlanned != null) {
-      details.add(new Detail(GROUP_PARALLEL, "Workers planned", formatLong(workersPlanned)));
-    }
-    if (workersLaunched != null) {
-      details.add(new Detail(GROUP_PARALLEL, "Workers launched", formatLong(workersLaunched)));
-    }
-    if (optBool(json, "Parallel Aware")) {
-      details.add(new Detail(GROUP_PARALLEL, "Parallel aware", "Yes"));
-    }
-
-    var startupCost = optDouble(json, "Startup Cost");
-    var totalCost = optDouble(json, "Total Cost");
-    var planRows = optLong(json, "Plan Rows");
-    var planWidth = optInt(json, "Plan Width");
     var actualLoops = optLong(json, "Actual Loops");
-    var rawActualStartup = optDouble(json, "Actual Startup Time");
-    var rawActualTotal = optDouble(json, "Actual Total Time");
-    var actualRows = optDouble(json, "Actual Rows");
-
     double loopFactor =
         actualLoops != null ? (double) actualLoops / Math.max(1, parallelDivisor) : 1.0;
-    Double actualStartupTime = rawActualStartup != null ? rawActualStartup * loopFactor : null;
-    Double actualTime = rawActualTotal != null ? rawActualTotal * loopFactor : null;
-
     var removed = sumOptionalLongs(
         optLong(json, "Rows Removed by Filter"),
         optLong(json, "Rows Removed by Join Filter"),
@@ -305,32 +243,26 @@ final class ExplainParsers {
         children.add(parsePostgresNode(child, childDivisor));
       }
     }
-    // A node's buffers count its children's too: only temp blocks of its own are its spill.
-    long childTemp = 0;
-    for (var child : children) {
-      if (child.buffers() != null) {
-        childTemp += child.buffers().tempRead() + child.buffers().tempWritten();
-      }
-    }
-    boolean diskSpill = "Disk".equalsIgnoreCase(sortSpaceType)
-        || (buffers != null && buffers.tempRead() + buffers.tempWritten() > childTemp)
+    var hashBatches = optLong(json, "Hash Batches");
+    boolean diskSpill = "Disk".equalsIgnoreCase(optText(json, "Sort Space Type"))
+        || spillsTempBlocks(buffers, children)
         || (hashBatches != null && hashBatches > 1);
 
     var rawNode = new Node(
         op,
-        relation,
+        postgresRelation(json),
         String.join(", ", summaryParts),
-        startupCost,
-        totalCost,
+        optDouble(json, "Startup Cost"),
+        optDouble(json, "Total Cost"),
         null,
         null,
-        planRows,
-        planWidth,
-        actualStartupTime,
-        actualTime,
+        optLong(json, "Plan Rows"),
+        optInt(json, "Plan Width"),
+        timesLoops(optDouble(json, "Actual Startup Time"), loopFactor),
+        timesLoops(optDouble(json, "Actual Total Time"), loopFactor),
         null,
         null,
-        actualRows,
+        optDouble(json, "Actual Rows"),
         actualLoops,
         removed,
         null,
@@ -341,6 +273,113 @@ final class ExplainParsers {
         List.copyOf(details),
         List.copyOf(children));
     return withSelf(rawNode, false);
+  }
+
+  // The relation with its alias where the alias differs.
+  private static String postgresRelation(JsonNode json) {
+    var relation = optText(json, "Relation Name");
+    var alias = optText(json, "Alias");
+    if (relation != null && alias != null && !alias.equals(relation)) {
+      relation = relation + " (" + alias + ")";
+    }
+    return relation;
+  }
+
+  private static Double timesLoops(Double perLoop, double loopFactor) {
+    return perLoop != null ? perLoop * loopFactor : null;
+  }
+
+  private static void addPostgresOperation(
+      JsonNode json, List<Detail> details, List<String> summaryParts) {
+    addDetail(details, GROUP_OPERATION, "Schema", optText(json, "Schema"));
+    addDetail(details, GROUP_OPERATION, "Strategy", optText(json, "Strategy"));
+    addDetail(details, GROUP_OPERATION, "Subplan", optText(json, "Subplan Name"));
+    addDetail(details, GROUP_OPERATION, "Relationship", optText(json, "Parent Relationship"));
+
+    var index = optText(json, "Index Name");
+    if (index != null) {
+      summaryParts.add("index " + index);
+      details.add(new Detail(GROUP_INDEX, GROUP_INDEX, index));
+    }
+    addDetail(details, GROUP_INDEX, "Scan direction", optText(json, "Scan Direction"));
+    addLongDetail(details, GROUP_INDEX, "Heap fetches", optLong(json, "Heap Fetches"));
+
+    var joinType = optText(json, "Join Type");
+    if (joinType != null) {
+      summaryParts.add(joinType);
+      details.add(new Detail(GROUP_OPERATION, "Join type", joinType));
+    }
+  }
+
+  private static void addPostgresConditions(
+      JsonNode json, List<Detail> details, List<String> summaryParts) {
+    var filter = optText(json, "Filter");
+    if (filter != null) {
+      summaryParts.add(FILTER_PREFIX + filter);
+      details.add(new Detail(GROUP_CONDITIONS, "Filter", filter));
+    }
+    var indexCond = optText(json, "Index Cond");
+    if (indexCond != null) {
+      summaryParts.add("cond: " + indexCond);
+      details.add(new Detail(GROUP_CONDITIONS, "Index condition", indexCond));
+    }
+    addDetail(details, GROUP_CONDITIONS, "Hash condition", optText(json, "Hash Cond"));
+    addDetail(details, GROUP_CONDITIONS, "Merge condition", optText(json, "Merge Cond"));
+    addDetail(details, GROUP_CONDITIONS, "Join filter", optText(json, "Join Filter"));
+    addDetail(details, GROUP_CONDITIONS, "Recheck condition", optText(json, "Recheck Cond"));
+    addDetail(details, GROUP_CONDITIONS, "One-time filter", optText(json, "One-Time Filter"));
+    addArrayDetail(details, GROUP_CONDITIONS, "Group key", json.get("Group Key"));
+    addArrayDetail(details, GROUP_CONDITIONS, "Output", json.get("Output"));
+  }
+
+  private static void addPostgresSortAndMemory(JsonNode json, List<Detail> details) {
+    addArrayDetail(details, GROUP_SORT, "Sort key", json.get("Sort Key"));
+    addDetail(details, GROUP_SORT, "Sort method", optText(json, "Sort Method"));
+    var sortSpaceType = optText(json, "Sort Space Type");
+    var sortSpaceUsed = optLong(json, "Sort Space Used");
+    if (sortSpaceType != null || sortSpaceUsed != null) {
+      details.add(new Detail(GROUP_SORT, "Sort space", sortSpace(sortSpaceUsed, sortSpaceType)));
+    }
+    addLongDetail(details, GROUP_SORT, "Hash batches", optLong(json, "Hash Batches"));
+    addLongDetail(details, GROUP_SORT, "Hash buckets", optLong(json, "Hash Buckets"));
+    var peakMemory = optLong(json, "Peak Memory Usage");
+    if (peakMemory != null) {
+      details.add(new Detail(GROUP_SORT, "Peak memory", formatLong(peakMemory) + " kB"));
+    }
+  }
+
+  // As "4,096 kB (Disk)", "4,096 kB" or "Disk".
+  private static String sortSpace(Long used, String type) {
+    if (used == null) {
+      return type;
+    }
+    var space = formatLong(used) + " kB";
+    return type != null ? space + " (" + type + ")" : space;
+  }
+
+  // The workers launched, which a Gather divides its children's loops by.
+  private static Long addPostgresParallel(JsonNode json, List<Detail> details) {
+    var workersLaunched = optLong(json, "Workers Launched");
+    addLongDetail(details, GROUP_PARALLEL, "Workers planned", optLong(json, "Workers Planned"));
+    addLongDetail(details, GROUP_PARALLEL, "Workers launched", workersLaunched);
+    if (optBool(json, "Parallel Aware")) {
+      details.add(new Detail(GROUP_PARALLEL, "Parallel aware", "Yes"));
+    }
+    return workersLaunched;
+  }
+
+  // A node's buffers count its children's too: only temp blocks of its own are its spill.
+  private static boolean spillsTempBlocks(Buffers buffers, List<Node> children) {
+    if (buffers == null) {
+      return false;
+    }
+    long childTemp = 0;
+    for (var child : children) {
+      if (child.buffers() != null) {
+        childTemp += child.buffers().tempRead() + child.buffers().tempWritten();
+      }
+    }
+    return buffers.tempRead() + buffers.tempWritten() > childTemp;
   }
 
   private static Buffers parsePostgresBuffers(JsonNode json) {
@@ -366,8 +405,8 @@ final class ExplainParsers {
 
   private static Node parseMySqlBlock(JsonNode block) {
     var cost = block.has(COST_INFO) ? optDouble(block.get(COST_INFO), "query_cost") : null;
-    var actualTime = optDouble(block, "r_total_time_ms");
-    var loops = optLong(block, "r_loops");
+    var actualTime = optDouble(block, R_TOTAL_TIME);
+    var loops = optLong(block, R_LOOPS);
     var details = new ArrayList<Detail>();
     var selectId = optLong(block, "select_id");
     if (selectId != null) {
@@ -413,54 +452,68 @@ final class ExplainParsers {
       into.add(parseMariaDbJoinBuffer(node.get(BLOCK_NL_JOIN)));
     }
     if (node.has(NESTED_LOOP) && node.get(NESTED_LOOP).isArray()) {
-      var joined = new ArrayList<Node>();
-      // MySQL's prefix_cost is the cost of the join so far: each table's own is its increment.
-      double previous = 0;
-      Double prefixTotal = null;
-      for (var item : node.get(NESTED_LOOP)) {
-        var table = item.get(TABLE);
-        var prefix = table != null && table.has(COST_INFO)
-            ? optDouble(table.get(COST_INFO), "prefix_cost")
-            : null;
-        if (prefix != null) {
-          joined.add(parseMySqlTable(table, prefix - previous));
-          previous = prefix;
-          prefixTotal = prefix;
-        } else {
-          collectMySqlChildren(item, joined);
-        }
-      }
-      if (joined.size() > 1) {
-        into.add(withSelf(
-            new Node(
-                "Nested Loop",
-                null,
-                null,
-                null,
-                prefixTotal != null ? prefixTotal : sumTotalCost(joined),
-                0.0,
-                null,
-                null,
-                null,
-                null,
-                sumActualTime(joined),
-                0.0,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                false,
-                false,
-                List.of(),
-                List.of(),
-                List.copyOf(joined)),
-            true));
-      } else {
-        into.addAll(joined);
+      collectMySqlNestedLoop(node.get(NESTED_LOOP), into);
+    }
+    collectMySqlOperators(node, into);
+    for (var field : node.properties()) {
+      if (!KNOWN_MYSQL.contains(field.getKey())) {
+        collectMySqlValue(field.getValue(), into);
       }
     }
+  }
+
+  // The tables joined, under a Nested Loop where they are more than one.
+  private static void collectMySqlNestedLoop(JsonNode items, List<Node> into) {
+    var joined = new ArrayList<Node>();
+    // MySQL's prefix_cost is the cost of the join so far: each table's own is its increment.
+    double previous = 0;
+    Double prefixTotal = null;
+    for (var item : items) {
+      var table = item.get(TABLE);
+      var prefix = table != null && table.has(COST_INFO)
+          ? optDouble(table.get(COST_INFO), "prefix_cost")
+          : null;
+      if (prefix != null) {
+        joined.add(parseMySqlTable(table, prefix - previous));
+        previous = prefix;
+        prefixTotal = prefix;
+      } else {
+        collectMySqlChildren(item, joined);
+      }
+    }
+    if (joined.size() > 1) {
+      into.add(withSelf(
+          new Node(
+              "Nested Loop",
+              null,
+              null,
+              null,
+              prefixTotal != null ? prefixTotal : sumTotalCost(joined),
+              0.0,
+              null,
+              null,
+              null,
+              null,
+              sumActualTime(joined),
+              0.0,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              false,
+              false,
+              List.of(),
+              List.of(),
+              List.copyOf(joined)),
+          true));
+    } else {
+      into.addAll(joined);
+    }
+  }
+
+  private static void collectMySqlOperators(JsonNode node, List<Node> into) {
     if (node.has(ORDERING)) {
       into.add(parseMySqlOperator("Sort", node.get(ORDERING), false));
     }
@@ -488,11 +541,6 @@ final class ExplainParsers {
     if (node.has(WINDOWING)) {
       into.add(parseMySqlOperator("Window", node.get(WINDOWING), false));
     }
-    for (var field : node.properties()) {
-      if (!KNOWN_MYSQL.contains(field.getKey())) {
-        collectMySqlValue(field.getValue(), into);
-      }
-    }
   }
 
   private static Node parseMySqlOperator(String op, JsonNode json, boolean alwaysTemp) {
@@ -501,8 +549,8 @@ final class ExplainParsers {
     boolean filesort = optBool(json, "using_filesort");
     boolean temp = alwaysTemp || optBool(json, "using_temporary_table");
     if (filesort) {
-      summary.add("filesort");
-      details.add(new Detail(GROUP_SORT, "Filesort", "Yes"));
+      summary.add(FILESORT);
+      details.add(new Detail(GROUP_SORT, FILESORT_LABEL, "Yes"));
     }
     if (temp) {
       summary.add("temporary table");
@@ -513,8 +561,8 @@ final class ExplainParsers {
       details.add(
           new Detail(GROUP_COST, "Sort cost", String.format(Locale.ROOT, "%.2f", sortCost)));
     }
-    var actualTime = optDouble(json, "r_total_time_ms");
-    var loops = optLong(json, "r_loops");
+    var actualTime = optDouble(json, R_TOTAL_TIME);
+    var loops = optLong(json, R_LOOPS);
     var inner = new ArrayList<Node>();
     collectMySqlChildren(json, inner);
     var node = new Node(
@@ -556,11 +604,11 @@ final class ExplainParsers {
     addDetail(details, GROUP_INDEX, "MRR type", optText(json, "mrr_type"));
     var cond = optText(json, "attached_condition");
     if (cond != null) {
-      summary.add("filter: " + cond);
+      summary.add(FILTER_PREFIX + cond);
       details.add(new Detail(GROUP_CONDITIONS, "Attached condition", cond));
     }
     // Its r_loops counts the row combinations that came in, not scans of the table.
-    var incoming = optLong(json, "r_loops");
+    var incoming = optLong(json, R_LOOPS);
     if (incoming != null) {
       details.add(new Detail(GROUP_OPERATION, "Incoming row combinations", formatLong(incoming)));
     }
@@ -571,14 +619,11 @@ final class ExplainParsers {
     }
     var unpack = optDouble(json, "r_unpack_time_ms");
     var other = optDouble(json, "r_other_time_ms");
-    Double selfTime = unpack == null && other == null
-        ? null
-        : (unpack != null ? unpack : 0.0) + (other != null ? other : 0.0);
+    var selfTime = sumOptionalDoubles(unpack, other);
     var inner = new ArrayList<Node>();
     collectMySqlChildren(json, inner);
     var innerTime = sumActualTime(inner);
-    var actualTime =
-        selfTime == null ? innerTime : selfTime + (innerTime != null ? innerTime : 0.0);
+    var actualTime = sumOptionalDoubles(selfTime, innerTime);
     // Batched Key Access joins by an index; the others find none for the join.
     boolean bka = joinType != null && joinType.startsWith("BKA");
     var node = new Node(
@@ -623,13 +668,13 @@ final class ExplainParsers {
     if (limit != null) {
       details.add(new Detail(GROUP_SORT, "Limit", formatLong(limit)));
     }
-    var actualTime = optDouble(json, "r_total_time_ms");
-    var loops = optLong(json, "r_loops");
+    var actualTime = optDouble(json, R_TOTAL_TIME);
+    var loops = optLong(json, R_LOOPS);
     var outputRows = optDouble(json, "r_output_rows");
     var inner = new ArrayList<Node>();
     collectMySqlChildren(json, inner);
     var node = new Node(
-        "Filesort",
+        FILESORT_LABEL,
         null,
         String.join(", ", summary),
         null,
@@ -668,13 +713,69 @@ final class ExplainParsers {
   // ownCost, where not null, is the table's share of its join's prefix cost.
   private static Node parseMySqlTable(JsonNode t, Double ownCost) {
     var access = text(t, "access_type", "scan");
-    var name = optText(t, "table_name");
-    var key = optText(t, "key");
-    var attachedCond = optText(t, "attached_condition");
     var details = new ArrayList<Detail>();
     var summaryParts = new ArrayList<String>();
 
     details.add(new Detail(GROUP_OPERATION, "Access type", access));
+    addMySqlTableIndex(t, details, summaryParts);
+    var attachedCond = optText(t, "attached_condition");
+    if (attachedCond != null) {
+      summaryParts.add(FILTER_PREFIX + attachedCond);
+      details.add(new Detail(GROUP_CONDITIONS, "Attached condition", attachedCond));
+    }
+    addDetail(details, GROUP_OPERATION, "Message", optText(t, "message"));
+    boolean joinBuffer = addMySqlTableExtras(t, details, summaryParts);
+
+    var rows = optLong(t, "rows_examined_per_scan");
+    if (rows == null) {
+      rows = optLong(t, "rows");
+    }
+    var filtered = optDouble(t, "r_filtered");
+    if (filtered == null) {
+      filtered = optDouble(t, "filtered");
+    }
+    var actualTime = optDouble(t, R_TOTAL_TIME);
+    if (actualTime == null) {
+      actualTime = optDouble(t, "r_table_time_ms");
+    }
+    var costs = mySqlTableCosts(t, ownCost, details);
+
+    var inner = new ArrayList<Node>();
+    collectMySqlChildren(t.get("materialized_from_subquery"), inner);
+    collectMySqlChildren(t.get("materialized"), inner);
+    if (t.has("attached_subqueries")) {
+      collectMySqlValue(t.get("attached_subqueries"), inner);
+    }
+
+    return new Node(
+        "ALL".equalsIgnoreCase(access) ? "Full Table Scan (ALL)" : "Scan (" + access + ")",
+        optText(t, "table_name"),
+        String.join(", ", summaryParts),
+        null,
+        costs.total(),
+        costs.self(),
+        null,
+        rows,
+        null,
+        null,
+        actualTime,
+        actualTime,
+        null,
+        optDouble(t, "r_rows"),
+        optLong(t, R_LOOPS),
+        null,
+        filtered,
+        null,
+        false, // a temporary table may stay in memory: no evidence of a spill
+        joinBuffer,
+        List.of(),
+        List.copyOf(details),
+        List.copyOf(inner));
+  }
+
+  private static void addMySqlTableIndex(
+      JsonNode t, List<Detail> details, List<String> summaryParts) {
+    var key = optText(t, "key");
     if (key != null) {
       summaryParts.add("key " + key);
       details.add(new Detail(GROUP_INDEX, "Key", key));
@@ -687,44 +788,32 @@ final class ExplainParsers {
       summaryParts.add("covering index");
       details.add(new Detail(GROUP_INDEX, "Covering index", "Yes"));
     }
-    if (attachedCond != null) {
-      summaryParts.add("filter: " + attachedCond);
-      details.add(new Detail(GROUP_CONDITIONS, "Attached condition", attachedCond));
-    }
-    addDetail(details, GROUP_OPERATION, "Message", optText(t, "message"));
+  }
 
-    boolean filesort = optBool(t, "using_filesort");
-    boolean temp = optBool(t, "using_temporary_table");
-    boolean joinBuffer = optText(t, "using_join_buffer") != null || optBool(t, "using_join_buffer");
-    if (filesort) {
-      summaryParts.add("filesort");
-      details.add(new Detail(GROUP_SORT, "Filesort", "Yes"));
+  // Filesort, temporary table and join buffer; whether it joins through a join buffer.
+  private static boolean addMySqlTableExtras(
+      JsonNode t, List<Detail> details, List<String> summaryParts) {
+    if (optBool(t, "using_filesort")) {
+      summaryParts.add(FILESORT);
+      details.add(new Detail(GROUP_SORT, FILESORT_LABEL, "Yes"));
     }
-    if (temp) {
+    if (optBool(t, "using_temporary_table")) {
       summaryParts.add("temporary table");
       details.add(new Detail(GROUP_SORT, "Temporary table", "Yes"));
     }
-    var joinBufText = optText(t, "using_join_buffer");
+    var joinBufText = optText(t, USING_JOIN_BUFFER);
+    boolean joinBuffer = joinBufText != null || optBool(t, USING_JOIN_BUFFER);
     if (joinBuffer) {
       summaryParts.add("join buffer");
       details.add(new Detail(GROUP_SORT, "Join buffer", joinBufText != null ? joinBufText : "Yes"));
     }
+    return joinBuffer;
+  }
 
-    var rows = optLong(t, "rows_examined_per_scan");
-    if (rows == null) {
-      rows = optLong(t, "rows");
-    }
-    var filtered = optDouble(t, "r_filtered");
-    if (filtered == null) {
-      filtered = optDouble(t, "filtered");
-    }
-    var actualRows = optDouble(t, "r_rows");
-    var actualLoops = optLong(t, "r_loops");
-    var actualTime = optDouble(t, "r_total_time_ms");
-    if (actualTime == null) {
-      actualTime = optDouble(t, "r_table_time_ms");
-    }
+  private record Costs(Double self, Double total) {}
 
+  // The table's own cost and its total, with cost_info's parts as details.
+  private static Costs mySqlTableCosts(JsonNode t, Double ownCost, List<Detail> details) {
     Double selfCost = null;
     Double totalCost = null;
     if (t.has(COST_INFO)) {
@@ -732,125 +821,75 @@ final class ExplainParsers {
       var readCost = optDouble(ci, "read_cost");
       var evalCost = optDouble(ci, "eval_cost");
       var prefixCost = optDouble(ci, "prefix_cost");
-      if (readCost != null) {
-        details.add(
-            new Detail(GROUP_COST, "Read cost", String.format(Locale.ROOT, "%.2f", readCost)));
-      }
-      if (evalCost != null) {
-        details.add(
-            new Detail(GROUP_COST, "Eval cost", String.format(Locale.ROOT, "%.2f", evalCost)));
-      }
-      if (prefixCost != null) {
-        details.add(
-            new Detail(GROUP_COST, "Prefix cost", String.format(Locale.ROOT, "%.2f", prefixCost)));
-      }
+      addCostDetail(details, "Read cost", readCost);
+      addCostDetail(details, "Eval cost", evalCost);
+      addCostDetail(details, "Prefix cost", prefixCost);
       addDetail(details, GROUP_COST, "Data read per join", optText(ci, "data_read_per_join"));
-      if (readCost != null || evalCost != null) {
-        selfCost = (readCost != null ? readCost : 0.0) + (evalCost != null ? evalCost : 0.0);
-      }
+      selfCost = sumOptionalDoubles(readCost, evalCost);
       totalCost = prefixCost != null ? prefixCost : selfCost;
     }
     if (ownCost != null) {
-      selfCost = ownCost;
-      totalCost = ownCost; // its prefix cost, the join's so far, stays a detail
+      // Its prefix cost, the join's so far, stays a detail.
+      return new Costs(ownCost, ownCost);
     }
-
-    boolean fullTable = "ALL".equalsIgnoreCase(access);
-    var inner = new ArrayList<Node>();
-    collectMySqlChildren(t.get("materialized_from_subquery"), inner);
-    collectMySqlChildren(t.get("materialized"), inner);
-    if (t.has("attached_subqueries")) {
-      collectMySqlValue(t.get("attached_subqueries"), inner);
-    }
-
-    return new Node(
-        fullTable ? "Full Table Scan (ALL)" : "Scan (" + access + ")",
-        name,
-        String.join(", ", summaryParts),
-        null,
-        totalCost,
-        selfCost,
-        null,
-        rows,
-        null,
-        null,
-        actualTime,
-        actualTime,
-        null,
-        actualRows,
-        actualLoops,
-        null,
-        filtered,
-        null,
-        false, // a temporary table may stay in memory: no evidence of a spill
-        joinBuffer,
-        List.of(),
-        List.copyOf(details),
-        List.copyOf(inner));
+    return new Costs(selfCost, totalCost);
   }
 
+  private static void addCostDetail(List<Detail> details, String name, Double cost) {
+    if (cost != null) {
+      details.add(new Detail(GROUP_COST, name, String.format(Locale.ROOT, "%.2f", cost)));
+    }
+  }
+
+  // A tree line's estimate: its cost, startup to total, and the rows it gives.
+  private record TreeCost(Double startup, Double total, Long rows) {
+    static final TreeCost NONE = new TreeCost(null, null, null);
+  }
+
+  // A tree line's measures over all its loops; its rows an average per loop.
+  private record TreeActual(Double startup, Double total, Double rows, Long loops) {
+    static final TreeActual NONE = new TreeActual(null, null, null, null);
+  }
+
+  // A tree line's operation, with the relation it reads and what else it says.
+  private record TreeLabel(
+      String operation, String relation, String detail, List<Detail> details) {}
+
   private static final class MutableTreeNode {
-    final String operation;
-    final String relation;
-    final String detail;
-    final Double startupCost;
-    final Double totalCost;
-    final Long planRows;
-    final Double actualStartupTimeMs;
-    final Double actualTimeMs;
-    final Double actualRows;
-    final Long actualLoops;
-    final List<Detail> details;
+    final TreeLabel label;
+    final TreeCost cost;
+    final TreeActual actual;
     final List<String> extraLines = new ArrayList<>();
     final List<MutableTreeNode> children = new ArrayList<>();
 
-    MutableTreeNode(
-        String operation,
-        String relation,
-        String detail,
-        Double startupCost,
-        Double totalCost,
-        Long planRows,
-        Double actualStartupTimeMs,
-        Double actualTimeMs,
-        Double actualRows,
-        Long actualLoops,
-        List<Detail> details) {
-      this.operation = operation;
-      this.relation = relation;
-      this.detail = detail;
-      this.startupCost = startupCost;
-      this.totalCost = totalCost;
-      this.planRows = planRows;
-      this.actualStartupTimeMs = actualStartupTimeMs;
-      this.actualTimeMs = actualTimeMs;
-      this.actualRows = actualRows;
-      this.actualLoops = actualLoops;
-      this.details = details;
+    MutableTreeNode(TreeLabel label, TreeCost cost, TreeActual actual) {
+      this.label = label;
+      this.cost = cost;
+      this.actual = actual;
     }
 
     Node toNode() {
-      var allDetails = new ArrayList<>(details);
+      var allDetails = new ArrayList<>(label.details());
       if (!extraLines.isEmpty()) {
         allDetails.add(new Detail(GROUP_CONDITIONS, "Details", String.join(" ", extraLines)));
       }
       var kids = children.stream().map(MutableTreeNode::toNode).toList();
       var node = new Node(
-          operation,
-          relation,
-          detail,
-          startupCost,
-          totalCost,
+          label.operation(),
+          label.relation(),
+          label.detail(),
+          cost.startup(),
+          cost.total(),
           null,
           null,
-          planRows,
+          cost.rows(),
           null,
-          actualStartupTimeMs,
-          actualTimeMs,
+          actual.startup(),
+          actual.total(),
           null,
           null,
-          actualRows,
-          actualLoops,
+          actual.rows(),
+          actual.loops(),
           null,
           null,
           null,
@@ -864,47 +903,46 @@ final class ExplainParsers {
   }
 
   private static MutableTreeNode parseTreeLine(String body) {
-    Double startupCost = null;
-    Double totalCost = null;
-    Long planRows = null;
-    Double actualStartup = null;
-    Double actualTotal = null;
-    Double actualRows = null;
-    Long actualLoops = null;
-
     var desc = body;
+    var actual = TreeActual.NONE;
     var actualMatcher = TREE_ACTUAL.matcher(desc);
     if (actualMatcher.find()) {
-      double startPerLoop = parseDoubleSafe(actualMatcher.group(1));
-      double totalPerLoop = parseDoubleSafe(actualMatcher.group(2));
-      actualRows = parseDoubleSafe(actualMatcher.group(3)); // an average, as 0.1 over 1000 loops
-      actualLoops = Long.parseLong(actualMatcher.group(4));
-      actualStartup = startPerLoop * actualLoops;
-      actualTotal = totalPerLoop * actualLoops;
-      desc =
-          (desc.substring(0, actualMatcher.start()) + desc.substring(actualMatcher.end())).strip();
-    } else if (desc.contains("(never executed)")) {
-      actualRows = 0.0;
-      actualLoops = 0L;
-      actualTotal = 0.0;
-      desc = desc.replace("(never executed)", "").strip();
+      actual = treeActual(actualMatcher);
+      desc = without(desc, actualMatcher);
+    } else if (desc.contains(NEVER_EXECUTED)) {
+      actual = new TreeActual(null, 0.0, 0.0, 0L);
+      desc = desc.replace(NEVER_EXECUTED, "").strip();
     }
+    var cost = TreeCost.NONE;
     var costMatcher = TREE_COST.matcher(desc);
     if (costMatcher.find()) {
-      if (costMatcher.group(2) != null) {
-        startupCost = parseDoubleSafe(costMatcher.group(1));
-        totalCost = parseDoubleSafe(costMatcher.group(2));
-      } else {
-        totalCost = parseDoubleSafe(costMatcher.group(1));
-      }
-      planRows = Math.round(parseDoubleSafe(costMatcher.group(3)));
-      desc = (desc.substring(0, costMatcher.start()) + desc.substring(costMatcher.end())).strip();
+      cost = treeCost(costMatcher);
+      desc = without(desc, costMatcher);
     }
+    return new MutableTreeNode(treeLabel(desc), cost, actual);
+  }
 
-    String operation = desc;
-    String relation = null;
-    String detail = null;
-    var details = new ArrayList<Detail>();
+  // The text without what the matcher found.
+  private static String without(String desc, Matcher found) {
+    return (desc.substring(0, found.start()) + desc.substring(found.end())).strip();
+  }
+
+  private static TreeActual treeActual(Matcher m) {
+    double startPerLoop = parseDoubleSafe(m.group(1));
+    double totalPerLoop = parseDoubleSafe(m.group(2));
+    var rows = parseDoubleSafe(m.group(3)); // an average, as 0.1 over 1000 loops
+    long loops = Long.parseLong(m.group(4));
+    return new TreeActual(startPerLoop * loops, totalPerLoop * loops, rows, loops);
+  }
+
+  private static TreeCost treeCost(Matcher m) {
+    long rows = Math.round(parseDoubleSafe(m.group(3)));
+    return m.group(2) != null
+        ? new TreeCost(parseDoubleSafe(m.group(1)), parseDoubleSafe(m.group(2)), rows)
+        : new TreeCost(null, parseDoubleSafe(m.group(1)), rows);
+  }
+
+  private static TreeLabel treeLabel(String desc) {
     int colon = desc.indexOf(':');
     if (colon > 0
         && (desc.startsWith("Filter:")
@@ -912,55 +950,33 @@ final class ExplainParsers {
             || desc.startsWith("Limit:")
             || desc.startsWith("Aggregate:")
             || desc.startsWith("Group aggregate:"))) {
-      operation = desc.substring(0, colon).strip();
-      detail = desc.substring(colon + 1).strip();
-      details.add(new Detail(GROUP_CONDITIONS, operation, detail));
-    } else {
-      var relMatcher = TREE_RELATION.matcher(desc);
-      if (relMatcher.matches()) {
-        operation = relMatcher.group(1).strip();
-        relation = relMatcher.group(2).strip();
-        if (relMatcher.group(3) != null && !relMatcher.group(3).isBlank()) {
-          detail = relMatcher.group(3).strip();
-          details.add(new Detail(GROUP_INDEX, "Access", detail));
-        }
-      }
+      var operation = desc.substring(0, colon).strip();
+      var detail = desc.substring(colon + 1).strip();
+      return new TreeLabel(
+          operation, null, detail, List.of(new Detail(GROUP_CONDITIONS, operation, detail)));
     }
-    return new MutableTreeNode(
-        operation,
-        relation,
-        detail,
-        startupCost,
-        totalCost,
-        planRows,
-        actualStartup,
-        actualTotal,
-        actualRows,
-        actualLoops,
-        details);
+    var relMatcher = TREE_RELATION.matcher(desc);
+    if (!relMatcher.find()) {
+      return new TreeLabel(desc, null, null, List.of());
+    }
+    var operation = desc.substring(0, relMatcher.start()).strip();
+    var relation = relMatcher.group(1).strip();
+    var access = relMatcher.group(2);
+    if (access == null || access.isBlank()) {
+      return new TreeLabel(operation, relation, null, List.of());
+    }
+    var detail = access.strip();
+    return new TreeLabel(
+        operation, relation, detail, List.of(new Detail(GROUP_INDEX, "Access", detail)));
   }
 
   private static Node withSelf(Node node, boolean keepExistingSelf) {
-    Double selfCost = keepExistingSelf && node.selfCost() != null ? node.selfCost() : null;
-    if (selfCost == null && node.totalCost() != null) {
-      double kidsCost = 0;
-      for (var c : node.children()) {
-        if (c.totalCost() != null) {
-          kidsCost += c.totalCost();
-        }
-      }
-      selfCost = Math.max(0.0, node.totalCost() - kidsCost);
-    }
-    Double selfTime = keepExistingSelf && node.selfTimeMs() != null ? node.selfTimeMs() : null;
-    if (selfTime == null && node.actualTimeMs() != null) {
-      double kidsTime = 0;
-      for (var c : node.children()) {
-        if (c.actualTimeMs() != null) {
-          kidsTime += c.actualTimeMs();
-        }
-      }
-      selfTime = Math.max(0.0, node.actualTimeMs() - kidsTime);
-    }
+    var selfCost = keepExistingSelf && node.selfCost() != null
+        ? node.selfCost()
+        : exclusive(node.totalCost(), node.children(), Node::totalCost);
+    var selfTime = keepExistingSelf && node.selfTimeMs() != null
+        ? node.selfTimeMs()
+        : exclusive(node.actualTimeMs(), node.children(), Node::actualTimeMs);
     return new Node(
         node.operation(),
         node.relation(),
@@ -987,13 +1003,28 @@ final class ExplainParsers {
         node.children());
   }
 
+  // What of the total is the node's own, past its children's; null without a total.
+  private static Double exclusive(Double total, List<Node> children, Function<Node, Double> of) {
+    if (total == null) {
+      return null;
+    }
+    double kids = 0;
+    for (var c : children) {
+      var value = of.apply(c);
+      if (value != null) {
+        kids += value;
+      }
+    }
+    return Math.max(0.0, total - kids);
+  }
+
   private static Node applySharesAndFindings(
       Node node, double totalTime, double totalCost, List<Finding> allFindings) {
     Double timeShare = node.selfTimeMs() != null && totalTime > 0
-        ? Math.min(1.0, Math.max(0.0, node.selfTimeMs() / totalTime))
+        ? Math.clamp(node.selfTimeMs() / totalTime, 0.0, 1.0)
         : null;
     Double costShare = node.selfCost() != null && totalCost > 0
-        ? Math.min(1.0, Math.max(0.0, node.selfCost() / totalCost))
+        ? Math.clamp(node.selfCost() / totalCost, 0.0, 1.0)
         : null;
     var children = node.children().stream()
         .map(c -> applySharesAndFindings(c, totalTime, totalCost, allFindings))
@@ -1152,9 +1183,8 @@ final class ExplainParsers {
 
   private static void diagnoseFilterDiscard(Node node, List<Finding> findings) {
     // PostgreSQL removes rows per loop, as it keeps them: both over all loops here.
-    long removed = node.rowsRemovedByFilter() == null
-        ? 0L
-        : node.rowsRemovedByFilter() * (node.actualLoops() != null ? node.actualLoops() : 1L);
+    long loops = node.actualLoops() != null ? node.actualLoops() : 1L;
+    long removed = node.rowsRemovedByFilter() != null ? node.rowsRemovedByFilter() * loops : 0L;
     if (removed >= 1_000) {
       long kept = node.totalActualRows() != null ? node.totalActualRows() : 0L;
       if (removed >= 10L * Math.max(1L, kept)) {
@@ -1277,6 +1307,12 @@ final class ExplainParsers {
     }
   }
 
+  private static void addLongDetail(List<Detail> list, String group, String name, Long value) {
+    if (value != null) {
+      list.add(new Detail(group, name, formatLong(value)));
+    }
+  }
+
   private static void addArrayDetail(List<Detail> list, String group, String name, JsonNode arr) {
     if (arr == null || !arr.isArray() || arr.isEmpty()) {
       return;
@@ -1353,6 +1389,18 @@ final class ExplainParsers {
 
   private static Long sumOptionalLongs(Long... values) {
     long sum = 0;
+    boolean any = false;
+    for (var v : values) {
+      if (v != null) {
+        sum += v;
+        any = true;
+      }
+    }
+    return any ? sum : null;
+  }
+
+  private static Double sumOptionalDoubles(Double... values) {
+    double sum = 0;
     boolean any = false;
     for (var v : values) {
       if (v != null) {

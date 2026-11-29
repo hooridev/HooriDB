@@ -52,6 +52,10 @@ final class PlanView {
   }
 
   private static final Split.Position DEFAULT_SPLIT = Split.Position.share(0.58f);
+  private static final String MS = "%.2f ms";
+  private static final String COST = "%.2f";
+  private static final String COUNT = "%,d";
+  private static final String PERCENT = "%.1f%%";
 
   /** Mutable UI state of one execution plan output. */
   static final class State {
@@ -95,8 +99,7 @@ final class PlanView {
                 .label("Raw execution plan"))
             .grow(1);
     };
-    var copyLabel =
-        state.mode == Mode.TEXT ? "Copy plan text" : plan.json() ? "Copy plan JSON" : "Copy plan";
+    var copyLabel = copyLabel(state.mode, plan);
     var copyText = state.mode == Mode.TEXT ? plan.asText() : plan.formattedRaw();
     El copy = Tooltip.tooltip(
         Button.icon(Button.Variant.GHOST, Symbol.COPY, copyLabel, () -> {
@@ -117,6 +120,13 @@ final class PlanView {
             Label.label(Label.Variant.MUTED, ConsoleTab.brief(statement)).ellipsis(),
             switcher(state),
             actions));
+  }
+
+  private static String copyLabel(Mode mode, Explain.Plan plan) {
+    if (mode == Mode.TEXT) {
+      return "Copy plan text";
+    }
+    return plan.json() ? "Copy plan JSON" : "Copy plan";
   }
 
   private static El header(Explain.Plan plan, State state, PlanItem hottest, boolean rolledBack) {
@@ -251,15 +261,8 @@ final class PlanView {
     var share = node.primaryShare();
     if (share != null) {
       String shareTitle = node.timeShare() != null ? "Self time share" : "Self cost share";
-      String shareValue = node.timeShare() != null && node.selfTimeMs() != null
-          ? String.format(Locale.ROOT, "%.1f%% · %.2f ms", share * 100.0, node.selfTimeMs())
-          : node.selfCost() != null
-              ? String.format(Locale.ROOT, "%.1f%% · %.1f", share * 100.0, node.selfCost())
-              : String.format(Locale.ROOT, "%.1f%%", share * 100.0);
-      var barState = share >= 0.50
-          ? Progress.State.ERROR
-          : share >= 0.25 ? Progress.State.PAUSED : Progress.State.NORMAL;
-      content.child(Progress.labeled(shareTitle, share, shareValue, barState).key("plan-share"));
+      content.child(Progress.labeled(shareTitle, share, shareValue(node, share), shareBar(share))
+          .key("plan-share"));
     }
 
     for (var finding : node.findings()) {
@@ -282,110 +285,33 @@ final class PlanView {
         .child(content.scroll().grow(1).minSize(0, 0));
   }
 
-  private static List<Properties.Group> propertyGroups(Explain.Node node) {
-    var groups = new ArrayList<Properties.Group>();
-    var timingCost = new ArrayList<Properties.Property>();
-    if (node.selfTimeMs() != null) {
-      timingCost.add(Properties.property(
-          "Self time", String.format(Locale.ROOT, "%.2f ms", node.selfTimeMs())));
-    }
-    if (node.actualTimeMs() != null) {
-      timingCost.add(Properties.property(
-          "Total time", String.format(Locale.ROOT, "%.2f ms", node.actualTimeMs())));
-    }
-    if (node.actualStartupTimeMs() != null) {
-      timingCost.add(Properties.property(
-          "Startup time", String.format(Locale.ROOT, "%.2f ms", node.actualStartupTimeMs())));
+  // The share with the self time it is of, else the self cost.
+  private static String shareValue(Explain.Node node, double share) {
+    var percent = String.format(Locale.ROOT, PERCENT, share * 100.0);
+    if (node.timeShare() != null && node.selfTimeMs() != null) {
+      return percent + String.format(Locale.ROOT, " · " + MS, node.selfTimeMs());
     }
     if (node.selfCost() != null) {
-      timingCost.add(
-          Properties.property("Self cost", String.format(Locale.ROOT, "%.2f", node.selfCost())));
+      return percent + String.format(Locale.ROOT, " · %.1f", node.selfCost());
     }
-    if (node.totalCost() != null) {
-      timingCost.add(
-          Properties.property("Total cost", String.format(Locale.ROOT, "%.2f", node.totalCost())));
-    }
-    if (node.startupCost() != null) {
-      timingCost.add(Properties.property(
-          "Startup cost", String.format(Locale.ROOT, "%.2f", node.startupCost())));
-    }
-    if (!timingCost.isEmpty()) {
-      groups.add(Properties.group("Timing & Cost", timingCost));
-    }
+    return percent;
+  }
 
-    var rows = new ArrayList<Properties.Property>();
-    if (node.planRows() != null) {
-      rows.add(Properties.property(
-          "Estimated rows", String.format(Locale.ROOT, "%,d", node.planRows())));
+  private static Progress.State shareBar(double share) {
+    if (share >= 0.50) {
+      return Progress.State.ERROR;
     }
-    if (node.actualRows() != null) {
-      var total = node.totalActualRows();
-      var text = node.actualLoops() != null && node.actualLoops() > 1
-          ? String.format(Locale.ROOT, "%,d (%,.2f / loop)", total, node.actualRows())
-          : String.format(Locale.ROOT, "%,d", total);
-      rows.add(Properties.property("Actual rows", text));
-    }
-    if (node.actualLoops() != null) {
-      rows.add(Properties.property("Loops", String.format(Locale.ROOT, "%,d", node.actualLoops())));
-    }
-    if (node.planRows() != null && node.actualRows() != null) {
-      var ratioText = estimateAccuracy(node.planRows(), node.actualRows());
-      if (ratioText != null) {
-        rows.add(Properties.property("Estimate accuracy", ratioText));
-      }
-    }
-    if (node.rowsRemovedByFilter() != null) {
-      rows.add(Properties.property(
-          "Removed by filter", String.format(Locale.ROOT, "%,d", node.rowsRemovedByFilter())));
-    }
-    if (node.filteredPercent() != null) {
-      rows.add(Properties.property(
-          "Filtered", String.format(Locale.ROOT, "%.1f%%", node.filteredPercent())));
-    }
-    if (node.planWidth() != null) {
-      rows.add(Properties.property("Row width", node.planWidth() + " bytes"));
-    }
-    if (!rows.isEmpty()) {
-      groups.add(Properties.group("Rows", rows));
-    }
+    return share >= 0.25 ? Progress.State.PAUSED : Progress.State.NORMAL;
+  }
 
+  private static List<Properties.Group> propertyGroups(Explain.Node node) {
+    var groups = new ArrayList<Properties.Group>();
+    addGroup(groups, "Timing & Cost", timingAndCost(node));
+    addGroup(groups, "Rows", rows(node));
     var buffers = node.buffers();
     if (buffers != null && buffers.any()) {
-      var bufProps = new ArrayList<Properties.Property>();
-      if (buffers.cacheHitRatio() != null) {
-        bufProps.add(Properties.property(
-            "Cache hit ratio",
-            String.format(Locale.ROOT, "%.1f%%", buffers.cacheHitRatio() * 100)));
-      }
-      if (buffers.sharedHit() > 0) {
-        bufProps.add(Properties.property(
-            "Shared hit", String.format(Locale.ROOT, "%,d blocks", buffers.sharedHit())));
-      }
-      if (buffers.sharedRead() > 0) {
-        bufProps.add(Properties.property(
-            "Shared read", String.format(Locale.ROOT, "%,d blocks", buffers.sharedRead())));
-      }
-      if (buffers.sharedDirtied() > 0) {
-        bufProps.add(Properties.property(
-            "Shared dirtied", String.format(Locale.ROOT, "%,d blocks", buffers.sharedDirtied())));
-      }
-      if (buffers.sharedWritten() > 0) {
-        bufProps.add(Properties.property(
-            "Shared written", String.format(Locale.ROOT, "%,d blocks", buffers.sharedWritten())));
-      }
-      if (buffers.tempRead() > 0) {
-        bufProps.add(Properties.property(
-            "Temp read", String.format(Locale.ROOT, "%,d blocks", buffers.tempRead())));
-      }
-      if (buffers.tempWritten() > 0) {
-        bufProps.add(Properties.property(
-            "Temp written", String.format(Locale.ROOT, "%,d blocks", buffers.tempWritten())));
-      }
-      if (!bufProps.isEmpty()) {
-        groups.add(Properties.group("Buffers", bufProps));
-      }
+      addGroup(groups, "Buffers", buffers(buffers));
     }
-
     var byGroup = new LinkedHashMap<String, List<Properties.Property>>();
     for (var d : node.details()) {
       byGroup
@@ -396,6 +322,77 @@ final class PlanView {
       groups.add(Properties.group(entry.getKey(), entry.getValue()));
     }
     return groups;
+  }
+
+  private static void addGroup(
+      List<Properties.Group> groups, String title, List<Properties.Property> properties) {
+    if (!properties.isEmpty()) {
+      groups.add(Properties.group(title, properties));
+    }
+  }
+
+  // A property of the value in the format, where there is a value.
+  private static void add(
+      List<Properties.Property> into, String name, String format, Object value) {
+    if (value != null) {
+      into.add(Properties.property(name, String.format(Locale.ROOT, format, value)));
+    }
+  }
+
+  private static List<Properties.Property> timingAndCost(Explain.Node node) {
+    var timingCost = new ArrayList<Properties.Property>();
+    add(timingCost, "Self time", MS, node.selfTimeMs());
+    add(timingCost, "Total time", MS, node.actualTimeMs());
+    add(timingCost, "Startup time", MS, node.actualStartupTimeMs());
+    add(timingCost, "Self cost", COST, node.selfCost());
+    add(timingCost, "Total cost", COST, node.totalCost());
+    add(timingCost, "Startup cost", COST, node.startupCost());
+    return timingCost;
+  }
+
+  private static List<Properties.Property> rows(Explain.Node node) {
+    var rows = new ArrayList<Properties.Property>();
+    add(rows, "Estimated rows", COUNT, node.planRows());
+    if (node.actualRows() != null) {
+      var total = node.totalActualRows();
+      var text = node.actualLoops() != null && node.actualLoops() > 1
+          ? String.format(Locale.ROOT, "%,d (%,.2f / loop)", total, node.actualRows())
+          : String.format(Locale.ROOT, COUNT, total);
+      rows.add(Properties.property("Actual rows", text));
+    }
+    add(rows, "Loops", COUNT, node.actualLoops());
+    if (node.planRows() != null && node.actualRows() != null) {
+      var ratioText = estimateAccuracy(node.planRows(), node.actualRows());
+      if (ratioText != null) {
+        rows.add(Properties.property("Estimate accuracy", ratioText));
+      }
+    }
+    add(rows, "Removed by filter", COUNT, node.rowsRemovedByFilter());
+    add(rows, "Filtered", PERCENT, node.filteredPercent());
+    if (node.planWidth() != null) {
+      rows.add(Properties.property("Row width", node.planWidth() + " bytes"));
+    }
+    return rows;
+  }
+
+  private static List<Properties.Property> buffers(Explain.Buffers buffers) {
+    var bufProps = new ArrayList<Properties.Property>();
+    if (buffers.cacheHitRatio() != null) {
+      add(bufProps, "Cache hit ratio", PERCENT, buffers.cacheHitRatio() * 100);
+    }
+    addBlocks(bufProps, "Shared hit", buffers.sharedHit());
+    addBlocks(bufProps, "Shared read", buffers.sharedRead());
+    addBlocks(bufProps, "Shared dirtied", buffers.sharedDirtied());
+    addBlocks(bufProps, "Shared written", buffers.sharedWritten());
+    addBlocks(bufProps, "Temp read", buffers.tempRead());
+    addBlocks(bufProps, "Temp written", buffers.tempWritten());
+    return bufProps;
+  }
+
+  private static void addBlocks(List<Properties.Property> into, String name, long blocks) {
+    if (blocks > 0) {
+      add(into, name, "%,d blocks", blocks);
+    }
   }
 
   // Per loop, unrounded: an average below one row, as 0.1, is compared as it is; no row at all

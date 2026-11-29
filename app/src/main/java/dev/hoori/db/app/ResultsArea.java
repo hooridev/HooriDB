@@ -62,15 +62,21 @@ final class ResultsArea {
     this.tab = tab;
   }
 
+  // What the console waits for: its connection, a plan or a run.
+  private String busyMessage() {
+    if (tab.activity instanceof ConsoleTab.Waiting || tab.explainWaiting()) {
+      return "Connecting…";
+    }
+    return tab.explaining() && !tab.working() ? "Explaining…" : "Running…";
+  }
+
   /** The results of the last runs in tabs, with Messages; what went wrong above them. */
   El view(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
     El note = note(s);
     boolean none = tab.outputs.isEmpty() && tab.log.isEmpty();
     if (none && (tab.working() || tab.explaining())) {
-      var message = tab.activity instanceof ConsoleTab.Waiting || tab.explainWaiting()
-          ? "Connecting…"
-          : tab.explaining() && !tab.working() ? "Explaining…" : "Running…";
+      var message = busyMessage();
       return col()
           .grow(1)
           .center()

@@ -159,8 +159,8 @@ public final class MySql extends MySqlFamily {
       return "EXPLAIN FORMAT=TREE " + sql;
     }
 
-    // MySQL 9.5 and later give JSON of version 2 by default, which the plan view does not read;
-    // the tree, as the estimate asks for it, reads the same on every version.
+    // MySQL 9.5 and later give JSON of version 2 by default, which the plan view does not read.
+    // The tree, as the estimate asks for it, reads the same on every version.
     @Override
     public String explainJson(String sql) {
       return explain(sql);

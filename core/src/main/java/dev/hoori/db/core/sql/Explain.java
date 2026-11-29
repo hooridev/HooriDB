@@ -176,35 +176,44 @@ public final class Explain {
       if (share != null && share >= 0.005) {
         parts.add(String.format(Locale.ROOT, "%.0f%%", share * 100.0));
       }
-      if (selfTimeMs != null && actualTimeMs != null) {
-        if (actualTimeMs - selfTimeMs >= 0.05) {
-          parts.add(
-              String.format(Locale.ROOT, "%.2f ms (total %.2f ms)", selfTimeMs, actualTimeMs));
-        } else {
-          parts.add(String.format(Locale.ROOT, "%.2f ms", actualTimeMs));
-        }
-      } else if (actualTimeMs != null) {
-        parts.add(String.format(Locale.ROOT, "%.2f ms", actualTimeMs));
-      } else if (totalCost != null) {
-        if (selfCost != null && totalCost - selfCost >= 0.5) {
-          parts.add(String.format(Locale.ROOT, "self %.1f / cost %.1f", selfCost, totalCost));
-        } else {
-          parts.add(String.format(Locale.ROOT, "cost %.1f", totalCost));
-        }
+      var timeOrCost = timeOrCost();
+      if (timeOrCost != null) {
+        parts.add(timeOrCost);
       }
-      if (actualRows != null) {
-        var totalRows = totalActualRows();
-        var loopsSuffix = actualLoops != null && actualLoops > 1
-            ? String.format(Locale.ROOT, " ×%,d", actualLoops)
-            : "";
-        parts.add(String.format(Locale.ROOT, "%,d rows%s", totalRows, loopsSuffix));
-      } else if (planRows != null) {
-        parts.add(String.format(Locale.ROOT, "~%,d rows", planRows));
+      var rows = rowsText();
+      if (rows != null) {
+        parts.add(rows);
       }
       if (detail != null && !detail.isEmpty()) {
         parts.add(detail.length() > 64 ? detail.substring(0, 61) + "…" : detail);
       }
       return String.join(" · ", parts);
+    }
+
+    // The time measured, its own beside the total, else the cost; null without either.
+    private String timeOrCost() {
+      if (actualTimeMs != null) {
+        return selfTimeMs != null && actualTimeMs - selfTimeMs >= 0.05
+            ? String.format(Locale.ROOT, "%.2f ms (total %.2f ms)", selfTimeMs, actualTimeMs)
+            : String.format(Locale.ROOT, "%.2f ms", actualTimeMs);
+      }
+      if (totalCost != null) {
+        return selfCost != null && totalCost - selfCost >= 0.5
+            ? String.format(Locale.ROOT, "self %.1f / cost %.1f", selfCost, totalCost)
+            : String.format(Locale.ROOT, "cost %.1f", totalCost);
+      }
+      return null;
+    }
+
+    // The rows given over all loops, else the rows estimated; null without either.
+    private String rowsText() {
+      if (actualRows != null) {
+        var loopsSuffix = actualLoops != null && actualLoops > 1
+            ? String.format(Locale.ROOT, " ×%,d", actualLoops)
+            : "";
+        return String.format(Locale.ROOT, "%,d rows%s", totalActualRows(), loopsSuffix);
+      }
+      return planRows != null ? String.format(Locale.ROOT, "~%,d rows", planRows) : null;
     }
   }
 
