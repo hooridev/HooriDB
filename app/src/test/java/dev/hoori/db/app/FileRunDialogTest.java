@@ -356,7 +356,7 @@ class FileRunDialogTest {
         "press role=button label=\"Run\"\n" + OPENS + "press role=button label=\"Hide\"\n" + OPENS);
     CatalogTreeTest.eventually(
         () -> c.servers.calls.contains("run " + PG + " SELECT pg_sleep(60)"));
-    c.run(app, ConsoleTransactions.EXIT + SETTLE + "snap stayed\n");
+    c.run(app, ConsoleTransactions.EXIT + SETTLE + ConsoleNoticeTest.NOTICES + "snap stayed\n");
     var stayed = c.tree("stayed");
     assertFalse(app.windows().all().isEmpty(), "stayed open");
     assertTrue(
@@ -379,10 +379,16 @@ class FileRunDialogTest {
             + SETTLE + "snap doubt\n");
     var doubt = c.tree("doubt");
     assertTrue(doubt.contains("The transaction's end failed."), doubt);
+    // The notices are in a panel of the main window, behind the dialog.
+    c.run(
+        app,
+        "press role=button label=\"Close\"\n" + OPENS + ConsoleNoticeTest.NOTICES
+            + "snap notices\n");
+    var notices = c.tree("notices");
     assertTrue(
-        ConsoleTest.near(doubt, "#notice-1")
+        ConsoleTest.near(notices, "#notice-1")
             .contains("The end of the file's transaction failed: the server went away"),
-        doubt);
+        notices);
   }
 
   @Test
