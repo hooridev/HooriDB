@@ -964,11 +964,9 @@ public record Context(
     int skipTo = start; // past a nested subquery, whose inner tables stay out of the outer scope
     for (int i = start; i < end; i++) {
       var token = tokens.get(i);
-      if (i < skipTo) {
-        continue;
-      }
-      if (token.kind() == Kind.OPEN && startsQuery(tokens, i + 1, end)) {
-        skipTo = skipParens(tokens, i, end);
+      int past = pastSubquery(tokens, i, end, skipTo);
+      if (past > i) {
+        skipTo = past;
         continue;
       }
       depth = Math.max(0, depth + nesting(token));
@@ -987,6 +985,16 @@ public record Context(
         readParen(tokens, reserved, i + 1, end, skip, parenthesized);
       }
     }
+  }
+
+  // Where a nested subquery that holds the token ends, or the token itself outside of one.
+  private static int pastSubquery(List<Token> tokens, int i, int end, int skipTo) {
+    if (i < skipTo) {
+      return skipTo;
+    }
+    return tokens.get(i).kind() == Kind.OPEN && startsQuery(tokens, i + 1, end)
+        ? skipParens(tokens, i, end)
+        : i;
   }
 
   // Whether a table may follow the token: it introduces one, or is a comma of a FROM list.
