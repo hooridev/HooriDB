@@ -12,8 +12,8 @@ in the workspace (`workspace.json`), a tree
 of folders and connections, which the first start fills from an earlier version's `connections.json`
 where it is missing, and tested from their dialog, which downloads the JDBC driver from Maven
 Central after asking: the recommended version, or one the connection chose from the repository's
-list. The sidebar, Workspace, shows folders, nested to any depth up to 240, beside the connections and
-queries: its "+", the File menu and a folder's menu make a folder, named in a dialog, a connection,
+list. The sidebar, Workspace, which the rail closes and opens again, shows folders, nested to any
+depth up to 240, beside the connections and queries: its "+", the File menu and a folder's menu make a folder, named in a dialog, a connection,
 or a query (SQL or MongoDB shell, not bound to a connection), which go into the folder selected or
 that of the entry selected, and a duplicate goes right after its original; a folder or query is
 renamed in a dialog, folders, connections and queries move by Move to, which lists the top and every
@@ -100,7 +100,9 @@ off is not sent; such a connection may also be read-only as a whole, which makes
 planner's sessions read-only too and its tables not editable. What finishing a session's work
 reports, a read's commit as it is given up, Commit's or Rollback's failure or warnings, a closing session's
 failure, and any outcome of a call on its session that the console no longer takes, as when it was
-cancelled or closed, goes to a list of notices in the main window until dismissed, and stops what
+cancelled or closed, goes to a list of notices in the Notices panel, which the rail at the main
+window's left edge opens in place of Workspace and which counts them on its button, until
+dismissed, and stops what
 waited on it; a Commit or Rollback that fails or does not answer can be left by ending the
 connection; closing a session ends within a bound, and Exit, also without the workspace's file,
 waits for the sessions it ends and stays open on a failure. The system keyring's calls run one after

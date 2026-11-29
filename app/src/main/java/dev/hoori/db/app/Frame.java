@@ -13,6 +13,7 @@ import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Len;
+import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.WindowState;
 import com.rethinkj.ui.kit.AppIcon;
@@ -28,6 +29,7 @@ import com.rethinkj.ui.kit.Markdown;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Properties;
+import com.rethinkj.ui.kit.Rail;
 import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.StatusBar;
 import com.rethinkj.ui.kit.Symbol;
@@ -83,20 +85,14 @@ final class Frame {
                 search(s.palette(main), modal),
                 transaction(s, main))
             .fill(Colors.TRANSPARENT))
-        .child(s.logPanel
-            .around(
-                s,
-                Split.cards(
-                    Split.Direction.ROW,
-                    s.sidebar,
-                    State.DEFAULT_SIDEBAR,
-                    s::moveSidebar,
-                    catalog,
-                    160,
-                    tabs,
-                    320))
+        .child(row()
             .grow(1)
-            .padding(0, t.space().m(), t.space().m(), t.space().m()))
+            .minSize(0, 0)
+            .child(rail(s, modal))
+            .child(s.logPanel
+                .around(s, sidebar(s, catalog, tabs))
+                .grow(1)
+                .padding(0, t.space().m(), t.space().m(), 0)))
         .child(StatusBar.statusBar(
             Arrays.asList(connections(s), uncommitted(s, modal), downloading(s)),
             s.message == null ? null : StatusBar.text(s.message).key("message"),
@@ -516,8 +512,74 @@ final class Frame {
         Card.toolbar(WORKSPACE, null, add),
         problem == null ? null : col().padding(t.space().s()).child(problem),
         s.updates.notice == null ? null : update(s, modal),
-        s.notices.isEmpty() ? null : notices(s),
         body);
+  }
+
+  /** The panels of the sidebar that the rail opens, by its items' order. */
+  static final int WORKSPACE_PANEL = 0;
+
+  static final int NOTICES_PANEL = 1;
+
+  /**
+   * The rail along the main window's left edge: Workspace and Notices, which open in the sidebar,
+   * and the settings at its bottom. The statement log stays in the status line, which shows whether
+   * it is open.
+   */
+  private static El rail(State s, boolean modal) {
+    var notices = Rail.item(Symbol.ALERT, "Notices");
+    if (!s.notices.isEmpty()) {
+      boolean failed = s.notices.stream().anyMatch(State.Notice::failure);
+      notices = notices.count(
+          failed ? Badge.Kind.DANGER : Badge.Kind.WARNING, Integer.toString(s.notices.size()));
+    }
+    return Rail.rail(
+            s.rail,
+            "Tool windows",
+            Side.LEFT,
+            List.of(Rail.item(Symbol.FOLDER, WORKSPACE), notices),
+            List.of(Rail.action(
+                Symbol.SETTINGS,
+                "Settings",
+                modal || s.guard.exiting() ? null : () -> SettingsWindow.open(s))),
+            s.panel,
+            panel -> s.panel = panel,
+            Rail.options().surface(Rail.Surface.TRANSPARENT))
+        .key("rail");
+  }
+
+  /** The tabs, beside the sidebar's open panel, if one is. */
+  private static El sidebar(State s, El catalog, El tabs) {
+    El panel = switch (s.panel) {
+      case WORKSPACE_PANEL -> catalog;
+      case NOTICES_PANEL -> noticesPanel(s);
+      default -> null;
+    };
+    if (panel == null) {
+      return Card.flush(tabs.grow(1)).grow(1);
+    }
+    return Split.cards(
+        Split.Direction.ROW,
+        s.sidebar,
+        State.DEFAULT_SIDEBAR,
+        s::moveSidebar,
+        panel,
+        160,
+        tabs,
+        320);
+  }
+
+  /** The notices of what finishing something on a console's session did, or that there are none. */
+  private static El noticesPanel(State s) {
+    return Card.flush(
+            Card.toolbar("Notices", null),
+            s.notices.isEmpty()
+                ? emptyState(
+                    Symbol.ALERT,
+                    "No notices",
+                    "What finishing a console's work reports, as a failed commit, shows here.",
+                    null)
+                : notices(s))
+        .key("notices-panel");
   }
 
   /** Why the workspace could not be read or saved, or null. */
@@ -592,6 +654,8 @@ final class Frame {
           .key("notice-" + notice.number()));
     }
     return col()
+        .grow(1)
+        .minSize(0, 0)
         .gap(t.space().s())
         .padding(t.space().s())
         .child(
@@ -604,8 +668,7 @@ final class Frame {
                             () -> s.dismissUpTo(shown))
                         .key("dismiss-all"))
                 : null)
-        // shortcut: bounded by the field size, the theme having no size for a panel's part.
-        .child(list.scroll().maxSize(Float.MAX_VALUE, t.size().field()));
+        .child(list.scroll().grow(1).minSize(0, 0));
   }
 
   /**

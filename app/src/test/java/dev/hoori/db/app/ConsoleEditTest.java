@@ -633,7 +633,7 @@ class ConsoleEditTest {
     }
     c.run(
         app,
-        "size 800 760\nframe\n"
+        "size 841 760\nframe\n"
             + type(mixed)
             + RUN
             + SETTLE

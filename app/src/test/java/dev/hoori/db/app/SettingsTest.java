@@ -135,6 +135,10 @@ class SettingsTest {
         frame
         await
         frame
+        press role=button label="Notices"
+        frame
+        advance 1
+        frame
         snap broken
         """, app, out);
     assertSame(Keeping.DARK, app.state().theme);

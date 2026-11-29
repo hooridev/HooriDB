@@ -1473,7 +1473,7 @@ class TableTabTest {
     app.state().sidebar = Split.Position.first(400);
     c.run(
         app,
-        "size 850 760\nframe\n"
+        "size 891 760\nframe\n"
             + table("big")
             + SETTLE
             + script
