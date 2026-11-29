@@ -205,7 +205,7 @@ class TransferTabTest {
         START
             + open("maria")
             + SETTLE
-            + "press role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
+            + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
             + "press role=menuitem label=\"Copy tables…\"\nframe\nadvance 1\nframe\n"
             + SETTLE
             + "snap file\n");
@@ -408,6 +408,10 @@ class TransferTabTest {
     var app = opened(MARIA);
     var held = running(app);
     var exit = """
+        press #main-menu
+        frame
+        advance 1
+        frame
         press role=menuitem label="File"
         frame
         advance 1
