@@ -19,6 +19,7 @@ import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.sql.Context;
+import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Keywords;
 import dev.hoori.db.core.sql.Statement;
 import dev.hoori.db.core.sql.Statements;
@@ -62,6 +63,7 @@ final class ConsoleEditor {
       return switch (target) {
         case Target.OfTable(var table) -> tableDoc(table, columns, keys, indexes, provider);
         case Target.OfColumn(var column) -> columnDoc(column, keys, provider);
+        case Target.OfFunction(var fn) -> functionDoc(fn);
       };
     }
   }
@@ -288,6 +290,7 @@ final class ConsoleEditor {
             table, known.columns(table), known.foreignKeys(table), known.indexes(table), provider);
       case Target.OfColumn(var column) ->
         columnDoc(column, known.foreignKeys(column.table()), provider);
+      case Target.OfFunction(var fn) -> functionDoc(fn);
     };
   }
 
@@ -314,6 +317,8 @@ final class ConsoleEditor {
             List.copyOf(known.foreignKeys(column.table())),
             List.of(),
             provider);
+      case Target.OfFunction _ ->
+        new Described(entry, target, List.of(), List.of(), List.of(), provider);
     };
   }
 
@@ -330,7 +335,11 @@ final class ConsoleEditor {
         var outgoing = ForeignKeys.outgoing(c.table(), c.name(), known.foreignKeys(c.table()));
         yield outgoing.size() == 1 ? outgoing.getFirst().referenced() : c.table();
       }
+      case Target.OfFunction _ -> null;
     };
+    if (table == null) {
+      return null;
+    }
     String key = tableKey(table);
     navigable.put(key, table);
     return new CodeEditor.Location(key, 0, 0, table.name());
@@ -345,6 +354,10 @@ final class ConsoleEditor {
     var group = s.tabs.groupOf(tab);
     Frame.focusContentSoon(
         s, s.openTable(tab.id, table, group == null ? s.tabs.main().active() : group));
+  }
+
+  private static MarkdownDocument functionDoc(Functions.Function fn) {
+    return Markdown.parse("**Function** `" + fn.signature() + "`\n\n" + fn.summary());
   }
 
   /** Resolves the SQL identifier at {@code offset} in {@link ConsoleTab#text} to a table or column. */

@@ -448,7 +448,7 @@ class ConsoleEditorTest {
     var second = console.c.tree("second");
     assertTrue(second.contains("In table public.customers"), second);
     console.c.run(app, "key Enter\nframe\n");
-    assertEquals("SELECT id FROM orders o JOIN customers c", console.tab(app).text);
+    assertEquals("SELECT c.id FROM orders o JOIN customers c", console.tab(app).text);
   }
 
   @Test
@@ -1468,6 +1468,57 @@ class ConsoleEditorTest {
           .orElseThrow();
       return Files.readString(file);
     }
+  }
+
+  @Test
+  void cteDerivedTableInsertColumnsWildcardExpansionAndFunctionsComplete() throws Exception {
+    var app = console.console(SHOP);
+    // CTE columns and CTE shadowing of a real table.
+    console.c.run(
+        app,
+        TREE
+            + type("WITH orders AS (SELECT 1 AS cte_only) SELECT o. FROM orders o")
+            + "key Home\n"
+            + "key ArrowRight\n".repeat(47)
+            + COMPLETE
+            + "snap cte\n");
+    assertEquals(List.of("cte_only"), options(console.c.tree("cte")));
+
+    // INSERT INTO orders (|) lists only unused columns of orders.
+    console.c.run(
+        app,
+        "key A control\nkey Backspace\n"
+            + type("INSERT INTO orders (id, ) VALUES (1, 2)")
+            + "key Home\n"
+            + "key ArrowRight\n".repeat(24)
+            + COMPLETE
+            + "snap insert\n");
+    assertEquals(List.of("customer_id", "placed_at", "total"), options(console.c.tree("insert")));
+
+    // SELECT *| expands all columns of the referenced table.
+    console.c.run(
+        app,
+        "key A control\nkey Backspace\n"
+            + type("SELECT * FROM orders")
+            + "key Home\n"
+            + "key ArrowRight\n".repeat(8)
+            + COMPLETE
+            + "snap expand\nkey Enter\nframe\n");
+    assertTrue(options(console.c.tree("expand")).getFirst().contains("expand columns"));
+    assertEquals("SELECT id, customer_id, placed_at, total FROM orders", console.tab(app).text);
+
+    // SQL dialect functions appear with signature and documentation.
+    console.c.run(
+        app,
+        "key A control\nkey Backspace\n"
+            + type("SELECT date_tr")
+            + COMPLETE
+            + DOCUMENTED
+            + "snap fn\nkey Enter\nframe\n");
+    assertTrue(options(console.c.tree("fn")).contains("date_trunc"), console.c.tree("fn"));
+    assertTrue(
+        console.c.tree("fn").contains("Truncates a timestamp to precision."), console.c.tree("fn"));
+    assertEquals("SELECT date_trunc()", console.tab(app).text);
   }
 
   /**

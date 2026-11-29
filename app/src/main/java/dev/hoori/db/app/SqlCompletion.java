@@ -9,6 +9,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.dialect.SyntaxDialect;
 import dev.hoori.db.core.sql.Context;
+import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Keywords;
 import dev.hoori.db.core.sql.Names;
 import dev.hoori.db.core.sql.Ranking;
@@ -17,6 +18,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -24,12 +26,39 @@ import java.util.Set;
 
 /**
  * What a console of SQL suggests, by what the statement asks for at the caret: after {@code
- * name.} the columns of the table or alias, or the tables of the schema; after a conditional {@code
- * JOIN} foreign-key joins ahead of schemas and tables; after a join's {@code ON} foreign-key
- * conditions ahead of keywords, schemas, tables and columns; where a table goes the schemas and
- * tables; and else the keywords, schemas, tables, and the columns of the statement's tables.
+ * name.} the columns of the table, CTE, derived table or alias, or the tables of the schema; after
+ * a conditional {@code JOIN} foreign-key joins ahead of CTEs, schemas and tables; after a join's
+ * {@code ON} foreign-key conditions ahead of keywords, schemas, tables and columns; in {@code
+ * INSERT INTO t (…)} the table's unused columns; where a table goes the CTEs, schemas and tables;
+ * and else clause-aware keywords, functions, schemas, tables, and the columns of the statement's
+ * tables and virtual sources.
  */
 record SqlCompletion() implements Suggestions.Strategy {
+
+  private static final int COLUMN_PRIORITY = 2;
+  private static final int CLAUSE_KEYWORD_PRIORITY = 1;
+
+  private static final Set<String> DDL_STARTERS = Set.of(
+      "CREATE",
+      "DROP",
+      "ALTER",
+      "TRUNCATE",
+      "GRANT",
+      "REVOKE",
+      "VACUUM",
+      "ANALYZE",
+      "BEGIN",
+      "COMMIT",
+      "ROLLBACK");
+
+  private static final Set<String> ORDER_BY_WORDS = Set.of("ASC", "DESC", "NULLS", "FIRST", "LAST");
+  private static final Set<String> CONDITION_WORDS = Set.of(
+      "AND", "OR", "NOT", "IS", "NULL", "IN", "BETWEEN", "LIKE", "ILIKE", "EXISTS", "CASE", "WHEN",
+      "THEN", "ELSE", "END", "TRUE", "FALSE");
+  private static final Set<String> SELECT_WORDS =
+      Set.of("DISTINCT", "AS", "CASE", "WHEN", "THEN", "ELSE", "END", "CAST", "FROM");
+  private static final Set<String> GROUP_BY_WORDS = Set.of("HAVING", "ORDER", "ROLLUP", "CUBE");
+  private static final Set<String> SET_WORDS = Set.of("DEFAULT", "NULL", "WHERE", "RETURNING");
 
   @Override
   public boolean exactNames(Provider provider) {
@@ -42,9 +71,10 @@ record SqlCompletion() implements Suggestions.Strategy {
     var provider = known.provider;
     var candidates = new ArrayList<Suggestions.Candidate>();
     if (provider == null) { // a workspace query before its target: the words all servers share
-      var asked = Context.at(statement, SyntaxDialect.STANDARD, caret).asked();
-      if (asked == Context.Asked.ANY || asked == Context.Asked.ON) {
-        keywords(known, SyntaxDialect.STANDARD.offeredWords(), candidates);
+      var context = Context.at(statement, SyntaxDialect.STANDARD, caret);
+      if (context.asked() == Context.Asked.ANY || context.asked() == Context.Asked.ON) {
+        keywords(known, SyntaxDialect.STANDARD.offeredWords(), context.clause(), candidates);
+        functions(null, candidates);
       }
       return candidates;
     }
@@ -52,52 +82,265 @@ record SqlCompletion() implements Suggestions.Strategy {
     if (context.asked() == Context.Asked.NOTHING) {
       return List.of();
     }
+    if (context.clause() == Context.Clause.INSERT_COLUMNS && context.asked() == Context.Asked.ANY) {
+      insertColumns(known, context, candidates);
+      return deduplicate(candidates);
+    }
     switch (context.asked()) {
-      case MEMBER -> member(known, context, candidates);
+      case MEMBER -> member(known, context, word, candidates);
       case TABLE -> {
+        virtualTables(known, context, candidates);
         schemas(known, candidates);
         tables(known, candidates);
       }
       case JOIN -> {
         joins(known, context, candidates);
+        virtualTables(known, context, candidates);
         schemas(known, candidates);
         tables(known, candidates);
       }
       case ON -> {
         conditions(known, context, candidates);
-        any(known, provider, context, candidates);
+        any(known, provider, context, statement, caret, word, candidates);
       }
-      default -> any(known, provider, context, candidates);
+      default -> any(known, provider, context, statement, caret, word, candidates);
     }
-    // A name of several tables or schemas is put in once for each kind of thing; a column's once
-    // for each table and each name the statement gives it, which its entry names.
+    return deduplicate(candidates);
+  }
+
+  // A name of several tables or schemas is put in once for each kind of thing; a column's once
+  // for each table and each name the statement gives it, which its entry names.
+  private static List<Suggestions.Candidate> deduplicate(List<Suggestions.Candidate> candidates) {
     var once = new LinkedHashMap<String, Suggestions.Candidate>();
     for (var c : candidates) {
       var of = c.target() instanceof Suggestions.Target.OfColumn(var column)
           ? column.table() + "\0" + c.label()
-          : "";
+          : c.label() != null ? c.label() : "";
       once.putIfAbsent(c.text() + "\0" + c.symbol() + "\0" + of, c);
     }
     return List.copyOf(once.values());
+  }
+
+  private static void insertColumns(
+      Suggestions.Known known, Context context, List<Suggestions.Candidate> candidates) {
+    if (context.tables().isEmpty()) {
+      return;
+    }
+    var target = context.tables().getFirst();
+    var table = known.table(target.schema(), target.name());
+    if (table == null) {
+      return;
+    }
+    for (var column : known.columns(table)) {
+      var name = column.name();
+      boolean used = context.usedColumns().stream().anyMatch(u -> known.same(u, name));
+      if (!used) {
+        candidates.add(new Suggestions.Candidate(
+            name,
+            name,
+            Names.quoted(name, known.provider),
+            Symbol.COLUMN_SINGLE,
+            column.type(),
+            COLUMN_PRIORITY,
+            new Suggestions.Target.OfColumn(column)));
+      }
+    }
   }
 
   private static void any(
       Suggestions.Known known,
       Provider provider,
       Context context,
+      String statement,
+      int caret,
+      String word,
       List<Suggestions.Candidate> candidates) {
-    keywords(known, Keywords.offered(provider), candidates);
+    if (context.clause() == Context.Clause.SELECT && word.isEmpty()) {
+      wildcardExpansion(known, context, statement, caret, candidates);
+    }
+    keywords(known, Keywords.offered(provider), context.clause(), candidates);
+    functions(provider, candidates);
+    virtualTables(known, context, candidates);
     schemas(known, candidates);
     tables(known, candidates);
-    var named = new LinkedHashMap<Context.Reference, Table>();
+    var namedTables = new LinkedHashMap<Context.Reference, Table>();
+    var namedVirtuals = new LinkedHashMap<Context.Reference, Context.Virtual>();
     for (var reference : context.tables()) {
+      var virtual = findVirtual(known, context, reference);
+      if (virtual != null) {
+        namedVirtuals.put(reference, virtual);
+        continue;
+      }
       var table = known.table(reference.schema(), reference.name());
       if (table != null) {
-        named.put(reference, table);
+        namedTables.put(reference, table);
       }
     }
-    named.forEach((reference, table) ->
-        columns(known, table, label(reference, table, named, known), candidates));
+    boolean multi = namedTables.size() + namedVirtuals.size() > 1;
+    namedTables.forEach((reference, table) -> {
+      var lbl = label(reference, table, namedTables, known);
+      var qual = multi ? qualifier(reference, provider) : null;
+      columns(known, table, lbl, qual, candidates);
+    });
+    namedVirtuals.forEach((reference, virtual) -> {
+      var lbl = reference.alias() != null ? reference.alias() : virtual.name();
+      var qual = multi ? qualifier(reference, provider) : null;
+      virtualColumns(known, virtual, lbl, qual, candidates);
+    });
+  }
+
+  /**
+   * Offers an "Expand columns" entry when the caret sits right after {@code *} or {@code alias.*}
+   * in a {@code SELECT} list.
+   */
+  private static void wildcardExpansion(
+      Suggestions.Known known,
+      Context context,
+      String statement,
+      int caret,
+      List<Suggestions.Candidate> into) {
+    int pos = Math.min(caret, statement.length());
+    if (pos <= 0 || statement.charAt(pos - 1) != '*') {
+      return;
+    }
+    int replaceFrom = pos - 1;
+    String qualName = null;
+    if (pos >= 2 && statement.charAt(pos - 2) == '.') {
+      int qEnd = pos - 2;
+      int qStart = qEnd;
+      while (qStart > 0
+          && (Character.isLetterOrDigit(statement.charAt(qStart - 1))
+              || statement.charAt(qStart - 1) == '_')) {
+        qStart--;
+      }
+      if (qStart < qEnd) {
+        qualName = statement.substring(qStart, qEnd);
+        replaceFrom = qStart;
+      }
+    }
+    var expanded = new ArrayList<String>();
+    boolean multi = context.tables().size() > 1;
+    for (var ref : context.tables()) {
+      if (qualName != null) {
+        boolean matches = ref.alias() != null
+            ? known.same(ref.alias(), qualName)
+            : known.same(ref.name(), qualName);
+        if (!matches) {
+          continue;
+        }
+      }
+      String prefix = (qualName != null || multi) ? qualifier(ref, known.provider) + "." : "";
+      for (var col : columnNamesOf(known, context, ref)) {
+        expanded.add(prefix + Names.quoted(col, known.provider));
+      }
+    }
+    if (expanded.isEmpty()) {
+      return;
+    }
+    var joined = String.join(", ", expanded);
+    var shown = qualName != null ? qualName + ".* → expand columns" : "* → expand columns";
+    into.add(new Suggestions.Candidate(
+        "*",
+        shown,
+        joined,
+        Symbol.TEXT_BULLET_LIST_LTR,
+        expanded.size() + " columns",
+        Ranking.FIRST,
+        null,
+        null,
+        null,
+        replaceFrom,
+        pos));
+  }
+
+  private static List<String> columnNamesOf(
+      Suggestions.Known known, Context context, Context.Reference ref) {
+    var virtual = findVirtual(known, context, ref);
+    if (virtual != null) {
+      var names = new LinkedHashSet<>(virtual.columns());
+      for (var wc : virtual.wildcards()) {
+        var t = known.table(wc.schema(), wc.name());
+        if (t != null) {
+          known.columns(t).forEach(c -> names.add(c.name()));
+        }
+      }
+      return List.copyOf(names);
+    }
+    var table = known.table(ref.schema(), ref.name());
+    if (table == null) {
+      return List.of();
+    }
+    return known.columns(table).stream().map(c -> c.name()).toList();
+  }
+
+  private static Context.Virtual findVirtual(
+      Suggestions.Known known, Context context, Context.Reference ref) {
+    if (ref.schema() != null) {
+      return null;
+    }
+    for (var v : context.virtuals()) {
+      if (known.same(v.name(), ref.name())) {
+        return v;
+      }
+    }
+    return null;
+  }
+
+  private static void virtualTables(
+      Suggestions.Known known, Context context, List<Suggestions.Candidate> into) {
+    for (var v : context.virtuals()) {
+      var quoted = Names.quoted(v.name(), known.provider);
+      into.add(new Suggestions.Candidate(
+          v.name(), v.name(), quoted, Symbol.TABLE, "cte", COLUMN_PRIORITY));
+    }
+  }
+
+  private static void virtualColumns(
+      Suggestions.Known known,
+      Context.Virtual virtual,
+      String label,
+      String qualifier,
+      List<Suggestions.Candidate> into) {
+    var seen = new HashSet<String>();
+    for (var col : virtual.columns()) {
+      if (seen.add(known.key(col))) {
+        into.add(new Suggestions.Candidate(
+            col,
+            col,
+            Names.quoted(col, known.provider),
+            Symbol.COLUMN_SINGLE,
+            "column",
+            COLUMN_PRIORITY,
+            null,
+            label,
+            qualifier,
+            -1,
+            -1));
+      }
+    }
+    for (var wc : virtual.wildcards()) {
+      var table = known.table(wc.schema(), wc.name());
+      if (table == null) {
+        continue;
+      }
+      for (var column : known.columns(table)) {
+        if (seen.add(known.key(column.name()))) {
+          var name = column.name();
+          into.add(new Suggestions.Candidate(
+              name,
+              name,
+              Names.quoted(name, known.provider),
+              Symbol.COLUMN_SINGLE,
+              column.type(),
+              COLUMN_PRIORITY,
+              new Suggestions.Target.OfColumn(column),
+              label,
+              qualifier,
+              -1,
+              -1));
+        }
+      }
+    }
   }
 
   /**
@@ -161,6 +404,9 @@ record SqlCompletion() implements Suggestions.Strategy {
     used.addAll(context.parenthesized());
     boolean aliased = used.stream().anyMatch(r -> r.alias() != null);
     for (var ref : prior) {
+      if (findVirtual(known, context, ref) != null) {
+        continue;
+      }
       var table = known.table(ref.schema(), ref.name());
       if (table == null) {
         continue;
@@ -232,14 +478,18 @@ record SqlCompletion() implements Suggestions.Strategy {
     var joinedRef = left.getLast();
     var joined = new Side(
         joinedRef,
-        known.table(joinedRef.schema(), joinedRef.name()),
+        findVirtual(known, context, joinedRef) != null
+            ? null
+            : known.table(joinedRef.schema(), joinedRef.name()),
         qualifier(joinedRef, known.provider));
     var joinedKeys =
         joined.table() == null ? List.<ForeignKey>of() : known.foreignKeys(joined.table());
     for (var prevRef : left.subList(0, left.size() - 1)) {
       var prev = new Side(
           prevRef,
-          known.table(prevRef.schema(), prevRef.name()),
+          findVirtual(known, context, prevRef) != null
+              ? null
+              : known.table(prevRef.schema(), prevRef.name()),
           qualifier(prevRef, known.provider));
       addConditions(joined, prev, joinedKeys, known, into);
       if (prev.table() != null) {
@@ -382,17 +632,47 @@ record SqlCompletion() implements Suggestions.Strategy {
   }
 
   private static void keywords(
-      Suggestions.Known known, Set<String> words, List<Suggestions.Candidate> candidates) {
+      Suggestions.Known known,
+      Set<String> words,
+      Context.Clause clause,
+      List<Suggestions.Candidate> candidates) {
     boolean lower = known.keywordCase == Settings.KeywordCase.LOWER;
+    boolean insideQueryClause = clause != Context.Clause.NONE && clause != Context.Clause.FROM;
+    Set<String> preferred = switch (clause) {
+      case ORDER_BY -> ORDER_BY_WORDS;
+      case WHERE, HAVING -> CONDITION_WORDS;
+      case SELECT -> SELECT_WORDS;
+      case GROUP_BY -> GROUP_BY_WORDS;
+      case SET -> SET_WORDS;
+      default -> Set.of();
+    };
     for (var keyword : words) {
+      if (insideQueryClause && DDL_STARTERS.contains(keyword)) {
+        continue;
+      }
       var written = lower ? keyword.toLowerCase(Locale.ROOT) : keyword;
-      candidates.add(new Suggestions.Candidate(written, written, written, null, "keyword", false));
+      int priority = preferred.contains(keyword) ? CLAUSE_KEYWORD_PRIORITY : 0;
+      candidates.add(
+          new Suggestions.Candidate(written, written, written, null, "keyword", priority));
     }
   }
 
-  /** After {@code name.}: the columns of the table or alias, or else the tables of the schema. */
+  private static void functions(Provider provider, List<Suggestions.Candidate> candidates) {
+    for (var fn : Functions.of(provider)) {
+      candidates.add(new Suggestions.Candidate(
+          fn.name(),
+          fn.name(),
+          fn.name() + "()",
+          Symbol.CODE,
+          "function",
+          0,
+          new Suggestions.Target.OfFunction(fn)));
+    }
+  }
+
+  /** After {@code name.}: the columns of the table, CTE or alias, or else the tables of the schema. */
   private static void member(
-      Suggestions.Known known, Context context, List<Suggestions.Candidate> into) {
+      Suggestions.Known known, Context context, String word, List<Suggestions.Candidate> into) {
     var path = context.path();
     var last = path.getLast();
     if (path.size() >= 2) {
@@ -406,10 +686,21 @@ record SqlCompletion() implements Suggestions.Strategy {
       if (reference.alias() != null
           ? known.same(reference.alias(), last)
           : known.same(reference.name(), last)) {
+        var virtual = findVirtual(known, context, reference);
+        if (virtual != null) {
+          virtualColumns(known, virtual, null, null, into);
+          return;
+        }
         var table = known.table(reference.schema(), reference.name());
         if (table != null) {
           columns(known, table, into);
         }
+        return;
+      }
+    }
+    for (var virtual : context.virtuals()) {
+      if (known.same(virtual.name(), last)) {
+        virtualColumns(known, virtual, null, null, into);
         return;
       }
     }
@@ -512,12 +803,16 @@ record SqlCompletion() implements Suggestions.Strategy {
   /** The table's columns, of the statement, with their types; read if need be. */
   private static void columns(
       Suggestions.Known known, Table table, List<Suggestions.Candidate> into) {
-    columns(known, table, null, into);
+    columns(known, table, null, null, into);
   }
 
   /** As above, of the table the statement names so ({@code label}), or null. */
   private static void columns(
-      Suggestions.Known known, Table table, String label, List<Suggestions.Candidate> into) {
+      Suggestions.Known known,
+      Table table,
+      String label,
+      String qualifier,
+      List<Suggestions.Candidate> into) {
     for (var column : known.columns(table)) {
       var name = column.name();
       into.add(new Suggestions.Candidate(
@@ -526,9 +821,12 @@ record SqlCompletion() implements Suggestions.Strategy {
           Names.quoted(name, known.provider),
           Symbol.COLUMN_SINGLE,
           column.type(),
-          1,
+          COLUMN_PRIORITY,
           new Suggestions.Target.OfColumn(column),
-          label));
+          label,
+          qualifier,
+          -1,
+          -1));
     }
   }
 
