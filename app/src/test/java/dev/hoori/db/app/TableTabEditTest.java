@@ -808,8 +808,9 @@ class TableTabEditTest {
     c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE);
 
     // 6. Exit asks; Cancel stays open, Discard exits.
-    String exit = "press role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
-        + "press role=menuitem label=\"Exit\"\nframe\n" + OPENED;
+    String exit =
+        "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
+            + "press role=menuitem label=\"Exit\"\nframe\n" + OPENED;
     c.run(app, exit + "snap exit-asked\n");
     assertTrue(c.tree("exit-asked").contains("Discard 1 change?"), c.tree("exit-asked"));
     c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE);
@@ -824,7 +825,7 @@ class TableTabEditTest {
     // Put shop-prod into a new folder, then edit a cell in its open table tab.
     c.run(
         app,
-        "press role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
+        "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
             + "press role=menuitem label=\"New folder…\"\nframe\n" + OPENED
             + "type \"Work\"\nkey Enter\nframe\n" + OPENED + SETTLE);
     var folderId = app.state().workspace().entries().stream()

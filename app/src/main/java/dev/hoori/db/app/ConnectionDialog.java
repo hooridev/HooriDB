@@ -15,7 +15,6 @@ import static com.rethinkj.ui.kit.ValueField.valueField;
 
 import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.El;
-import com.rethinkj.ui.Image;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.Work;
 import com.rethinkj.ui.kit.Button;
@@ -26,6 +25,7 @@ import com.rethinkj.ui.kit.Editing;
 import com.rethinkj.ui.kit.Form;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.HuePicker;
+import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Part;
 import com.rethinkj.ui.kit.Popover;
@@ -1087,12 +1087,12 @@ final class ConnectionDialog {
    * logos' colors are made for a light ground.
    */
   private static ComboBox.Item type(Provider provider) {
-    Image logo = Logos.of(provider);
+    Icon logo = Logos.of(provider);
     return ComboBox.item(provider.displayName()).leading(() -> {
       // Read where it is built: the kit keeps the items of an earlier build, theme and all.
       Theme t = Theme.CURRENT.get();
       float side = t.size().icon();
-      El image = El.image(logo).size(side, side).fit(Image.Fit.CONTAIN);
+      El image = Icon.icon(logo, Icon.Variant.NORMAL, side);
       // The tile stands around the whole logo, beyond the icon's square: a smaller one is lost.
       return Colors.luminance(t.surface().window()) >= 0.5
           ? image
