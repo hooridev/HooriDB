@@ -62,6 +62,10 @@ class PlanServerTest {
         assertThrows(QueryException.class, () -> Plan.rows(connection, provider, null, MISSING));
         assertThrows(
             QueryException.class, () -> Plan.rows(connection, provider, null, "SHOW TABLES"));
+        // The plan itself, as the server gives it, leaves no transaction open.
+        var text = Plan.text(connection, provider, null, "SELECT * FROM planned");
+        assertTrue(text.contains("planned"), provider + ": " + text);
+        assertEquals(Transaction.NONE, Transaction.of(connection, provider));
       } finally {
         execute(connection, "DROP TABLE planned");
       }
@@ -271,6 +275,8 @@ class PlanServerTest {
         long wrote = selectLong(connection, "SELECT count(*) FROM plan_log");
         assertTrue(wrote > 0, provider + " ran no function");
         estimate(connection, provider, sql);
+        // The plan shown, as the console's Explain asks for it: refused, or failed where it wrote.
+        assertThrows(QueryException.class, () -> Plan.text(connection, provider, null, sql));
         assertEquals(Transaction.NONE, Transaction.of(connection, provider));
         assertEquals(wrote, selectLong(connection, "SELECT count(*) FROM plan_log"));
       } finally {

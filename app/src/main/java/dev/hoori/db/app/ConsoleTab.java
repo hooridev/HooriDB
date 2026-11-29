@@ -351,7 +351,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   // The statement under way, set on the lane once it is about to be sent: null, it never was.
   private AtomicReference<Servers.Run> sent = new AtomicReference<>();
   private Output reading; // the result whose rows it has
-  private Lane.Asked estimating; // the planner's estimate of the open lazy read, or null
+  // The planner's estimate of the open lazy read, or the plan Explain asked of it, or null.
+  private Lane.Asked estimating;
   private final ArrayDeque<String> queue = new ArrayDeque<>(); // the run's statements still to run
   Activity activity = new Idle(); // what it does on its session
   // The last call's statement, which Messages and notices name it by also after it ended, as the
@@ -384,7 +385,6 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   Confirm confirming;
   ParameterPrompt parameterPrompt;
   final Map<String, String> lastParameters = new HashMap<>();
-  private boolean explaining;
   String said; // what the tab says for a while in its status line, or null
   private int says;
   // Auto-commit as the session last had it from the server, or what the next session takes.
@@ -861,17 +861,17 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   private void startBound(
       State s, int from, List<Statement> chosen, boolean explain, Map<String, String> params) {
     var provider = provider(s);
+    if (explain) {
+      var first = chosen.getFirst();
+      var one = text.substring(from + first.start(), from + first.end());
+      explain(s, provider, params.isEmpty() ? one : Parameters.bind(one, provider, params));
+      return;
+    }
     var sql = help.sent(text, from, chosen); // where an error of each is, from now on
     if (!params.isEmpty() && provider != null) {
       sql = sql.stream()
           .map(one -> help.rewrite(one, Parameters.bind(one, provider, params)))
           .toList();
-    }
-    if (explain && provider != null && !sql.isEmpty()) {
-      sql = List.of(help.rewrite(sql.getFirst(), Explain.command(sql.getFirst(), provider)));
-      explaining = true;
-    } else {
-      explaining = false;
     }
     // A session open goes on, also after the tree lost its connection.
     if (lane == null && !s.catalog.connected(id) && !s.catalog.active(id)) {
@@ -880,6 +880,19 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     }
     activity = new Idle(); // from stranded: busy() lets it start from nothing else
     started(s); // once for the run, not for each of its statements
+    clearUnpinned();
+    cancelled = false;
+    failedRun = false;
+    statements = 0;
+    took = Duration.ZERO;
+    firstOfRun = results + 1;
+    queue.clear();
+    queue.addAll(sql);
+    follow(s);
+  }
+
+  /** What a run starts with: the results not pinned and the last problem go. */
+  private void clearUnpinned() {
     for (var o : outputs) {
       if (!o.pinned) {
         o.stop();
@@ -893,14 +906,63 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       shown = null;
     }
     problem = null;
-    cancelled = false;
-    failedRun = false;
-    statements = 0;
-    took = Duration.ZERO;
-    firstOfRun = results + 1;
-    queue.clear();
-    queue.addAll(sql);
-    follow(s);
+  }
+
+  /**
+   * Explain: the statement's plan, asked of the planner's connection, which plans it in a
+   * read-only transaction it rolls back, as planning may run a function that writes. The
+   * console's session, transaction, history and gutter markers stay as they were.
+   */
+  private void explain(State s, Provider provider, String sql) {
+    var planner = provider == null || !Language.of(provider).estimates()
+        ? null
+        : s.catalog.planner(s, id, database);
+    if (planner == null) {
+      var why = "No plan: the connection is not open";
+      if (provider != null && !s.catalog.connected(id) && !s.catalog.active(id)) {
+        s.catalog.connect(s, id); // as a run does, so that Explain works once it is open
+        askHere(s);
+        why += "; it opens now";
+      }
+      log.add(new Logged(Level.ERROR, brief(sql), null, why));
+      return;
+    }
+    clearUnpinned();
+    stopEstimate();
+    var on = database;
+    long began = System.nanoTime();
+    estimating = planner.ask(
+        s.app,
+        "explain a statement",
+        Lane.Priority.VIEW,
+        link -> link.plan(on, sql),
+        plan -> {
+          estimating = null;
+          var output = new Output(
+              ++results,
+              sql,
+              List.of(new Field("QUERY PLAN", "text", dev.hoori.db.core.data.Kind.TEXT)),
+              0,
+              false,
+              DocumentPresentation.Mode.GRID);
+          output.rows.add(List.of(plan));
+          output.explainRun = true;
+          output.explainProvider = provider;
+          output.plan = Explain.parse(output.rows, provider).orElse(null);
+          outputs.add(output);
+          shown = output;
+          log.add(new Logged(
+              Level.RAN, brief(sql), Duration.ofNanos(System.nanoTime() - began), "Explained"));
+        },
+        error -> {
+          estimating = null;
+          if (closed || error instanceof InterruptedException) {
+            return;
+          }
+          problem = heard("No plan", State.messageOf(error));
+          log.add(new Logged(Level.ERROR, brief(sql), null, problem.title()));
+          shown = null;
+        });
   }
 
   /** Runs on where it can, waits for the tree's connection where it connects, else is stranded. */
@@ -1820,8 +1882,6 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
               ? DocumentPresentation.of(s.settings.documentView())
               : DocumentPresentation.Mode.GRID;
           var output = new Output(++results, sql, r.fields(), 0, ofDocuments, initial);
-          output.explainRun = explaining;
-          output.explainProvider = provider(s);
           output.rows.addAll(r.rows());
           output.documents.addAll(r.documents());
           output.dropped = dropped == null ? 0 : dropped.get(i);
@@ -1858,9 +1918,6 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     stopEstimate();
     if (reading != null) {
       reading.more = false;
-      if (reading.explainRun && reading.plan == null && reading.explainProvider != null) {
-        reading.plan = Explain.parse(reading.rows, reading.explainProvider).orElse(null);
-      }
       reading = null;
     }
   }

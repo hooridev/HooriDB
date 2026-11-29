@@ -16,6 +16,7 @@ import static dev.hoori.db.app.TableTabTest.cell;
 import static dev.hoori.db.app.TableTabTest.tabs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -1022,13 +1023,7 @@ class ConsoleTest {
                         "status", "text", dev.hoori.db.core.data.Kind.TEXT)),
                 0,
                 List.of(List.of(101L, "paid"), List.of(102L, "paid")))))
-        .statement(
-            "EXPLAIN (FORMAT JSON) " + bound,
-            List.of(new Result.Rows(
-                List.of(new dev.hoori.db.core.data.Field(
-                    "QUERY PLAN", "json", dev.hoori.db.core.data.Kind.JSON)),
-                0,
-                List.of(List.of(planJson)))));
+        .explains(bound, planJson);
 
     var app = console(SHOP);
     // 1. Named parameters open the parameter dialog, bind values and remember them.
@@ -1055,7 +1050,7 @@ class ConsoleTest {
             + "press role=menuitem label=\"Copy as CSV\"\nframe\n");
     assertEquals("id,status\n101,paid\n102,paid", app.clipboard().read());
 
-    // 3. Explain runs EXPLAIN (FORMAT JSON) with remembered parameters and shows the Plan tree.
+    // 3. Explain asks the planner with remembered parameters and shows the Plan tree.
     c.run(
         app,
         "press #explain\nframe\nadvance 1\nframe\n"
@@ -1066,6 +1061,34 @@ class ConsoleTest {
     assertTrue(planTree.contains("#plan-tree"), planTree);
     assertTrue(planTree.contains("Seq Scan on orders"), planTree);
     assertTrue(planTree.contains("1 full scan"), planTree);
+    // On the planner's link, not the console's session, which ran the statement itself.
+    var explained = servers.linked.stream()
+        .filter(k -> k.endsWith(" explain " + PG + " " + bound))
+        .findFirst()
+        .orElseThrow();
+    var ran = servers.linked.stream()
+        .filter(k -> k.endsWith(" run " + PG + " " + bound))
+        .findFirst()
+        .orElseThrow();
+    assertNotEquals(ran.split(" ")[0], explained.split(" ")[0], servers.linked.toString());
+  }
+
+  /** An explained UPDATE is planned, never run: its gutter marker still offers to run it. */
+  @Test
+  void anExplainedUpdateStaysUnrun() throws Exception {
+    var update = "UPDATE orders SET status = 'paid'";
+    var app = console(SHOP);
+    c.run(
+        app,
+        open(SHOP.name()) + SETTLE + type(update) + "press #explain\nframe\n" + SETTLE
+            + "snap explained\n");
+    assertTrue(servers.calls.contains("explain " + PG + " " + update), servers.calls.toString());
+    assertFalse(
+        servers.calls.stream().anyMatch(k -> k.startsWith("run ")), servers.calls.toString());
+    var tree = c.tree("explained");
+    assertTrue(
+        ConsoleEditorTest.gutterLine(tree, 0).contains("role=button label=\"Run statement\""),
+        tree);
   }
 
   /**
