@@ -2756,13 +2756,24 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     return statements(Language.of(provider), provider);
   }
 
+  /** The database to switch to, for its window's title bar. */
+  El databaseSwitch(State s) {
+    return ui.database(s);
+  }
+
+  /** Auto or Manual, Commit and Rollback, for its window's title bar; none without transactions. */
+  List<El> transactionParts(State s) {
+    return ui.transaction(s, language(s));
+  }
+
   /** The tab's content: its toolbar, the editor over the results, and its status line. */
   El view(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
     var provider = provider(s);
     var language = language(s);
-    // No title: the tab names the connection or query, and the database starts the row.
-    El top = Card.toolbar(null, null, ui.actions(s, language).toArray(El[]::new));
+    // No title: the tab names the connection or query; the database and the transaction's parts
+    // are in the window's title bar.
+    El top = Card.toolbar(null, null, ui.actions(s).toArray(El[]::new));
     El line = ConnectionColors.line(s.color(id));
     El code = editor(s, app, language, provider);
     El panes = Split.split(

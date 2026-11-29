@@ -42,6 +42,7 @@ import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.update.Channel;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -76,7 +77,11 @@ final class Frame {
         .background(wash(s, main))
         .onKey(keys(mainMenuKeys(s.mainMenu, menus), s.mainMenu, s.palette(main), modal, tabs))
         .child(TitleBar.titleBar(
-                null, null, switcher(s, main, modal, mainMenu(s, menus)), null, List.of())
+                null,
+                null,
+                switcher(s, main, modal, mainMenu(s, menus)),
+                search(s.palette(main), modal),
+                transaction(s, main))
             .fill(Colors.TRANSPARENT))
         .child(s.logPanel
             .around(
@@ -257,7 +262,13 @@ final class Frame {
         .fill(t.surface().window())
         .background(wash(s, group))
         .onKey(keys(Menu.shortcuts(menus), null, s.palette(group), modal, tabs))
-        .child(TitleBar.titleBar(icon(), title(s, group.activeTab())).fill(Colors.TRANSPARENT))
+        .child(TitleBar.titleBar(
+                icon(),
+                title(s, group.activeTab()),
+                database(s, group),
+                null,
+                transaction(s, group))
+            .fill(Colors.TRANSPARENT))
         .child(col()
             .grow(1)
             .minSize(0, 0)
@@ -291,6 +302,32 @@ final class Frame {
     var glow = TitleBar.glow(edge);
     return Background.radial(
         Len.ZERO, Len.ZERO, Len.percent(1), Len.percent(1), glow.inner(), glow.outer());
+  }
+
+  /** The field in the middle of the main window's title bar that opens its command palette. */
+  private static El search(CommandPalette.State palette, boolean modal) {
+    return TitleBar.search(
+        "Search tables and commands",
+        Menu.shortcutText(new Key("P", Key.CONTROL | Key.SHIFT, false)),
+        () -> {
+          if (!modal) {
+            palette.open();
+          }
+        });
+  }
+
+  /** The database of the window's console in front, to switch to; none for another tab. */
+  private static List<El> database(State s, TabGroups.Group<Tab> group) {
+    return group.activeTab() instanceof ConsoleTab console
+        ? List.of(console.databaseSwitch(s))
+        : List.of();
+  }
+
+  /** Auto or Manual, Commit and Rollback of the window's console in front; none otherwise. */
+  private static List<El> transaction(State s, TabGroups.Group<Tab> group) {
+    return group.activeTab() instanceof ConsoleTab console
+        ? console.transactionParts(s)
+        : List.of();
   }
 
   /** The main window's menus behind a button at the start of its title bar. */
@@ -352,7 +389,9 @@ final class Frame {
             modal ? List.of() : s.catalog.items(s, node),
             Button.options().mark(new CatalogModel(Theme.CURRENT.get(), s).connection(node)))
         .key("connection-switcher");
-    return List.of(menu, brand(), switcher);
+    var parts = new ArrayList<El>(List.of(menu, brand(), switcher));
+    parts.addAll(database(s, group));
+    return parts;
   }
 
   /** The app's icon before a title bar's title, as the window's. */
