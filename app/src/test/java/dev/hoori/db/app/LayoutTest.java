@@ -136,7 +136,7 @@ class LayoutTest {
   @Test
   void shrinkingAndGrowingTheWindowKeepsTheSidebarsWidth() throws Exception {
     var app = c.app(SHOP);
-    c.run(app, START + resize("Resize Catalog", "ArrowRight", 6) + SAVED + "snap wide\n");
+    c.run(app, START + resize("Resize Catalog", "ArrowRight", 9) + SAVED + "snap wide\n");
     var wide = c.tree("wide");
     var sidebarValue = valueOf(wide, "label=\"Resize Catalog\"");
     float wideCatalog = widthOf(wide, "#catalog ");

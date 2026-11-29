@@ -35,6 +35,9 @@ import org.junit.jupiter.api.Test;
 /** What outlives the console that asked: notices, give-ups, sessions that end within their bounds, and a keyring that does not answer. */
 class ConsoleNoticeTest extends ConsoleTransactions {
 
+  /** Opens the Notices panel from the rail, where the notices show. */
+  static final String NOTICES = "press role=button label=\"Notices\"\nframe\nadvance 1\nframe\n";
+
   /** New 7: an outcome in doubt guards every way out until the user has read it. */
   @Test
   void anUnknownOutcomeStaysUntilAcknowledged() throws Exception {
@@ -103,7 +106,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       }
       return !app.state().notices.isEmpty();
     });
-    c.run(app, "frame\nsnap told\n");
+    c.run(app, "frame\n" + NOTICES + "snap told\n");
     String told = c.tree("told");
     assertTrue(near(told, "#notice-1").contains("shop-prod · " + ORDERS), told);
     assertTrue(noticed(app).contains("could not serialize access"), noticed(app));
@@ -235,7 +238,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       c.run(app, type(ORDERS) + RUN);
       c.run(app, type(";\n" + COUNT) + "key Enter control\nframe\nframe\n");
       eventually(() -> servers.calls.contains("close " + PG + " " + ORDERS));
-      c.run(app, after + OPENED + SETTLE + "snap after\n");
+      c.run(app, after + OPENED + SETTLE + NOTICES + "snap after\n");
       assertTrue(noticed(app).contains(Session.ENDED + DUPLICATE), after + noticed(app));
       assertTrue(near(c.tree("after"), "#notice-1").contains(DUPLICATE), c.tree("after"));
       servers.calls.clear();
@@ -364,7 +367,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     var app = k.console(SHOP);
     c.run(app, type(ORDERS) + RUN + menu("shop-prod", "New console") + SETTLE + type(ORDERS) + RUN);
     assertEquals(2, app.state().consoles(null).size());
-    c.run(app, menu("shop-prod", "Disconnect") + OPENED + SETTLE + "snap both\n");
+    c.run(app, menu("shop-prod", "Disconnect") + OPENED + SETTLE + NOTICES + "snap both\n");
     assertEquals(2, app.state().notices.size(), noticed(app));
     String both = c.tree("both");
     assertTrue(near(both, "#notice-1").contains(DUPLICATE), both);
@@ -390,7 +393,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
   void exitStaysOpenOnASessionsFailure() throws Exception {
     servers.failsAtGiveUp(ORDERS, FakeServers.serverError(Failure.Kind.CONSTRAINT, DUPLICATE));
     var app = k.console(SHOP);
-    c.run(app, type(ORDERS) + RUN + EXIT + SETTLE + "snap stayed\n");
+    c.run(app, type(ORDERS) + RUN + EXIT + SETTLE + NOTICES + "snap stayed\n");
     assertFalse(app.windows().all().isEmpty(), "stayed open");
     assertTrue(near(c.tree("stayed"), "#notice-1").contains(DUPLICATE), c.tree("stayed"));
     assertEquals(null, app.state().guard.pending);
@@ -836,7 +839,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       int n = i;
       app.post(() -> s.notice("shop-prod", "SELECT " + n, "shown " + n, true, null));
     }
-    c.run(app, "await\nframe\n" + OPENED + "down #dismiss-all\nframe\n");
+    c.run(app, "await\nframe\n" + OPENED + NOTICES + "down #dismiss-all\nframe\n");
     // Between the press and the release, and not shown: no frame was built since.
     s.notice("shop-prod", "SELECT 5", "came during the press", true, null);
     c.run(app, "up #dismiss-all\nframe\n");
@@ -859,7 +862,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       assertTrue(k.tab(app).outputs.getFirst().cut);
       c.run(app, "press #sql\nkey A control\nkey Delete\n" + type(COUNT) + RUN + "snap next\n");
       assertTrue(
-          ConsoleTest.status(c.tree("next")).contains("\"Ran in 4 ms · 1 row\""), c.tree("next"));
+          ConsoleTest.status(c.tree("next")).contains("\"Ran in 4.0 ms · 1 row\""), c.tree("next"));
       servers.calls.clear();
     }
     // A give-up that lost the connection closes the session so the next Run opens a new one.
@@ -873,7 +876,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
         app, "press #sql\nkey A control\nkey Delete\n" + type(COUNT) + RUN + "snap reconnected\n");
     assertTrue(k.tab(app).connected());
     assertTrue(
-        ConsoleTest.status(c.tree("reconnected")).contains("\"Ran in 4 ms · 1 row\""),
+        ConsoleTest.status(c.tree("reconnected")).contains("\"Ran in 4.0 ms · 1 row\""),
         c.tree("reconnected"));
   }
 }

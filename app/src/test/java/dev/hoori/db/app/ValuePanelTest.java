@@ -16,7 +16,6 @@ import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.json.Json;
 import com.rethinkj.ui.kit.DataGrid;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.data.Cut;
@@ -441,7 +440,7 @@ class ValuePanelTest {
     t.servers.whole(KINDS, "doc", "2", LONG);
     var app = kinds(List.of(
         kinds(1, "{\"a\": }"), kinds(2, new Cut(LONG.substring(0, 1024), OptionalLong.empty()))));
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     Script.run(
         "size 1600 760\nframe\npress #cell-1-0\nkey Enter shift\nadvance 1\nframe\nkey End\nframe\n"
             + SETTLE + "snap value-panel-" + look + "\nkey ArrowUp\nframe\nadvance 1\nframe\n"

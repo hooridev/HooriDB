@@ -194,8 +194,8 @@ class ConnectionColorsTest {
     String red = c.tree("red");
     assertTrue(line(red, "role=tab label=\"orders\"").contains("value=\"red\""), red);
     assertEquals(1, marks(row(red, "shop-prod"), "red"), red);
-    // The row's mark and the line under the tab's header.
-    assertEquals(2, marks(red, "red"), red);
+    // The row's mark, the title bar switcher's and the line under the tab's header.
+    assertEquals(3, marks(red, "red"), red);
 
     c.run(
         app,
@@ -205,7 +205,7 @@ class ConnectionColorsTest {
     String green = c.tree("green");
     assertEquals("orders", tabs(green), "the tab stays");
     assertTrue(line(green, "role=tab label=\"orders\"").contains("value=\"green\""), green);
-    assertEquals(2, marks(green, "green"), green);
+    assertEquals(3, marks(green, "green"), green);
     assertTrue(rows(green).contains("  shop"), "still connected: " + green);
     assertEquals(
         1, c.servers.calls.stream().filter(("open " + PG + "/shop")::equals).count());

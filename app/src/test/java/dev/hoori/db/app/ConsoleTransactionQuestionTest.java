@@ -59,7 +59,8 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     c.run(
         app,
         CatalogTreeTest.START + menu(SHOP.name(), "New console") + SETTLE + MANUAL + type(PAY)
-            + RUN + "press role=menuitem label=\"Help\"\nframe\nadvance 1\nframe\n"
+            + RUN
+            + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Help\"\nframe\nadvance 1\nframe\n"
             + "press role=menuitem label=\"About HooriDB\"\nframe\nadvance 1\nframe\n"
             + "snap about\npress role=button label=\"Close\"\nframe\nadvance 1\nframe\n"
             + menu(INVENTORY.name(), "New console") + SETTLE
@@ -119,7 +120,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     c.run(
         app,
         "press #answer-cancel\nframe\n" + OPENED
-            + "press role=menuitem label=\"File\"\nframe\nadvance 0.3\nframe\n"
+            + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 0.3\nframe\n"
             + "press role=menuitem label=\"Close tab\"\nframe\n" + OPENED + "snap menu\n");
     assertTrue(c.tree("menu").contains("role=dialog label=\"Commit the transaction?\""));
     assertEquals(1, app.state().consoles(null).size());
@@ -196,8 +197,9 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   @Test
   void closingHooriDbAsks() throws Exception {
     var app = open(SHOP);
-    var exit = "press role=menuitem label=\"File\"\nframe\nadvance 0.3\nframe\n"
-        + "press role=menuitem label=\"Exit\"\nframe\n" + OPENED;
+    var exit =
+        "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 0.3\nframe\n"
+            + "press role=menuitem label=\"Exit\"\nframe\n" + OPENED;
     c.run(app, exit + "snap asked\n");
     assertTrue(c.tree("asked").contains("before HooriDB closes."), c.tree("asked"));
     c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE);
@@ -212,7 +214,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     var app = open(SHOP);
     c.run(
         app,
-        "press role=menuitem label=\"File\"\nframe\nadvance 0.3\nframe\n"
+        "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 0.3\nframe\n"
             + "press role=menuitem label=\"Exit\"\nframe\n" + OPENED
             + "press #answer-commit\nframe\n" + OPENED + SETTLE);
     assertTrue(servers.calls.contains("run " + PG + " COMMIT"), servers.calls.toString());
@@ -822,7 +824,8 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     assertTrue(app.state().guard.pending != null, "the console asks");
     c.run(
         app,
-        in("main") + "press role=menuitem label=\"File\"\nframe\nadvance 0.3\nframe\n"
+        in("main")
+            + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 0.3\nframe\n"
             + "press role=menuitem label=\"New connection…\"\nframe\n" + OPENED
             + "press role=textbox label=\"Name\"\ntype \"kept\"\nframe\n");
     var newer = app.state().dialogs.dialog;

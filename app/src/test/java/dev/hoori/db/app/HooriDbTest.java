@@ -42,9 +42,7 @@ class HooriDbTest {
         """, app(out), out);
     String tree = Files.readString(out.resolve("start.tree.txt"));
     assertTrue(tree.contains("role=status label=\"No connections yet\""), tree);
-    assertTrue(tree.contains("role=menubar"), tree);
-    assertTrue(tree.contains("role=menuitem label=\"File\""), tree);
-    assertTrue(tree.contains("role=menuitem label=\"View\""), tree);
+    assertTrue(tree.contains("#main-menu role=button label=\"Main menu\""), tree);
     assertTrue(tree.contains("#catalog"), tree);
     assertTrue(tree.contains("#tabs"), tree);
     assertTrue(tree.contains("role=status label=\"No tabs open\""), tree);
@@ -83,6 +81,10 @@ class HooriDbTest {
   @Test
   void aboutShowsTheVersionAuthorsLicenseAndWebsite(@TempDir Path out) throws IOException {
     String open = """
+        press #main-menu
+        frame
+        advance 1
+        frame
         press role=menuitem label="Help"
         frame
         advance 1
@@ -99,6 +101,10 @@ class HooriDbTest {
         frame
         """;
     String newConnection = """
+        press #main-menu
+        frame
+        advance 1
+        frame
         press role=menuitem label="File"
         frame
         advance 1
@@ -144,12 +150,12 @@ class HooriDbTest {
     assertTrue(busy.contains("role=dialog label=\"New connection\""), busy);
     var menus = Frame.menus(app.state(), app.state().tabs.main().active(), true);
     var view = menus.get(1);
-    assertEquals("&View", view.label());
+    assertEquals("View", view.label());
     assertEquals(
         List.of("Command palette…", "Statement log"),
         view.submenu().stream().map(Menu.Item::label).toList());
     var help = menus.getLast();
-    assertEquals("&Help", help.label());
+    assertEquals("Help", help.label());
     assertEquals(3, help.submenu().size());
     assertEquals("Restart to update", help.submenu().get(0).label());
     assertTrue(help.submenu().get(1).isSeparator());
@@ -163,6 +169,10 @@ class HooriDbTest {
     Script.run(
         """
         size 1200 760
+        frame
+        press #main-menu
+        frame
+        advance 1
         frame
         press role=menuitem label="File"
         frame

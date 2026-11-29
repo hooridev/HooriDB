@@ -37,9 +37,12 @@ class UpdatesTest {
       "size 1200 760\nframe\n" + "await\nframe\n".repeat(4) + "advance 1\nframe\n";
   static final String OPENED = "advance 1\nframe\n";
   static final String RESTART = "press #update-act\nframe\n" + "await\nframe\n".repeat(3);
-  static final String EXIT = "press role=menuitem label=\"File\"\nframe\n" + OPENED
-      + "press role=menuitem label=\"Exit\"\nframe\n" + "await\nframe\n".repeat(3);
-  static final String HELP = "press role=menuitem label=\"Help\"\nframe\n" + OPENED;
+  static final String EXIT =
+      "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\n"
+          + OPENED + "press role=menuitem label=\"Exit\"\nframe\n" + "await\nframe\n".repeat(3);
+  static final String HELP =
+      "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Help\"\nframe\n"
+          + OPENED;
 
   @TempDir
   Path dir;
@@ -84,7 +87,7 @@ class UpdatesTest {
     updater.downloading.countDown();
     Script.run(
         "await\nframe\n".repeat(2) + OPENED + "snap ready-dark\n" + HELP + "snap help-dark\n"
-            + "key Escape\nframe\n" + OPENED
+            + "key Escape\nkey Escape\nframe\n" + OPENED
             + "key , control\nframe\nwindow \"Settings\"\nframe\nsnap general\n"
             + "press role=option label=\"Appearance\"\nframe\n"
             + "press role=radio label=\"Light\"\nframe\nclose\nframe\n"
@@ -434,8 +437,8 @@ class UpdatesTest {
     var app = app(updater, "0.2.0");
     run(
         app,
-        "size 1200 760\nframe\npress role=menuitem label=\"File\"\nframe\n" + OPENED
-            + "press role=menuitem label=\"Exit\"\nframe\nframe\n");
+        "size 1200 760\nframe\npress #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\n"
+            + OPENED + "press role=menuitem label=\"Exit\"\nframe\nframe\n");
     assertFalse(app.windows().all().isEmpty(), "waits for the start");
     updater.reading.countDown();
     run(app, "await\nframe\n".repeat(3));
