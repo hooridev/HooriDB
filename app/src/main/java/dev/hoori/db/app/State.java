@@ -3,7 +3,8 @@ package dev.hoori.db.app;
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Work;
 import com.rethinkj.ui.kit.CommandPalette;
-import com.rethinkj.ui.kit.MenuBar;
+import com.rethinkj.ui.kit.Menu;
+import com.rethinkj.ui.kit.Rail;
 import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.TabGroups;
 import com.rethinkj.ui.kit.Theme;
@@ -38,7 +39,7 @@ import java.util.concurrent.Callable;
 final class State {
 
   // The sidebar at the start and where resetting it puts it: room for a column and its type.
-  static final Split.Position DEFAULT_SIDEBAR = Split.Position.first(320);
+  static final Split.Position DEFAULT_SIDEBAR = Split.Position.first(260);
   static final double MESSAGE_SECONDS = 5; // how long a message stays in the status line
   // How long a change of the keyring may keep its dialog waiting before Cancel gives it up.
   static final double KEYRING_SECONDS = 5;
@@ -46,10 +47,13 @@ final class State {
   App<State> app; // runs the clock and the windows, and says whether the window is maximized
   Settings settings = Settings.DEFAULT;
   SystemAppearance appearance = new SystemAppearance(SystemAppearance.Scheme.UNKNOWN, 0, false);
-  Theme theme = Theme.DARK;
+  Theme theme = Keeping.DARK;
   ZoneId zone = ZoneId.systemDefault(); // the computer's, in which moments show
   Split.Position sidebar = DEFAULT_SIDEBAR;
-  final MenuBar.State bar = new MenuBar.State();
+  final Menu.State mainMenu = new Menu.State(); // the title bar's main menu
+  final Rail.State rail = new Rail.State(); // the main window's tool windows
+  int panel = Frame.WORKSPACE_PANEL; // the sidebar's open panel, -1 for none
+  final Menu.State connectionMenu = new Menu.State(); // the title bar's switcher
   // The tabs of every window: the first window's, and those torn off into windows of their own.
   final TabGroups<Tab> tabs = new TabGroups<Tab>(List.of(), this::openWindow)
       .onCloseTab(this::closeTab)

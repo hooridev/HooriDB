@@ -1,14 +1,21 @@
 package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
+import static com.rethinkj.ui.El.el;
 import static com.rethinkj.ui.El.row;
 import static com.rethinkj.ui.kit.Button.button;
 import static com.rethinkj.ui.kit.EmptyState.emptyState;
 import static com.rethinkj.ui.kit.Label.label;
 
 import com.rethinkj.ui.App;
+import com.rethinkj.ui.Background;
+import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
+import com.rethinkj.ui.Len;
+import com.rethinkj.ui.Side;
+import com.rethinkj.ui.Style;
+import com.rethinkj.ui.WindowState;
 import com.rethinkj.ui.kit.AppIcon;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
@@ -20,9 +27,9 @@ import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Markdown;
 import com.rethinkj.ui.kit.Menu;
-import com.rethinkj.ui.kit.MenuBar;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Properties;
+import com.rethinkj.ui.kit.Rail;
 import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.StatusBar;
 import com.rethinkj.ui.kit.Symbol;
@@ -33,12 +40,14 @@ import com.rethinkj.ui.kit.TitleBar;
 import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.kit.Tree;
 import com.rethinkj.ui.window.Windows;
-import dev.hoori.db.core.catalog.Table;
+import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.update.Channel;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Predicate;
 
 /** The main window: menus in the title bar, the catalog beside the tabs, the status line. */
@@ -67,24 +76,23 @@ final class Frame {
         .wFull()
         .hFull()
         .fill(t.surface().window())
-        .onKey(keys(MenuBar.keys(s.bar, menus), s.bar, s.palette(main), modal, tabs))
-        .onKeyUp(MenuBar.keysUp(s.bar, menus))
+        .background(wash(s, main))
+        .onKey(keys(mainMenuKeys(s.mainMenu, menus), s.mainMenu, s.palette(main), modal, tabs))
         .child(TitleBar.titleBar(
-            icon(), HooriDb.NAME, List.of(MenuBar.menuBar(s.bar, menus)), null, List.of()))
-        .child(s.logPanel
-            .around(
-                s,
-                Split.cards(
-                    Split.Direction.ROW,
-                    s.sidebar,
-                    State.DEFAULT_SIDEBAR,
-                    s::moveSidebar,
-                    catalog,
-                    160,
-                    tabs,
-                    320))
+                null,
+                null,
+                switcher(s, main, modal, mainMenu(s, menus)),
+                search(s.palette(main), modal),
+                transaction(s, main))
+            .fill(Colors.TRANSPARENT))
+        .child(row()
             .grow(1)
-            .padding(0, t.space().m(), t.space().m(), t.space().m()))
+            .minSize(0, 0)
+            .child(rail(s, modal))
+            .child(s.logPanel
+                .around(s, sidebar(s, catalog, tabs))
+                .grow(1)
+                .padding(0, t.space().m(), t.space().m(), 0)))
         .child(StatusBar.statusBar(
             Arrays.asList(connections(s), uncommitted(s, modal), downloading(s)),
             s.message == null ? null : StatusBar.text(s.message).key("message"),
@@ -134,14 +142,14 @@ final class Frame {
 
   /**
    * A window's keys: the tabs' first, also while the focus is outside them, as in the tree, so that
-   * they go through the tabs as inside them, closing the menu open in the bar; then its menus'
+   * they go through the tabs as inside them, closing the main menu; then its menus'
    * combinations, and the palette's own while no dialog is open. None of the tabs' while empty.
    *
-   * @param bar the window's menu bar, null for a window without one
+   * @param mainMenu the window's main menu, null for a window without one
    */
   private static Predicate<Key> keys(
       Predicate<Key> menus,
-      MenuBar.State bar,
+      Menu.State mainMenu,
       CommandPalette.State palette,
       boolean modal,
       El tabs) {
@@ -154,8 +162,8 @@ final class Frame {
           if (!ofTabs.test(k)) {
             return false;
           }
-          if (bar != null) {
-            bar.close();
+          if (mainMenu != null) {
+            mainMenu.close();
           }
           return true;
         })
@@ -186,7 +194,7 @@ final class Frame {
                 s.title(x),
                 true,
                 x.atStake(),
-                x.table.kind() == Table.Kind.VIEW ? Symbol.EYE : Symbol.TABLE,
+                CatalogModel.tableIcon(s, x.id, x.table),
                 ConnectionColors.hue(s.color(x.id)),
                 x.opening != null || x.counting != null || x.writingChanges());
           // What may be open is changes not yet committed: the tab's dot.
@@ -248,8 +256,15 @@ final class Frame {
         .wFull()
         .hFull()
         .fill(t.surface().window())
+        .background(wash(s, group))
         .onKey(keys(Menu.shortcuts(menus), null, s.palette(group), modal, tabs))
-        .child(TitleBar.titleBar(icon(), title(s, group.activeTab())))
+        .child(TitleBar.titleBar(
+                icon(),
+                title(s, group.activeTab()),
+                database(s, group),
+                null,
+                transaction(s, group))
+            .fill(Colors.TRANSPARENT))
         .child(col()
             .grow(1)
             .minSize(0, 0)
@@ -260,6 +275,119 @@ final class Frame {
         .overlay(confirmation)
         .overlay(confirmation == null ? null : historyQuestion(s, group))
         .overlay(modal ? null : palette(s, group, menus));
+  }
+
+  /** The connection of a tab, null for none, as a workspace query's before its first run. */
+  private static UUID connection(Tab tab) {
+    return switch (tab) {
+      case null -> null;
+      case TableTab x -> x.id;
+      case ConsoleTab x -> x.id;
+      case MonitorTab x -> x.id;
+    };
+  }
+
+  /**
+   * A soft wash from the window's top left corner across the window, through its title bar and the
+   * gaps between its cards: of the color of its active connection, or else in green.
+   */
+  private static Background wash(State s, TabGroups.Group<Tab> group) {
+    var id = connection(group.activeTab());
+    Color color = id == null ? null : s.color(id);
+    int edge = ConnectionColors.edge(color == null ? Color.GREEN : color);
+    var glow = TitleBar.glow(edge);
+    return Background.radial(
+        Len.ZERO, Len.ZERO, Len.percent(1), Len.percent(1), glow.inner(), glow.outer());
+  }
+
+  /** The field in the middle of the main window's title bar that opens its command palette. */
+  private static El search(CommandPalette.State palette, boolean modal) {
+    return TitleBar.search(
+        "Search tables and commands",
+        Menu.shortcutText(new Key("P", Key.CONTROL | Key.SHIFT, false)),
+        () -> {
+          if (!modal) {
+            palette.open();
+          }
+        });
+  }
+
+  /** The database of the window's console in front, to switch to; none for another tab. */
+  private static List<El> database(State s, TabGroups.Group<Tab> group) {
+    return group.activeTab() instanceof ConsoleTab console
+        ? List.of(console.databaseSwitch(s))
+        : List.of();
+  }
+
+  /** Auto or Manual, Commit and Rollback of the window's console in front; none otherwise. */
+  private static List<El> transaction(State s, TabGroups.Group<Tab> group) {
+    return group.activeTab() instanceof ConsoleTab console
+        ? console.transactionParts(s)
+        : List.of();
+  }
+
+  /** The main window's menus behind a button at the start of its title bar. */
+  private static El mainMenu(State s, List<Menu.Item> menus) {
+    return Menu.dropdown(
+        Button.icon(Button.Variant.GHOST, Symbol.NAVIGATION, "Main menu", s.mainMenu::toggle)
+            .key("main-menu"),
+        s.mainMenu,
+        menus);
+  }
+
+  /** The menus' combinations, and F10, which opens or closes the main menu. */
+  private static Predicate<Key> mainMenuKeys(Menu.State mainMenu, List<Menu.Item> menus) {
+    return Menu.shortcuts(menus).or(k -> {
+      if (!k.name().equals("F10") || k.modifiers() != 0) {
+        return false;
+      }
+      if (mainMenu.isOpen()) {
+        mainMenu.close();
+      } else {
+        mainMenu.openByKey();
+      }
+      return true;
+    });
+  }
+
+  /**
+   * HooriDB's icon and name after the main menu, as a title bar's own title, which comes first,
+   * muted while the window is inactive.
+   */
+  private static El brand() {
+    Theme t = Theme.CURRENT.get();
+    int color =
+        WindowState.CURRENT.get().active() ? t.text().primary() : t.text().muted();
+    return row()
+        .gap(t.space().m())
+        .align(Style.Align.CENTER)
+        .shrink(0)
+        .child(el().size(t.size().icon(), t.size().icon()).shrink(0).child(icon()))
+        .child(label(Label.Variant.STRONG, HooriDb.NAME).color(color));
+  }
+
+  /**
+   * The parts at the start of the main window's title bar: the main menu, HooriDB's name, then a
+   * switcher of the active tab's connection, with the tree's mark of it and the tree's menu of it.
+   */
+  private static List<El> switcher(State s, TabGroups.Group<Tab> group, boolean modal, El menu) {
+    var id = connection(group.activeTab());
+    var profile = id == null ? null : s.profile(id);
+    if (profile == null) {
+      s.connectionMenu.close();
+      return List.of(menu, brand());
+    }
+    var node = new Node.Connection(id);
+    El switcher = Button.menu(
+            Button.Variant.GHOST,
+            profile.name(),
+            s.connectionMenu,
+            modal ? List.of() : s.catalog.items(s, node),
+            Button.options().mark(new CatalogModel(Theme.CURRENT.get(), s).connection(node)))
+        .key("connection-switcher");
+    var parts = new ArrayList<El>(List.of(menu, brand(), switcher));
+    parts.addAll(database(s, group));
+    return parts;
   }
 
   /** The app's icon before a title bar's title, as the window's. */
@@ -384,8 +512,77 @@ final class Frame {
         Card.toolbar(WORKSPACE, null, add),
         problem == null ? null : col().padding(t.space().s()).child(problem),
         s.updates.notice == null ? null : update(s, modal),
-        s.notices.isEmpty() ? null : notices(s),
         body);
+  }
+
+  /** The panels of the sidebar that the rail opens, by its items' order. */
+  static final int WORKSPACE_PANEL = 0;
+
+  static final int NOTICES_PANEL = 1;
+
+  /** The notices' panel, its title and the rail's item that opens it. */
+  private static final String NOTICES = "Notices";
+
+  /**
+   * The rail along the main window's left edge: Workspace and Notices, which open in the sidebar,
+   * and the settings at its bottom. The statement log stays in the status line, which shows whether
+   * it is open.
+   */
+  private static El rail(State s, boolean modal) {
+    var notices = Rail.item(Symbol.ALERT, NOTICES);
+    if (!s.notices.isEmpty()) {
+      boolean failed = s.notices.stream().anyMatch(State.Notice::failure);
+      notices = notices.count(
+          failed ? Badge.Kind.DANGER : Badge.Kind.WARNING, Integer.toString(s.notices.size()));
+    }
+    return Rail.rail(
+            s.rail,
+            "Tool windows",
+            Side.LEFT,
+            List.of(Rail.item(Symbol.FOLDER, WORKSPACE), notices),
+            List.of(Rail.action(
+                Symbol.SETTINGS,
+                "Settings",
+                modal || s.guard.exiting() ? null : () -> SettingsWindow.open(s))),
+            s.panel,
+            panel -> s.panel = panel,
+            Rail.options().surface(Rail.Surface.TRANSPARENT))
+        .key("rail");
+  }
+
+  /** The tabs, beside the sidebar's open panel, if one is. */
+  private static El sidebar(State s, El catalog, El tabs) {
+    El panel = switch (s.panel) {
+      case WORKSPACE_PANEL -> catalog;
+      case NOTICES_PANEL -> noticesPanel(s);
+      default -> null;
+    };
+    if (panel == null) {
+      return Card.flush(tabs.grow(1)).grow(1);
+    }
+    return Split.cards(
+        Split.Direction.ROW,
+        s.sidebar,
+        State.DEFAULT_SIDEBAR,
+        s::moveSidebar,
+        panel,
+        160,
+        tabs,
+        320);
+  }
+
+  /** The notices of what finishing something on a console's session did, or that there are none. */
+  private static El noticesPanel(State s) {
+    return Card.flush(
+            Card.toolbar(NOTICES, null),
+            s.notices.isEmpty()
+                ? emptyState(
+                    Symbol.ALERT,
+                    "No notices",
+                    "What finishing a console's work reports, as a failed commit, shows here.",
+                    null)
+                : notices(s))
+        .key("notices-panel");
   }
 
   /** Why the workspace could not be read or saved, or null. */
@@ -449,7 +646,7 @@ final class Frame {
   private static El notices(State s) {
     Theme t = Theme.CURRENT.get();
     int shown = s.notices.getLast().number(); // the newest this view shows
-    var list = col().gap(t.space().s()).key("notices").label("Notices");
+    var list = col().gap(t.space().s()).key("notices").label(NOTICES);
     for (var notice : s.notices.reversed()) {
       list.child(Callout.callout(
               notice.failure() ? Callout.Kind.DANGER : Callout.Kind.WARNING,
@@ -460,6 +657,8 @@ final class Frame {
           .key("notice-" + notice.number()));
     }
     return col()
+        .grow(1)
+        .minSize(0, 0)
         .gap(t.space().s())
         .padding(t.space().s())
         .child(
@@ -472,8 +671,7 @@ final class Frame {
                             () -> s.dismissUpTo(shown))
                         .key("dismiss-all"))
                 : null)
-        // shortcut: bounded by the field size, the theme having no size for a panel's part.
-        .child(list.scroll().maxSize(Float.MAX_VALUE, t.size().field()));
+        .child(list.scroll().grow(1).minSize(0, 0));
   }
 
   /**
@@ -695,7 +893,7 @@ final class Frame {
         group == s.tabs.main().active() && s.loaded && !s.workspace().entries().isEmpty();
     return List.of(
         Menu.submenu(
-            "&File",
+            "File",
             List.of(
                 Menu.item(
                         "New connection…",
@@ -732,7 +930,7 @@ final class Frame {
                 Menu.separator(),
                 Menu.item("Exit", s::quit))),
         Menu.submenu(
-            "&View",
+            "View",
             List.of(
                 Menu.item("Command palette…", modal ? null : palette::open)
                     .icon(Symbol.SEARCH)
@@ -741,7 +939,7 @@ final class Frame {
                     .icon(Symbol.TEXT_BULLET_LIST_LTR)
                     .checked(s.logPanel.open))),
         Menu.submenu(
-            "&Go",
+            "Go",
             List.of(
                 Menu.item("Go to table…", modal ? null : () -> palette.open(GoTo.PREFIX))
                     .icon(Symbol.TABLE)
@@ -759,7 +957,7 @@ final class Frame {
                 Menu.item("Tab content", close == null ? null : () -> focusContent(s, group))
                     .shortcut(Key.CONTROL, "1"))),
         Menu.submenu(
-            "&Help",
+            "Help",
             List.of(
                 Menu.item(
                     "Restart to update",
@@ -798,6 +996,13 @@ final class Frame {
 
   /** Gives the focus to the tree of the workspace. */
   private static void focusTree(State s) {
+    if (s.panel != WORKSPACE_PANEL) {
+      // The tree is built only while Workspace is open: open it, and focus it once it is built.
+      s.panel = WORKSPACE_PANEL;
+      s.app.invalidate();
+      s.app.after(0, () -> focusTree(s));
+      return;
+    }
     focus(s.app, find(s.app.tree(), "connections"));
   }
 

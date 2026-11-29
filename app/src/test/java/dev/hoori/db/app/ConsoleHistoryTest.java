@@ -23,7 +23,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.ConsoleStore;
 import dev.hoori.db.core.connection.HistoryEntry;
@@ -54,7 +53,12 @@ class ConsoleHistoryTest {
 
   static final String SAVED = "frame\nadvance 1.5\nframe\n" + SETTLE; // past the pause after typing
   static final String HISTORY = "press role=button label=\"History\"\nframe\nadvance 1\nframe\n";
+  // Within the pause after typing, so that Exit, not the pause, saves the text.
   static final String EXIT = """
+      press #main-menu
+      frame
+      advance 0.3
+      frame
       press role=menuitem label="File"
       frame
       advance 0.3
@@ -550,7 +554,7 @@ class ConsoleHistoryTest {
     assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
     var out = Files.createDirectories(Path.of(review));
     var app = ran();
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
     app.invalidate(); // built again in it, without an input
     Script.run(
         "frame\nadvance 1\nframe\nsnap console-toolbar-" + look + "\n" + HISTORY + "snap history-"
