@@ -52,11 +52,12 @@ public final class Parameters {
       int pos = piece.start();
       char c = sql.charAt(pos);
       if (c == ':') {
-        // Ignore PostgreSQL ::type casts and identifiers immediately before ':'.
+        // Ignore PostgreSQL ::type casts, array slices as [:n], and words immediately before ':'.
         boolean precededByColon = pos > 0 && sql.charAt(pos - 1) == ':';
         boolean followedByColon = pos + 1 < sql.length() && sql.charAt(pos + 1) == ':';
         boolean precededByWord = pos > 0 && isIdentChar(sql.charAt(pos - 1));
-        if (!precededByColon && !followedByColon && !precededByWord) {
+        boolean slice = pos > 0 && sql.charAt(pos - 1) == '[';
+        if (!precededByColon && !followedByColon && !precededByWord && !slice) {
           int end = readIdent(sql, pieces, i + 1);
           if (end > i + 1) {
             int endOffset = pieces.get(end - 1).end();
@@ -90,8 +91,9 @@ public final class Parameters {
 
   /**
    * Substitutes every parameter in {@code sql} using {@code values}: {@code NULL}, {@code true},
-   * {@code false} and numbers are emitted unquoted, already single-quoted strings are kept as-is,
-   * and all other inputs are quoted as SQL string literals for {@code provider}.
+   * {@code false} and numbers are emitted unquoted (signed ones in parentheses), one single-quoted
+   * string literal is kept as-is, and all other inputs are quoted as SQL string literals for {@code
+   * provider}.
    */
   public static String bind(String sql, Provider provider, Map<String, String> values) {
     var occurrences = find(sql, provider);
@@ -122,14 +124,28 @@ public final class Parameters {
       return trimmed.toUpperCase(Locale.ROOT);
     }
     if (NUMBER.matcher(trimmed).matches()) {
-      return trimmed;
+      // A sign after an operator would make "100-:n" with -3 a comment: "100--3".
+      return trimmed.charAt(0) == '-' || trimmed.charAt(0) == '+' ? "(" + trimmed + ")" : trimmed;
     }
-    if (trimmed.length() >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    if (oneLiteral(trimmed, provider)) {
       return trimmed;
     }
     boolean escapeBackslash = provider != null && provider.dialect().syntax().backslashEscapes();
     var escaped = escapeBackslash ? raw.replace("\\", "\\\\") : raw;
     return "'" + escaped.replace("'", "''") + "'";
+  }
+
+  /** Whether {@code text} is a single string literal, as {@code 'it''s'}, and nothing more. */
+  private static boolean oneLiteral(String text, Provider provider) {
+    if (text.length() < 2 || text.charAt(0) != '\'') {
+      return false;
+    }
+    var pieces = provider == null
+        ? Statements.pieces(text, dev.hoori.db.core.dialect.SyntaxDialect.STANDARD)
+        : Statements.pieces(text, provider);
+    return pieces.size() == 1
+        && pieces.getFirst().kind() == Piece.Kind.STRING
+        && !pieces.getFirst().open();
   }
 
   private static int readIdent(String sql, List<Piece> pieces, int startIndex) {

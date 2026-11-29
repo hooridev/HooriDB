@@ -863,10 +863,12 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     var provider = provider(s);
     var sql = help.sent(text, from, chosen); // where an error of each is, from now on
     if (!params.isEmpty() && provider != null) {
-      sql = sql.stream().map(one -> Parameters.bind(one, provider, params)).toList();
+      sql = sql.stream()
+          .map(one -> help.rewrite(one, Parameters.bind(one, provider, params)))
+          .toList();
     }
     if (explain && provider != null && !sql.isEmpty()) {
-      sql = List.of(Explain.command(sql.getFirst(), provider));
+      sql = List.of(help.rewrite(sql.getFirst(), Explain.command(sql.getFirst(), provider)));
       explaining = true;
     } else {
       explaining = false;

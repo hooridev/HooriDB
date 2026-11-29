@@ -1,5 +1,6 @@
 package dev.hoori.db.core.sql;
 
+import static dev.hoori.db.core.connection.Provider.MARIADB;
 import static dev.hoori.db.core.connection.Provider.MYSQL;
 import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -85,5 +86,25 @@ class ExplainTest {
     assertEquals(1, plan.warnings());
     assertEquals(
         "Full Table Scan (ALL) on orders", plan.root().children().getFirst().title());
+  }
+
+  @Test
+  void findsTheScanUnderMariaDbsFilesort() {
+    var json = """
+        {
+          "query_block": {
+            "select_id": 1,
+            "read_sorted_file": {
+              "filesort": {
+                "sort_key": "t1.a",
+                "table": { "table_name": "t1", "access_type": "ALL", "rows": 10 }
+              }
+            }
+          }
+        }""";
+    var plan = Explain.parse(List.of(List.of(json)), MARIADB).orElseThrow();
+    assertEquals(1, plan.warnings());
+    assertEquals(
+        "Full Table Scan (ALL) on t1", plan.root().children().getFirst().title());
   }
 }

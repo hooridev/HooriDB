@@ -40,4 +40,21 @@ class ParametersTest {
     // MySQL escapes backslashes in string literals.
     assertEquals("SELECT 'a\\\\b'", Parameters.bind("SELECT :path", MYSQL, Map.of("path", "a\\b")));
   }
+
+  @Test
+  void keepsSignedNumbersAndQuotedTextFromChangingTheStatement() {
+    assertEquals(
+        "SELECT 100-(-3)", Parameters.bind("SELECT 100-:n", POSTGRESQL, Map.of("n", "-3")));
+    assertEquals(
+        "SELECT 'it''s'", Parameters.bind("SELECT :t", POSTGRESQL, Map.of("t", "'it''s'")));
+    // Two literals are text to quote, not one to keep.
+    assertEquals(
+        "SELECT '''a'' OR ''1''=''1'''",
+        Parameters.bind("SELECT :t", POSTGRESQL, Map.of("t", "'a' OR '1'='1'")));
+  }
+
+  @Test
+  void leavesArraySlicesAlone() {
+    assertEquals(List.of(), Parameters.names("SELECT vals[:upper] FROM t", POSTGRESQL));
+  }
 }

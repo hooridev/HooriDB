@@ -94,6 +94,8 @@ final class ConsoleEditor {
   // two statements of equal text are told apart.
   private final Map<String, Statement> sent = new IdentityHashMap<>();
   private String sentFrom; // the text they were taken from
+  // A text sent in place of one of those, as parameters or Explain rewrote it, to that one.
+  private final Map<String, String> rewritten = new IdentityHashMap<>();
   private final Map<String, Ran> outcomes = new HashMap<>(); // last outcome by exact statement text
   private Statements marked; // the statements scan markers were last built for, or null
   int markersBuilt; // how often statement markers were rebuilt, which a test counts
@@ -117,6 +119,7 @@ final class ConsoleEditor {
   List<String> sent(String text, int from, List<Statement> statements) {
     clear();
     sent.clear();
+    rewritten.clear();
     sentFrom = text;
     var sql = new ArrayList<String>(statements.size());
     for (var at : statements) {
@@ -135,7 +138,8 @@ final class ConsoleEditor {
    * where they hold the password), and the caret goes there while the text has not changed.
    */
   void failed(String sql, Failure failure, Provider provider, String words) {
-    Statement span = sent.get(sql);
+    // A rewritten text's place is not one in the editor's.
+    Statement span = rewritten.containsKey(sql) ? null : sent.get(sql);
     var place =
         span == null || provider == null ? null : failure.place(sql, provider).orElse(null);
     if (place == null) {
@@ -150,11 +154,20 @@ final class ConsoleEditor {
     }
   }
 
+  /** {@code to} goes to the server in place of {@code from}, which {@link #sent} returned. */
+  String rewrite(String from, String to) {
+    if (to != from) {
+      rewritten.put(to, rewritten.getOrDefault(from, from));
+    }
+    return to;
+  }
+
   /** Records a statement's outcome for its gutter marker, keyed by the exact sent SQL. */
   void recorded(String sql, boolean failed, Duration took, String detail) {
     if (sql == null) {
       return;
     }
+    sql = rewritten.getOrDefault(sql, sql);
     outcomes.put(sql, new Ran(failed, took, detail == null ? "" : detail));
     marked = null;
   }
@@ -164,6 +177,7 @@ final class ConsoleEditor {
     if (sql == null) {
       return;
     }
+    sql = rewritten.getOrDefault(sql, sql);
     var ran = outcomes.get(sql);
     if (ran != null && !ran.failed()) {
       outcomes.put(sql, ran.withDetail(detail == null ? "" : detail));
@@ -371,6 +385,7 @@ final class ConsoleEditor {
     clearLiveChecks();
     tab.editor.foldRanges(List.of());
     sent.clear();
+    rewritten.clear();
     sentFrom = null;
     outcomes.clear();
     marked = null;

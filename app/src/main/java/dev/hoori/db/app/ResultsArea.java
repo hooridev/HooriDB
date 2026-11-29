@@ -42,7 +42,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * A console's results area: the results of its last runs in tabs, each rows in a grid, documents
@@ -367,19 +369,17 @@ final class ResultsArea {
     var profile = tab.id == null ? null : s.profile(tab.id);
     var provider = profile == null ? null : profile.provider();
     var cols = o.fields.stream().map(Field::name).toList();
+    Function<Object, String> text = v -> Cells.text(v, s.zone);
     var items = List.of(
         Menu.item(
             "Copy as CSV",
-            () ->
-                copyExport(s, app, o, "CSV", Export.csv(cols, o.rows, v -> Cells.text(v, s.zone)))),
+            () -> copyExport(s, app, o, "CSV", () -> Export.csv(cols, o.rows, text))),
         Menu.item(
             "Copy as JSON",
-            () -> copyExport(
-                s, app, o, "JSON", Export.json(cols, o.rows, v -> Cells.text(v, s.zone)))),
+            () -> copyExport(s, app, o, "JSON", () -> Export.json(cols, o.rows, text))),
         Menu.item(
             "Copy as Markdown",
-            () -> copyExport(
-                s, app, o, "Markdown", Export.markdown(cols, o.rows, v -> Cells.text(v, s.zone)))),
+            () -> copyExport(s, app, o, "Markdown", () -> Export.markdown(cols, o.rows, text))),
         Menu.item(
             "Copy as SQL INSERT",
             () -> copyExport(
@@ -387,7 +387,7 @@ final class ResultsArea {
                 app,
                 o,
                 "SQL INSERT",
-                Export.sqlInserts("results", provider, cols, o.rows, v -> Cells.text(v, s.zone)))));
+                () -> Export.sqlInserts("results", provider, cols, o.rows, text))));
     El trigger = Button.icon(
             Button.Variant.GHOST, Symbol.ARROW_EXPORT_LTR, "Export", o.exportMenu::toggle)
         .expanded(o.exportMenu.isOpen())
@@ -396,8 +396,13 @@ final class ResultsArea {
   }
 
   private void copyExport(
-      State s, App<State> app, ConsoleTab.Output o, String format, String text) {
-    app.clipboard().write(text);
+      State s, App<State> app, ConsoleTab.Output o, String format, Supplier<String> text) {
+    var refusal = Export.refusal(o.rows, format.equals("SQL INSERT"));
+    if (refusal != null) {
+      tab.say(s, "Not copied as " + format + ": " + refusal);
+      return;
+    }
+    app.clipboard().write(text.get());
     tab.say(s, "Copied " + ConsoleTab.rows(o.rows.size(), false) + " as " + format);
   }
 

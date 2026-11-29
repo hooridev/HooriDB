@@ -19,6 +19,9 @@ public final class Checks {
   /** Maximum script length checked live so huge pasted files stay instant. */
   public static final int MAX_LENGTH = 65_536;
 
+  // The longest statement whose qualified columns are checked against the catalog.
+  private static final int COLUMNS_MAX_LENGTH = 2_048;
+
   /** Severity of a live finding. */
   public enum Level {
     ERROR,
@@ -49,7 +52,9 @@ public final class Checks {
     for (var stmt : split.statements()) {
       var sql = text.substring(stmt.start(), stmt.end());
       checkEveryRow(sql, stmt.start(), provider, findings);
-      if (cachedColumns != null && !hasUnclosed) {
+      // shortcut: each qualified column parses its statement again, so long ones go unchecked;
+      // parse once per statement if long statements need the check.
+      if (cachedColumns != null && !hasUnclosed && sql.length() <= COLUMNS_MAX_LENGTH) {
         checkUnknownColumns(sql, stmt.start(), provider, cachedColumns, findings);
       }
     }
@@ -59,7 +64,9 @@ public final class Checks {
   private static boolean checkUnclosed(String text, List<Piece> pieces, List<Finding> into) {
     boolean found = false;
     for (var piece : pieces) {
-      if (!piece.open()) {
+      // A line comment ends with the text; only a block comment can be left open.
+      if (!piece.open()
+          || piece.kind() == Piece.Kind.COMMENT && !text.startsWith("/*", piece.start())) {
         continue;
       }
       found = true;

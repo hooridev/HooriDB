@@ -2,6 +2,8 @@ package dev.hoori.db.core.data;
 
 import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
@@ -37,5 +39,21 @@ class ExportTest {
     assertEquals("""
         INSERT INTO orders (id, name, total, active) VALUES (1, 'Ada, "L"', 19.50, TRUE);
         INSERT INTO orders (id, name, total, active) VALUES (2, 'O''Brien | Co', NULL, FALSE);""", sql);
+  }
+
+  @Test
+  void keepsEveryColumnOfOneNameAndRefusesWhatWasReadInPart() {
+    var json =
+        Export.json(List.of("id", "id", "id_2"), List.of(List.of(1, 2, 3)), Object::toString);
+    assertTrue(json.contains("\"id\" : 1"), json);
+    assertTrue(json.contains("\"id_3\" : 2"), json);
+    assertTrue(json.contains("\"id_2\" : 3"), json);
+
+    var whole = new Binary(new byte[] {(byte) 0xCA, (byte) 0xFE}, 2);
+    assertEquals("b\n0xcafe", Export.csv(List.of("b"), List.of(List.of(whole)), Object::toString));
+    assertNull(Export.refusal(List.of(List.of(whole)), false));
+    assertNotNull(Export.refusal(List.of(List.of(whole)), true));
+    var cut = new Cut("abc", java.util.OptionalLong.empty());
+    assertNotNull(Export.refusal(List.of(List.of(cut)), false));
   }
 }

@@ -23,6 +23,8 @@ class ChecksTest {
     assertEquals(Checks.Level.ERROR, comment.getFirst().level());
     assertTrue(comment.getFirst().message().contains("comment"));
 
+    assertEquals(List.of(), Checks.check("SELECT (1) -- done", POSTGRESQL, null));
+
     var quoted = Checks.check("SELECT \"col FROM orders", POSTGRESQL, null);
     assertEquals(1, quoted.size());
     assertEquals(Checks.Level.ERROR, quoted.getFirst().level());

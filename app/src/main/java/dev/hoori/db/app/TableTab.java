@@ -1995,7 +1995,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
                     s,
                     "SQL INSERT",
                     loaded -> Export.sqlInserts(
-                        table.name(), provider, cols, loaded, v -> Cells.text(v, s.zone)))))
+                        provider == null ? table.name() : Rows.qualified(provider, table),
+                        provider,
+                        cols,
+                        loaded,
+                        v -> Cells.text(v, s.zone)))))
         : List.<Menu.Item>of();
     El trigger = Button.icon(
             GHOST, Symbol.ARROW_EXPORT_LTR, "Export", ready ? exportMenu::toggle : null)
@@ -2011,6 +2015,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .sorted(Map.Entry.comparingByKey())
         .forEach(e -> loaded.addAll(e.getValue()));
     if (loaded.isEmpty()) {
+      return;
+    }
+    var refusal = Export.refusal(loaded, format.equals("SQL INSERT"));
+    if (refusal != null) {
+      say(s, "Not copied as " + format + ": " + refusal);
       return;
     }
     s.app.clipboard().write(formatter.apply(loaded));

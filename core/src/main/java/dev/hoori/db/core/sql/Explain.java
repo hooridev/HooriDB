@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -233,7 +234,24 @@ public final class Explain {
       collectMySqlChildren(node.get("grouping_operation"), inner);
       into.add(new Node("Group", null, null, null, null, null, null, false, List.copyOf(inner)));
     }
+    // Other operators, as MariaDB's filesort and read_sorted_file, hold their tables within.
+    for (var field : node.properties()) {
+      var value = field.getValue();
+      if (KNOWN_MYSQL.contains(field.getKey())) {
+        continue;
+      }
+      if (value.isArray()) {
+        for (var item : value) {
+          collectMySqlChildren(item, into);
+        }
+      } else {
+        collectMySqlChildren(value, into);
+      }
+    }
   }
+
+  private static final Set<String> KNOWN_MYSQL =
+      Set.of("table", "nested_loop", "ordering_operation", "grouping_operation", "cost_info");
 
   private static Node parseMySqlTable(JsonNode t) {
     var access = text(t, "access_type", "scan");

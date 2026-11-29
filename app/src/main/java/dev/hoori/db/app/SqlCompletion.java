@@ -218,6 +218,21 @@ record SqlCompletion() implements Suggestions.Strategy {
         replaceFrom = qStart;
       }
     }
+    // Only a projection's star: after SELECT, DISTINCT or a comma, not count(*) or a product.
+    int before = replaceFrom;
+    while (before > 0 && Character.isWhitespace(statement.charAt(before - 1))) {
+      before--;
+    }
+    int word = before;
+    while (word > 0 && Character.isLetter(statement.charAt(word - 1))) {
+      word--;
+    }
+    var previous = statement.substring(word, before);
+    if (!(before > 0 && statement.charAt(before - 1) == ',')
+        && !previous.equalsIgnoreCase("SELECT")
+        && !previous.equalsIgnoreCase("DISTINCT")) {
+      return;
+    }
     var expanded = new ArrayList<String>();
     boolean multi = context.tables().size() > 1;
     for (var ref : context.tables()) {
@@ -230,7 +245,11 @@ record SqlCompletion() implements Suggestions.Strategy {
         }
       }
       String prefix = (qualName != null || multi) ? qualifier(ref, known.provider) + "." : "";
-      for (var col : columnNamesOf(known, context, ref)) {
+      var names = columnNamesOf(known, context, ref);
+      if (names.isEmpty()) {
+        return; // a table's columns not read yet: no expansion that leaves them out
+      }
+      for (var col : names) {
         expanded.add(prefix + Names.quoted(col, known.provider));
       }
     }

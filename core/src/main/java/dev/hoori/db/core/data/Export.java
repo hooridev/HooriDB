@@ -3,6 +3,8 @@ package dev.hoori.db.core.data;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Names;
 import java.math.BigDecimal;
+import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.function.Function;
 import tools.jackson.databind.SerializationFeature;
@@ -21,6 +23,31 @@ public final class Export {
 
   private Export() {}
 
+  /**
+   * Why {@code rows} cannot be exported as they are, or null: a value read only in part, or, for
+   * SQL, binary data, whose text would not be the same data.
+   */
+  public static String refusal(List<List<Object>> rows, boolean sql) {
+    for (var row : rows) {
+      for (var value : row) {
+        if (value instanceof Cut || value instanceof Binary b && b.cut()) {
+          return "some values were read only in part";
+        }
+        if (sql && value instanceof Binary) {
+          return "binary data cannot be written as SQL text";
+        }
+      }
+    }
+    return null;
+  }
+
+  /** A value's text: whole binary data in hex, else as {@code format} says. */
+  private static String text(Object value, Function<Object, String> format) {
+    return value instanceof Binary b
+        ? "0x" + HexFormat.of().formatHex(b.bytes())
+        : format.apply(value);
+  }
+
   /** RFC 4180 CSV with header row. */
   public static String csv(
       List<String> columns, List<List<Object>> rows, Function<Object, String> format) {
@@ -31,7 +58,7 @@ public final class Export {
       var cells = new java.util.ArrayList<String>(columns.size());
       for (int c = 0; c < columns.size(); c++) {
         Object val = c < row.size() ? row.get(c) : null;
-        cells.add(val == null ? "" : format.apply(val));
+        cells.add(val == null ? "" : text(val, format));
       }
       appendCsvRow(sb, cells);
     }
@@ -58,11 +85,25 @@ public final class Export {
   /** Pretty-printed JSON array of objects, keeping numbers, booleans and nulls typed. */
   public static String json(
       List<String> columns, List<List<Object>> rows, Function<Object, String> format) {
+    // Two columns of one name, as orders.id and customers.id, would leave one key.
+    var names = new java.util.ArrayList<String>(columns.size());
+    var given = new HashSet<>(columns);
+    var used = new HashSet<String>();
+    for (var name : columns) {
+      var unique = name;
+      for (int n = 2;
+          used.contains(unique) || !unique.equals(name) && given.contains(unique);
+          n++) {
+        unique = name + "_" + n;
+      }
+      used.add(unique);
+      names.add(unique);
+    }
     ArrayNode array = PRETTY_JSON.createArrayNode();
     for (var row : rows) {
       ObjectNode obj = PRETTY_JSON.createObjectNode();
       for (int c = 0; c < columns.size(); c++) {
-        var name = columns.get(c);
+        var name = names.get(c);
         Object val = c < row.size() ? row.get(c) : null;
         switch (val) {
           case null -> obj.putNull(name);
@@ -72,7 +113,7 @@ public final class Export {
           case Double d -> obj.put(name, d);
           case Float f -> obj.put(name, f);
           case BigDecimal d -> obj.put(name, d);
-          default -> obj.put(name, format.apply(val));
+          default -> obj.put(name, text(val, format));
         }
       }
       array.add(obj);
@@ -95,7 +136,7 @@ public final class Export {
       var cells = new java.util.ArrayList<String>(columns.size());
       for (int c = 0; c < columns.size(); c++) {
         Object val = c < row.size() ? row.get(c) : null;
-        cells.add(val == null ? "NULL" : format.apply(val));
+        cells.add(val == null ? "NULL" : text(val, format));
       }
       appendMdRow(sb, cells);
     }
@@ -110,16 +151,13 @@ public final class Export {
     }
   }
 
-  /** SQL {@code INSERT INTO} statements for each row. */
+  /** SQL {@code INSERT INTO} statements for each row, into {@code target} as SQL names it. */
   public static String sqlInserts(
-      String table,
+      String target,
       Provider provider,
       List<String> columns,
       List<List<Object>> rows,
       Function<Object, String> format) {
-    var target = table == null || table.isBlank()
-        ? "results"
-        : (provider == null ? table : Names.quoted(table, provider));
     var colList = columns.stream()
         .map(c -> provider == null ? c : Names.quoted(c, provider))
         .collect(java.util.stream.Collectors.joining(", "));
