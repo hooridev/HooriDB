@@ -103,31 +103,7 @@ final class GoTo {
     var entries =
         new ArrayList<FilterList.Entry>(found.size() + (notes ? search.notes.size() + 1 : 0));
     for (var f : found) {
-      switch (f) {
-        case Found.OfTable t -> {
-          var table = t.table();
-          var symbol = table.kind() == Table.Kind.VIEW ? Symbol.EYE : Symbol.TABLE;
-          var color = s.color(t.id());
-          entries.add(FilterList.entry(
-                  table.name(), () -> Frame.focusContentSoon(s, s.openTable(t.id(), table, group)))
-              .key(key(t.id(), table))
-              .detail(t.where())
-              .leading(() -> lead(color, Icon.icon(symbol, Icon.Variant.MUTED))));
-        }
-        case Found.OfQuery q -> {
-          var item = q.query();
-          entries.add(FilterList.entry(item.name(), () -> {
-                var opened = s.openQuery(item.id(), group);
-                if (opened != null) {
-                  Frame.focusContentSoon(s, opened);
-                }
-              })
-              .key("query\0" + item.id())
-              .detail(q.where())
-              .leading(
-                  () -> lead(null, Icon.icon(Glyphs.query(item.language()), Icon.Variant.MUTED))));
-        }
-      }
+      entries.add(entry(s, group, f));
     }
     if (notes) {
       if (connected.isEmpty()) {
@@ -138,6 +114,35 @@ final class GoTo {
       entries.addAll(search.notes);
     }
     return entries;
+  }
+
+  /** The palette's row of a table or query found, which opens it in the window's tabs. */
+  private static FilterList.Entry entry(State s, TabGroups.Group<Tab> group, Found f) {
+    return switch (f) {
+      case Found.OfTable t -> {
+        var table = t.table();
+        var symbol = table.kind() == Table.Kind.VIEW ? Symbol.EYE : Symbol.TABLE;
+        var color = s.color(t.id());
+        yield FilterList.entry(
+                table.name(), () -> Frame.focusContentSoon(s, s.openTable(t.id(), table, group)))
+            .key(key(t.id(), table))
+            .detail(t.where())
+            .leading(() -> lead(color, Icon.icon(symbol, Icon.Variant.MUTED)));
+      }
+      case Found.OfQuery q -> {
+        var item = q.query();
+        yield FilterList.entry(item.name(), () -> {
+              var opened = s.openQuery(item.id(), group);
+              if (opened != null) {
+                Frame.focusContentSoon(s, opened);
+              }
+            })
+            .key("query\0" + item.id())
+            .detail(q.where())
+            .leading(
+                () -> lead(null, Icon.icon(Glyphs.query(item.language()), Icon.Variant.MUTED)));
+      }
+    };
   }
 
   /** One search of the palette: the tables and queries that match, and unread databases. */
