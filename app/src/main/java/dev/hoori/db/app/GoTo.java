@@ -23,26 +23,34 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Go to table or query: the palette after {@code @} finds the tables and views that the tree has
- * read of every connected connection and every workspace query, by name, and opens the chosen one
- * in its tab. A database whose tables are not read yet says so below them; choosing it reads them
- * in the background, and the palette stays open and shows that it waits.
+ * Go to table or query: the palette finds the tables and views that the tree has read of every
+ * connected connection and every workspace query, by name, and opens the chosen one in its tab.
+ * After {@code @} it lists them alone, with a database whose tables are not read yet below them;
+ * choosing it reads them in the background, and the palette stays open and shows that it waits.
+ * Without a prefix, non-blank text lists matching tables and queries after the matching commands.
  */
 final class GoTo {
 
   static final String PREFIX = "@";
+
+  /** The heading of the tables and queries when the palette lists them after commands. */
+  static final String GROUP = "Tables and queries";
 
   /** The heading of the databases whose tables the palette does not know yet. */
   static final String UNREAD = "Not read yet";
 
   private GoTo() {}
 
-  /** What the palette of the window finds after {@code @}, opening tables and queries there. */
+  /**
+   * What the palette of the window finds after {@code @} alone, and after commands on non-blank
+   * text without a prefix, opening tables and queries there.
+   */
   static CommandPalette.Source source(State s, TabGroups.Group<Tab> group) {
     return new CommandPalette.Source(
-        PREFIX,
-        "to open a table or query",
-        FilterList.Entries.by(query -> entries(s, group, query)));
+            PREFIX,
+            "to open a table or query",
+            FilterList.Entries.by(query -> entries(s, group, query)))
+        .everywhere(GROUP);
   }
 
   private sealed interface Found {
@@ -74,8 +82,9 @@ final class GoTo {
     }
   }
 
-  /** The tables and queries that match, best first, and then what is not read yet. */
+  /** The tables and queries that match, best first, and after {@code @} what is not read yet. */
   static List<FilterList.Entry> entries(State s, TabGroups.Group<Tab> group, String query) {
+    boolean notes = s.palette(group).text().startsWith(PREFIX);
     var search = new Search(s, group, query.strip());
     var connected = s.catalog.lives.values().stream()
         .filter(live -> live.phase instanceof Live.Connected)
@@ -91,7 +100,8 @@ final class GoTo {
     found.sort(Comparator.comparingInt(Found::rank)
         .thenComparing(Found::system)
         .thenComparingInt(f -> f.name().length()));
-    var entries = new ArrayList<FilterList.Entry>(found.size() + search.notes.size() + 1);
+    var entries =
+        new ArrayList<FilterList.Entry>(found.size() + (notes ? search.notes.size() + 1 : 0));
     for (var f : found) {
       switch (f) {
         case Found.OfTable t -> {
@@ -119,12 +129,14 @@ final class GoTo {
         }
       }
     }
-    if (connected.isEmpty()) {
-      entries.add(FilterList.entry("No connection is open", null)
-          .detail("Open one in the tree to find its tables")
-          .symbol(Symbol.INFO));
+    if (notes) {
+      if (connected.isEmpty()) {
+        entries.add(FilterList.entry("No connection is open", null)
+            .detail("Open one in the tree to find its tables")
+            .symbol(Symbol.INFO));
+      }
+      entries.addAll(search.notes);
     }
-    entries.addAll(search.notes);
     return entries;
   }
 
