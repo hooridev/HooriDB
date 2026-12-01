@@ -298,9 +298,9 @@ final class RoutineTab implements Tab, Guard.Guarded {
                   of.label() + " is no longer there: it was dropped or changed elsewhere.");
             case CatalogException e
             when e.failure() == CatalogException.Failure.ACCESS_DENIED ->
-              new Problem("Source not shown", e.detail());
-            case CatalogException e -> new Problem("Source not read", e.detail());
-            default -> new Problem("Source not read", String.valueOf(error.getMessage()));
+              new Problem("Source not shown", words(s, e.detail()));
+            case CatalogException e -> new Problem("Source not read", words(s, e.detail()));
+            default -> new Problem("Source not read", words(s, String.valueOf(error.getMessage())));
           };
         });
   }
@@ -434,8 +434,9 @@ final class RoutineTab implements Tab, Guard.Guarded {
       problem = notConnected(s);
       return;
     }
-    // Its copy of the password masks a console's messages; a change has none to mask.
-    Arrays.fill(opened.password(), '\0');
+    // Its copy of the password masks what its closing says; what the change says is checked
+    // against the connection's as it shows.
+    var password = opened.password();
     asked = null;
     problem = null;
     cancelling = false;
@@ -456,7 +457,7 @@ final class RoutineTab implements Tab, Guard.Guarded {
             ? new Changed(link.define(in, change, cancels), null, null)
             : saved(link, provider, replaced, sent, change, in, cancels),
         changed -> {
-          ended(s, lane);
+          ended(s, lane, password);
           if (closed || s.guard.quitting()) {
             untaken(s, drop, replaced, changed.outcome());
           }
@@ -465,7 +466,7 @@ final class RoutineTab implements Tab, Guard.Guarded {
           }
         },
         error -> {
-          ended(s, lane);
+          ended(s, lane, password);
           failed(s, replaced, whyNot(drop, error));
         });
   }
@@ -486,20 +487,28 @@ final class RoutineTab implements Tab, Guard.Guarded {
 
   // The change could not run: the tab says why, or the notices where it is no longer shown.
   private void failed(State s, Routine replaced, Problem failed) {
+    var said = new Problem(failed.title(), words(s, failed.text()));
     if (closed || s.guard.quitting()) {
-      s.notice(connection(s), part(replaced), failed.title() + ": " + failed.text(), true, null);
+      s.notice(connection(s), part(replaced), said.title() + ": " + said.text(), true, null);
     }
     if (!closed) {
-      problem = failed;
+      problem = said;
     }
   }
 
-  // The change ended: its session closes, which Exit waits for in its place.
-  private void ended(State s, Lane lane) {
+  // What the server said, checked against the connection's password: withheld where it holds it.
+  private String words(State s, String detail) {
+    return CatalogTree.words(s.catalog.live(id), detail);
+  }
+
+  // The change ended: its session closes, which Exit waits for in its place, and the copy of the
+  // password goes once the closing has its own.
+  private void ended(State s, Lane lane, char[] password) {
     changing = null;
     applying = null;
     cancelling = false;
-    s.closeSession(lane, connection(s), "the routine's session", part(routine), null);
+    s.closeSession(lane, connection(s), "the routine's session", part(routine), password);
+    Arrays.fill(password, '\0');
     s.closed();
   }
 
@@ -550,8 +559,10 @@ final class RoutineTab implements Tab, Guard.Guarded {
     var part = part(replaced);
     switch (outcome) {
       case Routines.Outcome.Done _ -> s.tell(part + (drop ? ": dropped" : ": saved"));
-      case Routines.Outcome.Refused(var why) -> s.notice(connection(s), part, why, true, null);
-      case Routines.Outcome.Failed f -> s.notice(connection(s), part, failedText(f), true, null);
+      case Routines.Outcome.Refused(var why) ->
+        s.notice(connection(s), part, words(s, why), true, null);
+      case Routines.Outcome.Failed f ->
+        s.notice(connection(s), part, words(s, failedText(f)), true, null);
     }
   }
 
@@ -575,13 +586,13 @@ final class RoutineTab implements Tab, Guard.Guarded {
         say(s, "Dropped " + replaced.label());
       }
       case Routines.Outcome.Done _ -> showSaved(s, replaced, sent, changed);
-      case Routines.Outcome.Refused(var why) -> problem = new Problem("Read-only", why);
+      case Routines.Outcome.Refused(var why) -> problem = new Problem("Read-only", words(s, why));
       case Routines.Outcome.Failed f -> {
         var title =
             f.failure().kind() == Failure.Kind.CANCELLED ? cancelledTitle(f) : notDone(drop);
-        problem = new Problem(title, failedText(f));
+        problem = new Problem(title, words(s, failedText(f)));
         if (!drop && provider != null) {
-          markError(provider, sent, change, f);
+          markError(provider, sent, change, f, words(s, f.failure().message()));
         }
         if (f.put().orElse(null) instanceof Routines.PutBack.Not) {
           // The routine is gone; its source stays, which Revert shows and Save creates again.
@@ -674,7 +685,11 @@ final class RoutineTab implements Tab, Guard.Guarded {
   // The place the server names in the CREATE statement, or in its trial, in the text it was sent
   // from.
   private void markError(
-      Provider provider, String sent, Routines.Change change, Routines.Outcome.Failed failed) {
+      Provider provider,
+      String sent,
+      Routines.Change change,
+      Routines.Outcome.Failed failed,
+      String words) {
     var role = failed.step().role();
     if (role != Routines.Role.CREATE && role != Routines.Role.TRIAL) {
       return;
@@ -684,7 +699,6 @@ final class RoutineTab implements Tab, Guard.Guarded {
       return;
     }
     int from = statements.getFirst().start();
-    var words = failed.failure().message();
     Routines.place(change, failed, provider).ifPresent(place -> {
       var error = new CodeEditor.Diagnostic(
           from + place.start(), from + place.end(), CodeEditor.Severity.ERROR, words);

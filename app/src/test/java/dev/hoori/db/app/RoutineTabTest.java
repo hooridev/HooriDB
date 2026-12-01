@@ -22,6 +22,7 @@ import dev.hoori.db.core.catalog.Routine.Mode;
 import dev.hoori.db.core.catalog.Routine.Parameter;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.connection.ConnectionProfile;
+import dev.hoori.db.core.connection.ConsoleStore;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.log.Purpose;
 import java.nio.file.Path;
@@ -509,6 +510,11 @@ class RoutineTabTest {
     var console = app.state().consoles(null).getFirst();
     assertEquals(call + ";\n", console.text);
     assertTrue(ran.contains("role=grid"), ran);
+    // Not kept for the next start, where its ? would run without the values.
+    var s = app.state();
+    s.keeping.persist(s.keeping.consolesKept);
+    c.run(app, SETTLE);
+    assertEquals(List.of(), new ConsoleStore(dir.resolve("config")).load());
   }
 
   @Test
