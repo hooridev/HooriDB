@@ -370,6 +370,29 @@ class TableFilesTest {
   }
 
   @Test
+  void escapeWhileTheImportRunsCancelsItAndTheDialogSaysWhatItCameTo() throws Exception {
+    var gate = servers.hold("import " + CUSTOMERS + " 2");
+    var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Dan\n5,Eve\n");
+    var app = importing(file, """
+        press role=radio label="Commit each batch"
+        frame
+        press #batch
+        key A control
+        type "1"
+        key Enter
+        frame
+        """);
+    c.run(app, press("import") + SHOWN);
+    CatalogTreeTest.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " 2"));
+    c.run(app, "key Escape\nframe\n" + SETTLE + SHOWN + "snap cancelled\n");
+    gate.countDown();
+    var cancelled = c.tree("cancelled");
+    assertTrue(line(cancelled, "#import-outcome").contains("Import cancelled"), cancelled);
+    assertTrue(cancelled.contains("Earlier batches committed 1 row."), cancelled);
+    assertTrue(servers.interrupted.contains("import " + CUSTOMERS + " 2"));
+  }
+
+  @Test
   void aCancelAsTheImportCommitsSaysAllWentInAndTheTableIsReadAgain() throws Exception {
     var gate = servers.hold("import " + CUSTOMERS + " commit");
     var app = t.shop();

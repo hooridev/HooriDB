@@ -422,16 +422,7 @@ final class ExportDialog {
       cancel();
     }
     if (lane != null) {
-      s.closing();
-      var closing = lane.close(ended -> {});
-      s.app.background(
-          "close the export's session",
-          () -> {
-            closing.join();
-            return null;
-          },
-          done -> s.closed(),
-          e -> s.closed());
+      Teller.close(s, lane, id, password, "the export's session", true);
       lane = null;
       if (problem == null) {
         problem = "The connection ended.";

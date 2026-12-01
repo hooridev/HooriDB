@@ -402,16 +402,7 @@ final class ImportDialog {
   void end(State s) {
     cancel();
     if (lane != null) {
-      s.closing();
-      var closing = lane.close(ended -> {});
-      s.app.background(
-          "close the import's session",
-          () -> {
-            closing.join();
-            return null;
-          },
-          done -> s.closed(),
-          e -> s.closed());
+      Teller.close(s, lane, id, password, "the import's session", false);
       lane = null;
       if (problem == null) {
         problem = "The connection ended.";
@@ -460,11 +451,12 @@ final class ImportDialog {
     El start = button(PRIMARY, "Import", missing == null && !busy ? () -> start(s) : null)
         .key("import");
     El end = endButton(busy, close);
+    // Escape while it runs cancels it, as the button does: the dialog stays to say what it came to.
     return Dialog.dialog(
             "Import into " + table.name(),
             content,
             List.of(end, start),
-            close,
+            busy ? this::cancel : close,
             Dialog.options().defaultButton(start))
         .key("import-dialog");
   }
