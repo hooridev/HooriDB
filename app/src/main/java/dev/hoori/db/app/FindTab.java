@@ -461,7 +461,7 @@ final class FindTab implements Tab {
 
   private void closeSession(State s) {
     if (lane != null) {
-      Session.close(s, lane, id, password, CLOSE_FAILED);
+      s.close(lane, id, password, "the search's session");
       lane = null;
       Arrays.fill(password, '\0');
       password = null;

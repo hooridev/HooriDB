@@ -703,7 +703,7 @@ final class MonitorTab implements Tab {
     answered = null;
     asked = null;
     if (lane != null) {
-      Session.close(s, lane, id, password, "Closing the monitor's session failed: ");
+      s.close(lane, id, password, "the monitor's session");
       lane = null;
     }
     if (password != null) {

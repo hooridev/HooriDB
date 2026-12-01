@@ -846,14 +846,15 @@ final class CatalogTree {
   }
 
   /**
-   * As {@link #session(State, UUID, String)}, for a search: read-only at a server of SQL from its
-   * opening, as the tree's, so that reading a view whose functions write changes nothing.
+   * A session as {@link #session} opens it, read-only at the server as the tree's are, for what
+   * only reads, such as a search or an export: what it runs cannot change the server's data, as a
+   * view whose functions write.
    */
   Session browsingSession(State s, UUID id, String database) {
     return session(s, id, database, true);
   }
 
-  private Session session(State s, UUID id, String database, boolean browsing) {
+  private Session session(State s, UUID id, String database, boolean readOnly) {
     var live = lives.get(id);
     if (live == null || !(live.phase instanceof Live.Connected)) {
       return null;
@@ -861,7 +862,7 @@ final class CatalogTree {
     // A console finds a lost connection in what its statements give, not through the tree.
     var lane = new Lane(e -> {});
     var profile = database.isEmpty() ? live.profile : live.profile.withDatabase(database);
-    if (browsing) {
+    if (readOnly) {
       profile = browsing(profile);
     }
     lane.open(servers, profile, live.password, live.driver, s.settings.connectTimeout());
@@ -1619,8 +1620,10 @@ final class CatalogTree {
             Menu.item("Open", () -> s.openTable(n.id(), n.table())).icon(Symbol.TABLE),
             refresh,
             copy);
-      case Node.OfDatabase(var id, var database) -> List.of(find(s, id, database), refresh, copy);
-      case Node.OfSchema(var id, var schema) -> List.of(find(s, id, schema), refresh, copy);
+      case Node.OfDatabase(var id, var database) ->
+        exportable(s, id, database, connected, find(s, id, database), refresh, copy);
+      case Node.OfSchema(var id, var schema) ->
+        exportable(s, id, schema, connected, find(s, id, schema), refresh, copy);
       case Node.ForeignKeys(var id, var table) ->
         List.of(Menu.item(
                 "Refresh", connected ? () -> refresh(s, new Node.OfTable(id, table)) : null)
@@ -1746,6 +1749,33 @@ final class CatalogTree {
         return null;
       }
     }
+  }
+
+  /**
+   * The menu of a database or schema: Find…, Export to SQL where its server speaks SQL, and the
+   * rest.
+   */
+  private static List<Menu.Item> exportable(
+      State s,
+      UUID id,
+      Container container,
+      boolean connected,
+      Menu.Item find,
+      Menu.Item refresh,
+      Menu.Item copy) {
+    var profile = s.profile(id);
+    if (profile == null || profile.provider().keepsDocuments()) {
+      return List.of(find, refresh, copy);
+    }
+    return List.of(
+        find,
+        Menu.item(
+                "Export to SQL…",
+                connected && !s.dialogs.anyOpen() ? () -> s.openExport(id, container) : null)
+            .icon(Symbol.ARROW_EXPORT_LTR),
+        Menu.separator(),
+        refresh,
+        copy);
   }
 
   /**

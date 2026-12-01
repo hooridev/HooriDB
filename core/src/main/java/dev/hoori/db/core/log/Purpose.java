@@ -23,5 +23,7 @@ public enum Purpose {
   /** The server monitor's cancel of a statement and end of a session. */
   MONITOR,
   /** A search of the objects or the data of a database or schema. */
-  SEARCH
+  SEARCH,
+  /** An export to a file of SQL: the snapshot it reads in, its objects' definitions and rows. */
+  EXPORT
 }

@@ -124,6 +124,7 @@ class PaletteTest {
             "File: New console",
             "File: Server monitor",
             "File: Find…",
+            "File: Export to SQL…",
             "File: Settings…",
             "File: Close tab",
             // The rows that fit: the rest of View's, Go's and Help's come after.
@@ -144,6 +145,7 @@ class PaletteTest {
     assertTrue(line(open, "label=\"File: New console\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: Server monitor\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: Find…\"").contains("disabled"), open);
+    assertTrue(line(open, "label=\"File: Export to SQL…\"").contains("disabled"), open);
     c.run(
         app,
         "type \"theme\"\nframe\nsnap no-theme\n"

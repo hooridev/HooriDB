@@ -499,6 +499,7 @@ final class LogPanel {
       case SESSION -> "Session";
       case MONITOR -> "Monitor";
       case SEARCH -> "Find";
+      case EXPORT -> "Export";
     };
   }
 
