@@ -35,6 +35,7 @@ import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
+import dev.hoori.db.core.monitor.Credentials;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.transfer.Batch;
 import dev.hoori.db.core.transfer.Copier;
@@ -55,6 +56,8 @@ import java.util.Map;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -91,6 +94,7 @@ final class TransferTab implements Tab, Guard.Guarded {
     String database = ""; // as chosen, or the connection's own where empty
     String schema = ""; // as chosen, or the first where empty; empty without schemas
     Lane lane; // its session, or null while it has none
+    private char[] password; // a copy for its session's words, while it has one
     private String opened; // the database the session was opened on
     List<String> databases; // the connection's, or null before they are read
     List<String> schemas; // the database's, or null before they are read; none without schemas
@@ -255,12 +259,16 @@ final class TransferTab implements Tab, Guard.Guarded {
       end.problem = "Choose a connection.";
       return;
     }
-    var session = s.catalog.session(s, end.id, end.database);
+    // The source only reads, on a session that the server keeps from writing, as the tree's:
+    // a view whose function writes changes nothing as its rows are copied.
+    var session = end == source
+        ? s.catalog.browsingSession(s, end.id, end.database)
+        : s.catalog.session(s, end.id, end.database);
     if (session == null) {
       end.problem = "Connect " + State.name(profile) + " first, in the tree.";
       return;
     }
-    Arrays.fill(session.password(), '\0'); // nothing it sends is shown here
+    end.password = session.password(); // what it says is checked against it
     end.lane = session.lane();
     end.opened = end.database;
     read(s, end);
@@ -272,18 +280,40 @@ final class TransferTab implements Tab, Guard.Guarded {
       end.reading = null;
     }
     if (end.lane != null) {
-      s.closing();
-      var closing = end.lane.close(ended -> {});
-      s.app.background(
-          "close the copy's session",
-          () -> {
-            closing.join();
-            return null;
-          },
-          done -> s.closed(),
-          e -> s.closed());
+      Teller.close(s, end.lane, end.id, end.password, "the copy's session", end == source);
       end.lane = null;
     }
+    if (end.password != null) {
+      Arrays.fill(end.password, '\0');
+      end.password = null;
+    }
+  }
+
+  // What a server said, its words without either end's password.
+  private String words(String said) {
+    var shown = said;
+    for (var end : List.of(source, target)) {
+      shown = Credentials.without(shown, end.password);
+    }
+    return shown;
+  }
+
+  // The report with what the servers said in it without either end's password.
+  private Report words(Report report) {
+    if (report == null) {
+      return null;
+    }
+    var tables = report.tables().stream()
+        .map(e -> new Report.Entry(
+            e.copy(),
+            e.state(),
+            e.written(),
+            e.kept(),
+            e.total(),
+            e.problem() == null ? null : words(e.problem())))
+        .toList();
+    return new Report(
+        report.stage(), report.problem() == null ? null : words(report.problem()), tables);
   }
 
   // Reads the end's databases, schemas and tables, on its session, for what is chosen.
@@ -320,7 +350,7 @@ final class TransferTab implements Tab, Guard.Guarded {
           end.reading = null;
           end.problem = error instanceof InterruptedException
               ? "Its session closed."
-              : State.messageOf(error);
+              : words(State.messageOf(error));
         });
   }
 
@@ -528,10 +558,10 @@ final class TransferTab implements Tab, Guard.Guarded {
           told.set(r);
           progress.report(r);
         }),
-        r -> report = r,
+        r -> report = words(r),
         r -> {
           running = null;
-          report = r;
+          report = words(r);
           if (r.stage() == Report.Stage.DONE && r.in(Report.State.FAILED).isEmpty()) {
             read(s, target); // what the target holds now
           }
@@ -539,7 +569,7 @@ final class TransferTab implements Tab, Guard.Guarded {
         },
         e -> {
           running = null;
-          failed = State.messageOf(e);
+          failed = words(State.messageOf(e));
           settle(s);
         });
   }
@@ -557,7 +587,7 @@ final class TransferTab implements Tab, Guard.Guarded {
       if (running == work) {
         running = null;
         cancelling = false;
-        report = told.get();
+        report = words(told.get());
         settle(state);
       }
     });
@@ -648,6 +678,39 @@ final class TransferTab implements Tab, Guard.Guarded {
       throw e;
     } catch (Exception e) {
       throw QueryException.of(QueryException.Failure.CONNECTION_LOST, e.getMessage());
+    }
+  }
+
+  // The call on the lane, waited for to its end even where the run is cancelled meanwhile, as
+  // what ends a transaction must be known: a commit that a cancel came too late for committed.
+  // The interrupt stays for the run's next call to find.
+  private static <T> T through(Lane lane, Lane.Call<T> call)
+      throws QueryException, CatalogException, InterruptedException {
+    var future = lane.submit(call);
+    boolean interrupted = false;
+    try {
+      while (true) {
+        try {
+          return future.get();
+        } catch (InterruptedException _) {
+          interrupted = true;
+        } catch (CancellationException _) {
+          throw new InterruptedException("The lane was closed");
+        } catch (ExecutionException e) {
+          switch (e.getCause()) {
+            case QueryException q -> throw q;
+            case CatalogException c -> throw c;
+            case RuntimeException r -> throw r;
+            case InterruptedException i -> throw i;
+            case Throwable other ->
+              throw QueryException.of(QueryException.Failure.CONNECTION_LOST, other.getMessage());
+          }
+        }
+      }
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
+      }
     }
   }
 
@@ -798,7 +861,7 @@ final class TransferTab implements Tab, Guard.Guarded {
 
       @Override
       public void commit() throws QueryException, CatalogException, InterruptedException {
-        on(lane, link -> {
+        through(lane, link -> {
           link.target().commit();
           return null;
         });
@@ -806,7 +869,7 @@ final class TransferTab implements Tab, Guard.Guarded {
 
       @Override
       public void rollback() throws QueryException, CatalogException, InterruptedException {
-        on(lane, link -> {
+        through(lane, link -> {
           link.target().rollback();
           return null;
         });
@@ -814,7 +877,7 @@ final class TransferTab implements Tab, Guard.Guarded {
 
       @Override
       public void end() throws QueryException, CatalogException, InterruptedException {
-        on(lane, link -> {
+        through(lane, link -> {
           link.target().end();
           return null;
         });
