@@ -12,10 +12,14 @@ import com.rethinkj.ui.window.SystemAppearance;
 import com.rethinkj.ui.window.Window;
 import com.rethinkj.ui.window.Windows;
 import dev.hoori.db.core.catalog.Container;
+import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Routine;
+import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
+import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
+import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
@@ -633,9 +637,10 @@ final class State {
   /**
    * Puts the profile in place of the one with its id, and selects it; a new one goes last into the
    * folder its dialog was opened for, which opens, else at the top. Where it reaches another
-   * server or database now, the tabs of its tables and its searches close, and the comparisons of
-   * them, and those that compare a table with one of them forget it: their records name tables of
-   * the old one. Its consoles stay, with their texts and databases.
+   * server or database now, the tabs of its tables, its views and its searches close, and the
+   * comparisons of them, and those that compare a table with one of them forget it: their records
+   * name objects of the old one, and a view's Save would change one of the same name there. Its
+   * consoles stay, with their texts and databases.
    */
   void put(ConnectionProfile profile) {
     var old = profile(profile.id());
@@ -648,6 +653,7 @@ final class State {
       var gone = new ArrayList<Tab>(tables(profile.id()));
       gone.addAll(comparisons(profile.id()));
       gone.addAll(finds(profile.id()));
+      gone.addAll(views(profile.id()));
       close(gone);
     }
     if (old == null
@@ -1084,13 +1090,15 @@ final class State {
   }
 
   /**
-   * The first step of an Exit past the save: every console's and monitor's session ends, and Exit
-   * stays where they do not all say in time how they closed.
+   * The first step of an Exit past the save: every console's, monitor's and view change's session
+   * ends, and Exit stays where they do not all say in time how they closed.
    */
   private void endSessions() {
     exitAt = noticed;
     consoles(null).forEach(ConsoleTab::end);
     monitors(null).forEach(m -> m.end(this));
+    views(null).forEach(ViewTab::end); // a change that runs, as a refresh, is cancelled
+    catalog.endDefinitions(this);
     dialogs.end(this, null);
     transfers(null).forEach(x -> x.end(this));
     syncs(null).forEach(x -> x.end(this));
@@ -1273,6 +1281,7 @@ final class State {
       case TableTab x -> x.id;
       case ConsoleTab x -> x.id;
       case MonitorTab x -> x.id;
+      case ViewTab x -> x.id;
       case TransferTab x -> x.id();
       case SyncTab x -> x.id;
       case RoutineTab x -> x.id;
@@ -1440,6 +1449,143 @@ final class State {
     var monitor = new MonitorTab(this, id);
     tabs.add(group, group.tabs().size(), monitor);
     monitor.open(this);
+  }
+
+  /** What a view's definition is opened on: a connection's view. */
+  record Viewed(UUID id, Table view) {}
+
+  /**
+   * The view whose definition the File menu opens: in the main window the view selected in the
+   * tree, else that of the window's table tab; null for none, as for a table, a server of
+   * documents, or one not connected.
+   */
+  Viewed viewFor(TabGroups.Group<Tab> group) {
+    var node = group == tabs.main().active() ? selected : null;
+    Viewed found = switch (node) {
+      case Node.OfTable(var id, var table) -> new Viewed(id, table);
+      case null, default ->
+        group.activeTab() instanceof TableTab x ? new Viewed(x.id, x.table) : null;
+    };
+    if (found == null || !found.view().kind().view() || !catalog.connected(found.id())) {
+      return null;
+    }
+    var profile = profile(found.id());
+    return profile == null || profile.provider().keepsDocuments() ? null : found;
+  }
+
+  /** Whether the connection is read-only, which changes no view nor rows. */
+  boolean readOnly(UUID id) {
+    var profile = profile(id);
+    return profile != null && profile.readOnly();
+  }
+
+  /** Opens the tab of the view's definition in the main window, or goes to the one it has. */
+  void openView(UUID id, Table view) {
+    openView(id, view, tabs.main().active(), ViewTab.Then.NOTHING);
+  }
+
+  /**
+   * As {@link #openView(UUID, Table)}, a new tab in the window of these tabs, which then asks
+   * what the tree's menu asked for: a drop or a refresh, once the definition is read.
+   */
+  void openView(UUID id, Table view, TabGroups.Group<Tab> into, ViewTab.Then then) {
+    var profile = profile(id);
+    if (profile == null || profile.provider().keepsDocuments()) {
+      return;
+    }
+    var shown = showView(id, view);
+    if (shown != null) {
+      shown.then(this, then);
+      return;
+    }
+    var tab = ViewTab.of(id, view);
+    tabs.add(into, into.tabs().size(), tab);
+    tab.then(this, then);
+    tab.open(this);
+  }
+
+  // Selects the view's open tab, raising its window; the tab, or null where none is open.
+  private ViewTab showView(UUID id, Table view) {
+    for (var each : tabs.groups()) {
+      for (int i = 0; i < each.tabs().size(); i++) {
+        if (each.tabs().get(i) instanceof ViewTab x && x.id.equals(id) && x.of(view)) {
+          tabs.select(each, i);
+          raise(each);
+          return x;
+        }
+      }
+    }
+    return null;
+  }
+
+  // Raises the window of the tabs, or the main window where they are in it.
+  private void raise(TabGroups.Group<Tab> group) {
+    var window = group.window() != null ? group.window() : app.windows().of(app);
+    if (window != null) {
+      window.raise();
+    }
+  }
+
+  /**
+   * Opens the tab of a new view in the connection's schema or database, in the main window; where
+   * the provider has schemas and a database is given, in its schema {@code public} or else the
+   * first of its own that the tree read.
+   */
+  void newView(UUID id, Container container) {
+    var profile = profile(id);
+    if (profile == null || profile.provider().keepsDocuments()) {
+      return;
+    }
+    if (profile.readOnly()) {
+      tell(name(profile) + " is read-only, and creates no view");
+      return;
+    }
+    Container into = container;
+    if (container instanceof Database database
+        && profile.provider().supports(Capability.SCHEMAS, ServerVersion.UNKNOWN)) {
+      var schemas =
+          catalog.schemas(id, database).stream().filter(x -> !x.system()).toList();
+      into = schemas.stream()
+          .filter(x -> x.name().equals("public"))
+          .findFirst()
+          .or(() -> schemas.stream().findFirst())
+          .map(Container.class::cast)
+          .orElse(new Schema(database, "public", false));
+    }
+    var group = tabs.main().active();
+    tabs.add(group, group.tabs().size(), ViewTab.forNew(id, into));
+  }
+
+  /** Closes the view's tab, as after its drop. */
+  void closeView(ViewTab tab) {
+    var group = tabs.groupOf(tab);
+    if (group != null) {
+      tabs.close(group, group.tabs().indexOf(tab));
+    }
+  }
+
+  /** The tabs of views of every window, of the connection or of all where it is null. */
+  List<ViewTab> views(UUID id) {
+    var all = new ArrayList<ViewTab>();
+    for (var group : tabs.groups()) {
+      for (var tab : group.tabs()) {
+        if (tab instanceof ViewTab x && (id == null || x.id.equals(id))) {
+          all.add(x);
+        }
+      }
+    }
+    return all;
+  }
+
+  /** A view tab's title: the view's name, with its schema or database where another has it. */
+  String title(ViewTab tab) {
+    var title = tab.title();
+    var same =
+        views(null).stream().filter(x -> x != tab && x.title().equals(title)).toList();
+    if (same.isEmpty() || tab.creating) {
+      return title;
+    }
+    return tab.container.name() + "." + title;
   }
 
   /**
@@ -1834,8 +1980,8 @@ final class State {
   }
 
   /**
-   * What may hold uncommitted work, of the connection or all: consoles, tables, routines with edits
-   * not saved, copies of tables that run, and a file that runs in one transaction.
+   * What may hold uncommitted work, of the connection or all: consoles, tables, routines and views
+   * with edits not saved, copies of tables that run, and a file that runs in one transaction.
    */
   List<Guard.Guarded> guarded(UUID id) {
     var all = new ArrayList<Guard.Guarded>();
@@ -1888,6 +2034,7 @@ final class State {
       }
     }
     all.addAll(monitors(id));
+    all.addAll(views(id));
     all.addAll(transfers(id));
     all.addAll(comparisons(id));
     all.addAll(routines(id));
@@ -1926,6 +2073,7 @@ final class State {
   void ended(UUID id) {
     tables(id).forEach(TableTab::stop);
     monitors(id).forEach(m -> m.end(this));
+    views(id).forEach(ViewTab::end);
     dialogs.end(this, id);
     transfers(id).forEach(x -> x.ended(this, id));
     syncs(id).forEach(x -> x.end(this));
@@ -1957,6 +2105,9 @@ final class State {
     }
     for (var monitor : monitors(id)) {
       monitor.connected(this);
+    }
+    for (var view : views(id)) {
+      view.connected(this);
     }
     for (var transfer : transfers(id)) {
       transfer.connected(this, id);
@@ -2229,6 +2380,7 @@ final class State {
     tables(null).forEach(TableTab::close);
     consoles(null).forEach(ConsoleTab::close);
     monitors(null).forEach(MonitorTab::close);
+    views(null).forEach(ViewTab::close);
     dialogs.end(this, null);
     transfers(null).forEach(TransferTab::close);
     syncs(null).forEach(SyncTab::close);
@@ -2240,7 +2392,7 @@ final class State {
     if (dialogs.export != null) {
       dialogs.export.close(this);
     }
-    catalog.closeAll(); // nothing waits for a server
+    catalog.closeAll(this); // nothing waits for a server
     for (Windows.Handle window : app.windows().all()) {
       window.close();
     }

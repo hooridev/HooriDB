@@ -192,15 +192,14 @@ record CatalogModel(Theme t, State s) implements Tree.Model<Node> {
     };
   }
 
-  /** A table's icon, in the tree and on its tab: a view's, a collection's or a table's. */
+  /** A table's icon, in the tree and on its tab: its kind's, or a collection's. */
   static Icon tableIcon(State s, UUID id, Table table) {
-    if (table.kind() == Table.Kind.VIEW) {
-      return Glyphs.VIEW;
-    }
     var profile = s.profile(id);
-    return profile != null && profile.provider().keepsDocuments()
+    return table.kind() == Table.Kind.TABLE
+            && profile != null
+            && profile.provider().keepsDocuments()
         ? Glyphs.COLLECTION
-        : Symbol.TABLE;
+        : Glyphs.table(table.kind());
   }
 
   // The key's color says the primary key, the blue arrow at its corner a foreign key.

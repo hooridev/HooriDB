@@ -898,13 +898,12 @@ record SqlCompletion() implements Suggestions.Strategy {
   /** A table or view, as it is listed and put in, standing for the target, or null for none. */
   private static Suggestions.Candidate candidate(
       Table table, String shown, String text, Suggestions.Target target) {
-    boolean view = table.kind() == Table.Kind.VIEW;
     return new Suggestions.Candidate(
         table.name(),
         shown,
         text,
-        view ? Symbol.EYE : Symbol.TABLE,
-        view ? "view" : "table",
+        Glyphs.table(table.kind()),
+        Glyphs.kind(table.kind()),
         0,
         target);
   }

@@ -1,4 +1,4 @@
-package dev.hoori.db.core.dump;
+package dev.hoori.db.core.definition;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,14 +17,15 @@ import java.util.Set;
  * @param indexes a table's or materialized view's indexes that no constraint makes
  * @param keys a table's foreign keys
  * @param dropKeys what drops its foreign keys where they exist, so that the tables they join can go
- *     in any order
+ *     in any order; of a view, its columns' defaults, which may name what is dropped before it
  * @param drop what drops it where it exists
  * @param restore what gives it, after the rows, the state it has besides them: a sequence's value,
  *     that of a table's identity column; a populated materialized view's refresh, from its tables'
  *     rows as they are then
  * @param afterRows what follows its rows wherever they go, as it would refuse or hide them: a
  *     table's constraints that are not valid, which rows already there need not pass, and its row
- *     security with its policies
+ *     security with its policies; and what follows a view once every object is there, as its
+ *     columns' defaults, which may name one created after it
  * @param needs the objects that must be there before it, as a view's tables; a table's foreign keys
  *     are not among them
  * @param refers the tables its foreign keys refer to, itself too where one does, whose rows go

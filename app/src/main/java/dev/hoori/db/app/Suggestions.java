@@ -119,6 +119,7 @@ final class Suggestions {
 
   private final ConsoleTab tab; // the console it suggests in, or null
   private final TableTab grid; // or the table tab whose clauses it suggests in, or null
+  private final UUID own; // or the connection of the editor it suggests in, or null
   // The reads it started, and the forgetting of their connection when it did: one that ended, even
   // with less than it wanted, is not asked again until the user types, the list opens anew or the
   // tree forgets what it read, so that no read repeats by itself.
@@ -138,12 +139,21 @@ final class Suggestions {
   Suggestions(ConsoleTab tab) {
     this.tab = tab;
     this.grid = null;
+    this.own = null;
   }
 
   /** For the clauses of a table tab, one statement at a time, with the columns the tab read. */
   Suggestions(TableTab grid) {
     this.tab = null;
     this.grid = grid;
+    this.own = null;
+  }
+
+  /** For an editor of the connection's statements of its own, one statement at a time. */
+  Suggestions(UUID connection) {
+    this.tab = null;
+    this.grid = null;
+    this.own = connection;
   }
 
   /**
@@ -352,7 +362,7 @@ final class Suggestions {
       this.provider = provider;
       this.keywordCase = s.settings.keywordCase();
       this.exact = exact;
-      connection = tab != null ? tab.id : grid.id;
+      connection = connectionFor();
       var opened = connection == null ? null : s.catalog.live(connection);
       var connected = opened != null && opened.phase instanceof Live.Connected c ? c : null;
       this.live = connected == null ? null : opened;
@@ -360,6 +370,14 @@ final class Suggestions {
       named = !database.isEmpty() || connected == null ? database : connected.database();
       var profile = connection == null ? null : s.profile(connection);
       path = profile == null ? List.of("public") : List.of(profile.user(), "public");
+    }
+
+    // The connection it suggests for: its console's, its table tab's, or its own.
+    private UUID connectionFor() {
+      if (tab != null) {
+        return tab.id;
+      }
+      return grid != null ? grid.id : own;
     }
 
     /** A name as the server compares it, for a set of names. */

@@ -242,6 +242,15 @@ final class Frame {
                 .icon(Symbol.SERVER)
                 .hue(ConnectionColors.hue(s.color(x.id)))
                 .busy(x.busy());
+          // What is at stake is the edited definition: the tab's dot.
+          case ViewTab x ->
+            new Tabs.Tab(
+                s.title(x),
+                true,
+                x.edited(),
+                x.view == null ? Glyphs.VIEW : Glyphs.table(x.view.kind()),
+                ConnectionColors.hue(s.color(x.id)),
+                x.busy());
           case TransferTab x ->
             new Tabs.Tab(s.title(x))
                 .icon(Symbol.COPY)
@@ -274,6 +283,7 @@ final class Frame {
           case TableTab x -> x.view(s, app);
           case ConsoleTab x -> x.view(s, app);
           case MonitorTab x -> x.view(s, app);
+          case ViewTab x -> x.content(s, app);
           case TransferTab x -> x.view(s);
           case SyncTab x -> x.view(s, app);
           case RoutineTab x -> x.view(s, app);
@@ -435,6 +445,7 @@ final class Frame {
       case TableTab x -> s.title(x);
       case ConsoleTab x -> s.title(x);
       case MonitorTab x -> s.title(x);
+      case ViewTab x -> s.title(x);
       case TransferTab x -> s.title(x);
       case SyncTab x -> s.title(x);
       case RoutineTab x -> s.title(x);
@@ -488,6 +499,7 @@ final class Frame {
       case TableTab x -> x.id;
       case ConsoleTab x -> x.id;
       case MonitorTab x -> x.id;
+      case ViewTab x -> x.id;
       case TransferTab x -> x.id();
       case SyncTab x -> x.id;
       case RoutineTab x -> x.id;
@@ -637,6 +649,7 @@ final class Frame {
         || group.activeTab() instanceof ConsoleTab console
             && (console.confirming != null || console.preview != null || console.history != null)
         || group.activeTab() instanceof MonitorTab monitor && monitor.asked != null
+        || group.activeTab() instanceof ViewTab view && view.asked != null
         || group.activeTab() instanceof SyncTab sync && sync.preview != null
         || group.activeTab() instanceof RoutineTab routine && routine.asked != null
         || s.catalog.asks(s, group);
@@ -649,6 +662,9 @@ final class Frame {
   private static El confirmation(State s, TabGroups.Group<Tab> group) {
     if (group.activeTab() instanceof MonitorTab monitor) {
       return monitor.question(s);
+    }
+    if (group.activeTab() instanceof ViewTab view) {
+      return view.preview(s, app(s, group));
     }
     if (group.activeTab() instanceof SyncTab sync) {
       return sync.previewDialog(s, app(s, group));
@@ -849,6 +865,17 @@ final class Frame {
                     move -> CatalogTree.dropped(s, move)))
         .key("connections")
         .label(WORKSPACE);
+    // Shift+Enter on a view opens its definition, as Enter opens its rows.
+    tree.onKeyFirst(k -> {
+      if (k.name().equals("Enter")
+          && k.modifiers() == Key.SHIFT
+          && s.selected instanceof Node.OfTable(var id, var table)
+          && table.kind().view()) {
+        s.openView(id, table);
+        return true;
+      }
+      return false;
+    });
     // Its items only while it is open: Move to walks the workspace for each folder.
     var items = c.menu.isOpen() ? c.items(s, s.selected) : List.<Menu.Item>of();
     El body = Card.inset(Menu.contextMenu(tree, c.menu, items));
@@ -1049,6 +1076,7 @@ final class Frame {
     int consoles = 0;
     int tables = 0;
     int routines = 0;
+    int views = 0;
     int copies = 0;
     boolean run = false;
     for (var tab : tabs) {
@@ -1056,6 +1084,7 @@ final class Frame {
         case ConsoleTab _ -> consoles++;
         case TableTab _ -> tables++;
         case RoutineTab _ -> routines++;
+        case ViewTab _ -> views++;
         case TransferTab _ -> copies++;
         case FileRunDialog _ -> run = true;
       }
@@ -1065,22 +1094,22 @@ final class Frame {
     return StatusBar.item(
             Badge.Kind.WARNING,
             Symbol.LOCK_OPEN,
-            uncommitted(consoles, tables, routines, copies, run),
+            uncommitted(consoles, tables, routines, views, copies, run),
             asking ? null : () -> first.show(s))
         .key("uncommitted");
   }
 
   /**
-   * What the consoles, tables, routines, copies of tables and a file's run that may hold
+   * What the consoles, tables, routines, views, copies of tables and a file's run that may hold
    * uncommitted work, or run, say.
    */
   private static String uncommitted(
-      int consoles, int tables, int routines, int copies, boolean run) {
-    int n = consoles + tables + routines + copies;
+      int consoles, int tables, int routines, int views, int copies, boolean run) {
+    int n = consoles + tables + routines + views + copies;
     if (n == 0) {
       return "A file that runs in one transaction holds uncommitted work";
     }
-    var alike = run ? null : alike(n, consoles, tables, routines, copies);
+    var alike = run ? null : alike(n, consoles, tables, routines, views, copies);
     if (alike != null) {
       return alike;
     }
@@ -1089,7 +1118,8 @@ final class Frame {
   }
 
   // What the n tabs at stake say where all of them are of one kind; null where they are not.
-  private static String alike(int n, int consoles, int tables, int routines, int copies) {
+  private static String alike(
+      int n, int consoles, int tables, int routines, int views, int copies) {
     if (n == consoles) {
       return consoles + (consoles == 1 ? " console may" : " consoles may")
           + " hold uncommitted work";
@@ -1099,6 +1129,9 @@ final class Frame {
     }
     if (n == routines) {
       return routines + (routines == 1 ? " routine has" : " routines have") + " unsaved edits";
+    }
+    if (n == views) {
+      return views + (views == 1 ? " view has" : " views have") + " edits not saved";
     }
     if (n == copies) {
       return copies == 1 ? "A copy of tables runs" : copies + " copies of tables run";
@@ -1153,6 +1186,7 @@ final class Frame {
     var copied = s.transferFor(group);
     var find = s.findScope(group);
     var exported = s.exportFor(group);
+    var viewed = s.viewFor(group);
     var compare = modal ? null : s.compareFor(group);
     // What opens a dialog of the main window waits for the one open there, from every window.
     boolean free = !mainDialog(s);
@@ -1217,6 +1251,19 @@ final class Frame {
                             ? inMain(s, () -> s.openExport(exported.id(), exported.container()))
                             : null)
                     .icon(Symbol.ARROW_EXPORT_LTR),
+                Menu.item(
+                        "New view…",
+                        exported != null && !s.readOnly(exported.id())
+                            ? inMain(s, () -> s.newView(exported.id(), exported.container()))
+                            : null)
+                    .icon(Symbol.EYE),
+                Menu.item(
+                        "View definition",
+                        viewed == null
+                            ? null
+                            : () ->
+                                s.openView(viewed.id(), viewed.view(), group, ViewTab.Then.NOTHING))
+                    .icon(Symbol.CODE),
                 Menu.item(
                         "Explain",
                         !modal && group.activeTab() instanceof ConsoleTab c && c.canExplain(s)

@@ -153,6 +153,8 @@ class PaletteTest {
             + "key A control\ntype \"command pal\"\nframe\nsnap palette-row\n"
             + "key A control\ntype \"close tab\"\nframe\nsnap close-row\n"
             + "key A control\ntype \"settings\"\nframe\nsnap settings-row\n"
+            + "key A control\ntype \"new view\"\nframe\nsnap new-view-row\n"
+            + "key A control\ntype \"view definition\"\nframe\nsnap definition-row\n"
             + "key A control\ntype \"statement l\"\nframe\nsnap log\nkey Enter\n" + SHOWN
             + "snap ran\n");
     assertTrue(option(c.tree("go"), "Go: Go to table…").contains("\"Ctrl+P\""), c.tree("go"));
@@ -162,7 +164,13 @@ class PaletteTest {
     assertTrue(
         option(c.tree("settings-row"), "File: Settings…").contains("\"Ctrl+,\""),
         c.tree("settings-row"));
-    // Disabled in the menu, disabled here: no tab is open.
+    // Disabled in the menu, disabled here: no tab is open, and nothing is selected.
+    assertTrue(
+        line(c.tree("new-view-row"), "label=\"File: New view…\"").contains("disabled"),
+        c.tree("new-view-row"));
+    assertTrue(
+        line(c.tree("definition-row"), "label=\"File: View definition\"").contains("disabled"),
+        c.tree("definition-row"));
     assertTrue(
         line(c.tree("close-row"), "label=\"File: Close tab\"").contains("disabled"),
         c.tree("close-row"));
