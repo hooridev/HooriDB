@@ -55,6 +55,10 @@ final class TypesTab implements Tab {
 
   static final String TITLE = "TypeScript types";
 
+  // The names of TypeScript's types that the options offer.
+  private static final String NUMBER_TYPE = "number";
+  private static final String STRING_TYPE = "string";
+
   static final List<Form> FORMS = List.of(Form.values());
   static final List<Nullable> NULLABLES = List.of(Nullable.values());
   static final List<BigIntegers> BIG_INTEGERS = List.of(BigIntegers.values());
@@ -68,7 +72,7 @@ final class TypesTab implements Tab {
   final Container container;
   final Optional<Table> table; // the one table or view, or empty for all of the container's
 
-  List<TableType> read; // what was read, or null before it was
+  List<TableType> found; // what was read, or null before it was
   Lane.Asked asked; // the read under way, or null
   Problem problem; // why the last read or save failed, or null
   private String text = ""; // the declarations of what was read, as the options say
@@ -152,7 +156,7 @@ final class TypesTab implements Tab {
           link -> link.types(of, named),
           got -> {
             asked = null;
-            read = got;
+            found = got;
             written = null;
           },
           error -> failed(s, error, "The types could not be read"));
@@ -184,11 +188,11 @@ final class TypesTab implements Tab {
   /** The declarations as the connection's options write them now; empty before the read. */
   String text(State s) {
     var options = s.keeping.typeOptions(id);
-    if (read != null && !options.equals(written)) {
-      text = new dev.hoori.db.core.types.TypeScript(options).declare(read);
+    if (found != null && !options.equals(written)) {
+      text = new dev.hoori.db.core.types.TypeScript(options).declare(found);
       written = options;
     }
-    return read == null ? "" : text;
+    return found == null ? "" : text;
   }
 
   /** Changes how the connection's types are written, in every tab of it, and keeps that. */
@@ -198,7 +202,7 @@ final class TypesTab implements Tab {
 
   /** Copy: the declarations go to the clipboard. */
   void copy(State s) {
-    if (read == null) {
+    if (found == null) {
       return;
     }
     s.app.clipboard().write(text(s));
@@ -207,7 +211,7 @@ final class TypesTab implements Tab {
 
   /** Save as…: opens the system's dialog to choose the file. */
   void save(State s) {
-    if (read == null || saving != null) {
+    if (found == null || saving != null) {
       return;
     }
     var suggested = (table.isPresent() ? place() : place().replace('.', '-')) + ".ts";
@@ -329,7 +333,7 @@ final class TypesTab implements Tab {
     Theme t = Theme.CURRENT.get();
     var profile = s.profile(id);
     String where = profile == null ? place() : State.name(profile) + ": " + place();
-    boolean ready = read != null;
+    boolean ready = found != null;
     El top = Card.toolbar(
         where,
         null,
@@ -371,7 +375,7 @@ final class TypesTab implements Tab {
         .minSize(0, 0)
         .gap(t.space().m())
         .align(Style.Align.CENTER)
-        .child(Segmented.segmented(FORMS, o.form(), TypesTab::title, f -> options(s, o.withForm(f)))
+        .child(Segmented.segmented(FORMS, o.form(), TypesTab::shown, f -> options(s, o.withForm(f)))
             .key("types-form")
             .label("Declare as"))
         .child(Checkbox.checkbox(o.export(), "export", () -> options(s, o.withExport(!o.export())))
@@ -382,7 +386,7 @@ final class TypesTab implements Tab {
             Select.select(
                 NULLABLES,
                 o.nullable(),
-                TypesTab::title,
+                TypesTab::shown,
                 nullableMenu,
                 n -> options(s, o.withNullable(n))),
             "types-nullable"))
@@ -392,7 +396,7 @@ final class TypesTab implements Tab {
             Select.select(
                 BIG_INTEGERS,
                 o.bigIntegers(),
-                TypesTab::title,
+                TypesTab::shown,
                 bigIntegersMenu,
                 b -> options(s, o.withBigIntegers(b))),
             "types-big-integers"))
@@ -402,7 +406,7 @@ final class TypesTab implements Tab {
             Select.select(
                 DECIMALS,
                 o.decimals(),
-                TypesTab::title,
+                TypesTab::shown,
                 decimalsMenu,
                 d -> options(s, o.withDecimals(d))),
             "types-decimals"))
@@ -412,7 +416,7 @@ final class TypesTab implements Tab {
             Select.select(
                 MOMENTS,
                 o.moments(),
-                TypesTab::title,
+                TypesTab::shown,
                 momentsMenu,
                 m -> options(s, o.withMoments(m))),
             "types-moments"));
@@ -427,45 +431,45 @@ final class TypesTab implements Tab {
         .child(select.key(key).label(words).w(4 * t.size().control()));
   }
 
-  static String title(Form form) {
+  static String shown(Form form) {
     return switch (form) {
       case INTERFACE -> "interface";
       case TYPE -> "type";
     };
   }
 
-  static String title(Nullable nullable) {
+  static String shown(Nullable nullable) {
     return switch (nullable) {
       case UNION -> "| null";
       case OPTIONAL -> "?";
     };
   }
 
-  static String title(BigIntegers big) {
+  static String shown(BigIntegers big) {
     return switch (big) {
-      case NUMBER -> "number";
-      case STRING -> "string";
+      case NUMBER -> NUMBER_TYPE;
+      case STRING -> STRING_TYPE;
       case BIGINT -> "bigint";
     };
   }
 
-  static String title(Decimals decimals) {
+  static String shown(Decimals decimals) {
     return switch (decimals) {
-      case NUMBER -> "number";
-      case STRING -> "string";
+      case NUMBER -> NUMBER_TYPE;
+      case STRING -> STRING_TYPE;
     };
   }
 
-  static String title(Moments moments) {
+  static String shown(Moments moments) {
     return switch (moments) {
-      case STRING -> "string";
+      case STRING -> STRING_TYPE;
       case DATE -> "Date";
     };
   }
 
   /** Why it cannot read, or what failed, with what the user can do; null where nothing did. */
   private El note(State s) {
-    if (!s.catalog.connected(id) && read == null) {
+    if (!s.catalog.connected(id) && found == null) {
       boolean connecting = s.catalog.active(id);
       var lost = s.catalog.lost(id);
       return Callout.callout(
@@ -504,7 +508,7 @@ final class TypesTab implements Tab {
 
   // The declarations, or what is read meanwhile, or that there is nothing to declare.
   private El body(State s, App<State> app, Theme t) {
-    if (read == null) {
+    if (found == null) {
       if (asked == null) {
         return col().grow(1).key("types-none");
       }
@@ -519,7 +523,7 @@ final class TypesTab implements Tab {
           .child(Progress.spinner())
           .child(Label.label(Label.Variant.MUTED, reading));
     }
-    if (read.isEmpty()) {
+    if (found.isEmpty()) {
       return EmptyState.emptyState(
               Symbol.BRACES, "Nothing to declare", place() + " has no tables or views.", null)
           .key("types-empty");
@@ -533,11 +537,11 @@ final class TypesTab implements Tab {
 
   // How many tables and views are declared, in which language.
   private String summary() {
-    if (read == null) {
+    if (found == null) {
       return asked != null ? "Reading…" : "";
     }
-    long views = read.stream().filter(x -> x.table().kind().view()).count();
-    long tables = read.size() - views;
+    long views = found.stream().filter(x -> x.table().kind().view()).count();
+    long tables = found.size() - views;
     var parts = new StringBuilder();
     if (tables > 0 || views == 0) {
       parts.append(tables).append(tables == 1 ? " table" : " tables");

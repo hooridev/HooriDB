@@ -456,7 +456,10 @@ final class Keeping {
         typesStore::load,
         loaded -> {
           var all = new HashMap<>(loaded);
-          all.keySet().removeAll(typesForgotten);
+          if (all.keySet().removeAll(typesForgotten)) {
+            // A connection deleted before the load: the file still holds its options.
+            typesKept.unsaved = true;
+          }
           all.putAll(typeOptions); // changed before the load
           typeOptions = Map.copyOf(all);
           typesKept.canSave = true;

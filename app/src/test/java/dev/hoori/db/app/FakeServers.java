@@ -3111,7 +3111,7 @@ final class FakeServers implements Servers {
           T result;
           try {
             result = read.get();
-          } catch (java.util.NoSuchElementException e) {
+          } catch (java.util.NoSuchElementException _) {
             throw queryFailure(QueryException.Failure.NOT_FOUND);
           }
           try {
@@ -3253,7 +3253,7 @@ final class FakeServers implements Servers {
         if (outline == null) {
           throw new IllegalStateException(key);
         }
-        var defined = enumerations.getOrDefault(host, Map.of());
+        var enums = enumerations.getOrDefault(host, Map.of());
         var dialect = made.provider().dialect().types();
         var tables = new ArrayList<TableType>();
         for (var line : outline.children()) {
@@ -3267,7 +3267,7 @@ final class FakeServers implements Servers {
           var fields = new ArrayList<TableType.Field>();
           for (var column : tableColumns(t, line)) {
             var type = dialect instanceof PostgreSqlTypes pg
-                ? pg.type(column.type(), defined)
+                ? pg.type(column.type(), enums)
                 : dialect.type(column.type());
             fields.add(new TableType.Field(
                 column, type, comments.getOrDefault(path + "." + column.name(), "")));

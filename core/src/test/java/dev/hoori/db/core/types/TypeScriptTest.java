@@ -199,6 +199,16 @@ class TypeScriptTest {
   }
 
   @Test
+  void globalDeclarationsGiveWayToTheLibrarysTypesExportedOnesDoNot() {
+    var global = declare(
+        Options.DEFAULT.withForm(Form.TYPE).withExport(false), table("event"), table("node"));
+    assertTrue(global.contains("type Event2 = {};"), global);
+    assertTrue(global.contains("type Node2 = {};"), global);
+    var exported = declare(Options.DEFAULT, table("event"));
+    assertTrue(exported.contains("export interface Event {}"), exported);
+  }
+
+  @Test
   void aPropertyIsQuotedWhereItsNameIsNoIdentifier() {
     assertEquals("id", TypeScript.property("id"));
     assertEquals("$_x1", TypeScript.property("$_x1"));

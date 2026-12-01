@@ -248,6 +248,17 @@ class TypesTabTest {
   }
 
   @Test
+  void aTabWithNothingReadReadsOnceItsConnectionConnectsAgain() throws Exception {
+    c.servers.fail(
+        "types " + PG + "/shop.public", FakeServers.queryFailure(QueryException.Failure.OTHER));
+    var app = types();
+    c.run(app, menu("shop-prod", "Disconnect") + SETTLE);
+    c.servers.heal("types " + PG + "/shop.public");
+    c.run(app, open("shop-prod") + SETTLE + SETTLE);
+    assertTrue(text(app).contains("export interface Customers {"), text(app));
+  }
+
+  @Test
   void theFileMenuDeclaresTheTableSelectedInTheTree() throws Exception {
     var app = c.app(SHOP);
     c.ready(app, SHOP);

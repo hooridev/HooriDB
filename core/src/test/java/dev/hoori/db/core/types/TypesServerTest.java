@@ -83,24 +83,8 @@ class TypesServerTest {
             tables.stream().map(t -> t.table().name()).toList());
         assertEquals(List.of(), tables.get(0).columns());
         var people = tables.get(1);
-        assertEquals("People who order.", people.comment());
-        var id = field(people, "id");
-        assertEquals("The key.", id.comment());
-        assertEquals(Basic.BIG_INTEGER, id.type());
-        assertEquals(1, id.column().keyPosition());
-        assertEquals("bigint", id.column().type());
         var mood = new OneOf("mood", List.of("sad", "it's ok", "happy"));
-        assertEquals(mood, field(people, "mood").type());
-        assertEquals(new ArrayOf(mood), field(people, "moods").type());
-        assertEquals(false, field(people, "moods").column().nullable());
-        // A domain over a domain that says NOT NULL is text, and not NULL in a table.
-        assertEquals(Basic.TEXT, field(people, "contact").type());
-        assertEquals(false, field(people, "contact").column().nullable());
-        assertEquals(Basic.TIMESTAMP, field(people, "made").type());
-        assertEquals(Basic.DECIMAL, field(people, "price").type());
-        assertEquals(new ArrayOf(Basic.TEXT), field(people, "tags").type());
-        assertEquals(Basic.JSON, field(people, "data").type());
-        assertEquals(new Unknown("point"), field(people, "place").type());
+        people(people, mood);
         var view = tables.get(2);
         assertEquals(Table.Kind.VIEW, view.table().kind());
         assertEquals(mood, field(view, "mood").type());
@@ -113,17 +97,42 @@ class TypesServerTest {
             () -> Types.read(connection, provider, schema, Optional.of("missing")));
         assertEquals(QueryException.Failure.NOT_FOUND, missing.failure());
 
-        var written = new TypeScript(TypeScript.Options.DEFAULT).declare(tables);
-        assertTrue(
-            written.startsWith("export type Mood = \"sad\" | \"it's ok\" | \"happy\";\n"), written);
-        assertTrue(written.contains("  moods: Mood[];\n"), written);
-        assertTrue(written.contains("  \"first name\": string | null;\n"), written);
-        assertTrue(
-            written.contains("/** People who order. */\nexport interface People {"), written);
+        written(tables);
       } finally {
         execute(connection, "DROP SCHEMA " + q + " CASCADE");
       }
     }
+  }
+
+  // The PostgreSQL table's fields, of each kind of type, with their comments.
+  private static void people(TableType people, OneOf mood) {
+    assertEquals("People who order.", people.comment());
+    var id = field(people, "id");
+    assertEquals("The key.", id.comment());
+    assertEquals(Basic.BIG_INTEGER, id.type());
+    assertEquals(1, id.column().keyPosition());
+    assertEquals("bigint", id.column().type());
+    assertEquals(mood, field(people, "mood").type());
+    assertEquals(new ArrayOf(mood), field(people, "moods").type());
+    assertEquals(false, field(people, "moods").column().nullable());
+    // A domain over a domain that says NOT NULL is text, and not NULL in a table.
+    assertEquals(Basic.TEXT, field(people, "contact").type());
+    assertEquals(false, field(people, "contact").column().nullable());
+    assertEquals(Basic.TIMESTAMP, field(people, "made").type());
+    assertEquals(Basic.DECIMAL, field(people, "price").type());
+    assertEquals(new ArrayOf(Basic.TEXT), field(people, "tags").type());
+    assertEquals(Basic.JSON, field(people, "data").type());
+    assertEquals(new Unknown("point"), field(people, "place").type());
+  }
+
+  // The PostgreSQL tables as TypeScript declares them.
+  private static void written(List<TableType> tables) {
+    var written = new TypeScript(TypeScript.Options.DEFAULT).declare(tables);
+    assertTrue(
+        written.startsWith("export type Mood = \"sad\" | \"it's ok\" | \"happy\";\n"), written);
+    assertTrue(written.contains("  moods: Mood[];\n"), written);
+    assertTrue(written.contains("  \"first name\": string | null;\n"), written);
+    assertTrue(written.contains("/** People who order. */\nexport interface People {"), written);
   }
 
   @Test

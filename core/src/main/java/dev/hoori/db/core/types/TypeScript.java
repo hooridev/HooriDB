@@ -143,7 +143,66 @@ public record TypeScript(TypeScript.Options options) implements Generator {
       "Uncapitalize",
       "Uppercase");
 
+  // Other types of the standard library and of the browser's, which a declaration of the same
+  // name clashes with where it is global, as in a file that exports nothing.
+  private static final Set<String> LIBRARY = Set.of(
+      "AggregateError",
+      "ArrayLike",
+      "Attr",
+      "Audio",
+      "Blob",
+      "Cache",
+      "Clipboard",
+      "Comment",
+      "DataView",
+      "Document",
+      "Element",
+      "Event",
+      "EventTarget",
+      "File",
+      "FormData",
+      "Generator",
+      "Headers",
+      "History",
+      "Image",
+      "Iterable",
+      "Iterator",
+      "Location",
+      "Lock",
+      "Navigator",
+      "Node",
+      "Notification",
+      "Option",
+      "Performance",
+      "PromiseLike",
+      "PropertyKey",
+      "Range",
+      "RangeError",
+      "ReadonlyArray",
+      "ReadonlyMap",
+      "ReadonlySet",
+      "Reflect",
+      "Report",
+      "Request",
+      "Response",
+      "Screen",
+      "Selection",
+      "Storage",
+      "Text",
+      "Touch",
+      "TypeError",
+      "URL",
+      "WeakMap",
+      "WeakSet",
+      "Window",
+      "Worker");
+
   private static final String INDENT = "  ";
+  private static final String NUMBER_TYPE = "number";
+  private static final String STRING_TYPE = "string";
+  // Line ends of JavaScript's strings before ES2019, which a string of TypeScript writes escaped.
+  private static final char LINE_SEPARATOR = (char) 0x2028;
+  private static final char PARAGRAPH_SEPARATOR = (char) 0x2029;
 
   public TypeScript {
     Objects.requireNonNull(options, "options");
@@ -162,6 +221,9 @@ public record TypeScript(TypeScript.Options options) implements Generator {
   @Override
   public String declare(List<TableType> tables) {
     var taken = new HashSet<>(GLOBAL);
+    if (!options.export()) {
+      taken.addAll(LIBRARY);
+    }
     // The named enumerations first, in the order the columns use them.
     var enumerations = new LinkedHashMap<ValueType.OneOf, String>();
     for (var table : tables) {
@@ -238,7 +300,9 @@ public record TypeScript(TypeScript.Options options) implements Generator {
       when !e.name().isEmpty() && !enumerations.containsKey(e) ->
         enumerations.put(e, unique(pascal(e.name(), "Enumeration"), taken));
       case ValueType.ArrayOf(var element) -> named(element, enumerations, taken);
-      default -> {}
+      default -> {
+        // Any other type names no enumeration.
+      }
     }
   }
 
@@ -260,17 +324,17 @@ public record TypeScript(TypeScript.Options options) implements Generator {
 
   private String basic(ValueType.Basic basic) {
     return switch (basic) {
-      case INTEGER, FLOAT -> "number";
+      case INTEGER, FLOAT -> NUMBER_TYPE;
       case BIG_INTEGER ->
         switch (options.bigIntegers()) {
-          case NUMBER -> "number";
-          case STRING -> "string";
+          case NUMBER -> NUMBER_TYPE;
+          case STRING -> STRING_TYPE;
           case BIGINT -> "bigint";
         };
-      case DECIMAL -> options.decimals() == Decimals.NUMBER ? "number" : "string";
-      case TEXT, TIME -> "string";
+      case DECIMAL -> options.decimals() == Decimals.NUMBER ? NUMBER_TYPE : STRING_TYPE;
+      case TEXT, TIME -> STRING_TYPE;
       case BOOLEAN -> "boolean";
-      case DATE, TIMESTAMP -> options.moments() == Moments.DATE ? "Date" : "string";
+      case DATE, TIMESTAMP -> options.moments() == Moments.DATE ? "Date" : STRING_TYPE;
       case JSON -> "unknown";
       case BINARY -> "Uint8Array";
     };
@@ -322,7 +386,7 @@ public record TypeScript(TypeScript.Options options) implements Generator {
         case '\r' -> out.append("\\r");
         case '\t' -> out.append("\\t");
         default -> {
-          if (c < 0x20 || c == 0x7f || c == ' ' || c == ' ') {
+          if (c < 0x20 || c == 0x7f || c == LINE_SEPARATOR || c == PARAGRAPH_SEPARATOR) {
             out.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
           } else {
             out.append(c);
@@ -341,9 +405,7 @@ public record TypeScript(TypeScript.Options options) implements Generator {
   static String pascal(String name, String fallback) {
     var out = new StringBuilder();
     boolean start = true;
-    for (int i = 0; i < name.length(); ) {
-      int c = name.codePointAt(i);
-      i += Character.charCount(c);
+    for (var c : name.codePoints().toArray()) {
       if (!Character.isLetterOrDigit(c)) {
         start = true;
         continue;

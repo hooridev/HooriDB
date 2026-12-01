@@ -35,7 +35,9 @@ public final class MySqlFamilyTypes extends TypesDialect {
         AND k.COLUMN_NAME = CAST(c.COLUMN_NAME AS BINARY)
       WHERE t.TABLE_SCHEMA = CAST(? AS BINARY) AND t.TABLE_TYPE <> 'SEQUENCE'""";
 
-  private static final String ORDER = " ORDER BY t.TABLE_NAME, c.ORDINAL_POSITION";
+  // Each table's columns together, also of names that the collation takes as equal.
+  private static final String ORDER =
+      " ORDER BY t.TABLE_NAME, CAST(t.TABLE_NAME AS BINARY), c.ORDINAL_POSITION";
 
   private static final Map<String, ValueType> BUILT_IN = builtIn();
 

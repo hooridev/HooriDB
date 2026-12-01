@@ -37,7 +37,12 @@ public final class PostgreSqlTypes extends TypesDialect {
           WHERE i.indrelid OPERATOR(pg_catalog.=) c.oid AND i.indisprimary
             AND k.attnum OPERATOR(pg_catalog.=) a.attnum
             AND k.n OPERATOR(pg_catalog.<=) i.indnkeyatts),
-        pg_catalog.col_description(c.oid, a.attnum)
+        pg_catalog.col_description(c.oid, a.attnum),
+        (SELECT t.typtype OPERATOR(pg_catalog.=) ANY ('{e,d}'::pg_catalog."char"[])
+            OR EXISTS (SELECT FROM pg_catalog.pg_type e
+              WHERE e.oid OPERATOR(pg_catalog.=) t.typelem
+                AND e.typtype OPERATOR(pg_catalog.=) ANY ('{e,d}'::pg_catalog."char"[]))
+          FROM pg_catalog.pg_type t WHERE t.oid OPERATOR(pg_catalog.=) a.atttypid)
       FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
       LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) c.oid
@@ -132,30 +137,35 @@ public final class PostgreSqlTypes extends TypesDialect {
     var parameters = table.isPresent()
         ? new String[] {container.name(), table.get()}
         : new String[] {container.name()};
-    var rows = sql.rows(
+    // Each row, with whether its column's type, or the type of its elements, is an enumeration or
+    // a domain, as the catalog says, whatever its name.
+    record Read(Row row, boolean defined) {}
+    var read = sql.rows(
         query,
-        r -> new Row(
-            r.getString(1),
-            switch (r.getString(2)) {
-              case "v" -> Table.Kind.VIEW;
-              case "m" -> Table.Kind.MATERIALIZED;
-              case "f" -> Table.Kind.FOREIGN;
-              default -> Table.Kind.TABLE;
-            },
-            r.getString(3),
-            r.getString(4),
-            r.getString(5),
-            r.getBoolean(6),
-            r.getInt(7),
-            r.getString(8)),
+        r -> new Read(
+            new Row(
+                r.getString(1),
+                switch (r.getString(2)) {
+                  case "v" -> Table.Kind.VIEW;
+                  case "m" -> Table.Kind.MATERIALIZED;
+                  case "f" -> Table.Kind.FOREIGN;
+                  default -> Table.Kind.TABLE;
+                },
+                r.getString(3),
+                r.getString(4),
+                r.getString(5),
+                r.getBoolean(6),
+                r.getInt(7),
+                r.getString(8)),
+            r.getBoolean(9)),
         parameters);
+    var rows = read.stream().map(Read::row).toList();
     if (table.isPresent() && rows.isEmpty()) {
       throw QueryException.of(
           QueryException.Failure.NOT_FOUND, table.get() + " is not in " + container.name());
     }
-    // The catalog's types are read only where a column names one that is not built in.
-    boolean defines =
-        rows.stream().anyMatch(row -> row.type() != null && unknown(type(row.type())));
+    // The catalog's types are read only where a column's is one of them.
+    boolean defines = read.stream().anyMatch(Read::defined);
     var defined = defines ? defined(sql) : Map.<String, Defined>of();
     return tables(container, rows, type -> type(type, defined));
   }
@@ -185,15 +195,6 @@ public final class PostgreSqlTypes extends TypesDialect {
     return Map.copyOf(defined);
   }
 
-  // Whether the type is unknown, or an array of one.
-  private static boolean unknown(ValueType type) {
-    return switch (type) {
-      case ValueType.Unknown _ -> true;
-      case ValueType.ArrayOf(var element) -> unknown(element);
-      default -> false;
-    };
-  }
-
   @Override
   public ValueType type(String type) {
     return type(type, Map.of());
@@ -214,13 +215,15 @@ public final class PostgreSqlTypes extends TypesDialect {
     // A domain over a domain, up to a depth that no real chain has.
     if (depth < 32) {
       switch (defined.get(type)) {
-        case Enumeration e -> {
-          return new ValueType.OneOf(e.name(), e.values());
+        case Enumeration(var name, var values) -> {
+          return new ValueType.OneOf(name, values);
         }
         case Domain d -> {
           return type(d.base(), defined, depth + 1);
         }
-        case null -> {}
+        case null -> {
+          // Not defined in the database: one of the server's own, or unknown.
+        }
       }
     }
     var known = BUILT_IN.get(bare(type));

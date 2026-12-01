@@ -2191,6 +2191,9 @@ final class State {
     for (var routine : routines(id)) {
       routine.connected(this);
     }
+    for (var typed : types(id)) {
+      typed.read(this);
+    }
   }
 
   /**
