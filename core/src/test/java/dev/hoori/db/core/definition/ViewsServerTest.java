@@ -26,6 +26,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -417,6 +418,38 @@ class ViewsServerTest {
         var changed = views.change(change);
         assertInstanceOf(Views.Stale.class, changed);
         assertEquals(List.of("1"), database.strings(connection, "SELECT x FROM public.m"));
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aRefreshWaitsForTheRecreateThatReadWhetherTheViewHasRows(Provider provider)
+      throws Exception {
+    assumeTrue(provider == Provider.POSTGRESQL, "Materialized views of PostgreSQL");
+    try (var database = new Scratch(provider)) {
+      database.run("CREATE MATERIALIZED VIEW m AS SELECT 1 AS x WITH NO DATA");
+      try (var connection = database.open();
+          var other = database.open()) {
+        var view = new Table(database.container(), "m", Table.Kind.MATERIALIZED);
+        var read = views(connection, provider).read(view);
+        var change = ViewChange.replace(provider, read, read.text().replace("1 AS x", "2 AS x"));
+        connection.setAutoCommit(false);
+        try {
+          var sql = new Sql(connection, provider, Purpose.DEFINITION);
+          assertEquals(Optional.empty(), provider.dialect().views().changedSince(sql, change));
+          // Between the check and the drop, another session's refresh waits for the change.
+          try (var statement = other.createStatement()) {
+            statement.execute("SET lock_timeout = '300ms'");
+            var waited = assertThrows(
+                SQLException.class,
+                () -> statement.execute("REFRESH MATERIALIZED VIEW " + database.qualified("m")));
+            assertEquals("55P03", waited.getSQLState(), waited.getMessage());
+          }
+        } finally {
+          connection.rollback();
+          connection.setAutoCommit(true);
+        }
       }
     }
   }

@@ -393,7 +393,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           rows("""
           SELECT i.inhparent, i.inhparent::pg_catalog.regclass::pg_catalog.text
           FROM pg_catalog.pg_inherits i WHERE i.inhrelid = %s ORDER BY i.inhseqno""".formatted(oid), rows -> new Parent(rows.getLong(1), rows.getString(2)));
-      var needs = new HashSet<>(needs(CLASS));
+      var needs = new HashSet<>(needs(CLASS, true));
       for (var parent : parents) {
         var of = known.relations.get(parent.oid());
         if (of != null) {
@@ -826,13 +826,13 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           false,
           materialized ? indexes() : List.of(),
           List.of(),
-          List.of(),
+          defaultsDropped(columns),
           "DROP " + kind + "IF EXISTS " + name,
           materialized && view.populated()
               ? List.of("REFRESH MATERIALIZED VIEW " + name)
               : List.of(),
           columnDefaults(columns),
-          needs(CLASS),
+          needs(CLASS, false),
           Set.of());
     }
 
@@ -876,6 +876,20 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         if (column.fallback() != null) {
           statements.add("ALTER VIEW " + name + " ALTER COLUMN " + quote(column.name())
               + " SET DEFAULT " + column.fallback());
+        }
+      }
+      return statements;
+    }
+
+    // What takes the defaults off the view where it exists, before the drops, as one may name a
+    // view that is dropped before it: of a column it has, as one of another version may lack it.
+    private List<String> defaultsDropped(List<ViewColumn> columns) {
+      var statements = new ArrayList<String>();
+      for (var column : columns) {
+        if (column.fallback() != null) {
+          statements.add("DO $hooridb$ BEGIN ALTER VIEW IF EXISTS " + name + " ALTER COLUMN "
+              + quote(column.name()) + " DROP DEFAULT; EXCEPTION WHEN undefined_column THEN"
+              + " NULL; END $hooridb$");
         }
       }
       return statements;
@@ -969,7 +983,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           "DROP " + kind + "IF EXISTS " + signature,
           List.of(),
           List.of(),
-          needs(PROC),
+          needs(PROC, true),
           Set.of());
     }
 
@@ -1019,13 +1033,19 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     }
 
     // What the object needs, as its own rows of pg_depend name it, and those of its view's rules,
-    // its columns' defaults and its constraints but foreign keys: relations, routines, and a
-    // relation by its row type.
-    private Set<Item> needs(String own) throws QueryException {
+    // its columns' defaults where its creation sets them and its constraints but foreign keys:
+    // relations, routines, and a relation by its row type. A view's defaults follow once every
+    // object is there, so what they name does not order its creation.
+    private Set<Item> needs(String own, boolean defaults) throws QueryException {
       if (mode == Mode.EDIT) {
         return Set.of();
       }
-      var refs = rows("""
+      var attrdef = defaults ? """
+
+            OR (d.classid = 'pg_catalog.pg_attrdef'::pg_catalog.regclass AND d.objid IN
+              (SELECT a.oid FROM pg_catalog.pg_attrdef a WHERE a.adrelid = %5$s))""" : "";
+      var refs = rows(
+          """
           SELECT DISTINCT d.refclassid = %2$s,
             CASE WHEN d.refclassid = %3$s THEN t.typrelid ELSE d.refobjid END
           FROM pg_catalog.pg_depend d
@@ -1033,16 +1053,16 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           WHERE d.deptype = 'n' AND d.refclassid IN (%1$s, %2$s, %3$s)
           AND ((d.classid = %4$s AND d.objid = %5$s)
             OR (d.classid = 'pg_catalog.pg_rewrite'::pg_catalog.regclass AND d.objid IN
-              (SELECT r.oid FROM pg_catalog.pg_rewrite r WHERE r.ev_class = %5$s))
-            OR (d.classid = 'pg_catalog.pg_attrdef'::pg_catalog.regclass AND d.objid IN
-              (SELECT a.oid FROM pg_catalog.pg_attrdef a WHERE a.adrelid = %5$s))
+              (SELECT r.oid FROM pg_catalog.pg_rewrite r WHERE r.ev_class = %5$s))%6$s
             OR (d.classid = 'pg_catalog.pg_constraint'::pg_catalog.regclass AND d.objid IN
               (SELECT c.oid FROM pg_catalog.pg_constraint c WHERE c.conrelid = %5$s
-                AND c.contype <> 'f')))""".formatted(CLASS, PROC, TYPE, own, oid), rows -> {
-        var by = rows.getBoolean(1) ? known.routines : known.relations;
-        var ref = by.get(rows.getLong(2));
-        return ref == null ? item : ref;
-      });
+                AND c.contype <> 'f')))""".formatted(
+                  CLASS, PROC, TYPE, own, oid, attrdef.formatted(CLASS, PROC, TYPE, own, oid)),
+          rows -> {
+            var by = rows.getBoolean(1) ? known.routines : known.relations;
+            var ref = by.get(rows.getLong(2));
+            return ref == null ? item : ref;
+          });
       var needs = new HashSet<>(refs);
       needs.remove(item);
       return needs;

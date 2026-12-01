@@ -752,6 +752,10 @@ class DumpServerTest {
         "CREATE FUNCTION twice(x text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT x || x $$",
         "CREATE VIEW z_base AS SELECT id, name FROM parent",
         "CREATE VIEW a_top AS SELECT id, twice(id) AS t FROM z_base",
+        // A default of a view that names a view that reads it: no order of the two creates the
+        // default with the view, which follows once both are there.
+        "ALTER VIEW z_base ALTER COLUMN name"
+            + " SET DEFAULT pg_catalog.pg_relation_size('a_top'::pg_catalog.regclass)::text",
         "CREATE MATERIALIZED VIEW counted AS SELECT count(*) AS n FROM parent",
         "CREATE FUNCTION upper_name() RETURNS trigger LANGUAGE plpgsql"
             + " AS $$ BEGIN NEW.name := upper(NEW.name); RETURN NEW; END $$",

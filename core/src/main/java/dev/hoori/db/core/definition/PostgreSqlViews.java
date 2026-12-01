@@ -202,13 +202,16 @@ public final class PostgreSqlViews extends ViewDialect {
 
   // A materialized view is created anew with its rows refreshed, or without, as it had them when
   // read: where another session has refreshed it since, or emptied it, the change would leave it
-  // otherwise than it is. The drop right after takes the lock that keeps it so.
+  // otherwise than it is. Only a refresh that is not concurrent changes whether it has rows, as a
+  // concurrent one needs them, and it waits for any lock: the view's plan takes one, which the
+  // transaction holds to its end, as LOCK TABLE takes no materialized view; then its state is read.
   @Override
   Optional<String> changedSince(Sql sql, ViewChange change) throws QueryException {
     var view = change.view();
     if (change.kind() != ViewChange.Kind.RECREATE || view.kind() != Table.Kind.MATERIALIZED) {
       return Optional.empty();
     }
+    sql.execute("EXPLAIN SELECT 1 FROM " + Rows.qualified(sql.provider(), view));
     var populated =
         sql.one(view.name(), """
         SELECT c.relispopulated
