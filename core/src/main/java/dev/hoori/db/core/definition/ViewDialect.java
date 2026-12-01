@@ -66,7 +66,8 @@ public abstract sealed class ViewDialect permits MySqlFamilyViews, PostgreSqlVie
 
   /**
    * Why the view is no longer as the change was written for, read in the change's transaction
-   * before its first statement; empty where it still is, or nothing is asked.
+   * before its first statement, as that transaction's first; empty where it still is, or nothing is
+   * asked.
    */
   Optional<String> changedSince(Sql sql, ViewChange change) throws QueryException {
     return Optional.empty();

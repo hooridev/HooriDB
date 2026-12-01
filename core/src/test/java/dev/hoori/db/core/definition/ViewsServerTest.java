@@ -28,6 +28,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -450,6 +452,49 @@ class ViewsServerTest {
           connection.rollback();
           connection.setAutoCommit(true);
         }
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aRecreateThatWaitsForARefreshUnderWaySeesItsRowsInRepeatableRead(Provider provider)
+      throws Exception {
+    assumeTrue(provider == Provider.POSTGRESQL, "Materialized views of PostgreSQL");
+    try (var database = new Scratch(provider)) {
+      database.run("CREATE MATERIALIZED VIEW m AS SELECT 1 AS x WITH NO DATA");
+      try (var connection = database.open();
+          var other = database.open();
+          var watcher = database.open()) {
+        try (var statement = connection.createStatement()) {
+          statement.execute(
+              "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+        }
+        var views = views(connection, provider);
+        var view = new Table(database.container(), "m", Table.Kind.MATERIALIZED);
+        var read = views.read(view);
+        var change = ViewChange.replace(provider, read, read.text().replace("1 AS x", "2 AS x"));
+        assertFalse(change.populated());
+        // Another session's refresh holds the view before the change begins.
+        other.setAutoCommit(false);
+        try (var statement = other.createStatement()) {
+          statement.execute("REFRESH MATERIALIZED VIEW " + database.qualified("m"));
+        }
+        var pid =
+            database.strings(connection, "SELECT pg_catalog.pg_backend_pid()").getFirst();
+        try (var running = Executors.newSingleThreadExecutor()) {
+          var changed = running.submit(() -> views.change(change));
+          var waits = "SELECT pg_catalog.count(*) FROM pg_catalog.pg_stat_activity"
+              + " WHERE pid = " + pid + " AND wait_event_type = 'Lock'";
+          var deadline = System.nanoTime() + TIMEOUT.toNanos();
+          while (database.strings(watcher, waits).getFirst().equals("0")) {
+            assertTrue(System.nanoTime() < deadline, "The change waits for the refresh");
+            Thread.sleep(20);
+          }
+          other.commit();
+          assertInstanceOf(Views.Stale.class, changed.get(TIMEOUT.toSeconds(), TimeUnit.SECONDS));
+        }
+        assertEquals(List.of("1"), database.strings(connection, "SELECT x FROM public.m"));
       }
     }
   }

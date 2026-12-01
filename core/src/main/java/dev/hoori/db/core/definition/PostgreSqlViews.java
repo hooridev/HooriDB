@@ -205,12 +205,16 @@ public final class PostgreSqlViews extends ViewDialect {
   // otherwise than it is. Only a refresh that is not concurrent changes whether it has rows, as a
   // concurrent one needs them, and it waits for any lock: the view's plan takes one, which the
   // transaction holds to its end, as LOCK TABLE takes no materialized view; then its state is read.
+  // It is read in a snapshot of its own, taken once the lock is there: in REPEATABLE READ, as a
+  // server's default may be, the snapshot would be taken before the plan waited for a refresh
+  // under way, which would then not show. This is the transaction's first statement, as it must be.
   @Override
   Optional<String> changedSince(Sql sql, ViewChange change) throws QueryException {
     var view = change.view();
     if (change.kind() != ViewChange.Kind.RECREATE || view.kind() != Table.Kind.MATERIALIZED) {
       return Optional.empty();
     }
+    sql.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     sql.execute("EXPLAIN SELECT 1 FROM " + Rows.qualified(sql.provider(), view));
     var populated =
         sql.one(view.name(), """
