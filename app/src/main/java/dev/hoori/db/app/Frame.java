@@ -1080,21 +1080,30 @@ final class Frame {
     if (n == 0) {
       return "A file that runs in one transaction holds uncommitted work";
     }
-    if (!run && n == consoles) {
-      return consoles + (consoles == 1 ? " console may" : " consoles may")
-          + " hold uncommitted work";
-    }
-    if (!run && n == tables) {
-      return tables + (tables == 1 ? " table has" : " tables have") + " uncommitted changes";
-    }
-    if (!run && n == routines) {
-      return routines + (routines == 1 ? " routine has" : " routines have") + " unsaved edits";
-    }
-    if (!run && n == copies) {
-      return copies == 1 ? "A copy of tables runs" : copies + " copies of tables run";
+    var alike = run ? null : alike(n, consoles, tables, routines, copies);
+    if (alike != null) {
+      return alike;
     }
     return n + (n == 1 ? " tab" : " tabs") + (run ? " and a file's run" : "")
         + " may hold uncommitted work";
+  }
+
+  // What the n tabs at stake say where all of them are of one kind; null where they are not.
+  private static String alike(int n, int consoles, int tables, int routines, int copies) {
+    if (n == consoles) {
+      return consoles + (consoles == 1 ? " console may" : " consoles may")
+          + " hold uncommitted work";
+    }
+    if (n == tables) {
+      return tables + (tables == 1 ? " table has" : " tables have") + " uncommitted changes";
+    }
+    if (n == routines) {
+      return routines + (routines == 1 ? " routine has" : " routines have") + " unsaved edits";
+    }
+    if (n == copies) {
+      return copies == 1 ? "A copy of tables runs" : copies + " copies of tables run";
+    }
+    return null;
   }
 
   /** The version that runs, its authors, license and website. */
