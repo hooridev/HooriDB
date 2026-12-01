@@ -3026,6 +3026,12 @@ final class FakeServers implements Servers {
               table -> !materializeRows(path, tableColumns(t, table)).isEmpty());
         }
 
+        // As PostgreSQL, which has no switch for them.
+        @Override
+        public boolean keyChecks(boolean on) {
+          return false;
+        }
+
         @Override
         public void begin() {
           noted("copy begin " + host);

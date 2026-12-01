@@ -75,6 +75,14 @@ public interface TransferDialect {
   String insertInto(String table, List<String> columns, boolean overriding);
 
   /**
+   * The statements that turn the session's checks of foreign keys off, or on again, so that rows of
+   * tables that refer to each other in a circle, or to later rows of their own table, go in; empty
+   * where the server has no such switch, as PostgreSQL, whose keys only their own {@code
+   * DEFERRABLE} puts off. A row written while they are off is not checked later.
+   */
+  List<String> keyChecks(boolean on);
+
+  /**
    * What the table needs once rows were copied into the columns: on PostgreSQL its sequences, of
    * its identity and serial columns, moved past the values the table holds where they are behind,
    * so that a new row's does not take one of them; never back.

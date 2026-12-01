@@ -82,6 +82,11 @@ public final class Copier {
   // The most characters of a key's value that a row skipped shows.
   private static final int SHOWN = 100;
 
+  // Why a table that refers to others in a circle may fail as its rows are written.
+  static final String CIRCLE = "Its table and others of the copy refer to each other in a circle,"
+      + " which no order of the tables serves, so that a row that refers to one written later"
+      + " fails. Drop and create the tables in the copy, which adds their keys after all rows.";
+
   // Why a table whose rows refer to rows of its own may fail as its rows are written.
   static final String SELF = "Its rows refer to rows of their own table, and are written in the"
       + " order of its key, so that a row that refers to a later one fails.";
@@ -96,6 +101,11 @@ public final class Copier {
   private final Set<Table> exist = new HashSet<>(); // the target's tables there before the run
   private final Set<Table> created = new HashSet<>(); // those the run created
   private final List<Report.Skipped> skipped = new ArrayList<>(); // listed, of the rows skipped
+  // The tables there before the run that refer to others of it in a circle, and those that refer
+  // to themselves, whose rows go in with the session's checks of keys off where it can.
+  private final Set<Table> circled = new HashSet<>();
+  private final Set<Table> selfReferring = new HashSet<>();
+  private Exception unchecking; // where the checks of keys could not be turned on again
   private final Set<ForeignKey> keys = new LinkedHashSet<>(); // of the target's tables
   private final Set<Table> emptied = new HashSet<>(); // the target's tables emptied and committed
   private final List<Table> deleting = new ArrayList<>(); // and emptied, not committed yet
@@ -178,7 +188,9 @@ public final class Copier {
       return;
     }
     target.begin();
-    if (!createAll()) {
+    var made = createAll();
+    circles();
+    if (!made) {
       // The tables created before have no rows, but their indexes and keys all the same.
       finishAll();
       stop();
@@ -224,10 +236,16 @@ public final class Copier {
   // Copies the tables that wait, in their order; false where one failed and the run stops at it.
   private boolean copyAll() throws Cancel, QueryException, CatalogException, InterruptedException {
     for (var i = 0; i < tables.size(); i++) {
-      if (tables.get(i).state() == State.WAITING
-          && !copy(i)
-          && transfer.onError() == Transfer.OnError.STOP) {
-        return false;
+      if (tables.get(i).state() == State.WAITING) {
+        var copied = copy(i);
+        if (unchecking != null) {
+          // The session would write the next tables unchecked: the run stops, as where it failed.
+          ended("Turning the checks of foreign keys on again failed: " + why(unchecking));
+          rethrow(unchecking);
+        }
+        if (!copied && transfer.onError() == Transfer.OnError.STOP) {
+          return false;
+        }
       }
     }
     return true;
@@ -429,6 +447,36 @@ public final class Copier {
     return true;
   }
 
+  // Finds the tables of the run that refer to others of it in a circle, or to themselves, by the
+  // target's keys, which a table it created has none of yet.
+  private void circles() {
+    var among = new HashSet<Table>();
+    tables.forEach(table -> among.add(table.copy().to()));
+    var refers = new HashMap<Table, Set<Table>>();
+    for (var key : keys) {
+      if (among.contains(key.table()) && among.contains(key.referenced())) {
+        if (key.table().equals(key.referenced())) {
+          selfReferring.add(key.table());
+        } else {
+          refers.computeIfAbsent(key.table(), t -> new HashSet<>()).add(key.referenced());
+        }
+      }
+    }
+    for (var table : among) {
+      var reached = new HashSet<Table>();
+      var frontier = new ArrayDeque<>(refers.getOrDefault(table, Set.of()));
+      while (!frontier.isEmpty()) {
+        var next = frontier.removeFirst();
+        if (reached.add(next)) {
+          frontier.addAll(refers.getOrDefault(next, Set.of()));
+        }
+      }
+      if (reached.contains(table)) {
+        circled.add(table);
+      }
+    }
+  }
+
   // Drops the table where it is to be created anew, creates it and plans its copy; whether it
   // was. Where it fails and its rollback fails too, it throws the rollback's failure.
   private boolean create(int index)
@@ -624,6 +672,7 @@ public final class Copier {
     private long read; // the rows read so far
     private long skipped; // the rows the target refused
     private boolean writing; // whether a write runs, whose failure may be a row's
+    private boolean unchecked; // whether the session's checks of keys are off for it
 
     Copying(Entry table) {
       this.table = table;
@@ -641,7 +690,14 @@ public final class Copier {
       emptyFirst(index, copying);
       enter(index, copying, State.COPYING);
       reading = source.read(plan.selection());
+      var into = copying.table.copy().to();
+      var circling = circled.contains(into) || selfReferring.contains(into);
+      copying.unchecked = circling && !created.contains(into) && target.keyChecks(false);
       copyRows(index, plan, reading, copying);
+      if (copying.unchecked) {
+        target.keyChecks(true);
+        copying.unchecked = false;
+      }
       if (copying.written > 0) {
         target.written(copying.table.copy().to(), plan.columns());
       }
@@ -658,6 +714,9 @@ public final class Copier {
     } finally {
       if (reading != null) {
         quietly(reading::close);
+      }
+      if (copying.unchecked) {
+        unchecking = attempt(() -> target.keyChecks(true));
       }
     }
   }
@@ -783,8 +842,12 @@ public final class Copier {
     var problem = copying.table.state() == State.EMPTYING
         ? "Its rows could not be deleted: " + why(e)
         : why(e);
-    if (copying.writing && !created.contains(into) && refersToItself(into)) {
-      problem += " " + SELF;
+    if (copying.writing && !created.contains(into) && !copying.unchecked) {
+      if (circled.contains(into)) {
+        problem += " " + CIRCLE;
+      } else if (refersToItself(into)) {
+        problem += " " + SELF;
+      }
     }
     if (unended != null) {
       // What it wrote since its last commit may still be in the session, which the next table's

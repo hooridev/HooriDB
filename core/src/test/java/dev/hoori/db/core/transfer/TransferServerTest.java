@@ -751,8 +751,15 @@ class TransferServerTest {
         // A batch of one row, as PostgreSQL checks the key once a statement's rows are in.
         var failed = run(provider, from, into, Existing.STOP, Commit.TABLE, 1, name);
         var entry = failed.tables().getFirst();
-        assertEquals(State.FAILED, entry.state(), failed.toString());
-        assertTrue(entry.problem().contains("refer to rows of their own table"), entry.problem());
+        if (provider == Provider.POSTGRESQL) {
+          assertEquals(State.FAILED, entry.state(), failed.toString());
+          assertTrue(entry.problem().contains("refer to rows of their own table"), entry.problem());
+        } else {
+          // Written with the session's checks of keys off, which are on again after it.
+          assertEquals(State.COPIED, entry.state(), failed.toString());
+          assertEquals("1\t9\n2\t1\n3\t2\n9\tnull", text(into, provider, target(provider, name)));
+          assertEquals(List.of("1"), strings(into, "SELECT @@SESSION.foreign_key_checks"));
+        }
       } finally {
         execute(from, "DROP TABLE " + qualified(provider, name));
         execute(into, "DROP TABLE " + qualified(provider, name));
@@ -931,6 +938,80 @@ class TransferServerTest {
         execute(into, "DROP TABLE IF EXISTS " + qualified(provider, asked));
       }
     }
+  }
+
+  @ParameterizedTest
+  @MethodSource(TYPES)
+  void tablesThatReferToEachOtherInACircleAreCopiedWhereTheServerLetsThem(Provider provider)
+      throws Exception {
+    var a = unique("transfer_circle_a");
+    var b = unique("transfer_circle_b");
+    var statements = List.of(
+        "CREATE TABLE " + qualified(provider, a) + " (id integer PRIMARY KEY, b_id integer)",
+        "CREATE TABLE " + qualified(provider, b) + " (id integer PRIMARY KEY, a_id integer"
+            + ", FOREIGN KEY (a_id) REFERENCES " + qualified(provider, a) + " (id))",
+        "ALTER TABLE " + qualified(provider, a) + " ADD FOREIGN KEY (b_id) REFERENCES "
+            + qualified(provider, b) + " (id)");
+    try (var from = open(provider, TestServer.DATABASE);
+        var into = open(provider, TestServer.SPACED_DATABASE)) {
+      for (var sql : statements) {
+        execute(from, sql);
+        execute(into, sql);
+      }
+      try {
+        execute(
+            from,
+            "INSERT INTO " + qualified(provider, a) + " VALUES (1, NULL)",
+            "INSERT INTO " + qualified(provider, b) + " VALUES (1, 1)",
+            "UPDATE " + qualified(provider, a) + " SET b_id = 1");
+
+        var report = Copier.run(
+            new Transfer(
+                List.of(
+                    new Copy(source(provider, a), target(provider, a), Existing.STOP),
+                    new Copy(source(provider, b), target(provider, b), Existing.STOP)),
+                Commit.TABLE,
+                OnError.STOP,
+                10),
+            new SqlSource(from, provider),
+            new SqlTarget(into, provider, version(into), false),
+            told -> {});
+
+        if (provider == Provider.POSTGRESQL) {
+          // No order serves them, and the server has no switch for its checks: the failure says so.
+          assertEquals(Stage.STOPPED, report.stage(), report.toString());
+          var failed = report.in(State.FAILED).getFirst();
+          assertTrue(failed.problem().endsWith(Copier.CIRCLE), failed.problem());
+        } else {
+          assertEquals(Stage.DONE, report.stage(), report.toString());
+          assertEquals("1\t1", text(into, provider, target(provider, a)));
+          assertEquals("1\t1", text(into, provider, target(provider, b)));
+          assertEquals(List.of("1"), strings(into, "SELECT @@SESSION.foreign_key_checks"));
+        }
+      } finally {
+        for (var connection : List.of(from, into)) {
+          execute(
+              connection,
+              "ALTER TABLE " + qualified(provider, a) + " DROP "
+                  + (provider == Provider.POSTGRESQL ? "CONSTRAINT " : "FOREIGN KEY ")
+                  + provider.quote(constraint(connection, provider, a)));
+          execute(connection, "DROP TABLE " + qualified(provider, b));
+          execute(connection, "DROP TABLE " + qualified(provider, a));
+        }
+      }
+    }
+  }
+
+  // The name of the table's one foreign key.
+  private static String constraint(Connection connection, Provider provider, String table)
+      throws Exception {
+    var container = container(provider, connection.getCatalog());
+    return Catalog.foreignKeys(connection, provider, new Table(container, table, Table.Kind.TABLE))
+        .stream()
+        .filter(key -> key.table().name().equals(table))
+        .findFirst()
+        .orElseThrow()
+        .name();
   }
 
   @ParameterizedTest

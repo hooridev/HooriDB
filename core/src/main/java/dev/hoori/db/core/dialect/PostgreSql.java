@@ -855,6 +855,12 @@ public final class PostgreSql implements Dialect {
     // A float written with as many digits as name it, also before PostgreSQL 12 wrote them so,
     // and money as the C locale writes it, which each server has, as the text of money depends on
     // the session's monetary locale, which may be another on the other server.
+    // A key is put off by its own DEFERRABLE alone.
+    @Override
+    public List<String> keyChecks(boolean on) {
+      return List.of();
+    }
+
     @Override
     public List<String> prepare() {
       return List.of("SET extra_float_digits = 3", "SET lc_monetary = 'C'");

@@ -52,6 +52,12 @@ public interface Target {
   /** Whether the table has a row. */
   boolean hasRows(Table table) throws QueryException, CatalogException, InterruptedException;
 
+  /**
+   * Turns the session's checks of foreign keys off, or on again, where the server can, as the
+   * dialect says; whether it can. Rows written while they are off are not checked later.
+   */
+  boolean keyChecks(boolean on) throws QueryException, CatalogException, InterruptedException;
+
   /** Turns auto-commit off, where it is on: what follows is written in a transaction. */
   void begin() throws QueryException, CatalogException, InterruptedException;
 

@@ -622,6 +622,12 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
         }
 
         @Override
+        public boolean keyChecks(boolean on)
+            throws QueryException, CatalogException, InterruptedException {
+          return copying(null, () -> target.keyChecks(on));
+        }
+
+        @Override
         public void begin() throws QueryException, CatalogException, InterruptedException {
           copying(null, () -> {
             target.begin();

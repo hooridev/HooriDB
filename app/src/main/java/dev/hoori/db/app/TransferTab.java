@@ -888,6 +888,12 @@ final class TransferTab implements Tab, Guard.Guarded {
       }
 
       @Override
+      public boolean keyChecks(boolean on)
+          throws QueryException, CatalogException, InterruptedException {
+        return on(lane, link -> link.target().keyChecks(on));
+      }
+
+      @Override
       public void begin() throws QueryException, CatalogException, InterruptedException {
         on(lane, link -> {
           link.target().begin();

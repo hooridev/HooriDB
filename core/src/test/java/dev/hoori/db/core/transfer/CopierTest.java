@@ -56,6 +56,7 @@ class CopierTest {
   private String sourceIdentity = "from server";
   private String targetIdentity = "into server";
   private OptionalLong limit = OptionalLong.empty();
+  private boolean switchesChecks; // whether the target turns its checks of keys off
   // The target's tables that it lacks, by name, until the run creates them.
   private final Set<String> missing = new HashSet<>();
   // The values that the target refuses as a row's.
@@ -337,6 +338,70 @@ class CopierTest {
     var report = run(transfer(OnError.STOP, Commit.TABLE, 10, "x"));
 
     assertEquals("violates the key " + Copier.SELF, report.tables().getFirst().problem());
+  }
+
+  @Test
+  void tablesInACircleAreWrittenWithoutChecksOfKeysWhereTheServerCanTurnThemOff() {
+    rows("a", 1);
+    rows("b", 1);
+    rows("c", 1);
+    rows("d", 1);
+    switchesChecks = true;
+    keys.add(new ForeignKey("ab", into("a"), List.of("v"), into("b"), List.of("v"), null, null));
+    keys.add(new ForeignKey("ba", into("b"), List.of("v"), into("a"), List.of("v"), null, null));
+    keys.add(new ForeignKey("cc", into("c"), List.of("v"), into("c"), List.of("v"), null, null));
+    keys.add(new ForeignKey("da", into("d"), List.of("v"), into("a"), List.of("v"), null, null));
+
+    var report = run(transfer(OnError.STOP, Commit.TABLE, 10, "a", "b", "c", "d"));
+
+    assertEquals(Stage.DONE, report.stage(), report.toString());
+    assertEquals(
+        // c refers to itself alone, which does not order it before the circle.
+        List.of(
+            "checks off",
+            "write c",
+            "checks on",
+            "checks off",
+            "write a",
+            "checks on",
+            "checks off",
+            "write b",
+            "checks on",
+            "write d"),
+        calls.stream()
+            .filter(c -> c.startsWith("checks") || c.startsWith("write"))
+            .toList());
+  }
+
+  @Test
+  void aCircleOnAServerWithoutTheSwitchSaysWhyAWriteFails() {
+    rows("a", 1);
+    rows("b", 1);
+    keys.add(new ForeignKey("ab", into("a"), List.of("v"), into("b"), List.of("v"), null, null));
+    keys.add(new ForeignKey("ba", into("b"), List.of("v"), into("a"), List.of("v"), null, null));
+    failing.put("write a", QueryException.of(QueryException.Failure.OTHER, "violates the key"));
+
+    var report = run(transfer(OnError.STOP, Commit.TABLE, 10, "a", "b"));
+
+    assertEquals("violates the key " + Copier.CIRCLE, report.tables().getFirst().problem());
+    assertTrue(calls.stream().noneMatch(c -> c.startsWith("checks")), calls.toString());
+  }
+
+  @Test
+  void checksThatCannotBeTurnedOnAgainStopTheRun() {
+    rows("a", 1);
+    rows("b", 1);
+    switchesChecks = true;
+    keys.add(new ForeignKey("aa", into("a"), List.of("v"), into("a"), List.of("v"), null, null));
+    failing.put("write a", QueryException.of(QueryException.Failure.OTHER, "too long"));
+    failing.put("checks on", QueryException.of(QueryException.Failure.CONNECTION_LOST, "gone"));
+
+    var report = run(transfer(OnError.SKIP, Commit.TABLE, 10, "a", "b"));
+
+    assertEquals(Stage.STOPPED, report.stage(), report.toString());
+    assertTrue(
+        report.problem().contains("checks of foreign keys on again failed"), report.toString());
+    assertTrue(calls.stream().noneMatch(c -> c.equals("write b")), calls.toString());
   }
 
   @Test
@@ -639,6 +704,12 @@ class CopierTest {
     }
 
     @Override
+    public boolean keyChecks(boolean on)
+        throws QueryException, CatalogException, InterruptedException {
+      return target.keyChecks(on);
+    }
+
+    @Override
     public void begin() throws QueryException, CatalogException, InterruptedException {
       target.begin();
     }
@@ -860,6 +931,15 @@ class CopierTest {
       @Override
       public boolean hasRows(Table table) {
         return !targetRows.getOrDefault(table.name(), List.of()).isEmpty();
+      }
+
+      @Override
+      public boolean keyChecks(boolean on) throws QueryException {
+        if (switchesChecks) {
+          calls.add(on ? "checks on" : "checks off");
+          fail(on ? "checks on" : "checks off");
+        }
+        return switchesChecks;
       }
 
       @Override

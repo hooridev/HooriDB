@@ -731,6 +731,12 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       }
     }
 
+    // As mysqldump's files do, for the session alone.
+    @Override
+    public List<String> keyChecks(boolean on) {
+      return List.of("SET SESSION foreign_key_checks = " + (on ? "1" : "0"));
+    }
+
     // The source's server waits this long for a batch to be written before it gives up the rows
     // it sends. The session's other modes stay.
     @Override

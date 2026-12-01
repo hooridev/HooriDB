@@ -116,6 +116,20 @@ public record SqlTarget(
   }
 
   @Override
+  public boolean keyChecks(boolean on) throws QueryException {
+    var statements = provider.dialect().transfer().keyChecks(on);
+    for (var sql : statements) {
+      Journal.sql(
+          provider,
+          Purpose.TRANSFER,
+          sql,
+          done -> Outcome.DONE,
+          () -> Query.run(connection, provider, sql, statement -> statement.execute()));
+    }
+    return !statements.isEmpty();
+  }
+
+  @Override
   public void begin() throws QueryException {
     autoCommit(false);
   }

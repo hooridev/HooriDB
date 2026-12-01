@@ -244,8 +244,10 @@ PostgreSQL's sequences are set past what was copied in their direction, never ba
 where the target has rows, empty it first (in its copy's transaction, refused where another table's
 key would cascade) or append, each table read in one statement in its key's order and written in
 multi-row `INSERT`s of a batch of at most 8 MB (or half of `max_allowed_packet`), never a table
-whole, committed per table or per batch, ordered by the target's foreign keys, with what every table
-needs read before anything is written; it shows each table's rows and those of all, cancels at any
+whole, committed per table or per batch, ordered by the target's foreign keys (tables there before
+in a circle, or that refer to themselves, written on MariaDB and MySQL with the session's
+`foreign_key_checks` off for that table alone, as the dialect's `keyChecks` says, and on PostgreSQL
+failing with why), with what every table needs read before anything is written; it shows each table's rows and those of all, cancels at any
 point, asks before Close, Exit, Disconnect and a change of a connection end a copy that runs, stops
 at an error, skips the table unless its rollback failed, or skips a row the target refuses (each
 batch within a savepoint, row by row where it fails), listing the first 1,000 with their table,
@@ -608,7 +610,8 @@ that GitHub-compatible REST API instead of api.github.com, to try updates betwee
   `copy has rows <host>/<path>`, emptied `empty <host>/<path>` and written
   `copy write <host>/<path>`; what was emptied and written stays in the transaction until
   `copy commit <host>`, which `rowsOf` then shows, and a rollback, noted `copy rollback <host>`,
-  drops it. The target's columns are the outline's, of which none is generated. A table's
+  drops it. The target's columns are the outline's, of which none is generated, and it has no
+  switch for its checks of foreign keys, as PostgreSQL. A table's
   definition, read `copy define <host>/<path>`, is a made-up `CREATE TABLE <path> (<its outline's
   column lines>)` with a statement each for its index and key; the target runs each statement keyed
   `copy ddl <host> <sql>`, where a `CREATE TABLE` puts the table into the outline, empty, and a
