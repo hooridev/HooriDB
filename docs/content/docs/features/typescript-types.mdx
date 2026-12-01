@@ -36,7 +36,7 @@ The tab reads the columns on a connection of its own, which only reads, as Works
 ## Names
 
 - Each table or view becomes one declaration, named from it in PascalCase: `order_items` becomes `OrderItems`. A name that starts with a digit gets an underscore first, such as `_2024Sales`.
-- If two tables come to the same name (`customer_orders` and `Customer-Orders`), or a name would hide one of TypeScript's own types (such as `Date`), the later one gets a number: `CustomerOrders2`, `Date2`.
+- If two tables come to the same name (`customer_orders` and `Customer-Orders`), or a name would hide one of TypeScript's own types (such as `Date`), the later one gets a number: `CustomerOrders2`, `Date2`. Without **export** the declarations are global, so a name of the browser's or the standard library's types, such as `Event`, `Node` or `ReadonlyArray`, gets a number too.
 - Each property keeps its column's name. A name that is not a valid identifier, such as `first name` or `1st`, is quoted: `"first name": string`.
 - Comments on tables, views and columns become JSDoc comments (`/** … */`) above them.
 
@@ -76,6 +76,11 @@ A column of a domain that is `NOT NULL` is not nullable in a table. MariaDB keep
 ## Options
 
 The options above the declarations apply at once. HooriDB keeps them for each connection, so its other type tabs and the next start use them too.
+
+<Shot
+  name="typescript-types-options"
+  alt="The same tab with the options set to type, NULL as a question mark, bigint as bigint, decimals as number and dates as Date, and the declarations written so"
+/>
 
 - **Declare as**: `interface Customers { … }` or `type Customers = { … };`.
 - **export**: whether each declaration is exported.

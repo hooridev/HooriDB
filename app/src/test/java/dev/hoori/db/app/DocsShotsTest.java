@@ -1310,4 +1310,20 @@ class DocsShotsTest {
     shot(
         app, START + SHOP_TREE + menu("public", TypesTab.TITLE) + SETTLE, "typescript-types", look);
   }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void typescriptTypeOptions(String look) throws Exception {
+    var app = app(look);
+    shot(
+        app,
+        START + SHOP_TREE + menu("public", TypesTab.TITLE) + SETTLE
+            + "press role=radio label=\"type\"\nframe\n"
+            + TypesTabTest.choose("NULL as", "?")
+            + TypesTabTest.choose("bigint as", "bigint")
+            + TypesTabTest.choose("Decimals as", "number")
+            + TypesTabTest.choose("Dates as", "Date"),
+        "typescript-types-options",
+        look);
+  }
 }
