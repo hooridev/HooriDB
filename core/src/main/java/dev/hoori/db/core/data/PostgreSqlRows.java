@@ -337,6 +337,11 @@ public final class PostgreSqlRows extends RowsDialect {
   // where that is within its bounds and its next value is not past it already, so that its next
   // value is the one after, as a copy of rows moves them.
   @Override
+  String overriding() {
+    return " OVERRIDING SYSTEM VALUE";
+  }
+
+  @Override
   List<String> afterWrites(Provider provider, Table table) {
     var named = literal(Rows.qualified(provider, table));
     var body = """

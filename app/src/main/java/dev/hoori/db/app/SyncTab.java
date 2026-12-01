@@ -2,6 +2,7 @@ package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.El.row;
+import static com.rethinkj.ui.kit.Button.Variant.GHOST;
 import static com.rethinkj.ui.kit.Button.Variant.PRIMARY;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
@@ -9,6 +10,8 @@ import static com.rethinkj.ui.kit.Button.button;
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.FileDialog;
+import com.rethinkj.ui.Key;
+import com.rethinkj.ui.Len;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.Work;
 import com.rethinkj.ui.editor.CodeEditor;
@@ -18,6 +21,7 @@ import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.Checkbox;
 import com.rethinkj.ui.kit.ComboBox;
+import com.rethinkj.ui.kit.Completion;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Divider;
@@ -25,6 +29,7 @@ import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Symbol;
+import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.catalog.Database;
@@ -33,16 +38,20 @@ import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Changes;
+import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.query.QueryException;
+import dev.hoori.db.core.sync.Batches;
 import dev.hoori.db.core.sync.Choice;
 import dev.hoori.db.core.sync.CompareException;
 import dev.hoori.db.core.sync.Difference;
 import dev.hoori.db.core.sync.Pairing;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -109,6 +118,12 @@ final class SyncTab implements Tab {
   Problem problem; // why the last run failed, until the next
   String said; // what the tab says for a while in its status line, or null
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
+  String where = ""; // the condition typed, which the next comparison takes
+  int whereCaret;
+  final Completion.State whereCompletion = new Completion.State().openAfter(".");
+  private final Suggestions suggestions;
+  // Where the pages of differences before the one shown began, the last on top.
+  private final Deque<Long> pages = new ArrayDeque<>();
   private List<Line> lines = List.of(); // the grid's lines of what was compared
   private Work work; // the run under way, or null
   private Sync.Commit commit; // whether the writing or the script under way commits, or null
@@ -131,6 +146,7 @@ final class SyncTab implements Tab {
     this.state = state;
     this.id = id;
     this.table = table;
+    this.suggestions = new Suggestions(id);
   }
 
   /**
@@ -214,42 +230,86 @@ final class SyncTab implements Tab {
     found = null;
     show(null);
     problem = null;
+    // Rows chosen one by one were the other target's.
+    choice = new Choice(choice.insert(), choice.update(), choice.delete());
     pair(s);
   }
 
   /** Reads both tables' columns and indexes, and says how their rows pair. */
   void pair(State s) {
-    var sides = sides(s);
+    var sides = sides(s, "");
     if (sides == null) {
       return;
     }
     start(s, Running.PAIRING, report -> Sync.pair(sides), got -> found = got, null);
   }
 
-  /** Compares the rows of both tables anew, pairing them first. */
+  /**
+   * Compares the rows of both tables anew, pairing them first, of those for which the condition
+   * typed holds, and shows the first page of their differences.
+   */
   void compare(State s) {
-    var sides = sides(s);
-    if (sides == null) {
+    whereCompletion.close();
+    compare(s, where, 0, true);
+  }
+
+  /** Shows the next page of differences, read anew as the comparison shown read them. */
+  void nextPage(State s) {
+    if (compared == null || running != null || !morePages()) {
       return;
+    }
+    long from = compared.from();
+    if (compare(s, compared.where(), from + compared.kept().size(), false)) {
+      pages.push(from);
+    }
+  }
+
+  /** Shows the page of differences before, read anew as the comparison shown read them. */
+  void previousPage(State s) {
+    if (compared == null || running != null || pages.isEmpty()) {
+      return;
+    }
+    if (compare(s, compared.where(), pages.peek(), false)) {
+      pages.pop();
+    }
+  }
+
+  // Whether differences follow those shown.
+  private boolean morePages() {
+    return compared.from() + compared.kept().size() < compared.tally().differences();
+  }
+
+  // Compares the rows for which the condition holds, keeping the differences from the one at
+  // from on; a first page forgets those before. Whether it began.
+  private boolean compare(State s, String condition, long from, boolean first) {
+    var sides = sides(s, condition);
+    if (sides == null) {
+      return false;
+    }
+    if (first) {
+      pages.clear();
     }
     show(null);
     var provider = provider(s);
     start(
         s,
         Running.COMPARING,
-        report -> Sync.compare(sides, provider, report),
+        report -> Sync.compare(sides, provider, from, report),
         got -> {
           switch (got) {
             case Sync.Compared c -> {
               show(c);
               found = new Pairing.Paired(c.pairing());
               selection.clear();
-              widths = new float[0];
+              if (first) {
+                widths = new float[0]; // fitted anew; a page further on keeps them
+              }
             }
             case Sync.NotPaired(var why) -> found = why;
           }
         },
         null);
+    return true;
   }
 
   // What was compared, and the grid's lines of it, made once; a preview of what was before goes.
@@ -278,7 +338,8 @@ final class SyncTab implements Tab {
       say(s, why);
       return;
     }
-    var sides = sides(s);
+    // Of the rows the comparison shown read, whatever was typed since.
+    var sides = sides(s, compared.where());
     if (sides == null) {
       return;
     }
@@ -297,7 +358,7 @@ final class SyncTab implements Tab {
         s,
         Running.APPLYING,
         report -> Sync.apply(sides, lane, pairing, chosen, commits, report),
-        got -> applied(s, got),
+        got -> applied(s, got, sides.where()),
         new Late<>() {
           @Override
           public void done(Sync.Applied got) {
@@ -328,8 +389,11 @@ final class SyncTab implements Tab {
   private static final String CHANGE = "change";
   private static final String DIFFERENCE = "difference";
   private static final String NOT_CONNECTED = "Not connected";
+  private static final String NOTHING_WRITTEN = "Nothing was written";
 
-  private void applied(State s, Sync.Applied applied) {
+  // What the writing came to, of the rows for which the condition held, which a comparison after
+  // reads again.
+  private void applied(State s, Sync.Applied applied, String condition) {
     commit = null;
     closeWriter(s);
     switch (applied.outcome()) {
@@ -342,17 +406,17 @@ final class SyncTab implements Tab {
           }
         }
         if (compareAfter) {
-          compare(s);
+          compare(s, condition, 0, true);
         }
       }
       case Changes.Outcome.Missed _ ->
         problem = new Problem(
-            "Nothing was written",
+            NOTHING_WRITTEN,
             "A row of " + table(target) + " changed while the changes were written, so all was"
                 + " rolled back. Compare the tables again.");
       case Changes.Outcome.Refused _ ->
         problem = new Problem(
-            "Nothing was written",
+            NOTHING_WRITTEN,
             table(target) + " cannot take the changes all or nothing, as its storage keeps no"
                 + " transactions, or a value of its key is a moment in an hour that the"
                 + " session's zone repeats.");
@@ -420,8 +484,11 @@ final class SyncTab implements Tab {
   }
 
   private void script(State s, Path file) {
-    var sides = sides(s);
-    if (sides == null || compared == null) {
+    if (compared == null) {
+      return;
+    }
+    var sides = sides(s, compared.where());
+    if (sides == null) {
       return;
     }
     var pairing = compared.pairing();
@@ -550,6 +617,18 @@ final class SyncTab implements Tab {
       case QueryException e when began -> new Problem("Not committed", commitFailed(s, target, e));
       case CompareException e -> new Problem("The rows cannot be paired", e.getMessage());
       case QueryException e
+      when Batches.brokeAConstraint(e) ->
+        new Problem(
+            NOTHING_WRITTEN,
+            "A change broke a key or constraint of " + table(target) + ", so all was rolled back: "
+                + words(s, target, e.detail()) + " Two rows that are updated and swap a unique"
+                + " value meet one, as does a new row whose key the target has where the"
+                + " condition does not hold: change one of them by hand, or leave it out, and"
+                + " compare again.");
+      case QueryException e
+      when e.failure() == QueryException.Failure.CLAUSE_REFUSED ->
+        new Problem("The condition was not sent", e.detail() + ". Nothing was read.");
+      case QueryException e
       when e.failure() == QueryException.Failure.ACCESS_DENIED ->
         new Problem("Refused", words(s, target, e.detail()));
       case QueryException e
@@ -581,8 +660,11 @@ final class SyncTab implements Tab {
         || e.failure() == QueryException.Failure.ABORTED;
   }
 
-  /** The sides on the tab's sessions, opened where it has none; null where that cannot be. */
-  private Sync.Sides sides(State s) {
+  /**
+   * The sides on the tab's sessions, opened where it has none, of the rows for which the condition
+   * holds; null where that cannot be.
+   */
+  private Sync.Sides sides(State s, String condition) {
     if (target == null || closed) {
       return null;
     }
@@ -605,7 +687,7 @@ final class SyncTab implements Tab {
         return null;
       }
     }
-    return new Sync.Sides(side(source, table), side(targetSession, target.table()));
+    return new Sync.Sides(side(source, table), side(targetSession, target.table()), condition);
   }
 
   private static Sync.Side side(Opened opened, Table table) {
@@ -710,6 +792,8 @@ final class SyncTab implements Tab {
   public void close() {
     closed = true;
     preview = null;
+    whereCompletion.close();
+    suggestions.close();
     stop();
     closeSessions(state);
   }
@@ -735,13 +819,40 @@ final class SyncTab implements Tab {
 
   // The view
 
-  /** A line of the differences' grid: a row of one of the tables, as the comparison found it. */
+  /**
+   * A line of the differences' grid: a row of one of the tables, as the comparison found it, of
+   * the difference kept at the index, whose first line it may be, which chooses it.
+   */
   private record Line(
-      String what, List<Object> values, DataGrid.Status status, Set<Integer> cells) {}
+      String what,
+      List<Object> values,
+      DataGrid.Status status,
+      Set<Integer> cells,
+      int kept,
+      boolean first) {}
 
   /** The tab's content: the tables, how they pair, what was found, and the status line. */
   El view(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
+    El top = Card.toolbar("Compare data", null, actions(s));
+    El line = ConnectionColors.line(s.color(id));
+    var content = col()
+        .grow(1)
+        .minSize(0, 0)
+        .child(top)
+        .child(line == null ? Divider.divider() : line)
+        .child(tables(s, app, t).key("tables"));
+    var note = note();
+    if (note != null) {
+      content.child(col().padding(t.space().m()).shrink(0).child(note).key("note"));
+    }
+    body(s, app, t, content);
+    El status = Label.label(Label.Variant.MUTED, status()).key("status").ellipsis();
+    return content.child(Card.footer(status, footerEnd(s)).key("footer"));
+  }
+
+  // The toolbar's buttons: Cancel while something runs, and Compare.
+  private El[] actions(State s) {
     var actions = new ArrayList<El>();
     if (running != null) {
       boolean committing =
@@ -758,18 +869,11 @@ final class SyncTab implements Tab {
                 .icon(Symbol.ARROW_SYNC)
                 .state(running == Running.COMPARING ? Button.State.BUSY : Button.State.READY))
         .key("compare"));
-    El top = Card.toolbar("Compare data", null, actions.toArray(El[]::new));
-    El line = ConnectionColors.line(s.color(id));
-    var content = col()
-        .grow(1)
-        .minSize(0, 0)
-        .child(top)
-        .child(line == null ? Divider.divider() : line)
-        .child(tables(s, t).key("tables"));
-    var note = note();
-    if (note != null) {
-      content.child(col().padding(t.space().m()).shrink(0).child(note).key("note"));
-    }
+    return actions.toArray(El[]::new);
+  }
+
+  // Below the tables: what was found, what runs, or what to do first.
+  private void body(State s, App<State> app, Theme t, El content) {
     if (compared != null) {
       content.child(summary(s, t).key("found"));
       content.child(differences(s, app).key("differences"));
@@ -794,16 +898,27 @@ final class SyncTab implements Tab {
     } else {
       content.child(col().grow(1).key("nothing"));
     }
-    El status = Label.label(Label.Variant.MUTED, status()).key("status").ellipsis();
+  }
+
+  // The status line's end: what was said last, and the pages of differences.
+  private El[] footerEnd(State s) {
     var end = new ArrayList<El>();
     if (said != null) {
       end.add(Label.label(Label.Variant.MUTED, said).key("said"));
     }
-    return content.child(Card.footer(status, end.toArray(El[]::new)).key("footer"));
+    if (compared != null && (compared.from() > 0 || morePages())) {
+      boolean idle = running == null;
+      end.add(
+          button(GHOST, "Previous page", idle && !pages.isEmpty() ? () -> previousPage(s) : null)
+              .key("previous-page"));
+      end.add(button(GHOST, "Next page", idle && morePages() ? () -> nextPage(s) : null)
+          .key("next-page"));
+    }
+    return end.toArray(El[]::new);
   }
 
   // The source, and the chooser of the target.
-  private El tables(State s, Theme t) {
+  private El tables(State s, App<State> app, Theme t) {
     var profile = s.profile(id);
     // Listed only while the chooser is open: they can be many, and each build would sort them.
     List<Target> candidates;
@@ -842,7 +957,86 @@ final class SyncTab implements Tab {
                             "No other table of a connected connection of this kind is read yet:"
                                 + " open its schema in Workspace.")
                         .key("no-target")
-                    : combo));
+                    : combo))
+        .child(row()
+            .gap(t.space().m())
+            .align(Style.Align.CENTER)
+            .child(Label.label(Label.Variant.MUTED, "Where").w(4 * t.size().control()))
+            .child(condition(s, app, t)))
+        .child(
+            compared != null && !where.strip().equals(compared.where())
+                ? Label.label(
+                        Label.Variant.MUTED,
+                        "Compare to take this condition: Apply… and Save as script… take the one"
+                            + " compared.")
+                    .wrapText()
+                    .key("condition-changed")
+                : null);
+  }
+
+  // The condition that limits the rows compared, of both tables, as SQL that the source's
+  // connection completes; Enter compares.
+  private El condition(State s, App<State> app, Theme t) {
+    var profile = s.profile(id);
+    boolean connected = profile != null && s.catalog.connected(id);
+    if (!connected && whereCompletion.isOpen()) {
+      whereCompletion.close();
+    }
+    El field = TextField.textField(
+            where,
+            "All rows, or a condition of both tables' columns",
+            connected && running == null ? v -> where = v : null)
+        .key("where")
+        .label("Where")
+        .font(t.type().mono().font().get())
+        .fontSize(t.type().mono().size())
+        .codeWords()
+        .onSelect((caret, anchor) -> whereCaret = caret)
+        .grow(1)
+        .basis(0)
+        .minSize(0, 0);
+    field.style().width = Len.AUTO;
+    if (profile == null) {
+      return field;
+    }
+    var syntax = Syntax.of(profile.provider());
+    field.highlight(syntax, syntax);
+    if (!whereCompletion.isOpen()) {
+      suggestions.forget();
+      whereCompletion.loading(false);
+    }
+    if (!connected || running != null) {
+      return field;
+    }
+    field.onKey(k -> {
+      if (k.modifiers() == 0 && k.name().equals("Enter") && target != null) {
+        compare(s);
+        return true;
+      }
+      return false;
+    });
+    var provider = profile.provider();
+    whereCompletion.openAfter(Language.of(provider).opensCompletion());
+    var prefix =
+        "SELECT * FROM " + Rows.qualified(provider, table) + " AS " + Rows.ALIAS + " WHERE ";
+    var database = database(table);
+    El completing = Completion.complete(app, field, whereCaret, whereCompletion, word -> {
+      var entries = suggestions.at(
+          s,
+          provider,
+          database,
+          prefix + where,
+          prefix.length() + Math.min(whereCaret, where.length()),
+          word);
+      whereCompletion.loading(suggestions.loading(s));
+      return entries;
+    });
+    return completing.onKeyFirst(k -> {
+      if (k.name().equals("Space") && k.modifiers() == Key.CONTROL) {
+        suggestions.forget();
+      }
+      return false;
+    });
   }
 
   // What stands in the way, or how the tables pair; null for nothing to say.
@@ -895,6 +1089,11 @@ final class SyncTab implements Tab {
           .append(String.join(", ", pairing.unlike()))
           .append('.');
     }
+    if (!pairing.generated().isEmpty()) {
+      text.append(" Generated by the target's server, left out: ")
+          .append(String.join(", ", pairing.generated()))
+          .append('.');
+    }
     return text.toString();
   }
 
@@ -912,30 +1111,19 @@ final class SyncTab implements Tab {
             .key("different"))
         .child(badge(count(tally.equal(), "row") + " equal", Badge.Kind.NEUTRAL).key("equal"));
     boolean idle = running == null;
+    // Every difference, or none, on every page: the rows chosen one by one go.
+    counts
+        .child(Card.spacer())
+        .child(
+            button(GHOST, "Choose all", idle ? () -> choice = Choice.ALL : null).key("all"))
+        .child(button(GHOST, "Choose none", idle ? () -> choice = Choice.NONE : null)
+            .key("none"));
     var choices = row()
         .gap(t.space().m())
         .align(Style.Align.CENTER)
-        .child(Checkbox.checkbox(
-                choice.insert(),
-                "Insert rows only in the source",
-                idle
-                    ? () -> choice = new Choice(!choice.insert(), choice.update(), choice.delete())
-                    : null)
-            .key("insert"))
-        .child(Checkbox.checkbox(
-                choice.update(),
-                "Update rows that differ",
-                idle
-                    ? () -> choice = new Choice(choice.insert(), !choice.update(), choice.delete())
-                    : null)
-            .key("update"))
-        .child(Checkbox.checkbox(
-                choice.delete(),
-                "Delete rows only in the target",
-                idle
-                    ? () -> choice = new Choice(choice.insert(), choice.update(), !choice.delete())
-                    : null)
-            .key("delete"))
+        .child(sort(Choice.Sort.INSERT, "Insert rows only in the source", idle).key("insert"))
+        .child(sort(Choice.Sort.UPDATE, "Update rows that differ", idle).key("update"))
+        .child(sort(Choice.Sort.DELETE, "Delete rows only in the target", idle).key("delete"))
         .child(Card.spacer());
     var why = cannotApply(s);
     El apply =
@@ -954,6 +1142,13 @@ final class SyncTab implements Tab {
         .child(choices);
   }
 
+  // The sort's check box, which chooses all its rows, or none: those chosen one by one before
+  // follow it.
+  private El sort(Choice.Sort sort, String text, boolean idle) {
+    return Checkbox.checkbox(
+        choice.of(sort), text, idle ? () -> choice = choice.with(sort, !choice.of(sort)) : null);
+  }
+
   private static El badge(String text, Badge.Kind kind) {
     return Badge.badge(text, Badge.options().kind(kind));
   }
@@ -964,15 +1159,11 @@ final class SyncTab implements Tab {
     var pairing = compared.pairing();
     var shown = lines;
     if (shown.isEmpty()) {
-      return EmptyState.emptyState(
-          Symbol.CHECKMARK_CIRCLE,
-          "The rows are equal",
-          "Every row of " + table.name() + " has a row of " + table(target) + " with the same"
-              + " key and the same values in the compared columns.",
-          null);
+      return noDifferences();
     }
     var columns = new ArrayList<DataGrid.Column>();
     Theme t = Theme.CURRENT.get();
+    columns.add(applyColumn(pairing, shown, t));
     columns.add(new DataGrid.Column(
         "Row",
         6 * t.size().control(),
@@ -997,21 +1188,89 @@ final class SyncTab implements Tab {
     var options = DataGrid.options()
         .select(selection)
         .copy(app.clipboard())
-        .frozen(1)
+        .frozen(FIRST)
         .onResize((c, width) -> {
-          if (c > 0 && c - 1 < widths.length) {
-            widths[c - 1] = width;
+          if (c >= FIRST && c - FIRST < widths.length) {
+            widths[c - FIRST] = width;
           }
         })
         .status(
             row -> shown.get(row).status(),
-            (row, column) -> column > 0 && shown.get(row).cells().contains(column - 1)
+            (row, column) -> column >= FIRST && shown.get(row).cells().contains(column - FIRST)
                 ? DataGrid.Status.CHANGED
                 : DataGrid.Status.UNCHANGED);
     return DataGrid.dataGrid(columns, shown.size(), options)
         .key("differences-grid")
         .label("Differences")
         .grow(1);
+  }
+
+  // In place of the grid where no difference is kept on this page.
+  private El noDifferences() {
+    if (compared.from() > 0) {
+      return EmptyState.emptyState(
+          Symbol.ARROW_SYNC,
+          "No more differences",
+          String.format(
+              Locale.ROOT,
+              "The tables changed since the page before was read: %,d rows differ now. Go back"
+                  + " a page, or compare them again.",
+              compared.tally().differences()),
+          null);
+    }
+    return EmptyState.emptyState(
+        Symbol.CHECKMARK_CIRCLE,
+        "The rows are equal",
+        "Every row of " + table.name() + " has a row of " + table(target) + " with the same"
+            + " key and the same values in the compared columns.",
+        null);
+  }
+
+  // Whether a difference is applied, on its first line, which a checkbox chooses.
+  private DataGrid.Column applyColumn(Pairing pairing, List<Line> shown, Theme t) {
+    var kept = compared.kept();
+    boolean idle = running == null;
+    return new DataGrid.Column(
+            "Apply",
+            2 * t.size().control(),
+            DataGrid.Align.LEFT,
+            false,
+            false,
+            row -> applied(shown.get(row), kept))
+        .view(row -> {
+          var line = shown.get(row);
+          if (!line.first()) {
+            return null;
+          }
+          var chosen = kept.get(line.kept()).row();
+          return row()
+              .grow(1)
+              .center()
+              .child(Checkbox.checkbox(
+                      choice.takes(chosen), idle ? () -> choice = choice.flip(chosen) : null)
+                  .label("Apply " + key(pairing, chosen)));
+        });
+  }
+
+  // The Apply column's text of a line: Yes or No on a difference's first line.
+  private String applied(Line line, List<Sync.Kept> kept) {
+    if (!line.first()) {
+      return "";
+    }
+    return choice.takes(kept.get(line.kept()).row()) ? "Yes" : "No";
+  }
+
+  // The columns before the compared ones: whether to apply, and what the line is.
+  private static final int FIRST = 2;
+
+  // The row's key as a label says it: each column of the key with its value.
+  private static String key(Pairing pairing, Choice.Row row) {
+    var words = new ArrayList<String>();
+    for (int i = 0; i < pairing.key().size(); i++) {
+      words.add(pairing.sourceColumns().get(pairing.key().get(i).source()).name() + " "
+          + row.key().get(i));
+    }
+    return String.join(", ", words);
   }
 
   private static List<Line> lines(Sync.Compared compared) {
@@ -1021,32 +1280,41 @@ final class SyncTab implements Tab {
     for (int i = 0; i < pairs.size(); i++) {
       at.put(pairs.get(i), i);
     }
-    for (var kept : compared.kept()) {
-      switch (kept.difference()) {
+    var kept = compared.kept();
+    for (int k = 0; k < kept.size(); k++) {
+      switch (kept.get(k).difference()) {
         case Difference.OnlyInSource(var row) ->
           lines.add(new Line(
               "Only in source",
               pairs.stream().map(p -> row.get(p.source())).toList(),
               DataGrid.Status.NEW,
-              Set.of()));
+              Set.of(),
+              k,
+              true));
         case Difference.OnlyInTarget(var row) ->
           lines.add(new Line(
               "Only in target",
               pairs.stream().map(p -> row.get(p.target())).toList(),
               DataGrid.Status.DELETED,
-              Set.of()));
+              Set.of(),
+              k,
+              true));
         case Difference.Different(var mine, var theirs, var cells) -> {
           var marked = cells.stream().map(at::get).collect(Collectors.toUnmodifiableSet());
           lines.add(new Line(
               "Source",
               pairs.stream().map(p -> mine.get(p.source())).toList(),
               DataGrid.Status.CHANGED,
-              marked));
+              marked,
+              k,
+              true));
           lines.add(new Line(
               "Target",
               pairs.stream().map(p -> theirs.get(p.target())).toList(),
               DataGrid.Status.UNCHANGED,
-              marked));
+              marked,
+              k,
+              false));
         }
       }
     }
@@ -1074,12 +1342,20 @@ final class SyncTab implements Tab {
     var tally = compared.tally();
     var shown = compared.kept().size();
     var all = tally.differences();
+    var from = compared.from();
+    String page;
+    if (from == 0 && shown < all) {
+      page = "; showing the first " + count(shown, DIFFERENCE) + " of "
+          + String.format(Locale.ROOT, "%,d", all);
+    } else if (from > 0) {
+      page = String.format(
+          Locale.ROOT, "; showing differences %,d to %,d of %,d", from + 1, from + shown, all);
+    } else {
+      page = "";
+    }
     return count(tally.sourceRows(), "row") + " in the source, " + count(tally.targetRows(), "row")
-        + " in the target"
-        + (shown < all
-            ? "; showing the first " + count(shown, DIFFERENCE) + " of "
-                + String.format(Locale.ROOT, "%,d", all)
-            : "");
+        + " in the target" + (compared.where().isEmpty() ? "" : " where the condition holds")
+        + page;
   }
 
   /** The dialog of the statements before they are applied, while it is open; or null. */
@@ -1093,7 +1369,9 @@ final class SyncTab implements Tab {
     var summary = count(all, CHANGE) + " will be written to " + table(target)
         + " in one transaction, after the tables are compared again.";
     if (preview.statements < all) {
-      summary += " Those of the first " + count(compared.kept().size(), DIFFERENCE) + " are shown.";
+      summary += compared.from() == 0
+          ? " Those of the first " + count(compared.kept().size(), DIFFERENCE) + " are shown."
+          : " Those of the differences shown are shown.";
     }
     El code = CodeEditor.embedded(CodeEditor.codeEditor(
             app, preview.sql, preview.editor, provider == null ? null : Syntax.of(provider), null)
