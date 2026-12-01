@@ -28,6 +28,11 @@ final class Teller implements Delivery.Tell {
     this.of = of;
   }
 
+  /** The connection's name, as its notices say it. */
+  String connection() {
+    return connection;
+  }
+
   App<State> app() {
     return app;
   }
@@ -50,6 +55,41 @@ final class Teller implements Delivery.Tell {
         said,
         failure,
         of != null && of.id != null && of.id.equals(on) ? of : null));
+  }
+
+  /**
+   * Closes the lane of a session that is no console's, as its end, its connection's and Exit do:
+   * what giving up its statement and closing it said goes to the notices, its words checked
+   * against a copy of the password, which goes once it has; Exit waits for it.
+   *
+   * @param what the session, as the notice names it
+   * @param plain whether what the session ran only read, so that nothing it changed is at stake
+   */
+  static void close(State s, Lane lane, UUID id, char[] password, String what, boolean plain) {
+    var profile = s.profile(id);
+    var tell = new Teller(
+        s.app,
+        s,
+        id,
+        profile == null ? "" : State.name(profile),
+        password == null ? null : password.clone(),
+        null);
+    s.closing();
+    var closing = lane.close(ended -> {
+      try {
+        Session.told(ended, null, plain, "Closing " + what + " failed: ", tell);
+      } finally {
+        tell.wipe();
+      }
+    });
+    s.app.background(
+        "close " + what,
+        () -> {
+          closing.join();
+          return null;
+        },
+        done -> s.closed(),
+        e -> s.closed());
   }
 
   /** The session has closed and said all it had to: the password goes. */

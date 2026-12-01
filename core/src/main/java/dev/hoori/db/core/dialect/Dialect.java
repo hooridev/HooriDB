@@ -23,8 +23,14 @@ public non-sealed interface Dialect extends Traits {
   /** How its planner estimates a statement's rows. */
   PlanDialect plan();
 
+  /** How its functions and procedures are listed, read, changed and called. */
+  RoutineDialect routines();
+
   /** The lexical rules of its SQL. */
   SyntaxDialect syntax();
+
+  /** What its command-line client does with a file of statements beyond the server's SQL. */
+  ClientDialect client();
 
   /** What its driver does on an open connection beyond JDBC. */
   SessionDialect session();
@@ -40,6 +46,12 @@ public non-sealed interface Dialect extends Traits {
 
   /** How what its views use is read, and how they are changed. */
   ViewDialect views();
+
+  /** How its tables' rows are copied into another of its servers. */
+  TransferDialect transfer();
+
+  /** How its objects and data are searched. */
+  FindDialect find();
 
   /** How its objects and their rows are exported to a file of SQL. */
   DumpDialect dump();

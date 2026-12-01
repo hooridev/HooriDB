@@ -6,6 +6,7 @@ import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.ForeignKey;
 import dev.hoori.db.core.catalog.Index;
+import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
@@ -18,6 +19,8 @@ import dev.hoori.db.core.data.Change;
 import dev.hoori.db.core.data.Changes;
 import dev.hoori.db.core.data.Editable;
 import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.data.Inserts;
+import dev.hoori.db.core.data.KeyedRead;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.data.Origin;
 import dev.hoori.db.core.data.Page;
@@ -40,11 +43,16 @@ import dev.hoori.db.core.dump.Exporter;
 import dev.hoori.db.core.execution.Abandoned;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.execution.FileRun;
 import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
+import dev.hoori.db.core.find.Candidate;
+import dev.hoori.db.core.find.Found;
+import dev.hoori.db.core.find.Hits;
+import dev.hoori.db.core.find.Search;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
@@ -55,8 +63,14 @@ import dev.hoori.db.core.monitor.Monitor;
 import dev.hoori.db.core.monitor.ServerSession;
 import dev.hoori.db.core.monitor.ServerVariable;
 import dev.hoori.db.core.query.QueryException;
+import dev.hoori.db.core.routine.Routines;
 import dev.hoori.db.core.sql.EditableQuery;
+import dev.hoori.db.core.transfer.Batch;
+import dev.hoori.db.core.transfer.Selection;
+import dev.hoori.db.core.transfer.Source;
+import dev.hoori.db.core.transfer.Target;
 import java.io.IOException;
+import java.io.StringWriter;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -77,6 +91,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -108,7 +123,13 @@ import java.util.stream.IntStream;
  * estimate <host>/<path>}, {@code count <host>/<path>} and {@code read <host>/<path> <from>-<to>},
  * the path as of {@code columns}, such as {@code pg.example.com/shop.public.orders}, and a whole
  * value's, which {@link #whole} gives, {@code whole <host>/<path> <column> <key>}, the key's values
- * joined by commas.
+ * joined by commas. A keyed read of all its rows, as a comparison of two tables reads them, is
+ * keyed {@code scan <host>/<path>}, gives them sorted by the key as core orders keys, and each of
+ * its portions {@code scan <host>/<path> <from>}; a scan closed with rows unread notes {@code close
+ * scan <host>/<path>}. Writing a table's changes a batch at a time in one transaction is keyed
+ * {@code writer <host>/<path>} as it begins, {@code batch <host>/<path>} for each batch and {@code
+ * commit <host>/<path>}, which alone stores what the batches wrote; a rollback notes {@code
+ * rollback <host>/<path>}, and a read-only link refuses the writer before anything is sent.
  *
  * <p>A statement gives what {@link #statement} says, on any server, and one it does not know fails
  * as invalid. Its calls are keyed {@code run <host> <sql>} for the first portion, {@code next
@@ -153,6 +174,11 @@ import java.util.stream.IntStream;
  * Views.KeepsColumns}, and on a server that drops what depends on a view a drop without it of a
  * view that {@link #view} says something uses comes to {@link Views.DependedOn}, which names that.
  * {@link #viewChanges} lists the changes made.
+ *
+ * <p>A search of objects, keyed {@code objects <host>/<path>} with the path of its schema or
+ * database, finds the outline's tables, views and columns by name and what {@link #defined} gives;
+ * the tables to search are keyed {@code candidates <host>/<path>}, and a table's search {@code
+ * search <host>/<path>}, over its rows as a read makes them up.
  */
 final class FakeServers implements Servers {
 
@@ -187,6 +213,7 @@ final class FakeServers implements Servers {
   private final Map<String, Answer> statements = new ConcurrentHashMap<>();
   private final Map<String, Supplier<Answer>> dynamicStatements = new ConcurrentHashMap<>();
   private final java.util.Set<String> refused = ConcurrentHashMap.newKeySet();
+  private final Map<String, java.util.Set<String>> refusedValues = new ConcurrentHashMap<>();
   private final Map<String, DocumentEdit.Outcome> forced = new ConcurrentHashMap<>();
   private final java.util.Set<String> writing = ConcurrentHashMap.newKeySet();
   private final Map<String, ViewDefinition> views = new ConcurrentHashMap<>();
@@ -208,11 +235,11 @@ final class FakeServers implements Servers {
     var name = path.substring(dot + 1);
     var materialized = statements.getFirst().contains("MATERIALIZED");
     var view = new Table(container, name, materialized ? Table.Kind.MATERIALIZED : Table.Kind.VIEW);
-    views.put(path, new ViewDefinition(view, defined(view, statements), references, at));
+    views.put(path, new ViewDefinition(view, definitionOf(view, statements), references, at));
     return this;
   }
 
-  private static Definition defined(Table view, List<String> statements) {
+  private static Definition definitionOf(Table view, List<String> statements) {
     return new Definition(
         Item.of(view.container(), Item.Kind.VIEW, view.name()),
         statements,
@@ -242,6 +269,54 @@ final class FakeServers implements Servers {
   FakeServers keepsColumns(String sql) {
     keepingColumns.add(sql);
     return this;
+  }
+  // The routines of a schema or database, by host and path, and the source of each.
+  private final Map<String, List<Routine>> routines = new ConcurrentHashMap<>();
+  private final Map<Routine, Routine.Source> sources = new ConcurrentHashMap<>();
+  // What a statement of DDL does as it runs, or how it fails, by its key.
+  private final Map<String, Runnable> effects = new ConcurrentHashMap<>();
+  private final Map<String, Failure> definitionFailures = new ConcurrentHashMap<>();
+
+  /**
+   * The schema or database of the routine on the host holds it, after the routines it holds
+   * already, with this CREATE statement as its source.
+   */
+  FakeServers routine(String host, Routine routine, String source) {
+    return routine(host, routine, Routine.Source.of(source));
+  }
+
+  /** As {@link #routine(String, Routine, String)}, with the settings it was created under. */
+  FakeServers routine(String host, Routine routine, Routine.Source source) {
+    routines
+        .computeIfAbsent(host + "/" + path(routine.container()), k -> new CopyOnWriteArrayList<>())
+        .add(routine);
+    sources.put(routine, source);
+    return this;
+  }
+
+  /** The routine is no longer there, as when it was dropped elsewhere. */
+  void forget(String host, Routine routine) {
+    var list = routines.get(host + "/" + path(routine.container()));
+    if (list != null) {
+      list.remove(routine);
+    }
+    sources.remove(routine);
+  }
+
+  /** The statement of DDL, run on the host, does this once it ran, as a CREATE does. */
+  FakeServers defines(String host, String sql, Runnable effect) {
+    effects.put("define " + host + " " + sql, effect);
+    return this;
+  }
+
+  /** The statement of DDL, run on the host, fails so. */
+  FakeServers definitionFails(String host, String sql, Failure failure) {
+    definitionFailures.put("define " + host + " " + sql, failure);
+    return this;
+  }
+
+  private static String path(Container c) {
+    return c instanceof Schema s ? s.database().name() + "." + s.name() : c.name();
   }
 
   /**
@@ -328,6 +403,15 @@ final class FakeServers implements Servers {
     return this;
   }
 
+  /**
+   * An import into the table at the path fails a row that holds the value, as a server refuses a
+   * key it has already: the row is skipped or stops the import, as its options say.
+   */
+  FakeServers refusesImported(String path, String value) {
+    refusedValues.computeIfAbsent(path, k -> ConcurrentHashMap.newKeySet()).add(value);
+    return this;
+  }
+
   /** Clears a refusal set by {@link #refuse}. */
   void allow(String key) {
     refused.remove(key);
@@ -372,9 +456,31 @@ final class FakeServers implements Servers {
     return this;
   }
 
-  /** Giving up the rest of the statement's rows fails so, as a commit of what it changed may. */
+  /**
+   * Giving up the rest of the statement's rows fails so, as a commit of what it changed may; a
+   * keyed read of a table's rows by {@code scan <host>/<path>}.
+   */
   FakeServers failsAtGiveUp(String sql, Failure failure) {
     givingUp.put(sql, failure);
+    return this;
+  }
+
+  private final Set<String> refusing = ConcurrentHashMap.newKeySet();
+
+  /**
+   * The table at the path takes no changes all or nothing, as one of MyISAM: a batch of its
+   * writing comes back refused, and rolls all back.
+   */
+  FakeServers refuses(String path) {
+    refusing.add(path);
+    return this;
+  }
+
+  private final Map<Integer, Failure> closingFails = new ConcurrentHashMap<>();
+
+  /** Closing the link of the number fails so, as a connection that breaks as it closes does. */
+  FakeServers failsAtClose(int link, Failure failure) {
+    closingFails.put(link, failure);
     return this;
   }
 
@@ -621,6 +727,20 @@ final class FakeServers implements Servers {
     return this;
   }
 
+  /** A routine, trigger or view's text that a search of objects finds, beside the outline. */
+  record Defined(Found.Kind kind, Container container, Table table, String name, String text) {}
+
+  private final Map<String, List<Defined>> defined = new ConcurrentHashMap<>();
+
+  /**
+   * The host's server has these routines, triggers and texts of views, which a search of objects
+   * finds by their names or definitions, a view by its definition alone, as core's does.
+   */
+  FakeServers defined(String host, Defined... all) {
+    defined.put(host, List.of(all));
+    return this;
+  }
+
   /** A failure of a call on rows, as core reports it, with the server's words. */
   static QueryException queryFailure(QueryException.Failure failure) {
     return QueryException.of(failure, "the server's words for " + failure);
@@ -651,8 +771,34 @@ final class FakeServers implements Servers {
     call(key, cancelled, null);
   }
 
+  // A call began: noted, and told to a test that waits for it.
+  private void began(String key) {
+    synchronized (calls) {
+      calls.add(key);
+      calls.notifyAll();
+    }
+  }
+
+  /**
+   * Waits until a call of the key began, as a held one that then waits at its gate; whether one
+   * did within the time given.
+   */
+  boolean awaitCall(String key, Duration within) throws InterruptedException {
+    var deadline = System.nanoTime() + within.toNanos();
+    synchronized (calls) {
+      while (!calls.contains(key)) {
+        var left = deadline - System.nanoTime();
+        if (left <= 0) {
+          return false;
+        }
+        TimeUnit.NANOSECONDS.timedWait(calls, left);
+      }
+      return true;
+    }
+  }
+
   private void call(String key, Exception cancelled, Duration timeout) throws Exception {
-    calls.add(key);
+    began(key);
     var gate = gates.get(key);
     var passing = passes.get(key);
     if (gate != null && passing != null && passing.getAndDecrement() > 0) {
@@ -700,6 +846,29 @@ final class FakeServers implements Servers {
     }
   }
 
+  // A call that ends whatever interrupts it, as a commit within its bound: held at its gate until
+  // it opens, and the interrupt kept for what follows.
+  private void ending(String key) {
+    calls.add(key);
+    var gate = gates.get(key);
+    if (gate == null) {
+      return;
+    }
+    boolean interrupt = false;
+    while (true) {
+      try {
+        gate.await();
+        break;
+      } catch (InterruptedException _) {
+        interrupted.add(key);
+        interrupt = true;
+      }
+    }
+    if (interrupt) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
   @Override
   public Link open(
       ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
@@ -744,7 +913,7 @@ final class FakeServers implements Servers {
     }
 
     private void noted(String key) {
-      calls.add(key);
+      began(key);
       note(key);
     }
 
@@ -888,6 +1057,88 @@ final class FakeServers implements Servers {
         }
         return tableColumns(t, table);
       });
+    }
+
+    @Override
+    public List<Routine> routines(Container c) throws CatalogException {
+      var key = host + "/" + FakeServers.path(c);
+      return read(
+          "routines " + key,
+          c.database(),
+          () -> List.copyOf(routines.getOrDefault(key, List.of())));
+    }
+
+    @Override
+    public Routine.Source source(Routine r) throws CatalogException {
+      var key = "source " + host + "/" + FakeServers.path(r.container()) + " " + r.label();
+      return read(key, r.container().database(), () -> {
+            var text = sources.get(r);
+            if (text == null) {
+              throw CatalogException.of(CatalogException.Failure.NOT_FOUND, r.label());
+            }
+            return List.of(text);
+          })
+          .getFirst();
+    }
+
+    // Each statement keyed define <host> <sql>, through core's seam as core's are, in the order
+    // and with the cancel and the restore of core's Routines.apply; a DROP of a routine it holds
+    // takes the routine out, and what defines says happens.
+    @Override
+    public Routines.Outcome define(
+        Container c, Routines.Change change, Routines.Applying applying) {
+      if (readOnly) {
+        return new Routines.Outcome.Refused("The connection is read-only.");
+      }
+      return Routines.apply(
+          sql -> {
+            var key = "define " + host + " " + sql;
+            try {
+              return Journal.sql(
+                  made.provider(),
+                  Purpose.DEFINITION,
+                  sql,
+                  f -> f.isPresent() ? new Outcome.Failed(f.get().message()) : Outcome.DONE,
+                  () -> defined(key, sql));
+            } catch (QueryException e) {
+              // As core's Execution gives a failure of the connection.
+              return Optional.of(serverError(Failure.Kind.CONNECTION_LOST, e.getMessage()));
+            }
+          },
+          change,
+          applying);
+    }
+
+    private Optional<Failure> defined(String key, String sql) throws QueryException {
+      note(key);
+      try {
+        call(key, QueryException.of(QueryException.Failure.CANCELLED, ""));
+      } catch (QueryException e) {
+        if (e.failure() == QueryException.Failure.CANCELLED) {
+          return Optional.of(serverError(Failure.Kind.CANCELLED, ""));
+        }
+        throw e;
+      } catch (Exception e) {
+        throw QueryException.of(QueryException.Failure.OTHER, e.toString());
+      }
+      var failure = definitionFailures.get(key);
+      if (failure != null) {
+        return Optional.of(failure);
+      }
+      var dialect = made.provider().dialect().routines();
+      for (var list : routines.values()) {
+        for (var r : List.copyOf(list)) {
+          if (sql.equals(dialect.drop(r)) || dialect.dropFirst(r).orElse("").equals(sql)) {
+            list.remove(r);
+            sources.remove(r);
+          }
+        }
+      }
+      var effect = effects.get(key);
+      if (effect != null) {
+        effect.run();
+      }
+      return Optional.empty();
     }
 
     @Override
@@ -1575,6 +1826,226 @@ final class FakeServers implements Servers {
       }
     }
 
+    // Rows of the table as a read gives them, all of them, whole, through core's journal.
+    @Override
+    public long export(Table t, List<Column> columns, List<Integer> chosen, Rows.Each each)
+        throws QueryException, IOException {
+      var path = path(t);
+      var key = "export " + path;
+      var fields = columns.stream()
+          .map(c -> new Field(c.name(), c.type(), kind(c.type())))
+          .toList();
+      try {
+        return Journal.sql(made.provider(), Purpose.EXPORT, key, Outcome::rows, () -> {
+          var rows = table(key, t, false, table -> materializeRows(path, columns));
+          each.fields(chosen.stream().map(fields::get).toList());
+          for (var row : rows) {
+            each.row(chosen.stream().map(row::get).toList());
+          }
+          return (long) rows.size();
+        });
+      } catch (QueryException | IOException | RuntimeException e) {
+        throw e;
+      } catch (Exception e) {
+        throw new IllegalStateException(e);
+      }
+    }
+
+    // Rows of a file into the table, a batch at a time, as core's import writes them: each batch
+    // keyed import <host>/<path> <n> from 1 after the import's own key, its values read as the
+    // columns' kinds say, a row refused where it has a value refusesImported names. A cancel of a
+    // batch ends it, with what earlier batches committed; the commit at its end, keyed import
+    // <host>/<path> commit, ends whatever, as core's does within its bound.
+    @Override
+    public Inserts.Report insert(
+        Table t,
+        List<Column> columns,
+        List<Integer> targets,
+        Inserts.Source source,
+        Inserts.Options options,
+        Inserts.Progress progress)
+        throws QueryException, IOException {
+      var path = path(t);
+      var key = "import " + path;
+      if (readOnly) {
+        throw QueryException.of(
+            QueryException.Failure.OTHER,
+            "The connection is read-only, which writes nothing into " + t.name());
+      }
+      note(key);
+      try {
+        call(key, queryFailure(QueryException.Failure.CANCELLED));
+      } catch (QueryException e) {
+        throw e;
+      } catch (Exception _) {
+        throw queryFailure(QueryException.Failure.OTHER);
+      }
+      var refusedHere = refusedValues.getOrDefault(path, java.util.Set.of());
+      // The table's rows as committed, which only a commit replaces, and those of the open
+      // transaction, which the emptying is in, of which the import wrote those after the kept.
+      var original = materializeRows(path, columns);
+      var importing = new Importing(original, options.empty() ? List.of() : original);
+      var rowsFailed = new ArrayList<Inserts.Failed>();
+      long read = 0;
+      long failing = 0;
+      int batches = 0;
+      var batch = new ArrayList<List<Object>>();
+      Inserts.Failed stopped = null;
+      var cancelled = false;
+      try {
+        for (var row = source.next(); row != null && stopped == null; row = source.next()) {
+          read++;
+          Inserts.Failed failure = null;
+          switch (row) {
+            case Inserts.Row.Unreadable(var line, var reason) ->
+              failure = new Inserts.Failed(line, reason);
+            case Inserts.Row.Values(var line, var texts) -> {
+              var cells = new Object[columns.size()];
+              for (int i = 0; i < targets.size() && failure == null; i++) {
+                var text = texts.get(i);
+                var column = columns.get(targets.get(i));
+                if (text != null && refusedHere.contains(text)) {
+                  failure = new Inserts.Failed(
+                      line,
+                      "ERROR: duplicate key value violates unique constraint\nDetail: Key ("
+                          + column.name() + ")=(" + text + ") already exists.");
+                } else if (text == null && !column.nullable()) {
+                  failure = new Inserts.Failed(
+                      line, "ERROR: null value in column \"" + column.name() + "\"");
+                } else {
+                  try {
+                    cells[targets.get(i)] = imported(kind(column.type()), text);
+                  } catch (RuntimeException _) {
+                    failure = new Inserts.Failed(
+                        line, "ERROR: invalid input syntax for " + column.type() + ": " + text);
+                  }
+                }
+              }
+              if (failure == null) {
+                batch.add(Collections.unmodifiableList(Arrays.asList(cells)));
+              }
+            }
+          }
+          if (failure != null) {
+            failing++;
+            rowsFailed.add(failure);
+            if (options.onError() == Inserts.OnError.STOP) {
+              stopped = failure;
+            }
+          }
+          if (stopped == null && batch.size() >= options.batch()) {
+            batches = batch(key, ++batches, batch, importing, options, progress, read, failing);
+          }
+        }
+        if (stopped == null && !batch.isEmpty()) {
+          batches = batch(key, ++batches, batch, importing, options, progress, read, failing);
+        }
+        if (stopped == null) {
+          enduring(key + " commit");
+          importing.commit();
+        }
+      } catch (QueryException e) {
+        if (e.failure() != QueryException.Failure.CANCELLED) {
+          throw e;
+        }
+        cancelled = true;
+      } finally {
+        values.put(path, importing.committed);
+        counts.put(path, (long) importing.committed.size());
+        estimates.put(path, OptionalLong.of(importing.committed.size()));
+      }
+      done.add(key);
+      return new Inserts.Report(
+          new Inserts.Count(read, importing.imported, importing.imported, failing),
+          rowsFailed,
+          stopped,
+          cancelled);
+    }
+
+    // An import's rows as they go: those committed, those of its open transaction, and how many of
+    // those committed it wrote.
+    private static final class Importing {
+      List<List<Object>> committed;
+      final List<List<Object>> open;
+      private final int kept;
+      long imported;
+
+      Importing(List<List<Object>> committed, List<List<Object>> kept) {
+        this.committed = List.copyOf(committed);
+        this.open = new ArrayList<>(kept);
+        this.kept = kept.size();
+      }
+
+      long written() {
+        return open.size() - kept;
+      }
+
+      void commit() {
+        committed = List.copyOf(open);
+        imported = written();
+      }
+    }
+
+    // A call that an interrupt does not end, as a commit within core's bound: it waits for its
+    // gate, and leaves the thread interrupted.
+    private void enduring(String key) {
+      calls.add(key);
+      var gate = gates.get(key);
+      if (gate == null) {
+        return;
+      }
+      var stopped = false;
+      while (true) {
+        try {
+          gate.await();
+          break;
+        } catch (InterruptedException _) {
+          stopped = true;
+          FakeServers.this.interrupted.add(key);
+        }
+      }
+      if (stopped) {
+        Thread.currentThread().interrupt();
+      }
+    }
+
+    // Writes the batch into the open rows, and commits them where each batch commits: its number.
+    private int batch(
+        String key,
+        int number,
+        List<List<Object>> batch,
+        Importing importing,
+        Inserts.Options options,
+        Inserts.Progress progress,
+        long read,
+        long failures)
+        throws QueryException {
+      var at = key + " " + number;
+      Journal.sql(
+          made.provider(),
+          Purpose.IMPORT,
+          "INSERT INTO " + key.substring("import ".length()) + " VALUES " + batch.size() + " rows",
+          Outcome.Changed::new,
+          () -> {
+            note(at);
+            try {
+              call(at, queryFailure(QueryException.Failure.CANCELLED));
+            } catch (QueryException e) {
+              throw e;
+            } catch (Exception _) {
+              throw queryFailure(QueryException.Failure.OTHER);
+            }
+            return (long) batch.size();
+          });
+      importing.open.addAll(batch);
+      batch.clear();
+      if (options.commit() == Inserts.Commit.EACH_BATCH) {
+        importing.commit();
+      }
+      progress.at(new Inserts.Count(read, importing.written(), importing.imported, failures));
+      return number;
+    }
+
     @Override
     public Changes.Outcome write(Changes changes) throws QueryException {
       if (busy.incrementAndGet() > 1) {
@@ -1610,102 +2081,292 @@ final class FakeServers implements Servers {
         if (tableOutline == null) {
           throw queryFailure(QueryException.Failure.NOT_FOUND);
         }
-        var stored = materializeRows(path, changes.columns());
-        var keyCols = IntStream.range(0, changes.columns().size())
-            .filter(i -> changes.columns().get(i).keyPosition() > 0)
-            .boxed()
-            .sorted(Comparator.comparingInt(i -> changes.columns().get(i).keyPosition()))
-            .toList();
-        var ordered = new ArrayList<Change>();
-        for (var kind : List.of(Change.Update.class, Change.Delete.class, Change.Insert.class)) {
-          for (var change : changes.changes()) {
-            if (kind.isInstance(change)) {
-              ordered.add(change);
-            }
-          }
+        var next = new ArrayList<>(materializeRows(path, changes.columns()));
+        var outcome = applied(next, changes);
+        if (outcome instanceof Changes.Outcome.Committed) {
+          store(path, next);
         }
-        // Check every update and delete against the rows as read before applying, as core does.
-        for (var change : ordered) {
-          switch (change) {
-            case Change.Update(var origRow, var newVals) -> {
-              long count = stored.stream()
-                  .filter(row ->
-                      keyCols.stream().allMatch(k -> Objects.equals(row.get(k), origRow.get(k)))
-                          && newVals.keySet().stream()
-                              .allMatch(c -> Objects.equals(row.get(c), origRow.get(c))))
-                  .count();
-              if (count != 1) {
-                done.add(key);
-                return new Changes.Outcome.Missed(change, count);
-              }
-            }
-            case Change.Delete(var origRow) -> {
-              long count = stored.stream()
-                  .filter(row ->
-                      keyCols.stream().allMatch(k -> Objects.equals(row.get(k), origRow.get(k))))
-                  .count();
-              if (count != 1) {
-                done.add(key);
-                return new Changes.Outcome.Missed(change, count);
-              }
-            }
-            case Change.Insert _ -> {
-              // A new row has no row to check.
-            }
-          }
-        }
-        var next = new ArrayList<>(stored);
-        for (var change : ordered) {
-          switch (change) {
-            case Change.Update(var origRow, var newVals) -> {
-              int matched = -1;
-              long count = 0;
-              for (int r = 0; r < next.size(); r++) {
-                var row = next.get(r);
-                if (keyCols.stream().allMatch(k -> Objects.equals(row.get(k), origRow.get(k)))) {
-                  matched = r;
-                  count++;
-                }
-              }
-              if (count != 1) {
-                done.add(key);
-                return new Changes.Outcome.Missed(change, count);
-              }
-              var updated = new ArrayList<>(next.get(matched));
-              newVals.forEach(updated::set);
-              next.set(matched, Collections.unmodifiableList(updated));
-            }
-            case Change.Delete(var origRow) -> {
-              int matched = -1;
-              long count = 0;
-              for (int r = 0; r < next.size(); r++) {
-                var row = next.get(r);
-                if (keyCols.stream().allMatch(k -> Objects.equals(row.get(k), origRow.get(k)))) {
-                  matched = r;
-                  count++;
-                }
-              }
-              if (count != 1) {
-                done.add(key);
-                return new Changes.Outcome.Missed(change, count);
-              }
-              next.remove(matched);
-            }
-            case Change.Insert(var newVals) -> {
-              var inserted = new Object[changes.columns().size()];
-              newVals.forEach((c, v) -> inserted[c] = v);
-              next.add(Collections.unmodifiableList(Arrays.asList(inserted)));
-            }
-          }
-        }
-        values.put(path, List.copyOf(next));
-        counts.put(path, (long) next.size());
-        estimates.put(path, OptionalLong.of(next.size()));
         done.add(key);
-        return new Changes.Outcome.Committed();
+        return outcome;
       } finally {
         busy.decrementAndGet();
       }
+    }
+
+    @Override
+    public Run scan(Table t, List<Column> columns, List<Integer> key) throws QueryException {
+      var path = path(t);
+      var rows = rows("scan " + path, t, table -> {
+        // As core reads: the columns given must be the table's now, by name, order and type.
+        var now = tableColumns(t, table).stream()
+            .map(c -> List.of(c.name(), c.type()))
+            .toList();
+        if (!now.equals(columns.stream().map(c -> List.of(c.name(), c.type())).toList())) {
+          return null;
+        }
+        var sorted = new ArrayList<>(materializeRows(path, columns));
+        sorted.sort((a, b) -> {
+          for (var i : key) {
+            int by = KeyedRead.compare(a.get(i), b.get(i));
+            if (by != 0) {
+              return by;
+            }
+          }
+          return 0;
+        });
+        return List.copyOf(sorted);
+      });
+      var fields = columns.stream()
+          .map(c -> new Field(c.name(), c.type(), kind(c.type())))
+          .toList();
+      var scanned = new Run() {
+        private int at;
+        private boolean over;
+
+        @Override
+        public Portion next(int count) {
+          var portion = "scan " + path + " " + at;
+          try {
+            note(portion);
+            call(portion, queryFailure(QueryException.Failure.CANCELLED));
+          } catch (Exception e) {
+            over = true;
+            giving = null;
+            var kind =
+                e instanceof QueryException q && q.failure() == QueryException.Failure.CANCELLED
+                    ? Failure.Kind.CANCELLED
+                    : Failure.Kind.OTHER;
+            return new Portion(
+                List.of(serverError(kind, e.getMessage())),
+                List.of(),
+                false,
+                TOOK,
+                Transaction.NONE,
+                true);
+          }
+          var next = rows.subList(at, Math.min(rows.size(), at + count));
+          var from = at;
+          at += next.size();
+          over = at >= rows.size();
+          if (over) {
+            giving = null;
+          }
+          return new Portion(
+              List.of(new Result.Rows(fields, from, List.copyOf(next))),
+              List.of(),
+              !over,
+              TOOK,
+              Transaction.NONE,
+              true);
+        }
+
+        @Override
+        public Abandoned close() {
+          var unread = !over;
+          if (unread) {
+            noted("close scan " + path);
+            over = true;
+          }
+          giving = null;
+          var failure = unread ? givingUp.get("scan " + path) : null;
+          return failure == null
+              ? Abandoned.NOTHING
+              : new Abandoned(Optional.of(failure), List.of());
+        }
+      };
+      giving = scanned;
+      return scanned;
+    }
+
+    @Override
+    public Writing writer(Table t) throws QueryException {
+      var path = path(t);
+      var begin = "writer " + path;
+      try {
+        note(begin);
+        call(begin, queryFailure(QueryException.Failure.CANCELLED));
+      } catch (QueryException e) {
+        throw e;
+      } catch (Exception _) {
+        throw queryFailure(QueryException.Failure.OTHER);
+      }
+      if (readOnly) {
+        throw QueryException.of(
+            QueryException.Failure.ACCESS_DENIED,
+            "The connection is read-only, so nothing is written on it");
+      }
+      var outline =
+          container(t.container()) == null ? null : find(container(t.container()), t.name());
+      if (outline == null) {
+        throw queryFailure(QueryException.Failure.NOT_FOUND);
+      }
+      var working = new ArrayList<>(materializeRows(path, tableColumns(t, outline)));
+      return new Writing() {
+        private boolean open = true;
+
+        @Override
+        public Optional<Changes.Outcome> write(Changes batch) throws QueryException {
+          requireOpen();
+          var key = "batch " + path;
+          try {
+            note(key);
+            call(key, queryFailure(QueryException.Failure.CANCELLED));
+          } catch (QueryException e) {
+            open = false;
+            throw e;
+          } catch (Exception _) {
+            open = false;
+            throw queryFailure(QueryException.Failure.OTHER);
+          }
+          for (var st : batch.statements(made.provider())) {
+            Journal.sql(
+                made.provider(),
+                Purpose.CHANGES,
+                st.sql(),
+                _ -> new Outcome.Changed(1),
+                () -> null);
+          }
+          if (refusing.contains(path)) {
+            open = false;
+            noted("rollback " + path);
+            return Optional.of(new Changes.Outcome.Refused());
+          }
+          var trial = new ArrayList<>(working);
+          var outcome = applied(trial, batch);
+          if (!(outcome instanceof Changes.Outcome.Committed)) {
+            open = false;
+            noted("rollback " + path);
+            return Optional.of(outcome);
+          }
+          working.clear();
+          working.addAll(trial);
+          done.add(key);
+          return Optional.empty();
+        }
+
+        // As core's, within its bound: an interrupt does not stop it, held or not.
+        @Override
+        public void commit() throws QueryException {
+          requireOpen();
+          var key = "commit " + path;
+          note(key);
+          open = false;
+          ending(key);
+          var failure = failures.get(key);
+          if (failure != null) {
+            failed.add(key);
+            throw failure instanceof QueryException q
+                ? q
+                : queryFailure(QueryException.Failure.OTHER);
+          }
+          store(path, working);
+          done.add(key);
+        }
+
+        @Override
+        public void rollBack() {
+          if (open) {
+            open = false;
+            noted("rollback " + path);
+          }
+        }
+
+        // As core's: nothing is written or committed once the writing is over.
+        private void requireOpen() {
+          if (!open) {
+            throw new IllegalStateException("The writer is over");
+          }
+        }
+      };
+    }
+
+    // The changes made in the rows, as core checks and writes them: where a row an update or a
+    // deletion names is not there once, Missed, and the rows as they were.
+    // Where it is missed, the rows may be changed in part.
+    private static Changes.Outcome applied(List<List<Object>> next, Changes changes) {
+      var keyCols = IntStream.range(0, changes.columns().size())
+          .filter(i -> changes.columns().get(i).keyPosition() > 0)
+          .boxed()
+          .sorted(Comparator.comparingInt(i -> changes.columns().get(i).keyPosition()))
+          .toList();
+      var ordered = new ArrayList<Change>();
+      for (var kind : List.of(Change.Update.class, Change.Delete.class, Change.Insert.class)) {
+        for (var change : changes.changes()) {
+          if (kind.isInstance(change)) {
+            ordered.add(change);
+          }
+        }
+      }
+      // Check every update and delete against the rows as read before applying, as core does.
+      for (var change : ordered) {
+        switch (change) {
+          case Change.Update(var origRow, var newVals) -> {
+            long count = next.stream()
+                .filter(row ->
+                    keyCols.stream().allMatch(k -> Objects.equals(row.get(k), origRow.get(k)))
+                        && newVals.keySet().stream()
+                            .allMatch(c -> Objects.equals(row.get(c), origRow.get(c))))
+                .count();
+            if (count != 1) {
+              return new Changes.Outcome.Missed(change, count);
+            }
+          }
+          case Change.Delete(var origRow) -> {
+            long count = next.stream()
+                .filter(row ->
+                    keyCols.stream().allMatch(k -> Objects.equals(row.get(k), origRow.get(k))))
+                .count();
+            if (count != 1) {
+              return new Changes.Outcome.Missed(change, count);
+            }
+          }
+          case Change.Insert _ -> {
+            // A new row has no row to check.
+          }
+        }
+      }
+      for (var change : ordered) {
+        switch (change) {
+          case Change.Update(var origRow, var newVals) -> {
+            int matched = -1;
+            long count = 0;
+            for (int r = 0; r < next.size(); r++) {
+              var row = next.get(r);
+              if (keyCols.stream().allMatch(k -> Objects.equals(row.get(k), origRow.get(k)))) {
+                matched = r;
+                count++;
+              }
+            }
+            if (count != 1) {
+              return new Changes.Outcome.Missed(change, count);
+            }
+            var updated = new ArrayList<>(next.get(matched));
+            newVals.forEach(updated::set);
+            next.set(matched, Collections.unmodifiableList(updated));
+          }
+          case Change.Delete(var origRow) -> {
+            int matched = -1;
+            long count = 0;
+            for (int r = 0; r < next.size(); r++) {
+              var row = next.get(r);
+              if (keyCols.stream().allMatch(k -> Objects.equals(row.get(k), origRow.get(k)))) {
+                matched = r;
+                count++;
+              }
+            }
+            if (count != 1) {
+              return new Changes.Outcome.Missed(change, count);
+            }
+            next.remove(matched);
+          }
+          case Change.Insert(var newVals) -> {
+            var inserted = new Object[changes.columns().size()];
+            newVals.forEach((c, v) -> inserted[c] = v);
+            next.add(Collections.unmodifiableList(Arrays.asList(inserted)));
+          }
+        }
+      }
+      return new Changes.Outcome.Committed();
     }
 
     @Override
@@ -1799,6 +2460,13 @@ final class FakeServers implements Servers {
       return new Document(entries);
     }
 
+    // The table's rows from now on, as a commit leaves them.
+    private void store(String path, List<List<Object>> rows) {
+      values.put(path, List.copyOf(rows));
+      counts.put(path, (long) rows.size());
+      estimates.put(path, OptionalLong.of(rows.size()));
+    }
+
     private List<List<Object>> materializeRows(String path, List<Column> columns) {
       var given = values.get(path);
       if (given != null) {
@@ -1828,6 +2496,21 @@ final class FakeServers implements Servers {
 
     @Override
     public Run run(String sql) {
+      return run(sql, Purpose.STATEMENT);
+    }
+
+    // The values bound note bind <host> <values>, NULL for null, before the statement runs.
+    @Override
+    public Run run(String sql, List<String> values) {
+      if (!values.isEmpty()) {
+        noted("bind " + host + " "
+            + String.join(", ", values.stream().map(v -> v == null ? "NULL" : v).toList()));
+      }
+      return run(sql, Purpose.STATEMENT);
+    }
+
+    // A statement, sent for the purpose given: a console's, or a file's.
+    private Run run(String sql, Purpose purpose) {
       var word = sql.strip().split("\\s+", 2)[0].toUpperCase(Locale.ROOT);
       boolean ends = word.equals("COMMIT") || word.equals("ROLLBACK");
       boolean pg = made.provider() == Provider.POSTGRESQL;
@@ -1893,11 +2576,7 @@ final class FakeServers implements Servers {
           return started
               ? portion(count)
               : Journal.sql(
-                  made.provider(),
-                  Purpose.STATEMENT,
-                  sql,
-                  Execution::outcome,
-                  () -> portion(count));
+                  made.provider(), purpose, sql, Execution::outcome, () -> portion(count));
         }
 
         private Portion portion(int count) {
@@ -2068,6 +2747,76 @@ final class FakeServers implements Servers {
           : !manual;
     }
 
+    /**
+     * The file's statements run as {@link #run} runs a console's, one after another; a copy notes
+     * {@code copy <host> <sql>} with the rows it was given, and fails where a statement of the
+     * same text was made to; Commit and Rollback run as their statements.
+     */
+    @Override
+    public FileRun.Report runFile(FileRun file) {
+      return file.run(new FileRun.Target() {
+        @Override
+        public Optional<Failure> run(String sql) {
+          var running = FakeLink.this.run(sql, Purpose.FILE);
+          try {
+            while (true) {
+              var portion = running.next(1_000);
+              var failure = portion.results().stream()
+                  .filter(Failure.class::isInstance)
+                  .map(Failure.class::cast)
+                  .findFirst();
+              if (failure.isPresent() || !portion.more()) {
+                return failure;
+              }
+            }
+          } finally {
+            running.close();
+          }
+        }
+
+        // Named whole, as Reader is the fake's own.
+        @Override
+        public Optional<Failure> copy(String sql, java.io.Reader rows) {
+          var text = new StringWriter();
+          try {
+            rows.transferTo(text);
+          } catch (IOException _) {
+            return Optional.of(
+                new Failure(Failure.Kind.CANCELLED, "", "57014", 0, 0, "", 0, 0, "", "", "", ""));
+          }
+          noted("copy " + host + " " + sql + " " + text);
+          var answer = statements.get(sql);
+          return answer != null
+                  && !answer.results().isEmpty()
+                  && answer.results().getLast() instanceof Failure f
+              ? Optional.of(f)
+              : Optional.empty();
+        }
+
+        @Override
+        public Optional<Failure> begin() {
+          manual(true);
+          return Optional.empty();
+        }
+
+        @Override
+        public Optional<Failure> commit() {
+          return run("COMMIT");
+        }
+
+        @Override
+        public Optional<Failure> rollback() {
+          return run("ROLLBACK");
+        }
+
+        @Override
+        public Optional<Failure> end() {
+          manual(false);
+          return Optional.empty();
+        }
+      });
+    }
+
     @Override
     public void manual(boolean manual) {
       // As JDBC drivers do: nothing is sent where the driver thinks it has that mode already.
@@ -2112,6 +2861,431 @@ final class FakeServers implements Servers {
         return new Status(Transaction.OPEN, false); // pgjdbc's, while core reads in its own
       }
       return new Status(transaction, !manual);
+    }
+
+    // A copy's call on a table: as a call on its rows, recorded as the copy's.
+    private <T> T copying(String key, Table t, boolean writes, RowsCall<T> call)
+        throws QueryException {
+      return Journal.sql(
+          made.provider(),
+          Purpose.TRANSFER,
+          key,
+          _ -> Outcome.DONE,
+          () -> table(key, t, writes, call));
+    }
+
+    // Rows written and not committed, applied as the transaction commits.
+    private final List<Runnable> uncommitted = new ArrayList<>();
+
+    @Override
+    public Source source() {
+      return new Source() {
+        @Override
+        public Provider provider() {
+          return made.provider();
+        }
+
+        @Override
+        public void prepare() {
+          // Nothing to set up or end in the fake.
+        }
+
+        @Override
+        public List<Column> columns(Table table) throws CatalogException {
+          return FakeLink.this.columns(table);
+        }
+
+        @Override
+        public long count(Table t) throws QueryException {
+          var path = path(t);
+          return copying("copy count " + path, t, false, table ->
+              (long) materializeRows(path, tableColumns(t, table)).size());
+        }
+
+        @Override
+        public String identity() {
+          return host;
+        }
+
+        @Override
+        public Reading read(Selection selection) throws QueryException {
+          var t = selection.table();
+          var path = path(t);
+          var all = copying("copy read " + path, t, false, table -> {
+            var columns = tableColumns(t, table);
+            var names = columns.stream().map(Column::name).toList();
+            var rows = new ArrayList<List<Object>>();
+            for (var row : materializeRows(path, columns)) {
+              var values = new ArrayList<Object>();
+              for (var column : selection.columns()) {
+                var value = row.get(names.indexOf(column.name()));
+                values.add(value == null ? null : String.valueOf(value));
+              }
+              rows.add(Collections.unmodifiableList(values));
+            }
+            return rows;
+          });
+          return new Reading() {
+            private int at;
+
+            @Override
+            public Batch next(int count, long budget) {
+              var rows = all.subList(at, Math.min(all.size(), at + count));
+              at += rows.size();
+              return new Batch(rows, at < all.size());
+            }
+
+            @Override
+            public void close() {
+              // Nothing to set up or end in the fake.
+            }
+          };
+        }
+      };
+    }
+
+    @Override
+    public Target target() {
+      return new Target() {
+        @Override
+        public Provider provider() {
+          return made.provider();
+        }
+
+        @Override
+        public boolean readOnly() {
+          return readOnly;
+        }
+
+        @Override
+        public void prepare() {
+          // Nothing to set up or end in the fake.
+        }
+
+        @Override
+        public String identity() {
+          return host;
+        }
+
+        @Override
+        public OptionalLong statementLimit() {
+          return OptionalLong.empty();
+        }
+
+        @Override
+        public Shape shape(Table table) throws CatalogException {
+          return new Shape(FakeLink.this.columns(table), java.util.Set.of());
+        }
+
+        @Override
+        public List<ForeignKey> foreignKeys(Table table) throws CatalogException {
+          return FakeLink.this.foreignKeys(table);
+        }
+
+        @Override
+        public boolean hasRows(Table t) throws QueryException {
+          var path = path(t);
+          return copying(
+              "copy has rows " + path,
+              t,
+              false,
+              table -> !materializeRows(path, tableColumns(t, table)).isEmpty());
+        }
+
+        @Override
+        public void begin() {
+          noted("copy begin " + host);
+        }
+
+        @Override
+        public long empty(Table t) throws QueryException {
+          var path = path(t);
+          return copying("empty " + path, t, true, table -> {
+            var before = materializeRows(path, tableColumns(t, table)).size();
+            uncommitted.add(() -> store(path, new ArrayList<>()));
+            return (long) before;
+          });
+        }
+
+        @Override
+        public long write(Table t, List<String> columns, List<List<Object>> rows)
+            throws QueryException {
+          var path = path(t);
+          return copying("copy write " + path, t, true, table -> {
+            var into = tableColumns(t, table);
+            var made = new ArrayList<List<Object>>();
+            for (var row : rows) {
+              var values = new ArrayList<Object>();
+              for (var column : into) {
+                var at = columns.indexOf(column.name());
+                values.add(at < 0 ? null : row.get(at));
+              }
+              made.add(Collections.unmodifiableList(values));
+            }
+            uncommitted.add(() -> {
+              var stored = new ArrayList<>(materializeRows(path, into));
+              stored.addAll(made);
+              store(path, stored);
+            });
+            return (long) rows.size();
+          });
+        }
+
+        @Override
+        public void written(Table table, List<String> columns) {
+          // Nothing to set up or end in the fake.
+        }
+
+        @Override
+        public void commit() throws QueryException {
+          var key = "copy commit " + host;
+          note(key);
+          try {
+            call(key, queryFailure(QueryException.Failure.CANCELLED));
+          } catch (QueryException e) {
+            throw e;
+          } catch (Exception _) {
+            throw queryFailure(QueryException.Failure.OTHER);
+          }
+          uncommitted.forEach(Runnable::run);
+          uncommitted.clear();
+        }
+
+        @Override
+        public void rollback() {
+          noted("copy rollback " + host);
+          uncommitted.clear();
+        }
+
+        @Override
+        public void end() {
+          uncommitted.clear();
+        }
+      };
+    }
+
+    // A search's call: on the link's database, one at a time, held and failed by its key.
+    private <T> T searching(String key, Database of, java.util.function.Supplier<T> read)
+        throws QueryException {
+      return Journal.sql(made.provider(), Purpose.SEARCH, key, x -> Outcome.DONE, () -> {
+        if (busy.incrementAndGet() > 1) {
+          overlapped = true;
+        }
+        try {
+          if (database != null && !of.name().equals(database)) {
+            throw queryFailure(QueryException.Failure.OTHER);
+          }
+          var result = read.get();
+          try {
+            note(key);
+            call(key, queryFailure(QueryException.Failure.CANCELLED));
+          } catch (QueryException e) {
+            throw e;
+          } catch (Exception _) {
+            throw queryFailure(QueryException.Failure.OTHER);
+          }
+          done.add(key);
+          return result;
+        } finally {
+          busy.decrementAndGet();
+        }
+      });
+    }
+
+    private String place(Container c) {
+      return host + "/" + (c instanceof Schema x ? x.database().name() + "." + x.name() : c.name());
+    }
+
+    // The tables of the scope with their columns: a database of PostgreSQL stands for its schemas
+    // that are not the system's.
+    private Map<Table, List<Column>> scoped(Container scope) {
+      var tables = new java.util.LinkedHashMap<Table, List<Column>>();
+      var containers = new ArrayList<Container>();
+      if (scope instanceof Database d && made.provider() == Provider.POSTGRESQL) {
+        for (var line : find(root(), d.name()).children()) {
+          if (!line.text().startsWith("~")) {
+            containers.add(new Schema(d, name(line), false));
+          }
+        }
+      } else {
+        containers.add(scope);
+      }
+      for (var c : containers) {
+        var outline = container(c);
+        if (outline == null) {
+          continue;
+        }
+        for (var line : outline.children()) {
+          var kind = line.text().startsWith("@") ? Table.Kind.VIEW : Table.Kind.TABLE;
+          var table = new Table(c, name(line), kind);
+          var columns = new ArrayList<Column>();
+          for (var column : line.children()) {
+            var parts = column.text().replaceFirst("^\\*", "").split(": ", 2);
+            columns.add(new Column(table, parts[0], parts[1], true, 0));
+          }
+          tables.put(table, columns);
+        }
+      }
+      return tables;
+    }
+
+    @Override
+    public List<Found> objects(Container scope, Search search) throws QueryException {
+      return searching("objects " + place(scope), scope.database(), () -> {
+        var matching = search.compiled();
+        var found = new ArrayList<Found>();
+        var tables = scoped(scope);
+        for (var table : tables.keySet()) {
+          matching
+              .in(table.name())
+              .ifPresent(at -> found.add(new Found(
+                  table.kind() == Table.Kind.VIEW ? Found.Kind.VIEW : Found.Kind.TABLE,
+                  table.container(),
+                  table,
+                  table.name(),
+                  false,
+                  null,
+                  at.start(),
+                  at.end())));
+        }
+        for (var columns : tables.values()) {
+          for (var column : columns) {
+            matching
+                .in(column.name())
+                .ifPresent(at -> found.add(new Found(
+                    Found.Kind.COLUMN,
+                    column.table().container(),
+                    column.table(),
+                    column.name(),
+                    false,
+                    null,
+                    at.start(),
+                    at.end())));
+          }
+        }
+        for (var d : defined.getOrDefault(host, List.of())) {
+          // A database of PostgreSQL stands for its schemas, as scoped says.
+          boolean in = scope instanceof Schema
+              ? d.container().equals(scope)
+              : d.container().database().equals(scope.database());
+          if (!in) {
+            continue;
+          }
+          var byName =
+              d.kind() == Found.Kind.VIEW ? Optional.<Search.Place>empty() : matching.in(d.name());
+          if (byName.isPresent()) {
+            found.add(new Found(
+                d.kind(),
+                d.container(),
+                d.table(),
+                d.name(),
+                false,
+                d.text(),
+                byName.get().start(),
+                byName.get().end()));
+          } else {
+            matching
+                .in(d.text())
+                .ifPresent(at -> found.add(new Found(
+                    d.kind(),
+                    d.container(),
+                    d.table(),
+                    d.name(),
+                    true,
+                    d.text(),
+                    at.start(),
+                    at.end())));
+          }
+        }
+        return List.copyOf(found);
+      });
+    }
+
+    @Override
+    public List<Candidate> candidates(Container scope) throws QueryException {
+      return searching("candidates " + place(scope), scope.database(), () -> {
+        var candidates = new ArrayList<Candidate>();
+        scoped(scope).forEach((table, columns) -> {
+          var path = path(table);
+          var rows = estimates.getOrDefault(path, OptionalLong.of(counts.getOrDefault(path, 3L)));
+          candidates.add(new Candidate(
+              table,
+              table.kind() == Table.Kind.VIEW ? OptionalLong.empty() : rows,
+              table.kind() == Table.Kind.VIEW ? OptionalLong.empty() : OptionalLong.of(8192),
+              columns));
+        });
+        return List.copyOf(candidates);
+      });
+    }
+
+    /**
+     * Over the table's rows as {@link #read} makes them up: text for a text, numbers for a number,
+     * and the others as their text where asked.
+     */
+    @Override
+    public Hits search(Candidate table, Search search, boolean others) throws QueryException {
+      var path = path(table.table());
+      return searching("search " + path, table.table().container().database(), () -> {
+        var sought = search.number();
+        var pattern = search.pattern();
+        var columns = table.columns();
+        var searched = new ArrayList<Integer>();
+        for (int c = 0; c < columns.size(); c++) {
+          var kind = kind(columns.get(c).type());
+          boolean numeric = kind == Kind.INTEGER || kind == Kind.DECIMAL;
+          if (kind == Kind.TEXT || numeric && sought.isPresent() || others) {
+            searched.add(c);
+          }
+        }
+        if (searched.isEmpty()) {
+          return Hits.none(table.table());
+        }
+        var given = values.get(path);
+        long count = given != null ? given.size() : counts.getOrDefault(path, 3L);
+        var hits = new int[columns.size()];
+        int matched = 0;
+        boolean more = false;
+        for (long i = 0; i < count; i++) {
+          boolean any = false;
+          var hit = new boolean[columns.size()];
+          for (int c : searched) {
+            var column = columns.get(c);
+            var field = new Field(column.name(), column.type(), kind(column.type()));
+            var value = given != null ? given.get((int) i).get(c) : value(field, i);
+            boolean numeric = field.kind() == Kind.INTEGER || field.kind() == Kind.DECIMAL;
+            boolean is = value != null
+                && (numeric && sought.isPresent()
+                    ? new BigDecimal(value.toString()).compareTo(sought.get()) == 0
+                    : pattern.matcher(value.toString()).find());
+            hit[c] = is;
+            any |= is;
+          }
+          if (any) {
+            if (++matched > Search.LIMIT) {
+              matched = Search.LIMIT;
+              more = true;
+              break;
+            }
+            for (int c = 0; c < hit.length; c++) {
+              hits[c] += hit[c] ? 1 : 0;
+            }
+          }
+        }
+        var list = new ArrayList<Hits.Hit>();
+        for (int c : searched) {
+          if (hits[c] > 0) {
+            var name = columns.get(c).name();
+            // A field's hits come with the filter that counted them, as text alone here, as
+            // where the sample held text alone, whatever the text is.
+            var filter = made.provider().keepsDocuments()
+                ? Optional.of("{ " + name + ": { $regex: '" + search.text() + "' } }")
+                : Optional.<String>empty();
+            list.add(new Hits.Hit(name, hits[c], filter));
+          }
+        }
+        return new Hits(
+            table.table(), searched.stream().map(c -> columns.get(c).name()).toList(), list, more);
+      });
     }
 
     // An export of the outline: its tables and views, with the rows and estimates the test gave,
@@ -2235,7 +3409,7 @@ final class FakeServers implements Servers {
                 (kind == Table.Kind.MATERIALIZED ? "CREATE MATERIALIZED VIEW " : "CREATE VIEW ")
                     + Rows.qualified(provider, shown) + " AS\nSELECT 1";
             return new ViewDefinition(
-                shown, defined(shown, List.of(create)), References.NONE, false);
+                shown, definitionOf(shown, List.of(create)), References.NONE, false);
           });
         }
 
@@ -2303,7 +3477,7 @@ final class FakeServers implements Servers {
                     path(view),
                     new ViewDefinition(
                         was.view(),
-                        defined(was.view(), saved),
+                        definitionOf(was.view(), saved),
                         was.references(),
                         was.concurrently()));
               }
@@ -2480,7 +3654,7 @@ final class FakeServers implements Servers {
       var at = host + (database == null ? "" : "/" + database);
       closed.add(at);
       var left = giveUp();
-      var failure = closing.getOrDefault(at, closing.get(host));
+      var failure = closingFails.getOrDefault(number, closing.getOrDefault(at, closing.get(host)));
       return failure == null ? left : new Abandoned(Optional.of(failure), left.messages());
     }
 
@@ -2536,6 +3710,20 @@ final class FakeServers implements Servers {
       return Kind.TEXT;
     }
     return Kind.OTHER;
+  }
+
+  /** A file's text as the fake keeps it in a column of the kind, as a server would read it. */
+  static Object imported(Kind kind, String text) {
+    if (text == null) {
+      return null;
+    }
+    return switch (kind) {
+      case INTEGER -> Long.valueOf(text.strip());
+      case DECIMAL -> new BigDecimal(text.strip());
+      case BOOLEAN -> Boolean.parseBoolean(text.strip());
+      case DATE -> LocalDate.parse(text.strip());
+      default -> text;
+    };
   }
 
   /** A value made up from the row's position. */

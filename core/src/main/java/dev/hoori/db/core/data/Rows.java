@@ -13,6 +13,8 @@ import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.Clauses;
+import java.io.IOException;
+import java.io.Serial;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.Connection;
@@ -33,6 +35,7 @@ import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -184,8 +187,14 @@ public final class Rows {
   }
 
   // What a column is read from: the name and type its field shows, and its name through the alias,
-  // or null for a column of a statement's result.
-  record Source(String name, String type, String sql) {}
+  // or null for a column of a statement's result; and whether a table's column is read whole, as
+  // a keyed read compares and writes it, rather than cut to LIMIT as a page shows it.
+  record Source(String name, String type, String sql, boolean whole) {
+
+    Source(String name, String type, String sql) {
+      this(name, type, sql, false);
+    }
+  }
 
   /**
    * The number of rows of the table or view as the server's planner estimates it, without reading
@@ -325,7 +334,7 @@ public final class Rows {
     check(provider, filter, readOnly);
     requireConnectedTo(connection, provider, table);
     var dialect = provider.dialect().rows();
-    var described = dialect.describe(connection, provider, table, columns);
+    var described = dialect.describe(connection, provider, table, columns, false);
     var reads = described.reads();
     var key = columns.stream().anyMatch(column -> column.keyPosition() > 0);
     var places = dialect.places(table);
@@ -378,6 +387,175 @@ public final class Rows {
       throw changed(table);
     }
     return page;
+  }
+
+  /** What takes the rows of a table as {@link #each} reads them, one after another. */
+  public interface Each {
+
+    /** The fields of the rows to come, before the first. */
+    void fields(List<Field> fields) throws IOException;
+
+    /** The values of a row, of the Java types the fields' kinds say, whole. */
+    void row(List<Object> values) throws IOException;
+  }
+
+  /** How many rows a portion of {@link #each} brings from the server. */
+  static final int PORTION = 1000;
+
+  /**
+   * Reads all the rows of the table or view, in no particular order, with the chosen columns, and
+   * hands them to {@code each} as they come, never all at once: in one statement whose rows the
+   * driver brings in portions or streams, where the server sends them in portions only within a
+   * transaction in one of its own, which ends as the read does. Values are whole, unlike a page's:
+   * a text, JSON, any other value as the server writes it and binary data, however long.
+   *
+   * <p>The call blocks; an interrupt of the calling thread cancels it, as {@link Query} does, and
+   * also where {@code each} fails, the transaction of its own ends within {@link
+   * dev.hoori.db.core.execution.Execution#ENDING}. The connection must have auto-commit on and no
+   * transaction open, as one that only reads has.
+   *
+   * @param columns all the table's columns, in their order, as {@link #read} takes them
+   * @param chosen the indexes of the columns to read among them, in the order their values come
+   * @return the number of rows read
+   * @throws IOException where {@code each} failed so, after the read was given up
+   * @throws IllegalArgumentException if no column, or one twice or out of range, is chosen, a
+   *     column is not the table's, or a PostgreSQL connection is to another database than the
+   *     table's
+   */
+  public static long each(
+      Connection connection,
+      Provider provider,
+      Table table,
+      List<Column> columns,
+      List<Integer> chosen,
+      Each each)
+      throws QueryException, IOException {
+    requireColumnsOf(table, columns);
+    if (chosen.isEmpty()
+        || chosen.stream().distinct().count() != chosen.size()
+        || chosen.stream().anyMatch(i -> i < 0 || i >= columns.size())) {
+      throw new IllegalArgumentException("Columns " + chosen + " of " + columns.size());
+    }
+    requireConnectedTo(connection, provider, table);
+    var dialect = provider.dialect().rows();
+    var session = provider.dialect().session();
+    // The columns are described in the read's transaction, where it has one of its own, so that
+    // they stay as described until its last row.
+    var own = !session.queriesInOwnTransaction().isEmpty();
+    if (own) {
+      Transactions.begin(connection, provider);
+    }
+    long read;
+    try {
+      var reads = dialect.describe(connection, provider, table, columns, true).reads();
+      var picked = chosen.stream().map(reads::get).toList();
+      var selected = picked.stream().flatMap(r -> r.sql().stream()).toList();
+      // Where the columns as they are now come with the rows, from a join to none of them, they
+      // tell the fields' kinds, as a page's do.
+      var witness = dialect.witness();
+      var expressions = new ArrayList<>(selected);
+      if (witness) {
+        expressions.add(WITNESS + ".*");
+      }
+      var from = qualified(provider, table);
+      var sql = "SELECT " + String.join(", ", expressions) + " FROM " + from + " AS " + ALIAS
+          + (witness
+              ? " LEFT JOIN (SELECT * FROM " + from + " LIMIT 0) AS " + WITNESS + " ON FALSE"
+              : "");
+      read = Journal.sql(
+          provider,
+          Purpose.EXPORT,
+          sql,
+          Outcome::rows,
+          () -> Query.stream(connection, provider, sql, session.fetchSize(PORTION), result -> {
+            try {
+              var shown = witness
+                  ? dialect.witnessed(columns, reads, result.getMetaData(), selected.size())
+                  : reads.stream().map(Read::field).toList();
+              if (shown == null) {
+                throw changed(table);
+              }
+              each.fields(chosen.stream().map(shown::get).toList());
+              var n = 0L;
+              while (result.next()) {
+                each.row(row(result, picked));
+                n++;
+              }
+              return n;
+            } catch (IOException | QueryException e) {
+              throw new Unread(unread(connection, provider, result, e));
+            } catch (SQLException e) {
+              throw unread(connection, provider, result, e);
+            } catch (RuntimeException e) {
+              throw unread(connection, provider, result, e);
+            }
+          }));
+    } catch (QueryException | RuntimeException e) {
+      // The failure of each's or of the statement's, with what ending the transaction met.
+      var failure = e.getCause() instanceof Unread unread ? unread.getCause() : e;
+      if (own) {
+        try {
+          Transactions.end(connection, provider, false);
+        } catch (QueryException ended) {
+          failure.addSuppressed(ended);
+        }
+      }
+      switch (failure) {
+        case IOException f -> throw f;
+        case QueryException f -> throw f;
+        default -> throw e;
+      }
+    }
+    if (own) {
+      Transactions.end(connection, provider, false);
+    }
+    return read;
+  }
+
+  // The failure, once the rows the result has not given yet are cancelled where they would come
+  // to their end as it closes, which reads them all first; a cancel's failure goes with it. Not
+  // where the statement was cancelled already, or the connection is lost, which ends them.
+  private static <E extends Exception> E unread(
+      Connection connection, Provider provider, ResultSet result, E failure) {
+    var session = provider.dialect().session();
+    var ended = failure instanceof SQLException e
+        && switch (Query.failure(connection, provider, e).failure()) {
+          case CANCELLED, CONNECTION_LOST -> true;
+          default -> false;
+        };
+    if (session.pendingRowsHoldConnection() && !ended) {
+      try {
+        Journal.call(Purpose.EXPORT, Journal.CANCEL, () -> {
+          session.cancel(connection, result.getStatement());
+          return null;
+        });
+      } catch (SQLException | RuntimeException cancel) {
+        failure.addSuppressed(cancel);
+      }
+    }
+    return failure;
+  }
+
+  // What ended a read of each's before its last row, through the worker of Query.
+  private static final class Unread extends RuntimeException {
+
+    @Serial
+    private static final long serialVersionUID = 1L;
+
+    Unread(Exception failure) {
+      super(failure);
+    }
+  }
+
+  // The values of the row the result is on, read as the reads say, each from its first column.
+  private static List<Object> row(ResultSet result, List<Read> reads) throws SQLException {
+    var values = new Object[reads.size()];
+    var index = 1;
+    for (var i = 0; i < values.length; i++) {
+      values[i] = reads.get(i).value().read(result, index);
+      index += reads.get(i).sql().size();
+    }
+    return Collections.unmodifiableList(Arrays.asList(values));
   }
 
   /**
@@ -444,13 +622,7 @@ public final class Rows {
   private static List<List<Object>> rows(ResultSet result, List<Read> reads) throws SQLException {
     var read = new ArrayList<List<Object>>();
     while (result.next()) {
-      var values = new Object[reads.size()];
-      var index = 1;
-      for (var i = 0; i < values.length; i++) {
-        values[i] = reads.get(i).value().read(result, index);
-        index += reads.get(i).sql().size();
-      }
-      read.add(Collections.unmodifiableList(Arrays.asList(values)));
+      read.add(row(result, reads));
     }
     return read;
   }
@@ -595,8 +767,8 @@ public final class Rows {
     return reads;
   }
 
-  static Source source(Provider provider, Column column) {
-    return new Source(column.name(), column.type(), column(provider, column.name()));
+  static Source source(Provider provider, Column column, boolean whole) {
+    return new Source(column.name(), column.type(), column(provider, column.name()), whole);
   }
 
   private static String column(Provider provider, String name) {
@@ -654,10 +826,19 @@ public final class Rows {
   // One character more than the limit tells that there is more; the server counts characters, as
   // code points, where Java counts UTF-16 units. A NULL has no length, also where the start, such
   // as concat()'s, is an empty text. A statement's result reads the whole text, which RowReader
-  // cuts beyond its budget.
+  // cuts beyond its budget; a table's column read whole, all of it from the first character.
   static Read text(Source source, Kind kind, UnaryOperator<String> start, String length) {
     if (source.sql() == null) {
       return whole(source, kind);
+    }
+    if (source.whole()) {
+      // From the first character on, which is all of it; the length tells NULL apart, also where
+      // the start, such as concat()'s, gives an empty text for it.
+      return new Read(
+          field(source, kind),
+          source.sql(),
+          List.of(start.apply(source.sql()) + ", 1)", length + source.sql() + ")"),
+          (rows, index) -> rows.getString(index + 1) == null ? null : rows.getString(index));
     }
     return new Read(
         field(source, kind),
@@ -697,7 +878,52 @@ public final class Rows {
     return text.substring(0, text.offsetByCodePoints(0, LIMIT));
   }
 
+  /**
+   * The value as a page holds it: a text longer than {@link #LIMIT} code points cut to a {@link
+   * Cut} of them, whose length in bytes is not known, and binary data to its first {@link #LIMIT}
+   * bytes, with its whole length; any other value as it is.
+   */
+  public static Object shown(Object value) {
+    return switch (value) {
+      case String text when tooLong(text) -> cut(text);
+      case Binary binary
+      when !binary.cut() && binary.length() > LIMIT ->
+        new Binary(Arrays.copyOf(binary.bytes(), LIMIT), binary.length());
+      case null, default -> value;
+    };
+  }
+
+  /**
+   * About how many characters the value holds in memory: a text's, a cut text's start, as many as
+   * binary data has bytes read, and one for any other value.
+   */
+  public static long characters(Object value) {
+    return switch (value) {
+      case String text -> text.length();
+      case Cut cut -> cut.start().length();
+      case Binary binary -> binary.cut() ? LIMIT : binary.length();
+      case null, default -> 1;
+    };
+  }
+
+  /** About how many characters the values hold in memory, as {@link #characters(Object)}. */
+  public static long characters(Collection<?> values) {
+    long all = 0;
+    for (var value : values) {
+      all += characters(value);
+    }
+    return all;
+  }
+
+  // A table's column read whole is the column itself.
   static Read binary(Source source, UnaryOperator<String> sql, String length) {
+    if (source.whole()) {
+      return new Read(
+          field(source, Kind.BINARY), source.sql(), List.of(source.sql()), (rows, i) -> {
+            var bytes = rows.getBytes(i);
+            return bytes == null ? null : new Binary(bytes, bytes.length);
+          });
+    }
     if (source.sql() == null) {
       return new Read(field(source, Kind.BINARY), null, List.of(), (rows, index) -> {
         var bytes = rows.getBytes(index);
@@ -852,6 +1078,63 @@ public final class Rows {
       condition.add(provider.quote(column) + " = " + dialect.literal(value));
     }
     return condition.toString();
+  }
+
+  /**
+   * The condition that the expression, text of the field's type, holds the text anywhere, as a
+   * header filter's Contains writes it: whatever the case, or case and all.
+   *
+   * @throws IllegalStateException for a provider whose servers do not speak SQL
+   */
+  public static String contains(
+      Provider provider, String expression, Field field, String text, boolean caseSensitive) {
+    var dialect = provider.dialect().rows();
+    var pattern = "%" + escapeLike(text) + "%";
+    return caseSensitive
+        ? dialect.likeExactly(expression, field, pattern)
+        : dialect.like(expression, field, pattern);
+  }
+
+  /**
+   * The condition that the expression, text of the field's type, is the text whole, as a header
+   * filter's Equals and Equals exactly write it.
+   *
+   * @throws IllegalStateException for a provider whose servers do not speak SQL
+   */
+  public static String equalsText(
+      Provider provider, String expression, Field field, String text, boolean caseSensitive) {
+    var dialect = provider.dialect().rows();
+    return caseSensitive
+        ? dialect.equalsExactly(expression, field, text)
+        : dialect.equalsIgnoringCase(expression, field, text);
+  }
+
+  /**
+   * The condition that the server's regular expression matches in the expression, text of the
+   * field's type, as a header filter's writes it.
+   *
+   * @throws IllegalStateException for a provider whose servers do not speak SQL
+   */
+  public static String matches(
+      Provider provider,
+      String expression,
+      Field field,
+      String regularExpression,
+      boolean caseSensitive) {
+    var dialect = provider.dialect().rows();
+    return caseSensitive
+        ? dialect.matchesExactly(expression, field, regularExpression)
+        : dialect.matches(expression, field, regularExpression);
+  }
+
+  /**
+   * The value as a literal of the provider's SQL, as the filters write theirs.
+   *
+   * @throws IllegalArgumentException if it is of no kind's type
+   * @throws IllegalStateException for a provider whose servers do not speak SQL
+   */
+  public static String literal(Provider provider, Object value) {
+    return provider.dialect().rows().literal(value);
   }
 
   // shortcut: refuses values whose literal may not equal what is stored (a FLOAT's decimal, a

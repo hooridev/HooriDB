@@ -131,6 +131,15 @@ final class Lane {
     });
   }
 
+  /**
+   * Runs the call for what the user looks at, and waits for its answer, off the app's thread: an
+   * interrupt of the waiting thread interrupts the call, which core turns into a cancel on the
+   * server.
+   */
+  <T> T call(Call<T> call) throws Exception {
+    return await(submit(call));
+  }
+
   /** Whether the failure says that the connection is gone: lost, or given up by core. */
   private static boolean gone(Exception e) {
     return switch (e) {
@@ -166,6 +175,66 @@ final class Lane {
     var task = submit(priority, call);
     return new Asked(
         this, (Task<?>) task, app.background(name, () -> await(task), onResult, onFailure));
+  }
+
+  /**
+   * Asks for the call as {@link #ask} does, as one that can be stopped and answers all the same,
+   * as a write whose outcome must be told: {@link Stoppable#stop} interrupts the lane's thread in
+   * the call, which core turns into a cancel on the server, and what the call came to arrives as
+   * any answer. A call stopped before it began begins interrupted.
+   */
+  <T> Stoppable askStoppable(
+      App<?> app,
+      String name,
+      Priority priority,
+      Call<T> call,
+      Consumer<? super T> onResult,
+      Consumer<? super Exception> onFailure) {
+    var stoppable = new Stoppable();
+    ask(app, name, priority, on -> stoppable.run(call, on), onResult, onFailure);
+    return stoppable;
+  }
+
+  /** A call asked for by {@link #askStoppable}, which can be stopped as it runs. */
+  static final class Stoppable {
+    private Thread running; // the lane's thread, while it is in the call
+    private boolean stopped;
+
+    /** Stops the call where it runs, or as it begins. */
+    synchronized void stop() {
+      stopped = true;
+      if (running != null) {
+        running.interrupt();
+      }
+    }
+
+    synchronized boolean stopped() {
+      return stopped;
+    }
+
+    private <T> T run(Call<T> call, Servers.Link link) throws Exception {
+      begin();
+      try {
+        return call.call(link);
+      } finally {
+        end();
+      }
+    }
+
+    private synchronized void begin() {
+      running = Thread.currentThread();
+      if (stopped) {
+        running.interrupt();
+      }
+    }
+
+    // No interrupt of the stop reaches the lane's next call.
+    private synchronized void end() {
+      running = null;
+      if (stopped) {
+        Thread.interrupted();
+      }
+    }
   }
 
   /** A call asked for on a lane, and the work that waits for its answer. */
@@ -254,7 +323,7 @@ final class Lane {
    * cancelled, interrupts the lane's thread in the call, which core turns into a cancel on the
    * server.
    */
-  private static <T> T await(Future<T> call) throws Exception {
+  static <T> T await(Future<T> call) throws Exception {
     try {
       return call.get();
     } catch (InterruptedException e) {

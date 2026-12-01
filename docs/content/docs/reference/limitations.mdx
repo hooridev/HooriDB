@@ -19,7 +19,10 @@ HooriDB is in early development. The list below covers what it cannot do yet.
 
 ## Browsing and schema management
 
-- The Workspace tree shows databases, schemas (on PostgreSQL), tables, views, and columns. It does not list indexes, constraints, sequences, functions, triggers, or other objects.
+- The Workspace tree shows databases, schemas (on PostgreSQL), tables, views, columns, and [functions and procedures](/docs/features/routines). It does not list constraints, sequences, triggers, events, or other objects.
+- Routines are not found by the command palette's `@` search or offered by completion. Routine tabs are not reopened at the next start. PostgreSQL gives no source for an aggregate function, and HooriDB does not change only a routine's characteristics with `ALTER`. MariaDB's packages are not listed.
+- On MySQL, Save drops a routine and creates it again: the privileges granted on that routine alone are gone afterwards and must be granted again by hand. The routine's `character_set_client` is not kept. If the connection is lost between the `DROP` and the `CREATE`, the routine is gone, and its source stays in the tab. A connection lost while Save tries the text under its own name may leave a `hooridb_check_…` routine behind.
+- Run cannot call PostgreSQL's aggregate, window and trigger functions, functions of polymorphic arguments, or functions that return `record` without OUT arguments; call them in a console.
 - There is no visual editor for creating or altering tables, columns, or schemas. Views are created and changed as SQL in their [own tab](/docs/features/views); MongoDB views cannot be created or changed yet.
 - When PostgreSQL drops a view and creates it again (to change its columns, or to save a materialized view), the privileges granted on it and on its columns are lost and must be granted again.
 - A view's tab does not mark where in its definition the server found an error. It shows the server's message instead.
@@ -32,7 +35,18 @@ HooriDB is in early development. The list below covers what it cannot do yet.
 - On PostgreSQL, code completions assume the default search path (`"$user", public`) and do not follow custom `search_path` settings. Tables in system schemas appear in completions only after you expand them in Workspace.
 - Statements longer than 64 KB are not recorded in History, and History keeps at most 1,000 statements per connection.
 - You cannot copy rows from the **Messages** tab.
-- There is no SQL formatter, data import, or visual query plan viewer. Data are exported only as a file of SQL (see [Export to SQL](#export-to-sql)).
+- There is no SQL formatter or visual query plan viewer.
+
+## Import and export
+
+- [Import and export](/docs/features/import-export) handle tables and views of PostgreSQL, MySQL and MariaDB only, not MongoDB collections, and not a console's query.
+- Export writes CSV, TSV and JSON, one file per table. Import reads CSV and TSV into a table that exists. A table's rows go to SQL `INSERT`s only with a database's or schema's [Export to SQL](#export-to-sql); there is no XML or `xlsx` format, no table created from a file, no update of rows by their key, and no saved settings to run again.
+- With several tables checked, every column is exported, in the table's order.
+- An export reads the table's columns as its tab does, so it needs the privilege to read every column, also where you choose only some.
+- CSV and TSV files hold the values as they are. A spreadsheet app may take a text that starts with `=`, `+`, `-` or `@` for a formula; there is no option that neutralizes such values.
+- Moments are written in UTC. A PostgreSQL date before the common era is written with ISO 8601's year numbering, such as `-0001-01-01`, which PostgreSQL does not read back.
+- A table whose storage engine keeps no transactions, such as MyISAM, cannot be imported into.
+- In a CSV or TSV file of one column, every empty line is a row, also one at the end of a file that was written by hand.
 
 ## Export to SQL
 
@@ -43,6 +57,13 @@ HooriDB is in early development. The list below covers what it cannot do yet.
   - On PostgreSQL, the file turns off each table's triggers and forced row security, and drops constraints that are not valid, before the rows, and puts them back after them. Only the tables' owner, or a superuser, can read it back.
   - On MySQL and MariaDB, a table's triggers cannot be turned off for a session, so the export refuses the data alone of a table that has triggers. Export its data with its structure, or leave it out.
 - The rows are read without row security on PostgreSQL: a user whose policies would hide rows gets an error rather than a file with rows missing. Export as the tables' owner, a superuser, or a role with `BYPASSRLS`.
+
+## Run SQL file
+
+- Files are read as UTF-8; a file in another encoding stops at the first line that is not UTF-8.
+- A statement of a file may be up to 16,777,216 characters long, as much as MariaDB takes by default; a longer one stops the run at its line.
+- Of psql's backslash commands only `\restrict` and `\unrestrict` are understood (and skipped); any other, such as `\connect` or `\set`, stops the run. A backslash command written after the start of a statement, such as `SELECT 1 \gexec`, is sent to the server. Of the `mysql` client's commands only `DELIMITER` is understood.
+- Files of MongoDB shell statements cannot be run this way.
 
 ## MongoDB
 
@@ -55,6 +76,16 @@ Some of these limits are tracked in [issue #57](https://github.com/hooridev/Hoor
 - The console parses [shell statements](/docs/features/mongodb#run-shell-statements-in-a-console) without JavaScript: variables, functions, and loops are not supported.
 - There are no transactions in a MongoDB console.
 - A collection's tab edits, inserts, copies, and deletes [one document at a time](/docs/features/mongodb#edit-insert-copy-and-delete-documents) in a dialog: not cells in the grid, not several documents at once, and not a console's result; an `_id` cannot be changed. The check for a document changed meanwhile does not see a value whose type alone changed while it compares equal: a number of another type at the same value, such as `1` to `Long('1')`, or a string turned into a symbol of the same text.
+
+## Copy tables
+
+- [Copy tables](/docs/features/copy-tables) copies rows only into tables that already exist in the target, between connections of the same server type (PostgreSQL, MySQL or MariaDB). It does not create or drop tables, copy indexes, foreign keys, views or routines, rename a table in the target, copy MongoDB collections, or copy between server types.
+- A row that fails fails its whole table; a run cannot skip a single row.
+- The settings of a run cannot be saved to run it again.
+- Tables that refer to each other in a circle are copied in the order listed, which the target's foreign keys may refuse.
+- A table whose rows refer to rows of the same table is written in the order of its primary key: a row that refers to a row later in that order fails the table, unless both are in one batch and the server checks the key once a statement's rows are in, as PostgreSQL does.
+- A table to be emptied is not copied where another table's foreign key, of a table not emptied in the same copy, would delete or change its rows with it. A table emptied with a table it refers to stays empty where its own copy fails later.
+- On MySQL and MariaDB the source server gives up the rows of a table it sends where writing one batch into the target takes more than 10 minutes. A row larger than the target's `max_allowed_packet` cannot be written.
 
 ## Connections and appearance
 

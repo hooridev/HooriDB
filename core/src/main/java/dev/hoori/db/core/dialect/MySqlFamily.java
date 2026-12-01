@@ -1,17 +1,26 @@
 package dev.hoori.db.core.dialect;
 
+import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Database;
+import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
+import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.monitor.ServerSession;
+import java.io.Reader;
+import java.math.BigDecimal;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /** What MariaDB and MySQL do alike; their drivers differ. */
@@ -23,6 +32,9 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
 
   private final CatalogDialect catalog;
   private final ErrorDialect errors = new Errors();
+  private final TransferDialect transfer = new Transfer();
+  private final ClientDialect client = new Client();
+  private final FindDialect find = new Find();
 
   MySqlFamily(boolean flagsHiddenIndexColumns, boolean functionalIndexExpressions) {
     catalog = new Catalog(flagsHiddenIndexColumns, functionalIndexExpressions);
@@ -34,6 +46,168 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
   }
 
   @Override
+  public ClientDialect client() {
+    return client;
+  }
+
+  // Of the commands of their clients, only DELIMITER, which SyntaxDialect has, is in their dumps.
+  static final class Client implements ClientDialect {
+
+    // A word of the statements that commit implicitly, in lower case as they come.
+    private static final String TABLE = "table";
+
+    @Override
+    public boolean backslashCommands() {
+      return false;
+    }
+
+    @Override
+    public Set<String> skippedCommands() {
+      return Set.of();
+    }
+
+    // BEGIN, START TRANSACTION, COMMIT, ROLLBACK, but to a savepoint, XA, and a SET that assigns
+    // autocommit, which commits as it turns it on, not one that only reads it, as SET @saved =
+    // @@autocommit does; and MariaDB's compound statements, BEGIN NOT ATOMIC, IF, CASE, the loops
+    // and a labeled one, where their body holds one of them, as it runs them at once, unlike a
+    // routine's body.
+    @Override
+    public boolean controlsTransaction(List<String> words) {
+      if (words.isEmpty()) {
+        return false;
+      }
+      var second = words.size() > 1 ? words.get(1) : "";
+      return switch (words.getFirst()) {
+        case "begin" -> !second.equals("not") || controlsWithin(words);
+        case "if", "case", "loop", "repeat", "while", "for" -> controlsWithin(words);
+        case "start" -> second.equals("transaction");
+        case "commit", "xa" -> true;
+        case "rollback" -> !words.contains("to");
+        case "set" -> assignsAutocommit(words);
+        // A label, as of label: BEGIN NOT ATOMIC … END label or of a loop.
+        default -> second.equals(":") && controlsWithin(words);
+      };
+    }
+
+    private static boolean controlsWithin(List<String> words) {
+      for (int i = 0; i < words.size(); i++) {
+        var next = i + 1 < words.size() ? words.get(i + 1) : "";
+        var after = i + 2 < words.size() ? words.get(i + 2) : "";
+        boolean controls = switch (words.get(i)) {
+          case "commit", "xa" -> true;
+          // ROLLBACK [WORK] TO a savepoint leaves the transaction open.
+          case "rollback" -> !next.equals("to") && !(next.equals("work") && after.equals("to"));
+          case "start" -> next.equals("transaction");
+          default -> assigns(words, i);
+        };
+        if (controls) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private static boolean assignsAutocommit(List<String> words) {
+      for (int i = 0; i < words.size(); i++) {
+        if (assigns(words, i)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // Whether the word at i is autocommit, quoted or not, as the target of = or :=.
+    private static boolean assigns(List<String> words, int i) {
+      var word = words.get(i);
+      var next = i + 1 < words.size() ? words.get(i + 1) : "";
+      return (word.equals("autocommit") || word.equals("`autocommit`"))
+          && (next.equals("=") || next.equals(":"));
+    }
+
+    // Of the statements that MySQL's manual lists as causing an implicit commit, those that a file
+    // may well hold: DDL but for a temporary table's, locking tables, granting, users and roles,
+    // and the maintenance of tables and caches. UNLOCK TABLES commits only where LOCK TABLES
+    // locked any, as tableLocks tells.
+    @Override
+    public boolean commitsImplicitly(List<String> words) {
+      if (words.isEmpty()) {
+        return false;
+      }
+      var second = words.size() > 1 ? words.get(1) : "";
+      return switch (words.getFirst()) {
+        case "lock" -> locksTables(second);
+        case "grant", "revoke", "flush" -> true;
+        // Not MariaDB's ANALYZE SELECT, which runs and explains a query.
+        case "analyze", "optimize", "repair" ->
+          second.equals(TABLE)
+              || (second.equals("local") || second.equals("no_write_to_binlog"))
+                  && words.size() > 2
+                  && words.get(2).equals(TABLE);
+        case "check" -> second.equals(TABLE);
+        case "cache", "load" -> second.equals("index");
+        // CREATE OR REPLACE TEMPORARY TABLE, as MariaDB has it, commits nothing either.
+        case "create", "drop" ->
+          !(second.equals("temporary")
+              || second.equals("or") && words.size() > 3 && words.get(3).equals("temporary"));
+        case "alter", "rename", "truncate" -> true;
+        case "set" ->
+          second.equals("password") || words.contains("default") && words.contains("role");
+        default -> false;
+      };
+    }
+
+    // CALL of a procedure, whose body may commit, and EXECUTE of a prepared statement, also
+    // MariaDB's EXECUTE IMMEDIATE, which may be a COMMIT; and a compound statement, as for
+    // controlsTransaction, whose body holds one of them.
+    @Override
+    public boolean mayEndUnseen(List<String> words) {
+      if (words.isEmpty()) {
+        return false;
+      }
+      var second = words.size() > 1 ? words.get(1) : "";
+      return switch (words.getFirst()) {
+        case "call", "execute" -> true;
+        case "begin" -> second.equals("not") && runsWithin(words);
+        case "if", "case", "loop", "repeat", "while", "for" -> runsWithin(words);
+        default -> second.equals(":") && runsWithin(words);
+      };
+    }
+
+    private static boolean runsWithin(List<String> words) {
+      return words.contains("call") || words.contains("execute");
+    }
+
+    @Override
+    public TableLocks tableLocks(List<String> words) {
+      var second = words.size() > 1 ? words.get(1) : "";
+      return switch (words.isEmpty() ? "" : words.getFirst()) {
+        case "lock" -> locksTables(second) ? TableLocks.LOCKS : TableLocks.KEEPS;
+        case "unlock" -> locksTables(second) ? TableLocks.UNLOCKS : TableLocks.KEEPS;
+        default -> TableLocks.KEEPS;
+      };
+    }
+
+    private static boolean locksTables(String second) {
+      return second.equals(TABLE) || second.equals("tables");
+    }
+
+    @Override
+    public boolean copiesFromClient(String first, Supplier<List<String>> words) {
+      return false;
+    }
+
+    @Override
+    public String endOfRows() {
+      throw new UnsupportedOperationException("The server copies nothing from the client");
+    }
+
+    @Override
+    public long copyIn(Connection connection, String sql, Reader rows) {
+      throw new UnsupportedOperationException("The server copies nothing from the client");
+    }
+  }
+
+  @Override
   public CatalogDialect catalog() {
     return catalog;
   }
@@ -41,6 +215,16 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
   @Override
   public ErrorDialect errors() {
     return errors;
+  }
+
+  @Override
+  public TransferDialect transfer() {
+    return transfer;
+  }
+
+  @Override
+  public FindDialect find() {
+    return find;
   }
 
   static final class Errors implements ErrorDialect {
@@ -73,8 +257,8 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         case ACCESS_DENIED -> Set.of(1044, 1142, 1143, 1227);
         // MySQL's no right to run a routine, beyond what Query knows.
         case ROUTINE_DENIED -> Set.of(1370);
-        // MariaDB's and MySQL's unknown database, whose state is the general 42000.
-        case NOT_FOUND -> Set.of(1049);
+        // MariaDB's and MySQL's unknown database and routine, whose state is the general 42000.
+        case NOT_FOUND -> Set.of(1049, 1305);
         // MariaDB's max_statement_time, which shares the state of a cancelled statement.
         case TIME_LIMIT -> Set.of(1969);
         // MariaDB's max_statement_time, MySQL's max_execution_time and their lock wait timeout.
@@ -345,7 +529,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     public String indexes() {
       var column = functionalIndexExpressions ? "COALESCE(COLUMN_NAME, EXPRESSION)" : "COLUMN_NAME";
       return "SELECT INDEX_NAME, " + column + ", NON_UNIQUE = 0,"
-          + " INDEX_NAME = CAST('PRIMARY' AS BINARY)"
+          + " INDEX_NAME = CAST('PRIMARY' AS BINARY), FALSE"
           + " FROM information_schema.STATISTICS"
           + " WHERE TABLE_SCHEMA = CAST(? AS BINARY) AND TABLE_NAME = CAST(? AS BINARY)"
           + " ORDER BY INDEX_NAME = CAST('PRIMARY' AS BINARY) DESC,"
@@ -429,6 +613,12 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       return true;
     }
 
+    // A routine's body with semicolons needs DELIMITER, as their clients split at each.
+    @Override
+    public boolean atomicBodies() {
+      return false;
+    }
+
     @Override
     public boolean userVariables() {
       return true;
@@ -466,6 +656,120 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     @Override
     public Set<String> passwordWords() {
       return Set.of("PASSWORD", "IDENTIFIED", "SOURCE_PASSWORD", "MASTER_PASSWORD");
+    }
+  }
+
+  // Numbers travel as numbers, as a value written into a column of a number goes through floating
+  // point where it comes as a text; binary data, bit values and geometries, which the servers send
+  // as they store them, as their bytes; anything else as the server's text, which it reads as the
+  // column's type. Both sessions write and read moments in UTC, which repeats no hour, and take a
+  // zero written into an auto-increment as the zero it is, not as the next value.
+  static final class Transfer implements TransferDialect {
+
+    private static final Set<String> NUMBERS = Set.of(
+        "tinyint",
+        "smallint",
+        "mediumint",
+        "int",
+        "integer",
+        "bigint",
+        "decimal",
+        "numeric",
+        "year");
+    private static final Set<String> BYTES = Set.of(
+        "bit",
+        "binary",
+        "varbinary",
+        "tinyblob",
+        "blob",
+        "mediumblob",
+        "longblob",
+        "geometry",
+        "point",
+        "linestring",
+        "polygon",
+        "multipoint",
+        "multilinestring",
+        "multipolygon",
+        "geometrycollection",
+        "geomcollection");
+    private static final Set<String> TIMES = Set.of("date", "time", "datetime", "timestamp");
+
+    private static String base(Column column) {
+      return column.type().toLowerCase(Locale.ROOT).split("[( ]", 2)[0];
+    }
+
+    @Override
+    public Carry carry(Column column) {
+      var base = base(column);
+      if (NUMBERS.contains(base)) {
+        return Carry.NUMBER;
+      }
+      return BYTES.contains(base) ? Carry.BYTES : Carry.TEXT;
+    }
+
+    // As the server writes them: the drivers' conversions of a date or a number, a tinyint(1)
+    // among them, are not the server's text. A float the servers write with six digits, which
+    // need not name it; as a double, which holds it exactly, they write as many as name it.
+    @Override
+    public String read(Column column, String name) {
+      var base = base(column);
+      if (base.equals("float")) {
+        return "(" + name + " + 0e0)";
+      }
+      return NUMBERS.contains(base) || TIMES.contains(base) ? "CAST(" + name + " AS CHAR)" : name;
+    }
+
+    @Override
+    public void bind(PreparedStatement statement, int index, Object value) throws SQLException {
+      switch (value) {
+        case null -> statement.setNull(index, Types.NULL);
+        case String text -> statement.setString(index, text);
+        case BigDecimal number -> statement.setBigDecimal(index, number);
+        case byte[] bytes -> statement.setBytes(index, bytes);
+        default -> throw new IllegalArgumentException("No value to copy: " + value.getClass());
+      }
+    }
+
+    // The source's server waits this long for a batch to be written before it gives up the rows
+    // it sends. The session's other modes stay.
+    @Override
+    public List<String> prepare() {
+      return List.of(
+          "SET time_zone = '+00:00'",
+          "SET SESSION net_write_timeout = 600",
+          "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''),"
+              + " 'NO_AUTO_VALUE_ON_ZERO')");
+    }
+
+    // By what the column's EXTRA says, which every version has.
+    @Override
+    public String generated() {
+      return "SELECT column_name FROM information_schema.columns"
+          + " WHERE table_schema = ? AND table_name = ?"
+          + " AND (extra LIKE '%VIRTUAL%' OR extra LIKE '%STORED%' OR extra LIKE '%PERSISTENT%')";
+    }
+
+    // The database is the table's own.
+    @Override
+    public String identity() {
+      return "SELECT @@hostname, @@port, @@datadir";
+    }
+
+    @Override
+    public Optional<String> statementLimit() {
+      return Optional.of("SELECT @@max_allowed_packet");
+    }
+
+    @Override
+    public String insertInto(String table, List<String> columns, boolean overriding) {
+      return "INSERT INTO " + table + " (" + String.join(", ", columns) + ") VALUES";
+    }
+
+    @Override
+    public void written(
+        Connection connection, Provider provider, Table table, List<String> columns) {
+      // Nothing to do: their auto-increments move past the values written by themselves.
     }
   }
 
@@ -605,6 +909,111 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
           MonitorRows.text(row, 8),
           MonitorRows.seconds(row, 9),
           waits ? stage : "");
+    }
+  }
+
+  // A database holds the tables itself: every query takes its name.
+  static final class Find implements FindDialect {
+
+    private static String of(Scope scope, String sql) {
+      if (scope != Scope.CONTAINER) {
+        throw new UnsupportedOperationException("No schemas");
+      }
+      return sql;
+    }
+
+    // MariaDB's sequences are tables to the server, as the catalog leaves them out.
+    // shortcut: TABLE_ROWS is InnoDB's sampled estimate, which may be stale or far off and which
+    // the rows of a table never show for that reason; it only guides the choice of tables here.
+    @Override
+    public String tables(Scope scope) {
+      return of(scope, """
+          SELECT TABLE_SCHEMA, TABLE_NAME,
+            CASE WHEN TABLE_TYPE IN ('VIEW', 'SYSTEM VIEW') THEN 'v' ELSE 'r' END,
+            TABLE_ROWS, DATA_LENGTH, FALSE
+          FROM information_schema.TABLES
+          WHERE TABLE_SCHEMA = ? AND TABLE_TYPE <> 'SEQUENCE'
+          ORDER BY TABLE_NAME""");
+    }
+
+    @Override
+    public String columns(Scope scope) {
+      return of(scope, """
+          SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, COLUMN_TYPE
+          FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = ?
+          ORDER BY TABLE_NAME, ORDINAL_POSITION""");
+    }
+
+    @Override
+    public String views(Scope scope) {
+      return of(scope, """
+          SELECT TABLE_SCHEMA, TABLE_NAME, VIEW_DEFINITION
+          FROM information_schema.VIEWS
+          WHERE TABLE_SCHEMA = ?
+          ORDER BY TABLE_NAME""");
+    }
+
+    @Override
+    public String routines(Scope scope) {
+      return of(scope, """
+          SELECT ROUTINE_SCHEMA, ROUTINE_NAME,
+            CASE WHEN ROUTINE_TYPE = 'PROCEDURE' THEN 'p' ELSE 'f' END, ROUTINE_DEFINITION
+          FROM information_schema.ROUTINES
+          WHERE ROUTINE_SCHEMA = ? AND ROUTINE_TYPE IN ('FUNCTION', 'PROCEDURE')
+          ORDER BY ROUTINE_NAME""");
+    }
+
+    @Override
+    public String triggers(Scope scope) {
+      return of(scope, """
+          SELECT TRIGGER_SCHEMA, EVENT_OBJECT_TABLE, TRIGGER_NAME, ACTION_STATEMENT
+          FROM information_schema.TRIGGERS
+          WHERE TRIGGER_SCHEMA = ?
+          ORDER BY EVENT_OBJECT_TABLE, TRIGGER_NAME""");
+    }
+
+    private static final Set<String> TEXTS =
+        Set.of("char", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "set");
+    private static final Set<String> NUMBERS = Set.of(
+        "tinyint", "smallint", "mediumint", "int", "integer", "bigint", "decimal", "numeric");
+    private static final String FLOAT = "float";
+
+    // As COLUMN_TYPE writes it, with a length, the values of an enum or unsigned after the name.
+    @Override
+    public Holds holds(String type) {
+      int end = 0;
+      while (end < type.length() && Character.isLetter(type.charAt(end))) {
+        end++;
+      }
+      var base = type.substring(0, end).toLowerCase(Locale.ROOT);
+      if (TEXTS.contains(base)) {
+        return Holds.TEXT;
+      }
+      if (NUMBERS.contains(base)) {
+        return Holds.NUMBER;
+      }
+      return switch (base) {
+        case "double", "real" -> Holds.DOUBLE;
+        case FLOAT -> Holds.FLOAT;
+        default -> Holds.OTHER;
+      };
+    }
+
+    // A text column as it is, which the conditions convert to UTF-8 and compare by its bytes or
+    // its letters' lower case, not by its collation.
+    @Override
+    public String asText(String column, Holds holds) {
+      return holds == Holds.TEXT ? column : "CAST(" + column + " AS CHAR)";
+    }
+
+    // A float as one, which the number would be compared as a double with: MariaDB 10.4.5 and
+    // MySQL 8.0.17 cast to it.
+    @Override
+    public String equalNumber(String column, String type, String number) {
+      return holds(type) == Holds.FLOAT
+          ? column + " = CAST(" + number + " AS FLOAT)"
+          : column + " = " + number;
     }
   }
 }

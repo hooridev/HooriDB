@@ -13,6 +13,7 @@ import com.rethinkj.ui.window.Window;
 import com.rethinkj.ui.window.Windows;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Database;
+import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Capability;
@@ -25,6 +26,7 @@ import dev.hoori.db.core.connection.WorkspaceStore;
 import dev.hoori.db.core.dialect.Dialect;
 import dev.hoori.db.core.dialect.DocumentDialect;
 import dev.hoori.db.core.driver.Driver;
+import dev.hoori.db.core.routine.Call;
 import dev.hoori.db.core.secret.Keyring;
 import dev.hoori.db.core.secret.SecretStore;
 import java.nio.file.Path;
@@ -37,6 +39,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -634,9 +637,10 @@ final class State {
   /**
    * Puts the profile in place of the one with its id, and selects it; a new one goes last into the
    * folder its dialog was opened for, which opens, else at the top. Where it reaches another
-   * server or database now, the tabs of its tables and views close: their records name objects of
-   * the old one, and a view's Save would change one of the same name there. Its consoles stay,
-   * with their texts and databases.
+   * server or database now, the tabs of its tables, its views and its searches close, and the
+   * comparisons of them, and those that compare a table with one of them forget it: their records
+   * name objects of the old one, and a view's Save would change one of the same name there. Its
+   * consoles stay, with their texts and databases.
    */
   void put(ConnectionProfile profile) {
     var old = profile(profile.id());
@@ -646,8 +650,11 @@ final class State {
             || old.port() != profile.port()
             || old.srv() != profile.srv()
             || !database(old).equals(database(profile)))) {
-      close(tables(profile.id()));
-      close(views(profile.id()));
+      var gone = new ArrayList<Tab>(tables(profile.id()));
+      gone.addAll(comparisons(profile.id()));
+      gone.addAll(finds(profile.id()));
+      gone.addAll(views(profile.id()));
+      close(gone);
     }
     if (old == null
         && workspace.fits(dialogs.placing, profile)) { // a folder gone meanwhile: the top
@@ -1092,6 +1099,13 @@ final class State {
     monitors(null).forEach(m -> m.end(this));
     views(null).forEach(ViewTab::end); // a change that runs, as a refresh, is cancelled
     catalog.endDefinitions(this);
+    dialogs.end(this, null);
+    transfers(null).forEach(x -> x.end(this));
+    syncs(null).forEach(x -> x.end(this));
+    if (dialogs.fileRun != null) {
+      dialogs.fileRun.end(this, "HooriDB closed");
+    }
+    finds(null).forEach(f -> f.end(this));
     int at = ++exits;
     app.after(EXIT_SECONDS, () -> {
       if (exits == at && guard.quitting() && closing > waived) {
@@ -1229,7 +1243,10 @@ final class State {
     openConsole(id, group, database, sql);
   }
 
-  /** An open console of the connection on the database, one in these tabs first; or null. */
+  /**
+   * An open console of the connection on the database, one in these tabs first, that is neither a
+   * query's nor a definition's; or null.
+   */
   private ConsoleTab findConsole(UUID id, String database, TabGroups.Group<Tab> preferred) {
     var groups = new ArrayList<>(tabs.groups());
     groups.remove(preferred);
@@ -1238,6 +1255,7 @@ final class State {
       for (var tab : group.tabs()) {
         if (tab instanceof ConsoleTab x
             && x.queryId == null
+            && !x.definition // a definition to read, which does not run
             && id.equals(x.id)
             && Objects.equals(x.database, database)) {
           return x;
@@ -1264,6 +1282,10 @@ final class State {
       case ConsoleTab x -> x.id;
       case MonitorTab x -> x.id;
       case ViewTab x -> x.id;
+      case TransferTab x -> x.id();
+      case SyncTab x -> x.id;
+      case RoutineTab x -> x.id;
+      case FindTab x -> x.id;
     };
   }
 
@@ -1316,6 +1338,96 @@ final class State {
       return;
     }
     dialogs.export = dialog;
+  }
+
+  /**
+   * Export data… of the container's tables, with the table checked alone where one is given;
+   * nothing while another dialog is open or the connection is not connected.
+   */
+  void openDataExport(UUID id, Container container, Table table) {
+    if (!dialogs.anyOpen() && catalog.connected(id)) {
+      dialogs.dataExport = DataExportDialog.open(this, id, container, table);
+    }
+  }
+
+  /** Import data… into the table, as {@link #openDataExport} opens its dialog. */
+  void openImport(UUID id, Table table) {
+    if (!dialogs.anyOpen() && catalog.connected(id)) {
+      dialogs.importing = ImportDialog.open(this, id, table);
+    }
+  }
+
+  /** What an import wrote into the table: its tabs that hold no edits read it anew. */
+  void imported(UUID id, Table table) {
+    for (var tab : tables(id)) {
+      if (tab.table.equals(table) && !tab.atStake()) {
+        tab.open(this, true);
+      }
+    }
+  }
+
+  /**
+   * The tables File, Export data… exports in the window: in the main one those of the node
+   * selected in the tree, a table's alone, else the active tab's table; null for none.
+   */
+  Runnable dataExportFor(TabGroups.Group<Tab> group) {
+    if (group == tabs.main().active()
+        && selected != null
+        && CatalogTree.files(this, selected.id())
+        && catalog.connected(selected.id())) {
+      var id = selected.id();
+      switch (selected) {
+        case Node.OfTable n -> {
+          return () -> openDataExport(id, n.table().container(), n.table());
+        }
+        case Node.OfColumn n -> {
+          return () ->
+              openDataExport(id, n.column().table().container(), n.column().table());
+        }
+        case Node.OfSchema n -> {
+          return () -> openDataExport(id, n.schema(), null);
+        }
+        case Node.OfDatabase n
+        when !catalog.schemas(id) -> {
+          return () -> openDataExport(id, n.database(), null);
+        }
+        default -> {
+          // Another node exports the active tab's table, as below.
+        }
+      }
+    }
+    return group.activeTab() instanceof TableTab x
+            && CatalogTree.files(this, x.id)
+            && catalog.connected(x.id)
+        ? () -> openDataExport(x.id, x.table.container(), x.table)
+        : null;
+  }
+
+  /** The table File, Import data… imports into, found as {@link #dataExportFor} finds it; or null. */
+  Runnable importFor(TabGroups.Group<Tab> group) {
+    Table table = null;
+    UUID id = null;
+    if (group == tabs.main().active() && selected != null) {
+      id = selected.id();
+      table = switch (selected) {
+        case Node.OfTable n -> n.table();
+        case Node.OfColumn n -> n.column().table();
+        default -> null;
+      };
+    }
+    if (table == null && group.activeTab() instanceof TableTab x) {
+      id = x.id;
+      table = x.table;
+    }
+    if (table == null
+        || table.kind() != Table.Kind.TABLE
+        || !CatalogTree.files(this, id)
+        || !catalog.connected(id)) {
+      return null;
+    }
+    var into = table;
+    var of = id;
+    return () -> openImport(of, into);
   }
 
   /**
@@ -1476,6 +1588,320 @@ final class State {
     return tab.container.name() + "." + title;
   }
 
+  /**
+   * Opens Copy tables of the connection's database or schema, or of the connection where the
+   * container is null, in the window of these tabs, on sessions of its own; not for a server of
+   * documents.
+   */
+  void openTransfer(UUID id, Container container, TabGroups.Group<Tab> group) {
+    var profile = profile(id);
+    if (profile == null) {
+      return;
+    }
+    if (profile.provider().keepsDocuments()) {
+      tell(profile.provider().displayName() + "'s collections are not copied yet");
+      return;
+    }
+    var transfer = new TransferTab(this, id, container);
+    tabs.add(group, group.tabs().size(), transfer);
+    transfer.open(this);
+  }
+
+  /**
+   * What Copy tables of the File menu copies from: in the main window the connection, database or
+   * schema of the node selected in the tree, else the connection of the window's active tab; null
+   * for none, as for a server of documents.
+   */
+  Copied transferFor(TabGroups.Group<Tab> group) {
+    var node = group == tabs.main().active() ? selected : null;
+    if (node instanceof Node.Problem(var of)) {
+      node = of;
+    }
+    Copied found = switch (node) {
+      case Node.Connection(var id) -> new Copied(id, null);
+      case Node.OfDatabase(var id, var database) -> new Copied(id, database);
+      case Node.OfSchema(var id, var schema) -> new Copied(id, schema);
+      case Node.OfTable(var id, var table) -> new Copied(id, table.container());
+      case Node.OfColumn(var id, var column) -> new Copied(id, column.table().container());
+      case null, default -> {
+        var id = consoleFor(group);
+        yield id == null ? null : new Copied(id, null);
+      }
+    };
+    var profile = found == null ? null : profile(found.id());
+    return profile == null || profile.provider().keepsDocuments() ? null : found;
+  }
+
+  /** What Copy tables is opened on: a connection, and its database or schema, or null. */
+  record Copied(UUID id, Container container) {}
+
+  /** The tabs that copy tables, in every window, from or into the connection, or all for null. */
+  List<TransferTab> transfers(UUID id) {
+    var all = new ArrayList<TransferTab>();
+    for (var group : tabs.groups()) {
+      for (var tab : group.tabs()) {
+        if (tab instanceof TransferTab x && (id == null || x.on(id))) {
+          all.add(x);
+        }
+      }
+    }
+    return all;
+  }
+
+  /** A copy of tables' title: its source connection's name. */
+  String title(TransferTab tab) {
+    var profile = profile(tab.id());
+    return (profile == null ? "" : name(profile) + ": ") + "Copy tables";
+  }
+
+  /**
+   * The table of SQL that Compare data compares in the window of these tabs: in the main window the
+   * table selected in the tree, else that of the window's active tab; null for none.
+   */
+  Node.OfTable compareFor(TabGroups.Group<Tab> group) {
+    Node.OfTable found = null;
+    if (group == tabs.main().active() && selected instanceof Node.OfTable t) {
+      found = t;
+    } else if (group.activeTab() instanceof TableTab x) {
+      found = new Node.OfTable(x.id, x.table);
+    }
+    return found != null && SyncTab.comparable(this, found.id(), found.table()) ? found : null;
+  }
+
+  /** Opens Compare data for the table of the connection, as the source, in a new tab there. */
+  void openSync(UUID id, Table table, TabGroups.Group<Tab> group) {
+    if (!SyncTab.comparable(this, id, table)) {
+      return;
+    }
+    var sync = new SyncTab(this, id, table);
+    tabs.add(group, group.tabs().size(), sync);
+    tabs.select(group, group.tabs().indexOf(sync));
+  }
+
+  /** The comparisons of every window that use the connection, or all where it is null. */
+  List<SyncTab> syncs(UUID id) {
+    var all = new ArrayList<SyncTab>();
+    for (var group : tabs.groups()) {
+      for (var tab : group.tabs()) {
+        if (tab instanceof SyncTab x && (id == null || x.uses(id))) {
+          all.add(x);
+        }
+      }
+    }
+    return all;
+  }
+
+  /**
+   * Run SQL file for the connection, on the database or, where it is empty, on the one it connects
+   * to; a run under way shows instead. Not while another dialog is open.
+   */
+  void openFileRun(UUID id, String database) {
+    if (dialogs.fileRun != null) {
+      dialogs.fileRun.hidden = false;
+      return;
+    }
+    if (!canRunFile(id)) {
+      return;
+    }
+    dialogs.fileRun = FileRunDialog.open(this, id, database);
+  }
+
+  /** Whether Run SQL file can open for the connection: one of SQL that is connected. */
+  boolean canRunFile(UUID id) {
+    var profile = id == null ? null : profile(id);
+    if (dialogs.fileRun != null) {
+      return !dialogs.anyOpen() || dialogs.fileRun.shown();
+    }
+    return profile != null
+        && !profile.provider().keepsDocuments()
+        && catalog.connected(id)
+        && !dialogs.anyOpen();
+  }
+
+  /**
+   * Opens the routine's source in a tab, or goes to the tab that shows it, in whichever window;
+   * returns the tab.
+   */
+  RoutineTab openRoutine(UUID id, Routine routine) {
+    for (var tab : routines(id)) {
+      if (tab.shows(id, routine)) {
+        var group = tabs.groupOf(tab);
+        tabs.select(group, group.tabs().indexOf(tab));
+        var window = group.window() != null ? group.window() : app.windows().of(app);
+        if (window != null) {
+          window.raise();
+        }
+        return tab;
+      }
+    }
+    var tab = RoutineTab.of(id, routine);
+    var group = tabs.main().active();
+    tabs.add(group, group.tabs().size(), tab);
+    tab.read(this);
+    return tab;
+  }
+
+  /** Opens a tab for a new routine of the kind in the container, from its server's template. */
+  void newRoutine(UUID id, Container container, Routine.Kind kind) {
+    var profile = profile(id);
+    if (profile == null || profile.provider().keepsDocuments()) {
+      return;
+    }
+    var tab = RoutineTab.create(id, container, kind, profile.provider());
+    var group = tabs.main().active();
+    tabs.add(group, group.tabs().size(), tab);
+  }
+
+  /** Run…: the routine's tab, with the form of its values. */
+  void runRoutine(UUID id, Routine routine) {
+    openRoutine(id, routine).askRun(this);
+  }
+
+  /** Drop…: the routine's tab, with the question before its drop. */
+  void dropRoutine(UUID id, Routine routine) {
+    openRoutine(id, routine).askDrop(this);
+  }
+
+  /**
+   * A console of its own for a routine's call, on the connection and database, in the window of
+   * these tabs, which runs the call's statements with their values bound at once.
+   */
+  void openCall(UUID id, TabGroups.Group<Tab> group, String database, List<Call> calls) {
+    var console = ConsoleTab.of(this, id, database);
+    var text = new StringBuilder();
+    for (var call : calls) {
+      text.append(call.sql()).append(";\n");
+      if (!call.values().isEmpty()) {
+        console.bound.put(call.sql(), call.values());
+      }
+    }
+    console.text = text.toString();
+    console.editor.select(console.text.length(), console.text.length());
+    var into = group != null ? group : tabs.main().active();
+    tabs.add(into, into.tabs().size(), console);
+    keeping.persist(keeping.consolesKept);
+    console.runAll(this);
+  }
+
+  /** The routine tabs of every window, of the connection or of all where it is null. */
+  List<RoutineTab> routines(UUID id) {
+    var all = new ArrayList<RoutineTab>();
+    for (var group : tabs.groups()) {
+      for (var tab : group.tabs()) {
+        if (tab instanceof RoutineTab x && (id == null || x.id.equals(id))) {
+          all.add(x);
+        }
+      }
+    }
+    return all;
+  }
+
+  /**
+   * Opens a search of the schema or database of the connection in the window of these tabs, or
+   * goes to the one it has, in whichever window.
+   */
+  void openFind(UUID id, Container scope, TabGroups.Group<Tab> group) {
+    if (profile(id) == null) {
+      return;
+    }
+    for (var each : tabs.groups()) {
+      for (int i = 0; i < each.tabs().size(); i++) {
+        if (each.tabs().get(i) instanceof FindTab x && x.id.equals(id) && x.scope.equals(scope)) {
+          tabs.select(each, i);
+          return;
+        }
+      }
+    }
+    tabs.add(group, group.tabs().size(), new FindTab(this, id, scope));
+  }
+
+  /** The searches of every window, of the connection or of all where it is null. */
+  List<FindTab> finds(UUID id) {
+    var all = new ArrayList<FindTab>();
+    for (var group : tabs.groups()) {
+      for (var tab : group.tabs()) {
+        if (tab instanceof FindTab x && (id == null || x.id.equals(id))) {
+          all.add(x);
+        }
+      }
+    }
+    return all;
+  }
+
+  /** A schema or database of a connection to search. */
+  record FindScope(UUID id, Container scope) {}
+
+  /**
+   * What Find searches from the window of these tabs: in the main window the schema or database of
+   * the node selected in the tree, else that of the window's active tab; empty for none.
+   */
+  Optional<FindScope> findScope(TabGroups.Group<Tab> group) {
+    if (group == tabs.main().active() && selected != null) {
+      var scope = switch (selected) {
+        case Node.OfSchema n -> n.schema();
+        case Node.OfDatabase n -> n.database();
+        case Node.OfTable n -> n.table().container();
+        case Node.OfColumn n -> n.column().table().container();
+        default -> null;
+      };
+      if (scope != null) {
+        return Optional.of(new FindScope(selected.id(), scope));
+      }
+    }
+    return switch (group.activeTab()) {
+      case TableTab x -> Optional.of(new FindScope(x.id, x.table.container()));
+      case FindTab x -> Optional.of(new FindScope(x.id, x.scope));
+      case null, default -> Optional.empty();
+    };
+  }
+
+  /**
+   * Opens a console on the database with a definition to read, the part from {@code start} up to
+   * {@code end} selected and the caret there, in a new tab of the window of these tabs; its text
+   * cannot be edited or run, and it is not kept.
+   */
+  void openDefinition(
+      UUID id, String database, String text, int start, int end, TabGroups.Group<Tab> into) {
+    if (profile(id) == null) {
+      return;
+    }
+    // Nothing of it runs: Auto, whatever mode new consoles start in.
+    var console = new ConsoleTab(id, database, ConsoleTab.Mode.AUTO);
+    console.text = text;
+    console.definition = true;
+    console.editor.readOnly(true).select(start, end);
+    tabs.add(into, into.tabs().size(), console);
+  }
+
+  /**
+   * Opens the table's rows filtered by the WHERE, or of a collection the Filter, in a new tab of
+   * the window of these tabs, or in its tab where one is open, in whichever window; the clause goes
+   * through the tab's own filter, which asks about pending edits first and keeps its ORDER BY or
+   * Sort.
+   */
+  void openWhere(UUID id, Table table, String where, TabGroups.Group<Tab> into) {
+    var open = tables(id).stream()
+        .filter(x ->
+            x.table.container().equals(table.container()) && x.table.name().equals(table.name()))
+        .findFirst();
+    var group = into;
+    TableTab tab;
+    if (open.isEmpty()) { // opened here filtered, never read without the filter first
+      tab = TableTab.of(this, id, table);
+      tabs.add(group, group.tabs().size(), tab);
+    } else {
+      tab = open.get();
+      group = tabs.groupOf(tab);
+      tabs.select(group, group.tabs().indexOf(tab));
+      var window = group.window() != null ? group.window() : app.windows().of(app);
+      if (window != null) {
+        window.raise();
+      }
+    }
+    Frame.focusContentSoon(this, group);
+    tab.applyWhere(this, where);
+  }
+
   /** The server monitors of every window, of the connection or of all where it is null. */
   List<MonitorTab> monitors(UUID id) {
     var all = new ArrayList<MonitorTab>();
@@ -1546,17 +1972,29 @@ final class State {
   }
 
   /**
-   * The tabs that may hold uncommitted work (consoles, tables and edited views), of the connection
-   * or all.
+   * What ending the connection's sessions would lose, of the connection or all: as {@link
+   * #guarded}, without the routines' edits, which stay in their tabs.
+   */
+  List<Guard.Guarded> sessions(UUID id) {
+    return guarded(id).stream().filter(g -> !(g instanceof RoutineTab)).toList();
+  }
+
+  /**
+   * What may hold uncommitted work, of the connection or all: consoles, tables, routines and views
+   * with edits not saved, copies of tables that run, and a file that runs in one transaction.
    */
   List<Guard.Guarded> guarded(UUID id) {
     var all = new ArrayList<Guard.Guarded>();
     for (var group : tabs.groups()) {
       for (var tab : group.tabs()) {
-        if (tab instanceof Guard.Guarded g && (id == null || id.equals(g.connectionId()))) {
+        if (tab instanceof Guard.Guarded g && (id == null || g.on(id))) {
           all.add(g);
         }
       }
+    }
+    var run = dialogs.fileRun;
+    if (run != null && (id == null || id.equals(run.connectionId()))) {
+      all.add(run);
     }
     return all;
   }
@@ -1597,7 +2035,27 @@ final class State {
     }
     all.addAll(monitors(id));
     all.addAll(views(id));
+    all.addAll(transfers(id));
+    all.addAll(comparisons(id));
+    all.addAll(routines(id));
+    all.addAll(finds(id));
     close(all);
+  }
+
+  /**
+   * The comparisons of the connection's tables, to close; those that compare a table with one of
+   * them forget it now.
+   */
+  private List<SyncTab> comparisons(UUID id) {
+    var sources = new ArrayList<SyncTab>();
+    for (var sync : syncs(id)) {
+      if (sync.id.equals(id)) {
+        sources.add(sync);
+      } else {
+        sync.forget(this, id);
+      }
+    }
+    return sources;
   }
 
   /** Closes these tabs, in whichever window each is. */
@@ -1616,6 +2074,13 @@ final class State {
     tables(id).forEach(TableTab::stop);
     monitors(id).forEach(m -> m.end(this));
     views(id).forEach(ViewTab::end);
+    dialogs.end(this, id);
+    transfers(id).forEach(x -> x.ended(this, id));
+    syncs(id).forEach(x -> x.end(this));
+    if (dialogs.fileRun != null && dialogs.fileRun.id.equals(id)) {
+      dialogs.fileRun.end(this, "its connection ended");
+    }
+    finds(id).forEach(f -> f.end(this));
     if (dialogs.export != null && dialogs.export.id.equals(id)) {
       dialogs.export.close(this);
     }
@@ -1644,6 +2109,12 @@ final class State {
     for (var view : views(id)) {
       view.connected(this);
     }
+    for (var transfer : transfers(id)) {
+      transfer.connected(this, id);
+    }
+    for (var routine : routines(id)) {
+      routine.connected(this);
+    }
   }
 
   /**
@@ -1662,6 +2133,28 @@ final class State {
     }
     var profile = profile(tab.id);
     return (profile == null ? "" : name(profile) + ": ") + tab.path();
+  }
+
+  /** A comparison's title: its source table's name. */
+  String title(SyncTab tab) {
+    return "Compare " + tab.table.name();
+  }
+
+  /**
+   * A routine tab's title: its routine's name and types, with its schema or database where another
+   * routine tab has the same.
+   */
+  String title(RoutineTab tab) {
+    var same = routines(null).stream()
+        .filter(x -> x != tab && x.name().equals(tab.name()))
+        .toList();
+    return same.isEmpty() ? tab.name() : tab.path() + "." + tab.name();
+  }
+
+  /** A search's title: its connection's name and the schema or database it searches. */
+  String title(FindTab tab) {
+    var profile = profile(tab.id);
+    return (profile == null ? "" : name(profile) + ": ") + "Find in " + tab.place();
   }
 
   /** A server monitor's title: its connection's name. */
@@ -1888,6 +2381,14 @@ final class State {
     consoles(null).forEach(ConsoleTab::close);
     monitors(null).forEach(MonitorTab::close);
     views(null).forEach(ViewTab::close);
+    dialogs.end(this, null);
+    transfers(null).forEach(TransferTab::close);
+    syncs(null).forEach(SyncTab::close);
+    routines(null).forEach(RoutineTab::close);
+    if (dialogs.fileRun != null) {
+      dialogs.fileRun.closeAll(this);
+    }
+    finds(null).forEach(FindTab::close);
     if (dialogs.export != null) {
       dialogs.export.close(this);
     }

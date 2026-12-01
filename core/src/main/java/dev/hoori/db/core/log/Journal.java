@@ -28,6 +28,9 @@ public final class Journal {
 
   public static final String ROLLBACK = "rollback()";
   public static final String CANCEL = "cancel()";
+  public static final String SAVEPOINT = "setSavepoint()";
+  public static final String ROLLBACK_TO_SAVEPOINT = "rollback(savepoint)";
+  public static final String RELEASE_SAVEPOINT = "releaseSavepoint(savepoint)";
 
   private Journal() {}
 
@@ -64,6 +67,45 @@ public final class Journal {
       Function<? super T, Outcome> outcome,
       Call<T, E> call)
       throws E {
+    return sql(provider, purpose, sql, purpose == Purpose.CHANGES, outcome, call);
+  }
+
+  /**
+   * Runs the call that sends the SQL, which writes rows, recorded as {@link #sql} does it, with a
+   * failure's message withheld, as a failed constraint's may quote the row.
+   */
+  public static <T, E extends Exception> T written(
+      Provider provider,
+      Purpose purpose,
+      String sql,
+      Function<? super T, Outcome> outcome,
+      Call<T, E> call)
+      throws E {
+    return sql(provider, purpose, sql, true, outcome, call);
+  }
+
+  /**
+   * Runs the call that sends the SQL with rows of the client, as a {@code COPY … FROM STDIN} does,
+   * recorded as {@link #sql} records it, with a failure's message withheld, as it may quote a row.
+   */
+  public static <T, E extends Exception> T rows(
+      Provider provider,
+      Purpose purpose,
+      String sql,
+      Function<? super T, Outcome> outcome,
+      Call<T, E> call)
+      throws E {
+    return sql(provider, purpose, sql, true, outcome, call);
+  }
+
+  private static <T, E extends Exception> T sql(
+      Provider provider,
+      Purpose purpose,
+      String sql,
+      boolean quotesRows,
+      Function<? super T, Outcome> outcome,
+      Call<T, E> call)
+      throws E {
     if (!RECORDER.isBound()) {
       return call.call();
     }
@@ -75,7 +117,7 @@ public final class Journal {
           if (!masked.equals(sql)) {
             return new Shown(masked, Outcome.WITHHELD);
           }
-          return new Shown(masked, purpose == Purpose.CHANGES ? Outcome.ROW_WITHHELD : null);
+          return new Shown(masked, quotesRows || quotesRows(purpose) ? Outcome.ROW_WITHHELD : null);
         },
         outcome,
         call);
@@ -137,6 +179,11 @@ public final class Journal {
         purpose, null, () -> new Shown(called, Outcome.ROW_WITHHELD), value -> Outcome.DONE, call);
   }
 
+  // Whether a failure of what is sent for the purpose may quote the row it writes.
+  private static boolean quotesRows(Purpose purpose) {
+    return purpose == Purpose.CHANGES || purpose == Purpose.IMPORT;
+  }
+
   /** The call that switches auto-commit, by what it is called. */
   public static String autoCommit(boolean on) {
     return "setAutoCommit(" + on + ")";
@@ -188,6 +235,9 @@ public final class Journal {
   private static void record(Recorder recorder, Entry entry, Outcome outcome) {
     var took = Duration.ofNanos(System.nanoTime() - entry.started());
     try {
+      if (!recorder.taking()) {
+        return;
+      }
       var shown = entry.text().get();
       var ended = shown.withheld() != null && outcome instanceof Outcome.Failed
           ? new Outcome.Failed(shown.withheld())

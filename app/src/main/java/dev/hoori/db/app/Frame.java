@@ -42,6 +42,7 @@ import com.rethinkj.ui.kit.TitleBar;
 import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.kit.Tree;
 import com.rethinkj.ui.window.Windows;
+import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.update.Channel;
@@ -60,6 +61,17 @@ final class Frame {
   private static final String WORKSPACE = "Workspace";
 
   private Frame() {}
+
+  // The dialogs of the main window over it, those open.
+  private static void overlayDialogs(State s, El root) {
+    root.overlay(s.dialogs.deleting == null ? null : deleteDialog(s));
+    root.overlay(s.dialogs.folderDialog == null ? null : s.dialogs.folderDialog.view(s));
+    root.overlay(s.dialogs.queryDialog == null ? null : s.dialogs.queryDialog.view(s));
+    root.overlay(s.dialogs.about ? aboutDialog(s) : null);
+    root.overlay(s.dialogs.dataExport == null ? null : s.dialogs.dataExport.view(s));
+    root.overlay(FileRunDialog.overlay(s));
+    root.overlay(s.dialogs.importing == null ? null : s.dialogs.importing.view(s));
+  }
 
   static El view(State s) {
     Theme t = Theme.CURRENT.get();
@@ -100,7 +112,11 @@ final class Frame {
                 .grow(1)
                 .padding(0, t.space().m(), t.space().m(), 0)))
         .child(StatusBar.statusBar(
-            Arrays.asList(connections(s), uncommitted(s, modal), downloading(s)),
+            Arrays.asList(
+                connections(s),
+                uncommitted(s, modal),
+                downloading(s),
+                FileRunDialog.statusItem(s, modal)),
             s.message == null ? null : StatusBar.text(s.message).key("message"),
             List.of(
                 s.logPanel.toggle(s, modal),
@@ -112,10 +128,7 @@ final class Frame {
           .overlay(s.dialogs.dialog.driverDialog(s))
           .overlay(s.dialogs.dialog.question(s));
     }
-    root.overlay(s.dialogs.deleting == null ? null : deleteDialog(s));
-    root.overlay(s.dialogs.folderDialog == null ? null : s.dialogs.folderDialog.view(s));
-    root.overlay(s.dialogs.queryDialog == null ? null : s.dialogs.queryDialog.view(s));
-    root.overlay(s.dialogs.about ? aboutDialog(s) : null);
+    overlayDialogs(s, root);
     root.overlay(asked);
     root.overlay(question);
     root.overlay(confirmation);
@@ -152,7 +165,10 @@ final class Frame {
         || s.dialogs.deleting != null
         || s.dialogs.folderDialog != null
         || s.dialogs.queryDialog != null
-        || s.dialogs.about;
+        || s.dialogs.about
+        || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
+        || s.dialogs.dataExport != null
+        || s.dialogs.importing != null;
   }
 
   /**
@@ -235,6 +251,32 @@ final class Frame {
                 x.view == null ? Glyphs.VIEW : Glyphs.table(x.view.kind()),
                 ConnectionColors.hue(s.color(x.id)),
                 x.busy());
+          case TransferTab x ->
+            new Tabs.Tab(s.title(x))
+                .icon(Symbol.COPY)
+                .hue(ConnectionColors.hue(s.color(x.id())))
+                .busy(x.busy());
+          case SyncTab x ->
+            new Tabs.Tab(s.title(x))
+                .icon(Symbol.ARROW_SYNC)
+                .hue(ConnectionColors.hue(s.color(x.id)))
+                .busy(x.busy());
+          // What is edited and not saved: the tab's dot.
+          case RoutineTab x ->
+            new Tabs.Tab(
+                s.title(x),
+                true,
+                x.atStake(Guard.Scope.BOTH),
+                x.routine != null && x.routine.kind() == Routine.Kind.PROCEDURE
+                    ? Symbol.CODE
+                    : Symbol.MATH_FORMULA,
+                ConnectionColors.hue(s.color(x.id)),
+                x.busy());
+          case FindTab x ->
+            new Tabs.Tab(s.title(x))
+                .icon(Symbol.SEARCH)
+                .hue(ConnectionColors.hue(s.color(x.id)))
+                .busy(x.busy());
         },
         tab -> switch (tab) {
           case null -> group == s.tabs.main().active() ? welcome(s, group) : null;
@@ -242,6 +284,10 @@ final class Frame {
           case ConsoleTab x -> x.view(s, app);
           case MonitorTab x -> x.view(s, app);
           case ViewTab x -> x.content(s, app);
+          case TransferTab x -> x.view(s);
+          case SyncTab x -> x.view(s, app);
+          case RoutineTab x -> x.view(s, app);
+          case FindTab x -> x.view(s, app);
         });
   }
 
@@ -400,6 +446,10 @@ final class Frame {
       case ConsoleTab x -> s.title(x);
       case MonitorTab x -> s.title(x);
       case ViewTab x -> s.title(x);
+      case TransferTab x -> s.title(x);
+      case SyncTab x -> s.title(x);
+      case RoutineTab x -> s.title(x);
+      case FindTab x -> s.title(x);
     };
   }
 
@@ -450,6 +500,10 @@ final class Frame {
       case ConsoleTab x -> x.id;
       case MonitorTab x -> x.id;
       case ViewTab x -> x.id;
+      case TransferTab x -> x.id();
+      case SyncTab x -> x.id;
+      case RoutineTab x -> x.id;
+      case FindTab x -> x.id;
     };
   }
 
@@ -567,12 +621,20 @@ final class Frame {
     return questioned != null ? questioned.tab().question(s) : null;
   }
 
-  /** The question a tab of the window asks about what may be open in it, or null. */
+  /**
+   * The question a tab of the window asks about what may be open in it, or null; a file's run
+   * asks in the main window.
+   */
   private static Guard.Pending.Question questioned(State s, TabGroups.Group<Tab> group) {
     return s.guard.pending instanceof Guard.Pending.Question question
-            && s.tabs.groupOf((Tab) question.tab()) == group
+            && group(s, question.tab()) == group
         ? question
         : null;
+  }
+
+  // The tabs of the window where what is guarded asks.
+  private static TabGroups.Group<Tab> group(State s, Guard.Guarded guarded) {
+    return guarded instanceof Tab tab ? s.tabs.groupOf(tab) : s.tabs.main().active();
   }
 
   /**
@@ -588,6 +650,8 @@ final class Frame {
             && (console.confirming != null || console.preview != null || console.history != null)
         || group.activeTab() instanceof MonitorTab monitor && monitor.asked != null
         || group.activeTab() instanceof ViewTab view && view.asked != null
+        || group.activeTab() instanceof SyncTab sync && sync.preview != null
+        || group.activeTab() instanceof RoutineTab routine && routine.asked != null
         || s.catalog.asks(s, group);
   }
 
@@ -601,6 +665,12 @@ final class Frame {
     }
     if (group.activeTab() instanceof ViewTab view) {
       return view.preview(s, app(s, group));
+    }
+    if (group.activeTab() instanceof SyncTab sync) {
+      return sync.previewDialog(s, app(s, group));
+    }
+    if (group.activeTab() instanceof RoutineTab routine) {
+      return routine.dialog(s, app(s, group));
     }
     if (group.activeTab() instanceof TableTab table) {
       El document = table.documentView(s, app(s, group));
@@ -1005,38 +1075,68 @@ final class Frame {
     }
     int consoles = 0;
     int tables = 0;
+    int routines = 0;
     int views = 0;
+    int copies = 0;
+    boolean run = false;
     for (var tab : tabs) {
       switch (tab) {
         case ConsoleTab _ -> consoles++;
         case TableTab _ -> tables++;
+        case RoutineTab _ -> routines++;
         case ViewTab _ -> views++;
+        case TransferTab _ -> copies++;
+        case FileRunDialog _ -> run = true;
       }
     }
     var first = tabs.getFirst();
-    boolean asking = modal || asks(s, s.tabs.groupOf((Tab) first));
+    boolean asking = modal || asks(s, group(s, first));
     return StatusBar.item(
             Badge.Kind.WARNING,
             Symbol.LOCK_OPEN,
-            uncommitted(consoles, tables, views),
+            uncommitted(consoles, tables, routines, views, copies, run),
             asking ? null : () -> first.show(s))
         .key("uncommitted");
   }
 
-  /** What the consoles, tables and views that may hold uncommitted work say. */
-  private static String uncommitted(int consoles, int tables, int views) {
-    int n = consoles + tables + views;
-    if (consoles == n) {
+  /**
+   * What the consoles, tables, routines, views, copies of tables and a file's run that may hold
+   * uncommitted work, or run, say.
+   */
+  private static String uncommitted(
+      int consoles, int tables, int routines, int views, int copies, boolean run) {
+    int n = consoles + tables + routines + views + copies;
+    if (n == 0) {
+      return "A file that runs in one transaction holds uncommitted work";
+    }
+    var alike = run ? null : alike(n, consoles, tables, routines, views, copies);
+    if (alike != null) {
+      return alike;
+    }
+    return n + (n == 1 ? " tab" : " tabs") + (run ? " and a file's run" : "")
+        + " may hold uncommitted work";
+  }
+
+  // What the n tabs at stake say where all of them are of one kind; null where they are not.
+  private static String alike(
+      int n, int consoles, int tables, int routines, int views, int copies) {
+    if (n == consoles) {
       return consoles + (consoles == 1 ? " console may" : " consoles may")
           + " hold uncommitted work";
     }
-    if (tables == n) {
+    if (n == tables) {
       return tables + (tables == 1 ? " table has" : " tables have") + " uncommitted changes";
     }
-    if (views == n) {
+    if (n == routines) {
+      return routines + (routines == 1 ? " routine has" : " routines have") + " unsaved edits";
+    }
+    if (n == views) {
       return views + (views == 1 ? " view has" : " views have") + " edits not saved";
     }
-    return n + " tabs may hold uncommitted work";
+    if (n == copies) {
+      return copies == 1 ? "A copy of tables runs" : copies + " copies of tables run";
+    }
+    return null;
   }
 
   /** The version that runs, its authors, license and website. */
@@ -1083,10 +1183,15 @@ final class Frame {
   static List<Menu.Item> menus(State s, TabGroups.Group<Tab> group, boolean modal) {
     var palette = s.palette(group);
     var console = s.consoleFor(group);
+    var copied = s.transferFor(group);
+    var find = s.findScope(group);
     var exported = s.exportFor(group);
     var viewed = s.viewFor(group);
+    var compare = modal ? null : s.compareFor(group);
     // What opens a dialog of the main window waits for the one open there, from every window.
     boolean free = !mainDialog(s);
+    var export = s.dataExportFor(group);
+    var into = s.importFor(group);
     Runnable close = group.activeTab() == null ? null : () -> s.closeTab(group);
     boolean several = group.tabs().size() > 1;
     boolean tree =
@@ -1111,6 +1216,35 @@ final class Frame {
                         "Server monitor",
                         console == null ? null : () -> s.openMonitor(console, group))
                     .icon(Symbol.SERVER),
+                Menu.item(CatalogTree.EXPORT, free && export != null ? inMain(s, export) : null)
+                    .icon(Symbol.ARROW_EXPORT_LTR),
+                Menu.item(CatalogTree.IMPORT, free && into != null ? inMain(s, into) : null)
+                    .icon(Symbol.ARROW_IMPORT),
+                Menu.item(
+                        "Copy tables…",
+                        copied == null
+                            ? null
+                            : () -> s.openTransfer(copied.id(), copied.container(), group))
+                    .icon(Symbol.COPY),
+                Menu.item(
+                        SyncTab.COMPARE_DATA,
+                        compare == null
+                            ? null
+                            : () -> s.openSync(compare.id(), compare.table(), group))
+                    .icon(Symbol.ARROW_SYNC),
+                Menu.item(
+                        "Run SQL file…",
+                        free && console != null && s.canRunFile(console)
+                            ? inMain(s, () -> s.openFileRun(console, ""))
+                            : null)
+                    .icon(Symbol.DOCUMENT),
+                Menu.item(
+                        "Find…",
+                        find.isEmpty()
+                            ? null
+                            : () -> s.openFind(find.get().id(), find.get().scope(), group))
+                    .icon(Symbol.SEARCH)
+                    .shortcut(Key.CONTROL | Key.SHIFT, "F"),
                 Menu.item(
                         "Export to SQL…",
                         free && exported != null
@@ -1224,7 +1358,10 @@ final class Frame {
         || s.dialogs.queryDialog != null
         || s.dialogs.about
         || s.dialogs.driverList != null
+        || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
         || s.dialogs.export != null
+        || s.dialogs.dataExport != null
+        || s.dialogs.importing != null
         || asks(s, s.tabs.main().active());
   }
 

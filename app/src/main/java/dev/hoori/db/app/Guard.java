@@ -8,18 +8,28 @@ import java.util.UUID;
 
 /**
  * The one act in the app that may wait, a part of the state: while a tab asks what becomes of
- * what is at stake in it, or once the act is armed and locks tabs of its connections. Only the
- * app's thread uses it.
+ * what is at stake in it, or a file that runs in one transaction asks before it is cancelled, or
+ * once the act is armed and locks tabs of its connections. Only the app's thread uses it.
  */
 final class Guard {
 
   Pending pending; // the one act that waits, or null
 
-  /** A tab that may hold uncommitted work and asks before an act discards or ends it. */
-  sealed interface Guarded permits ConsoleTab, TableTab, ViewTab {
+  /**
+   * A tab that may hold uncommitted work, or does work that must not end unasked, and asks before
+   * an act discards or ends it, as a routine's or a view's edits not saved, or the run of a file in
+   * one transaction, which asks in the main window.
+   */
+  sealed interface Guarded
+      permits ConsoleTab, TableTab, RoutineTab, ViewTab, FileRunDialog, TransferTab {
 
     /** The connection this tab belongs to, for {@link Pending.Locked}. */
     UUID connectionId();
+
+    /** Whether the tab works on the connection, as the one it belongs to or another. */
+    default boolean on(UUID id) {
+      return id.equals(connectionId());
+    }
 
     /** Whether something within {@code scope} is at stake on this tab. */
     boolean atStake(Scope scope);
@@ -146,9 +156,14 @@ final class Guard {
       case Pending.Locked locked -> s.tell(locked.what() + ": that comes first.");
       case Pending.Question question -> {
         s.tell(
-            question.tab() instanceof ConsoleTab
-                ? "A question about a console's transaction waits for its answer."
-                : "A question about uncommitted changes waits for its answer.");
+            switch (question.tab()) {
+              case ConsoleTab _ -> "A question about a console's transaction waits for its answer.";
+              case TableTab _ -> "A question about uncommitted changes waits for its answer.";
+              case RoutineTab _ -> "A question about a routine's edits waits for its answer.";
+              case ViewTab _ -> "A question about a view's edits waits for its answer.";
+              case FileRunDialog _ -> "A question about a file's run waits for its answer.";
+              case TransferTab _ -> "A question about a copy of tables waits for its answer.";
+            });
         question.tab().show(s);
       }
     }
@@ -172,7 +187,7 @@ final class Guard {
   String locked(Guarded tab) {
     return pending instanceof Pending.Locked locked
             && (locked.scope() == null
-                || tab.connectionId() != null && locked.scope().contains(tab.connectionId())
+                || locked.scope().stream().anyMatch(tab::on)
                 || tab instanceof ConsoleTab c
                     && c.queryId != null
                     && locked.scope().contains(c.queryId))

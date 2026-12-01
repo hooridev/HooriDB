@@ -123,12 +123,13 @@ class PaletteTest {
             "File: New folder…",
             "File: New console",
             "File: Server monitor",
-            "File: Export to SQL…",
-            "File: New view…",
-            "File: View definition",
-            "File: Settings…",
-            // The rows that fit: View's, Go's and Help's come after.
-            "File: Close tab")),
+            "File: Export data…",
+            "File: Import data…",
+            "File: Copy tables…",
+            "File: Run SQL file…",
+            "File: Find…",
+            // The rows that fit: the rest of File's, View's, Go's and Help's come after.
+            "File: Export to SQL…")),
         all.toString());
     for (var removed : List.of(
         "View: System theme",
@@ -138,26 +139,41 @@ class PaletteTest {
         "Help: Nightly updates")) {
       assertFalse(all.contains(removed), all.toString());
     }
-    assertTrue(option(open, "File: Settings…").contains("\"Ctrl+,\""), open);
     // Disabled in the menu, disabled here: no tab is open, and nothing is selected for a console.
-    assertTrue(line(open, "label=\"File: Close tab\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: New console\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: Server monitor\"").contains("disabled"), open);
+    assertTrue(line(open, "label=\"File: Run SQL file…\"").contains("disabled"), open);
+    assertTrue(line(open, "label=\"File: Find…\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: Export to SQL…\"").contains("disabled"), open);
-    assertTrue(line(open, "label=\"File: New view…\"").contains("disabled"), open);
-    assertTrue(line(open, "label=\"File: View definition\"").contains("disabled"), open);
     c.run(
         app,
-        "type \"go to\"\nframe\nsnap go-to\n"
-            + "key A control\ntype \"theme\"\nframe\nsnap no-theme\n"
+        "type \"theme\"\nframe\nsnap no-theme\n"
             + "key A control\ntype \"updates\"\nframe\nsnap no-updates\n"
-            + "key A control\ntype \"command p\"\nframe\nsnap palette\n"
+            + "key A control\ntype \"go to table\"\nframe\nsnap go\n"
+            + "key A control\ntype \"command pal\"\nframe\nsnap palette-row\n"
+            + "key A control\ntype \"close tab\"\nframe\nsnap close-row\n"
+            + "key A control\ntype \"settings\"\nframe\nsnap settings-row\n"
+            + "key A control\ntype \"new view\"\nframe\nsnap new-view-row\n"
+            + "key A control\ntype \"view definition\"\nframe\nsnap definition-row\n"
             + "key A control\ntype \"statement l\"\nframe\nsnap log\nkey Enter\n" + SHOWN
             + "snap ran\n");
-    var goTo = c.tree("go-to");
-    assertTrue(option(goTo, "Go: Go to table…").contains("\"Ctrl+P\""), goTo);
-    var palette = c.tree("palette");
-    assertTrue(option(palette, "View: Command palette…").contains("\"Ctrl+Shift+P\""), palette);
+    assertTrue(option(c.tree("go"), "Go: Go to table…").contains("\"Ctrl+P\""), c.tree("go"));
+    assertTrue(
+        option(c.tree("palette-row"), "View: Command palette…").contains("\"Ctrl+Shift+P\""),
+        c.tree("palette-row"));
+    assertTrue(
+        option(c.tree("settings-row"), "File: Settings…").contains("\"Ctrl+,\""),
+        c.tree("settings-row"));
+    // Disabled in the menu, disabled here: no tab is open, and nothing is selected.
+    assertTrue(
+        line(c.tree("new-view-row"), "label=\"File: New view…\"").contains("disabled"),
+        c.tree("new-view-row"));
+    assertTrue(
+        line(c.tree("definition-row"), "label=\"File: View definition\"").contains("disabled"),
+        c.tree("definition-row"));
+    assertTrue(
+        line(c.tree("close-row"), "label=\"File: Close tab\"").contains("disabled"),
+        c.tree("close-row"));
     assertFalse(
         line(c.tree("log"), "label=\"View: Statement log\"").contains("disabled"), c.tree("log"));
     assertEquals(List.of(), options(c.tree("no-theme")), c.tree("no-theme"));
@@ -554,7 +570,9 @@ class PaletteTest {
         app,
         ConnectionsTest.ADD_CONNECTION + SHOWN
             + "press role=textbox label=\"Name\"\ntype \"half done\"\nframe\n"
-            + "window \"customers\"\n" + PALETTE + "snap all\ntype \"new connection\"\nframe\n"
+            // Drivers comes after the rows that fit: found by its name.
+            + "window \"customers\"\n" + PALETTE + "type \"drivers\"\nframe\nsnap all\n"
+            + "key A control\ntype \"new connection\"\nframe\n"
             + "snap asked\nkey Enter\n" + SHOWN + "window main\nframe\nsnap main\n");
     var dialog = app.state().dialogs.dialog;
     var asked = c.tree("customers-asked");
@@ -594,12 +612,13 @@ class PaletteTest {
                 ? ConsoleHistoryTest.HISTORY
                 : ConsoleTest.type(ConsoleConfirmationTest.WIPE) + ConsoleTest.RUN + SHOWN)
             + "window \"customers\"\n" + PALETTE + "snap palette\n"
-            // About comes after the rows that fit: found by its name.
+            // Drivers and About come after the rows that fit: found by their names.
+            + "type \"drivers\"\nframe\nsnap drivers\nkey A control\n"
             + "type \"About\"\nframe\nsnap about\nwindow main\nframe\nsnap main\n");
     var palette = c.tree("customers-palette");
-    for (var command : List.of("File: New connection…", "File: Drivers…")) {
-      assertTrue(line(palette, "label=\"" + command + "\"").contains("disabled"), palette);
-    }
+    assertTrue(line(palette, "label=\"File: New connection…\"").contains("disabled"), palette);
+    var drivers = c.tree("customers-drivers");
+    assertTrue(line(drivers, "label=\"File: Drivers…\"").contains("disabled"), drivers);
     var about = c.tree("customers-about");
     assertTrue(line(about, "label=\"Help: About HooriDB\"").contains("disabled"), about);
     var main = c.tree("main");
