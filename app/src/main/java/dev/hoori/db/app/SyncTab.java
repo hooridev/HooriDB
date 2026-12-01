@@ -335,6 +335,12 @@ final class SyncTab implements Tab {
     switch (applied.outcome()) {
       case Changes.Outcome.Committed _ -> {
         say(s, "Wrote " + count(applied.written(), CHANGE) + " to " + table(target) + ".");
+        // The target's tabs that hold no edits read what was written.
+        for (var tab : s.tables(target.id())) {
+          if (tab.table.equals(target.table()) && !tab.atStake()) {
+            tab.open(s, true);
+          }
+        }
         if (compareAfter) {
           compare(s);
         }

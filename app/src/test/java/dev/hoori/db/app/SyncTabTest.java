@@ -216,6 +216,22 @@ class SyncTabTest {
   }
 
   @Test
+  void theTargetsOpenTabReadsWhatWasWritten() throws Exception {
+    var app = compared(SHOP);
+    c.run(app, "press role=treeitem label=\"orders_copy\"\nkey Enter\nframe\n" + SETTLE);
+    assertEquals(1, app.state().tables(SHOP.id()).size());
+    c.run(app, "key PageUp control\nframe\nadvance 1\nframe\n" + COMPARE);
+    long reads =
+        c.servers.calls.stream().filter(x -> x.startsWith("read " + COPY + " ")).count();
+    c.run(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\n");
+    c.run(app, "press role=button label=\"Apply\"\nframe\nadvance 1\nframe\n" + SETTLE);
+    c.run(app, "frame\nframe\n" + SETTLE);
+    assertTrue(
+        c.servers.calls.stream().filter(x -> x.startsWith("read " + COPY + " ")).count() > reads,
+        c.servers.calls.toString());
+  }
+
+  @Test
   void aReadOnlyTargetIsComparedButNotChanged() throws Exception {
     var app = compared(SHOP.withReadOnly(true));
     c.run(app, COMPARE + "snap read-only\n");
