@@ -530,18 +530,9 @@ final class TransferTab implements Tab, Guard.Guarded {
     if (checked().isEmpty()) {
       return "Check the tables to copy.";
     }
-    if (source.same(s, target)) {
-      // A table may go beside itself, under another name, but none into itself or one read.
-      var read = names(checked());
-      var into = checked().stream()
-          .map(t -> targetName(t.name()))
-          .filter(name -> read.stream().anyMatch(name::equalsIgnoreCase))
-          .findFirst();
-      if (into.isPresent()) {
-        return "The source and the target are the same: choose another target database"
-            + (target.schemas == null || target.schemas.isEmpty() ? "" : " or schema")
-            + ", or give " + into.get() + " a name in the target that no table copied has.";
-      }
+    var into = source.same(s, target) ? intoRead() : null;
+    if (into != null) {
+      return into;
     }
     var taken = new HashSet<String>();
     for (var table : checked()) {
@@ -551,6 +542,20 @@ final class TransferTab implements Tab, Guard.Guarded {
       }
     }
     return null;
+  }
+
+  // Where the source and the target are the same, why a table would go into itself or into one
+  // the copy reads; null where none would. A table may go beside itself, under another name.
+  private String intoRead() {
+    var read = names(checked());
+    var into = checked().stream()
+        .map(t -> targetName(t.name()))
+        .filter(name -> read.stream().anyMatch(name::equalsIgnoreCase))
+        .findFirst();
+    return into.map(name -> "The source and the target are the same: choose another target"
+            + " database" + (target.schemas == null || target.schemas.isEmpty() ? "" : " or schema")
+            + ", or give " + name + " a name in the target that no table copied has.")
+        .orElse(null);
   }
 
   // What of the end stands in the way of a copy, or null.

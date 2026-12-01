@@ -165,11 +165,17 @@ class TransferTabTest {
   @Test
   void aTableGoesUnderAnotherNameAlsoBesideItself() throws Exception {
     var app = opened(MARIA);
-    c.run(
-        app,
-        "press role=checkbox label=\"stock\"\nframe\nsnap same\n"
-            + "press role=textbox label=\"items in the target\"\nframe\n"
-            + "key A control\ntype \"items_copy\"\nframe\nsnap named\n");
+    c.run(app, """
+        press role=checkbox label="stock"
+        frame
+        snap same
+        press role=textbox label="items in the target"
+        frame
+        key A control
+        type "items_copy"
+        frame
+        snap named
+        """);
     assertTrue(c.tree("same").contains("The source and the target are the same"), c.tree("same"));
     var named = c.tree("named");
     assertFalse(named.contains("The source and the target are the same"), named);

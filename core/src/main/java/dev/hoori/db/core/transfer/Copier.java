@@ -98,6 +98,8 @@ public final class Copier {
   static final String SELF = "Its rows refer to rows of their own table, and are written in the"
       + " order of its key, so that a row that refers to a later one fails.";
 
+  private static final String ROLLBACK_FAILED = " Rolling it back failed: ";
+
   private final Transfer transfer;
   private final Source source;
   private final Target target;
@@ -171,12 +173,7 @@ public final class Copier {
       stage = Stage.CANCELLED;
       unfinished();
       uncheckedLeft();
-      tables.replaceAll(table -> table.state() == State.WAITING
-              || table.state() == State.CREATING
-              || table.state() == State.EMPTYING
-              || table.state() == State.COPYING
-          ? table.with(State.CANCELLED)
-          : table.state() == State.FINISHING ? table.with(State.COPIED) : table);
+      tables.replaceAll(Copier::cancelled);
     } catch (Exception e) {
       // The session itself failed, as where it cannot be put in the state a copy needs, or a
       // table's rollback failed.
@@ -192,6 +189,16 @@ public final class Copier {
       }
     }
     return tell();
+  }
+
+  // The table as the run's cancel leaves it: what had not ended is cancelled, and what was being
+  // finished keeps its rows.
+  private static Entry cancelled(Entry table) {
+    return switch (table.state()) {
+      case WAITING, CREATING, EMPTYING, COPYING -> table.with(State.CANCELLED);
+      case FINISHING -> table.with(State.COPIED);
+      default -> table;
+    };
   }
 
   // Readies the sessions, reads what the tables need, and copies them, or stops at a failure.
@@ -303,32 +310,16 @@ public final class Copier {
   // The plan of the copy, or of the table to create its definition, or why it cannot be copied.
   private String plan(Transfer.Copy copy)
       throws QueryException, CatalogException, InterruptedException {
-    if (same && path(copy.from()).equals(path(copy.to()))) {
-      return "The source and the target are the same table, which would be read as it is written.";
-    }
-    if (same) {
-      for (var other : transfer.copies()) {
-        if (path(other.from()).equals(path(copy.to()))) {
-          return ofTarget(copy) + " is " + other.from().name()
-              + " of the source, which the run reads, and would change before it is read.";
-        }
-      }
+    var read = readWhereWritten(copy);
+    if (read != null) {
+      return read;
     }
     var shape = shape(copy.to());
     if (shape != null) {
       exist.add(copy.to());
     }
     if (shape == null || transfer.tables() == Transfer.Tables.DROP_AND_CREATE) {
-      try {
-        definitions.put(copy, source.definition(copy.from(), placement(copy)));
-      } catch (QueryException e) {
-        if (cancelled(e)) {
-          throw e;
-        }
-        return (shape == null ? "The target has no table " + copy.to().name() + ", and its" : "Its")
-            + " definition could not be read to create it: " + why(e);
-      }
-      return null;
+      return define(copy, shape == null);
     }
     var problem = fit(copy, shape);
     if (problem != null) {
@@ -338,6 +329,39 @@ public final class Copier {
       return ofTarget(copy) + " has rows, which the run was to stop at.";
     }
     return null;
+  }
+
+  // Why the copy would write a table that the run reads, on the same server and database; null
+  // where it does not.
+  private String readWhereWritten(Transfer.Copy copy) {
+    if (!same) {
+      return null;
+    }
+    if (path(copy.from()).equals(path(copy.to()))) {
+      return "The source and the target are the same table, which would be read as it is written.";
+    }
+    for (var other : transfer.copies()) {
+      if (path(other.from()).equals(path(copy.to()))) {
+        return ofTarget(copy) + " is " + other.from().name()
+            + " of the source, which the run reads, and would change before it is read.";
+      }
+    }
+    return null;
+  }
+
+  // Reads the definition of the table to create; why it could not be read, or null.
+  private String define(Transfer.Copy copy, boolean missing)
+      throws QueryException, CatalogException, InterruptedException {
+    try {
+      definitions.put(copy, source.definition(copy.from(), placement(copy)));
+      return null;
+    } catch (QueryException e) {
+      if (cancelled(e)) {
+        throw e;
+      }
+      return (missing ? "The target has no table " + copy.to().name() + ", and its" : "Its")
+          + " definition could not be read to create it: " + why(e);
+    }
   }
 
   // Where the copy's table goes, with the names in the target of the tables copied with it from
@@ -547,8 +571,7 @@ public final class Copier {
             : "Its table could not be created: ")
         + why(e);
     if (unended != null) {
-      tables.set(
-          index, table.with(State.FAILED, problem + " Rolling it back failed: " + why(unended)));
+      tables.set(index, table.with(State.FAILED, problem + ROLLBACK_FAILED + why(unended)));
       rethrow(unended);
     }
     tables.set(index, table.with(State.FAILED, problem));
@@ -567,10 +590,10 @@ public final class Copier {
     var all = true;
     // The indexes of all tables first, so that a foreign key finds the unique index it refers to,
     // also one of a table that comes later.
-    for (var keys : List.of(false, true)) {
+    for (var withKeys : List.of(false, true)) {
       for (var i = 0; i < tables.size(); i++) {
         if (created.contains(tables.get(i).copy().to())) {
-          all &= finish(i, keys);
+          all &= finish(i, withKeys);
         }
       }
     }
@@ -581,18 +604,9 @@ public final class Copier {
   private boolean finish(int index, boolean keys)
       throws Cancel, QueryException, CatalogException, InterruptedException {
     var table = tables.get(index);
-    var definition = definitions.get(table.copy());
-    var statements = new ArrayList<String>();
-    if (keys) {
-      statements.addAll(definition.keys());
-      statements.addAll(definition.afterRows());
-    } else {
-      statements.addAll(definition.indexes());
-    }
+    var statements = finishing(definitions.get(table.copy()), keys);
     if (statements.isEmpty()) {
-      if (keys && table.state() != State.FAILED) {
-        finished.add(table.copy().to());
-      }
+      done(table, keys);
       return true;
     }
     if (table.state() == State.COPIED) {
@@ -602,9 +616,7 @@ public final class Copier {
       target.execute(table.copy().to(), statements);
       target.commit();
       tables.set(index, table);
-      if (keys && table.state() != State.FAILED) {
-        finished.add(table.copy().to());
-      }
+      done(table, keys);
       tell();
       return true;
     } catch (InterruptedException e) {
@@ -612,6 +624,24 @@ public final class Copier {
       return notFinished(index, table, e);
     } catch (QueryException | CatalogException | RuntimeException e) {
       return notFinished(index, table, e);
+    }
+  }
+
+  // The statements that add the definition's indexes, or its foreign keys and what follows its
+  // rows.
+  private static List<String> finishing(Definition definition, boolean keys) {
+    if (!keys) {
+      return definition.indexes();
+    }
+    var statements = new ArrayList<>(definition.keys());
+    statements.addAll(definition.afterRows());
+    return statements;
+  }
+
+  // The table's keys were added, and with them all it is to have, unless it failed before.
+  private void done(Entry table, boolean keys) {
+    if (keys && table.state() != State.FAILED) {
+      finished.add(table.copy().to());
     }
   }
 
@@ -628,8 +658,7 @@ public final class Copier {
       problem = table.problem() + " " + problem;
     }
     if (unended != null) {
-      tables.set(
-          index, table.with(State.FAILED, problem + " Rolling it back failed: " + why(unended)));
+      tables.set(index, table.with(State.FAILED, problem + ROLLBACK_FAILED + why(unended)));
       rethrow(unended);
     }
     tables.set(index, table.with(State.FAILED, problem));
@@ -891,8 +920,7 @@ public final class Copier {
     if (unended != null) {
       // What it wrote since its last commit may still be in the session, which the next table's
       // commit would keep: the run stops, as where the session failed.
-      tables.set(
-          index, left.with(State.FAILED, problem + " Rolling it back failed: " + why(unended)));
+      tables.set(index, left.with(State.FAILED, problem + ROLLBACK_FAILED + why(unended)));
       rethrow(unended);
     }
     tables.set(index, left.with(State.FAILED, problem));
@@ -907,26 +935,30 @@ public final class Copier {
   private void check(int index, Table table)
       throws QueryException, CatalogException, InterruptedException {
     for (var key : keys) {
-      if (!key.table().equals(table)) {
-        continue;
-      }
-      if (later(index, key.referenced())) {
+      if (key.table().equals(table) && later(index, key.referenced())) {
         unresolved.add(key);
-        continue;
+      } else if (key.table().equals(table)) {
+        checked(key);
       }
-      var unmatched = target.unmatched(key);
-      if (unmatched > 0) {
-        throw QueryException.of(
-            QueryException.Failure.OTHER,
-            String.format(
-                Locale.ROOT,
-                "%,d of its rows refer by the foreign key %s to rows that %s does not have,"
-                    + " which the server did not check as its checks of foreign keys were off"
-                    + " for them.",
-                unmatched,
-                key.name(),
-                key.referenced().name()));
-      }
+    }
+  }
+
+  // Fails the table of the key, whose rows were written with the checks off, where one refers to
+  // no row.
+  private void checked(ForeignKey key)
+      throws QueryException, CatalogException, InterruptedException {
+    var unmatched = target.unmatched(key);
+    if (unmatched > 0) {
+      throw QueryException.of(
+          QueryException.Failure.OTHER,
+          String.format(
+              Locale.ROOT,
+              "%,d of its rows refer by the foreign key %s to rows that %s does not have,"
+                  + " which the server did not check as its checks of foreign keys were off"
+                  + " for them.",
+              unmatched,
+              key.name(),
+              key.referenced().name()));
     }
   }
 

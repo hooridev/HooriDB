@@ -259,40 +259,69 @@ public record SqlTarget(
       }
     }
     var into = insertInto(table, columns);
-    if (transactional) {
-      var savepoint = Transactions.savepoint(connection, provider, Purpose.TRANSFER);
-      try {
-        var written = insertAll(into, columns.size(), rows);
-        Transactions.release(connection, provider, Purpose.TRANSFER, savepoint);
-        return new Written(written, List.of());
-      } catch (QueryException e) {
-        if (!ofRow(e)) {
-          throw e;
-        }
-        Transactions.rollBack(connection, provider, Purpose.TRANSFER, savepoint);
-      }
+    var all = transactional ? wroteAll(into, columns.size(), rows) : -1;
+    if (all >= 0) {
+      return new Written(all, List.of());
     }
     long written = 0;
     var refused = new ArrayList<Refused>();
     for (var i = 0; i < rows.size(); i++) {
-      var each =
-          transactional ? Transactions.savepoint(connection, provider, Purpose.TRANSFER) : null;
-      try {
-        written += insert(into, columns.size(), List.of(rows.get(i)));
-        if (each != null) {
-          Transactions.release(connection, provider, Purpose.TRANSFER, each);
-        }
-      } catch (QueryException e) {
-        if (!ofRow(e)) {
-          throw e;
-        }
-        if (each != null) {
-          Transactions.rollBack(connection, provider, Purpose.TRANSFER, each);
-        }
-        refused.add(new Refused(i, e.detail().isEmpty() ? e.getMessage() : e.detail()));
+      var failure = transactional
+          ? insertOne(into, columns.size(), rows.get(i))
+          : insertAlone(into, columns.size(), rows.get(i));
+      if (failure == null) {
+        written++;
+      } else {
+        refused.add(
+            new Refused(i, failure.detail().isEmpty() ? failure.getMessage() : failure.detail()));
       }
     }
     return new Written(written, refused);
+  }
+
+  // Inserts the rows within a savepoint; how many went in, or -1 where the server refused one and
+  // the savepoint undid them. A failure not of a row is thrown.
+  private long wroteAll(String into, int columns, List<List<Object>> rows) throws QueryException {
+    var savepoint = Transactions.savepoint(connection, provider, Purpose.TRANSFER);
+    try {
+      var written = insertAll(into, columns, rows);
+      Transactions.release(connection, provider, Purpose.TRANSFER, savepoint);
+      return written;
+    } catch (QueryException e) {
+      if (!ofRow(e)) {
+        throw e;
+      }
+      Transactions.rollBack(connection, provider, Purpose.TRANSFER, savepoint);
+      return -1;
+    }
+  }
+
+  // Inserts the row within a savepoint of its own; the server's refusal of it, or null.
+  private QueryException insertOne(String into, int columns, List<Object> row)
+      throws QueryException {
+    var savepoint = Transactions.savepoint(connection, provider, Purpose.TRANSFER);
+    var failure = insertAlone(into, columns, row);
+    if (failure == null) {
+      Transactions.release(connection, provider, Purpose.TRANSFER, savepoint);
+    } else {
+      Transactions.rollBack(connection, provider, Purpose.TRANSFER, savepoint);
+    }
+    return failure;
+  }
+
+  // Inserts the row in a statement of its own; the server's refusal of it, or null. A failure not
+  // of a row is thrown.
+  private QueryException insertAlone(String into, int columns, List<Object> row)
+      throws QueryException {
+    try {
+      insert(into, columns, List.of(row));
+      return null;
+    } catch (QueryException e) {
+      if (!ofRow(e)) {
+        throw e;
+      }
+      return e;
+    }
   }
 
   // Whether the failure may be the row's, as an import tells them apart: not one of the session

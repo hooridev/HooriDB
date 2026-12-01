@@ -3093,13 +3093,13 @@ final class FakeServers implements Servers {
             Table t, List<String> columns, List<List<Object>> rows, boolean transactional)
             throws QueryException {
           var path = path(t);
-          var refusing = refusedValues.getOrDefault(path, java.util.Set.of());
+          var refusals = refusedValues.getOrDefault(path, java.util.Set.of());
           var taken = new ArrayList<List<Object>>();
           var left = new ArrayList<Refused>();
           for (var i = 0; i < rows.size(); i++) {
             var row = rows.get(i);
             var value =
-                row.stream().map(String::valueOf).filter(refusing::contains).findFirst();
+                row.stream().map(String::valueOf).filter(refusals::contains).findFirst();
             if (value.isPresent()) {
               left.add(new Refused(i, "Duplicate entry '" + value.get() + "' for key 'PRIMARY'"));
             } else {
@@ -3110,12 +3110,12 @@ final class FakeServers implements Servers {
             uncommitted.add(() -> {
               var stored = new ArrayList<>(materializeRows(path, tableColumns(t, table)));
               for (var row : taken) {
-                var values = new ArrayList<Object>();
+                var made = new ArrayList<Object>();
                 for (var column : tableColumns(t, table)) {
                   var at = columns.indexOf(column.name());
-                  values.add(at < 0 ? null : row.get(at));
+                  made.add(at < 0 ? null : row.get(at));
                 }
-                stored.add(Collections.unmodifiableList(values));
+                stored.add(Collections.unmodifiableList(made));
               }
               store(path, stored);
             });
