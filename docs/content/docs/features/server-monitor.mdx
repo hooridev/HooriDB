@@ -1,0 +1,41 @@
+---
+title: Server monitor
+description: Watch a server's sessions, variables, status counters and locks, and cancel a statement or end a session.
+---
+
+The **Server monitor** shows what a server does now: the sessions of its clients with what they run, its variables, its status counters, and who waits for whose lock. It works on PostgreSQL, MySQL, MariaDB and MongoDB.
+
+<Shot
+  name="server-monitor"
+  alt="A server monitor tab listing the sessions of shop-prod with user, state, time and statement, one waiting for a lock and selected"
+/>
+
+## Open the monitor
+
+The connection must be connected. Open the monitor in any of these ways:
+
+- Right-click a connection in Workspace and choose **Server monitor**.
+- Select a connection and choose **File > Server monitor**, or run **Server monitor** from the [command palette](/docs/features/command-palette).
+
+Each connection has one monitor tab; opening it again goes to the tab it has. The monitor reads on a session of its own, so it does not hold up the Workspace tree, tables or consoles, and its session closes with the tab.
+
+## Sessions, variables, status and locks
+
+Choose what the tab shows at its top:
+
+- **Sessions**: each client's session with its ID, user, state, how long it has been in that state, the statement it runs, what it waits for, its database and its client. The monitor's own session comes first, marked with a person.
+- **Variables**: the server's settings with their values and where each was set. They are read when you first show them and by **Refresh**.
+- **Status**: the server's status counters.
+- **Locks**: the sessions that wait for a lock, each beside the session that holds it. Right-click one, or press Enter on it, to go to the blocking session. Where the server does not say who holds a lock, the view says so.
+
+A search field narrows the variables and the status counters. Sessions, status and locks are read again at an interval, every 5 seconds at first: choose **Every 1 s** up to **Every 30 s** in the tab's status line, or pause it with the button beside it. **Refresh** reads at once. The monitor does not read while its tab is hidden behind another.
+
+## Cancel a statement or end a session
+
+Select a session and press **Cancel statement** to stop what it runs, or **End session** to close its connection; both are also in the session's context menu. HooriDB asks first, naming the session, its user, client and statement, and checks that the session still runs the same statement before it cancels it. The monitor's own session cannot be cancelled or ended. MongoDB has no command that ends another client's connection, so there you can only cancel what a session runs.
+
+The server decides what you may see and do: without the privileges for it, a user may not see what other users' sessions run, and the server refuses to cancel or end them; the monitor then says so.
+
+## Credentials
+
+Statements of other sessions can hold passwords, such as in `CREATE USER … PASSWORD '…'`. The monitor masks them before it shows the statement, and the [statement log](/docs/features/statement-log) lists only the monitor's cancels and ends, not its reads, which repeat every few seconds.
