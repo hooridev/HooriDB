@@ -71,6 +71,16 @@ public interface TransferDialect {
   Optional<String> transactional();
 
   /**
+   * The query of the names of a table's identity columns that the server always generates, which
+   * take a value only as the dialect's {@code INSERT} overrides it and no new value in an {@code
+   * UPDATE}, with the parameters of {@link #generated}; empty where the server has none such, as
+   * MariaDB's and MySQL's {@code AUTO_INCREMENT} takes any value.
+   */
+  default Optional<String> identities() {
+    return Optional.empty();
+  }
+
+  /**
    * The query whose one row names the server and the database the session is on, so that two
    * sessions on the same read the same values.
    */

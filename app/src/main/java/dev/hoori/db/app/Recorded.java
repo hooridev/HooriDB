@@ -52,6 +52,7 @@ import dev.hoori.db.core.monitor.ServerSession;
 import dev.hoori.db.core.monitor.ServerVariable;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.routine.Routines;
+import dev.hoori.db.core.sync.Generated;
 import dev.hoori.db.core.transfer.Batch;
 import dev.hoori.db.core.transfer.Selection;
 import dev.hoori.db.core.transfer.Source;
@@ -353,8 +354,14 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     }
 
     @Override
-    public Run scan(Table table, List<Column> columns, List<Integer> key) throws QueryException {
-      return recorded(of(table), recorded(of(table), () -> link.scan(table, columns, key)));
+    public Run scan(Table table, List<Column> columns, List<Integer> key, String where)
+        throws QueryException {
+      return recorded(of(table), recorded(of(table), () -> link.scan(table, columns, key, where)));
+    }
+
+    @Override
+    public Generated generated(Table table) throws QueryException {
+      return recorded(of(table), () -> link.generated(table));
     }
 
     @Override

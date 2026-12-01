@@ -668,7 +668,8 @@ public final class Rows {
     }
   }
 
-  private static String where(Filter filter) {
+  // The filter's WHERE clause, on lines of its own in parentheses, or nothing.
+  static String where(Filter filter) {
     return filter.hasWhere() ? " WHERE (\n" + filter.where() + "\n)" : "";
   }
 

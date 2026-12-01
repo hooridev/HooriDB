@@ -67,6 +67,30 @@ public final class KeyedRead {
       List<Column> columns,
       List<Integer> key)
       throws QueryException {
+    return of(connection, provider, table, columns, key, "", false);
+  }
+
+  /**
+   * As {@link #of(Connection, Provider, Table, List, List)}, of the rows for which the condition
+   * of a {@code WHERE} clause holds, as the user typed it, without {@code WHERE}; blank for all.
+   * It names the table's columns as a page's {@link Rows.Filter} does, through {@link Rows#ALIAS}.
+   *
+   * @param readOnly whether the session is read-only, where the condition is also checked with
+   *     {@link dev.hoori.db.core.sql.ReadWrite}
+   * @throws QueryException {@link QueryException.Failure#CLAUSE_REFUSED} before anything is sent
+   *     where the condition is refused, as {@link Rows#check} refuses a page's
+   */
+  public static KeyedRead of(
+      Connection connection,
+      Provider provider,
+      Table table,
+      List<Column> columns,
+      List<Integer> key,
+      String where,
+      boolean readOnly)
+      throws QueryException {
+    var filter = new Rows.Filter(where, "");
+    Rows.check(provider, filter, readOnly);
     Rows.requireColumnsOf(table, columns);
     if (key.isEmpty()
         || new HashSet<>(key).size() != key.size()
@@ -83,7 +107,7 @@ public final class KeyedRead {
     }
     var selected = reads.stream().flatMap(read -> read.sql().stream()).toList();
     var sql = "SELECT " + String.join(", ", selected) + " FROM " + Rows.qualified(provider, table)
-        + " AS " + Rows.ALIAS + " ORDER BY " + order;
+        + " AS " + Rows.ALIAS + Rows.where(filter) + " ORDER BY " + order;
     return new KeyedRead(sql, List.copyOf(reads));
   }
 

@@ -4,6 +4,7 @@ import dev.hoori.db.core.data.Change;
 import dev.hoori.db.core.data.Changes;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.query.QueryException;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
@@ -34,6 +35,23 @@ public final class Batches {
   public static final long CHARACTERS = 8L * 1024 * 1024;
 
   private Batches() {}
+
+  /**
+   * Whether writing a batch failed as a change broke a key or another constraint of the target, by
+   * the SQLSTATE of class 23 that the server gave: as two rows that are updated swap a unique
+   * value, or a new row has a key that a row of the target holds, which a condition on the rows
+   * compared left out there.
+   */
+  public static boolean brokeAConstraint(QueryException failure) {
+    for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
+      if (cause instanceof SQLException sql
+          && sql.getSQLState() != null
+          && sql.getSQLState().startsWith("23")) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /** Both tables read anew and merged; closing it gives up what is left of the reads. */
   public interface Reading extends AutoCloseable {
@@ -199,9 +217,15 @@ public final class Batches {
 
   // The kinds of change in the order they are handed on.
   private enum Step {
-    DELETE,
-    UPDATE,
-    INSERT;
+    DELETE(Choice.Sort.DELETE),
+    UPDATE(Choice.Sort.UPDATE),
+    INSERT(Choice.Sort.INSERT);
+
+    private final Choice.Sort sort;
+
+    Step(Choice.Sort sort) {
+      this.sort = sort;
+    }
 
     static Step of(Change change) {
       return switch (change) {
@@ -212,20 +236,12 @@ public final class Batches {
     }
 
     boolean taken(Choice choice) {
-      return switch (this) {
-        case DELETE -> choice.delete();
-        case UPDATE -> choice.update();
-        case INSERT -> choice.insert();
-      };
+      return choice.mayTake(sort);
     }
 
     // How many differences of the tally make a change of this kind.
     long found(Tally tally) {
-      return switch (this) {
-        case DELETE -> tally.onlyInTarget();
-        case UPDATE -> tally.different();
-        case INSERT -> tally.onlyInSource();
-      };
+      return tally.found(sort);
     }
   }
 

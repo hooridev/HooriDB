@@ -57,6 +57,7 @@ import dev.hoori.db.core.monitor.SqlMonitor;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.routine.Routines;
+import dev.hoori.db.core.sync.Generated;
 import dev.hoori.db.core.transfer.Source;
 import dev.hoori.db.core.transfer.SqlSource;
 import dev.hoori.db.core.transfer.SqlTarget;
@@ -245,13 +246,23 @@ interface Servers {
         throws QueryException, IOException;
 
     /**
-     * Every row of the table, whole, in the order of the key, the indexes of its columns among the
-     * given ones, as {@link KeyedRead} reads them: a statement that runs as {@link #run} does, its
-     * rows read a portion at a time, and nothing else runs on the connection until it is over.
+     * Every row of the table for which the condition holds, whole, in the order of the key, the
+     * indexes of its columns among the given ones, as {@link KeyedRead} reads them: a statement
+     * that runs as {@link #run} does, its rows read a portion at a time, and nothing else runs on
+     * the connection until it is over.
      *
      * @param columns all the table's columns, in their order
+     * @param where the condition of a {@code WHERE} clause as the user typed it, blank for all
+     *     rows, checked as a page's is on a read-only connection
      */
-    Run scan(Table table, List<Column> columns, List<Integer> key) throws QueryException;
+    Run scan(Table table, List<Column> columns, List<Integer> key, String where)
+        throws QueryException;
+
+    /**
+     * The table's columns whose values the server makes itself, read from the catalog, as {@link
+     * Generated#of} reads them.
+     */
+    Generated generated(Table table) throws QueryException;
 
     /**
      * Begins writing changes of the table in one transaction on this connection, a batch at a
@@ -634,7 +645,14 @@ interface Servers {
     }
 
     @Override
-    public Run scan(Table table, List<Column> columns, List<Integer> key) throws QueryException {
+    public Run scan(Table table, List<Column> columns, List<Integer> key, String where)
+        throws QueryException {
+      throw QueryException.of(
+          QueryException.Failure.OTHER, "A server of documents is not compared row by row yet");
+    }
+
+    @Override
+    public Generated generated(Table table) throws QueryException {
       throw QueryException.of(
           QueryException.Failure.OTHER, "A server of documents is not compared row by row yet");
     }
@@ -1009,10 +1027,19 @@ interface Servers {
     }
 
     @Override
-    public Run scan(Table table, List<Column> columns, List<Integer> key) throws QueryException {
+    public Run scan(Table table, List<Column> columns, List<Integer> key, String where)
+        throws QueryException {
       usable();
       return running(new Execution(
-          connection, provider, KeyedRead.of(connection, provider, table, columns, key)));
+          connection,
+          provider,
+          KeyedRead.of(connection, provider, table, columns, key, where, readOnly)));
+    }
+
+    @Override
+    public Generated generated(Table table) throws QueryException {
+      usable();
+      return Generated.of(connection, provider, table);
     }
 
     // A read-only session would refuse the first statement that writes: nothing is sent.

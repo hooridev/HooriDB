@@ -170,6 +170,30 @@ class ChangesTest {
         mysql.statements(Provider.MYSQL).getFirst().preview());
   }
 
+  // A new row keeps the values given for identities the server always generates, where asked to,
+  // in what is run, shown and written to a script alike; an update and a deletion stay as ever.
+  @Test
+  void newRowsOverrideIdentitiesWhereAsked() {
+    var inserted = new java.util.TreeMap<Integer, Object>(Map.of(0, 3L, 1, "z"));
+    var changes = new Changes(
+        TABLE, COLUMNS, List.of(new Change.Insert(inserted), new Change.Delete(ROW)), true);
+    var insert = "INSERT INTO \"public\".\"item\" (\"a\", \"b\") OVERRIDING SYSTEM VALUE"
+        + " VALUES (3, 'z')";
+    assertEquals(insert, changes.previews(Provider.POSTGRESQL).getLast());
+    assertEquals(insert, changes.script(Provider.POSTGRESQL).getLast());
+    assertEquals(
+        "INSERT INTO \"public\".\"item\" (\"a\", \"b\") OVERRIDING SYSTEM VALUE VALUES (?, ?)",
+        changes.statements(Provider.POSTGRESQL).getLast().sql());
+    assertEquals(
+        "DELETE FROM \"public\".\"item\" WHERE \"b\" = 'x' AND \"a\" = 1",
+        changes.previews(Provider.POSTGRESQL).getFirst());
+    // Kept by each step, and none where the server has no such identities.
+    assertEquals(true, changes.insert(Map.of()).overriding());
+    assertTrue(
+        changes.previews(Provider.MYSQL).getLast().endsWith(" (`a`, `b`) VALUES (3, 'z')"),
+        changes.previews(Provider.MYSQL).getLast());
+  }
+
   @Test
   void literalsAreWhatTheServersRead() {
     var pg = Provider.POSTGRESQL.dialect().rows();

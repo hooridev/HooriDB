@@ -27,7 +27,18 @@ As soon as you choose the target, HooriDB reads the columns and keys of both tab
   - Columns only in the source are not compared or written.
   - Columns only in the target keep their values on update and take their defaults on insert.
   - Matched columns whose values are of different kinds, such as a date and a text, are not compared. Neither are decimals in the source whose target column holds integers, which would round them.
+  - Columns whose values the target's server makes itself are neither compared nor written: generated columns (`GENERATED ALWAYS AS (…)`, MySQL's and MariaDB's `AS (…) STORED` or `VIRTUAL`) and, on PostgreSQL, identity columns `GENERATED ALWAYS AS IDENTITY`. HooriDB reads which they are from the target's catalog. An `ALWAYS` identity that is the key is compared, and a new row keeps the source's value with `OVERRIDING SYSTEM VALUE`. A key with a generated column does not pair rows, as a new row could not give it its value.
 - **Rows** are paired by a key that both tables have on the same columns: the source's primary key, or else one of its unique keys whose columns are all `NOT NULL`. A partial unique index, such as PostgreSQL's `CREATE UNIQUE INDEX … WHERE …`, or one that is not valid yet, does not count. Without such a key, the tables cannot be compared, and the tab says so; once you have added one, press **Compare** to pair them again. If a key still comes twice, the comparison stops and says that the key is not unique.
+
+## Limit the rows with a condition
+
+Under **Where**, you can type a condition, as you would after `WHERE` in a table's tab, such as `created_at >= '2026-01-01'` or `region = 'eu'`. It completes the source's columns and the tables Workspace has read. Press **Enter** or **Compare** to compare only the rows of both tables for which the condition holds. It is sent as you typed it, so it must name columns that both tables have.
+
+The condition also limits what **Apply** and **Save as script** write: a row of the target for which it does not hold is never updated or deleted. They take the condition that was compared, not one typed since; the tab says when the field holds another one.
+
+Choose a condition that selects the same rows in both tables, such as one on the key or on a column whose values do not differ. A row for which it holds in one table but not in the other counts as only in that table: deleting it removes a row that the source has outside the condition, and inserting it fails on the key that the target already has, which rolls everything back.
+
+Like a table's tab, a condition of more than one statement, or one that leaves a string open, is refused before anything is sent, and on read-only sessions so is one that could turn read-only off.
 
 ## Compare
 
@@ -39,7 +50,7 @@ The result shows four counts: rows only in the source, rows only in the target, 
 - **Only in target**: a row the source lacks.
 - **Source** and **Target**: a row that differs appears twice, once with each table's values, and the cells that differ are marked.
 
-The grid shows the first 1,000 differences, with long text and binary values cut, as a table's tab shows them. The counts always cover the whole tables.
+The grid shows 1,000 differences at a time, with long text and binary values cut, as a table's tab shows them. **Next page** and **Previous page** in the status line show the next or previous 1,000: HooriDB reads both tables again for each page, so it never keeps more than one page in memory. The counts always cover the whole tables, or all the rows the condition takes.
 
 ### How values compare
 
@@ -57,6 +68,8 @@ Choose what to apply:
 - **Insert rows only in the source**
 - **Update rows that differ**: only the cells that differ are updated.
 - **Delete rows only in the target**
+
+Each of these chooses all rows of its kind, on every page. To leave out a single row, or to take a single row of a kind you did not choose, use the check box in the grid's **Apply** column. **Choose all** and **Choose none** choose every row, or none. A row chosen alone is remembered by its key for its kind: if, when the changes are applied, that row differs in another way, the choice of its kind holds for it instead.
 
 Press **Apply…** to see the generated `DELETE`, `UPDATE` and `INSERT` statements for the differences shown, with long values cut short, then press **Apply**:
 
@@ -77,10 +90,10 @@ Press **Save as script…** and choose a file. HooriDB then writes the statement
 ## Limits
 
 - Tables on two different kinds of server cannot be compared yet, nor whole schemas whose tables are paired by name.
-- A `WHERE` filter to compare only some rows is not supported yet.
+- A row for which the condition holds in one table but not in the other counts as only in that table; its counterpart in the other table is not looked up.
 - If the target's collation treats two different keys as equal, such as `a` and `A` under a case-insensitive collation, applying fails on the duplicate key and rolls everything back.
-- Generated columns and `GENERATED ALWAYS` identity columns are not recognized yet. An `INSERT` that sets them fails and rolls back.
-- A unique value that moves between two rows that are both updated, such as two rows that swap their emails, can still meet the unique key, which fails and rolls back.
+- A unique value that moves between two rows that are both updated, such as two rows that swap their emails, can still meet the unique key, which fails and rolls back. The tab then says that a change broke a key and names what can cause it: change one of the rows by hand, or leave it out with its check box, and compare again.
+- Each page of differences beyond the first reads both tables from their start again, which takes as long as a comparison.
 - A target column of the same kind but less precision or scale, such as `numeric(10,1)` for `numeric(10,2)`, rounds what is written, so the rows still differ after applying.
 - HooriDB holds a bounded portion of each table at a time, but the PostgreSQL and MariaDB drivers fetch up to 501 rows ahead whatever their size, so tables of values of many megabytes each can still need much memory.
 

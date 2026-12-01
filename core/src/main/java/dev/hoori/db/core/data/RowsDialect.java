@@ -35,6 +35,15 @@ public abstract class RowsDialect {
    */
   abstract List<String> afterWrites(Provider provider, Table table);
 
+  /**
+   * What an {@code INSERT} puts between its columns and its {@code VALUES}, with a space before it,
+   * so that identity columns that the server always generates take the values given: {@code
+   * OVERRIDING SYSTEM VALUE} on PostgreSQL; nothing where no column refuses a value so.
+   */
+  String overriding() {
+    return "";
+  }
+
   /** The planner's estimate of the rows that {@code select}, all rows of the table, gives. */
   abstract OptionalLong estimate(
       Connection connection, Provider provider, Table table, String select) throws QueryException;
