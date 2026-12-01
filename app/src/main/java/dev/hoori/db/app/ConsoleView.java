@@ -20,6 +20,7 @@ import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Symbol;
+import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.text.Font;
@@ -38,6 +39,7 @@ final class ConsoleView {
 
   private final ConsoleTab tab;
   private final Menu.State databases = new Menu.State(); // the database switch's menu
+  private final Menu.State explainMenu = new Menu.State(); // Explain / Explain Analyze menu
 
   ConsoleView(ConsoleTab tab) {
     this.tab = tab;
@@ -45,28 +47,103 @@ final class ConsoleView {
 
   /** Keys go up from the focused element: these work from the editor and from the grids. */
   Predicate<Key> keys(State s) {
-    return key -> {
-      if (key.modifiers() != (Key.CONTROL | Key.SHIFT)) {
-        return false;
-      }
+    return key -> handles(s, key);
+  }
+
+  private boolean handles(State s, Key key) {
+    if (key.modifiers() == Key.ALT) {
       switch (key.name()) {
-        case "C" -> tab.commitTransaction(s);
-        case "R" -> tab.rollBackTransaction(s);
+        case "PageUp" -> tab.jumpStatement(s, -1);
+        case "PageDown" -> tab.jumpStatement(s, 1);
         default -> {
           return false;
         }
       }
       return true;
-    };
+    }
+    if (key.modifiers() == (Key.CONTROL | Key.ALT)) {
+      switch (key.name()) {
+        case "ArrowUp" -> tab.jumpStatement(s, -1);
+        case "ArrowDown" -> tab.jumpStatement(s, 1);
+        default -> {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (key.modifiers() != (Key.CONTROL | Key.SHIFT)) {
+      return false;
+    }
+    switch (key.name()) {
+      case "C" -> tab.commitTransaction(s);
+      case "R" -> tab.rollBackTransaction(s);
+      case "E" -> {
+        if (tab.documents(s)) {
+          return false;
+        }
+        tab.explain(s);
+      }
+      case "A" -> {
+        if (tab.documents(s)) {
+          return false;
+        }
+        tab.explainAnalyze(s);
+      }
+      default -> {
+        return false;
+      }
+    }
+    return true;
   }
 
-  /** The toolbar's actions: the runs, and the statements kept at the end. */
+  /** The toolbar's actions: the runs, explain (SQL), and the statements kept at the end. */
   List<El> actions(State s) {
+    String locked = s.guard.locked(tab);
     var actions = new ArrayList<El>();
-    actions.add(runs(s, s.guard.locked(tab)));
+    actions.add(runs(s, locked));
+    actions.add(runAllButton(s, locked));
+    if (!tab.documents(s)) {
+      actions.add(explainButton(s, locked));
+    }
     actions.add(Card.spacer());
     actions.addAll(kept(s));
     return actions;
+  }
+
+  private El explainButton(State s, String locked) {
+    boolean disabled = tab.firm() || tab.working() || tab.explaining() || locked != null;
+    var items = List.of(
+        Menu.item("Explain", disabled ? null : () -> tab.explain(s))
+            .icon(Symbol.FLASH)
+            .shortcut(Key.CONTROL | Key.SHIFT, "E"),
+        Menu.item("Explain Analyze", disabled ? null : () -> tab.explainAnalyze(s))
+            .icon(Symbol.FLASH)
+            .shortcut(Key.CONTROL | Key.SHIFT, "A"));
+    return Button.split(
+            Button.Variant.GHOST,
+            "Explain",
+            disabled ? null : () -> tab.explain(s),
+            explainMenu,
+            items,
+            Button.options()
+                .icon(Symbol.FLASH)
+                .state(
+                    tab.explaining() && !tab.firm() && locked == null
+                        ? Button.State.BUSY
+                        : Button.State.READY)
+                .shortcut(Key.CONTROL | Key.SHIFT, "E"))
+        .key("explain")
+        .keepFocus();
+  }
+
+  private El runAllButton(State s, String locked) {
+    return button(
+            Button.Variant.GHOST,
+            "Run all",
+            tab.firm() || tab.working() || locked != null ? null : () -> tab.runAll(s),
+            Button.options().icon(Symbol.PLAY).shortcut(Key.CONTROL | Key.SHIFT, "Enter"))
+        .key("run-all")
+        .keepFocus();
   }
 
   /** The database to switch to, which its window's title bar shows while the console is in front. */
@@ -145,29 +222,32 @@ final class ConsoleView {
    * a place of their own, which the focus stays in when one takes the other's place.
    */
   private El runs(State s, String locked) {
+    Theme t = Theme.CURRENT.get();
+    float width = 3.5f * t.size().control();
     El button;
     if (tab.stoppable()) {
-      button = Button.icon(
-              Button.Variant.GHOST,
-              Filled.STOP,
+      button = button(
+              Button.Variant.SECONDARY,
               ConsoleTab.CANCEL_BUTTON,
               () -> tab.cancel(s),
-              Button.options().tone(Button.Tone.DANGER))
+              Button.options().icon(Filled.STOP).tone(Button.Tone.DANGER))
+          .w(width)
           // Its own key: a press begun on Cancel does not end on Run, which takes its place.
           .key("cancel");
     } else {
-      button = Button.icon(
+      button = button(
               PRIMARY,
-              Filled.PLAY,
               "Run",
               tab.definition || tab.firm() || locked != null ? null : () -> tab.run(s),
               Button.options()
+                  .icon(Filled.PLAY)
                   // Off, not busy, while a change of its connection is saved or deleted.
                   .state(
                       tab.working() && !tab.firm() && locked == null
                           ? Button.State.BUSY
                           : Button.State.READY)
                   .shortcut(Key.CONTROL, "Enter"))
+          .w(width)
           .key("run");
     }
     return row().key("runs").child(button.keepFocus());
@@ -254,11 +334,12 @@ final class ConsoleView {
     if (tab.confirming != null) {
       return Label.label(Label.Variant.MUTED, "Waiting for your answer");
     }
-    if (tab.busy()) {
+    if (tab.busy() || tab.explaining()) {
       return row()
           .gap(t.space().s())
           .align(Style.Align.CENTER)
-          .child(Progress.spinner().label("Running"))
+          .child(Progress.spinner()
+              .label(tab.explaining() && !tab.working() ? "Explaining" : "Running"))
           .child(Label.label(Label.Variant.MUTED, underWay()));
     }
     return Label.label(Label.Variant.MUTED, tab.status(s)).ellipsis();
@@ -266,6 +347,9 @@ final class ConsoleView {
 
   /** What runs or waits, as the status line says it. */
   private String underWay() {
+    if (tab.explaining() && !tab.working()) {
+      return tab.explainWaiting() ? "Connecting…" : "Explaining…";
+    }
     if (tab.activity instanceof ConsoleTab.Waiting) {
       return "Connecting…";
     }
@@ -479,6 +563,9 @@ final class ConsoleView {
 
   /** What is asked before a statement is sent, while it is; in the console's window. */
   El confirmation(State s) {
+    if (tab.parameterPrompt != null) {
+      return parametersDialog(tab.parameterPrompt);
+    }
     Theme t = Theme.CURRENT.get();
     var asked = tab.confirming;
     if (asked == null) {
@@ -506,5 +593,50 @@ final class ConsoleView {
             () -> tab.answer(s, ConsoleTab.GO_ON),
             Button.options().tone(Button.Tone.DANGER))
         .key("answer-go-on");
+  }
+
+  private El parametersDialog(ConsoleTab.ParameterPrompt prompt) {
+    Theme t = Theme.CURRENT.get();
+    El fields = col().w(ConnectionDialog.width()).gap(t.space().s());
+    fields.child(Label.label(
+            Label.Variant.MUTED,
+            "Enter parameter values. Numbers, true/false and NULL stay unquoted; text is quoted"
+                + " automatically.")
+        .wrapText());
+    boolean first = true;
+    for (var name : prompt.names) {
+      var val = prompt.draft.getOrDefault(name, "");
+      El input = TextField.textField(val, "NULL", v -> prompt.draft.put(name, v))
+          .key("param-" + name)
+          .label(name)
+          .font(t.type().mono().font().get())
+          .fontSize(t.type().mono().size())
+          .grow(1);
+      if (first) {
+        input.autofocus(prompt);
+        first = false;
+      }
+      fields.child(row()
+          .gap(t.space().m())
+          .align(Style.Align.CENTER)
+          .child(Label.label(":" + name)
+              .font(t.type().mono().font().get())
+              .fontSize(t.type().mono().size())
+              .w(4.5f * t.size().control())
+              .shrink(0))
+          .child(input));
+    }
+    El run = button(
+            PRIMARY, "Run", () -> prompt.onRun.accept(new java.util.LinkedHashMap<>(prompt.draft)))
+        .key("parameters-run");
+    El cancel =
+        button(SECONDARY, ConsoleTab.CANCEL_BUTTON, prompt.onCancel).key("parameters-cancel");
+    return Dialog.dialog(
+            "Query parameters",
+            fields,
+            List.of(cancel, run),
+            prompt.onCancel,
+            Dialog.options().defaultButton(run))
+        .key("parameters-dialog");
   }
 }

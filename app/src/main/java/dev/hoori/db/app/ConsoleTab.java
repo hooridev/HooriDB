@@ -13,7 +13,6 @@ import com.rethinkj.ui.Style;
 import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.DataGrid;
-import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Split;
@@ -24,6 +23,7 @@ import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.HistoryEntry;
 import dev.hoori.db.core.connection.HistoryEntry.Outcome;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.StoredConsole;
 import dev.hoori.db.core.connection.Workspace;
@@ -39,6 +39,8 @@ import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.EditableQuery;
 import dev.hoori.db.core.sql.EveryRow;
+import dev.hoori.db.core.sql.Explain;
+import dev.hoori.db.core.sql.Parameters;
 import dev.hoori.db.core.sql.Reads;
 import dev.hoori.db.core.sql.Statement;
 import dev.hoori.db.core.sql.Statements;
@@ -49,6 +51,9 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -143,6 +148,11 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     final boolean ofDocuments; // from the console's language as it ran, also where none came
     final DocumentPresentation presentation;
     final ResultEdits edits = new ResultEdits();
+
+    Explain.Plan plan;
+    boolean planRolledBack;
+    final PlanView.State planState = new PlanView.State();
+    final Menu.State exportMenu = new Menu.State();
 
     Output(
         int number,
@@ -257,7 +267,11 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * What is asked before a statement is sent: a read of more rows than the console keeps, or a
    * change of every row, which is a danger.
    */
-  record Confirm(String sql, String title, String text, boolean danger) {}
+  record Confirm(String sql, String title, String text, boolean danger, boolean explainAnalyze) {
+    Confirm(String sql, String title, String text, boolean danger) {
+      this(sql, title, text, danger, false);
+    }
+  }
 
   /** What the console does on its session, one thing at a time. */
   sealed interface Activity {}
@@ -341,6 +355,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   private AtomicReference<Servers.Run> sent = new AtomicReference<>();
   private Output reading; // the result whose rows it has
   private Lane.Asked estimating; // the planner's estimate of the open lazy read, or null
+  // The plan Explain asked of the planner, or null: a read's end does not give it up.
+  private Lane.Asked explaining;
   private final ArrayDeque<String> queue = new ArrayDeque<>(); // the run's statements still to run
   Activity activity = new Idle(); // what it does on its session
   // The last call's statement, which Messages and notices name it by also after it ended, as the
@@ -371,6 +387,11 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   // The statement held before it is sent until the user says whether it runs, or null. Beside the
   // activity, as the transaction's question may commit or roll back while it is asked.
   Confirm confirming;
+  ParameterPrompt parameterPrompt;
+  final Map<String, String> lastParameters = new HashMap<>();
+  private String explainWaiting; // the statement Explain asked for while the connection opened
+  private boolean explainWaitingAnalyze;
+  private Live explainOn; // the connection it waits for
   String said; // what the tab says for a while in its status line, or null
   private int says;
   // Auto-commit as the session last had it from the server, or what the next session takes.
@@ -450,9 +471,34 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
     // A query's gutter marker, placed before the dialect was known: the statement starting there.
     record Marker(int at) implements PendingRun {}
+
+    // Explain (or Explain Analyze) the selected statement or the statement at the caret.
+    record ExplainRun(int from, int to, int caret, boolean analyze) implements PendingRun {}
   }
 
-  private record ResolvedRun(int from, List<Statement> chosen) {}
+  /** Modal prompt collecting named SQL parameter values before executing a statement. */
+  static final class ParameterPrompt {
+    final List<String> names;
+    final Map<String, String> draft;
+    final Runnable onCancel;
+    final java.util.function.Consumer<Map<String, String>> onRun;
+
+    ParameterPrompt(
+        List<String> names,
+        Map<String, String> initial,
+        Runnable onCancel,
+        java.util.function.Consumer<Map<String, String>> onRun) {
+      this.names = names;
+      this.draft = new LinkedHashMap<>();
+      for (var name : names) {
+        this.draft.put(name, initial.getOrDefault(name, ""));
+      }
+      this.onCancel = onCancel;
+      this.onRun = onRun;
+    }
+  }
+
+  private record ResolvedRun(int from, List<Statement> chosen, boolean explain, boolean analyze) {}
 
   ConsoleTab(UUID id, String database, Mode initial) {
     this(id, database, initial, null, null);
@@ -499,6 +545,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     var tab = new ConsoleTab(
         profile == null ? null : target, database, initial, query.id(), query.language());
     tab.text = query.text();
+    tab.editor.baseText(tab.text);
     tab.editor.select(tab.text.length(), tab.text.length());
     return tab;
   }
@@ -562,9 +609,59 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         s, from < to ? new PendingRun.Selection(from, to) : new PendingRun.Caret(editor.caret()));
   }
 
+  /** Moves the caret to the previous ({@code delta < 0}) or next ({@code delta > 0}) statement. */
+  void jumpStatement(State s, int delta) {
+    var statements = statements(language(s), provider(s)).statements();
+    if (statements.isEmpty()) {
+      return;
+    }
+    int caret = Math.min(editor.caret(), text.length());
+    if (delta < 0) {
+      Statement target = statements.getFirst();
+      for (var stmt : statements) {
+        if (stmt.start() < caret) {
+          target = stmt;
+        } else {
+          break;
+        }
+      }
+      editor.select(target.start(), target.start());
+    } else {
+      for (var stmt : statements) {
+        if (stmt.start() > caret) {
+          editor.select(stmt.start(), stmt.start());
+          return;
+        }
+      }
+      var last = statements.getLast();
+      editor.select(last.start(), last.start());
+    }
+  }
+
   /** Control+Shift+Enter and Run all: every statement, one after another, to the first error. */
   void runAll(State s) {
     runOrChoose(s, new PendingRun.All());
+  }
+
+  /** Control+Shift+E and Explain: shows the execution plan for the statement at the caret. */
+  void explain(State s) {
+    if (documents(s)) {
+      return;
+    }
+    runOrChoose(
+        s, new PendingRun.ExplainRun(selectionStart(), selectionEnd(), editor.caret(), false));
+  }
+
+  /**
+   * Control+Shift+A and Explain Analyze: executes the statement inside a rolled-back transaction
+   * to collect measured timings, row counts, and buffers.
+   */
+  void explainAnalyze(State s) {
+    if (documents(s)) {
+      return;
+    }
+    runOrChoose(
+        s, new PendingRun.ExplainRun(selectionStart(), selectionEnd(), editor.caret(), true));
   }
 
   /** Runs one statement from the editor's current text, as its gutter marker does. */
@@ -673,13 +770,14 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     outputs.clear();
     shown = null;
     preview = null;
+    parameterPrompt = null;
     problem = null;
     recorded = null;
   }
 
   private void executePending(State s, Provider provider, PendingRun pending) {
     var resolved = resolve(provider, pending);
-    start(s, resolved.from(), resolved.chosen());
+    start(s, resolved.from(), resolved.chosen(), resolved.explain(), resolved.analyze());
   }
 
   private ResolvedRun resolve(Provider provider, PendingRun pending) {
@@ -688,14 +786,16 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         int end = Math.min(to, text.length());
         int start = Math.min(from, end);
         var selected = text.substring(start, end);
-        yield new ResolvedRun(start, Statements.split(selected, provider));
+        yield new ResolvedRun(start, Statements.split(selected, provider), false, false);
       }
       case PendingRun.Caret(var at) ->
         new ResolvedRun(
             0,
-            statements(provider).at(Math.min(at, text.length())).map(List::of).orElse(List.of()));
-      case PendingRun.All _ -> new ResolvedRun(0, statements(provider).statements());
-      case PendingRun.One(var statement) -> new ResolvedRun(0, List.of(statement));
+            statements(provider).at(Math.min(at, text.length())).map(List::of).orElse(List.of()),
+            false,
+            false);
+      case PendingRun.All _ -> new ResolvedRun(0, statements(provider).statements(), false, false);
+      case PendingRun.One(var statement) -> new ResolvedRun(0, List.of(statement), false, false);
       case PendingRun.Marker(var at) ->
         new ResolvedRun(
             0,
@@ -703,7 +803,23 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
                 .at(Math.min(at, text.length()))
                 .filter(st -> st.start() == at)
                 .map(List::of)
-                .orElse(List.of()));
+                .orElse(List.of()),
+            false,
+            false);
+      case PendingRun.ExplainRun(var from, var to, var at, var analyze) -> {
+        if (from < to) {
+          int end = Math.min(to, text.length());
+          int start = Math.min(from, end);
+          var split = Statements.split(text.substring(start, end), provider);
+          yield new ResolvedRun(
+              start, split.isEmpty() ? List.of() : List.of(split.getFirst()), true, analyze);
+        }
+        yield new ResolvedRun(
+            0,
+            statements(provider).at(Math.min(at, text.length())).map(List::of).orElse(List.of()),
+            true,
+            analyze);
+      }
     };
   }
 
@@ -727,13 +843,13 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   }
 
   /** The statements, with offsets from {@code from} in the text, run once the console takes them. */
-  private void start(State s, int from, List<Statement> chosen) {
+  private void start(State s, int from, List<Statement> chosen, boolean explain, boolean analyze) {
     s.acted();
     if (definition) {
       say(s, "A definition to read is not run");
       return;
     }
-    if (busy() || preview != null || locked(s) != null) {
+    if (busy() || preview != null || parameterPrompt != null || locked(s) != null) {
       return; // refused: what the run under way sent stays its own
     }
     if (chosen.isEmpty()) {
@@ -745,11 +861,58 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         new Guard.Act("run", this),
         "the statement runs",
         List.of(this),
-        () -> start(s, from, chosen),
+        () -> start(s, from, chosen, explain, analyze),
         Guard.Scope.CHANGES)) {
       return;
     }
+    var provider = provider(s);
+    if (!documents(s) && provider != null) {
+      var names = new LinkedHashSet<String>();
+      for (var stmt : chosen) {
+        var one = text.substring(from + stmt.start(), from + stmt.end());
+        names.addAll(Parameters.names(one, provider));
+      }
+      if (!names.isEmpty()) {
+        parameterPrompt = new ParameterPrompt(
+            List.copyOf(names), lastParameters, () -> parameterPrompt = null, values -> {
+              parameterPrompt = null;
+              lastParameters.putAll(values);
+              startBound(s, from, chosen, explain, analyze, values);
+            });
+        return;
+      }
+    }
+    startBound(s, from, chosen, explain, analyze, Map.of());
+  }
+
+  private void startBound(
+      State s,
+      int from,
+      List<Statement> chosen,
+      boolean explain,
+      boolean analyze,
+      Map<String, String> params) {
+    var provider = provider(s);
+    if (explain) {
+      var first = chosen.getFirst();
+      var one = text.substring(from + first.start(), from + first.end());
+      explain(
+          s,
+          provider,
+          params.isEmpty() ? one : Parameters.bind(one, provider, params),
+          analyze,
+          false);
+      return;
+    }
+    explainWaiting = null; // a run takes its place
+    explainWaitingAnalyze = false;
+    stopExplain();
     var sql = help.sent(text, from, chosen); // where an error of each is, from now on
+    if (!params.isEmpty() && provider != null) {
+      sql = sql.stream()
+          .map(one -> help.rewrite(one, Parameters.bind(one, provider, params)))
+          .toList();
+    }
     // A session open goes on, also after the tree lost its connection.
     if (lane == null && !s.catalog.connected(id) && !s.catalog.active(id)) {
       s.catalog.connect(s, id); // as the tree connects: the driver, the password, the server
@@ -757,6 +920,19 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     }
     activity = new Idle(); // from stranded: busy() lets it start from nothing else
     started(s); // once for the run, not for each of its statements
+    clearUnpinned();
+    cancelled = false;
+    failedRun = false;
+    statements = 0;
+    took = Duration.ZERO;
+    firstOfRun = results + 1;
+    queue.clear();
+    queue.addAll(sql);
+    follow(s);
+  }
+
+  /** What a run starts with: the results not pinned and the last problem go. */
+  private void clearUnpinned() {
     for (var o : outputs) {
       if (!o.pinned) {
         o.stop();
@@ -770,14 +946,147 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       shown = null;
     }
     problem = null;
-    cancelled = false;
-    failedRun = false;
-    statements = 0;
-    took = Duration.ZERO;
-    firstOfRun = results + 1;
-    queue.clear();
-    queue.addAll(sql);
-    follow(s);
+  }
+
+  /**
+   * Explain (or Explain Analyze): asks the planner's connection for the statement's plan in a
+   * transaction it always rolls back. The console's session, transaction, history and gutter
+   * markers stay as they were.
+   */
+  private void explain(State s, Provider provider, String sql, boolean analyze, boolean confirmed) {
+    explainWaiting = null;
+    explainWaitingAnalyze = false;
+    explainOn = null;
+    if (closed) {
+      return;
+    }
+    var profile = id == null ? null : s.profile(id);
+    boolean plainRead = provider != null && Reads.plain(sql, provider);
+    if (analyze && !plainRead) {
+      if (profile != null && profile.readOnly()) {
+        log.add(new Logged(
+            Level.ERROR,
+            brief(sql),
+            null,
+            "Explain Analyze cannot execute write statements on a read-only connection"));
+        say(s, "Read-only connection: cannot analyze write statements");
+        return;
+      }
+      if (provider != null && !provider.dialect().plan().rollsBackWrites()) {
+        log.add(new Logged(
+            Level.ERROR,
+            brief(sql),
+            null,
+            "Explain Analyze cannot execute write statements: the server may not roll them back"));
+        say(s, "Cannot analyze write statements on this server");
+        return;
+      }
+      // The rolled-back transaction holds this statement alone, however the server reads it.
+      if (provider != null && !Reads.single(sql, provider)) {
+        log.add(new Logged(
+            Level.ERROR,
+            brief(sql),
+            null,
+            "Explain Analyze executes one write statement at a time"));
+        say(s, "Cannot analyze: more than one statement");
+        return;
+      }
+      if (!confirmed) {
+        confirming = new Confirm(
+            sql,
+            "Run EXPLAIN ANALYZE on a write statement?",
+            brief(sql)
+                + " is not a plain read. EXPLAIN ANALYZE actually executes the statement inside a"
+                + " transaction that HooriDB rolls back afterwards, but sequences it advances and"
+                + " what its triggers or functions do outside the database stay done.",
+            true,
+            true);
+        return;
+      }
+    }
+    if (provider != null && (!s.catalog.connected(id) || picks(s))) {
+      if (!s.catalog.active(id)) {
+        s.catalog.connect(s, id); // as a run does
+        askHere(s);
+      }
+      // Asked once this connection and its databases are there; not on one opened later.
+      started(s);
+      explainWaiting = sql;
+      explainWaitingAnalyze = analyze;
+      explainOn = s.catalog.live(id);
+      return;
+    }
+    // The planner of a server without a connection per database stays on the last one it was
+    // put on, maybe another console's: without a database of its own, unqualified names would
+    // be planned there.
+    if (provider != null
+        && database.isEmpty()
+        && !provider.supports(Capability.CONNECTION_PER_DATABASE, ServerVersion.UNKNOWN)) {
+      log.add(new Logged(Level.ERROR, brief(sql), null, "No plan: choose a database first"));
+      say(s, "No plan: choose a database first");
+      return;
+    }
+    var planner = provider == null || !Language.of(provider).estimates()
+        ? null
+        : s.catalog.planner(s, id, database);
+    if (planner == null) {
+      log.add(new Logged(Level.ERROR, brief(sql), null, "No plan: the connection is not open"));
+      say(s, "No plan: the connection is not open");
+      return;
+    }
+    clearUnpinned();
+    stopEstimate();
+    stopExplain();
+    started(s);
+    var on = database;
+    var asked = s.catalog.live(id); // whose password the planner's connection has
+    boolean readOnlyTx = plainRead || (profile != null && profile.readOnly());
+    boolean rolledBack = analyze && !readOnlyTx;
+    long began = System.nanoTime();
+    explaining = planner.ask(
+        s.app,
+        analyze ? "analyze a statement's plan" : "explain a statement",
+        Lane.Priority.VIEW,
+        link -> analyze ? link.analyze(on, sql, readOnlyTx) : link.plan(on, sql),
+        plan -> {
+          explaining = null;
+          var output = new Output(
+              ++results,
+              sql,
+              List.of(new Field("QUERY PLAN", "text", dev.hoori.db.core.data.Kind.TEXT)),
+              0,
+              false,
+              DocumentPresentation.Mode.GRID);
+          output.rows.add(List.of(plan));
+          output.plan = Explain.parse(output.rows).orElse(null);
+          output.planRolledBack = rolledBack;
+          outputs.add(output);
+          shown = output;
+          var outcome = !analyze ? "Explained" : rolledBack ? "Analyzed (rolled back)" : "Analyzed";
+          log.add(new Logged(
+              Level.RAN, brief(sql), Duration.ofNanos(System.nanoTime() - began), outcome));
+        },
+        error -> {
+          explaining = null;
+          if (closed || error instanceof InterruptedException) {
+            return;
+          }
+          // Checked against the password of the connection the plan was asked on.
+          problem = new Problem("No plan", CatalogTree.words(asked, State.messageOf(error)));
+          log.add(new Logged(Level.ERROR, brief(sql), null, problem.title()));
+          shown = null;
+        });
+  }
+
+  /** An Explain that waited for the connection asks for its plan now that it can. */
+  private void explainWaited(State s) {
+    if (explainWaiting != null && s.catalog.live(id) != explainOn) {
+      explainWaiting = null; // that connection went; a later one is not asked for it
+      explainWaitingAnalyze = false;
+    }
+    if (explainWaiting != null && s.catalog.connected(id) && !picks(s)) {
+      explain(s, provider(s), explainWaiting, explainWaitingAnalyze, true);
+    }
   }
 
   /** Runs on where it can, waits for the tree's connection where it connects, else is stranded. */
@@ -793,6 +1102,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** The tree's connection connected: what waited for it runs; what was stranded is let go. */
   void connected(State s) {
+    explainWaited(s);
     switch (activity) {
       case Waiting _ -> {
         if (picks(s)) {
@@ -812,6 +1122,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   /** The tree read the connection's databases, or could not: what waited for them goes on. */
   void databasesRead(State s) {
     take(s);
+    explainWaited(s);
     if (activity instanceof Waiting) {
       activity = new Idle();
       follow(s);
@@ -839,6 +1150,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** The tree's connection failed while the console waited for it: it says so, with Try again. */
   void unconnected() {
+    explainWaiting = null; // the connection it waited for is not there
     if (activity instanceof Waiting) {
       activity = new Stranded();
     }
@@ -1224,6 +1536,13 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     if (estimating != null) {
       estimating.cancel();
       estimating = null;
+    }
+  }
+
+  private void stopExplain() {
+    if (explaining != null) {
+      explaining.cancel();
+      explaining = null;
     }
   }
 
@@ -1691,6 +2010,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           reading.find.refresh();
         }
         case Result.Rows r -> {
+          detectManualExplain(s, reading);
           finished();
           boolean ofDocuments = documents(s);
           var initial = ofDocuments
@@ -1705,6 +2025,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           ResultEdits.check(s, this, output);
         }
         case Result.Count(var count) -> {
+          detectManualExplain(s, reading);
           finished();
           outputs.add(
               new Output(++results, sql, null, count, false, DocumentPresentation.Mode.GRID));
@@ -1717,8 +2038,29 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     if (portion.more() && reading != null) {
       reading.more = true;
     } else {
+      detectManualExplain(s, reading);
       finished();
       open = null; // over: nothing is left to close
+    }
+  }
+
+  /**
+   * Upgrades a single-column result of a manually executed {@code EXPLAIN} (or MariaDB {@code
+   * ANALYZE}) statement into the interactive {@link PlanView}. Multi-column tabular {@code EXPLAIN}
+   * results keep their grid.
+   */
+  private void detectManualExplain(State s, Output output) {
+    if (output == null
+        || output.ofDocuments
+        || output.plan != null
+        || output.fields == null
+        || output.fields.size() != 1
+        || output.rows.isEmpty()) {
+      return;
+    }
+    var provider = provider(s);
+    if (provider != null && Explain.isExplain(output.statement, provider)) {
+      output.plan = Explain.parse(output.rows).orElse(null);
     }
   }
 
@@ -2004,6 +2346,13 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       decline();
       return;
     }
+    if (explaining() && !working()) {
+      explainWaiting = null;
+      explainOn = null;
+      stopExplain();
+      say(s, CANCELLED_TEXT);
+      return;
+    }
     switch (activity) {
       case Waiting _ -> {
         activity = new Idle();
@@ -2229,6 +2578,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   @Override
   public void close() {
     closed = true;
+    stopExplain();
     help.close();
     end();
   }
@@ -2241,6 +2591,26 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   /** Whether the call under way may change data or the transaction beyond a plain read. */
   boolean changes() {
     return writes() && !plain;
+  }
+
+  /** Whether an explicit Explain is currently waiting for a connection or running on the server. */
+  boolean explaining() {
+    return explaining != null || explainWaiting != null;
+  }
+
+  /** Whether an explicit Explain is waiting for the connection to open first. */
+  boolean explainWaiting() {
+    return explainWaiting != null;
+  }
+
+  /** Whether Explain can be triggered right now in this console. */
+  boolean canExplain(State s) {
+    return !definition
+        && !documents(s)
+        && !firm()
+        && !working()
+        && !explaining()
+        && s.guard.locked(this) == null;
   }
 
   /** Whether something runs or waits to. */
@@ -2536,7 +2906,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * does not cancel the run it started.
    */
   private void started(State s) {
-    if (working()) {
+    if (working() || explaining()) {
       return;
     }
     int at = ++starts;
@@ -2548,7 +2918,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** Whether Run shows Cancel in its place: work that Cancel stops has run for a while. */
   boolean stoppable() {
-    return stoppable && working() && !firm();
+    return stoppable && (working() || explaining()) && !firm();
   }
 
   /** The act that waits for this console's question, or null. */
@@ -2780,7 +3150,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     // are in the window's title bar.
     El top = Card.toolbar(null, null, ui.actions(s).toArray(El[]::new));
     El line = ConnectionColors.line(s.color(id));
-    El code = editor(s, app, language, provider);
+    El code = editor(s, app, language, provider, line != null);
     El panes = Split.split(
             Split.Direction.COLUMN,
             split,
@@ -2796,30 +3166,34 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         .minSize(0, 0)
         .onKey(ui.keys(s))
         .child(top)
-        .child(line == null ? Divider.divider() : line)
+        .child(line)
         .child(panes)
         .child(ui.footer(s));
   }
 
-  private El editor(State s, App<State> app, Language language, Provider provider) {
+  private El editor(
+      State s, App<State> app, Language language, Provider provider, boolean hasColorLine) {
     Highlighter syntax = provider != null ? Syntax.of(provider) : Syntax.of(language);
     var at = target(language, provider); // the lines of the statement Control+Enter runs
-    this.editor.block(at == null ? 0 : at.start(), at == null ? 0 : at.end()).blockOutline(true);
+    this.editor.block(at == null ? 0 : at.start(), at == null ? 0 : at.end()).blockOutline(false);
     this.editor.occurrences(s.settings.highlightOccurrences());
     help.prepare(s, language, provider);
-    El code = CodeEditor.codeEditor(app, text, this.editor, syntax, v -> {
-          text = v;
-          if (queryId != null) {
-            s.queryEdited(queryId, v);
-          } else {
-            s.keeping.edited();
-          }
-        })
-        .key("sql")
-        .label(language.label())
-        .autofocus(this)
-        .wFull()
+    El code = CodeEditor.embedded(CodeEditor.codeEditor(app, text, this.editor, syntax, v -> {
+              text = v;
+              if (queryId != null) {
+                s.queryEdited(queryId, v);
+              } else {
+                s.keeping.edited();
+              }
+            })
+            .key("sql")
+            .label(language.label())
+            .lineHeight(1.45f)
+            .autofocus(this))
         .grow(1);
+    if (hasColorLine) {
+      code.border(0, 0, 0, 0, 0).whenFocused(null);
+    }
     Predicate<Key> keys = key -> {
       if (!key.name().equals("Enter")) {
         return false;
@@ -2871,6 +3245,10 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       return;
     }
     confirming = null;
+    if (asked.explainAnalyze()) {
+      explain(s, provider(s), asked.sql(), true, true);
+      return;
+    }
     if (!gate(s, asked.sql())) {
       return;
     }

@@ -16,6 +16,7 @@ import static dev.hoori.db.app.TableTabTest.cell;
 import static dev.hoori.db.app.TableTabTest.tabs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -994,6 +995,261 @@ class ConsoleTest {
     return tree.lines()
         .filter(l -> l.contains("role=note label=\"The server cannot be reached\""))
         .count();
+  }
+
+  @Test
+  void namedParametersExplainPlanAndResultExportWorkInConsole() throws Exception {
+    var bound = "SELECT id, status FROM orders WHERE customer_id = 42 AND status = 'paid'";
+    var planJson = """
+        [
+          {
+            "Plan": {
+              "Node Type": "Seq Scan",
+              "Relation Name": "orders",
+              "Total Cost": 420.5,
+              "Plan Rows": 12000
+            },
+            "Planning Time": 0.35
+          }
+        ]""";
+    servers
+        .statement(
+            bound,
+            List.of(new Result.Rows(
+                List.of(
+                    new dev.hoori.db.core.data.Field(
+                        "id", "bigint", dev.hoori.db.core.data.Kind.INTEGER),
+                    new dev.hoori.db.core.data.Field(
+                        "status", "text", dev.hoori.db.core.data.Kind.TEXT)),
+                0,
+                List.of(List.of(101L, "paid"), List.of(102L, "paid")))))
+        .explains(bound, planJson);
+
+    var app = console(SHOP);
+    // 1. Named parameters open the parameter dialog, bind values and remember them.
+    c.run(
+        app,
+        type("SELECT id, status FROM orders WHERE customer_id = :cid AND status = :status")
+            + "key Enter control\nframe\nadvance 1\nframe\nsnap params\n");
+    assertTrue(c.tree("params").contains("#parameters-dialog"), c.tree("params"));
+    c.run(
+        app,
+        "press #param-cid\nframe\ntype \"42\"\nframe\n"
+            + "press #param-status\nframe\ntype \"paid\"\nframe\n"
+            + "press #parameters-run\nframe\nadvance 1\nframe\n"
+            + SETTLE
+            + "snap ran\n");
+    assertEquals(2, tab(app).outputs.getFirst().rows.size());
+    assertEquals("42", tab(app).lastParameters.get("cid"));
+    assertEquals("paid", tab(app).lastParameters.get("status"));
+
+    // 2. Result export copies CSV to the clipboard.
+    c.run(app, """
+        press #export
+        frame
+        advance 1
+        frame
+        press role=menuitem label="Copy as CSV"
+        frame
+        """);
+    assertEquals("id,status\n101,paid\n102,paid", app.clipboard().read());
+
+    // 3. Explain asks the planner with remembered parameters and shows the Plan tree.
+    c.run(
+        app,
+        "press #explain\nframe\nadvance 1\nframe\n"
+            + "press #parameters-run\nframe\nadvance 1\nframe\n"
+            + SETTLE
+            + "snap plan\n");
+    var planTree = c.tree("plan");
+    assertTrue(planTree.contains("#plan-tree"), planTree);
+    assertTrue(planTree.contains("#plan-inspector"), planTree);
+    assertTrue(planTree.contains("#plan-share"), planTree);
+    assertTrue(planTree.contains("Seq Scan on orders"), planTree);
+    assertTrue(planTree.contains("1 full scan"), planTree);
+    assertTrue(planTree.contains("Full table scan"), planTree);
+    // Switch to Text and Raw views and copy the plan.
+    c.run(app, """
+            press role=radio label="Text"
+            frame
+            advance 1
+            frame
+            snap plan-text
+            press #copy-plan
+            frame
+            """);
+    assertTrue(c.tree("plan-text").contains("#plan-text"), c.tree("plan-text"));
+    assertTrue(
+        app.clipboard().read().contains("Seq Scan on orders"), app.clipboard().read());
+    c.run(app, """
+            press role=radio label="Raw"
+            frame
+            advance 1
+            frame
+            snap plan-raw
+            press #copy-plan
+            frame
+            """);
+    assertTrue(c.tree("plan-raw").contains("#plan-raw"), c.tree("plan-raw"));
+    assertTrue(app.clipboard().read().contains("\"Node Type\""), app.clipboard().read());
+    // On the planner's link, not the console's session, which ran the statement itself.
+    var explained = servers.linked.stream()
+        .filter(k -> k.endsWith(" explain " + PG + " " + bound))
+        .findFirst()
+        .orElseThrow();
+    var ran = servers.linked.stream()
+        .filter(k -> k.endsWith(" run " + PG + " " + bound))
+        .findFirst()
+        .orElseThrow();
+    assertNotEquals(ran.split(" ")[0], explained.split(" ")[0], servers.linked.toString());
+  }
+
+  /** An explained UPDATE is planned, never run: its gutter marker still offers to run it. */
+  @Test
+  void anExplainedUpdateStaysUnrun() throws Exception {
+    var update = "UPDATE orders SET status = 'paid'";
+    var app = console(SHOP);
+    c.run(
+        app,
+        open(SHOP.name()) + SETTLE + type(update) + "press #explain\nframe\n" + SETTLE
+            + "snap explained\n");
+    assertTrue(servers.calls.contains("explain " + PG + " " + update), servers.calls.toString());
+    assertFalse(
+        servers.calls.stream().anyMatch(k -> k.startsWith("run ")), servers.calls.toString());
+    var tree = c.tree("explained");
+    assertTrue(
+        ConsoleEditorTest.gutterLine(tree, 0).contains("role=button label=\"Run statement\""),
+        tree);
+  }
+
+  /** Explain on a console whose connection is not open opens it and then asks for the plan. */
+  @Test
+  void anExplainWaitsForTheConnection() throws Exception {
+    var app = console(SHOP);
+    c.run(app, type(COUNT) + "press #explain\nframe\n" + SETTLE + SETTLE + "snap waited\n");
+    assertTrue(servers.calls.contains("explain " + PG + " " + COUNT), servers.calls.toString());
+  }
+
+  /** Explain shows Explaining while in flight and can be cancelled after STOP_AFTER. */
+  @Test
+  void anExplainShowsProgressAndCanBeCancelled() throws Exception {
+    var app = console(SHOP);
+    var held = servers.hold("explain " + PG + " " + COUNT);
+    c.run(
+        app,
+        open(SHOP.name()) + SETTLE + type(COUNT)
+            + "press #explain\nframe\nadvance 1\nframe\nsnap explaining\n");
+    var tree = c.tree("explaining");
+    assertTrue(tree.contains("Explaining…"), tree);
+    assertTrue(tree.contains("#cancel"), tree);
+    c.run(app, "advance 1\nframe\npress #cancel\nframe\n");
+    held.countDown();
+    c.run(app, SETTLE + "snap cancelled\n");
+    assertTrue(c.tree("cancelled").contains("Cancelled"), c.tree("cancelled"));
+  }
+
+  /**
+   * Explain Analyze executes reads immediately with Analyzed badge, confirms write statements and
+   * marks them Rolled back, and regular Run auto-upgrades manual EXPLAIN output into PlanView.
+   */
+  @Test
+  void explainAnalyzeAndManualExplainDetection() throws Exception {
+    var analyzedJson = """
+        [
+          {
+            "Plan": {
+              "Node Type": "Seq Scan",
+              "Relation Name": "orders",
+              "Total Cost": 220.0,
+              "Plan Rows": 1500,
+              "Actual Total Time": 4.25,
+              "Actual Rows": 1500,
+              "Actual Loops": 1
+            },
+            "Planning Time": 0.2,
+            "Execution Time": 4.25
+          }
+        ]""";
+    var update = "UPDATE orders SET status = 'paid' WHERE id = 1";
+    var manualExplain = "EXPLAIN (ANALYZE, FORMAT JSON) SELECT * FROM orders";
+    servers
+        .analyzes(COUNT, analyzedJson)
+        .analyzes(update, analyzedJson)
+        .statement(
+            manualExplain,
+            List.of(new Result.Rows(
+                List.of(new dev.hoori.db.core.data.Field(
+                    "QUERY PLAN", "text", dev.hoori.db.core.data.Kind.TEXT)),
+                0,
+                List.of(List.of(analyzedJson)))));
+
+    var app = console(SHOP);
+    // 1. Explain Analyze on a plain SELECT runs directly via Ctrl+Shift+A.
+    c.run(
+        app,
+        open(SHOP.name())
+            + SETTLE
+            + type(COUNT)
+            + "key A control shift\nframe\n"
+            + SETTLE
+            + "snap analyzed\n");
+    var analyzedTree = c.tree("analyzed");
+    assertTrue(servers.calls.contains("analyze " + PG + " " + COUNT), servers.calls.toString());
+    assertTrue(analyzedTree.contains("#plan-analyzed"), analyzedTree);
+    assertFalse(analyzedTree.contains("#plan-rolled-back"), analyzedTree);
+
+    // 2. Explain Analyze on an UPDATE asks confirmation first, then shows Rolled back badge.
+    c.run(
+        app,
+        "key A control\nkey Backspace\n"
+            + type(update)
+            + "key A control shift\nframe\nadvance 1\nframe\nsnap confirm\n");
+    assertTrue(c.tree("confirm").contains("#run-question"), c.tree("confirm"));
+    c.run(app, "press #confirm-run\nframe\n" + SETTLE + "snap rolled\n");
+    var rolledTree = c.tree("rolled");
+    assertTrue(servers.calls.contains("analyze " + PG + " " + update), servers.calls.toString());
+    assertTrue(rolledTree.contains("#plan-rolled-back"), rolledTree);
+
+    // 3. Manual EXPLAIN executed with normal Ctrl+Enter auto-upgrades to PlanView.
+    c.run(
+        app,
+        "key A control\nkey Backspace\n"
+            + type(manualExplain)
+            + "key Enter control\nframe\n"
+            + SETTLE
+            + "snap manual\n");
+    var manualTree = c.tree("manual");
+    assertTrue(manualTree.contains("#plan-tree"), manualTree);
+    assertTrue(manualTree.contains("#plan-inspector"), manualTree);
+    assertTrue(manualTree.contains("#plan-analyzed"), manualTree);
+  }
+
+  /**
+   * Explain Analyze runs no write that the rollback may not undo: none on MariaDB, whose ROLLBACK
+   * leaves a MyISAM table's rows written, and none that a server may read as two statements.
+   */
+  @Test
+  void explainAnalyzeRefusesWritesItCannotRollBack() throws Exception {
+    var maria = console(INVENTORY);
+    c.run(
+        maria,
+        type("UPDATE stock SET qty = 0 WHERE id = 1")
+            + "key A control shift\nframe\nadvance 1\nframe\nsnap maria\n");
+    var refused = c.tree("maria");
+    assertFalse(refused.contains("#run-question"), refused);
+    assertTrue(refused.contains("Cannot analyze write statements on this server"), refused);
+    // One statement where a backslash does not escape, an UPDATE and a COMMIT where it does.
+    var twice = "UPDATE orders SET status = 'x\\' WHERE '; COMMIT; --'";
+    var pg = console(SHOP);
+    c.run(
+        pg,
+        open(SHOP.name()) + SETTLE + type(twice.replace("\\", "\\\\"))
+            + "key A control shift\nframe\nadvance 1\nframe\nsnap pg\n");
+    var split = c.tree("pg");
+    assertFalse(split.contains("#run-question"), split);
+    assertTrue(split.contains("Cannot analyze: more than one statement"), split);
+    assertTrue(
+        servers.calls.stream().noneMatch(k -> k.startsWith("analyze ")), servers.calls.toString());
   }
 
   /**

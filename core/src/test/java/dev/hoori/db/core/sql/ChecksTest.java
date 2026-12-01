@@ -1,0 +1,94 @@
+package dev.hoori.db.core.sql;
+
+import static dev.hoori.db.core.connection.Provider.MYSQL;
+import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/** Live SQL checks: unclosed literals, unmatched parens, unbounded writes and unknown columns. */
+class ChecksTest {
+
+  @Test
+  void flagsUnclosedStringsQuotesAndComments() {
+    var str = Checks.check("SELECT 'hello", POSTGRESQL, null);
+    assertEquals(1, str.size());
+    assertEquals(Checks.Level.ERROR, str.getFirst().level());
+    assertTrue(str.getFirst().message().contains("string"));
+
+    var comment = Checks.check("SELECT 1 /* open", POSTGRESQL, null);
+    assertEquals(1, comment.size());
+    assertEquals(Checks.Level.ERROR, comment.getFirst().level());
+    assertTrue(comment.getFirst().message().contains("comment"));
+
+    assertEquals(List.of(), Checks.check("SELECT (1) -- done", POSTGRESQL, null));
+
+    var quoted = Checks.check("SELECT \"col FROM orders", POSTGRESQL, null);
+    assertEquals(1, quoted.size());
+    assertEquals(Checks.Level.ERROR, quoted.getFirst().level());
+    assertTrue(quoted.getFirst().message().contains("identifier"));
+  }
+
+  @Test
+  void flagsUnmatchedParentheses() {
+    var extraClose = Checks.check("SELECT count(*)) FROM orders", POSTGRESQL, null);
+    assertEquals(1, extraClose.size());
+    assertEquals(Checks.Level.ERROR, extraClose.getFirst().level());
+    assertTrue(extraClose.getFirst().message().contains("Unmatched"));
+
+    var unclosed = Checks.check("SELECT (1 + 2 FROM orders", POSTGRESQL, null);
+    assertEquals(1, unclosed.size());
+    assertEquals(Checks.Level.ERROR, unclosed.getFirst().level());
+    assertTrue(unclosed.getFirst().message().contains("Unclosed parenthesis"));
+
+    assertEquals(
+        List.of(), Checks.check("SELECT (1 + 2) FROM orders WHERE name = ')'", POSTGRESQL, null));
+  }
+
+  @Test
+  void flagsUpdateAndDeleteWithoutWhere() {
+    var update = Checks.check("UPDATE orders SET status = 'cancelled'", POSTGRESQL, null);
+    assertEquals(1, update.size());
+    assertEquals(Checks.Level.WARNING, update.getFirst().level());
+    assertEquals(0, update.getFirst().start());
+    assertEquals(6, update.getFirst().end());
+    assertTrue(update.getFirst().message().contains("UPDATE without WHERE"));
+
+    var delete = Checks.check("DELETE FROM orders", MYSQL, null);
+    assertEquals(1, delete.size());
+    assertEquals(Checks.Level.WARNING, delete.getFirst().level());
+    assertTrue(delete.getFirst().message().contains("DELETE without WHERE"));
+
+    assertEquals(
+        List.of(),
+        Checks.check("UPDATE orders SET status = 'cancelled' WHERE id = 1", POSTGRESQL, null));
+  }
+
+  @Test
+  void flagsUnknownQualifiedColumnsWhenCached() {
+    var sql = "SELECT o.id, o.missing_col FROM orders o";
+    var findings = Checks.check(
+        sql,
+        POSTGRESQL,
+        ref -> ref.name().equals("orders") ? List.of("id", "customer_id", "total") : null);
+    assertEquals(1, findings.size());
+    assertEquals(Checks.Level.WARNING, findings.getFirst().level());
+    assertEquals(
+        "missing_col",
+        sql.substring(findings.getFirst().start(), findings.getFirst().end()));
+    assertTrue(findings.getFirst().message().contains("missing_col"));
+
+    // Uncached tables produce no warning.
+    assertEquals(List.of(), Checks.check(sql, POSTGRESQL, ref -> null));
+
+    // CTEs are skipped rather than checked against a real table of the same name.
+    assertEquals(
+        List.of(),
+        Checks.check(
+            "WITH orders AS (SELECT 1 AS cte_col) SELECT o.cte_col FROM orders o",
+            POSTGRESQL,
+            ref -> List.of("id")));
+  }
+}

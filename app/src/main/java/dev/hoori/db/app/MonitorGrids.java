@@ -152,6 +152,7 @@ final class MonitorGrids {
     long[] keys = shown.stream().mapToLong(x -> hash(key.apply(x))).toArray();
     return DataGrid.options()
         .select(selection)
+        .columnLines(true)
         .rowKey(row -> keys[row])
         .copy(app.clipboard())
         .onResize((c, width) -> w.of[c] = width)
