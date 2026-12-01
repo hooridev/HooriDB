@@ -487,11 +487,13 @@ start, not fixed in a review round after it:
   beside `TITLE` (S1845).
 - Text of several lines, such as SQL, is a text block, not strings joined with `+` (S6126).
 - A loop has at most one `break` or `continue` (S135).
-- No parameter that the method does not use (S1172), and no `throws` of a checked exception that
-  it cannot throw (S1130).
+- No parameter that the method does not use (S1172), unless a signature it must keep asks for it,
+  as an override's or a method reference's does; Java has no `_` for a method's parameter. No
+  `throws` of a checked exception that the method cannot throw (S1130).
 - The language's newer forms where they fit: a record pattern instead of a pattern variable whose
   accessors are called (S6878), a `when` guard instead of an `if` at the top of a `case` (S6916),
-  and `_` for a variable, parameter or caught exception that is not used (S7467).
+  and `_` for a local variable, a lambda's parameter, a pattern or a caught exception that is not
+  used (S7467).
 - A method with an empty body says why in a comment (S1186), and a method that returns a
   collection returns an empty one, never `null` (S1168).
 - A class depends on at most 20 types of its own package (S6539). `State` is at that limit: what it
