@@ -1,6 +1,7 @@
 package dev.hoori.db.core.dialect;
 
 import dev.hoori.db.core.data.RowsDialect;
+import dev.hoori.db.core.dump.DumpDialect;
 
 /**
  * Everything a provider of SQL does its own way, by concern: a server of tables reached through
@@ -20,8 +21,14 @@ public non-sealed interface Dialect extends Traits {
   /** How its planner estimates a statement's rows. */
   PlanDialect plan();
 
+  /** How its functions and procedures are listed, read, changed and called. */
+  RoutineDialect routines();
+
   /** The lexical rules of its SQL. */
   SyntaxDialect syntax();
+
+  /** What its command-line client does with a file of statements beyond the server's SQL. */
+  ClientDialect client();
 
   /** What its driver does on an open connection beyond JDBC. */
   SessionDialect session();
@@ -31,4 +38,10 @@ public non-sealed interface Dialect extends Traits {
 
   /** How its servers tell what their sessions do. */
   MonitorDialect monitor();
+
+  /** How its objects and data are searched. */
+  FindDialect find();
+
+  /** How its objects and their rows are exported to a file of SQL. */
+  DumpDialect dump();
 }

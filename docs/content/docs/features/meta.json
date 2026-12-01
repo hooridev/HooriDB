@@ -9,6 +9,8 @@
     "transactions",
     "history",
     "saved-queries",
+    "run-sql-file",
+    "routines",
     "command-palette",
     "tabs-and-windows",
     "drivers",

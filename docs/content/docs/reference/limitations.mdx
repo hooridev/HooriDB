@@ -19,7 +19,10 @@ HooriDB is in early development. The list below covers what it cannot do yet.
 
 ## Browsing and schema management
 
-- The Workspace tree shows databases, schemas (on PostgreSQL), tables, views, and columns. It does not list indexes, constraints, sequences, functions, triggers, or other objects.
+- The Workspace tree shows databases, schemas (on PostgreSQL), tables, views, columns, and [functions and procedures](/docs/features/routines). It does not list constraints, sequences, triggers, events, or other objects.
+- Routines are not found by the command palette's `@` search or offered by completion. Routine tabs are not reopened at the next start. PostgreSQL gives no source for an aggregate function, and HooriDB does not change only a routine's characteristics with `ALTER`. MariaDB's packages are not listed.
+- On MySQL, Save drops a routine and creates it again: the privileges granted on that routine alone are gone afterwards and must be granted again by hand. The routine's `character_set_client` is not kept. If the connection is lost between the `DROP` and the `CREATE`, the routine is gone, and its source stays in the tab. A connection lost while Save tries the text under its own name may leave a `hooridb_check_…` routine behind.
+- Run cannot call PostgreSQL's aggregate, window and trigger functions, functions of polymorphic arguments, or functions that return `record` without OUT arguments; call them in a console.
 - There is no visual editor for creating or altering tables, columns, or schemas.
 
 ## SQL console and history
@@ -29,7 +32,24 @@ HooriDB is in early development. The list below covers what it cannot do yet.
 - On PostgreSQL, code completions assume the default search path (`"$user", public`) and do not follow custom `search_path` settings. Tables in system schemas appear in completions only after you expand them in Workspace.
 - Statements longer than 64 KB are not recorded in History, and History keeps at most 1,000 statements per connection.
 - You cannot copy rows from the **Messages** tab.
-- There is no SQL formatter, data import/export, or visual query plan viewer.
+- There is no SQL formatter, data import, or visual query plan viewer. Data are exported only as a file of SQL (see [Export to SQL](#export-to-sql)).
+
+## Export to SQL
+
+- Not exported: PostgreSQL types of their own (enums, domains, composite types), extensions, owners, grants, and foreign tables; MySQL and MariaDB events. A table or policy that uses them, or a role, needs them to exist where the file is read.
+- On PostgreSQL, a partition or a child table whose generated column has an expression other than its table's gets it with `ALTER COLUMN … SET EXPRESSION`, which needs PostgreSQL 17 or later where the file is read.
+- On MySQL and MariaDB, what a view reads is found from the names in its definition, so a view with a common table expression named like another table or view may come out of order.
+- **Data only** reads rows into tables that the structure created, with their triggers:
+  - On PostgreSQL, the file turns off each table's triggers and forced row security, and drops constraints that are not valid, before the rows, and puts them back after them. Only the tables' owner, or a superuser, can read it back.
+  - On MySQL and MariaDB, a table's triggers cannot be turned off for a session, so the export refuses the data alone of a table that has triggers. Export its data with its structure, or leave it out.
+- The rows are read without row security on PostgreSQL: a user whose policies would hide rows gets an error rather than a file with rows missing. Export as the tables' owner, a superuser, or a role with `BYPASSRLS`.
+
+## Run SQL file
+
+- Files are read as UTF-8; a file in another encoding stops at the first line that is not UTF-8.
+- A statement of a file may be up to 16,777,216 characters long, as much as MariaDB takes by default; a longer one stops the run at its line.
+- Of psql's backslash commands only `\restrict` and `\unrestrict` are understood (and skipped); any other, such as `\connect` or `\set`, stops the run. A backslash command written after the start of a statement, such as `SELECT 1 \gexec`, is sent to the server. Of the `mysql` client's commands only `DELIMITER` is understood.
+- Files of MongoDB shell statements cannot be run this way.
 
 ## MongoDB
 

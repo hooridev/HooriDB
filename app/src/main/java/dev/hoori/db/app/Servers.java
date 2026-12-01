@@ -7,6 +7,7 @@ import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.ForeignKey;
 import dev.hoori.db.core.catalog.Index;
+import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
@@ -29,13 +30,22 @@ import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.document.Shell;
 import dev.hoori.db.core.document.SyntaxException;
 import dev.hoori.db.core.driver.LoadedDriver;
+import dev.hoori.db.core.dump.Exporter;
+import dev.hoori.db.core.dump.SqlExporter;
 import dev.hoori.db.core.execution.Abandoned;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.execution.FileRun;
 import dev.hoori.db.core.execution.Plan;
 import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
+import dev.hoori.db.core.find.Candidate;
+import dev.hoori.db.core.find.DocumentFinder;
+import dev.hoori.db.core.find.Finder;
+import dev.hoori.db.core.find.Found;
+import dev.hoori.db.core.find.Hits;
+import dev.hoori.db.core.find.Search;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.monitor.DocumentMonitor;
@@ -43,6 +53,7 @@ import dev.hoori.db.core.monitor.Monitor;
 import dev.hoori.db.core.monitor.SqlMonitor;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
+import dev.hoori.db.core.routine.Routines;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -109,6 +120,32 @@ interface Servers {
     List<Table> allTables(Database database) throws CatalogException;
 
     List<Column> columns(Table table) throws CatalogException;
+
+    /**
+     * The functions and procedures of a schema, or of a database where the server has no schemas,
+     * as {@link Catalog#routines}; none on a server of documents.
+     */
+    default List<Routine> routines(Container container) throws CatalogException {
+      return List.of();
+    }
+
+    /** The routine's source, as {@link Catalog#source}. */
+    default Routine.Source source(Routine routine) throws CatalogException {
+      throw CatalogException.of(
+          CatalogException.Failure.OTHER, "A server of documents has no routines");
+    }
+
+    /**
+     * Creates, replaces or drops a routine of the container on this connection, as {@link
+     * Routines#apply}, which the applying given cancels: a link of a read-only profile refuses it
+     * unsent.
+     */
+    default Routines.Outcome define(
+        Container container, Routines.Change change, Routines.Applying applying)
+        throws QueryException {
+      throw QueryException.of(
+          QueryException.Failure.OTHER, "A server of documents has no routines");
+    }
 
     /**
      * Filterable field paths of a collection's documents, including subdocuments, as {@link
@@ -208,10 +245,33 @@ interface Servers {
      */
     Run run(String sql) throws QueryException;
 
+    /**
+     * A statement to run with the values bound to its {@code ?} in order, null for NULL, as {@link
+     * Execution} runs it; with none, as {@link #run(String)}.
+     *
+     * @throws QueryException as {@link #run(String)} does, and where the server takes no values
+     */
+    default Run run(String sql, List<String> values) throws QueryException {
+      if (!values.isEmpty()) {
+        throw QueryException.of(
+            QueryException.Failure.OTHER, "A server of documents takes no values to bind");
+      }
+      return run(sql);
+    }
+
     /** A statement of the MongoDB shell, which runs as it was read: by its text elsewhere. */
     default Run run(Script.Parsed statement) throws QueryException {
       return run(statement.statement());
     }
+
+    /**
+     * Runs the file on the connection from its start to its end, as {@link FileRun#run} does, and
+     * says how that went; {@link FileRun#cancel} stops it.
+     *
+     * @throws QueryException on a link that core reported lost, and on a server of documents,
+     *     which runs no file of SQL
+     */
+    FileRun.Report runFile(FileRun file) throws QueryException;
 
     /** Makes the database the connection's own, where the server switches on one connection. */
     void use(String database) throws QueryException;
@@ -227,6 +287,26 @@ interface Servers {
 
     /** What the server does now, read on this connection, as {@link Monitor} says. */
     Monitor monitor() throws QueryException;
+
+    /**
+     * The objects of the schema or database whose names or definitions match, read anew for the
+     * search, as {@link Finder#objects} and {@link DocumentFinder#objects} say.
+     */
+    List<Found> objects(Container scope, Search search) throws QueryException;
+
+    /** The tables and views of the schema or database with their estimated sizes, for a search. */
+    List<Candidate> candidates(Container scope) throws QueryException;
+
+    /** What a search finds in the table's data, as {@link Finder#search} says. */
+    Hits search(Candidate table, Search search, boolean others) throws QueryException;
+
+    /**
+     * What exports the server's objects to a file of SQL on this connection, as {@link Exporter}
+     * says.
+     *
+     * @throws QueryException {@link QueryException.Failure#OTHER} on a server of documents
+     */
+    Exporter exporter() throws QueryException;
 
     /**
      * Gives up the statement whose rows are not all read, if one is, as {@link Execution#abandon}:
@@ -551,6 +631,12 @@ interface Servers {
     }
 
     @Override
+    public FileRun.Report runFile(FileRun file) throws QueryException {
+      throw QueryException.of(
+          QueryException.Failure.OTHER, "A server of documents runs no file of SQL");
+    }
+
+    @Override
     public void use(String database) throws QueryException {
       usable();
       current.set(database);
@@ -574,6 +660,42 @@ interface Servers {
     public Monitor monitor() throws QueryException {
       usable();
       return new DocumentMonitor(session);
+    }
+
+    @Override
+    public List<Found> objects(Container scope, Search search) throws QueryException {
+      usable();
+      try {
+        return DocumentFinder.objects(session, scope.database(), search);
+      } catch (QueryException e) {
+        throw saw(e);
+      }
+    }
+
+    @Override
+    public List<Candidate> candidates(Container scope) throws QueryException {
+      usable();
+      try {
+        return DocumentFinder.candidates(session, scope.database());
+      } catch (QueryException e) {
+        throw saw(e);
+      }
+    }
+
+    @Override
+    public Hits search(Candidate table, Search search, boolean others) throws QueryException {
+      usable();
+      try {
+        return DocumentFinder.search(session, table, search);
+      } catch (QueryException e) {
+        throw saw(e);
+      }
+    }
+
+    @Override
+    public Exporter exporter() throws QueryException {
+      throw QueryException.of(
+          QueryException.Failure.OTHER, "A server of documents has no export to SQL");
     }
 
     @Override
@@ -681,6 +803,31 @@ interface Servers {
     public List<Column> columns(Table table) throws CatalogException {
       readable();
       return Catalog.columns(connection, provider, table);
+    }
+
+    @Override
+    public List<Routine> routines(Container container) throws CatalogException {
+      readable();
+      return Catalog.routines(connection, provider, container);
+    }
+
+    @Override
+    public Routine.Source source(Routine routine) throws CatalogException {
+      readable();
+      return Catalog.source(connection, provider, routine);
+    }
+
+    @Override
+    public Routines.Outcome define(
+        Container container, Routines.Change change, Routines.Applying applying)
+        throws QueryException {
+      usable();
+      var outcome = Routines.apply(connection, provider, change, readOnly, applying);
+      if (outcome instanceof Routines.Outcome.Failed f
+          && f.failure().kind() == Failure.Kind.CONNECTION_LOST) {
+        gone.set(true);
+      }
+      return outcome;
     }
 
     @Override
@@ -797,8 +944,13 @@ interface Servers {
 
     @Override
     public Run run(String sql) throws QueryException {
+      return run(sql, List.of());
+    }
+
+    @Override
+    public Run run(String sql, List<String> values) throws QueryException {
       usable();
-      return running(new Execution(connection, provider, sql, readOnly));
+      return running(new Execution(connection, provider, sql, values, readOnly, Purpose.STATEMENT));
     }
 
     // The execution as the statement open on the link until it is over.
@@ -823,6 +975,12 @@ interface Servers {
           return saw(execution.abandon());
         }
       };
+    }
+
+    @Override
+    public FileRun.Report runFile(FileRun file) throws QueryException {
+      usable();
+      return file.run(FileRun.target(connection, provider, readOnly));
     }
 
     @Override
@@ -862,6 +1020,30 @@ interface Servers {
     public Monitor monitor() throws QueryException {
       usable();
       return new SqlMonitor(connection, provider);
+    }
+
+    @Override
+    public List<Found> objects(Container scope, Search search) throws QueryException {
+      usable();
+      return Finder.objects(connection, provider, scope, search);
+    }
+
+    @Override
+    public List<Candidate> candidates(Container scope) throws QueryException {
+      usable();
+      return Finder.candidates(connection, provider, scope);
+    }
+
+    @Override
+    public Hits search(Candidate table, Search search, boolean others) throws QueryException {
+      usable();
+      return Finder.search(connection, provider, table, search, others);
+    }
+
+    @Override
+    public Exporter exporter() throws QueryException {
+      usable();
+      return new SqlExporter(connection, provider);
     }
 
     @Override

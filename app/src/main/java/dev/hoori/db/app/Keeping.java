@@ -82,7 +82,11 @@ final class Keeping {
     consolesKept = new Kept("consoles", () -> {
       var list = new ArrayList<StoredConsole>();
       for (var x : s.consoles(null)) {
-        list.add(x.stored());
+        // A routine's call with values bound to its ? is not kept: it would run without them; nor
+        // is a definition shown read-only.
+        if (x.bound.isEmpty() && !x.definition) {
+          list.add(x.stored());
+        }
       }
       list.addAll(unseen);
       return Kept.writing(list, consoleStore::save);

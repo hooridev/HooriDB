@@ -122,12 +122,12 @@ from and clears; Save to workspace saves a console's selection, or else its whol
 in its connection's folder in `workspace.json`. The
 statement log, a panel below the tabs that starts collapsed and that the status line, the View menu
 and the palette open, lists what every connection sent, from the tree, a table's grid, the
-estimates, the transactions, the consoles and the server monitor's cancels and ends, with its time,
-connection, part, duration and outcome, and the chosen statement whole in its dialect's colors; it
-filters by connection, part and outcome, searches, copies a statement, clears, and can be turned
-off. A password in a statement or a MongoDB command is masked before it is logged, and the log is
-kept beside the workspace (`statement-log.jsonl`, up to 8 MB and one older file, owner-only),
-written in batches. A connection to MongoDB goes through its Java driver, downloaded as the JDBC
+estimates, the transactions, the consoles, the searches, the files run and the server monitor's
+cancels and ends, with its time, connection, part, duration and outcome, and the chosen statement
+whole in its dialect's colors; it filters by connection, part and outcome, searches, copies a
+statement, clears, and can be turned off. A password in a statement or a MongoDB command is masked
+before it is logged, and the log is kept beside the workspace (`statement-log.jsonl`, up to 8 MB and
+one older file, owner-only), written in batches. A connection to MongoDB goes through its Java driver, downloaded as the JDBC
 drivers are, with its parts beside it, and through a bridge of core's that is loaded beside the
 driver; its host may name a DNS SRV record that lists the servers, as `mongodb+srv://` does, with TLS on by default and no
 port; its user may be defined in a database other than `admin`, which it names (`authSource`); pasting a `mongodb://` or `mongodb+srv://` connection string into the connection dialog's Host field switches to MongoDB and fills its fields (keeping the password in the password field alone, naming unused options and further hosts in a note, and reporting an invalid string without echoing credentials); it
@@ -157,7 +157,80 @@ connection's menu, the File menu or the palette, opens a tab with the server's s
 status counters and who blocks whom, read on a session of its own at an interval that can be
 changed and paused, and not while the tab is hidden; a session's statement is cancelled and a
 session ended after a question, never the monitor's own, and credentials in other sessions'
-statements are masked. Run from its app image,
+statements are masked. "Run SQL file…", in a connection's and a database's menu, the File menu or
+the palette, runs a file chosen in the system's dialog against a connection of SQL, chosen as a
+query's target is, and a database, on a session of its own: the file is read as it runs, never held
+whole, its comments dropped as they end and a statement at most 16 Mi characters, as UTF-8, and split by the
+console's rules, with the `DELIMITER` lines and `/*!…*/` comments of MySQL's and MariaDB's dumps;
+the rows after PostgreSQL's `COPY … FROM stdin` go through the driver's copy API as they are read,
+psql's `\restrict` and `\unrestrict` are skipped and its other backslash commands refused, which
+stops the run. On an error it stops or goes on, optionally in one transaction, which an error or a
+cancel rolls back, which refuses a statement of the file that begins or ends a transaction, and
+on MySQL and MariaDB a `CALL` or `EXECUTE`, whose SQL may commit unseen, and
+which the dialog says does not cover DDL where the server commits it by itself; it shows the bytes
+and statements run, cancels at any point, also while its session connects, can be hidden behind the
+status line, which counts a run in one transaction as uncommitted work, says in a desktop
+notification that a hidden run ended, and ends with the failed statements and their lines, passwords
+masked, and the server's words on a copy withheld. Its statements go into the statement log, not the
+history; disconnecting, changing or deleting its connection and Exit cancel it, after a question
+where it runs in one transaction; a transaction's end in doubt and a session's closing that fails go
+to the notices, which keeps Exit open. A schema, or a database on MySQL and MariaDB, has a Routines
+node after its tables, read when opened, with its functions and procedures, their argument types and
+what they return, overloads apart by their arguments; a routine opens in a tab of its own with its
+source, the server's CREATE statement (`pg_get_functiondef`, `SHOW CREATE`, with `OR REPLACE` on
+MariaDB), in the console's colors and read-only until Edit. Save, New function or procedure (from
+the dialect's template) and Drop show their statements first and run on a session opened for the
+change alone, never the tree's, sending the editor's text as one statement whatever its body holds;
+MySQL, which cannot replace a routine in one step, tries the text under a name of its own first,
+then drops the routine and creates it, and creates it again from its source where the new one fails,
+without its definer where the user may not name it, the source staying in the tab where that fails
+too; the session is set first to the sql_mode the routine was created under, on MariaDB too; Save is
+open once the text has edits, by Control+S too, an edited tab asks before it closes, at Exit and
+before its connection is deleted, a change runs to its end once the tab closes, which Exit waits for
+and whose failure goes to the notices, and Cancel stops it only before its DROP; the tree reads the
+routines again after a change, and a read-only connection offers none of them and sends none.
+PostgreSQL's routines of an extension are left out. Run asks a value or NULL for each argument, a
+value where the type has no empty one, is off for what a call alone cannot run, as PostgreSQL's
+aggregates, window and trigger functions, and opens a console on the routine's database that runs
+the call (`SELECT * FROM f(…)`, `SELECT f(…)`, `CALL p(…)`, OUT values through session variables on
+MySQL and MariaDB) with the values bound, which the console keeps for those statements while their
+text is unchanged.
+"Find…", in a database's or schema's menu, the File menu (Control+Shift+F)
+or the palette, opens a tab that searches it on a session of its own, read-only at a server of SQL
+as the tree's, as contains, equals or a pattern, Java's or, in data, the server's, case sensitive
+or not: in its objects, the names of its tables, views and columns, read anew for the search, and
+of its routines and triggers, and the texts of its views, routines and triggers, of which opening
+one selects it in the tree, reading anew what lacks it, or shows its definition, read-only, at the
+match in a console that neither runs it, nor is kept, nor takes Open in console; or in its data,
+whose tables it lists first with the server's estimates of their rows and size, a partition within
+its table, the views not chosen, and then searches one after another, in one query each over the
+columns that can hold the value, text for a text by the conditions of a table's filters, numbers for
+a number, compared in the column's type, and the others as their text where chosen, with its
+progress and a cancel, counting at most 1,000 matching rows of a table, which shows as "1,000+";
+opening a column's hits opens its table's tab with the condition that counted them in WHERE, or a
+collection's in Filter, as a foreign key's rows open. On MongoDB it finds the collections and the
+fields of a sample of their documents by name, a collection the user may not read by its name
+alone, and their values by `$regex` over the string fields, nested ones included, or equality for
+a number, which the server counts in one aggregation, also on a read-only connection; a name with
+a dot or starting with `$` is no field of it. A session of a search or a server monitor that fails
+to close says so in the notices.
+"Export to SQL…", in a database's or schema's menu, the File menu or the
+palette, opens a dialog with the objects of a server of SQL, its tables, views, sequences, routines
+and triggers, all checked, filtered by name, with All and None per schema and each table's
+estimated rows and size, and writes those checked to a file chosen: structure and data, structure
+only or data only, with `DROP … IF EXISTS`, `CREATE SCHEMA` or `DATABASE`, a transaction around the
+rows, rows per `INSERT`, the indexes and foreign keys after the rows, and on MariaDB and MySQL
+`FOREIGN_KEY_CHECKS = 0`. It reads on a session of its own, read-only at the server, in one
+read-only snapshot, the definitions as `SHOW CREATE` gives them on MariaDB and MySQL and as built
+from PostgreSQL's catalog, with its row security and policies and its constraints that are not
+valid after the rows, in the order of what each needs, and the rows streamed as `INSERT`s of many
+rows; of the data alone, PostgreSQL's file turns off the tables' triggers, forced row security and
+constraints that are not valid, and the keys of tables that refer to each other in a circle, around
+the rows, and MariaDB's and MySQL's turns off the checks of such keys and refuses a table with
+triggers, which the dialog says before; it shows how far it is and can be cancelled, writes beside
+the file until whole, so that a cancelled or failed export leaves it as it was, and closes its
+session as the monitor does, with what a failed closing says among the notices. Run from its app
+image,
 HooriDB looks for a newer GitHub release at each start, in the channel Settings chooses, Stable or
 Nightly (at first that of its own version), downloads it, shows its highlights and change count in a
 tooltip while its notice is hovered, and restarts into it through its own Exit when asked; the new
@@ -293,7 +366,7 @@ that GitHub-compatible REST API instead of api.github.com, to try updates betwee
   record.
 - What a provider does its own way (SQL, driver behavior, error codes, lexical rules) lives in its
   dialect, `provider.dialect()`: `dev.hoori.db.core.dialect`, and beside a package that the code
-  needs private members of, as `data/*Rows`. Logic code does not name providers; it asks the dialect
+  needs private members of, as `data/*Rows` and `dump/*Dump`. Logic code does not name providers; it asks the dialect
   for a trait named for the behavior. What every provider has is `provider.traits()`; a server of
   documents has a `DocumentDialect`, `provider.documents()`, in place of a `Dialect`, and code of core
   that serves both asks `provider.keepsDocuments()` or switches over the two. The app chooses once,
@@ -311,6 +384,22 @@ that GitHub-compatible REST API instead of api.github.com, to try updates betwee
   maps its tokens to `Theme.Code`), laying out (`Layout`, which Control+Alt+L runs) and completing
   (`Suggestions`) all go by its tokens. A console reads each statement once, as a `Script.Parsed`,
   when it takes it to run; the constructors of values are named once, in `Shell`.
+- A file of SQL is split by the same rules as the console's text: core's `sql.StatementReader`
+  scans a window of it at a time with `Statements`, and what the server's own client reads beyond
+  SQL, psql's backslash commands and the rows of a `COPY … FROM STDIN`, the dialect's `client()`
+  says, whose `copyIn` reaches pgjdbc's copy API by reflection. `execution.FileRun` runs it on a
+  `FileRun.Target`, over JDBC in core and through `Link.runFile` in the app.
+- A routine's own SQL is its dialect's `routines()`: the catalog query of its functions and
+  procedures with their parameters, the read of its source, its drop, its call with values to bind
+  (`routine.Call`) and the template of a new one. `catalog.Catalog` reads routines and a source as
+  it reads tables; `routine.Routines` says what Save and Drop send and sends it with `Execution`,
+  under `Purpose.DEFINITION`, refusing it unsent on a read-only connection; `Execution` binds a
+  call's values to its `?` as text, which the server reads as each parameter's type, and records the
+  text alone. `sql.RoutineHead` reads a CREATE statement's kind, name and definer, by which Save
+  refuses a text of another routine where the dialect drops first (`dropFirst`), and writes its
+  trial under another name and its source without its definer; a source (`Routine.Source`) carries
+  the statements that set a session as the routine was created. `Routines.Applying` cancels a
+  change until its DROP.
 - No MongoDB driver is on the class path. Core compiles its bridge,
   `dev.hoori.db.core.document.mongo`, against the driver as a provided dependency, and `DriverStore`
   defines that package's classes from core's file in the downloaded driver's class loader, where
@@ -426,6 +515,50 @@ that GitHub-compatible REST API instead of api.github.com, to try updates betwee
   `locks` give what a host's server has, besides the monitor's own session, numbered as its link;
   the reads are keyed `sessions <host>`, `variables <host>`, `status <host>` and `locks <host>`,
   a cancel `cancel <host> <operation>` and an end `end <host> <id>`.
+- A file run's statements run against `FakeServers` as a console's do, keyed `run <host> <sql>` on
+  the run's own link, its transaction's end as the statements `COMMIT` and `ROLLBACK`, and a copy
+  notes `copy <host> <sql> <rows>`, failing where `statement` gives its text a failure;
+  `failsAtClose(link, failure)` makes a link's closing report a failure, as a session's that the
+  notices take. The file is
+  chosen by answering the system's dialog in the script, `dialog "<path>"` before the press that
+  opens it. Core's `StatementReaderTest` cuts files into windows of every size from one char,
+  `FileRunTest` runs them on a made-up session, and `FileRunServerTest` runs hand-written dumps of
+  `pg_dump`'s and `mysqldump`'s forms (`core/src/test/resources/sql-files`) on the `TestServer`s,
+  whose MySQL lets its user create triggers and routines (`log_bin_trust_function_creators`).
+- Routines run against `FakeServers` too: `routine(host, routine, source)` puts a routine and its
+  source in its schema or database, read keyed `routines <host>/<path>` and `source <host>/<path>
+  <label>`, with the path as of `tables` and the label as `Routine.label` writes it, and `forget`
+  takes one out. Each statement of a change is keyed `define <host> <sql>`: a drop that the
+  dialect writes takes its routine out, `defines` gives what another does, as a CREATE that puts a
+  routine in, and `definitionFails` how it fails; a read-only link refuses the change unsent. A
+  statement run with values notes `bind <host> <values>`, NULL for a null, before its `run` key.
+  A change runs in the order and with the cancel and restore of core's `Routines.apply`, so that
+  its trial, a name of its own (`hooridb_check_…`), is keyed by that name.
+  Core's `RoutinesTest` checks what Save, Drop and a call send, and `RoutinesServerTest` lists,
+  reads, saves, drops and calls routines on each `TestServer` of SQL.
+- So do Find's: a search of objects, keyed `objects <host>/<path>` with the path of its schema or
+  database, finds the outline's tables, views and columns by name, and the routines, triggers and
+  views' texts that `defined` gives, a view by its text alone; the tables to search are keyed
+  `candidates <host>/<path>`, with the estimates of `rows`, and a table's search
+  `search <host>/<path>`, over its rows as `read` makes them up or `values` gives them;
+  `failsAtClose` makes closing a host's connection fail. Core's
+  `FinderServerTest` searches the servers of SQL in a schema or database of its own, where MariaDB
+  and MySQL have root make the trigger, which the binary log asks SUPER for, and the user the
+  routine, whose text the server shows its definer alone, and a text with a backslash under
+  either escape mode; `DocumentFinderServerTest` searches MongoDB's sample and collections of its
+  own on a read-only session, also as a user it makes who may read one collection alone.
+- An export runs against `FakeServers` too: it lists the tables and views of the outline, with the
+  rows and estimates `rows` gives, and what `objects` adds, as routines and triggers; its calls are
+  keyed `export list <host>/<path>` and `export <host>/<database>`, held at its gate before it writes
+  a made-up file that names the objects, and `exported` keeps what each export chose;
+  `failsAtClose` makes the closing of a host's link, or of one to its database, say that it failed,
+  as a monitor's or an export's session's whose last call did not end in time. A script
+  answers the file dialog with `dialog "<path>"` before the press that opens it. Core's
+  `DumpServerTest` reads real exports back into an empty database of each `TestServer`, statement by
+  statement as `Statements.split` splits them, as root on MariaDB and MySQL, and through the
+  server's own client in its container (`TestServer.client`: `psql`, `mariadb`, `mysql`), and
+  compares what each server's catalog tells of the objects (`pg_catalog`, `information_schema`),
+  their definitions and their rows, each value exactly.
 - Updates run against `FakeUpdater`: releases published by version, the helper's result given,
   downloads and restarts recorded, each failable and the download held at its gate `downloading`.
   `State.shown()`, which `main` hands the window's `onShown`, stands for the first frame shown,
