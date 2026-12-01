@@ -268,14 +268,14 @@ final class DocumentPresentation {
         return new View(emptyOrLoading(page), footer);
       }
       String formatted = text(page);
-      El body = col()
-          .grow(1)
-          .minSize(0, 0)
-          .child(CodeEditor.embedded(CodeEditor.codeEditor(
-                      app, formatted, editor, com.rethinkj.ui.json.Json.of(), null)
+      El embedded = CodeEditor.embedded(
+              CodeEditor.codeEditor(app, formatted, editor, com.rethinkj.ui.json.Json.of(), null)
+                  .lineHeight(1.45f)
                   .key("json")
                   .label(page.label()))
-              .grow(1));
+          .border(0, 0, 0, 0, 0)
+          .grow(1);
+      El body = col().grow(1).minSize(0, 0).child(embedded);
       return new View(body, footer);
     }
 

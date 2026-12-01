@@ -448,7 +448,7 @@ class ConsoleEditorTest {
     var second = console.c.tree("second");
     assertTrue(second.contains("In table public.customers"), second);
     console.c.run(app, "key Enter\nframe\n");
-    assertEquals("SELECT id FROM orders o JOIN customers c", console.tab(app).text);
+    assertEquals("SELECT c.id FROM orders o JOIN customers c", console.tab(app).text);
   }
 
   @Test
@@ -1468,6 +1468,112 @@ class ConsoleEditorTest {
           .orElseThrow();
       return Files.readString(file);
     }
+  }
+
+  @Test
+  void cteDerivedTableInsertColumnsWildcardExpansionAndFunctionsComplete() throws Exception {
+    var app = console.console(SHOP);
+    // CTE columns and CTE shadowing of a real table.
+    console.c.run(
+        app,
+        TREE
+            + type("WITH orders AS (SELECT 1 AS cte_only) SELECT o. FROM orders o")
+            + "key Home\n"
+            + "key ArrowRight\n".repeat(47)
+            + COMPLETE
+            + "snap cte\n");
+    assertEquals(List.of("cte_only"), options(console.c.tree("cte")));
+
+    // INSERT INTO orders (|) lists only unused columns of orders.
+    console.c.run(
+        app,
+        "key A control\nkey Backspace\n"
+            + type("INSERT INTO orders (id, ) VALUES (1, 2)")
+            + "key Home\n"
+            + "key ArrowRight\n".repeat(24)
+            + COMPLETE
+            + "snap insert\n");
+    assertEquals(List.of("customer_id", "placed_at", "total"), options(console.c.tree("insert")));
+
+    // SELECT *| expands all columns of the referenced table.
+    console.c.run(
+        app,
+        "key A control\nkey Backspace\n"
+            + type("SELECT * FROM orders")
+            + "key Home\n"
+            + "key ArrowRight\n".repeat(8)
+            + COMPLETE
+            + "snap expand\nkey Enter\nframe\n");
+    assertTrue(options(console.c.tree("expand")).getFirst().contains("expand columns"));
+    assertEquals("SELECT id, customer_id, placed_at, total FROM orders", console.tab(app).text);
+
+    // SQL dialect functions appear with signature and documentation.
+    console.c.run(
+        app,
+        "key A control\nkey Backspace\n"
+            + type("SELECT date_tr")
+            + COMPLETE
+            + DOCUMENTED
+            + "snap fn\nkey Enter\nframe\n");
+    assertTrue(options(console.c.tree("fn")).contains("date_trunc"), console.c.tree("fn"));
+    assertTrue(
+        console.c.tree("fn").contains("Truncates a timestamp to precision."), console.c.tree("fn"));
+    assertEquals("SELECT date_trunc()", console.tab(app).text);
+  }
+
+  @Test
+  void liveChecksStatementFoldingNavigationAndCommentToggleWorkInConsole() throws Exception {
+    var app = console.console(SHOP);
+    // 1. Live warning on UPDATE without WHERE before running, cleared once WHERE is added.
+    console.c.run(app, type("UPDATE orders SET total = 0") + "frame\nsnap unbounded\n");
+    assertEquals(new Failure.Place(0, 6), underlined(app));
+    console.c.run(app, "type \" WHERE id = 1\"\nframe\n");
+    assertNull(underlined(app));
+
+    // 2. Live warning on unknown qualified column once table columns are cached.
+    console.c.run(
+        app,
+        TREE
+            + open("orders")
+            + SETTLE
+            + "press #sql\nframe\nkey A control\nkey Backspace\nframe\n"
+            + type("SELECT o.nope FROM orders o")
+            + "frame\nsnap unknown\n");
+    assertEquals(new Failure.Place(9, 13), underlined(app));
+
+    // 3. Multi-line SQL statement folding and Alt+Up/Alt+Down statement navigation.
+    var multi = "SELECT id\nFROM orders;\nSELECT id\nFROM customers;";
+    console.c.run(
+        app,
+        "key A control\nkey Backspace\n"
+            + type(multi)
+            + "frame\n"
+            + "key Home control\nframe\n"
+            + "move #line-0\nframe\npress #fold-line-0\nframe\nsnap folded\n");
+    assertTrue(console.c.tree("folded").contains("#fold-0"), console.c.tree("folded"));
+    // Unfold, then jump between statements with Ctrl+Alt+ArrowDown and Ctrl+Alt+ArrowUp.
+    console.c.run(app, """
+        press #fold-0
+        frame
+        key Home control
+        frame
+        key ArrowDown control alt
+        frame
+        snap nextStmt
+        key ArrowUp control alt
+        frame
+        snap prevStmt
+        """);
+    assertEquals(
+        String.valueOf(multi.indexOf("SELECT id\nFROM customers")),
+        caret(console.c.tree("nextStmt")));
+    assertEquals("0", caret(console.c.tree("prevStmt")));
+
+    // 4. Ctrl+/ toggles SQL line comments.
+    console.c.run(app, "key Home control\nkey / control\nframe\n");
+    assertTrue(console.tab(app).text.startsWith("-- SELECT id"), console.tab(app).text);
+    console.c.run(app, "key / control\nframe\n");
+    assertTrue(console.tab(app).text.startsWith("SELECT id"), console.tab(app).text);
   }
 
   /**
