@@ -122,12 +122,12 @@ from and clears; Save to workspace saves a console's selection, or else its whol
 in its connection's folder in `workspace.json`. The
 statement log, a panel below the tabs that starts collapsed and that the status line, the View menu
 and the palette open, lists what every connection sent, from the tree, a table's grid, the
-estimates, the transactions, the consoles, the files run and the server monitor's cancels and
-ends, with its time, connection, part, duration and outcome, and the chosen statement whole in its
-dialect's colors; it filters by connection, part and outcome, searches, copies a statement, clears,
-and can be turned off. A password in a statement or a MongoDB command is masked before it is
-logged, and the log is kept beside the workspace (`statement-log.jsonl`, up to 8 MB and one older
-file, owner-only), written in batches. A connection to MongoDB goes through its Java driver, downloaded as the JDBC
+estimates, the transactions, the consoles, the searches, the files run and the server monitor's
+cancels and ends, with its time, connection, part, duration and outcome, and the chosen statement
+whole in its dialect's colors; it filters by connection, part and outcome, searches, copies a
+statement, clears, and can be turned off. A password in a statement or a MongoDB command is masked
+before it is logged, and the log is kept beside the workspace (`statement-log.jsonl`, up to 8 MB and
+one older file, owner-only), written in batches. A connection to MongoDB goes through its Java driver, downloaded as the JDBC
 drivers are, with its parts beside it, and through a bridge of core's that is loaded beside the
 driver; its host may name a DNS SRV record that lists the servers, as `mongodb+srv://` does, with TLS on by default and no
 port; its user may be defined in a database other than `admin`, which it names (`authSource`); pasting a `mongodb://` or `mongodb+srv://` connection string into the connection dialog's Host field switches to MongoDB and fills its fields (keeping the password in the password field alone, naming unused options and further hosts in a note, and reporting an invalid string without echoing credentials); it
@@ -174,7 +174,43 @@ notification that a hidden run ended, and ends with the failed statements and th
 passwords masked, and the server's words on a copy withheld. Its statements go into the statement
 log, not the history; disconnecting, changing or deleting its connection and Exit cancel it, after
 a question where it runs in one transaction; a transaction's end in doubt and a session's closing
-that fails go to the notices, which keeps Exit open. Run from its app image,
+that fails go to the notices, which keeps Exit open.
+"Find…", in a database's or schema's menu, the File menu (Control+Shift+F)
+or the palette, opens a tab that searches it on a session of its own, read-only at a server of SQL
+as the tree's, as contains, equals or a pattern, Java's or, in data, the server's, case sensitive
+or not: in its objects, the names of its tables, views and columns, read anew for the search, and
+of its routines and triggers, and the texts of its views, routines and triggers, of which opening
+one selects it in the tree, reading anew what lacks it, or shows its definition, read-only, at the
+match in a console that neither runs it, nor is kept, nor takes Open in console; or in its data,
+whose tables it lists first with the server's estimates of their rows and size, a partition within
+its table, the views not chosen, and then searches one after another, in one query each over the
+columns that can hold the value, text for a text by the conditions of a table's filters, numbers for
+a number, compared in the column's type, and the others as their text where chosen, with its
+progress and a cancel, counting at most 1,000 matching rows of a table, which shows as "1,000+";
+opening a column's hits opens its table's tab with the condition that counted them in WHERE, or a
+collection's in Filter, as a foreign key's rows open. On MongoDB it finds the collections and the
+fields of a sample of their documents by name, a collection the user may not read by its name
+alone, and their values by `$regex` over the string fields, nested ones included, or equality for
+a number, which the server counts in one aggregation, also on a read-only connection; a name with
+a dot or starting with `$` is no field of it. A session of a search or a server monitor that fails
+to close says so in the notices.
+"Export to SQL…", in a database's or schema's menu, the File menu or the
+palette, opens a dialog with the objects of a server of SQL, its tables, views, sequences, routines
+and triggers, all checked, filtered by name, with All and None per schema and each table's
+estimated rows and size, and writes those checked to a file chosen: structure and data, structure
+only or data only, with `DROP … IF EXISTS`, `CREATE SCHEMA` or `DATABASE`, a transaction around the
+rows, rows per `INSERT`, the indexes and foreign keys after the rows, and on MariaDB and MySQL
+`FOREIGN_KEY_CHECKS = 0`. It reads on a session of its own, read-only at the server, in one
+read-only snapshot, the definitions as `SHOW CREATE` gives them on MariaDB and MySQL and as built
+from PostgreSQL's catalog, with its row security and policies and its constraints that are not
+valid after the rows, in the order of what each needs, and the rows streamed as `INSERT`s of many
+rows; of the data alone, PostgreSQL's file turns off the tables' triggers, forced row security and
+constraints that are not valid, and the keys of tables that refer to each other in a circle, around
+the rows, and MariaDB's and MySQL's turns off the checks of such keys and refuses a table with
+triggers, which the dialog says before; it shows how far it is and can be cancelled, writes beside
+the file until whole, so that a cancelled or failed export leaves it as it was, and closes its
+session as the monitor does, with what a failed closing says among the notices. Run from its app
+image,
 HooriDB looks for a newer GitHub release at each start, in the channel Settings chooses, Stable or
 Nightly (at first that of its own version), downloads it, shows its highlights and change count in a
 tooltip while its notice is hovered, and restarts into it through its own Exit when asked; the new
@@ -297,7 +333,7 @@ that GitHub-compatible REST API instead of api.github.com, to try updates betwee
   record.
 - What a provider does its own way (SQL, driver behavior, error codes, lexical rules) lives in its
   dialect, `provider.dialect()`: `dev.hoori.db.core.dialect`, and beside a package that the code
-  needs private members of, as `data/*Rows`. Logic code does not name providers; it asks the dialect
+  needs private members of, as `data/*Rows` and `dump/*Dump`. Logic code does not name providers; it asks the dialect
   for a trait named for the behavior. What every provider has is `provider.traits()`; a server of
   documents has a `DocumentDialect`, `provider.documents()`, in place of a `Dialect`, and code of core
   that serves both asks `provider.keepsDocuments()` or switches over the two. The app chooses once,
@@ -434,6 +470,29 @@ that GitHub-compatible REST API instead of api.github.com, to try updates betwee
   `FileRunTest` runs them on a made-up session, and `FileRunServerTest` runs hand-written dumps of
   `pg_dump`'s and `mysqldump`'s forms (`core/src/test/resources/sql-files`) on the `TestServer`s,
   whose MySQL lets its user create triggers and routines (`log_bin_trust_function_creators`).
+- So do Find's: a search of objects, keyed `objects <host>/<path>` with the path of its schema or
+  database, finds the outline's tables, views and columns by name, and the routines, triggers and
+  views' texts that `defined` gives, a view by its text alone; the tables to search are keyed
+  `candidates <host>/<path>`, with the estimates of `rows`, and a table's search
+  `search <host>/<path>`, over its rows as `read` makes them up or `values` gives them;
+  `failsAtClose` makes closing a host's connection fail. Core's
+  `FinderServerTest` searches the servers of SQL in a schema or database of its own, where MariaDB
+  and MySQL have root make the trigger, which the binary log asks SUPER for, and the user the
+  routine, whose text the server shows its definer alone, and a text with a backslash under
+  either escape mode; `DocumentFinderServerTest` searches MongoDB's sample and collections of its
+  own on a read-only session, also as a user it makes who may read one collection alone.
+- An export runs against `FakeServers` too: it lists the tables and views of the outline, with the
+  rows and estimates `rows` gives, and what `objects` adds, as routines and triggers; its calls are
+  keyed `export list <host>/<path>` and `export <host>/<database>`, held at its gate before it writes
+  a made-up file that names the objects, and `exported` keeps what each export chose;
+  `failsAtClose` makes the closing of a host's link, or of one to its database, say that it failed,
+  as a monitor's or an export's session's whose last call did not end in time. A script
+  answers the file dialog with `dialog "<path>"` before the press that opens it. Core's
+  `DumpServerTest` reads real exports back into an empty database of each `TestServer`, statement by
+  statement as `Statements.split` splits them, as root on MariaDB and MySQL, and through the
+  server's own client in its container (`TestServer.client`: `psql`, `mariadb`, `mysql`), and
+  compares what each server's catalog tells of the objects (`pg_catalog`, `information_schema`),
+  their definitions and their rows, each value exactly.
 - Updates run against `FakeUpdater`: releases published by version, the helper's result given,
   downloads and restarts recorded, each failable and the download held at its gate `downloading`.
   `State.shown()`, which `main` hands the window's `onShown`, stands for the first frame shown,

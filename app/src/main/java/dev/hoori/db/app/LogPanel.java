@@ -499,6 +499,8 @@ final class LogPanel {
       case TRANSACTION -> "Transaction";
       case SESSION -> "Session";
       case MONITOR -> "Monitor";
+      case SEARCH -> "Find";
+      case EXPORT -> "Export";
     };
   }
 

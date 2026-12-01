@@ -703,13 +703,7 @@ final class MonitorTab implements Tab {
     answered = null;
     asked = null;
     if (lane != null) {
-      var profile = s.profile(id);
-      s.closeSession(
-          lane,
-          profile == null ? "A deleted connection" : State.name(profile),
-          "the monitor's session",
-          "Server monitor",
-          password);
+      s.close(lane, id, password, "the monitor's session");
       lane = null;
     }
     if (password != null) {

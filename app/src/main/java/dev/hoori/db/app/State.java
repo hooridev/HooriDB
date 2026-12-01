@@ -11,6 +11,7 @@ import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.window.SystemAppearance;
 import com.rethinkj.ui.window.Window;
 import com.rethinkj.ui.window.Windows;
+import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
@@ -20,7 +21,6 @@ import dev.hoori.db.core.connection.WorkspaceStore;
 import dev.hoori.db.core.dialect.Dialect;
 import dev.hoori.db.core.dialect.DocumentDialect;
 import dev.hoori.db.core.driver.Driver;
-import dev.hoori.db.core.monitor.Credentials;
 import dev.hoori.db.core.secret.Keyring;
 import dev.hoori.db.core.secret.SecretStore;
 import java.nio.file.Path;
@@ -33,6 +33,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -630,8 +631,8 @@ final class State {
   /**
    * Puts the profile in place of the one with its id, and selects it; a new one goes last into the
    * folder its dialog was opened for, which opens, else at the top. Where it reaches another
-   * server or database now, the tabs of its tables close: their records name tables of the old
-   * one. Its consoles stay, with their texts and databases.
+   * server or database now, the tabs of its tables and its searches close: their records name
+   * tables of the old one. Its consoles stay, with their texts and databases.
    */
   void put(ConnectionProfile profile) {
     var old = profile(profile.id());
@@ -642,6 +643,7 @@ final class State {
             || old.srv() != profile.srv()
             || !database(old).equals(database(profile)))) {
       close(tables(profile.id()));
+      close(finds(profile.id()));
     }
     if (old == null
         && workspace.fits(dialogs.placing, profile)) { // a folder gone meanwhile: the top
@@ -702,42 +704,39 @@ final class State {
     notices.removeIf(n -> n.number() <= shown);
   }
 
-  /** A console's session begins to close, off the app's thread; {@link #closed} when it has. */
-  void closing() {
-    closing++;
-  }
-
   /**
-   * Closes the lane of a session that is no console's, as a server monitor's or a file run's,
-   * which Exit waits for as for a console's: what its closing reports, as a failure to give up what
-   * was open or a connection given up, goes to the notices on the connection, of the part named,
-   * the password, whose copy is taken here and wiped after, masked in it.
+   * Closes the lane of a session of the connection's, as an export's or a monitor's, without
+   * waiting for it, which Exit waits for as it waits for a console's: what its closing says, as a
+   * call that did not end in time and was given up with its connection, goes to the notices,
+   * checked against a copy of the password, which goes once it has.
+   *
+   * @param session the session, as the notice names it, such as "the export's session"
    */
-  void closeSession(Lane lane, String connection, String what, String part, char[] password) {
-    closing();
-    var copy = password == null ? new char[0] : password.clone();
+  void close(Lane lane, UUID id, char[] password, String session) {
+    var profile = profile(id);
+    var tell = new Teller(
+        app,
+        this,
+        id,
+        profile == null ? "" : name(profile),
+        password == null ? null : password.clone(),
+        null);
     var reported = new CompletableFuture<Void>();
-    var closes = app;
+    closing();
     lane.close(ended -> {
       try {
-        ended
-            .failure()
-            .ifPresent(f -> closes.post(() -> notice(
-                connection,
-                part,
-                Credentials.without("Closing " + what + " failed: " + Delivery.said(f), copy),
-                true,
-                null)));
-        for (var m : ended.messages()) {
-          var said = Credentials.without(Delivery.warned(m), copy);
-          closes.post(() -> notice(connection, part, said, false, null));
-        }
+        Session.told(ended, null, true, "Closing " + session + " failed: ", tell);
       } finally {
-        Arrays.fill(copy, '\0');
+        tell.wipe();
         reported.complete(null);
       }
     });
-    app.background("close " + what, reported::get, done -> closed(), e -> closed());
+    app.background("close " + session, reported::get, _ -> closed(), _ -> closed());
+  }
+
+  /** A console's session begins to close, off the app's thread; {@link #closed} when it has. */
+  void closing() {
+    closing++;
   }
 
   /** A console's session has closed, after what its closing had to say. */
@@ -1024,6 +1023,9 @@ final class State {
     if (dialogs.driverList != null) {
       dialogs.driverList.close(this); // a download can be done again
     }
+    if (dialogs.export != null) {
+      dialogs.export.close(this); // an export can be done again, and leaves no file
+    }
     // A keyring that keeps a change waiting is given up, as its Cancel does: the window stays, and
     // says what that left; the next close closes. A slower one is given up once it is slow.
     if (dialogs.dialog != null && dialogs.dialog.slow()) {
@@ -1087,6 +1089,7 @@ final class State {
     if (dialogs.fileRun != null) {
       dialogs.fileRun.end(this, "HooriDB closed");
     }
+    finds(null).forEach(f -> f.end(this));
     int at = ++exits;
     app.after(EXIT_SECONDS, () -> {
       if (exits == at && guard.quitting() && closing > waived) {
@@ -1224,7 +1227,10 @@ final class State {
     openConsole(id, group, database, sql);
   }
 
-  /** An open console of the connection on the database, one in these tabs first; or null. */
+  /**
+   * An open console of the connection on the database, one in these tabs first, that is neither a
+   * query's nor a definition's; or null.
+   */
   private ConsoleTab findConsole(UUID id, String database, TabGroups.Group<Tab> preferred) {
     var groups = new ArrayList<>(tabs.groups());
     groups.remove(preferred);
@@ -1233,6 +1239,7 @@ final class State {
       for (var tab : group.tabs()) {
         if (tab instanceof ConsoleTab x
             && x.queryId == null
+            && !x.definition // a definition to read, which does not run
             && id.equals(x.id)
             && Objects.equals(x.database, database)) {
           return x;
@@ -1258,7 +1265,59 @@ final class State {
       case TableTab x -> x.id;
       case ConsoleTab x -> x.id;
       case MonitorTab x -> x.id;
+      case FindTab x -> x.id;
     };
+  }
+
+  /** What Export to SQL is opened on: a connection's database or schema. */
+  record Exported(UUID id, Container container) {}
+
+  /**
+   * What Export to SQL of the File menu exports: in the main window the database or schema of the
+   * node selected in the tree, else that of the window's table tab; null for none, as for a
+   * connection, a server of documents, or one not connected.
+   */
+  Exported exportFor(TabGroups.Group<Tab> group) {
+    Exported found = null;
+    // The schema or database that holds the node, however deep under it.
+    for (var node = group == tabs.main().active() ? selected : null;
+        node != null && found == null;
+        node = node.parent()) {
+      found = switch (node) {
+        case Node.OfSchema(var id, var schema) -> new Exported(id, schema);
+        case Node.OfDatabase(var id, var database) -> new Exported(id, database);
+        default -> null;
+      };
+    }
+    if (found == null && group.activeTab() instanceof TableTab x) {
+      found = new Exported(x.id, x.table.container());
+    }
+    if (found == null || !catalog.connected(found.id())) {
+      return null;
+    }
+    var profile = profile(found.id());
+    return profile == null || profile.provider().keepsDocuments() ? null : found;
+  }
+
+  /**
+   * Opens Export to SQL of the connection's database or schema, on a session of its own; not
+   * while another dialog is open, nor for a server of documents or one not connected.
+   */
+  void openExport(UUID id, Container container) {
+    var profile = profile(id);
+    if (profile == null || dialogs.anyOpen()) {
+      return;
+    }
+    if (profile.provider().keepsDocuments()) {
+      tell(profile.provider().displayName() + " has no export to SQL");
+      return;
+    }
+    var dialog = ExportDialog.open(this, id, container);
+    if (dialog == null) {
+      tell("Connect " + name(profile) + " first, to export from it");
+      return;
+    }
+    dialogs.export = dialog;
   }
 
   /**
@@ -1307,6 +1366,112 @@ final class State {
         && !profile.provider().keepsDocuments()
         && catalog.connected(id)
         && !dialogs.anyOpen();
+  }
+
+  /**
+   * Opens a search of the schema or database of the connection in the window of these tabs, or
+   * goes to the one it has, in whichever window.
+   */
+  void openFind(UUID id, Container scope, TabGroups.Group<Tab> group) {
+    if (profile(id) == null) {
+      return;
+    }
+    for (var each : tabs.groups()) {
+      for (int i = 0; i < each.tabs().size(); i++) {
+        if (each.tabs().get(i) instanceof FindTab x && x.id.equals(id) && x.scope.equals(scope)) {
+          tabs.select(each, i);
+          return;
+        }
+      }
+    }
+    tabs.add(group, group.tabs().size(), new FindTab(this, id, scope));
+  }
+
+  /** The searches of every window, of the connection or of all where it is null. */
+  List<FindTab> finds(UUID id) {
+    var all = new ArrayList<FindTab>();
+    for (var group : tabs.groups()) {
+      for (var tab : group.tabs()) {
+        if (tab instanceof FindTab x && (id == null || x.id.equals(id))) {
+          all.add(x);
+        }
+      }
+    }
+    return all;
+  }
+
+  /** A schema or database of a connection to search. */
+  record FindScope(UUID id, Container scope) {}
+
+  /**
+   * What Find searches from the window of these tabs: in the main window the schema or database of
+   * the node selected in the tree, else that of the window's active tab; empty for none.
+   */
+  Optional<FindScope> findScope(TabGroups.Group<Tab> group) {
+    if (group == tabs.main().active() && selected != null) {
+      var scope = switch (selected) {
+        case Node.OfSchema n -> n.schema();
+        case Node.OfDatabase n -> n.database();
+        case Node.OfTable n -> n.table().container();
+        case Node.OfColumn n -> n.column().table().container();
+        default -> null;
+      };
+      if (scope != null) {
+        return Optional.of(new FindScope(selected.id(), scope));
+      }
+    }
+    return switch (group.activeTab()) {
+      case TableTab x -> Optional.of(new FindScope(x.id, x.table.container()));
+      case FindTab x -> Optional.of(new FindScope(x.id, x.scope));
+      case null, default -> Optional.empty();
+    };
+  }
+
+  /**
+   * Opens a console on the database with a definition to read, the part from {@code start} up to
+   * {@code end} selected and the caret there, in a new tab of the window of these tabs; its text
+   * cannot be edited or run, and it is not kept.
+   */
+  void openDefinition(
+      UUID id, String database, String text, int start, int end, TabGroups.Group<Tab> into) {
+    if (profile(id) == null) {
+      return;
+    }
+    // Nothing of it runs: Auto, whatever mode new consoles start in.
+    var console = new ConsoleTab(id, database, ConsoleTab.Mode.AUTO);
+    console.text = text;
+    console.definition = true;
+    console.editor.readOnly(true).select(start, end);
+    tabs.add(into, into.tabs().size(), console);
+  }
+
+  /**
+   * Opens the table's rows filtered by the WHERE, or of a collection the Filter, in a new tab of
+   * the window of these tabs, or in its tab where one is open, in whichever window; the clause goes
+   * through the tab's own filter, which asks about pending edits first and keeps its ORDER BY or
+   * Sort.
+   */
+  void openWhere(UUID id, Table table, String where, TabGroups.Group<Tab> into) {
+    var open = tables(id).stream()
+        .filter(x ->
+            x.table.container().equals(table.container()) && x.table.name().equals(table.name()))
+        .findFirst();
+    var group = into;
+    TableTab tab;
+    if (open.isEmpty()) { // opened here filtered, never read without the filter first
+      tab = TableTab.of(this, id, table);
+      tabs.add(group, group.tabs().size(), tab);
+    } else {
+      tab = open.get();
+      group = tabs.groupOf(tab);
+      tabs.select(group, group.tabs().indexOf(tab));
+      var window = group.window() != null ? group.window() : app.windows().of(app);
+      if (window != null) {
+        window.raise();
+      }
+    }
+    Frame.focusContentSoon(this, group);
+    tab.applyWhere(this, where);
   }
 
   /** The server monitors of every window, of the connection or of all where it is null. */
@@ -1433,6 +1598,7 @@ final class State {
       }
     }
     all.addAll(monitors(id));
+    all.addAll(finds(id));
     close(all);
   }
 
@@ -1444,12 +1610,19 @@ final class State {
     }
   }
 
-  /** The connection ended: what its tabs asked of it ends too, and what they read stays. */
+  /**
+   * The connection ended: what its tabs asked of it ends too, and what they read stays; its export
+   * closes with its session.
+   */
   void ended(UUID id) {
     tables(id).forEach(TableTab::stop);
     monitors(id).forEach(m -> m.end(this));
     if (dialogs.fileRun != null && dialogs.fileRun.id.equals(id)) {
       dialogs.fileRun.end(this, "its connection ended");
+    }
+    finds(id).forEach(f -> f.end(this));
+    if (dialogs.export != null && dialogs.export.id.equals(id)) {
+      dialogs.export.close(this);
     }
   }
 
@@ -1491,6 +1664,12 @@ final class State {
     }
     var profile = profile(tab.id);
     return (profile == null ? "" : name(profile) + ": ") + tab.path();
+  }
+
+  /** A search's title: its connection's name and the schema or database it searches. */
+  String title(FindTab tab) {
+    var profile = profile(tab.id);
+    return (profile == null ? "" : name(profile) + ": ") + "Find in " + tab.place();
   }
 
   /** A server monitor's title: its connection's name. */
@@ -1718,6 +1897,10 @@ final class State {
     monitors(null).forEach(MonitorTab::close);
     if (dialogs.fileRun != null) {
       dialogs.fileRun.closeAll(this);
+    }
+    finds(null).forEach(FindTab::close);
+    if (dialogs.export != null) {
+      dialogs.export.close(this);
     }
     catalog.closeAll(); // nothing waits for a server
     for (Windows.Handle window : app.windows().all()) {

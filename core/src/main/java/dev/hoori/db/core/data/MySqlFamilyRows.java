@@ -13,6 +13,7 @@ import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -324,10 +325,11 @@ abstract class MySqlFamilyRows extends RowsDialect {
     }
   }
 
-  // A text as the servers read it unless their SQL mode says NO_BACKSLASH_ESCAPES, and a moment
-  // with its offset, as MySQL reads it, which tells that it is in UTC.
+  // A text as the servers read it unless their SQL mode says NO_BACKSLASH_ESCAPES, a NUL as an
+  // escape that clients read in any text, and a moment with its offset, as MySQL reads it, which
+  // tells that it is in UTC.
   @Override
-  String literal(Object value) {
+  public String literal(Object value) {
     return switch (value) {
       case null -> "NULL";
       case Boolean truth -> truth.booleanValue() ? "TRUE" : "FALSE";
@@ -337,7 +339,10 @@ abstract class MySqlFamilyRows extends RowsDialect {
       case Float number -> Rows.text(number, false);
       case Double number -> Rows.text(number, false);
       case Binary binary -> "X'" + HexFormat.of().formatHex(binary.bytes()) + "'";
-      default -> "'" + Rows.text(value, false).replace("\\", "\\\\").replace("'", "''") + "'";
+      default ->
+        "'"
+            + Rows.text(value, false).replace("\\", "\\\\").replace("'", "''").replace("\0", "\\0")
+            + "'";
     };
   }
 
@@ -345,7 +350,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
   // or, where it should count, case alike.
   private String bytes(String column, String value, boolean lower) {
     var left = utf8(column);
-    var right = utf8(literal(value));
+    var right = utf8Text(value);
     return lower
         ? bytes("LOWER(" + left + ")") + " = " + bytes("LOWER(" + right + ")")
         : bytes(left) + " = " + bytes(right);
@@ -353,8 +358,13 @@ abstract class MySqlFamilyRows extends RowsDialect {
 
   @Override
   String like(String column, Field field, String pattern) {
-    return "LOWER(" + utf8(column) + ") LIKE LOWER(" + utf8(literal(pattern))
+    return "LOWER(" + utf8(column) + ") LIKE LOWER(" + utf8Text(pattern)
         + ") COLLATE utf8mb4_bin ESCAPE '!'";
+  }
+
+  @Override
+  String likeExactly(String column, Field field, String pattern) {
+    return utf8(column) + " LIKE " + utf8Text(pattern) + " COLLATE utf8mb4_bin ESCAPE '!'";
   }
 
   @Override
@@ -369,7 +379,29 @@ abstract class MySqlFamilyRows extends RowsDialect {
 
   @Override
   String matches(String column, Field field, String expression) {
-    return utf8(column) + " REGEXP " + literal("(?i)" + expression);
+    return utf8(column) + " REGEXP " + text("(?i)" + expression);
+  }
+
+  // By a binary collation, which no collation of the column's makes case-insensitive.
+  @Override
+  String matchesExactly(String column, Field field, String expression) {
+    return utf8(column) + " COLLATE utf8mb4_bin REGEXP " + text(expression);
+  }
+
+  // A text that the conditions compare with, read alike whatever the SQL mode says: with a
+  // backslash, which NO_BACKSLASH_ESCAPES takes as itself and otherwise escapes, as its UTF-8
+  // bytes in hexadecimal, read as text in utf8mb4.
+  private String text(String value) {
+    return value.indexOf('\\') < 0 ? literal(value) : utf8(hex(value));
+  }
+
+  // The text in utf8mb4, as text() reads it.
+  private String utf8Text(String value) {
+    return utf8(value.indexOf('\\') < 0 ? literal(value) : hex(value));
+  }
+
+  private static String hex(String value) {
+    return "X'" + HexFormat.of().formatHex(value.getBytes(StandardCharsets.UTF_8)) + "'";
   }
 
   // A moment as the seconds it stores, as unchanged() compares it: MariaDB reads no offset in a
