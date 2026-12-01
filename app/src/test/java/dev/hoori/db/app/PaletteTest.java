@@ -964,6 +964,19 @@ class PaletteTest {
   }
 
   @Test
+  void findHighlightsTheDatabaseConnectedToWhereTheProfileNamesNone() throws Exception {
+    // PostgreSQL connects to the database of the user's name, which is not the first.
+    var app = connected(SHOP.withDatabase("").withUser("analytics"), INVENTORY);
+    c.run(
+        app,
+        FindTabTest.INVENTORY_ROW + "key F control shift\n" + SHOWN
+            + "type \"shop\"\nframe\nkey Enter\n" + SHOWN + "snap where\n");
+    var where = c.tree("where");
+    assertTrue(line(where, "role=option label=\"analytics\"").contains("selected"), where);
+    assertFalse(line(where, "role=option label=\"shop\"").contains("selected"), where);
+  }
+
+  @Test
   void itsKeysWithoutAScopeOpenThePaletteAtItsFirstStep() throws Exception {
     var app = connected();
     c.run(

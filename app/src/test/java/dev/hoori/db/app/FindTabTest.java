@@ -544,6 +544,29 @@ class FindTabTest {
   }
 
   @Test
+  void thePalettesSearchWaitsWhileItsTabSearches() throws Exception {
+    var app = both();
+    var gate = c.servers.hold("objects " + PG + "/shop.public");
+    c.run(
+        app,
+        "press role=treeitem label=\"public\"\nframe\n" + PaletteTest.PALETTE
+            + "type \"cust\"\nframe\npress role=option label=\"Find “cust” in shop.public\"\n"
+            + PaletteTest.SHOWN + PaletteTest.PALETTE + "type \"order_t\"\nframe\nsnap busy\n");
+    var busy = c.tree("busy");
+    var entry = "Find “order_t” in shop.public";
+    assertTrue(line(busy, "role=option label=\"" + entry + "\"").contains("disabled"), busy);
+    assertTrue(PaletteTest.option(busy, entry).contains("\"" + FindIn.BUSY + "\""), busy);
+    gate.countDown();
+    c.run(
+        app,
+        "key Escape\n" + PaletteTest.SHOWN + SETTLE + PaletteTest.PALETTE
+            + "type \"order_t\"\nframe\nsnap idle\n");
+    var idle = c.tree("idle");
+    assertFalse(line(idle, "role=option label=\"" + entry + "\"").contains("disabled"), idle);
+    assertTrue(PaletteTest.option(idle, entry).contains("\"shop-prod\""), idle);
+  }
+
+  @Test
   void afterAPrefixOrWithoutAScopeThePaletteOffersNoSearch() throws Exception {
     var app = both();
     c.run(

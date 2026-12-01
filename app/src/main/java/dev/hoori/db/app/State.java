@@ -1867,8 +1867,8 @@ final class State {
         case Node.OfIndex n -> n.table().container();
         case Node.OfRoutines n -> n.container();
         case Node.OfRoutine n -> n.routine().container();
-        case Node.Connection n -> {
-          var found = findScope(n.id(), ownDatabase(n.id()), "");
+        case Node.Connection(var connection) -> {
+          var found = findScope(connection, ownDatabase(connection), "");
           yield found == null ? null : found.scope();
         }
         default -> null;
@@ -1885,16 +1885,19 @@ final class State {
           case ViewTab x -> findScope(x.id, x.container);
           case RoutineTab x -> findScope(x.id, x.container);
           case SyncTab x -> findScope(x.id, x.table.container());
-          case TransferTab x ->
-            x.source.id == null
-                ? null
-                : findScope(
-                    x.source.id,
-                    x.source.database.isEmpty() ? ownDatabase(x.source.id) : x.source.database,
-                    x.source.schema);
+          case TransferTab x -> findScope(x.source);
           case MonitorTab x -> findScope(x.id, ownDatabase(x.id), "");
           case null, default -> null;
         });
+  }
+
+  /** The database, or else the connection's own, and the schema a copy's source took. */
+  private FindScope findScope(TransferTab.End source) {
+    if (source.id == null) {
+      return null;
+    }
+    var database = source.database.isEmpty() ? ownDatabase(source.id) : source.database;
+    return findScope(source.id, database, source.schema);
   }
 
   /** The scope of a connected connection; null where it is not connected. */
@@ -1929,7 +1932,7 @@ final class State {
    * The database a connection works in: the one its profile names, else the one it connected to
    * where it reads one alone; empty for none.
    */
-  private String ownDatabase(UUID id) {
+  String ownDatabase(UUID id) {
     var profile = profile(id);
     if (profile == null) {
       return "";

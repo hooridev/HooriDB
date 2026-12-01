@@ -28,6 +28,9 @@ final class FindIn {
   /** The first step's placeholder. */
   static final String CONNECTION = "Connection to search";
 
+  /** The detail of the palette's search while the Find it would search in reads or searches. */
+  static final String BUSY = "Its search is under way";
+
   private FindIn() {}
 
   /** Whether any connection is connected, of which Find… asks where none is known. */
@@ -76,8 +79,7 @@ final class FindIn {
     var own = new ArrayList<FilterList.Entry>();
     var system = new ArrayList<FilterList.Entry>();
     var color = s.color(id);
-    var profile = s.profile(id);
-    String named = profile == null ? "" : profile.database();
+    String named = s.ownDatabase(id);
     int highlight = -1;
     for (var database : s.catalog.databasesRead(id)) {
       var into = database.system() ? system : own;
@@ -114,18 +116,21 @@ final class FindIn {
 
   /**
    * The palette's row that searches the objects of the scope for the text typed, which it opens
-   * Find on, or the window's Find of the scope.
+   * Find on, or the window's Find of the scope; not while that one reads or searches.
    */
   static FilterList.Entry entry(
       State s, TabGroups.Group<Tab> group, State.FindScope scope, String text) {
     var profile = s.profile(scope.id());
     var color = s.color(scope.id());
     String place = FindTab.place(scope.scope());
+    boolean busy =
+        s.finds(scope.id()).stream().anyMatch(x -> x.scope.equals(scope.scope()) && x.busy());
+    String detail = profile == null ? "" : GoTo.label(profile, connected(s));
     return FilterList.entry(
             "Find “" + text + "” in " + place,
-            () -> s.openFind(scope.id(), scope.scope(), group, text))
+            busy ? null : () -> s.openFind(scope.id(), scope.scope(), group, text))
         .key("find\0" + scope.id() + "\0" + place)
-        .detail(profile == null ? "" : GoTo.label(profile, connected(s)))
+        .detail(busy ? BUSY : detail)
         .group(GROUP)
         .leading(() -> GoTo.lead(color, Icon.icon(Symbol.SEARCH, Icon.Variant.MUTED)));
   }
