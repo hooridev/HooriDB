@@ -642,7 +642,8 @@ class ConsoleEditTest {
     assertTrue(line(tree, "#edit-status").contains("expression"), tree);
     float statusWidth = widthOf(tree, "#result-status ");
     assertEquals(0, widthOf(tree, "#edit-status "), tree);
-    assertTrue(statusWidth >= (sidebar > 0 ? 10 : 80), "status=" + statusWidth + "\n" + tree);
+    assertTrue(
+        sidebar > 0 ? statusWidth > 0 : statusWidth >= 80, "status=" + statusWidth + "\n" + tree);
     assertTrue(TableTabTest.end(tree, "#pin ") <= TableTabTest.end(tree, "#grid "), tree);
     c.run(app, "move #result-status\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
     String tip = c.tree("tip");

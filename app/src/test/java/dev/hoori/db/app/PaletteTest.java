@@ -198,6 +198,31 @@ class PaletteTest {
   }
 
   @Test
+  void withoutAtTypingATableNameListsItAfterCommandsAndEnterOpensItsTab() throws Exception {
+    var app = connected();
+    c.run(
+        app,
+        PALETTE + "snap blank\ntype \"st\"\nframe\nsnap mixed\n"
+            + "key A control\ntype \"orders\"\nframe\nsnap found\nkey Enter\n" + SHOWN + SETTLE
+            + "snap end\n");
+    var blank = c.tree("blank");
+    assertFalse(options(blank).contains("orders"), blank);
+    assertFalse(blank.contains(GoTo.GROUP), blank);
+    var mixed = c.tree("mixed");
+    var both = options(mixed);
+    int command = both.indexOf("View: Statement log");
+    int table = both.indexOf("stock");
+    assertTrue(command >= 0 && table > command, mixed);
+    assertTrue(mixed.contains("role=group label=\"" + GoTo.GROUP + "\""), mixed);
+    assertFalse(mixed.contains(GoTo.UNREAD), mixed);
+    var found = c.tree("found");
+    assertEquals(List.of("orders"), options(found), found);
+    assertFalse(found.contains(GoTo.UNREAD), found);
+    assertEquals("orders", tabs(c.tree("end")));
+    assertFalse(c.tree("end").contains("label=\"Command palette\""));
+  }
+
+  @Test
   void aSecondConnectionsTableIsFoundAndOpened() throws Exception {
     var app = connected();
     c.run(app, GO_TO + "type \"st\"\nframe\nsnap found\n");
