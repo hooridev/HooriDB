@@ -111,7 +111,8 @@ final class ConsoleView {
   }
 
   private El explainButton(State s, String locked) {
-    boolean disabled = tab.firm() || tab.working() || tab.explaining() || locked != null;
+    boolean disabled =
+        tab.definition || tab.firm() || tab.working() || tab.explaining() || locked != null;
     var items = List.of(
         Menu.item("Explain", disabled ? null : () -> tab.explain(s))
             .icon(Symbol.FLASH)
@@ -140,7 +141,9 @@ final class ConsoleView {
     return button(
             Button.Variant.GHOST,
             "Run all",
-            tab.firm() || tab.working() || locked != null ? null : () -> tab.runAll(s),
+            tab.definition || tab.firm() || tab.working() || locked != null
+                ? null
+                : () -> tab.runAll(s),
             Button.options().icon(Symbol.PLAY).shortcut(Key.CONTROL | Key.SHIFT, "Enter"))
         .key("run-all")
         .keepFocus();
