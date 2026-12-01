@@ -470,6 +470,37 @@ that GitHub-compatible REST API instead of api.github.com, to try updates betwee
 - Code, comments, messages and docs are in American English, as the UI framework's are: color, gray,
   catalog, behavior, initialize. "Cancelled" stays as Java writes it.
 
+### What SonarCloud checks
+
+SonarCloud analyzes every pull request, and its quality gate fails on a handful of new code smells.
+These are the rules that new code has broken most often; code is written so that they hold from the
+start, not fixed in a review round after it:
+
+- A method's cognitive complexity stays at 15 or below (S3776): deep nesting, long chains of `if`
+  and `else`, and loops within loops go into methods of their own.
+- A string literal used three times or more in a class is a constant (S1192).
+- A local variable or parameter does not take the name of a field of its class (S1117).
+- No ternary inside another (S3358): the inner one becomes a statement, a `switch` or a method.
+- No `RuntimeException`, `Exception` or `Throwable` thrown as such (S112): a specific exception of
+  the JDK or one of our own.
+- A method is not named like a field or constant of its class in another case, such as `title()`
+  beside `TITLE` (S1845).
+- Text of several lines, such as SQL, is a text block, not strings joined with `+` (S6126).
+- A loop has at most one `break` or `continue` (S135).
+- No parameter that the method does not use (S1172), unless a signature it must keep asks for it,
+  as an override's or a method reference's does; Java has no `_` for a method's parameter. No
+  `throws` of a checked exception that the method cannot throw (S1130).
+- The language's newer forms where they fit: a record pattern instead of a pattern variable whose
+  accessors are called (S6878), a `when` guard instead of an `if` at the top of a `case` (S6916),
+  and `_` for a local variable, a lambda's parameter, a pattern or a caught exception that is not
+  used (S7467).
+- A method with an empty body says why in a comment (S1186), and a method that returns a
+  collection returns an empty one, never `null` (S1168).
+- A class depends on at most 20 types of its own package (S6539). `State` is at that limit: what it
+  would need more of goes into a type that it holds.
+- A test waits on a gate, `await` or a condition, not `Thread.sleep` (S2925), except where the time
+  itself is what it tests.
+
 ## Testing
 
 - Views are tested without a window: `Script.run(text, app, folder)` drives the app with steps such
