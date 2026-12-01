@@ -3560,7 +3560,7 @@ final class FakeServers implements Servers {
                     "HooriDB (10.0.0.1:5000)",
                     "shop",
                     "active",
-                    "SELECT the sessions",
+                    "SELECT pid, usename, application_name, state, query FROM pg_stat_activity",
                     Duration.ZERO,
                     ""));
                 // Masked as core's monitors mask them, which keeps each statement's digest.

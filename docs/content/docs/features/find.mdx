@@ -1,0 +1,42 @@
+---
+title: Find in a database or schema
+description: Find tables, views, columns and routines by name or definition, and values in the data of a database's or schema's tables.
+---
+
+**Find** searches a database or a schema: its objects by their names and definitions, or the values in its tables' data. It runs in a tab of its own, on a session of its own that only reads, so the Workspace tree and other tabs stay usable while it searches.
+
+<Shot
+  name="find"
+  alt="A Find tab searching shop.public for customer, listing a table, two columns, a procedure found by name and a view found by its definition"
+/>
+
+## Open Find
+
+The connection must be connected. Open Find in any of these ways:
+
+- Right-click a database or a schema in Workspace and choose **Find…**.
+- Select one and choose **File > Find…**, or run **Find…** from the [command palette](/docs/features/command-palette).
+
+Type what to find and press Enter or **Find**. Beside the field, choose how the text matches:
+
+- **Contains**: the text is anywhere in the name or value.
+- **Equals**: the name or value is the text, whole.
+- **Pattern**: the text is a regular expression, found anywhere.
+
+The **Match case** button makes the search tell upper from lower case.
+
+## Find objects
+
+With **Objects** chosen, Find lists the tables, views and columns whose names match, and the views, functions, procedures and triggers whose names or definitions match. **Match** says whether the name matched, or shows the part of the definition that did.
+
+Press Enter or double-click a result to open it: a table, a view or a column is selected in Workspace, and a definition opens in a console with the match selected.
+
+## Find values in the data
+
+With **Data** chosen, Find first lists the tables of the database or schema with their estimated rows and size, the tables checked and the views not; check or uncheck the ones to search, or use **All** and **None**. Each table is then searched in turn, in the columns that can hold the value: text columns for a text, numeric columns for a number. Check **Other types as text** to search the other columns, such as dates or JSON, as text too.
+
+The results list each column with hits and how many rows hold the value, up to 1,000 a table. A progress bar shows which table is searched, and **Cancel** stops the search after what it found so far. Press Enter or double-click a result to open its table in a tab, filtered to the rows that hold the value.
+
+On MongoDB, Find searches the fields of each collection's documents.
+
+The search's statements appear in the [statement log](/docs/features/statement-log) under the part **Find**.
