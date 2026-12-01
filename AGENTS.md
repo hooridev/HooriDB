@@ -232,8 +232,13 @@ the file until whole, so that a cancelled or failed export leaves it as it was, 
 session as the monitor does, with what a failed closing says among the notices.
 "Copy tables…", in a connection's, a database's or a schema's menu, the
 File menu or the palette, opens a tab that copies the rows of the tables checked of a database or
-schema of a server of SQL into the tables of the same names that another connection, database or
-schema of the same provider has, on a session of its own for each end: columns by name (one the
+schema of a server of SQL into the tables of the same names, or of the name typed per table, of
+another connection, database or schema of the same provider, or beside themselves under other
+names, on a session of its own for each end, creating a table the target lacks, or all anew after
+dropping them where asked, from core's definition of it (columns, defaults, identity, keys and
+checks; a `serial` its own sequence; under another name its constraints unnamed) with its indexes,
+foreign keys (to the run's tables as the target names them) and row security added once all rows
+are in, each table's in a transaction of its own: columns by name (one the
 target lacks fails the table, as do two that would go into one, one it generates gets no value,
 PostgreSQL's sequences are set past what was copied in their direction, never back), per table stop
 where the target has rows, empty it first (in its copy's transaction, refused where another table's
@@ -242,8 +247,11 @@ multi-row `INSERT`s of a batch of at most 8 MB (or half of `max_allowed_packet`)
 whole, committed per table or per batch, ordered by the target's foreign keys, with what every table
 needs read before anything is written; it shows each table's rows and those of all, cancels at any
 point, asks before Close, Exit, Disconnect and a change of a connection end a copy that runs, stops
-at an error or skips the table unless its rollback failed, lists what failed, refuses a read-only
-target and a table copied into itself, and creates no table yet.
+at an error, skips the table unless its rollback failed, or skips a row the target refuses (each
+batch within a savepoint, row by row where it fails), listing the first 1,000 with their table,
+place, key and the server's words, passwords masked, lists what failed, refuses a read-only target
+before anything is sent and a table copied into itself or into one the run reads, and reads the
+target's tree again where it created tables.
 Export data…, in the menu of a table, a view, a schema or a database
 without schemas on a server of SQL, in the File menu and the palette, writes the tables and views
 checked, each into a file of its own in a folder the system's dialog chooses, as CSV or TSV (with
@@ -600,7 +608,13 @@ that GitHub-compatible REST API instead of api.github.com, to try updates betwee
   `copy has rows <host>/<path>`, emptied `empty <host>/<path>` and written
   `copy write <host>/<path>`; what was emptied and written stays in the transaction until
   `copy commit <host>`, which `rowsOf` then shows, and a rollback, noted `copy rollback <host>`,
-  drops it. The target's columns are the outline's, of which none is generated.
+  drops it. The target's columns are the outline's, of which none is generated. A table's
+  definition, read `copy define <host>/<path>`, is a made-up `CREATE TABLE <path> (<its outline's
+  column lines>)` with a statement each for its index and key; the target runs each statement keyed
+  `copy ddl <host> <sql>`, where a `CREATE TABLE` puts the table into the outline, empty, and a
+  `DROP TABLE` takes it out, both at once, refused on a read-only link. Rows written one by one, as
+  when rows are skipped, are keyed `copy write each <host>/<path>`, which leaves out a row holding a
+  value `refusesImported` gives.
 - A file run's statements run against `FakeServers` as a console's do, keyed `run <host> <sql>` on
   the run's own link, its transaction's end as the statements `COMMIT` and `ROLLBACK`, and a copy
   notes `copy <host> <sql> <rows>`, failing where `statement` gives its text a failure;

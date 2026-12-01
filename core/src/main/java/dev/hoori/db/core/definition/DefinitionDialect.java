@@ -61,4 +61,23 @@ public abstract sealed class DefinitionDialect
    */
   public abstract List<Definition> define(Sql sql, List<Item> items, Mode mode)
       throws QueryException;
+
+  /**
+   * The definition of the table as a copy of it creates it on a server of the same provider: as it
+   * is now, without what binds it to this server, as {@link Mode#EXPORT} leaves that out, written
+   * for the table of the placement, where its foreign keys refer to the tables the placement says.
+   * Its columns, defaults, identity, primary key and other constraints, and comments go into
+   * {@code create}; its indexes, foreign keys and what follows rows go apart, to follow its rows.
+   * Where it goes under another name than its own, its constraints and indexes that the server
+   * names apart from the table go without their names, which the server gives them anew, as they
+   * would clash with the source's own in the same schema or database. Its sequences of its own, of
+   * a column that counts, come with it as the column's, and {@code restore} is empty: the copy
+   * moves them past the rows it writes. {@code drop} drops the table of the placement where it
+   * exists; {@code needs} and {@code refers} are empty. Read in the snapshot.
+   *
+   * @throws QueryException {@link QueryException.Failure#NOT_FOUND} where it no longer exists, and
+   *     {@link QueryException.Failure#OTHER} where its structure cannot be copied so, as that of a
+   *     partitioned table or a partition of one on PostgreSQL, whose message says why
+   */
+  public abstract Definition copy(Sql sql, Item table, Placement placement) throws QueryException;
 }

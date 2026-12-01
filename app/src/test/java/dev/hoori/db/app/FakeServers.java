@@ -28,6 +28,7 @@ import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.definition.Definition;
 import dev.hoori.db.core.definition.Item;
 import dev.hoori.db.core.definition.Listed;
+import dev.hoori.db.core.definition.Placement;
 import dev.hoori.db.core.definition.References;
 import dev.hoori.db.core.definition.ViewChange;
 import dev.hoori.db.core.definition.ViewDefinition;
@@ -405,7 +406,8 @@ final class FakeServers implements Servers {
 
   /**
    * An import into the table at the path fails a row that holds the value, as a server refuses a
-   * key it has already: the row is skipped or stops the import, as its options say.
+   * key it has already: the row is skipped or stops the import, as its options say; so does a
+   * copy's write of rows one by one, which leaves the row out.
    */
   FakeServers refusesImported(String path, String value) {
     refusedValues.computeIfAbsent(path, k -> ConcurrentHashMap.newKeySet()).add(value);
@@ -2902,6 +2904,38 @@ final class FakeServers implements Servers {
               (long) materializeRows(path, tableColumns(t, table)).size());
         }
 
+        // The outline's lines of its columns, without their keys, in one made-up CREATE TABLE
+        // that the target's DDL reads back; its indexes and keys a statement each, which do
+        // nothing.
+        @Override
+        public Definition definition(Table t, Placement placement) throws QueryException {
+          var path = path(t);
+          return copying("copy define " + path, t, false, table -> {
+            var into = placement.into();
+            var named = (into.container() instanceof Schema s
+                    ? s.database().name() + "." + s.name()
+                    : into.container().name())
+                + "." + into.name();
+            var lines = table.children().stream()
+                .map(Outline::text)
+                .filter(line -> !line.startsWith("#"))
+                .map(line -> line.split(" > ", 2)[0])
+                .toList();
+            return new Definition(
+                Item.of(t.container(), Item.Kind.TABLE, t.name()),
+                List.of("CREATE TABLE " + named + " (" + String.join("; ", lines) + ")"),
+                false,
+                List.of("CREATE INDEX ON " + named),
+                List.of("ALTER TABLE " + named + " ADD FOREIGN KEY"),
+                List.of(),
+                "DROP TABLE IF EXISTS " + named,
+                List.of(),
+                List.of(),
+                java.util.Set.of(),
+                java.util.Set.of());
+          });
+        }
+
         @Override
         public String identity() {
           return host;
@@ -3029,6 +3063,82 @@ final class FakeServers implements Servers {
             });
             return (long) rows.size();
           });
+        }
+
+        // As write, but for a row that holds a value refusesImported gives, which it leaves out.
+        @Override
+        public Written writeEach(Table t, List<String> columns, List<List<Object>> rows)
+            throws QueryException {
+          var path = path(t);
+          var refusing = refusedValues.getOrDefault(path, java.util.Set.of());
+          var taken = new ArrayList<List<Object>>();
+          var left = new ArrayList<Refused>();
+          for (var i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            var value =
+                row.stream().map(String::valueOf).filter(refusing::contains).findFirst();
+            if (value.isPresent()) {
+              left.add(new Refused(i, "Duplicate entry '" + value.get() + "' for key 'PRIMARY'"));
+            } else {
+              taken.add(row);
+            }
+          }
+          copying("copy write each " + path, t, true, table -> {
+            uncommitted.add(() -> {
+              var stored = new ArrayList<>(materializeRows(path, tableColumns(t, table)));
+              for (var row : taken) {
+                var values = new ArrayList<Object>();
+                for (var column : tableColumns(t, table)) {
+                  var at = columns.indexOf(column.name());
+                  values.add(at < 0 ? null : row.get(at));
+                }
+                stored.add(Collections.unmodifiableList(values));
+              }
+              store(path, stored);
+            });
+            return (long) taken.size();
+          });
+          return new Written(taken.size(), left);
+        }
+
+        // Each statement keyed copy ddl <host> <sql>, refused on a read-only link; a CREATE TABLE
+        // of the made-up definition puts the table into the outline, empty, and a DROP TABLE takes
+        // it out, both at once, as MariaDB and MySQL do.
+        @Override
+        public void execute(Table t, List<String> statements) throws QueryException {
+          for (var sql : statements) {
+            var key = "copy ddl " + host + " " + sql;
+            Journal.sql(made.provider(), Purpose.TRANSFER, sql, d -> Outcome.DONE, () -> {
+              try {
+                note(key);
+                call(key, queryFailure(QueryException.Failure.CANCELLED));
+              } catch (QueryException e) {
+                throw e;
+              } catch (Exception _) {
+                throw queryFailure(QueryException.Failure.OTHER);
+              }
+              if (readOnly) {
+                throw QueryException.of(
+                    QueryException.Failure.OTHER,
+                    "ERROR: cannot execute in a read-only transaction");
+              }
+              var children = container(t.container()).children();
+              if (sql.startsWith("DROP TABLE ")) {
+                children.removeIf(line -> name(line).equals(t.name()));
+                values.remove(path(t));
+              } else if (sql.startsWith("CREATE TABLE ")) {
+                var columns = new ArrayList<Outline>();
+                for (var line :
+                    sql.substring(sql.indexOf('(') + 1, sql.lastIndexOf(')')).split("; ")) {
+                  columns.add(new Outline(line, new ArrayList<>()));
+                }
+                children.add(new Outline(t.name(), columns));
+                store(path(t), List.of());
+              }
+              done.add(key);
+              return null;
+            });
+          }
         }
 
         @Override

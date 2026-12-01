@@ -3,11 +3,16 @@ package dev.hoori.db.core.transfer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.ForeignKey;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.data.Inserts;
+import dev.hoori.db.core.definition.Definition;
+import dev.hoori.db.core.definition.Item;
+import dev.hoori.db.core.definition.Placement;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.transfer.Report.Stage;
 import dev.hoori.db.core.transfer.Report.State;
@@ -15,9 +20,11 @@ import dev.hoori.db.core.transfer.Transfer.Commit;
 import dev.hoori.db.core.transfer.Transfer.Copy;
 import dev.hoori.db.core.transfer.Transfer.Existing;
 import dev.hoori.db.core.transfer.Transfer.OnError;
+import dev.hoori.db.core.transfer.Transfer.Tables;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -49,6 +56,10 @@ class CopierTest {
   private String sourceIdentity = "from server";
   private String targetIdentity = "into server";
   private OptionalLong limit = OptionalLong.empty();
+  // The target's tables that it lacks, by name, until the run creates them.
+  private final Set<String> missing = new HashSet<>();
+  // The values that the target refuses as a row's.
+  private final Set<Object> refused = new HashSet<>();
 
   // A row written, or a table emptied where the row is null, not committed yet.
   private record Pending(String table, List<Object> row) {}
@@ -295,6 +306,29 @@ class CopierTest {
   }
 
   @Test
+  void aTableIsNotWrittenWhereTheRunReadsAnotherOnTheSameServer() {
+    rows("x", 2);
+    rows("y", 2);
+    targetIdentity = sourceIdentity;
+
+    // y would be dropped and created as x's copy before it is read.
+    var report = run(new Transfer(
+        List.of(
+            new Copy(from("x"), from("y"), Existing.STOP),
+            new Copy(from("y"), from("z"), Existing.STOP)),
+        Tables.DROP_AND_CREATE,
+        Commit.TABLE,
+        OnError.STOP,
+        10));
+
+    assertEquals(Stage.STOPPED, report.stage());
+    assertTrue(
+        report.tables().getFirst().problem().contains("is y of the source, which the run reads"),
+        report.toString());
+    assertTrue(calls.stream().noneMatch(c -> c.startsWith("execute")), calls.toString());
+  }
+
+  @Test
   void aTableThatRefersToItselfSaysSoWhereAWriteFails() {
     rows("x", 3);
     keys.add(new ForeignKey("self", into("x"), List.of("v"), into("x"), List.of("v"), null, null));
@@ -397,6 +431,257 @@ class CopierTest {
     assertEquals(List.of("rollback", "written x", "commit", "close x", "end"), after);
   }
 
+  @Test
+  void aTableTheTargetLacksIsCreatedAndGetsItsKeysOnceAllRowsAreIn() {
+    rows("x", 3);
+    rows("y", 2);
+    missing.add("x");
+
+    var report = run(transfer(OnError.STOP, Commit.TABLE, 10, "x", "y"));
+
+    assertEquals(Stage.DONE, report.stage(), report.toString());
+    assertEquals(List.of(State.COPIED, State.COPIED), states(report));
+    assertTrue(report.tables().getFirst().created());
+    assertTrue(!report.tables().get(1).created());
+    assertEquals(3, targetRows.get("x").size());
+    var structure = calls.stream()
+        .filter(c -> c.startsWith("execute") || c.startsWith("write") || c.equals("commit"))
+        .toList();
+    assertEquals(
+        List.of(
+            "execute x create x",
+            "commit",
+            "write x",
+            "commit",
+            "write y",
+            "commit",
+            "execute x index x, key x, after x",
+            "commit"),
+        structure);
+    // Read before anything was written, for the target's own name of the table.
+    assertTrue(calls.indexOf("define x as x") < calls.indexOf("begin"), calls.toString());
+    assertTrue(calls.stream().noneMatch(c -> c.startsWith("define y")), calls.toString());
+  }
+
+  @Test
+  void dropAndCreateDropsATableThatRefersToAnotherBeforeIt() {
+    rows("parent", 1);
+    rows("child", 1);
+    targetRows.put("parent", new ArrayList<>(List.of(List.of("old"))));
+    keys.add(new ForeignKey(
+        "fk", into("child"), List.of("v"), into("parent"), List.of("v"), null, null));
+
+    var report = run(new Transfer(
+        List.of(
+            new Copy(from("parent"), into("parent"), Existing.STOP),
+            new Copy(from("child"), into("child"), Existing.STOP)),
+        Tables.DROP_AND_CREATE,
+        Commit.TABLE,
+        OnError.STOP,
+        10));
+
+    assertEquals(Stage.DONE, report.stage(), report.toString());
+    assertEquals(
+        List.of(
+            "execute child drop child, create child",
+            "execute parent drop parent, create parent",
+            "write parent",
+            "write child",
+            "execute parent index parent, key parent, after parent",
+            "execute child index child, key child, after child"),
+        calls.stream()
+            .filter(c -> c.startsWith("execute") || c.startsWith("write"))
+            .toList());
+    // The rows it had before went with the table: Stop does not hold where it is created anew.
+    assertEquals(List.of(List.of("parent 0")), targetRows.get("parent"));
+  }
+
+  @Test
+  void aTableThatCannotBeCreatedFailsAndTheRunStopsBeforeAnyRow() {
+    rows("x", 3);
+    rows("y", 2);
+    missing.add("x");
+    missing.add("y");
+    failing.put("execute y", QueryException.of(QueryException.Failure.OTHER, "type not found"));
+
+    var report = run(transfer(OnError.STOP, Commit.TABLE, 10, "x", "y"));
+
+    assertEquals(Stage.STOPPED, report.stage());
+    assertEquals(List.of(State.SKIPPED, State.FAILED), states(report));
+    assertEquals(
+        "Its table could not be created: type not found", report.tables().get(1).problem());
+    assertTrue(calls.stream().noneMatch(c -> c.startsWith("write")), calls.toString());
+    assertTrue(calls.contains("rollback"), calls.toString());
+  }
+
+  @Test
+  void aDefinitionThatCannotBeReadFailsTheTableBeforeAnythingIsWritten() {
+    rows("x", 3);
+    missing.add("x");
+    failing.put("define x", QueryException.of(QueryException.Failure.OTHER, "x is partitioned"));
+
+    var report = run(transfer(OnError.STOP, Commit.TABLE, 10, "x"));
+
+    assertEquals(Stage.STOPPED, report.stage());
+    assertEquals(
+        "The target has no table x, and its definition could not be read to create it:"
+            + " x is partitioned",
+        report.tables().getFirst().problem());
+    assertTrue(calls.stream().noneMatch(c -> c.startsWith("execute")), calls.toString());
+  }
+
+  @Test
+  void keysThatFailMakeTheTableFailWithItsRowsKept() {
+    rows("x", 3);
+    missing.add("x");
+
+    var report = Copier.run(
+        transfer(OnError.STOP, Commit.TABLE, 10, "x"),
+        source(),
+        new FailingKeys(target()),
+        told -> {});
+
+    assertEquals(Stage.STOPPED, report.stage(), report.toString());
+    var x = report.tables().getFirst();
+    assertEquals(State.FAILED, x.state());
+    assertEquals(3, x.kept());
+    assertTrue(x.problem().startsWith("Its indexes and foreign keys could not all be added:"));
+    assertEquals(3, targetRows.get("x").size());
+  }
+
+  @Test
+  void skippingRowsLeavesOutThoseTheTargetRefusesAndListsThem() {
+    rows("x", 25);
+    refused.add("x 3");
+    refused.add("x 17");
+    sourceColumns.put("x", List.of("v"));
+
+    var report = run(transfer(OnError.SKIP_ROW, Commit.TABLE, 10, "x"));
+
+    assertEquals(Stage.DONE, report.stage(), report.toString());
+    var x = report.tables().getFirst();
+    assertEquals(State.COPIED, x.state());
+    assertEquals(23, x.kept());
+    assertEquals(2, x.skipped());
+    assertEquals(23, targetRows.get("x").size());
+    assertEquals(
+        List.of(4L, 18L), report.skipped().stream().map(Report.Skipped::row).toList());
+    // The server's words, with what follows a word of passwords masked as the log masks it.
+    var message = report.skipped().getFirst().message();
+    assertTrue(message.startsWith("refused password "), message);
+    assertTrue(!message.contains("secret"), message);
+  }
+
+  @Test
+  void rowsSkippedAreListedAsAnImportListsThem() {
+    rows("x", Inserts.LISTED + 5);
+    sourceRows.get("x").forEach(row -> refused.add(row.getFirst()));
+
+    var report = run(transfer(OnError.SKIP_ROW, Commit.BATCH, 500, "x"));
+
+    assertEquals(Inserts.LISTED + 5, report.tables().getFirst().skipped());
+    assertEquals(Inserts.LISTED, report.skipped().size());
+    assertEquals(Inserts.LISTED + 5L, report.skippedRows());
+  }
+
+  // A target whose statements after the rows fail.
+  private record FailingKeys(Target target) implements Target {
+    @Override
+    public void execute(Table table, List<String> statements)
+        throws QueryException, CatalogException, InterruptedException {
+      if (statements.getFirst().startsWith("index")) {
+        throw QueryException.of(QueryException.Failure.OTHER, "duplicate key");
+      }
+      target.execute(table, statements);
+    }
+
+    @Override
+    public Provider provider() {
+      return target.provider();
+    }
+
+    @Override
+    public boolean readOnly() {
+      return target.readOnly();
+    }
+
+    @Override
+    public void prepare() throws QueryException, CatalogException, InterruptedException {
+      target.prepare();
+    }
+
+    @Override
+    public String identity() throws QueryException, CatalogException, InterruptedException {
+      return target.identity();
+    }
+
+    @Override
+    public OptionalLong statementLimit()
+        throws QueryException, CatalogException, InterruptedException {
+      return target.statementLimit();
+    }
+
+    @Override
+    public Shape shape(Table table) throws QueryException, CatalogException, InterruptedException {
+      return target.shape(table);
+    }
+
+    @Override
+    public List<ForeignKey> foreignKeys(Table table)
+        throws QueryException, CatalogException, InterruptedException {
+      return target.foreignKeys(table);
+    }
+
+    @Override
+    public boolean hasRows(Table table)
+        throws QueryException, CatalogException, InterruptedException {
+      return target.hasRows(table);
+    }
+
+    @Override
+    public void begin() throws QueryException, CatalogException, InterruptedException {
+      target.begin();
+    }
+
+    @Override
+    public long empty(Table table) throws QueryException, CatalogException, InterruptedException {
+      return target.empty(table);
+    }
+
+    @Override
+    public long write(Table table, List<String> columns, List<List<Object>> rows)
+        throws QueryException, CatalogException, InterruptedException {
+      return target.write(table, columns, rows);
+    }
+
+    @Override
+    public Written writeEach(Table table, List<String> columns, List<List<Object>> rows)
+        throws QueryException, CatalogException, InterruptedException {
+      return target.writeEach(table, columns, rows);
+    }
+
+    @Override
+    public void written(Table table, List<String> columns)
+        throws QueryException, CatalogException, InterruptedException {
+      target.written(table, columns);
+    }
+
+    @Override
+    public void commit() throws QueryException, CatalogException, InterruptedException {
+      target.commit();
+    }
+
+    @Override
+    public void rollback() throws QueryException, CatalogException, InterruptedException {
+      target.rollback();
+    }
+
+    @Override
+    public void end() throws QueryException, CatalogException, InterruptedException {
+      target.end();
+    }
+  }
+
   private Report run(Transfer transfer) {
     return Copier.run(transfer, source(), target(), told -> {});
   }
@@ -472,6 +757,25 @@ class CopierTest {
       }
 
       @Override
+      public Definition definition(Table table, Placement placement) throws QueryException {
+        calls.add("define " + table.name() + " as " + placement.into().name());
+        fail("define " + table.name());
+        var into = placement.into().name();
+        return new Definition(
+            Item.of(table.container(), Item.Kind.TABLE, table.name()),
+            List.of("create " + into),
+            false,
+            List.of("index " + into),
+            List.of("key " + into),
+            List.of(),
+            "drop " + into,
+            List.of(),
+            List.of("after " + into),
+            Set.of(),
+            Set.of());
+      }
+
+      @Override
       public Reading read(Selection selection) {
         var name = selection.table().name();
         calls.add("read " + name);
@@ -539,7 +843,10 @@ class CopierTest {
       }
 
       @Override
-      public Shape shape(Table table) {
+      public Shape shape(Table table) throws CatalogException {
+        if (missing.contains(table.name())) {
+          throw CatalogException.of(CatalogException.Failure.NOT_FOUND, table.name());
+        }
         return new Shape(CopierTest.columns(targetColumns, table), Set.of());
       }
 
@@ -576,6 +883,39 @@ class CopierTest {
         fail("write " + table.name() + " " + writes);
         rows.forEach(row -> pending.add(new Pending(table.name(), row)));
         return rows.size();
+      }
+
+      @Override
+      public Written writeEach(Table table, List<String> columns, List<List<Object>> rows)
+          throws QueryException {
+        writes++;
+        calls.add("write each " + table.name());
+        fail("write " + table.name());
+        var left = new ArrayList<Refused>();
+        long written = 0;
+        for (var i = 0; i < rows.size(); i++) {
+          if (refused.contains(rows.get(i).getFirst())) {
+            left.add(new Refused(i, "refused password 'secret' " + rows.get(i).getFirst()));
+          } else {
+            pending.add(new Pending(table.name(), rows.get(i)));
+            written++;
+          }
+        }
+        return new Written(written, left);
+      }
+
+      @Override
+      public void execute(Table table, List<String> statements) throws QueryException {
+        calls.add("execute " + table.name() + " " + String.join(", ", statements));
+        fail("execute " + table.name());
+        for (var statement : statements) {
+          if (statement.startsWith("drop ")) {
+            targetRows.remove(table.name());
+            missing.add(table.name());
+          } else if (statement.startsWith("create ")) {
+            missing.remove(table.name());
+          }
+        }
       }
 
       @Override

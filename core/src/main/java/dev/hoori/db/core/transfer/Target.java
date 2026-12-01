@@ -62,6 +62,32 @@ public interface Target {
   long write(Table table, List<String> columns, List<List<Object>> rows)
       throws QueryException, CatalogException, InterruptedException;
 
+  /**
+   * Inserts the rows as {@link #write} does, within a savepoint, and where that fails, one at a
+   * time, each within a savepoint of its own: a row that the server refuses is left out, and the
+   * others go in. A failure of the session or the table rather than of a row, as a lost connection,
+   * a refused access, a cancel or a table that is gone, is thrown.
+   */
+  Written writeEach(Table table, List<String> columns, List<List<Object>> rows)
+      throws QueryException, CatalogException, InterruptedException;
+
+  /** What {@link #writeEach} did: how many rows it inserted, and those it left out. */
+  record Written(long count, List<Refused> refused) {
+    public Written {
+      refused = List.copyOf(refused);
+    }
+  }
+
+  /** A row left out, by its index among the rows given, and why, in the server's words. */
+  record Refused(int index, String message) {}
+
+  /**
+   * Runs the statements of the table's structure, one after another, as its definition gives
+   * them: what drops and creates it, or adds its indexes and foreign keys.
+   */
+  void execute(Table table, List<String> statements)
+      throws QueryException, CatalogException, InterruptedException;
+
   /** Does what the table needs once rows were written into the columns, as the dialect says. */
   void written(Table table, List<String> columns)
       throws QueryException, CatalogException, InterruptedException;

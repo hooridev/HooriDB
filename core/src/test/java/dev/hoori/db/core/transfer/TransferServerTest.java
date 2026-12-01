@@ -1,6 +1,7 @@
 package dev.hoori.db.core.transfer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -23,6 +24,7 @@ import dev.hoori.db.core.transfer.Transfer.Commit;
 import dev.hoori.db.core.transfer.Transfer.Copy;
 import dev.hoori.db.core.transfer.Transfer.Existing;
 import dev.hoori.db.core.transfer.Transfer.OnError;
+import dev.hoori.db.core.transfer.Transfer.Tables;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -289,7 +291,8 @@ class TransferServerTest {
 
   @ParameterizedTest
   @MethodSource(TYPES)
-  void aMissingTableOrColumnFailsBeforeAnythingIsWritten(Provider provider) throws Exception {
+  void aMissingColumnFailsBeforeAnythingIsWrittenAndAMissingTableIsCreated(Provider provider)
+      throws Exception {
     var kept = unique("transfer_kept");
     var gone = unique("transfer_gone");
     var narrow = unique("transfer_narrow");
@@ -314,9 +317,10 @@ class TransferServerTest {
             told -> {});
         assertEquals(Stage.STOPPED, stopped.stage());
         assertEquals(
-            List.of(State.SKIPPED, State.FAILED, State.FAILED),
+            List.of(State.SKIPPED, State.SKIPPED, State.FAILED),
             stopped.tables().stream().map(Report.Entry::state).toList());
-        assertTrue(stopped.tables().get(1).problem().contains("no table"), stopped.toString());
+        assertTrue(Catalog.tables(into, provider, target(provider, gone).container()).stream()
+            .noneMatch(t -> t.name().equals(gone)));
         assertTrue(
             stopped.tables().get(2).problem().contains("no column extra"), stopped.toString());
         assertEquals("", text(into, provider, target(provider, kept)));
@@ -329,6 +333,7 @@ class TransferServerTest {
         assertEquals(Stage.DONE, skipped.stage());
         assertEquals(State.COPIED, skipped.tables().getFirst().state());
         assertEquals("1\t2", text(into, provider, target(provider, kept)));
+        assertEquals("1\t2", text(into, provider, target(provider, gone)));
       } finally {
         for (var table : List.of(kept, gone, narrow)) {
           execute(from, "DROP TABLE " + qualified(provider, table));
@@ -336,6 +341,7 @@ class TransferServerTest {
         execute(
             into,
             "DROP TABLE " + qualified(provider, kept),
+            "DROP TABLE IF EXISTS " + qualified(provider, gone),
             "DROP TABLE " + qualified(provider, narrow));
       }
     }
@@ -779,6 +785,283 @@ class TransferServerTest {
         assertEquals("1\n2", text(from, provider, source(provider, name)));
       } finally {
         execute(from, "DROP TABLE " + qualified(provider, name));
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource(TYPES)
+  void createsMissingTablesAndAddsTheirKeysAndIndexesAfterTheRows(Provider provider)
+      throws Exception {
+    var pg = provider == Provider.POSTGRESQL;
+    var parent = unique("transfer_made_parent");
+    var child = unique("transfer_made_child");
+    try (var from = open(provider, TestServer.DATABASE);
+        var into = open(provider, TestServer.SPACED_DATABASE)) {
+      execute(
+          from,
+          "CREATE TABLE " + qualified(provider, parent) + " ("
+              + (pg
+                  ? "id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,"
+                  : "id int AUTO_INCREMENT PRIMARY KEY,")
+              + " name varchar(20) NOT NULL DEFAULT 'none', CONSTRAINT "
+              + provider.quote(parent + "_name") + " UNIQUE (name),"
+              + " CHECK (char_length(name) > 0))",
+          "CREATE TABLE " + qualified(provider, child) + " ("
+              + (pg ? "id serial PRIMARY KEY," : "id int AUTO_INCREMENT PRIMARY KEY,")
+              + " parent_id integer, note varchar(30),"
+              + " FOREIGN KEY (parent_id) REFERENCES " + qualified(provider, parent) + " (id))",
+          "CREATE INDEX " + provider.quote(child + "_note") + " ON " + qualified(provider, child)
+              + " (note)",
+          "INSERT INTO " + qualified(provider, parent) + " (name) VALUES ('a'), ('b'), ('c')",
+          "INSERT INTO " + qualified(provider, child) + " (parent_id, note)"
+              + " VALUES (1, 'x'), (3, 'y'), (3, NULL)");
+      try {
+        var sent = new CopyOnWriteArrayList<Sent>();
+        var report = Journal.recording(
+            sent::add,
+            () -> Copier.run(
+                new Transfer(
+                    // The table that refers to the other first: its key comes after both's rows.
+                    List.of(
+                        new Copy(source(provider, child), target(provider, child), Existing.STOP),
+                        new Copy(
+                            source(provider, parent), target(provider, parent), Existing.STOP)),
+                    Commit.TABLE,
+                    OnError.STOP,
+                    2),
+                new SqlSource(from, provider),
+                new SqlTarget(into, provider, version(into), false),
+                told -> {}));
+
+        assertEquals(Stage.DONE, report.stage(), report.toString());
+        assertTrue(report.tables().stream().allMatch(Report.Entry::created), report.toString());
+        for (var name : List.of(parent, child)) {
+          assertEquals(
+              text(from, provider, source(provider, name)),
+              text(into, provider, target(provider, name)));
+        }
+        // Its key refers to the target's table, and its index is there, both added after the rows.
+        var keys = Catalog.foreignKeys(into, provider, target(provider, child));
+        assertEquals(1, keys.size(), keys.toString());
+        assertEquals(parent, keys.getFirst().referenced().name());
+        assertEquals(
+            TestServer.SPACED_DATABASE,
+            keys.getFirst().referenced().container().database().name());
+        var indexes = Catalog.indexes(into, provider, target(provider, child));
+        assertTrue(
+            indexes.stream().anyMatch(i -> i.columns().equals(List.of("note"))),
+            indexes.toString());
+        var texts = sent.stream().map(Sent::text).toList();
+        var lastInsert =
+            texts.stream().filter(t -> t.startsWith("INSERT")).toList().getLast();
+        assertTrue(
+            texts.indexOf(lastInsert)
+                < texts.indexOf(texts.stream()
+                    .filter(t -> t.contains("FOREIGN KEY"))
+                    .findFirst()
+                    .orElseThrow()),
+            texts.toString());
+        // Its default and its constraints came with it, and its counter goes on past the rows.
+        execute(
+            into,
+            insertDefault(provider, child),
+            pg
+                ? "INSERT INTO " + qualified(provider, parent) + " DEFAULT VALUES"
+                : "INSERT INTO " + qualified(provider, parent) + " () VALUES ()");
+        assertEquals(
+            List.of("4\tnone"),
+            strings(into, "SELECT id, name FROM " + qualified(provider, parent) + " WHERE id > 3"));
+        assertEquals(
+            List.of("4"),
+            strings(into, "SELECT id FROM " + qualified(provider, child) + " WHERE id > 3"));
+        assertThrows(
+            SQLException.class,
+            () -> execute(
+                into, "INSERT INTO " + qualified(provider, parent) + " (name) VALUES ('a')"));
+        assertThrows(
+            SQLException.class,
+            () -> execute(
+                into, "INSERT INTO " + qualified(provider, child) + " (parent_id) VALUES (99)"));
+      } finally {
+        execute(from, "DROP TABLE " + qualified(provider, child));
+        execute(from, "DROP TABLE " + qualified(provider, parent));
+        execute(into, "DROP TABLE IF EXISTS " + qualified(provider, child));
+        execute(into, "DROP TABLE IF EXISTS " + qualified(provider, parent));
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource(TYPES)
+  void createsATableWithAQuestionMarkButNotAPartitionedOne(Provider provider) throws Exception {
+    assumeTrue(provider == Provider.POSTGRESQL, "the operator and the refusal are PostgreSQL's");
+    var asked = unique("transfer_asked");
+    var parted = unique("transfer_parted");
+    try (var from = open(provider, TestServer.DATABASE);
+        var into = open(provider, TestServer.SPACED_DATABASE)) {
+      execute(
+          from,
+          "CREATE TABLE " + qualified(provider, asked) + " (id integer PRIMARY KEY,"
+              + " data jsonb CHECK (data ? 'k'))",
+          "INSERT INTO " + qualified(provider, asked) + " VALUES (1, '{\"k\": 1}')",
+          "CREATE TABLE " + qualified(provider, parted) + " (id integer) PARTITION BY RANGE (id)");
+      try {
+        var report = Copier.run(
+            new Transfer(
+                List.of(
+                    new Copy(source(provider, asked), target(provider, asked), Existing.STOP),
+                    new Copy(source(provider, parted), target(provider, parted), Existing.STOP)),
+                Commit.TABLE,
+                OnError.SKIP,
+                10),
+            new SqlSource(from, provider),
+            new SqlTarget(into, provider, version(into), false),
+            told -> {});
+
+        assertEquals(Stage.DONE, report.stage(), report.toString());
+        assertEquals(State.COPIED, report.tables().getFirst().state(), report.toString());
+        assertEquals("1\t{\"k\": 1}", text(into, provider, target(provider, asked)));
+        var refused = report.tables().get(1);
+        assertEquals(State.FAILED, refused.state());
+        assertTrue(refused.problem().contains(parted + " is partitioned"), refused.problem());
+      } finally {
+        execute(from, "DROP TABLE " + qualified(provider, asked));
+        execute(from, "DROP TABLE " + qualified(provider, parted));
+        execute(into, "DROP TABLE IF EXISTS " + qualified(provider, asked));
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource(TYPES)
+  void dropsAndCreatesATableOfOtherColumns(Provider provider) throws Exception {
+    var name = unique("transfer_anew");
+    try (var from = open(provider, TestServer.DATABASE);
+        var into = open(provider, TestServer.SPACED_DATABASE)) {
+      execute(
+          from,
+          "CREATE TABLE " + qualified(provider, name) + " (id integer PRIMARY KEY, v varchar(5))",
+          "INSERT INTO " + qualified(provider, name) + " VALUES (1, 'a'), (2, 'b')");
+      execute(
+          into,
+          "CREATE TABLE " + qualified(provider, name) + " (other integer)",
+          "INSERT INTO " + qualified(provider, name) + " VALUES (7)");
+      try {
+        var report = Copier.run(
+            new Transfer(
+                List.of(new Copy(source(provider, name), target(provider, name), Existing.STOP)),
+                Tables.DROP_AND_CREATE,
+                Commit.TABLE,
+                OnError.STOP,
+                10),
+            new SqlSource(from, provider),
+            new SqlTarget(into, provider, version(into), false),
+            told -> {});
+
+        assertEquals(Stage.DONE, report.stage(), report.toString());
+        assertEquals("1\ta\n2\tb", text(into, provider, target(provider, name)));
+      } finally {
+        execute(from, "DROP TABLE " + qualified(provider, name));
+        execute(into, "DROP TABLE IF EXISTS " + qualified(provider, name));
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource(TYPES)
+  void copiesTablesUnderOtherNamesBesideThemselves(Provider provider) throws Exception {
+    var parent = unique("transfer_named_parent");
+    var child = unique("transfer_named_child");
+    var parentCopy = parent + "_copy";
+    var childCopy = child + "_copy";
+    try (var from = open(provider, TestServer.DATABASE);
+        var into = open(provider, TestServer.DATABASE)) {
+      execute(
+          from,
+          "CREATE TABLE " + qualified(provider, parent) + " (id integer PRIMARY KEY,"
+              + " code varchar(5), CONSTRAINT " + provider.quote(parent + "_code")
+              + " UNIQUE (code))",
+          "CREATE TABLE " + qualified(provider, child) + " (id integer PRIMARY KEY,"
+              + " parent_id integer, CONSTRAINT " + provider.quote(child + "_parent")
+              + " FOREIGN KEY (parent_id) REFERENCES " + qualified(provider, parent) + " (id))",
+          "CREATE INDEX " + provider.quote(child + "_by_parent") + " ON "
+              + qualified(provider, child) + " (parent_id)",
+          "INSERT INTO " + qualified(provider, parent) + " VALUES (1, 'a'), (2, 'b')",
+          "INSERT INTO " + qualified(provider, child) + " VALUES (10, 2)");
+      try {
+        // On the same server and database: the names of their constraints and indexes are taken.
+        var report = Copier.run(
+            new Transfer(
+                List.of(
+                    new Copy(source(provider, parent), source(provider, parentCopy), Existing.STOP),
+                    new Copy(source(provider, child), source(provider, childCopy), Existing.STOP)),
+                Commit.TABLE,
+                OnError.STOP,
+                10),
+            new SqlSource(from, provider),
+            new SqlTarget(into, provider, version(into), false),
+            told -> {});
+
+        assertEquals(Stage.DONE, report.stage(), report.toString());
+        assertEquals("10\t2", text(into, provider, source(provider, childCopy)));
+        var keys = Catalog.foreignKeys(into, provider, source(provider, childCopy));
+        assertEquals(
+            List.of(parentCopy),
+            keys.stream()
+                .filter(k -> k.table().name().equals(childCopy))
+                .map(k -> k.referenced().name())
+                .toList());
+        assertThrows(
+            SQLException.class,
+            () -> execute(
+                into, "INSERT INTO " + qualified(provider, parentCopy) + " VALUES (3, 'a')"));
+      } finally {
+        for (var table : List.of(childCopy, child, parentCopy, parent)) {
+          execute(from, "DROP TABLE IF EXISTS " + qualified(provider, table));
+        }
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource(TYPES)
+  void skipsTheRowsTheTargetRefusesAndListsThem(Provider provider) throws Exception {
+    var name = unique("transfer_rows");
+    try (var from = open(provider, TestServer.DATABASE);
+        var into = open(provider, TestServer.SPACED_DATABASE)) {
+      execute(from, "CREATE TABLE " + qualified(provider, name) + " (id integer PRIMARY KEY)");
+      execute(into, "CREATE TABLE " + qualified(provider, name) + " (id integer PRIMARY KEY)");
+      try {
+        execute(
+            from,
+            "INSERT INTO " + qualified(provider, name)
+                + " VALUES (1), (2), (3), (4), (5), (6), (7)");
+        execute(into, "INSERT INTO " + qualified(provider, name) + " VALUES (3), (6)");
+
+        var report = Copier.run(
+            new Transfer(
+                List.of(new Copy(source(provider, name), target(provider, name), Existing.APPEND)),
+                Commit.TABLE,
+                OnError.SKIP_ROW,
+                4),
+            new SqlSource(from, provider),
+            new SqlTarget(into, provider, version(into), false),
+            told -> {});
+
+        assertEquals(Stage.DONE, report.stage(), report.toString());
+        var table = report.tables().getFirst();
+        assertEquals(State.COPIED, table.state());
+        assertEquals(5, table.kept());
+        assertEquals(2, table.skipped());
+        assertEquals(
+            List.of("3 id = 3", "6 id = 6"),
+            report.skipped().stream().map(r -> r.row() + " " + r.key()).toList());
+        assertTrue(!report.skipped().getFirst().message().isBlank());
+        assertEquals("1\n2\n3\n4\n5\n6\n7", text(into, provider, target(provider, name)));
+      } finally {
+        execute(from, "DROP TABLE " + qualified(provider, name));
+        execute(into, "DROP TABLE " + qualified(provider, name));
       }
     }
   }

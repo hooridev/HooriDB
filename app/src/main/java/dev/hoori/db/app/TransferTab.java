@@ -15,6 +15,7 @@ import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.Checkbox;
+import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Form;
 import com.rethinkj.ui.kit.Label;
@@ -23,6 +24,7 @@ import com.rethinkj.ui.kit.NumberField;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Select;
+import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
@@ -35,6 +37,8 @@ import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
+import dev.hoori.db.core.definition.Definition;
+import dev.hoori.db.core.definition.Placement;
 import dev.hoori.db.core.monitor.Credentials;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.transfer.Batch;
@@ -47,6 +51,7 @@ import dev.hoori.db.core.transfer.Transfer;
 import dev.hoori.db.core.transfer.Transfer.Commit;
 import dev.hoori.db.core.transfer.Transfer.Existing;
 import dev.hoori.db.core.transfer.Transfer.OnError;
+import dev.hoori.db.core.transfer.Transfer.Tables;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -62,7 +67,9 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Copy tables: the rows of tables of one connection's database or schema into the tables of the
- * same names of another connection, database or schema of the same provider, in a tab. The source
+ * same names, or of names given per table, of another connection, database or schema of the same
+ * provider, or of the same under other names, in a tab, creating the tables the target lacks, or
+ * all of them anew where asked. The source
  * and the target each have a session and lane of the tab's own, never the tree's, opened on their
  * database once their connection is connected; their databases, schemas and tables are read on it,
  * and the copy runs on it, as core's {@link Copier}. A copy shows how far it is, can be cancelled,
@@ -83,6 +90,9 @@ final class TransferTab implements Tab, Guard.Guarded {
 
   /** What the run does at an error, in the order offered. */
   static final List<OnError> ON_ERRORS = List.of(OnError.values());
+
+  /** What the run does with the target's tables, in the order offered. */
+  static final List<Tables> TABLES = List.of(Tables.values());
 
   /** The most rows a batch may hold here. */
   static final int MOST_BATCH = 100_000;
@@ -160,6 +170,9 @@ final class TransferTab implements Tab, Guard.Guarded {
   private final Set<String> unchecked = new HashSet<>(); // the source's tables not to copy
   private final Map<String, Existing> existing = new HashMap<>(); // by table, where not STOP
   private final Map<String, Menu.State> existingMenus = new HashMap<>();
+  private final Map<String, String> names = new HashMap<>(); // in the target, as typed, by table
+  final DataGrid.Selection skippedSelection = new DataGrid.Selection(DataGrid.Mode.ROWS);
+  Tables tables = Tables.CREATE_MISSING;
   final Menu.State allMenu = new Menu.State();
   Commit commit = Commit.TABLE;
   OnError onError = OnError.STOP;
@@ -303,17 +316,17 @@ final class TransferTab implements Tab, Guard.Guarded {
     if (report == null) {
       return null;
     }
-    var tables = report.tables().stream()
-        .map(e -> new Report.Entry(
-            e.copy(),
-            e.state(),
-            e.written(),
-            e.kept(),
-            e.total(),
-            e.problem() == null ? null : words(e.problem())))
+    var entries = report.tables().stream()
+        .map(e -> e.with(e.problem() == null ? null : words(e.problem())))
+        .toList();
+    var skipped = report.skipped().stream()
+        .map(r -> new Report.Skipped(r.copy(), r.row(), r.key(), words(r.message())))
         .toList();
     return new Report(
-        report.stage(), report.problem() == null ? null : words(report.problem()), tables);
+        report.stage(),
+        report.problem() == null ? null : words(report.problem()),
+        entries,
+        skipped);
   }
 
   // Reads the end's databases, schemas and tables, on its session, for what is chosen.
@@ -430,6 +443,7 @@ final class TransferTab implements Tab, Guard.Guarded {
     if (end == source) {
       unchecked.clear();
       existing.clear();
+      names.clear();
       if (was != provider(s, source)) {
         target.id = source.id;
         target.database = "";
@@ -449,6 +463,7 @@ final class TransferTab implements Tab, Guard.Guarded {
     if (end == source) {
       unchecked.clear();
       existing.clear();
+      names.clear();
     }
     // A database of PostgreSQL needs a session of its own; MariaDB and MySQL read any.
     var profile = s.profile(end.id);
@@ -469,6 +484,7 @@ final class TransferTab implements Tab, Guard.Guarded {
     if (end == source) {
       unchecked.clear();
       existing.clear();
+      names.clear();
     }
     read(s, end);
   }
@@ -480,6 +496,12 @@ final class TransferTab implements Tab, Guard.Guarded {
 
   Existing existing(String table) {
     return existing.getOrDefault(table, Existing.STOP);
+  }
+
+  /** The name the source's table takes in the target: the one typed, else its own. */
+  String targetName(String table) {
+    var typed = names.get(table);
+    return typed == null || typed.isBlank() ? table : typed.strip();
   }
 
   /** The source's tables checked, in their order. */
@@ -505,12 +527,28 @@ final class TransferTab implements Tab, Guard.Guarded {
     if (profile != null && profile.readOnly()) {
       return "The target connection is read-only: nothing can be copied into it.";
     }
-    if (source.same(s, target)) {
-      return "The source and the target are the same: choose another target database"
-          + (target.schemas == null || target.schemas.isEmpty() ? "." : " or schema.");
-    }
     if (checked().isEmpty()) {
       return "Check the tables to copy.";
+    }
+    if (source.same(s, target)) {
+      // A table may go beside itself, under another name, but none into itself or one read.
+      var read = names(checked());
+      var into = checked().stream()
+          .map(t -> targetName(t.name()))
+          .filter(name -> read.stream().anyMatch(name::equalsIgnoreCase))
+          .findFirst();
+      if (into.isPresent()) {
+        return "The source and the target are the same: choose another target database"
+            + (target.schemas == null || target.schemas.isEmpty() ? "" : " or schema")
+            + ", or give " + into.get() + " a name in the target that no table copied has.";
+      }
+    }
+    var taken = new HashSet<String>();
+    for (var table : checked()) {
+      var name = targetName(table.name());
+      if (!taken.add(name)) {
+        return "Two tables go into " + name + " in the target: give one of them another name.";
+      }
     }
     return null;
   }
@@ -541,10 +579,11 @@ final class TransferTab implements Tab, Guard.Guarded {
     var provider = provider(s, source);
     var into = target.container(provider);
     var copies = checked().stream()
-        .map(t ->
-            new Transfer.Copy(t, new Table(into, t.name(), Table.Kind.TABLE), existing(t.name())))
+        .map(t -> new Transfer.Copy(
+            t, new Table(into, targetName(t.name()), Table.Kind.TABLE), existing(t.name())))
         .toList();
-    var transfer = new Transfer(copies, commit, onError, batch);
+    var transfer = new Transfer(copies, tables, commit, onError, batch);
+    var targetId = target.id;
     var from = source(source.lane, provider);
     var to = target(target.lane, provider);
     var told = new AtomicReference<Report>();
@@ -562,8 +601,19 @@ final class TransferTab implements Tab, Guard.Guarded {
         r -> {
           running = null;
           report = words(r);
-          if (r.stage() == Report.Stage.DONE && r.in(Report.State.FAILED).isEmpty()) {
+          var made = r.tables().stream().anyMatch(Report.Entry::created);
+          if (made
+              || r.stage() == Report.Stage.DONE && r.in(Report.State.FAILED).isEmpty()) {
             read(s, target); // what the target holds now
+          }
+          if (made) {
+            // The tree shows the tables created once it reads them again.
+            s.catalog.refresh(
+                s,
+                switch (into) {
+                  case Database d -> new Node.OfDatabase(targetId, d);
+                  case Schema x -> new Node.OfSchema(targetId, x);
+                });
           }
           settle(s);
         },
@@ -742,6 +792,12 @@ final class TransferTab implements Tab, Guard.Guarded {
       }
 
       @Override
+      public Definition definition(Table table, Placement placement)
+          throws QueryException, CatalogException, InterruptedException {
+        return on(lane, link -> link.source().definition(table, placement));
+      }
+
+      @Override
       public String identity() throws QueryException, CatalogException, InterruptedException {
         return on(lane, link -> link.source().identity());
       }
@@ -848,6 +904,21 @@ final class TransferTab implements Tab, Guard.Guarded {
       public long write(Table table, List<String> columns, List<List<Object>> rows)
           throws QueryException, CatalogException, InterruptedException {
         return on(lane, link -> link.target().write(table, columns, rows));
+      }
+
+      @Override
+      public Written writeEach(Table table, List<String> columns, List<List<Object>> rows)
+          throws QueryException, CatalogException, InterruptedException {
+        return on(lane, link -> link.target().writeEach(table, columns, rows));
+      }
+
+      @Override
+      public void execute(Table table, List<String> statements)
+          throws QueryException, CatalogException, InterruptedException {
+        on(lane, link -> {
+          link.target().execute(table, statements);
+          return null;
+        });
       }
 
       @Override
@@ -1021,12 +1092,14 @@ final class TransferTab implements Tab, Guard.Guarded {
     return Callout.callout(Callout.Kind.WARNING, end.role + " not read", end.problem, actions);
   }
 
-  // A table of the source, to check, with whether the target has it or how far its copy is, and
-  // what is done where it has rows.
+  // A table of the source, to check, with whether the target has it or how far its copy is, its
+  // name in the target, and what is done where it has rows, which a table created has not.
   private El tableLine(int i, String name, Report.Entry entry, Set<String> there) {
     Theme t = Theme.CURRENT.get();
     var runs = running != null;
     var key = "table-" + i;
+    var into = targetName(name);
+    var made = tables == Tables.DROP_AND_CREATE || target.tables != null && !there.contains(into);
     var box = Checkbox.checkbox(!unchecked.contains(name), name, runs ? null : () -> toggle(name))
         .grow(1);
     var line = row()
@@ -1042,9 +1115,16 @@ final class TransferTab implements Tab, Guard.Guarded {
     if (entry != null) {
       line.child(label(Label.Variant.MUTED, state(entry)).key(key + "-state"));
     } else if (target.tables != null) {
-      line.child(
-          label(Label.Variant.MUTED, there.contains(name) ? "In the target" : "Not in the target")
-              .key(key + "-target"));
+      line.child(label(Label.Variant.MUTED, presence(there.contains(into))).key(key + "-target"));
+    }
+    line.child(TextField.textField(
+            names.getOrDefault(name, name), name, runs ? null : v -> names.put(name, v))
+        .key(key + "-name")
+        .label(name + " in the target")
+        .w(8 * t.size().control()));
+    var width = 9 * t.size().control();
+    if (made) {
+      return line.child(row().w(width).key(key + "-created"));
     }
     return line.child(Select.select(
             EXISTING_CHOICES,
@@ -1054,7 +1134,17 @@ final class TransferTab implements Tab, Guard.Guarded {
             runs ? null : v -> existing.put(name, v))
         .key(key + "-existing")
         .label("Where " + name + " has rows")
-        .w(9 * t.size().control()));
+        .w(width));
+  }
+
+  // Whether the target has the table, and what the run does with it.
+  private String presence(boolean there) {
+    if (!there) {
+      return "Not in the target: created first";
+    }
+    return tables == Tables.DROP_AND_CREATE
+        ? "In the target: dropped and created"
+        : "In the target";
   }
 
   // The source's tables, each to check, with whether the target has it and what is done where it
@@ -1087,6 +1177,7 @@ final class TransferTab implements Tab, Guard.Guarded {
         .child(button(GHOST, "All", runs ? null : unchecked::clear).label("Check all tables"))
         .child(button(GHOST, "None", runs ? null : () -> unchecked.addAll(names(source.tables)))
             .label("Check no table"))
+        .child(label(Label.Variant.MUTED, "Name in the target").w(8 * t.size().control()))
         .child(label(Label.Variant.MUTED, "Where the target has rows"))
         .child(Select.select(
                 EXISTING_CHOICES,
@@ -1113,6 +1204,12 @@ final class TransferTab implements Tab, Guard.Guarded {
     var runs = running != null;
     return Form.form(
             Form.Labels.BESIDE,
+            Form.field(
+                "Target tables",
+                Segmented.segmented(
+                        TABLES, tables, TransferTab::title, runs ? null : v -> tables = v)
+                    .key("transfer-tables-option")
+                    .label("Target tables")),
             Form.field(
                 "Commit",
                 Segmented.segmented(
@@ -1157,31 +1254,36 @@ final class TransferTab implements Tab, Guard.Guarded {
         Progress.labeled("Reading the tables", 0, tables(report.tables().size()))
             .wFull()
             .key("transfer-progress");
-      case COPYING -> progressView();
+      case CREATING, COPYING, FINISHING -> progressView();
       case DONE -> {
         var failures = report.in(Report.State.FAILED);
         if (!failures.isEmpty()) {
-          yield Callout.callout(
+          yield withSkipped(Callout.callout(
                   Callout.Kind.WARNING,
                   "Copied " + copied.size() + " of " + tables(report.tables().size()),
-                  ended(failures(failures)))
-              .key("transfer-done");
+                  ended(failures(failures) + skippedLine()))
+              .key("transfer-done"));
         }
-        var kind = report.problem() == null ? Callout.Kind.SUCCESS : Callout.Kind.WARNING;
-        yield Callout.callout(
-                kind, "Copied", ended(tables(copied.size()) + ", " + ConsoleTab.rows(rows) + "."))
-            .key("transfer-done");
+        var kind = report.problem() == null && report.skippedRows() == 0
+            ? Callout.Kind.SUCCESS
+            : Callout.Kind.WARNING;
+        yield withSkipped(Callout.callout(
+                kind,
+                "Copied",
+                ended(tables(copied.size()) + ", " + ConsoleTab.rows(rows) + "." + skippedLine()))
+            .key("transfer-done"));
       }
       case STOPPED ->
-        Callout.callout(
+        withSkipped(Callout.callout(
                 Callout.Kind.DANGER,
                 "The copy stopped at a failure",
                 ended(failures(report.in(Report.State.FAILED))
                     + (copied.isEmpty()
                         ? ""
                         : "\n" + tables(copied.size()) + " copied before, " + ConsoleTab.rows(rows)
-                            + ".")))
-            .key("transfer-stopped");
+                            + ".")
+                    + skippedLine()))
+            .key("transfer-stopped"));
       case CANCELLED ->
         report.problem() == null
             ? Callout.callout(
@@ -1204,11 +1306,18 @@ final class TransferTab implements Tab, Guard.Guarded {
   private El progressView() {
     var total = report.total();
     var at = report.tables().stream()
-        .filter(e -> e.state() == Report.State.COPYING || e.state() == Report.State.EMPTYING)
+        .filter(e -> e.state() == Report.State.COPYING
+            || e.state() == Report.State.EMPTYING
+            || e.state() == Report.State.CREATING
+            || e.state() == Report.State.FINISHING)
         .findFirst();
-    var what = at.map(e -> (e.state() == Report.State.EMPTYING ? "Emptying " : "Copying ")
-            + e.copy().from().name())
-        .orElse("Copying");
+    var what = at.map(e -> switch (e.state()) {
+          case CREATING -> "Creating " + e.copy().to().name();
+          case EMPTYING -> "Emptying " + e.copy().to().name();
+          case FINISHING -> "Adding the indexes and keys of " + e.copy().to().name();
+          default -> "Copying " + e.copy().from().name();
+        })
+        .orElse(report.stage() == Report.Stage.CREATING ? "Creating the tables" : "Copying");
     long rows = report.written();
     double fraction = total.isPresent() && total.getAsLong() > 0
         ? Math.min(1, (double) rows / total.getAsLong())
@@ -1217,6 +1326,58 @@ final class TransferTab implements Tab, Guard.Guarded {
         ? ConsoleTab.rows(rows) + " of " + ConsoleTab.rows(total.getAsLong())
         : ConsoleTab.rows(rows);
     return Progress.labeled(what, fraction, detail).wFull().key("transfer-progress");
+  }
+
+  // The line that says how many rows were skipped, where any were.
+  private String skippedLine() {
+    var n = report.skippedRows();
+    return n == 0 ? "" : "\n" + ConsoleTab.rows(n) + " skipped, which the target refused.";
+  }
+
+  // The outcome, with the rows skipped below it, where any were.
+  private El withSkipped(El outcome) {
+    var skipped = report.skipped();
+    if (skipped.isEmpty()) {
+      return outcome;
+    }
+    Theme t = Theme.CURRENT.get();
+    var unit = t.size().control();
+    var all = report.skippedRows();
+    var gridColumns = List.of(
+        new DataGrid.Column(
+                "Table",
+                6 * unit,
+                DataGrid.DataType.TEXT,
+                r -> skipped.get(r).copy().from().name())
+            .sortable(false),
+        new DataGrid.Column(
+                "Row",
+                3 * unit,
+                DataGrid.DataType.INTEGER,
+                r -> Long.toString(skipped.get(r).row()))
+            .sortable(false),
+        new DataGrid.Column(
+                "Key", 6 * unit, DataGrid.DataType.TEXT, r -> skipped.get(r).key())
+            .sortable(false),
+        new DataGrid.Column(
+                "Why", 20 * unit, DataGrid.DataType.TEXT, r -> skipped.get(r).message())
+            .sortable(false));
+    return col()
+        .wFull()
+        .gap(t.space().s())
+        .child(outcome)
+        .child(label(
+                all > skipped.size()
+                    ? "The first " + skipped.size() + " of " + all + " rows skipped"
+                    : "The rows skipped")
+            .key("transfer-skipped-title"))
+        .child(Card.flush(DataGrid.dataGrid(
+                    gridColumns, skipped.size(), DataGrid.options().select(skippedSelection))
+                .key("transfer-skipped")
+                .label("Rows skipped")
+                .grow(1))
+            .wFull()
+            .h(5 * unit));
   }
 
   // The text, then what failed as the run ended, where something did.
@@ -1242,14 +1403,18 @@ final class TransferTab implements Tab, Guard.Guarded {
   // A table's state as its line says it.
   private static String state(Report.Entry entry) {
     return switch (entry.state()) {
-      case WAITING -> "Waiting";
+      case WAITING -> entry.created() ? "Created" : "Waiting";
+      case CREATING -> "Creating";
       case EMPTYING -> "Emptying";
       case COPYING ->
         entry.total().isPresent()
             ? ConsoleTab.rows(entry.written()) + " of "
                 + ConsoleTab.rows(entry.total().getAsLong())
             : ConsoleTab.rows(entry.written());
-      case COPIED -> ConsoleTab.rows(entry.kept()) + " copied";
+      case COPIED, FINISHING ->
+        ConsoleTab.rows(entry.kept()) + " copied"
+            + (entry.skipped() > 0 ? ", " + ConsoleTab.rows(entry.skipped()) + " skipped" : "")
+            + (entry.created() ? ", created" : "");
       case FAILED ->
         "Failed" + (entry.kept() > 0 ? ", " + ConsoleTab.rows(entry.kept()) + " kept" : "");
       case SKIPPED -> "Skipped";
@@ -1281,6 +1446,14 @@ final class TransferTab implements Tab, Guard.Guarded {
     return switch (onError) {
       case STOP -> "Stop";
       case SKIP -> "Skip the table";
+      case SKIP_ROW -> "Skip the row";
+    };
+  }
+
+  static String title(Tables tables) {
+    return switch (tables) {
+      case CREATE_MISSING -> "Create the missing";
+      case DROP_AND_CREATE -> "Drop and create";
     };
   }
 }

@@ -8,6 +8,7 @@ import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.data.Rows;
+import dev.hoori.db.core.data.Transactions;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
@@ -15,10 +16,13 @@ import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import java.sql.Connection;
+import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * A target on a connection to a server of SQL, which writes through {@link Query}, so that an
@@ -136,20 +140,108 @@ public record SqlTarget(
             "A row of " + row.size() + " values for " + columns.size() + " columns");
       }
     }
-    var into = provider
+    return insertAll(insertInto(table, columns), columns.size(), rows);
+  }
+
+  // The INSERT into the table's columns up to its VALUES.
+  private String insertInto(Table table, List<String> columns) {
+    return provider
         .dialect()
         .transfer()
         .insertInto(
             Rows.qualified(provider, table),
             columns.stream().map(provider::quote).toList(),
             provider.supports(Capability.IDENTITY_OVERRIDE, version));
-    var each = Math.max(1, MOST_PARAMETERS / columns.size());
+  }
+
+  // The rows in as few INSERTs as their parameters allow.
+  private long insertAll(String into, int columns, List<List<Object>> rows) throws QueryException {
+    var each = Math.max(1, MOST_PARAMETERS / columns);
     long written = 0;
     for (var from = 0; from < rows.size(); from += each) {
-      written +=
-          insert(into, columns.size(), rows.subList(from, Math.min(rows.size(), from + each)));
+      written += insert(into, columns, rows.subList(from, Math.min(rows.size(), from + each)));
     }
     return written;
+  }
+
+  // As an import does: the batch within a savepoint, and where it fails, each row within one.
+  @Override
+  public Written writeEach(Table table, List<String> columns, List<List<Object>> rows)
+      throws QueryException {
+    for (var row : rows) {
+      if (row.size() != columns.size()) {
+        throw new IllegalArgumentException(
+            "A row of " + row.size() + " values for " + columns.size() + " columns");
+      }
+    }
+    var into = insertInto(table, columns);
+    var savepoint = Transactions.savepoint(connection, provider, Purpose.TRANSFER);
+    try {
+      var written = insertAll(into, columns.size(), rows);
+      Transactions.release(connection, provider, Purpose.TRANSFER, savepoint);
+      return new Written(written, List.of());
+    } catch (QueryException e) {
+      if (!ofRow(e)) {
+        throw e;
+      }
+      Transactions.rollBack(connection, provider, Purpose.TRANSFER, savepoint);
+    }
+    long written = 0;
+    var refused = new ArrayList<Refused>();
+    for (var i = 0; i < rows.size(); i++) {
+      var each = Transactions.savepoint(connection, provider, Purpose.TRANSFER);
+      try {
+        written += insert(into, columns.size(), List.of(rows.get(i)));
+        Transactions.release(connection, provider, Purpose.TRANSFER, each);
+      } catch (QueryException e) {
+        if (!ofRow(e)) {
+          throw e;
+        }
+        Transactions.rollBack(connection, provider, Purpose.TRANSFER, each);
+        refused.add(new Refused(i, e.detail().isEmpty() ? e.getMessage() : e.detail()));
+      }
+    }
+    return new Written(written, refused);
+  }
+
+  // Whether the failure may be the row's, as an import tells them apart: not one of the session
+  // or the table.
+  private static boolean ofRow(QueryException e) {
+    return switch (e.failure()) {
+      case CONNECTION_LOST, ABORTED, CANCELLED, ACCESS_DENIED, NOT_FOUND -> false;
+      case COLUMNS_CHANGED, CLAUSE_REFUSED, OTHER -> true;
+    };
+  }
+
+  // Each as a plain statement, as the server writes it, which may hold a question mark, as
+  // PostgreSQL's operators of jsonb do, that a prepared one would take for a parameter.
+  @Override
+  public void execute(Table table, List<String> statements) throws QueryException {
+    for (var sql : statements) {
+      var running = new AtomicReference<Statement>();
+      Journal.sql(
+          provider,
+          Purpose.TRANSFER,
+          sql,
+          done -> Outcome.DONE,
+          () -> Query.run(
+              connection,
+              provider,
+              () -> {
+                var statement = running.get();
+                if (statement != null) {
+                  statement.cancel();
+                }
+              },
+              () -> {
+                try (var statement = connection.createStatement()) {
+                  running.set(statement);
+                  statement.setEscapeProcessing(false);
+                  return statement.execute(sql);
+                }
+              },
+              done -> false));
+    }
   }
 
   // One INSERT of the rows, recorded by the text of its first row and how many rows it has, as the

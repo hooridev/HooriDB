@@ -47,6 +47,7 @@ class TransferTabTest {
       ConnectionProfile.of(Provider.MARIADB).withName("maria").withHost(HOST).withUser("app");
   static final String TAB = "maria: Copy tables";
   static final String ITEMS = HOST + "/archive.items";
+  static final String STOCK = HOST + "/archive.stock";
 
   @TempDir
   Path dir;
@@ -104,28 +105,120 @@ class TransferTabTest {
   }
 
   @Test
-  void aCopySkipsATableTheTargetLacksAndSaysWhy() throws Exception {
+  void aCopyCreatesATableTheTargetLacksAndAddsItsKeysAfterTheRows() throws Exception {
     var app = opened(MARIA);
-    c.run(
-        app,
-        choose("Target database", "archive")
-            + SETTLE
-            + "press role=radio label=\"Skip the table\"\nframe\n"
-            + COPY
-            + SETTLE
-            + "snap copied\n");
+    c.run(app, choose("Target database", "archive") + SETTLE + "snap chosen\n");
+    assertTrue(c.tree("chosen").contains("Not in the target: created first"), c.tree("chosen"));
+
+    c.run(app, COPY + SETTLE + "snap copied\n");
     var tree = c.tree("copied");
-    assertTrue(tree.contains("Copied 1 of 2 tables"), tree);
-    assertTrue(tree.contains("stock: The target has no table stock"), tree);
+    assertTrue(tree.contains("Copied"), tree);
     assertTrue(tree.contains("5 rows copied"), tree);
+    assertTrue(tree.contains("3 rows copied, created"), tree);
     var rows = c.servers.rowsOf(ITEMS);
     assertEquals(5, rows.size());
     // By name: the target's column the source lacks gets nothing.
     assertEquals(3, rows.getFirst().size());
     assertEquals(null, rows.getFirst().get(2));
+    assertEquals(3, c.servers.rowsOf(STOCK).size());
+    var calls = c.servers.calls;
+    assertTrue(calls.contains("copy read " + HOST + "/shop.items"), calls.toString());
+    assertTrue(calls.contains("copy commit " + HOST));
+    var created = calls.indexOf(
+        "copy ddl " + HOST + " CREATE TABLE archive.stock (*item_id: int(11); quantity: int(11))");
+    var written = calls.indexOf("copy write " + STOCK);
+    var keyed = calls.indexOf("copy ddl " + HOST + " ALTER TABLE archive.stock ADD FOREIGN KEY");
+    assertTrue(created >= 0 && created < written && written < keyed, calls.toString());
+  }
+
+  @Test
+  void dropAndCreateMakesTheTargetsTableAnewAsTheSourcesIs() throws Exception {
+    c.servers.values(ITEMS, List.of(List.of(7, "old", "x")));
+    var app = opened(MARIA);
+    c.run(
+        app,
+        choose("Target database", "archive")
+            + SETTLE
+            + "press role=checkbox label=\"stock\"\nframe\n"
+            + "press role=radio label=\"Drop and create\"\nframe\nadvance 1\nframe\n"
+            + "snap chosen\n");
+    var chosen = c.tree("chosen");
+    assertTrue(chosen.contains("In the target: dropped and created"), chosen);
+    // What is done where it has rows does not matter for a table created anew.
+    assertFalse(chosen.contains("label=\"Where items has rows\""), chosen);
+
+    c.run(app, COPY + SETTLE + "snap copied\n");
+    assertTrue(c.tree("copied").contains("5 rows copied, created"), c.tree("copied"));
+    var rows = c.servers.rowsOf(ITEMS);
+    assertEquals(5, rows.size());
+    assertEquals(2, rows.getFirst().size()); // the source's columns, without note
+    var calls = c.servers.calls;
+    var dropped = calls.indexOf("copy ddl " + HOST + " DROP TABLE IF EXISTS archive.items");
+    assertTrue(dropped >= 0, calls.toString());
     assertTrue(
-        c.servers.calls.contains("copy read " + HOST + "/shop.items"), c.servers.calls.toString());
-    assertTrue(c.servers.calls.contains("copy commit " + HOST));
+        dropped
+            < calls.indexOf("copy ddl " + HOST
+                + " CREATE TABLE archive.items (*id: int(11); name: varchar(200))"),
+        calls.toString());
+  }
+
+  @Test
+  void aTableGoesUnderAnotherNameAlsoBesideItself() throws Exception {
+    var app = opened(MARIA);
+    c.run(
+        app,
+        "press role=checkbox label=\"stock\"\nframe\nsnap same\n"
+            + "press role=textbox label=\"items in the target\"\nframe\n"
+            + "key A control\ntype \"items_copy\"\nframe\nsnap named\n");
+    assertTrue(c.tree("same").contains("The source and the target are the same"), c.tree("same"));
+    var named = c.tree("named");
+    assertFalse(named.contains("The source and the target are the same"), named);
+    assertTrue(named.contains("Not in the target: created first"), named);
+
+    c.run(app, COPY + SETTLE + "snap copied\n");
+    assertTrue(c.tree("copied").contains("5 rows copied, created"), c.tree("copied"));
+    assertEquals(5, c.servers.rowsOf(HOST + "/shop.items_copy").size());
+    assertTrue(
+        c.servers.calls.contains("copy ddl " + HOST + " CREATE TABLE shop.items_copy (*id: int(11);"
+            + " name: varchar(200))"),
+        c.servers.calls.toString());
+  }
+
+  @Test
+  void twoTablesIntoOneNameBlockTheCopy() throws Exception {
+    var app = opened(MARIA);
+    c.run(
+        app,
+        choose("Target database", "archive")
+            + SETTLE
+            + "press role=textbox label=\"stock in the target\"\nframe\n"
+            + "key A control\ntype \"items\"\nframe\nsnap blocked\n");
+    var tree = c.tree("blocked");
+    assertTrue(tree.contains("Two tables go into items in the target"), tree);
+    assertTrue(
+        tree.lines().anyMatch(l -> l.contains("label=\"Copy\"") && l.contains("disabled")), tree);
+  }
+
+  @Test
+  void skippingRowsLeavesOutThoseTheTargetRefusesAndListsThem() throws Exception {
+    c.servers.refusesImported(ITEMS, "3");
+    var app = opened(MARIA);
+    c.run(
+        app,
+        choose("Target database", "archive")
+            + SETTLE
+            + "press role=checkbox label=\"stock\"\nframe\n"
+            + "press role=radio label=\"Skip the row\"\nframe\n"
+            + COPY
+            + SETTLE
+            + "advance 1\nframe\nsnap copied\n");
+    var tree = c.tree("copied");
+    assertTrue(tree.contains("1 row skipped, which the target refused"), tree);
+    assertTrue(tree.contains("4 rows copied, 1 row skipped"), tree);
+    assertTrue(tree.contains("label=\"Rows skipped\""), tree);
+    assertTrue(tree.contains("Duplicate entry '3' for key 'PRIMARY'"), tree);
+    assertEquals(4, c.servers.rowsOf(ITEMS).size());
+    assertTrue(c.servers.calls.contains("copy write each " + ITEMS), c.servers.calls.toString());
   }
 
   @Test
