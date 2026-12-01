@@ -364,6 +364,20 @@ abstract class MySqlFamilyRows extends RowsDialect {
         : literal(value);
   }
 
+  // A backslash in a literal is an escape, as literal() writes it, but in the SQL mode
+  // NO_BACKSLASH_ESCAPES, which some servers and sessions have: a script takes that out of the
+  // session's mode for its run, and puts the mode back after it.
+  @Override
+  List<String> scriptOpens() {
+    return List.of("SET @hooridb_sql_mode = @@SESSION.sql_mode, SESSION sql_mode = TRIM(BOTH ','"
+        + " FROM REPLACE(CONCAT(',', @@SESSION.sql_mode, ','), ',NO_BACKSLASH_ESCAPES,', ','))");
+  }
+
+  @Override
+  List<String> scriptCloses() {
+    return List.of("SET SESSION sql_mode = @hooridb_sql_mode");
+  }
+
   // Text in UTF-8 compared by its bytes, as unchanged() does, so that no collation makes accents
   // or, where it should count, case alike.
   private String bytes(String column, String value, boolean lower) {

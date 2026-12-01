@@ -146,7 +146,13 @@ class SyncLanesServerTest {
         Sync.script(sides, pairing, Choice.ALL, provider, file, new Sync.Commit(), QUIET);
         var lines = Files.readAllLines(file);
         assertTrue(lines.getFirst().startsWith("-- Makes the rows of "), lines.getFirst());
-        assertEquals("START TRANSACTION;", lines.get(1));
+        assertEquals(
+            "START TRANSACTION;", lines.get(1 + Changes.scriptOpens(provider).size()));
+        assertEquals(
+            provider == Provider.POSTGRESQL
+                ? "COMMIT;"
+                : "SET SESSION sql_mode = @hooridb_sql_mode;",
+            lines.getLast());
         for (var line : lines) {
           if (!line.startsWith("--")
               && !line.equals("START TRANSACTION;")

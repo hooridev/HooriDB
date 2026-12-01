@@ -141,6 +141,19 @@ public abstract class RowsDialect {
     return literal(value);
   }
 
+  /**
+   * What a script of changes begins with, before its transaction, so that its literals read back
+   * as {@link #scriptLiteral} wrote them whatever the session's settings; none where they do.
+   */
+  List<String> scriptOpens() {
+    return List.of();
+  }
+
+  /** What a script of changes ends with, after its commit: the session as before it. */
+  List<String> scriptCloses() {
+    return List.of();
+  }
+
   /** A case-insensitive {@code LIKE} of the quoted column as text, {@code !} escaping. */
   abstract String like(String column, Field field, String pattern);
 

@@ -260,6 +260,10 @@ final class Sync {
         out.write(comment("Makes the rows of "
             + Rows.qualified(provider, sides.target().table()) + " equal to those of "
             + Rows.qualified(provider, sides.source().table()) + "."));
+        for (var statement : Changes.scriptOpens(provider)) {
+          out.write(statement);
+          out.write(";\n");
+        }
         out.write("START TRANSACTION;\n");
         var wrote = new AtomicBoolean();
         tally = Batches.make(
@@ -284,6 +288,10 @@ final class Sync {
           }
         }
         out.write("COMMIT;\n");
+        for (var statement : Changes.scriptCloses(provider)) {
+          out.write(statement);
+          out.write(";\n");
+        }
       }
       if (!commit.begin()) {
         throw new InterruptedException("Given up before the script took the file's place");

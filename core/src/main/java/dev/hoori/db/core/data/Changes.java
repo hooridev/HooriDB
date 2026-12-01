@@ -282,6 +282,20 @@ public record Changes(Table table, List<Column> columns, List<Change> changes) {
   }
 
   /**
+   * What a script of changes begins with, before its transaction, so that the literals of {@link
+   * #script} read back as their values whatever the session's settings: on MariaDB and MySQL,
+   * backslashes as escapes; none where the server needs nothing.
+   */
+  public static List<String> scriptOpens(Provider provider) {
+    return provider.dialect().rows().scriptOpens();
+  }
+
+  /** What a script of changes ends with, after its commit: the session as before it. */
+  public static List<String> scriptCloses(Provider provider) {
+    return provider.dialect().rows().scriptCloses();
+  }
+
+  /**
    * What follows writes into the table in their transaction, before it commits, as {@link
    * Writer#commit} runs it and a script of the changes ends with it, before its commit: on
    * PostgreSQL the table's sequences moved past the values it holds, never back; none where the
