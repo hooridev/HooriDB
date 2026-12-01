@@ -54,6 +54,19 @@ public final class MySqlFamilyViews extends ViewDialect {
     // Nothing to set up.
   }
 
+  // The definition was read in the SQL mode of MySqlFamilyDefinitions, in which its literals mean
+  // what they meant then: a change of it runs in that mode too, whatever the session's own.
+  @Override
+  void beginChange(Sql sql) throws QueryException {
+    sql.execute("SET @hooridb_change_mode = @@SESSION.sql_mode, SESSION sql_mode = '"
+        + MySqlFamilyDefinitions.MODE + "'");
+  }
+
+  @Override
+  void endChange(Sql sql) throws QueryException {
+    sql.ending("SET SESSION sql_mode = @hooridb_change_mode");
+  }
+
   @Override
   public References references(Sql sql, Table view) throws QueryException {
     var on = view.container().database().name();

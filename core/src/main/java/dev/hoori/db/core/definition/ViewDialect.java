@@ -1,12 +1,16 @@
 package dev.hoori.db.core.definition;
 
+import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.query.QueryException;
+import dev.hoori.db.core.sql.Statements;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -20,6 +24,19 @@ public abstract sealed class ViewDialect permits MySqlFamilyViews, PostgreSqlVie
 
   // A name of one part, as it stands without quotes.
   private static final String BARE = "[\\p{L}_][\\p{L}\\p{N}_$]*";
+
+  // The first words of statements that begin, end or mark a transaction.
+  private static final Set<String> TRANSACTION = Set.of(
+      "BEGIN",
+      "START",
+      "COMMIT",
+      "END",
+      "ROLLBACK",
+      "ABORT",
+      "SAVEPOINT",
+      "RELEASE",
+      "PREPARE",
+      "XA");
 
   ViewDialect() {}
 
@@ -46,6 +63,27 @@ public abstract sealed class ViewDialect permits MySqlFamilyViews, PostgreSqlVie
    * longer sets one leaves the view without it. None where a replace takes all of it.
    */
   public abstract List<String> unset(Sql sql, Table view) throws QueryException;
+
+  /**
+   * Why the view is no longer as the change was written for, read in the change's transaction
+   * before its first statement; empty where it still is, or nothing is asked.
+   */
+  Optional<String> changedSince(Sql sql, ViewChange change) throws QueryException {
+    return Optional.empty();
+  }
+
+  /**
+   * What sets the session up for a change of a view as it was read, whose text was written for
+   * the session it was read in; nothing where any session reads it the same.
+   */
+  void beginChange(Sql sql) throws QueryException {
+    // As said.
+  }
+
+  /** What puts the session back after a change, as it was before {@link #beginChange}. */
+  void endChange(Sql sql) throws QueryException {
+    // As said.
+  }
 
   /**
    * Whether its servers change definitions within a transaction, all or none, as PostgreSQL does;
@@ -110,43 +148,112 @@ public abstract sealed class ViewDialect permits MySqlFamilyViews, PostgreSqlVie
    * which keeps what was granted on it; as it is where it creates no view, already replaces one,
    * or creates a view that keeps its rows, which nothing replaces in place.
    */
-  public String orReplace(String statement) {
-    var head = head(statement);
+  public String orReplace(Provider provider, String statement) {
+    var head = located(provider, statement);
     if (head.isEmpty() || head.get().replaces() || head.get().materialized()) {
       return statement;
     }
-    var at = "CREATE".length();
+    var at = head.get().start() + "CREATE".length();
     return statement.substring(0, at) + " OR REPLACE" + statement.substring(at);
   }
 
   /**
    * The name of the view the statement creates, its parts as the server takes them, as {@code
-   * [schema, view]}; empty where it creates none.
+   * [schema, view]}, with comments between them as the server reads them, as white space; empty
+   * where it creates none, and an empty list where it creates one whose name this cannot read.
    */
   public Optional<List<String>> creates(Provider provider, String statement) {
-    var head = head(statement);
+    var head = located(provider, statement);
     if (head.isEmpty()) {
       return Optional.empty();
     }
-    var part = Pattern.compile(quoted(provider) + "|" + BARE).matcher(statement);
-    var dot = Pattern.compile("\\s*\\.\\s*").matcher(statement);
+    var code = blanked(provider, statement);
+    var part = Pattern.compile(quoted(provider) + "|" + BARE).matcher(code);
+    var dot = Pattern.compile("\\s*\\.\\s*").matcher(code);
     var parts = new ArrayList<String>();
     var at = head.get().end();
-    while (part.region(at, statement.length()).lookingAt()) {
+    while (part.region(at, code.length()).lookingAt()) {
       var word = part.group();
       parts.add(word.matches(BARE) ? bare(word) : unquoted(word));
       at = part.end();
-      if (!dot.region(at, statement.length()).lookingAt()) {
+      if (!dot.region(at, code.length()).lookingAt()) {
         break;
       }
       at = dot.end();
     }
-    return parts.isEmpty() ? Optional.empty() : Optional.of(List.copyOf(parts));
+    return Optional.of(List.copyOf(parts));
   }
 
-  /** Whether the statement creates the view itself, as its name says where it has one. */
+  /**
+   * Whether the statement creates the view itself, as its name says, or creates no view; not
+   * where it creates one whose name this cannot read.
+   */
   public boolean createsItself(Provider provider, String statement, Table view) {
-    return creates(provider, statement).map(parts -> names(parts, view)).orElse(true);
+    return creates(provider, statement)
+        .map(parts -> !parts.isEmpty() && names(parts, view))
+        .orElse(true);
+  }
+
+  /**
+   * The statement with the view's schema before the name of the view it creates, where that has
+   * no schema: the server would put it in the session's current schema, which need not be the
+   * view's; as it is otherwise, and on a server without schemas, whose session is on the view's
+   * database for the change.
+   */
+  public String qualified(Provider provider, String statement, Table view) {
+    var parts = creates(provider, statement);
+    if (!(view.container() instanceof Schema schema)
+        || parts.isEmpty()
+        || parts.get().size() != 1) {
+      return statement;
+    }
+    var at = located(provider, statement).orElseThrow().end();
+    return statement.substring(0, at)
+        + provider.quote(schema.name())
+        + "."
+        + statement.substring(at);
+  }
+
+  /**
+   * Whether the statement begins, ends or marks a transaction, which a change in one would have
+   * end before its last statement, so that what went before stayed even where that failed.
+   */
+  public static boolean controlsTransaction(Provider provider, String statement) {
+    return TRANSACTION.contains(Statements.firstWord(statement, provider).toUpperCase(Locale.ROOT));
+  }
+
+  /**
+   * The head of a statement that creates a view, its comments read as white space, as the server
+   * reads them, from its first word on.
+   *
+   * @param start where its {@code CREATE} begins
+   */
+  private record Located(int start, int end, boolean replaces, boolean materialized) {}
+
+  private Optional<Located> located(Provider provider, String statement) {
+    var code = blanked(provider, statement);
+    var start = 0;
+    while (start < code.length() && Character.isWhitespace(code.charAt(start))) {
+      start++;
+    }
+    var from = start;
+    return head(code.substring(from))
+        .map(h -> new Located(from, from + h.end(), h.replaces(), h.materialized()));
+  }
+
+  // The statement with each comment a space of each of its characters, so that offsets stay.
+  private static String blanked(Provider provider, String statement) {
+    var code = new StringBuilder(statement);
+    for (var piece : Statements.pieces(statement, provider)) {
+      if (piece.kind() == Statements.Piece.Kind.COMMENT) {
+        for (int i = piece.start(); i < piece.end(); i++) {
+          if (code.charAt(i) != '\n') {
+            code.setCharAt(i, ' ');
+          }
+        }
+      }
+    }
+    return code.toString();
   }
 
   private static boolean names(List<String> parts, Table view) {

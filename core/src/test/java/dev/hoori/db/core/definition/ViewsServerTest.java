@@ -365,6 +365,62 @@ class ViewsServerTest {
     }
   }
 
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aSaveInASessionOfAnotherSqlModeKeepsTheLiteralsOfTheDefinition(Provider provider)
+      throws Exception {
+    assumeTrue(provider != Provider.POSTGRESQL, "The SQL mode of MariaDB and MySQL");
+    try (var database = new Scratch(provider)) {
+      database.run("CREATE VIEW texts AS SELECT 'a\\nb' AS s, 1 AS n");
+      try (var connection = database.open()) {
+        try (var statement = connection.createStatement()) {
+          statement.execute(
+              "SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_BACKSLASH_ESCAPES')");
+        }
+        var views = views(connection, provider);
+        var read = views.read(database.view("texts"));
+        var edited = read.text().replace("1 AS `n`", "2 AS `n`");
+        assertNotEquals(read.text(), edited);
+        var changed = views.change(ViewChange.replace(provider, read, edited));
+        assertInstanceOf(Views.Done.class, changed);
+        assertEquals(
+            List.of("a\nb"),
+            database.strings(connection, "SELECT s FROM " + database.qualified("texts")),
+            "Its newline stays one");
+        assertEquals(
+            List.of("2"),
+            database.strings(connection, "SELECT n FROM " + database.qualified("texts")));
+        assertTrue(
+            database
+                .strings(connection, "SELECT @@SESSION.sql_mode")
+                .getFirst()
+                .contains("NO_BACKSLASH_ESCAPES"),
+            "The session's own mode is back");
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aMaterializedViewRefreshedSinceItWasReadIsNotDroppedAndCreatedEmpty(Provider provider)
+      throws Exception {
+    assumeTrue(provider == Provider.POSTGRESQL, "Materialized views of PostgreSQL");
+    try (var database = new Scratch(provider)) {
+      database.run("CREATE MATERIALIZED VIEW m AS SELECT 1 AS x WITH NO DATA");
+      try (var connection = database.open()) {
+        var views = views(connection, provider);
+        var view = new Table(database.container(), "m", Table.Kind.MATERIALIZED);
+        var read = views.read(view);
+        database.run("REFRESH MATERIALIZED VIEW m");
+        var change = ViewChange.replace(provider, read, read.text().replace("1 AS x", "2 AS x"));
+        assertFalse(change.populated());
+        var changed = views.change(change);
+        assertInstanceOf(Views.Stale.class, changed);
+        assertEquals(List.of("1"), database.strings(connection, "SELECT x FROM public.m"));
+      }
+    }
+  }
+
   private static Views views(Connection connection, Provider provider) {
     return new SqlViews(connection, provider, false);
   }

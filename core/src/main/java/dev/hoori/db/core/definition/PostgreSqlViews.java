@@ -200,6 +200,30 @@ public final class PostgreSqlViews extends ViewDialect {
 
   private record Unset(String name, boolean comment, boolean fallback) {}
 
+  // A materialized view is created anew with its rows refreshed, or without, as it had them when
+  // read: where another session has refreshed it since, or emptied it, the change would leave it
+  // otherwise than it is. The drop right after takes the lock that keeps it so.
+  @Override
+  Optional<String> changedSince(Sql sql, ViewChange change) throws QueryException {
+    var view = change.view();
+    if (change.kind() != ViewChange.Kind.RECREATE || view.kind() != Table.Kind.MATERIALIZED) {
+      return Optional.empty();
+    }
+    var populated =
+        sql.one(view.name(), """
+        SELECT c.relispopulated
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ? AND c.relname = ? AND c.relkind = 'm'""", rows -> rows.getBoolean(1), view.container().name(), view.name());
+    if (populated == change.populated()) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        populated
+            ? "Its rows were read since its definition was, which the change would leave out."
+            : "Its rows were emptied since its definition was read, which the change would read"
+                + " anew.");
+  }
+
   @Override
   public boolean changesInTransaction() {
     return true;

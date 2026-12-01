@@ -73,10 +73,12 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
     }
   }
 
+  // Whatever the server's completion_type: a plain ROLLBACK would chain a new transaction, or end
+  // the session, where it says so.
   @Override
   public void end(Sql sql) throws QueryException {
     try {
-      sql.ending("ROLLBACK");
+      sql.ending("ROLLBACK AND NO CHAIN NO RELEASE");
     } finally {
       sql.ending(SESSION_BACK);
     }

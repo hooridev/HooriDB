@@ -24,7 +24,8 @@ import java.util.Set;
  *     rows as they are then
  * @param afterRows what follows its rows wherever they go, as it would refuse or hide them: a
  *     table's constraints that are not valid, which rows already there need not pass, and its row
- *     security with its policies
+ *     security with its policies; and what follows a view once every object is there, as its
+ *     columns' defaults, which may name one created after it
  * @param needs the objects that must be there before it, as a view's tables; a table's foreign keys
  *     are not among them
  * @param refers the tables its foreign keys refer to, itself too where one does, whose rows go

@@ -69,25 +69,38 @@ public record SqlViews(Connection connection, Provider provider, boolean readOnl
           "The connection is read-only, which changes no view: nothing was sent.");
     }
     var views = provider.dialect().views();
+    // What was read runs in the session it was read in; a new view's query as the user wrote it.
+    var asRead = change.kind() != ViewChange.Kind.CREATE;
     return on(change.view(), sql -> {
-      try {
-        sendAll(sql, change);
-      } catch (QueryException e) {
-        return refused(change, views, e);
+      if (asRead) {
+        views.beginChange(sql);
       }
-      return new Done();
+      Changed changed;
+      try {
+        changed = sendAll(sql, views, change);
+      } catch (QueryException e) {
+        try {
+          changed = refused(change, views, e);
+        } catch (QueryException failed) {
+          throw asRead ? Sql.undone(failed, () -> views.endChange(sql)) : failed;
+        }
+      }
+      if (asRead) {
+        views.endChange(sql);
+      }
+      return changed;
     });
   }
 
   // The change's statements, in one transaction where it has one.
-  private void sendAll(Sql sql, ViewChange change) throws QueryException {
+  private Changed sendAll(Sql sql, ViewDialect views, ViewChange change) throws QueryException {
     if (change.transaction()) {
-      inTransaction(sql, change.statements());
-      return;
+      return inTransaction(sql, views, change);
     }
     for (var statement : change.statements()) {
       send(sql, statement);
     }
+    return new Done();
   }
 
   // What a change that failed tells: that the server refused it in a way that asks for another,
@@ -104,19 +117,26 @@ public record SqlViews(Connection connection, Provider provider, boolean readOnl
   }
 
   // All or none: a failure rolls back what went before it; either way auto-commit comes back on.
-  private void inTransaction(Sql sql, List<String> statements) throws QueryException {
+  // Nothing is sent where the view is no longer as the change was written for.
+  private Changed inTransaction(Sql sql, ViewDialect views, ViewChange change)
+      throws QueryException {
     sql.call(Journal.autoCommit(false), () -> {
       connection.setAutoCommit(false);
       return null;
     });
     try {
-      for (var statement : statements) {
+      var since = views.changedSince(sql, change);
+      if (since.isPresent()) {
+        return new Stale(since.get());
+      }
+      for (var statement : change.statements()) {
         send(sql, statement);
       }
       sql.call(Journal.COMMIT, () -> {
         connection.commit();
         return null;
       });
+      return new Done();
     } catch (QueryException e) {
       throw Sql.undone(
           e,

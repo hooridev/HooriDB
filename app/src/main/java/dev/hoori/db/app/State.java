@@ -634,8 +634,9 @@ final class State {
   /**
    * Puts the profile in place of the one with its id, and selects it; a new one goes last into the
    * folder its dialog was opened for, which opens, else at the top. Where it reaches another
-   * server or database now, the tabs of its tables close: their records name tables of the old
-   * one. Its consoles stay, with their texts and databases.
+   * server or database now, the tabs of its tables and views close: their records name objects of
+   * the old one, and a view's Save would change one of the same name there. Its consoles stay,
+   * with their texts and databases.
    */
   void put(ConnectionProfile profile) {
     var old = profile(profile.id());
@@ -646,6 +647,7 @@ final class State {
             || old.srv() != profile.srv()
             || !database(old).equals(database(profile)))) {
       close(tables(profile.id()));
+      close(views(profile.id()));
     }
     if (old == null
         && workspace.fits(dialogs.placing, profile)) { // a folder gone meanwhile: the top

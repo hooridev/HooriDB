@@ -49,4 +49,13 @@ public interface Views {
    * @param words what the server said, which names what depends on it
    */
   record DependedOn(String words) implements Changed {}
+
+  /**
+   * The view is no longer as the change was written for, as {@link ViewDialect#changedSince}
+   * found in its transaction before its first statement: nothing was changed, and the change is
+   * to be written anew from the view as it is now.
+   *
+   * @param words what changed
+   */
+  record Stale(String words) implements Changed {}
 }

@@ -230,4 +230,101 @@ class ViewChangeTest {
         IllegalArgumentException.class,
         () -> ViewChange.refresh(Provider.POSTGRESQL, plain, false));
   }
+
+  @Test
+  void aMaterializedViewGetsItsOwnerBackBeforeItsRowsAreRead() {
+    var view = new Table(PUBLIC, "m", Table.Kind.MATERIALIZED);
+    var was = new ViewDefinition(
+        view,
+        read(view, "REFRESH MATERIALIZED VIEW \"public\".\"m\"").definition(),
+        References.NONE,
+        false,
+        List.of("ALTER MATERIALIZED VIEW \"public\".\"m\" OWNER TO \"owner\""),
+        List.of());
+    var change = ViewChange.replace(
+        Provider.POSTGRESQL, was, "CREATE MATERIALIZED VIEW public.m AS SELECT 1 WITH NO DATA");
+    assertEquals(
+        List.of(
+            "DROP MATERIALIZED VIEW \"public\".\"m\"",
+            "CREATE MATERIALIZED VIEW public.m AS SELECT 1 WITH NO DATA",
+            "ALTER MATERIALIZED VIEW \"public\".\"m\" OWNER TO \"owner\"",
+            "REFRESH MATERIALIZED VIEW \"public\".\"m\""),
+        change.statements(),
+        "The refresh reads its rows as its owner");
+    assertTrue(change.populated(), "It had rows when read");
+    assertFalse(
+        ViewChange.replace(
+                Provider.POSTGRESQL,
+                read(view),
+                "CREATE MATERIALIZED VIEW public.m AS SELECT 1 WITH NO DATA")
+            .populated(),
+        "Never refreshed");
+  }
+
+  @Test
+  void aStatementThatControlsTheTransactionIsNotSaved() {
+    var view = new Table(PUBLIC, "m", Table.Kind.MATERIALIZED);
+    for (var control :
+        List.of("COMMIT", "commit work", "END", "ROLLBACK", "BEGIN", "SAVEPOINT a")) {
+      var thrown = assertThrows(
+          ViewChange.ControlsTransaction.class,
+          () -> ViewChange.replace(
+              Provider.POSTGRESQL,
+              read(view),
+              control + "; CREATE MATERIALIZED VIEW public.m AS SELECT 1 WITH NO DATA"));
+      assertEquals(control.split(" ")[0], thrown.word());
+    }
+  }
+
+  @Test
+  void aNameAfterACommentIsReadAsTheServerReadsIt() {
+    var view = new Table(PUBLIC, "v", Table.Kind.VIEW);
+    var other = assertThrows(
+        ViewChange.OtherView.class,
+        () -> ViewChange.replace(
+            Provider.POSTGRESQL, read(view), "CREATE VIEW /* note */ public.w AS SELECT 2 AS n"));
+    assertEquals("public.w", other.named());
+    assertEquals(
+        List.of("CREATE OR REPLACE VIEW /* note */ public . /* here */ v AS SELECT 2 AS n"),
+        ViewChange.replace(
+                Provider.POSTGRESQL,
+                read(view),
+                "CREATE VIEW /* note */ public . /* here */ v AS SELECT 2 AS n")
+            .statements());
+  }
+
+  @Test
+  void aViewWhoseNameIsNotReadIsNotSaved() {
+    var view = new Table(PUBLIC, "v", Table.Kind.VIEW);
+    assertThrows(
+        ViewChange.OtherView.class,
+        () -> ViewChange.replace(Provider.POSTGRESQL, read(view), "CREATE VIEW 42 AS SELECT 2"));
+  }
+
+  @Test
+  void aNameWithoutItsSchemaGetsTheViewsOnAServerWithSchemas() {
+    var sales = new Schema(SHOP, "sales", false);
+    var view = new Table(sales, "v", Table.Kind.VIEW);
+    assertEquals(
+        List.of("CREATE OR REPLACE VIEW \"sales\".v AS SELECT 2 AS n"),
+        ViewChange.replace(Provider.POSTGRESQL, read(view), "CREATE VIEW v AS SELECT 2 AS n")
+            .statements());
+    assertEquals(
+        List.of("CREATE OR REPLACE VIEW sales.v AS SELECT 2 AS n"),
+        ViewChange.replace(Provider.POSTGRESQL, read(view), "CREATE VIEW sales.v AS SELECT 2 AS n")
+            .statements(),
+        "A name with its schema stays");
+    assertThrows(
+        ViewChange.OtherView.class,
+        () -> ViewChange.replace(
+            Provider.POSTGRESQL, read(view), "CREATE VIEW public.v AS SELECT 2 AS n"));
+    assertEquals(
+        List.of("CREATE OR REPLACE VIEW v AS SELECT 2"),
+        ViewChange.replace(
+                Provider.MYSQL,
+                read(new Table(SHOP, "v", Table.Kind.VIEW)),
+                "CREATE VIEW v AS SELECT 2")
+            .statements(),
+        "The session is on the view's database");
+  }
 }

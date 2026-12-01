@@ -191,6 +191,7 @@ final class FakeServers implements Servers {
   private final java.util.Set<String> writing = ConcurrentHashMap.newKeySet();
   private final Map<String, ViewDefinition> views = new ConcurrentHashMap<>();
   private final java.util.Set<String> keepingColumns = ConcurrentHashMap.newKeySet();
+  private final Map<String, String> staling = new ConcurrentHashMap<>();
   /** The changes of views made, in order. */
   final List<ViewChange> viewChanges = new CopyOnWriteArrayList<>();
 
@@ -226,6 +227,15 @@ final class FakeServers implements Servers {
         List.of(),
         java.util.Set.of(),
         java.util.Set.of());
+  }
+
+  /**
+   * The next change in one transaction of the view at the path finds it changed since it was
+   * read, in these words, and sends nothing.
+   */
+  FakeServers stale(String path, String words) {
+    staling.put(path, words);
+    return this;
   }
 
   /** Replacing a view in place by a change whose first statement is this keeps its columns. */
@@ -2236,6 +2246,10 @@ final class FakeServers implements Servers {
                 QueryException.Failure.OTHER,
                 "The connection is read-only, which changes no view: nothing was sent.");
           }
+          var staled = change.transaction() ? staling.remove(path(change.view())) : null;
+          if (staled != null) {
+            return new Stale(staled);
+          }
           if (change.kind() == ViewChange.Kind.REPLACE
               && keepingColumns.contains(change.statements().getFirst())) {
             var key = "ddl " + host + " " + change.statements().getFirst();
@@ -2278,7 +2292,23 @@ final class FakeServers implements Servers {
           switch (change.kind()) {
             case CREATE -> children.add(new Outline("@" + view.name(), new ArrayList<>()));
             case DROP -> children.removeIf(line -> name(line).equals(view.name()));
-            case REPLACE, RECREATE, REFRESH -> {
+            case REPLACE, RECREATE -> {
+              // Its line stays; a definition the test gave reads as saved.
+              var was = views.get(path(view));
+              if (was != null) {
+                var saved = change.statements().stream()
+                    .filter(x -> !x.startsWith("DROP ") && !x.startsWith("REFRESH "))
+                    .toList();
+                views.put(
+                    path(view),
+                    new ViewDefinition(
+                        was.view(),
+                        defined(was.view(), saved),
+                        was.references(),
+                        was.concurrently()));
+              }
+            }
+            case REFRESH -> {
               // Its line stays.
             }
           }

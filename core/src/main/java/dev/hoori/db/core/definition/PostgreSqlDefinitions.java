@@ -726,8 +726,9 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     }
 
     // An index as its table has it; of a partition, the index of its table's it is a partition
-    // of, and that table, or null and 0.
-    private record Index(String definition, String name, String parent, long parentTable) {}
+    // of, and that table, or null and 0; its tablespace where it is not the database's default.
+    private record Index(
+        String definition, String name, String parent, long parentTable, String tablespace) {}
 
     // The indexes that no constraint makes. A partitioned table's is created on it alone, and is
     // valid once each partition's is attached to it, as pg_dump does: a partition's that is one of
@@ -745,7 +746,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
               WHERE h.inhrelid = i.indexrelid),
             (SELECT pi.indrelid FROM pg_catalog.pg_inherits h
               JOIN pg_catalog.pg_index pi ON pi.indexrelid = h.inhparent
-              WHERE h.inhrelid = i.indexrelid)
+              WHERE h.inhrelid = i.indexrelid),
+            (SELECT t.spcname FROM pg_catalog.pg_tablespace t WHERE t.oid = ic.reltablespace)
           FROM pg_catalog.pg_index i
           JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
           JOIN pg_catalog.pg_namespace n ON n.oid = ic.relnamespace
@@ -754,12 +756,22 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
             WHERE co.conindid = i.indexrelid AND co.conrelid = i.indrelid
             AND co.contype IN ('p', 'u', 'x'))
           ORDER BY ic.relname""".formatted(oid),
-          rows ->
-              new Index(rows.getString(1), rows.getString(2), rows.getString(3), rows.getLong(4)));
+          rows -> new Index(
+              rows.getString(1),
+              rows.getString(2),
+              rows.getString(3),
+              rows.getLong(4),
+              rows.getString(5)));
       var statements = new ArrayList<String>();
       for (var index : indexes) {
         if (index.parent() == null) {
           statements.add(index.definition());
+          // Its definition leaves out its tablespace, which a change on this server keeps, as it
+          // does the view's own; an export leaves it to the server that reads it.
+          if (mode == Mode.EDIT && index.tablespace() != null) {
+            statements.add(
+                "ALTER INDEX " + index.name() + " SET TABLESPACE " + quote(index.tablespace()));
+          }
         } else if (known.relations.containsKey(index.parentTable())
             && chosen.contains(known.relations.get(index.parentTable()))) {
           statements.add(index.definition());
@@ -780,9 +792,10 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     private record ViewColumn(String name, String comment, String fallback) {}
 
     // A materialized view without its rows, which its refresh gives after the tables' rows where
-    // it has any; one never refreshed stays so. Its columns' comments and a view's columns'
-    // defaults follow it; for a change on this server, a materialized view keeps its access
-    // method and tablespace, which an export leaves to the server that reads it.
+    // it has any; one never refreshed stays so. Its columns' comments follow it, and a view's
+    // columns' defaults once every object is there, as one may name an object created after it;
+    // for a change on this server, a materialized view keeps its access method and tablespace,
+    // and its indexes theirs, which an export leaves to the server that reads it.
     Definition view() throws QueryException {
       var view = one(
           """
@@ -805,7 +818,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       if (view.comment() != null) {
         statements.add("COMMENT ON " + kind + name + " IS " + literal(view.comment()));
       }
-      statements.addAll(columnStatements());
+      var columns = viewColumns();
+      statements.addAll(columnComments(columns));
       return new Definition(
           item,
           statements,
@@ -817,7 +831,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           materialized && view.populated()
               ? List.of("REFRESH MATERIALIZED VIEW " + name)
               : List.of(),
-          List.of(),
+          columnDefaults(columns),
           needs(CLASS),
           Set.of());
     }
@@ -843,14 +857,22 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       return create.toString();
     }
 
-    // The comments and defaults of the view's columns.
-    private List<String> columnStatements() throws QueryException {
+    // The comments of the view's columns.
+    private List<String> columnComments(List<ViewColumn> columns) {
       var statements = new ArrayList<String>();
-      for (var column : viewColumns()) {
-        var named = name + "." + quote(column.name());
+      for (var column : columns) {
         if (column.comment() != null) {
-          statements.add("COMMENT ON COLUMN " + named + " IS " + literal(column.comment()));
+          statements.add("COMMENT ON COLUMN " + name + "." + quote(column.name()) + " IS "
+              + literal(column.comment()));
         }
+      }
+      return statements;
+    }
+
+    // The defaults of the view's columns.
+    private List<String> columnDefaults(List<ViewColumn> columns) {
+      var statements = new ArrayList<String>();
+      for (var column : columns) {
         if (column.fallback() != null) {
           statements.add("ALTER VIEW " + name + " ALTER COLUMN " + quote(column.name())
               + " SET DEFAULT " + column.fallback());

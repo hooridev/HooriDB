@@ -172,6 +172,7 @@ class ViewTabTest {
             .count(),
         "The tree reads the schema again");
     assertFalse(tab(app).editing, "Read again, as saved");
+    assertTrue(tab(app).text.contains("WHERE total > 0"), "As saved: " + tab(app).text);
   }
 
   @Test
@@ -441,5 +442,76 @@ class ViewTabTest {
     } finally {
       gate.countDown();
     }
+  }
+
+  @Test
+  void theDefinitionTakesNoEditsWhileItsSaveRunsAndIsReadAfter() throws Exception {
+    var app = opened(SHOP);
+    var edited = CREATE.replace("GROUP BY", "WHERE total > 0\nGROUP BY") + ";\n";
+    c.run(
+        app,
+        menu("order_totals", "Definition") + SETTLE + "press role=button label=\"Edit\"\nframe\n"
+            + replace(edited) + SAVE);
+    var sent = "ddl " + PG + " " + tab(app).asked.change().statements().getFirst();
+    var gate = c.servers.hold(sent);
+    try {
+      c.run(
+          app,
+          "press role=button label=\"Save\"\nframe\nadvance 1\nframe\n"
+              + "press #definition\nkey End control\ntype \"zz\"\nframe\n");
+      assertFalse(tab(app).text.contains("zz"), "Not taken while it runs: " + tab(app).text);
+    } finally {
+      gate.countDown();
+    }
+    c.run(app, SETTLE);
+    assertTrue(tab(app).text.contains("WHERE total > 0"), "As saved: " + tab(app).text);
+    assertFalse(tab(app).edited());
+  }
+
+  @Test
+  void aRefreshWaitsForTheEditsOfTheDefinitionToBeSavedOrReverted() throws Exception {
+    var app = opened(SHOP);
+    c.run(
+        app,
+        menu("recent", "Definition") + SETTLE + "press role=button label=\"Edit\"\nframe\n"
+            + replace(RECENT.replace("SELECT id", "SELECT id, 1 AS n") + ";\n")
+            + "snap edited\n");
+    var edited = c.tree("edited");
+    assertTrue(line(edited, "role=button label=\"Refresh rows…\"").contains("disabled"), edited);
+    c.run(app, menu("recent", "Refresh rows…") + SETTLE);
+    assertEquals(null, tab(app).asked, "The read after it would replace the edits");
+    assertEquals("The definition is edited", tab(app).problem.title());
+    assertTrue(tab(app).text.contains("1 AS n"), tab(app).text);
+  }
+
+  @Test
+  void aMaterializedViewChangedSinceItWasReadIsReadAnewUnderTheEdits() throws Exception {
+    var app = opened(SHOP);
+    var recent = PG + "/shop.public.recent";
+    c.servers.stale(recent, "Its rows were emptied since its definition was read.");
+    c.run(
+        app,
+        menu("recent", "Definition") + SETTLE + "press role=button label=\"Edit\"\nframe\n"
+            + replace(RECENT.replace("SELECT id", "SELECT id, 1 AS n") + ";\n") + SAVE);
+    assertEquals(ViewChange.Kind.RECREATE, tab(app).asked.change().kind());
+    c.run(app, "press role=button label=\"Drop and create\"\nframe\n" + SETTLE);
+    var tab = tab(app);
+    assertTrue(tab.text.contains("1 AS n"), "The edits stay: " + tab.text);
+    assertEquals("The view changed since it was read", tab.problem.title());
+    assertEquals(ViewChange.Kind.RECREATE, tab.asked.change().kind(), "Save asks again");
+    assertEquals(2, c.servers.calls.stream().filter(("view " + recent)::equals).count());
+    assertEquals(List.of(), c.servers.viewChanges, "Nothing changed");
+  }
+
+  @Test
+  void aConnectionThatReachesAnotherDatabaseClosesItsViewTabs() throws Exception {
+    var app = opened(SHOP);
+    c.run(app, menu("order_totals", "Definition") + SETTLE);
+    app.state().put(SHOP.withName("renamed"));
+    c.run(app, SETTLE);
+    assertEquals(1, app.state().views(null).size(), "A new name keeps it");
+    app.state().put(SHOP.withName("renamed").withDatabase("other"));
+    c.run(app, SETTLE);
+    assertEquals(List.of(), app.state().views(null), "Its Save would change the other's view");
   }
 }

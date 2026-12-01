@@ -111,6 +111,8 @@ final class ViewTab implements Tab, Guard.Guarded {
   Then afterRead = Then.NOTHING;
   String said; // what the status line says for a while, or null
   private int says;
+  private String kept; // the edits a read anew keeps, as the view changed under them, or null
+  private String stale; // what changed under them, which the read anew tells, or null
   private boolean closed;
 
   static final Split.Position INITIAL_SPLIT = Split.Position.second(260);
@@ -188,6 +190,8 @@ final class ViewTab implements Tab, Guard.Guarded {
       changing = null;
       running = null;
     }
+    kept = null;
+    stale = null;
   }
 
   @Override
@@ -208,6 +212,8 @@ final class ViewTab implements Tab, Guard.Guarded {
     }
     var lane = s.catalog.lane(s, id, view);
     if (lane == null) {
+      kept = null; // the edits stay as they are
+      stale = null;
       problem = new Problem("Not connected", NOT_CONNECTED);
       return;
     }
@@ -225,6 +231,8 @@ final class ViewTab implements Tab, Guard.Guarded {
         e -> {
           reading = null;
           afterRead = Then.NOTHING;
+          kept = null; // the edits stay as they are
+          stale = null;
           problem = new Problem("The definition could not be read", words(s, e));
         });
   }
@@ -232,11 +240,21 @@ final class ViewTab implements Tab, Guard.Guarded {
   private void shown(State s, ViewDefinition got) {
     definition = got;
     view = got.view();
-    text = laidOut(got.text(), provider(s));
-    original = text;
+    original = laidOut(got.text(), provider(s));
+    concurrently = got.concurrently();
+    if (kept != null) {
+      // Read anew under the edits, which stay: Save asks again, with the view as it is now.
+      text = kept;
+      var changed = stale;
+      kept = null;
+      stale = null;
+      save(s);
+      problem = new Problem("The view changed since it was read", changed);
+      return;
+    }
+    text = original;
     editing = false;
     editor.readOnly(true);
-    concurrently = got.concurrently();
     var next = afterRead;
     afterRead = Then.NOTHING;
     switch (next) {
@@ -308,6 +326,8 @@ final class ViewTab implements Tab, Guard.Guarded {
   /** Takes back the edits, to the definition as read. */
   void revert() {
     text = original;
+    kept = null;
+    stale = null;
     editing = false;
     editor.readOnly(true);
     problem = null;
@@ -336,6 +356,12 @@ final class ViewTab implements Tab, Guard.Guarded {
           : ViewChange.replace(provider, definition, text);
       problem = null;
       asked = new Preview(change, null);
+    } catch (ViewChange.ControlsTransaction control) {
+      problem = new Problem(
+          "The definition controls the transaction",
+          "Its " + control.word() + " would end the transaction that Save runs it in before its"
+              + " last statement, so that a failure after it could not take back what went"
+              + " before: take it out.");
     } catch (ViewChange.OtherView other) {
       // Saved, it would create a second view and leave this one as it was.
       problem = new Problem(
@@ -365,10 +391,19 @@ final class ViewTab implements Tab, Guard.Guarded {
     asked = new Preview(ViewChange.drop(provider, view, false), null);
   }
 
-  /** Refresh of a materialized view's rows, concurrently where it can and that is chosen. */
+  /**
+   * Refresh of a materialized view's rows, concurrently where it can and that is chosen; not while
+   * the definition is edited, which the read after it would replace.
+   */
   void askRefresh(State s) {
     var provider = provider(s);
     if (provider == null || creating || changeOff(s) != null || !definition.materialized()) {
+      return;
+    }
+    if (edited()) {
+      problem = new Problem(
+          "The definition is edited",
+          "Save or revert the edits first: a refresh reads the definition anew after it.");
       return;
     }
     asked = new Preview(
@@ -418,6 +453,7 @@ final class ViewTab implements Tab, Guard.Guarded {
             case Views.Done _ -> done(s, change);
             case Views.KeepsColumns kept -> kept(s, kept.words());
             case Views.DependedOn depended -> dependedOn(s, depended.words());
+            case Views.Stale changed -> stale(s, changed.words());
           }
         },
         e -> {
@@ -479,6 +515,14 @@ final class ViewTab implements Tab, Guard.Guarded {
     }
     problem = new Problem(
         "The view's columns cannot change in place", words(s, words) + takenByDrop(usedBy));
+  }
+
+  // The view changed since it was read, so that the change shown was not made: it is read anew
+  // under the edits, which stay, and Save asks again.
+  private void stale(State s, String words) {
+    kept = text;
+    stale = words(s, words);
+    read(s);
   }
 
   // What uses the view, which a drop would take; empty where nothing does.
@@ -668,14 +712,18 @@ final class ViewTab implements Tab, Guard.Guarded {
     var actions = new ArrayList<El>();
     if (creating) {
       var choices = choices(s);
+      // Neither changes while a change runs, nor while the view it made is read.
       if (choices.size() > 1) {
-        actions.add(
-            Select.select(choices, container, Container::name, containers, c -> container = c)
-                .key("schema")
-                .label("Schema")
-                .w(5 * t.size().control()));
+        actions.add(Select.select(choices, container, Container::name, containers, c -> {
+              if (!busy()) {
+                container = c;
+              }
+            })
+            .key("schema")
+            .label("Schema")
+            .w(5 * t.size().control()));
       }
-      actions.add(TextField.textField(name, "Name", v -> name = v)
+      actions.add(TextField.textField(name, "Name", busy() ? null : v -> name = v)
           .key("name")
           .label("Name")
           .w(7 * t.size().control()));
@@ -707,7 +755,7 @@ final class ViewTab implements Tab, Guard.Guarded {
           button(
                   SECONDARY,
                   "Refresh rows…",
-                  off == null ? () -> askRefresh(s) : null,
+                  off == null && !edited() ? () -> askRefresh(s) : null,
                   Button.options().icon(Symbol.ARROW_SYNC))
               .key("refresh-rows"),
           off));
@@ -754,8 +802,15 @@ final class ViewTab implements Tab, Guard.Guarded {
   private El editor(State s, App<State> app, Provider provider) {
     Theme t = Theme.CURRENT.get();
     editor.occurrences(s.settings.highlightOccurrences());
+    // Nothing is edited while a change runs, nor while what it made is read, which replaces the
+    // text: an edit then would be lost.
+    editor.readOnly(!editing || busy());
     El code = CodeEditor.codeEditor(
-            app, text, editor, provider == null ? null : Syntax.of(provider), v -> text = v)
+            app, text, editor, provider == null ? null : Syntax.of(provider), v -> {
+              if (editing && !busy()) {
+                text = v;
+              }
+            })
         .key("definition")
         .label(creating ? "Query" : "Definition")
         .wFull()

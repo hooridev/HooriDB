@@ -16,8 +16,12 @@ import java.util.Objects;
  * @param view the view it changes, or creates
  * @param transaction whether its statements run in one transaction, all or none, as {@link
  *     ViewDialect#changesInTransaction} lets them
+ * @param populated of a materialized view dropped and created anew, whether it held rows when it
+ *     was read, which its statements refresh it for or leave it without, and which the change
+ *     checks before it drops it ({@link ViewDialect#changedSince}); false for any other
  */
-public record ViewChange(Table view, Kind kind, List<String> statements, boolean transaction) {
+public record ViewChange(
+    Table view, Kind kind, List<String> statements, boolean transaction, boolean populated) {
 
   /** What a change does. */
   public enum Kind {
@@ -51,6 +55,32 @@ public record ViewChange(Table view, Kind kind, List<String> statements, boolean
     public String named() {
       return named;
     }
+  }
+
+  /**
+   * A definition, as edited, with a statement that begins, ends or marks a transaction, which
+   * would end the one a change runs in before its last statement.
+   */
+  public static final class ControlsTransaction extends IllegalArgumentException {
+
+    @java.io.Serial
+    private static final long serialVersionUID = 1L;
+
+    private final String word;
+
+    ControlsTransaction(String word) {
+      super("The definition holds a statement " + word);
+      this.word = word;
+    }
+
+    /** The statement's first word, as the text writes it. */
+    public String word() {
+      return word;
+    }
+  }
+
+  public ViewChange(Table view, Kind kind, List<String> statements, boolean transaction) {
+    this(view, kind, statements, transaction, false);
   }
 
   public ViewChange {
@@ -103,7 +133,7 @@ public record ViewChange(Table view, Kind kind, List<String> statements, boolean
     var statements = new ArrayList<String>();
     var unset = true;
     for (var sql : itself(provider, was.view(), text)) {
-      var replacing = dialect.orReplace(sql);
+      var replacing = dialect.orReplace(provider, sql);
       statements.add(replacing);
       if (unset && dialect.creates(provider, sql).isPresent()) {
         statements.addAll(was.unset());
@@ -119,8 +149,9 @@ public record ViewChange(Table view, Kind kind, List<String> statements, boolean
 
   /**
    * Drops the view and creates it anew from the definition, as edited, in one transaction, and
-   * gives it back what the drop took ({@link ViewDefinition#restore}); a materialized view's rows
-   * refreshed after, as its definition creates it without them.
+   * gives it back what the drop took ({@link ViewDefinition#restore}), its owner first; a
+   * materialized view's rows refreshed after, as its definition creates it without them, and as
+   * that owner reads them.
    *
    * @throws OtherView where a statement creates a view of another name
    * @throws IllegalArgumentException where the text holds no statement, or the server changes no
@@ -136,9 +167,10 @@ public record ViewChange(Table view, Kind kind, List<String> statements, boolean
     var statements = new ArrayList<String>();
     statements.add(dialect.drop(provider, was.view(), false));
     statements.addAll(created);
-    statements.addAll(was.definition().restore());
     statements.addAll(was.restore());
-    return new ViewChange(was.view(), Kind.RECREATE, statements, true);
+    statements.addAll(was.definition().restore());
+    var populated = was.materialized() && !was.definition().restore().isEmpty();
+    return new ViewChange(was.view(), Kind.RECREATE, statements, true, populated);
   }
 
   /**
@@ -166,19 +198,27 @@ public record ViewChange(Table view, Kind kind, List<String> statements, boolean
         false);
   }
 
-  // The statements of the text, none of which creates a view of another name.
+  // The statements of the text, none of which creates a view of another name or controls the
+  // transaction, with the view's schema before the name of what creates it where it has none.
   private static List<String> itself(Provider provider, Table view, String text) {
     var dialect = provider.dialect().views();
     var statements = statements(text, provider);
     if (statements.isEmpty()) {
       throw new IllegalArgumentException("A definition without statements");
     }
+    var itself = new ArrayList<String>(statements.size());
     for (var sql : statements) {
-      if (!dialect.createsItself(provider, sql, view)) {
-        throw new OtherView(String.join(".", dialect.creates(provider, sql).orElseThrow()));
+      if (ViewDialect.controlsTransaction(provider, sql)) {
+        throw new ControlsTransaction(Statements.firstWord(sql, provider));
       }
+      if (!dialect.createsItself(provider, sql, view)) {
+        var parts = dialect.creates(provider, sql).orElseThrow();
+        throw new OtherView(
+            parts.isEmpty() ? "a view whose name is not read" : String.join(".", parts));
+      }
+      itself.add(dialect.qualified(provider, sql, view));
     }
-    return statements;
+    return List.copyOf(itself);
   }
 
   // The statements of the text, each as it goes to the server, without its terminator.
