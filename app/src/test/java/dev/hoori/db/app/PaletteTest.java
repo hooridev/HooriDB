@@ -126,10 +126,8 @@ class PaletteTest {
             "File: Export to SQL…",
             "File: Settings…",
             "File: Close tab",
-            "View: Command palette…",
-            "View: Statement log",
-            // The rows that fit: the rest of Go's and Help's come after.
-            "Go: Go to table…")),
+            // The rows that fit: the rest of View's, Go's and Help's come after.
+            "View: Command palette…")),
         all.toString());
     for (var removed : List.of(
         "View: System theme",
@@ -140,19 +138,22 @@ class PaletteTest {
       assertFalse(all.contains(removed), all.toString());
     }
     assertTrue(option(open, "File: Settings…").contains("\"Ctrl+,\""), open);
-    assertTrue(option(open, "Go: Go to table…").contains("\"Ctrl+P\""), open);
     assertTrue(option(open, "View: Command palette…").contains("\"Ctrl+Shift+P\""), open);
     // Disabled in the menu, disabled here: no tab is open, and nothing is selected for a console.
     assertTrue(line(open, "label=\"File: Close tab\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: New console\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: Server monitor\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: Export to SQL…\"").contains("disabled"), open);
-    assertFalse(line(open, "label=\"View: Statement log\"").contains("disabled"), open);
     c.run(
         app,
         "type \"theme\"\nframe\nsnap no-theme\n"
             + "key A control\ntype \"updates\"\nframe\nsnap no-updates\n"
-            + "key A control\ntype \"statement l\"\nframe\nkey Enter\n" + SHOWN + "snap ran\n");
+            + "key A control\ntype \"go to table\"\nframe\nsnap go\n"
+            + "key A control\ntype \"statement l\"\nframe\nsnap log\nkey Enter\n" + SHOWN
+            + "snap ran\n");
+    assertTrue(option(c.tree("go"), "Go: Go to table…").contains("\"Ctrl+P\""), c.tree("go"));
+    assertFalse(
+        line(c.tree("log"), "label=\"View: Statement log\"").contains("disabled"), c.tree("log"));
     assertEquals(List.of(), options(c.tree("no-theme")), c.tree("no-theme"));
     assertEquals(List.of(), options(c.tree("no-updates")), c.tree("no-updates"));
     assertTrue(app.state().logPanel.open);
