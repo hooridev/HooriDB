@@ -1,7 +1,9 @@
 package dev.hoori.db.core.execution;
 
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.data.KeyedRead;
 import dev.hoori.db.core.data.RowReader;
+import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.dialect.SessionDialect;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
@@ -90,6 +92,8 @@ public final class Execution implements AutoCloseable {
   private final Purpose purpose;
   // The values bound to the statement's ? in order, null for NULL; with none, it goes as text.
   private final List<String> values;
+  // The read of a table's rows that it runs, whose reader reads them, or null for a statement's.
+  private final KeyedRead keyed;
   private Statement statement;
   // Whether auto-commit was turned off for this statement, to be turned on again when it is over.
   private boolean ownTransaction;
@@ -142,6 +146,26 @@ public final class Execution implements AutoCloseable {
       List<String> values,
       boolean readOnly,
       Purpose purpose) {
+    this(connection, provider, sql, values, readOnly, purpose, null);
+  }
+
+  /**
+   * The keyed read of a table, run as a statement is: one result of the table's rows, whole, in
+   * its key's order, read a portion at a time with the read's own {@link KeyedRead#reader}, and
+   * logged as a read of rows.
+   */
+  public Execution(Connection connection, Provider provider, KeyedRead read) {
+    this(connection, provider, read.sql(), List.of(), false, Purpose.ROWS, read);
+  }
+
+  private Execution(
+      Connection connection,
+      Provider provider,
+      String sql,
+      List<String> values,
+      boolean readOnly,
+      Purpose purpose,
+      KeyedRead keyed) {
     this.connection = connection;
     this.provider = provider;
     this.session = provider.dialect().session();
@@ -149,6 +173,7 @@ public final class Execution implements AutoCloseable {
     this.values = Collections.unmodifiableList(new ArrayList<>(values));
     this.readOnly = readOnly;
     this.purpose = purpose;
+    this.keyed = keyed;
   }
 
   /**
@@ -393,19 +418,25 @@ public final class Execution implements AutoCloseable {
   // Goes on to the statement's current result, of rows, before its first row.
   private void open() throws SQLException {
     rows = statement.getResultSet();
-    reader = RowReader.of(provider, rows.getMetaData());
+    reader = keyed == null ? RowReader.of(provider, rows.getMetaData()) : keyed.reader();
     position = 0;
     ahead = rows.next();
   }
 
-  // Reads at most the given number of rows of the result it is on, as a result of its own; where
-  // that fails, the rows read before.
+  // Reads at most the given number of rows of the result it is on, as a result of its own, and of
+  // a keyed read, whose values are whole, at most its portion of characters beyond the first row;
+  // where that fails, the rows read before.
   private void readRows(int count, List<Result> results) throws SQLException {
     var from = position;
     var read = new ArrayList<List<Object>>();
+    long characters = 0;
     try {
-      while (ahead && read.size() < count) {
-        read.add(reader.read(rows));
+      while (ahead && read.size() < count && characters < KeyedRead.PORTION) {
+        var row = reader.read(rows);
+        read.add(row);
+        if (keyed != null) {
+          characters += Rows.characters(row);
+        }
         position++;
         ahead = rows.next();
       }
