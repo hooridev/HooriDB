@@ -61,6 +61,8 @@ import dev.hoori.db.core.transfer.Source;
 import dev.hoori.db.core.transfer.SqlSource;
 import dev.hoori.db.core.transfer.SqlTarget;
 import dev.hoori.db.core.transfer.Target;
+import dev.hoori.db.core.types.TableType;
+import dev.hoori.db.core.types.Types;
 import java.io.IOException;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -333,6 +335,14 @@ interface Servers {
 
     /** The tables and views of the schema or database with their estimated sizes, for a search. */
     List<Candidate> candidates(Container scope) throws QueryException;
+
+    /**
+     * The tables and views of the schema, or of the database where the server has no schemas, or
+     * the one of them named, with their columns' types, as {@link Types#read} says.
+     *
+     * @throws QueryException {@link QueryException.Failure#OTHER} on a server of documents
+     */
+    List<TableType> types(Container container, Optional<String> table) throws QueryException;
 
     /** What a search finds in the table's data, as {@link Finder#search} says. */
     Hits search(Candidate table, Search search, boolean others) throws QueryException;
@@ -759,6 +769,12 @@ interface Servers {
     }
 
     @Override
+    public List<TableType> types(Container container, Optional<String> table)
+        throws QueryException {
+      throw QueryException.of(QueryException.Failure.OTHER, "A collection has no fixed columns");
+    }
+
+    @Override
     public Hits search(Candidate table, Search search, boolean others) throws QueryException {
       usable();
       try {
@@ -1147,6 +1163,13 @@ interface Servers {
     public List<Candidate> candidates(Container scope) throws QueryException {
       usable();
       return Finder.candidates(connection, provider, scope);
+    }
+
+    @Override
+    public List<TableType> types(Container container, Optional<String> table)
+        throws QueryException {
+      usable();
+      return Types.read(connection, provider, container, table);
     }
 
     @Override

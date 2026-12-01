@@ -12,14 +12,18 @@ import dev.hoori.db.core.connection.HistoryStore;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.SettingsStore;
 import dev.hoori.db.core.connection.StoredConsole;
+import dev.hoori.db.core.connection.TypeOptionsStore;
 import dev.hoori.db.core.connection.UiState;
 import dev.hoori.db.core.connection.UiStateStore;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
+import dev.hoori.db.core.types.TypeScript;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -27,8 +31,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 
 /**
- * The files kept beside the workspace, a part of the state: the consoles, the history and the
- * settings, each a {@link Kept}, read at the start and saved as they change; the remembered layout
+ * The files kept beside the workspace, a part of the state: the consoles, the history, the
+ * settings and how each connection's types are generated, each a {@link Kept}, read at the start
+ * and saved as they change; the remembered layout
  * ({@link UiStateStore}), read before the first frame and saved silently; and what Exit waits for
  * of them and of the update settings. Only the app's thread uses it.
  */
@@ -45,7 +50,11 @@ final class Keeping {
   private final HistoryStore historyStore;
   private final SettingsStore settingsStore;
   private final UiStateStore uiStateStore;
+  private final TypeOptionsStore typesStore;
   final Kept consolesKept;
+  final Kept typesKept;
+  // How each connection's tables are declared in TypeScript, where it was ever changed.
+  private Map<UUID, TypeScript.Options> typeOptions = Map.of();
   final Kept historyKept;
   final Kept settingsKept;
   private boolean preloaded; // the settings were already read before the first frame
@@ -78,6 +87,7 @@ final class Keeping {
     this.historyStore = new HistoryStore(folder);
     this.settingsStore = new SettingsStore(folder);
     this.uiStateStore = new UiStateStore(folder);
+    this.typesStore = new TypeOptionsStore(folder);
     this.uiState = uiStateStore.load();
     consolesKept = new Kept("consoles", () -> {
       var list = new ArrayList<StoredConsole>();
@@ -93,6 +103,7 @@ final class Keeping {
     });
     historyKept = new Kept("history", () -> Kept.writing(history, historyStore::save));
     settingsKept = new Kept("settings", () -> Kept.writing(s.settings, settingsStore::save));
+    typesKept = new Kept("type options", () -> Kept.writing(typeOptions, typesStore::save));
   }
 
   /**
@@ -437,6 +448,37 @@ final class Keeping {
           loadFailed(historyKept, error);
           historyLoaded(error instanceof WorkspaceStore.UnreadableException);
         });
+    // A file not understood holds nothing to keep: the options are the defaults then.
+    s.app.background(
+        "load type options",
+        typesStore::load,
+        loaded -> {
+          var all = new HashMap<>(loaded);
+          all.keySet().removeAll(forgotten);
+          all.putAll(typeOptions); // changed before the load
+          typeOptions = Map.copyOf(all);
+          typesKept.canSave = true;
+          if (typesKept.unsaved) {
+            save(typesKept);
+          }
+        },
+        error -> typesKept.canSave = true);
+  }
+
+  /** How the connection's tables are declared in TypeScript. */
+  TypeScript.Options typeOptions(UUID id) {
+    return typeOptions.getOrDefault(id, TypeScript.Options.DEFAULT);
+  }
+
+  /** Keeps how the connection's tables are declared in TypeScript. */
+  void typeOptions(UUID id, TypeScript.Options options) {
+    if (options.equals(typeOptions(id))) {
+      return;
+    }
+    var all = new HashMap<>(typeOptions);
+    all.put(id, options);
+    typeOptions = Map.copyOf(all);
+    persist(typesKept);
   }
 
   private void settingsLoaded(SettingsStore.Loaded loaded) {
@@ -583,11 +625,17 @@ final class Keeping {
     }
   }
 
-  /** Deletes the history of the connection. */
+  /** Deletes the history of the connection and how its types are generated. */
   void forget(UUID id) {
     forgotten.add(id);
     history = history.stream().filter(e -> !e.connection().equals(id)).toList();
     persist(historyKept);
+    if (typeOptions.containsKey(id)) {
+      var all = new HashMap<>(typeOptions);
+      all.remove(id);
+      typeOptions = Map.copyOf(all);
+      persist(typesKept);
+    }
   }
 
   /**
@@ -661,7 +709,7 @@ final class Keeping {
    * as the file was not read, stop Exit once; a failure to save the layout never stops it.
    */
   boolean waits() {
-    for (var each : List.of(consolesKept, historyKept, settingsKept, s.updates.kept)) {
+    for (var each : List.of(consolesKept, historyKept, settingsKept, typesKept, s.updates.kept)) {
       if (each.waits()) {
         if (each.saving == null) {
           save(each);

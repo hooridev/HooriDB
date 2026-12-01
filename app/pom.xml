@@ -50,6 +50,11 @@
       <groupId>com.rethinkj.ui</groupId>
       <artifactId>rethinkj-ui-json</artifactId>
     </dependency>
+    <!-- The TypeScript highlighter of generated types. -->
+    <dependency>
+      <groupId>com.rethinkj.ui</groupId>
+      <artifactId>rethinkj-ui-javascript</artifactId>
+    </dependency>
     <!-- The logos of the kinds of server, from SVG files. -->
     <dependency>
       <groupId>com.rethinkj.ui</groupId>

@@ -277,6 +277,11 @@ final class Frame {
                 .icon(Symbol.SEARCH)
                 .hue(ConnectionColors.hue(s.color(x.id)))
                 .busy(x.busy());
+          case TypesTab x ->
+            new Tabs.Tab(s.title(x))
+                .icon(Symbol.BRACES)
+                .hue(ConnectionColors.hue(s.color(x.id)))
+                .busy(x.busy());
         },
         tab -> switch (tab) {
           case null -> group == s.tabs.main().active() ? welcome(s, group) : null;
@@ -288,6 +293,7 @@ final class Frame {
           case SyncTab x -> x.view(s, app);
           case RoutineTab x -> x.view(s, app);
           case FindTab x -> x.view(s, app);
+          case TypesTab x -> x.view(s, app);
         });
   }
 
@@ -450,6 +456,7 @@ final class Frame {
       case SyncTab x -> s.title(x);
       case RoutineTab x -> s.title(x);
       case FindTab x -> s.title(x);
+      case TypesTab x -> s.title(x);
     };
   }
 
@@ -504,6 +511,7 @@ final class Frame {
       case SyncTab x -> x.id;
       case RoutineTab x -> x.id;
       case FindTab x -> x.id;
+      case TypesTab x -> x.id;
     };
   }
 
@@ -1187,6 +1195,7 @@ final class Frame {
     var find = s.findScope(group);
     var exported = s.exportFor(group);
     var viewed = s.viewFor(group);
+    var typed = s.typesFor(group);
     var compare = modal ? null : s.compareFor(group);
     // What opens a dialog of the main window waits for the one open there, from every window.
     boolean free = !mainDialog(s);
@@ -1257,6 +1266,13 @@ final class Frame {
                             ? inMain(s, () -> s.newView(exported.id(), exported.container()))
                             : null)
                     .icon(Symbol.EYE),
+                Menu.item(
+                        TypesTab.TITLE,
+                        typed == null
+                            ? null
+                            : () ->
+                                s.openTypes(typed.id(), typed.container(), typed.table(), group))
+                    .icon(Symbol.BRACES),
                 Menu.item(
                         "View definition",
                         viewed == null

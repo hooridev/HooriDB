@@ -69,6 +69,8 @@ import dev.hoori.db.core.transfer.Batch;
 import dev.hoori.db.core.transfer.Selection;
 import dev.hoori.db.core.transfer.Source;
 import dev.hoori.db.core.transfer.Target;
+import dev.hoori.db.core.types.PostgreSqlTypes;
+import dev.hoori.db.core.types.TableType;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.math.BigDecimal;
@@ -738,6 +740,30 @@ final class FakeServers implements Servers {
    */
   FakeServers defined(String host, Defined... all) {
     defined.put(host, List.of(all));
+    return this;
+  }
+
+  private final Map<String, Map<String, PostgreSqlTypes.Defined>> enumerations =
+      new ConcurrentHashMap<>();
+  private final Map<String, String> comments = new ConcurrentHashMap<>();
+
+  /**
+   * The host's PostgreSQL has an enumeration of these values, which a column whose type names it,
+   * as {@code mood} or {@code mood[]}, has, as the types of generated declarations read them.
+   */
+  FakeServers enumeration(String host, String name, String... values) {
+    enumerations
+        .computeIfAbsent(host, _ -> new ConcurrentHashMap<>())
+        .put(name, new PostgreSqlTypes.Enumeration(name, List.of(values)));
+    return this;
+  }
+
+  /**
+   * The comment of a table or a column, as {@code <host>/<path>} or {@code <host>/<path>.<column>}
+   * with the path as of {@code columns}, as the types of generated declarations read it.
+   */
+  FakeServers comment(String place, String comment) {
+    comments.put(place, comment);
     return this;
   }
 
@@ -3067,7 +3093,14 @@ final class FakeServers implements Servers {
     // A search's call: on the link's database, one at a time, held and failed by its key.
     private <T> T searching(String key, Database of, java.util.function.Supplier<T> read)
         throws QueryException {
-      return Journal.sql(made.provider(), Purpose.SEARCH, key, x -> Outcome.DONE, () -> {
+      return reading(key, of, Purpose.SEARCH, read);
+    }
+
+    // A read of the purpose, held or failed by its key; a table not found is not found.
+    private <T> T reading(
+        String key, Database of, Purpose purpose, java.util.function.Supplier<T> read)
+        throws QueryException {
+      return Journal.sql(made.provider(), purpose, key, x -> Outcome.DONE, () -> {
         if (busy.incrementAndGet() > 1) {
           overlapped = true;
         }
@@ -3075,7 +3108,12 @@ final class FakeServers implements Servers {
           if (database != null && !of.name().equals(database)) {
             throw queryFailure(QueryException.Failure.OTHER);
           }
-          var result = read.get();
+          T result;
+          try {
+            result = read.get();
+          } catch (java.util.NoSuchElementException e) {
+            throw queryFailure(QueryException.Failure.NOT_FOUND);
+          }
           try {
             note(key);
             call(key, queryFailure(QueryException.Failure.CANCELLED));
@@ -3198,6 +3236,48 @@ final class FakeServers implements Servers {
           }
         }
         return List.copyOf(found);
+      });
+    }
+
+    /**
+     * The tables and views of the outline's container, or the one named, keyed {@code types
+     * <host>/<path>} or {@code types <host>/<path>.<table>}, with their types as the provider's
+     * dialect names them and what {@link #enumeration} and {@link #comment} give.
+     */
+    @Override
+    public List<TableType> types(Container container, Optional<String> table)
+        throws QueryException {
+      var key = "types " + place(container) + table.map(t -> "." + t).orElse("");
+      return reading(key, container.database(), Purpose.CATALOG, () -> {
+        var outline = container(container);
+        if (outline == null) {
+          throw new IllegalStateException(key);
+        }
+        var defined = enumerations.getOrDefault(host, Map.of());
+        var dialect = made.provider().dialect().types();
+        var tables = new ArrayList<TableType>();
+        for (var line : outline.children()) {
+          var name = name(line);
+          if (table.isPresent() && !table.get().equals(name)) {
+            continue;
+          }
+          var kind = line.text().startsWith("@") ? Table.Kind.VIEW : Table.Kind.TABLE;
+          var t = new Table(container, name, kind);
+          var path = host + "/" + FakeServers.path(container) + "." + name;
+          var fields = new ArrayList<TableType.Field>();
+          for (var column : tableColumns(t, line)) {
+            var type = dialect instanceof PostgreSqlTypes pg
+                ? pg.type(column.type(), defined)
+                : dialect.type(column.type());
+            fields.add(new TableType.Field(
+                column, type, comments.getOrDefault(path + "." + column.name(), "")));
+          }
+          tables.add(new TableType(t, comments.getOrDefault(path, ""), fields));
+        }
+        if (table.isPresent() && tables.isEmpty()) {
+          throw new java.util.NoSuchElementException(table.get());
+        }
+        return List.copyOf(tables);
       });
     }
 

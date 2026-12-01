@@ -653,6 +653,7 @@ final class State {
       var gone = new ArrayList<Tab>(tables(profile.id()));
       gone.addAll(comparisons(profile.id()));
       gone.addAll(finds(profile.id()));
+      gone.addAll(types(profile.id()));
       gone.addAll(views(profile.id()));
       close(gone);
     }
@@ -1106,6 +1107,7 @@ final class State {
       dialogs.fileRun.end(this, "HooriDB closed");
     }
     finds(null).forEach(f -> f.end(this));
+    types(null).forEach(x -> x.end(this));
     int at = ++exits;
     app.after(EXIT_SECONDS, () -> {
       if (exits == at && guard.quitting() && closing > waived) {
@@ -1286,6 +1288,7 @@ final class State {
       case SyncTab x -> x.id;
       case RoutineTab x -> x.id;
       case FindTab x -> x.id;
+      case TypesTab x -> x.id;
     };
   }
 
@@ -1815,6 +1818,76 @@ final class State {
     tabs.add(group, group.tabs().size(), new FindTab(this, id, scope));
   }
 
+  /**
+   * Opens the TypeScript types of the schema or database of the connection, or of its table or
+   * view, in the window of these tabs, or goes to the tab it has, in whichever window; none of a
+   * server of documents.
+   */
+  void openTypes(UUID id, Container container, Optional<Table> table, TabGroups.Group<Tab> group) {
+    var profile = profile(id);
+    if (profile == null || profile.provider().keepsDocuments()) {
+      return;
+    }
+    for (var each : tabs.groups()) {
+      for (int i = 0; i < each.tabs().size(); i++) {
+        if (each.tabs().get(i) instanceof TypesTab x && x.of(id, container, table)) {
+          tabs.select(each, i);
+          raise(each);
+          return;
+        }
+      }
+    }
+    var tab = new TypesTab(this, id, container, table);
+    tabs.add(group, group.tabs().size(), tab);
+    tab.read(this);
+  }
+
+  /** The generated types of every window, of the connection or of all where it is null. */
+  List<TypesTab> types(UUID id) {
+    var all = new ArrayList<TypesTab>();
+    for (var group : tabs.groups()) {
+      for (var tab : group.tabs()) {
+        if (tab instanceof TypesTab x && (id == null || x.id.equals(id))) {
+          all.add(x);
+        }
+      }
+    }
+    return all;
+  }
+
+  /** What TypeScript types are generated of: a schema, or a database without schemas, or a table. */
+  record Typed(UUID id, Container container, Optional<Table> table) {}
+
+  /**
+   * What the types are generated of from the window of these tabs: in the main window the table or
+   * view, or the schema, or the database where the server has no schemas, selected in the tree, or
+   * that holds what is; else the table of the window's active tab; null for none or where the
+   * connection is not connected or keeps documents.
+   */
+  Typed typesFor(TabGroups.Group<Tab> group) {
+    Typed found = null;
+    for (var node = group == tabs.main().active() ? selected : null;
+        node != null && found == null;
+        node = node.parent()) {
+      found = switch (node) {
+        case Node.OfTable(var id, var table) ->
+          new Typed(id, table.container(), Optional.of(table));
+        case Node.OfSchema(var id, var schema) -> new Typed(id, schema, Optional.empty());
+        case Node.OfDatabase(var id, var database)
+        when !catalog.schemas(id) -> new Typed(id, database, Optional.empty());
+        default -> null;
+      };
+    }
+    if (found == null && group.activeTab() instanceof TableTab x) {
+      found = new Typed(x.id, x.table.container(), Optional.of(x.table));
+    }
+    if (found == null || !catalog.connected(found.id())) {
+      return null;
+    }
+    var profile = profile(found.id());
+    return profile == null || profile.provider().keepsDocuments() ? null : found;
+  }
+
   /** The searches of every window, of the connection or of all where it is null. */
   List<FindTab> finds(UUID id) {
     var all = new ArrayList<FindTab>();
@@ -2039,6 +2112,7 @@ final class State {
     all.addAll(comparisons(id));
     all.addAll(routines(id));
     all.addAll(finds(id));
+    all.addAll(types(id));
     close(all);
   }
 
@@ -2081,6 +2155,7 @@ final class State {
       dialogs.fileRun.end(this, "its connection ended");
     }
     finds(id).forEach(f -> f.end(this));
+    types(id).forEach(x -> x.end(this));
     if (dialogs.export != null && dialogs.export.id.equals(id)) {
       dialogs.export.close(this);
     }
@@ -2155,6 +2230,12 @@ final class State {
   String title(FindTab tab) {
     var profile = profile(tab.id);
     return (profile == null ? "" : name(profile) + ": ") + "Find in " + tab.place();
+  }
+
+  /** The title of generated types: its connection's name and what it declares. */
+  String title(TypesTab tab) {
+    var profile = profile(tab.id);
+    return (profile == null ? "" : name(profile) + ": ") + "Types of " + tab.place();
   }
 
   /** A server monitor's title: its connection's name. */
@@ -2389,6 +2470,7 @@ final class State {
       dialogs.fileRun.closeAll(this);
     }
     finds(null).forEach(FindTab::close);
+    types(null).forEach(TypesTab::close);
     if (dialogs.export != null) {
       dialogs.export.close(this);
     }
