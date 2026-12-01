@@ -1,7 +1,9 @@
 package dev.hoori.db.core.execution;
 
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.data.KeyedRead;
 import dev.hoori.db.core.data.RowReader;
+import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.dialect.SessionDialect;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
@@ -15,8 +17,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLWarning;
 import java.sql.Statement;
+import java.sql.Types;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -26,9 +30,9 @@ import java.util.function.Supplier;
 /**
  * One statement, given as text, run on an open connection: its results, in the order the server
  * gives them, each rows or a count of changed rows, with the server's messages, read a portion at
- * a time. The text goes to the server as it is, without a driver's escapes or parameters; it is
- * one statement, which this does not split. The connection's transaction is left to the caller to
- * commit or roll back.
+ * a time. The text goes to the server as it is, without a driver's escapes, and without parameters
+ * unless values are given for them; it is one statement, which this does not split. The
+ * connection's transaction is left to the caller to commit or roll back.
  *
  * <p>The first {@link #next} runs the statement and reads at most the given number of rows of its
  * first result of rows, with the results before it; each further call reads as many more and goes
@@ -85,6 +89,11 @@ public final class Execution implements AutoCloseable {
   private final SessionDialect session;
   private final String sql;
   private final boolean readOnly;
+  private final Purpose purpose;
+  // The values bound to the statement's ? in order, null for NULL; with none, it goes as text.
+  private final List<String> values;
+  // The read of a table's rows that it runs, whose reader reads them, or null for a statement's.
+  private final KeyedRead keyed;
   private Statement statement;
   // Whether auto-commit was turned off for this statement, to be turned on again when it is over.
   private boolean ownTransaction;
@@ -112,11 +121,59 @@ public final class Execution implements AutoCloseable {
    * not sent, and its first portion is a failure that says so.
    */
   public Execution(Connection connection, Provider provider, String sql, boolean readOnly) {
+    this(connection, provider, sql, readOnly, Purpose.STATEMENT);
+  }
+
+  /**
+   * As {@link #Execution(Connection, Provider, String, boolean)}, sent and cancelled for the
+   * purpose given, rather than as a statement the user ran.
+   */
+  public Execution(
+      Connection connection, Provider provider, String sql, boolean readOnly, Purpose purpose) {
+    this(connection, provider, sql, List.of(), readOnly, purpose);
+  }
+
+  /**
+   * As {@link #Execution(Connection, Provider, String, boolean, Purpose)}, with the values bound
+   * to the statement's {@code ?} in order, each as text that the server reads as the parameter's
+   * type, or null for NULL; with none, the text goes as it is. Only the text is recorded, never
+   * the values.
+   */
+  public Execution(
+      Connection connection,
+      Provider provider,
+      String sql,
+      List<String> values,
+      boolean readOnly,
+      Purpose purpose) {
+    this(connection, provider, sql, values, readOnly, purpose, null);
+  }
+
+  /**
+   * The keyed read of a table, run as a statement is: one result of the table's rows, whole, in
+   * its key's order, read a portion at a time with the read's own {@link KeyedRead#reader}, and
+   * logged as a read of rows.
+   */
+  public Execution(Connection connection, Provider provider, KeyedRead read) {
+    this(connection, provider, read.sql(), List.of(), false, Purpose.ROWS, read);
+  }
+
+  private Execution(
+      Connection connection,
+      Provider provider,
+      String sql,
+      List<String> values,
+      boolean readOnly,
+      Purpose purpose,
+      KeyedRead keyed) {
     this.connection = connection;
     this.provider = provider;
     this.session = provider.dialect().session();
     this.sql = sql;
+    this.values = Collections.unmodifiableList(new ArrayList<>(values));
     this.readOnly = readOnly;
+    this.purpose = purpose;
+    this.keyed = keyed;
   }
 
   /**
@@ -141,7 +198,7 @@ public final class Execution implements AutoCloseable {
     // Sent with its first portion, which is what the server was asked for.
     return statement != null
         ? portion(count)
-        : Journal.sql(provider, Purpose.STATEMENT, sql, Execution::outcome, () -> portion(count));
+        : Journal.sql(provider, purpose, sql, Execution::outcome, () -> portion(count));
   }
 
   /**
@@ -181,7 +238,7 @@ public final class Execution implements AutoCloseable {
       return Query.run(
           connection,
           provider,
-          () -> Journal.call(Purpose.STATEMENT, Journal.CANCEL, () -> {
+          () -> Journal.call(purpose, Journal.CANCEL, () -> {
             session.cancel(connection, statement);
             return null;
           }),
@@ -361,19 +418,25 @@ public final class Execution implements AutoCloseable {
   // Goes on to the statement's current result, of rows, before its first row.
   private void open() throws SQLException {
     rows = statement.getResultSet();
-    reader = RowReader.of(provider, rows.getMetaData());
+    reader = keyed == null ? RowReader.of(provider, rows.getMetaData()) : keyed.reader();
     position = 0;
     ahead = rows.next();
   }
 
-  // Reads at most the given number of rows of the result it is on, as a result of its own; where
-  // that fails, the rows read before.
+  // Reads at most the given number of rows of the result it is on, as a result of its own, and of
+  // a keyed read, whose values are whole, at most its portion of characters beyond the first row;
+  // where that fails, the rows read before.
   private void readRows(int count, List<Result> results) throws SQLException {
     var from = position;
     var read = new ArrayList<List<Object>>();
+    long characters = 0;
     try {
-      while (ahead && read.size() < count) {
-        read.add(reader.read(rows));
+      while (ahead && read.size() < count && characters < KeyedRead.PORTION) {
+        var row = reader.read(rows);
+        read.add(row);
+        if (keyed != null) {
+          characters += Rows.characters(row);
+        }
         position++;
         ahead = rows.next();
       }
@@ -447,10 +510,27 @@ public final class Execution implements AutoCloseable {
       ownTransaction = true;
     }
     session.keepWriteTimeout(connection);
-    statement = connection.createStatement();
-    statement.setEscapeProcessing(false);
-    statement.setFetchSize(session.fetchSize(count));
-    return statement.execute(sql);
+    if (values.isEmpty()) {
+      statement = connection.createStatement();
+      statement.setEscapeProcessing(false);
+      statement.setFetchSize(session.fetchSize(count));
+      return statement.execute(sql);
+    }
+    // A driver that reads escapes as it prepares, as PgJDBC does, finds none in a call's text,
+    // whose names are quoted and whose values are bound.
+    var prepared = connection.prepareStatement(sql);
+    statement = prepared;
+    prepared.setEscapeProcessing(false);
+    prepared.setFetchSize(session.fetchSize(count));
+    for (int i = 0; i < values.size(); i++) {
+      var value = values.get(i);
+      if (value == null) {
+        prepared.setNull(i + 1, Types.VARCHAR);
+      } else {
+        prepared.setString(i + 1, value);
+      }
+    }
+    return prepared.execute();
   }
 
   // Goes on to the next result, keeping streamed rows open until the last where the driver would
@@ -637,7 +717,7 @@ public final class Execution implements AutoCloseable {
   private boolean drain() {
     if (rows != null && ahead) {
       try {
-        Journal.call(Purpose.STATEMENT, Journal.CANCEL, () -> {
+        Journal.call(purpose, Journal.CANCEL, () -> {
           session.cancel(connection, statement);
           return null;
         });

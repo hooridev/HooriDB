@@ -42,6 +42,7 @@ import com.rethinkj.ui.kit.TitleBar;
 import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.kit.Tree;
 import com.rethinkj.ui.window.Windows;
+import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.update.Channel;
@@ -67,7 +68,8 @@ final class Frame {
     root.overlay(s.dialogs.folderDialog == null ? null : s.dialogs.folderDialog.view(s));
     root.overlay(s.dialogs.queryDialog == null ? null : s.dialogs.queryDialog.view(s));
     root.overlay(s.dialogs.about ? aboutDialog(s) : null);
-    root.overlay(s.dialogs.export == null ? null : s.dialogs.export.view(s));
+    root.overlay(s.dialogs.dataExport == null ? null : s.dialogs.dataExport.view(s));
+    root.overlay(FileRunDialog.overlay(s));
     root.overlay(s.dialogs.importing == null ? null : s.dialogs.importing.view(s));
   }
 
@@ -77,8 +79,11 @@ final class Frame {
     // One dialog at a time: what the catalog asks waits for the others to close.
     El asked = ownDialog(s) ? null : s.catalog.dialog(s, main);
     El question = question(s, main);
-    boolean before =
-        ownDialog(s) || asked != null || s.dialogs.driverList != null || question != null;
+    boolean before = ownDialog(s)
+        || asked != null
+        || s.dialogs.driverList != null
+        || s.dialogs.export != null
+        || question != null;
     El confirmation = before ? null : confirmation(s, main);
     boolean modal = before || confirmation != null;
     closePalette(s, main, modal);
@@ -107,7 +112,11 @@ final class Frame {
                 .grow(1)
                 .padding(0, t.space().m(), t.space().m(), 0)))
         .child(StatusBar.statusBar(
-            Arrays.asList(connections(s), uncommitted(s, modal), downloading(s)),
+            Arrays.asList(
+                connections(s),
+                uncommitted(s, modal),
+                downloading(s),
+                FileRunDialog.statusItem(s, modal)),
             s.message == null ? null : StatusBar.text(s.message).key("message"),
             List.of(
                 s.logPanel.toggle(s, modal),
@@ -127,7 +136,16 @@ final class Frame {
     if (s.dialogs.driverList != null && !ownDialog(s) && asked == null) {
       root.overlay(s.dialogs.driverList.view(s)).overlay(s.dialogs.driverList.question(s));
     }
+    root.overlay(exportDialog(s, asked, question));
     return root.overlay(modal ? null : palette(s, main, menus));
+  }
+
+  // Export to SQL, while neither the window's own dialog, what the catalog asks nor what a console
+  // asks, as before HooriDB closes, is open.
+  private static El exportDialog(State s, El asked, El question) {
+    return s.dialogs.export != null && !ownDialog(s) && asked == null && question == null
+        ? s.dialogs.export.view(s)
+        : null;
   }
 
   /** The window closes once what was begun has ended and the connections are written. */
@@ -148,7 +166,8 @@ final class Frame {
         || s.dialogs.folderDialog != null
         || s.dialogs.queryDialog != null
         || s.dialogs.about
-        || s.dialogs.export != null
+        || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
+        || s.dialogs.dataExport != null
         || s.dialogs.importing != null;
   }
 
@@ -223,12 +242,42 @@ final class Frame {
                 .icon(Symbol.SERVER)
                 .hue(ConnectionColors.hue(s.color(x.id)))
                 .busy(x.busy());
+          case TransferTab x ->
+            new Tabs.Tab(s.title(x))
+                .icon(Symbol.COPY)
+                .hue(ConnectionColors.hue(s.color(x.id())))
+                .busy(x.busy());
+          case SyncTab x ->
+            new Tabs.Tab(s.title(x))
+                .icon(Symbol.ARROW_SYNC)
+                .hue(ConnectionColors.hue(s.color(x.id)))
+                .busy(x.busy());
+          // What is edited and not saved: the tab's dot.
+          case RoutineTab x ->
+            new Tabs.Tab(
+                s.title(x),
+                true,
+                x.atStake(Guard.Scope.BOTH),
+                x.routine != null && x.routine.kind() == Routine.Kind.PROCEDURE
+                    ? Symbol.CODE
+                    : Symbol.MATH_FORMULA,
+                ConnectionColors.hue(s.color(x.id)),
+                x.busy());
+          case FindTab x ->
+            new Tabs.Tab(s.title(x))
+                .icon(Symbol.SEARCH)
+                .hue(ConnectionColors.hue(s.color(x.id)))
+                .busy(x.busy());
         },
         tab -> switch (tab) {
           case null -> group == s.tabs.main().active() ? welcome(s, group) : null;
           case TableTab x -> x.view(s, app);
           case ConsoleTab x -> x.view(s, app);
           case MonitorTab x -> x.view(s, app);
+          case TransferTab x -> x.view(s);
+          case SyncTab x -> x.view(s, app);
+          case RoutineTab x -> x.view(s, app);
+          case FindTab x -> x.view(s, app);
         });
   }
 
@@ -386,6 +435,10 @@ final class Frame {
       case TableTab x -> s.title(x);
       case ConsoleTab x -> s.title(x);
       case MonitorTab x -> s.title(x);
+      case TransferTab x -> s.title(x);
+      case SyncTab x -> s.title(x);
+      case RoutineTab x -> s.title(x);
+      case FindTab x -> s.title(x);
     };
   }
 
@@ -435,6 +488,10 @@ final class Frame {
       case TableTab x -> x.id;
       case ConsoleTab x -> x.id;
       case MonitorTab x -> x.id;
+      case TransferTab x -> x.id();
+      case SyncTab x -> x.id;
+      case RoutineTab x -> x.id;
+      case FindTab x -> x.id;
     };
   }
 
@@ -552,12 +609,20 @@ final class Frame {
     return questioned != null ? questioned.tab().question(s) : null;
   }
 
-  /** The question a tab of the window asks about what may be open in it, or null. */
+  /**
+   * The question a tab of the window asks about what may be open in it, or null; a file's run
+   * asks in the main window.
+   */
   private static Guard.Pending.Question questioned(State s, TabGroups.Group<Tab> group) {
     return s.guard.pending instanceof Guard.Pending.Question question
-            && s.tabs.groupOf((Tab) question.tab()) == group
+            && group(s, question.tab()) == group
         ? question
         : null;
+  }
+
+  // The tabs of the window where what is guarded asks.
+  private static TabGroups.Group<Tab> group(State s, Guard.Guarded guarded) {
+    return guarded instanceof Tab tab ? s.tabs.groupOf(tab) : s.tabs.main().active();
   }
 
   /**
@@ -572,6 +637,8 @@ final class Frame {
         || group.activeTab() instanceof ConsoleTab console
             && (console.confirming != null || console.preview != null || console.history != null)
         || group.activeTab() instanceof MonitorTab monitor && monitor.asked != null
+        || group.activeTab() instanceof SyncTab sync && sync.preview != null
+        || group.activeTab() instanceof RoutineTab routine && routine.asked != null
         || s.catalog.asks(s, group);
   }
 
@@ -582,6 +649,12 @@ final class Frame {
   private static El confirmation(State s, TabGroups.Group<Tab> group) {
     if (group.activeTab() instanceof MonitorTab monitor) {
       return monitor.question(s);
+    }
+    if (group.activeTab() instanceof SyncTab sync) {
+      return sync.previewDialog(s, app(s, group));
+    }
+    if (group.activeTab() instanceof RoutineTab routine) {
+      return routine.dialog(s, app(s, group));
     }
     if (group.activeTab() instanceof TableTab table) {
       El document = table.documentView(s, app(s, group));
@@ -975,28 +1048,53 @@ final class Frame {
     }
     int consoles = 0;
     int tables = 0;
+    int routines = 0;
+    int copies = 0;
+    boolean run = false;
     for (var tab : tabs) {
-      if (tab instanceof ConsoleTab) {
-        consoles++;
-      } else {
-        tables++;
+      switch (tab) {
+        case ConsoleTab _ -> consoles++;
+        case TableTab _ -> tables++;
+        case RoutineTab _ -> routines++;
+        case TransferTab _ -> copies++;
+        case FileRunDialog _ -> run = true;
       }
     }
-    String text;
-    if (tables == 0) {
-      text =
-          consoles + (consoles == 1 ? " console may" : " consoles may") + " hold uncommitted work";
-    } else if (consoles == 0) {
-      text = tables + (tables == 1 ? " table has" : " tables have") + " uncommitted changes";
-    } else {
-      int n = consoles + tables;
-      text = n + " tabs may hold uncommitted work";
-    }
     var first = tabs.getFirst();
-    boolean asking = modal || asks(s, s.tabs.groupOf((Tab) first));
+    boolean asking = modal || asks(s, group(s, first));
     return StatusBar.item(
-            Badge.Kind.WARNING, Symbol.LOCK_OPEN, text, asking ? null : () -> first.show(s))
+            Badge.Kind.WARNING,
+            Symbol.LOCK_OPEN,
+            uncommitted(consoles, tables, routines, copies, run),
+            asking ? null : () -> first.show(s))
         .key("uncommitted");
+  }
+
+  /**
+   * What the consoles, tables, routines, copies of tables and a file's run that may hold
+   * uncommitted work, or run, say.
+   */
+  private static String uncommitted(
+      int consoles, int tables, int routines, int copies, boolean run) {
+    int n = consoles + tables + routines + copies;
+    if (n == 0) {
+      return "A file that runs in one transaction holds uncommitted work";
+    }
+    if (!run && n == consoles) {
+      return consoles + (consoles == 1 ? " console may" : " consoles may")
+          + " hold uncommitted work";
+    }
+    if (!run && n == tables) {
+      return tables + (tables == 1 ? " table has" : " tables have") + " uncommitted changes";
+    }
+    if (!run && n == routines) {
+      return routines + (routines == 1 ? " routine has" : " routines have") + " unsaved edits";
+    }
+    if (!run && n == copies) {
+      return copies == 1 ? "A copy of tables runs" : copies + " copies of tables run";
+    }
+    return n + (n == 1 ? " tab" : " tabs") + (run ? " and a file's run" : "")
+        + " may hold uncommitted work";
   }
 
   /** The version that runs, its authors, license and website. */
@@ -1043,9 +1141,13 @@ final class Frame {
   static List<Menu.Item> menus(State s, TabGroups.Group<Tab> group, boolean modal) {
     var palette = s.palette(group);
     var console = s.consoleFor(group);
+    var copied = s.transferFor(group);
+    var find = s.findScope(group);
+    var exported = s.exportFor(group);
+    var compare = modal ? null : s.compareFor(group);
     // What opens a dialog of the main window waits for the one open there, from every window.
     boolean free = !mainDialog(s);
-    var export = s.exportFor(group);
+    var export = s.dataExportFor(group);
     var into = s.importFor(group);
     Runnable close = group.activeTab() == null ? null : () -> s.closeTab(group);
     boolean several = group.tabs().size() > 1;
@@ -1075,6 +1177,37 @@ final class Frame {
                     .icon(Symbol.ARROW_EXPORT_LTR),
                 Menu.item(CatalogTree.IMPORT, free && into != null ? inMain(s, into) : null)
                     .icon(Symbol.ARROW_IMPORT),
+                Menu.item(
+                        "Copy tables…",
+                        copied == null
+                            ? null
+                            : () -> s.openTransfer(copied.id(), copied.container(), group))
+                    .icon(Symbol.COPY),
+                Menu.item(
+                        SyncTab.COMPARE_DATA,
+                        compare == null
+                            ? null
+                            : () -> s.openSync(compare.id(), compare.table(), group))
+                    .icon(Symbol.ARROW_SYNC),
+                Menu.item(
+                        "Run SQL file…",
+                        free && console != null && s.canRunFile(console)
+                            ? inMain(s, () -> s.openFileRun(console, ""))
+                            : null)
+                    .icon(Symbol.DOCUMENT),
+                Menu.item(
+                        "Find…",
+                        find.isEmpty()
+                            ? null
+                            : () -> s.openFind(find.get().id(), find.get().scope(), group))
+                    .icon(Symbol.SEARCH)
+                    .shortcut(Key.CONTROL | Key.SHIFT, "F"),
+                Menu.item(
+                        "Export to SQL…",
+                        free && exported != null
+                            ? inMain(s, () -> s.openExport(exported.id(), exported.container()))
+                            : null)
+                    .icon(Symbol.ARROW_EXPORT_LTR),
                 Menu.item(
                         "Explain",
                         !modal && group.activeTab() instanceof ConsoleTab c && c.canExplain(s)
@@ -1169,7 +1302,9 @@ final class Frame {
         || s.dialogs.queryDialog != null
         || s.dialogs.about
         || s.dialogs.driverList != null
+        || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
         || s.dialogs.export != null
+        || s.dialogs.dataExport != null
         || s.dialogs.importing != null
         || asks(s, s.tabs.main().active());
   }

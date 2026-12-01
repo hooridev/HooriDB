@@ -337,6 +337,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   // session's; ask the session for its database after each run once that misleads.
   String database;
   String text = "";
+  boolean definition; // a definition to read: its text is not edited or run, and it is not kept
   final CodeEditor.State editor = new CodeEditor.State().inlineDiagnostics(true);
   final ConsoleEditor help = new ConsoleEditor(this); // the error's place, completions
   private final ResultsArea area = new ResultsArea(this);
@@ -449,6 +450,10 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   private Sent recording;
   private HistoryEntry recorded; // the last statement that went into the history, or null
   HistoryDialog history; // the History dialog, null while closed
+  // The values bound to the statements of a routine's call, by their text, as Run put them there:
+  // a statement of that text sends them, so that the call runs again as it was while its text is
+  // unchanged. Not kept until the next start.
+  final Map<String, List<String>> bound = new HashMap<>();
   // Whether this console session has sent a statement that may create a temporary table.
   boolean createdTemporaryTable;
   // The tree's connection the session was opened from: a result edits only through it.
@@ -844,6 +849,10 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   /** The statements, with offsets from {@code from} in the text, run once the console takes them. */
   private void start(State s, int from, List<Statement> chosen, boolean explain, boolean analyze) {
     s.acted();
+    if (definition) {
+      say(s, "A definition to read is not run");
+      return;
+    }
     if (busy() || preview != null || parameterPrompt != null || locked(s) != null) {
       return; // refused: what the run under way sent stays its own
     }
@@ -1253,8 +1262,11 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         plain && mode == Mode.AUTO && transaction == Transaction.NONE && unavailable == null;
     var whole = new AtomicBoolean(!lazy);
     writes = whole;
-    var planner =
-        estimate && plain && language.estimates() ? s.catalog.planner(s, id, database) : null;
+    var values = bound.getOrDefault(sql, List.of());
+    // A plan of a statement with values to bind is not to be had without them.
+    var planner = estimate && plain && language.estimates() && values.isEmpty()
+        ? s.catalog.planner(s, id, database)
+        : null;
     var on = database;
     // Whatever it is, what it leaves open is at stake: a read may write through a function or a
     // trigger, or hold locks on purpose, which no first word tells.
@@ -1278,7 +1290,10 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         link -> {
           label.set(new Left(sql, isPlain));
           return Session.start(
-              link, new Session.Send(sql, statement, asked, lazy, kept, planner, on), held, whole);
+              link,
+              new Session.Send(sql, values, statement, asked, lazy, kept, planner, on),
+              held,
+              whole);
         },
         ran -> {
           activity = new Idle();
@@ -2600,7 +2615,12 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** Whether Explain can be triggered right now in this console. */
   boolean canExplain(State s) {
-    return !documents(s) && !firm() && !working() && !explaining() && s.guard.locked(this) == null;
+    return !definition
+        && !documents(s)
+        && !firm()
+        && !working()
+        && !explaining()
+        && s.guard.locked(this) == null;
   }
 
   /** Whether something runs or waits to. */

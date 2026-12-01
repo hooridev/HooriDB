@@ -27,6 +27,14 @@ public abstract class RowsDialect {
 
   RowsDialect() {}
 
+  /**
+   * What follows writes into the table in their transaction, before it commits, as a script of
+   * them runs it too: on PostgreSQL its sequences, of its identity and serial columns, moved to the
+   * values the table holds where they are behind, never back, so that a new row's value is not one
+   * a written row has; none where the server moves them itself, as MySQL's {@code AUTO_INCREMENT}.
+   */
+  abstract List<String> afterWrites(Provider provider, Table table);
+
   /** The planner's estimate of the rows that {@code select}, all rows of the table, gives. */
   abstract OptionalLong estimate(
       Connection connection, Provider provider, Table table, String select) throws QueryException;
@@ -35,9 +43,9 @@ public abstract class RowsDialect {
   abstract String count();
 
   /**
-   * How the table's columns are read: whole, as an export reads them, or cut as a page holds them.
-   * Where the server is asked for them before the page, a read fails as {@link
-   * QueryException.Failure#COLUMNS_CHANGED} where they are not the given ones.
+   * How the table's columns are read: cut to {@link Rows#LIMIT}, as a page shows them, or whole, as
+   * an export or a keyed read reads them. Where the server is asked for them before the page, a
+   * read fails as {@link QueryException.Failure#COLUMNS_CHANGED} where they are not the given ones.
    */
   abstract Rows.Described describe(
       Connection connection, Provider provider, Table table, List<Column> columns, boolean whole)
@@ -105,6 +113,12 @@ public abstract class RowsDialect {
     return result == table;
   }
 
+  /**
+   * The expression that orders the quoted column by the code points of its text, as {@link
+   * KeyedRead#compare} orders texts: by the bytes of its UTF-8, whatever the column's collation.
+   */
+  abstract String textOrder(String column);
+
   /** The operator that compares a column of a key with its value, as the reads name theirs. */
   abstract String keyEquality();
 
@@ -117,14 +131,41 @@ public abstract class RowsDialect {
   abstract void bind(PreparedStatement statement, int index, Object value) throws SQLException;
 
   /**
-   * The value as a literal of the provider's SQL, for people to read.
+   * The value as a literal of the provider's SQL, which its server reads back as the value: for
+   * people to read, and in an export's {@code INSERT}s. A text is quoted as the server reads it:
+   * on PostgreSQL, one with a backslash as {@code E'…'}, whatever {@code
+   * standard_conforming_strings} says; on MariaDB and MySQL with backslashes as escapes.
    *
    * @throws IllegalArgumentException if it is of no kind's type
    */
-  abstract String literal(Object value);
+  public abstract String literal(Object value);
+
+  /**
+   * The value as a literal that a script runs: one that the server reads back as the value in any
+   * session, as a parameter of {@link #parameter} binds it; {@link #literal} where that reads so.
+   */
+  String scriptLiteral(Object value) {
+    return literal(value);
+  }
+
+  /**
+   * What a script of changes begins with, before its transaction, so that its literals read back
+   * as {@link #scriptLiteral} wrote them whatever the session's settings; none where they do.
+   */
+  List<String> scriptOpens() {
+    return List.of();
+  }
+
+  /** What a script of changes ends with, after its commit: the session as before it. */
+  List<String> scriptCloses() {
+    return List.of();
+  }
 
   /** A case-insensitive {@code LIKE} of the quoted column as text, {@code !} escaping. */
   abstract String like(String column, Field field, String pattern);
+
+  /** A {@code LIKE} of the quoted column as text, case and all, {@code !} escaping. */
+  abstract String likeExactly(String column, Field field, String pattern);
 
   /** The quoted column as text equal to {@code value}, whatever the case. */
   abstract String equalsIgnoringCase(String column, Field field, String value);
@@ -134,6 +175,9 @@ public abstract class RowsDialect {
 
   /** A case-insensitive regular expression match of the quoted column as text. */
   abstract String matches(String column, Field field, String expression);
+
+  /** A regular expression match of the quoted column as text, case and all. */
+  abstract String matchesExactly(String column, Field field, String expression);
 
   /**
    * The quoted column compared by {@code operator} ({@code =}, {@code >=} or {@code <=}) with a

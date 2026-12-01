@@ -68,7 +68,7 @@ final class ImportDialog {
   String problem;
 
   Path file;
-  final ExportDialog.Options options = new ExportDialog.Options();
+  final DataExportDialog.Options options = new DataExportDialog.Options();
   Import.Preview preview; // of the file as the options read it, null while none
   String unreadable; // why the preview could not be read
   private int previews; // each preview's number, so that an earlier one is dropped
@@ -172,13 +172,13 @@ final class ImportDialog {
   }
 
   // A file named .tsv is read with tabs, and another one that tabs were chosen for, with commas.
-  private static ExportDialog.Options.Delimiter delimiterOf(
-      String name, ExportDialog.Options.Delimiter chosen) {
+  private static DataExportDialog.Options.Delimiter delimiterOf(
+      String name, DataExportDialog.Options.Delimiter chosen) {
     if (name.endsWith(".tsv")) {
-      return ExportDialog.Options.Delimiter.TAB;
+      return DataExportDialog.Options.Delimiter.TAB;
     }
-    return chosen == ExportDialog.Options.Delimiter.TAB
-        ? ExportDialog.Options.Delimiter.COMMA
+    return chosen == DataExportDialog.Options.Delimiter.TAB
+        ? DataExportDialog.Options.Delimiter.COMMA
         : chosen;
   }
 
@@ -468,7 +468,7 @@ final class ImportDialog {
       Form.field(
           "Delimiter",
           Select.select(
-                  List.of(ExportDialog.Options.Delimiter.values()),
+                  List.of(DataExportDialog.Options.Delimiter.values()),
                   options.delimiter,
                   d -> d.label,
                   delimiterMenu,

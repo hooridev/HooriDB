@@ -2,769 +2,896 @@ package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.El.row;
+import static com.rethinkj.ui.kit.Button.Variant.GHOST;
 import static com.rethinkj.ui.kit.Button.Variant.PRIMARY;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
-import static com.rethinkj.ui.kit.Checkbox.checkbox;
 import static com.rethinkj.ui.kit.Label.label;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.FileDialog;
+import com.rethinkj.ui.Style;
+import com.rethinkj.ui.Work;
+import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
+import com.rethinkj.ui.kit.Checkbox;
 import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Form;
+import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Label;
-import com.rethinkj.ui.kit.Menu;
+import com.rethinkj.ui.kit.NumberField;
 import com.rethinkj.ui.kit.Progress;
-import com.rethinkj.ui.kit.Select;
+import com.rethinkj.ui.kit.Radio;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
-import dev.hoori.db.core.catalog.CatalogException;
-import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Container;
-import dev.hoori.db.core.catalog.Table;
-import dev.hoori.db.core.data.Field;
-import dev.hoori.db.core.data.Rows;
-import dev.hoori.db.core.file.Encoding;
-import dev.hoori.db.core.file.Export;
-import dev.hoori.db.core.file.FileProblem;
-import dev.hoori.db.core.file.Format;
-import dev.hoori.db.core.file.LineEnd;
+import dev.hoori.db.core.catalog.Schema;
+import dev.hoori.db.core.connect.ConnectionException;
+import dev.hoori.db.core.connection.Capability;
+import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.ServerVersion;
+import dev.hoori.db.core.dump.Dump;
+import dev.hoori.db.core.dump.Item;
+import dev.hoori.db.core.dump.Listed;
 import dev.hoori.db.core.query.QueryException;
-import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
-import java.util.SortedSet;
-import java.util.TreeSet;
 import java.util.UUID;
-import java.util.stream.IntStream;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 /**
- * Export data: the rows of tables and views of a schema, or of a database without schemas, each
- * into a file of its own in a folder, in a format with its options. It lists the tables and
- * writes them on a session of its own, read-only at the server, never the tree's; each table is
- * read in one go and written as its rows come, with its progress, and Cancel gives up the table
- * that is written, whose file is not left behind, and those after it.
+ * Export to SQL: the objects of a database or schema, as a list to check, with what of them goes
+ * (structure and data, structure or data), how, and the file it goes to. It reads and exports on a
+ * session of its own, which it opens as it opens and closes as it closes, so that neither the tree
+ * nor a tab waits for it; an export shows how far it is and can be cancelled, and a cancelled or
+ * failed one leaves the chosen file as it was, as core writes it. A session that a cancel may have
+ * given up, or that is gone, gives way to a new one for what is asked next.
  */
 final class ExportDialog {
 
-  /** The formats a file can have. */
-  enum Kind {
-    CSV("CSV"),
-    TSV("TSV"),
-    JSON("JSON array"),
-    LINES("JSON Lines");
+  /** The most rows an {@code INSERT} may hold here. */
+  static final int MOST_ROWS_PER_INSERT = 100_000;
 
-    final String label;
+  // How often an export's progress reaches the view.
+  private static final long TOLD_EVERY = 100_000_000; // nanoseconds
 
-    Kind(String label) {
-      this.label = label;
-    }
+  private static final String EXPORT = "Export";
 
-    boolean delimited() {
-      return this == CSV || this == TSV;
-    }
-  }
-
-  /** What a table's export came to. */
-  sealed interface Outcome {
-    Table table();
-
-    record Written(Table table, String file, long rows) implements Outcome {}
-
-    record Failed(Table table, String file, String why) implements Outcome {}
+  // Where an export is: Cancel wins until the file is whole, and once that replaces the chosen
+  // one, nothing stops it.
+  private enum Stage {
+    RUNNING,
+    CANCELLED,
+    REPLACING
   }
 
   final UUID id;
-  final Container container;
-  private final Table first; // the table checked alone at first, or null for all
-  private Lane lane; // the dialog's own session, or null once closed
-  private char[] password; // the session's copy, wiped as it closes
+  final Container on;
+  final Provider provider;
+  private Lane lane;
+  private boolean stale; // whether a cancel may have given up the lane's connection
+  private char[] password; // a copy, for keeping it out of what is shown; wiped with its lane
 
-  List<Table> tables; // as the session read them, null while it reads
-  String problem; // why it cannot go on, or null
-  final Set<Table> checked = new LinkedHashSet<>();
+  Lane.Asked listing; // the objects being read, or null
+  List<Listed> objects; // as read, or null before
+  String unread; // why they could not be read, or null
+  final Set<Item> unchecked = new HashSet<>(); // all are checked at first
+  String filter = "";
+  Dump.Content content = Dump.Content.STRUCTURE_AND_DATA;
+  boolean drop;
+  boolean create;
+  boolean keysAfterData = true;
+  boolean transaction;
+  boolean noForeignKeyChecks;
+  int rowsPerInsert = Dump.ROWS_PER_INSERT;
+  Path file; // the file chosen, or null
+  Replacing replacing; // the file chosen whose replacement the system's dialog did not ask, or null
+  private Work looking; // the look for it, or null
 
-  Kind kind = Kind.CSV;
-  final Options options = new Options();
-  Path folder;
+  Lane.Asked exporting; // the export under way, or null
+  Item at; // what it writes now
+  long atRows; // and how many of its rows so far
+  long rowsBefore; // the rows of the tables before it
+  int objectsBefore; // and how many objects
+  private AtomicReference<Stage> stage = new AtomicReference<>(Stage.CANCELLED); // the last one's
+  Exported exported; // what the last export wrote, or null
+  String failed; // why it failed, or null
+  boolean cancelled; // the last export was cancelled
 
-  // The columns of the one table checked, and those chosen, in the table's order; null while not
-  // read or not one.
-  private Table columnsOf;
-  List<Column> columns;
-  final SortedSet<Integer> chosen = new TreeSet<>();
+  /**
+   * A file whose name the system's dialog gave without an extension, which {@code .sql} was added
+   * to: the dialog asked about replacing the file of the name given, not this one.
+   *
+   * @param found whether it exists, which is asked before it is replaced; false while it is looked
+   *     for
+   */
+  record Replacing(Path file, boolean found) {}
 
-  // The export as it runs, and what it came to.
-  private Lane.Asked running;
-  private int runs; // each export's number, so that what an earlier one posts is dropped
-  private int at; // the table it writes, from 0
-  private long rows; // the rows written of that table
-  final List<Outcome> outcomes = new ArrayList<>();
-  boolean cancelled;
-  private List<Table> plan = List.of();
+  /** What an export wrote, and of what it wrote, which the options may since have changed. */
+  record Exported(Dump.Written written, Dump.Content content) {}
 
-  final Menu.State kindMenu = new Menu.State();
-  final Menu.State delimiterMenu = new Menu.State();
-  final Menu.State quoteMenu = new Menu.State();
-  final Menu.State quotingMenu = new Menu.State();
-  final Menu.State encodingMenu = new Menu.State();
-  final Menu.State lineEndMenu = new Menu.State();
-
-  private ExportDialog(UUID id, Container container, Table first) {
+  private ExportDialog(UUID id, Container on, Provider provider, Lane lane, char[] password) {
     this.id = id;
-    this.container = container;
-    this.first = first;
+    this.on = on;
+    this.provider = provider;
+    this.lane = lane;
+    this.password = password;
   }
 
   /**
-   * The dialog for the container's tables, with the given one checked alone, or all where it is
-   * null; it opens its session and reads the tables at once.
+   * The dialog of the connection's database or schema, with a session of its own on its database,
+   * reading its objects; null while the connection is not connected.
    */
-  static ExportDialog open(State s, UUID id, Container container, Table first) {
-    var dialog = new ExportDialog(id, container, first);
-    var session = s.catalog.session(s, id, container.database().name(), true);
-    if (session == null) {
-      dialog.problem = "The connection is not connected.";
-      return dialog;
+  static ExportDialog open(State s, UUID id, Container on) {
+    var profile = s.profile(id);
+    var session = s.catalog.browsingSession(s, id, on.database().name());
+    if (profile == null || session == null) {
+      return null;
     }
-    dialog.lane = session.lane();
-    dialog.password = session.password();
-    dialog.lane.ask(
-        s.app,
-        "read the tables to export",
-        Lane.Priority.VIEW,
-        link -> link.tables(container),
-        read -> dialog.listed(s, read),
-        e -> dialog.problem = "The tables could not be read: " + words(s, dialog.id, e));
+    var dialog = new ExportDialog(id, on, profile.provider(), session.lane(), session.password());
+    dialog.list(s);
     return dialog;
   }
 
-  private void listed(State s, List<Table> read) {
-    tables = List.copyOf(read);
-    checked.clear();
-    for (var table : tables) {
-      if (first == null || table.equals(first)) {
-        checked.add(table);
-      }
-    }
-    columnsFor(s);
-  }
-
-  /** Reads the columns of the one table checked, where one is, for the choice of its columns. */
-  private void columnsFor(State s) {
-    var only = checked.size() == 1 ? checked.iterator().next() : null;
-    if (only == null) {
-      columnsOf = null;
-      columns = null;
-      chosen.clear();
+  /** Reads the objects, anew where they were read. */
+  void list(State s) {
+    if (listing != null) {
       return;
     }
-    if (only.equals(columnsOf) || lane == null) {
+    unread = null;
+    if (!renewed(s)) {
+      unread = NOT_CONNECTED;
       return;
     }
-    columnsOf = only;
-    columns = null;
-    chosen.clear();
-    lane.ask(
+    listing = lane.ask(
         s.app,
-        "read the columns to export",
+        "read the objects to export",
         Lane.Priority.VIEW,
-        link -> link.columns(only),
-        read -> {
-          if (only.equals(columnsOf)) {
-            columns = List.copyOf(read);
-            IntStream.range(0, read.size()).forEach(chosen::add);
-          }
+        link -> link.exporter().list(on),
+        got -> {
+          listing = null;
+          objects = got;
         },
         e -> {
-          if (only.equals(columnsOf)) {
-            problem = "The columns of " + only.name() + " could not be read: " + words(s, id, e);
-          }
+          listing = null;
+          unread = words(e);
         });
   }
 
-  private static String words(State s, UUID id, Exception e) {
-    var detail = switch (e) {
-      case QueryException q -> q.detail().isEmpty() ? q.getMessage() : q.detail();
-      case CatalogException c -> c.getMessage();
-      case IOException io -> FileProblem.of(io);
-      default -> e.getMessage() == null ? e.toString() : e.getMessage();
-    };
-    return words(s, id, detail);
-  }
+  private static final String NOT_CONNECTED = "The connection is no longer connected.";
 
-  // The server's words, unless they hold the connection's password.
-  private static String words(State s, UUID id, String detail) {
-    return CatalogTree.words(s.catalog.live(id), detail);
-  }
-
-  /** The format with the options chosen. */
-  Format format() {
-    return switch (kind) {
-      case CSV -> options.delimited(options.delimiter.character);
-      case TSV -> options.delimited('\t');
-      case JSON -> Format.Json.ARRAY.withLineEnd(options.lineEnd);
-      case LINES -> Format.Json.LINES.withLineEnd(options.lineEnd);
-    };
-  }
-
-  /** The tables to export, in the order listed. */
-  private List<Table> planned() {
-    return tables == null
-        ? List.of()
-        : tables.stream().filter(checked::contains).toList();
-  }
-
-  boolean running() {
-    return running != null;
-  }
-
-  /** Why Export cannot start, or null where it can. */
-  String missing() {
-    if (tables == null || lane == null) {
-      return "";
+  /**
+   * Whether the lane can take a call: where a cancel may have given up its connection, or it is
+   * gone, it is closed and a new session opened in its place; false where the connection is no
+   * longer connected, and none can be.
+   */
+  private boolean renewed(State s) {
+    if (!stale && !lane.broken()) {
+      return true;
     }
-    if (checked.isEmpty()) {
-      return "Check a table to export.";
+    var session = s.catalog.browsingSession(s, id, on.database().name());
+    if (session == null) {
+      return false;
     }
-    if (checked.size() == 1 && (columns == null || chosen.isEmpty())) {
-      return columns == null ? "" : "Check a column to export.";
-    }
-    if (folder == null) {
-      return "Choose the folder to export into.";
-    }
-    try {
-      format();
-    } catch (IllegalArgumentException e) {
-      return "NULL as cannot hold the delimiter, the quote character or a line end.";
-    }
-    return null;
+    closeLane(s);
+    lane = session.lane();
+    password = session.password();
+    stale = false;
+    return true;
   }
 
-  /** Chooses the folder in the system's dialog. */
-  void chooseFolder(State s) {
-    var dialog = FileDialog.chooseFolder("Export into folder");
-    s.app.fileDialog(
-        folder == null ? dialog : dialog.in(folder),
-        choice -> {
-          if (!choice.cancelled()) {
-            folder = choice.path();
-          }
-        },
-        error -> problem = "The folder could not be chosen: " + error);
+  // Closes the lane without waiting for it, which Exit waits for, and wipes its password.
+  private void closeLane(State s) {
+    s.close(lane, id, password, "the export's session");
+    Arrays.fill(password, '\0');
   }
 
-  /** Writes each table checked into its file, one after another, on the dialog's session. */
-  void export(State s) {
-    if (missing() != null || running()) {
-      return;
+  /** The name of what it exports, as the title says it. */
+  String name() {
+    return on instanceof Schema schema
+        ? schema.database().name() + "." + schema.name()
+        : on.database().name();
+  }
+
+  private boolean schemas() {
+    return provider.supports(Capability.SCHEMAS, ServerVersion.UNKNOWN);
+  }
+
+  /** The objects checked, in the order listed. */
+  List<Item> checked() {
+    if (objects == null) {
+      return List.of();
     }
-    plan = planned();
-    var format = format();
-    var names = Export.fileNames(plan, format);
-    var into = folder;
-    var single = plan.size() == 1 && columns != null ? List.copyOf(columns) : null;
-    var picked = List.copyOf(chosen);
-    var app = s.app;
-    int run = ++runs;
-    outcomes.clear();
-    cancelled = false;
-    at = 0;
-    rows = 0;
-    var job = new Job(plan, names, into, format, single, picked, app, run);
-    running = lane.ask(
-        app,
-        "export tables",
-        Lane.Priority.VIEW,
-        link -> {
-          for (int i = 0; i < job.tables().size(); i++) {
-            if (Thread.currentThread().isInterrupted()) {
-              throw new InterruptedException("The export was cancelled");
-            }
-            int index = i;
-            app.post(() -> started(run, index));
-            var done = write(link, job, i);
-            app.post(() -> finished(app.state(), run, done));
-          }
-          return null;
-        },
-        done -> {
-          if (run == runs) {
-            running = null;
-          }
-        },
-        e -> {
-          if (run == runs) {
-            running = null;
-            problem = "The export stopped: " + words(s, id, e);
-          }
-        });
+    return objects.stream()
+        .map(Listed::item)
+        .filter(item -> !unchecked.contains(item))
+        .toList();
   }
 
-  // What a run of the export writes, where, and whom it tells how far it is: the columns chosen of
-  // the one table where only one is written, else each table's own.
-  private record Job(
-      List<Table> tables,
-      List<String> names,
-      Path into,
-      Format format,
-      List<Column> single,
-      List<Integer> picked,
-      App<State> app,
-      int run) {}
-
-  // Writes the job's table at the index into its file; what came of it. A cancel ends the run.
-  private Outcome write(Servers.Link link, Job job, int index)
-      throws QueryException, CatalogException {
-    var table = job.tables().get(index);
-    var name = job.names().get(index);
-    try {
-      var all = job.single() != null ? job.single() : link.columns(table);
-      var these = job.single() != null
-          ? job.picked()
-          : IntStream.range(0, all.size()).boxed().toList();
-      long written = Export.write(
-          job.into().resolve(name),
-          job.format(),
-          each -> link.export(table, all, these, counting(job.app(), job.run(), each)));
-      return new Outcome.Written(table, name, written);
-    } catch (QueryException e) {
-      if (e.failure() == QueryException.Failure.CANCELLED
-          || e.failure() == QueryException.Failure.ABORTED) {
-        throw e;
-      }
-      return new Outcome.Failed(table, name, e.detail().isEmpty() ? e.getMessage() : e.detail());
-    } catch (CatalogException e) {
-      if (e.failure() == CatalogException.Failure.CANCELLED
-          || e.failure() == CatalogException.Failure.ABORTED) {
-        throw e;
-      }
-      return new Outcome.Failed(table, name, e.getMessage());
-    } catch (IOException e) {
-      return new Outcome.Failed(table, name, FileProblem.of(e));
+  /** The objects the filter shows: those whose name holds it, in any case. */
+  List<Listed> shown() {
+    if (objects == null) {
+      return List.of();
     }
+    var part = filter.strip().toLowerCase(Locale.ROOT);
+    return objects.stream()
+        .filter(l -> l.item().name().toLowerCase(Locale.ROOT).contains(part))
+        .toList();
   }
 
-  // The rows as they go by, told now and then, not each one.
-  private Rows.Each counting(App<State> app, int run, Rows.Each each) {
-    return new Rows.Each() {
-      private long count;
-      private long told = System.nanoTime();
-
-      @Override
-      public void fields(List<Field> fields) throws IOException {
-        each.fields(fields);
-      }
-
-      @Override
-      public void row(List<Object> values) throws IOException {
-        each.row(values);
-        count++;
-        var now = System.nanoTime();
-        if (now - told > 100_000_000L) {
-          told = now;
-          var n = count;
-          app.post(() -> {
-            if (run == runs) {
-              rows = n;
-            }
-          });
+  /** Checks or unchecks all of the schema's objects that the filter shows. */
+  void checkAll(Container container, boolean check) {
+    for (var listed : shown()) {
+      if (listed.item().container().equals(container)) {
+        if (check) {
+          unchecked.remove(listed.item());
+        } else {
+          unchecked.add(listed.item());
         }
       }
-    };
-  }
-
-  private void started(int run, int index) {
-    if (run == runs) {
-      at = index;
-      rows = 0;
     }
   }
 
-  private void finished(State s, int run, Outcome outcome) {
-    if (run == runs) {
-      outcomes.add(
-          switch (outcome) {
-            case Outcome.Failed(var table, var file, var why) ->
-              new Outcome.Failed(table, file, words(s, id, why));
-            case Outcome.Written w -> w;
-          });
+  private void toggle(Item item) {
+    if (!unchecked.remove(item)) {
+      unchecked.add(item);
     }
   }
 
-  /** Gives up the export: the table it writes leaves no file, and those after it are not begun. */
-  void cancel() {
-    if (running != null) {
-      running.cancel();
-      running = null;
-      runs++;
-      cancelled = true;
+  /** Opens the system's dialog to choose the file. */
+  void choose(State s) {
+    var suggested = (on instanceof Schema schema
+            ? schema.database().name() + "-" + schema.name()
+            : on.database().name())
+        + ".sql";
+    var dialog = FileDialog.save("Export to SQL").fileName(suggested).filter("SQL", "sql");
+    if (file != null && file.getParent() != null) {
+      dialog = dialog.in(file.getParent());
+    }
+    s.app.fileDialog(
+        dialog,
+        choice -> {
+          if (!choice.cancelled()) {
+            chosen(s, choice.path());
+          }
+        },
+        error -> s.tell("The system's file dialog did not open: " + error));
+  }
+
+  // The file chosen, with .sql where its name has none: where that file exists, which the
+  // system's dialog did not ask about, Export waits until it is let replace it.
+  private void chosen(State s, Path path) {
+    exported = null;
+    if (looking != null) {
+      looking.cancel();
+      looking = null;
+    }
+    var name = path.getFileName().toString();
+    if (name.contains(".")) {
+      file = path;
+      replacing = null;
+      return;
+    }
+    var named = path.resolveSibling(name + ".sql");
+    file = named;
+    replacing = new Replacing(named, false);
+    looking = s.app.background(
+        "look for the file to export to",
+        () -> Files.exists(named),
+        exists -> {
+          looking = null;
+          replacing = exists ? new Replacing(named, true) : null;
+        },
+        e -> {
+          looking = null;
+          replacing = new Replacing(named, true); // asked, as it may exist
+        });
+  }
+
+  /** Lets the export replace the file chosen, which the system's dialog did not ask about. */
+  void replace() {
+    if (replacing != null && replacing.found()) {
+      replacing = null;
     }
   }
 
-  /** Closes the dialog and its session, giving up what it runs. */
-  void close(State s) {
-    cancel();
-    end(s);
-    s.dialogs.export = null;
+  /** Whether Export can go: something is checked, a file is chosen, and nothing runs. */
+  boolean ready() {
+    return objects != null
+        && !checked().isEmpty()
+        && !noData()
+        && triggered().isEmpty()
+        && file != null
+        && replacing == null
+        && exporting == null;
   }
 
-  /** Ends its session, as Exit and the end of its connection do; the dialog stays as it was. */
-  void end(State s) {
-    if (running != null) {
-      cancel();
+  // Of data alone, the tables checked that have triggers, which the server cannot keep from firing
+  // for their rows, and the export refuses: none where it can.
+  private List<String> triggered() {
+    if (content.structure() || provider.dialect().dump().quietsTriggers()) {
+      return List.of();
     }
-    if (lane != null) {
-      Teller.close(s, lane, id, password, "the export's session", true);
-      lane = null;
-      if (problem == null) {
-        problem = "The connection ended.";
+    var withTriggers = objects.stream()
+        .map(Listed::item)
+        .filter(i -> i.kind() == Item.Kind.TRIGGER)
+        .map(i -> Item.of(i.container(), Item.Kind.TABLE, i.table()))
+        .collect(Collectors.toSet());
+    return checked().stream()
+        .filter(withTriggers::contains)
+        .map(Item::name)
+        .distinct()
+        .toList();
+  }
+
+  // Of data alone, only tables and sequences have any, and none is checked.
+  private boolean noData() {
+    return !content.structure()
+        && checked().stream()
+            .noneMatch(i -> i.kind() == Item.Kind.TABLE || i.kind() == Item.Kind.SEQUENCE);
+  }
+
+  /** Writes what is checked to the file chosen. */
+  void export(State s) {
+    if (!ready()) {
+      return;
+    }
+    var choice = new Dump.Choice(
+        on.database(),
+        checked(),
+        content,
+        new Dump.Options(
+            drop, create, rowsPerInsert, transaction, noForeignKeyChecks, keysAfterData));
+    var target = file;
+    exported = null;
+    failed = null;
+    cancelled = false;
+    if (!renewed(s)) {
+      failed = NOT_CONNECTED;
+      return;
+    }
+    at = null;
+    atRows = 0;
+    rowsBefore = 0;
+    objectsBefore = 0;
+    var app = s.app;
+    var progress = new Told(app, new AtomicReference<>(Stage.RUNNING));
+    stage = progress.where;
+    exporting = lane.ask(
+        app,
+        "export to SQL",
+        Lane.Priority.VIEW,
+        link -> link.exporter().write(choice, target, progress),
+        done -> {
+          exporting = null;
+          exported = new Exported(done, choice.content());
+          s.tell("Exported " + objects(done.objects()) + " to " + target.getFileName());
+        },
+        e -> {
+          exporting = null;
+          failed = words(e);
+        });
+  }
+
+  /**
+   * An export's progress, told one call at a time from the lane's thread: an object's last count
+   * goes before the next object, the counts between at most every {@link #TOLD_EVERY}.
+   */
+  private final class Told implements Dump.Progress {
+    private final App<?> app;
+    private final AtomicReference<Stage> where;
+    private Item last;
+    private long lastRows;
+    private long toldAt;
+
+    Told(App<?> app, AtomicReference<Stage> stage) {
+      this.app = app;
+      this.where = stage;
+    }
+
+    @Override
+    public void at(Item item, long rows) {
+      var now = System.nanoTime();
+      if (!item.equals(last)) {
+        var was = last;
+        var wasRows = lastRows;
+        toldAt = now;
+        app.post(() -> {
+          if (was != null) {
+            step(where, was, wasRows);
+          }
+          step(where, item, rows);
+        });
+      } else if (now - toldAt >= TOLD_EVERY) {
+        toldAt = now;
+        app.post(() -> step(where, item, rows));
       }
+      last = item;
+      lastRows = rows;
     }
-    if (password != null) {
-      Arrays.fill(password, '\0');
-      password = null;
+
+    @Override
+    public boolean replacing() {
+      return where.compareAndSet(Stage.RUNNING, Stage.REPLACING);
     }
+  }
+
+  // The export writes this object now, with so many of its rows; what an export told that was
+  // cancelled, or ended, is not this one's.
+  private void step(AtomicReference<Stage> of, Item item, long rows) {
+    if (of != stage || exporting == null) {
+      return;
+    }
+    if (!item.equals(at)) {
+      if (at != null) {
+        objectsBefore++;
+        rowsBefore += atRows;
+      }
+      at = item;
+    }
+    atRows = rows;
+  }
+
+  /**
+   * Cancels the export under way: the chosen file stays as it was. Once the file is whole and
+   * replaces it, the export ends as it would have.
+   */
+  void cancel(State s) {
+    if (exporting != null && stage.compareAndSet(Stage.RUNNING, Stage.CANCELLED)) {
+      exporting.cancel();
+      exporting = null;
+      cancelled = true;
+      stale = true;
+      s.tell("Export cancelled: " + file.getFileName() + " was not written");
+    }
+  }
+
+  /** Closes it: what runs is given up and its session closed, which Exit waits for. */
+  void close(State s) {
+    if (listing != null) {
+      listing.cancel();
+      listing = null;
+    }
+    if (exporting != null) {
+      stage.compareAndSet(Stage.RUNNING, Stage.CANCELLED);
+      exporting.cancel();
+      exporting = null;
+    }
+    if (looking != null) {
+      looking.cancel();
+      looking = null;
+    }
+    closeLane(s);
+    if (s.dialogs.export == this) {
+      s.dialogs.export = null;
+    }
+  }
+
+  // What failed, without the connection's password.
+  private String words(Exception e) {
+    var detail = switch (e) {
+      case QueryException q -> q.detail().isEmpty() ? q.failure().toString() : q.detail();
+      case ConnectionException c -> c.detail();
+      default -> State.messageOf(e);
+    };
+    return Probe.contains(detail, password) ? ConnectionException.WITHHELD : detail;
+  }
+
+  private static String objects(int n) {
+    return String.format(Locale.ROOT, "%,d", n) + (n == 1 ? " object" : " objects");
   }
 
   // The view
 
+  // A line of the list: a schema's, with All and None; a kind's within it; or an object's.
+  private sealed interface Line {}
+
+  private record Heading(Container container) implements Line {}
+
+  private record Kind(Item.Kind kind) implements Line {}
+
+  private record Entry(Listed listed) implements Line {}
+
+  private List<Line> lines() {
+    var lines = new ArrayList<Line>();
+    Container container = null;
+    Item.Kind kind = null;
+    for (var listed : shown()) {
+      var item = listed.item();
+      if (!item.container().equals(container)) {
+        container = item.container();
+        kind = null;
+        lines.add(new Heading(container));
+      }
+      if (item.kind() != kind) {
+        kind = item.kind();
+        lines.add(new Kind(kind));
+      }
+      lines.add(new Entry(listed));
+    }
+    return lines;
+  }
+
+  private static String plural(Item.Kind kind) {
+    return switch (kind) {
+      case TABLE -> "Tables";
+      case VIEW -> "Views";
+      case SEQUENCE -> "Sequences";
+      case FUNCTION -> "Functions";
+      case PROCEDURE -> "Procedures";
+      case TRIGGER -> "Triggers";
+    };
+  }
+
   El view(State s) {
     Theme t = Theme.CURRENT.get();
     float unit = t.size().control();
-    var content = col().w(34 * unit).gap(t.space().m());
-    if (problem != null) {
-      content.child(
-          Callout.callout(Callout.Kind.DANGER, "Cannot export", problem).key("problem"));
+    boolean running = exporting != null;
+    El body = col().gap(t.space().m());
+    if (objects == null) {
+      body.w(36 * unit);
+      if (unread != null) {
+        body.child(Callout.callout(
+            Callout.Kind.DANGER,
+            "The objects could not be read",
+            unread,
+            button(SECONDARY, "Try again", () -> list(s)).key("export-retry")));
+      } else {
+        body.child(row()
+            .gap(t.space().s())
+            .align(Style.Align.CENTER)
+            .role("status")
+            .label("Reading the objects")
+            .child(Progress.spinner())
+            .child(label(Label.Variant.MUTED, "Reading what " + name() + " holds…")));
+      }
+    } else {
+      body.child(row()
+          .gap(t.space().l())
+          .child(objectsView(objects, unit, running))
+          .child(optionsView(s, unit, running)));
+      body.w(41 * unit).child(statusView(s, objects));
     }
-    boolean busy = running();
-    if (busy || !outcomes.isEmpty() || cancelled) {
-      content.child(progress());
-    }
-    content.child(tablesList(s, unit));
-    content.child(Form.form(Form.Labels.BESIDE, entries(s, busy)));
-    var missing = missing();
-    El export = button(PRIMARY, "Export", missing == null && !busy ? () -> export(s) : null)
-        .key("export");
-    El close = busy
-        ? button(SECONDARY, "Cancel", this::cancel).key("export-cancel")
-        : button(SECONDARY, "Close", () -> close(s)).key("export-close");
+    El export = button(
+            PRIMARY,
+            EXPORT,
+            ready() ? () -> export(s) : null,
+            Button.options().state(running ? Button.State.BUSY : Button.State.READY))
+        .key("export-go");
+    Runnable dismiss = running ? () -> cancel(s) : () -> close(s);
+    El close = button(SECONDARY, running ? "Cancel" : "Close", dismiss).key("export-close");
     return Dialog.dialog(
-            "Export data",
-            content,
+            EXPORT + " " + name() + " to SQL",
+            body,
             List.of(close, export),
-            () -> close(s),
+            dismiss,
             Dialog.options().defaultButton(export))
         .key("export-dialog");
   }
 
-  private El tablesList(State s, float unit) {
+  private El objectsView(List<Listed> all, float unit, boolean running) {
     Theme t = Theme.CURRENT.get();
-    var heading =
-        row().gap(t.space().s()).child(label("Tables of " + container.name()).grow(1));
-    if (tables == null) {
-      return col()
-          .gap(t.space().s())
-          .child(heading)
-          .child(row()
-              .gap(t.space().s())
-              .role("status")
-              .label("Reading the tables")
-              .child(Progress.spinner())
-              .child(label(Label.Variant.MUTED, "Reading the tables…")));
+    var lines = lines();
+    float height = t.size().control();
+    El list;
+    if (lines.isEmpty()) {
+      list = col()
+          .padding(t.space().m())
+          .child(label(
+                  Label.Variant.MUTED,
+                  all.isEmpty()
+                      ? name() + " holds nothing to export."
+                      : "No object's name holds “" + filter + "”.")
+              .wrapText());
+    } else {
+      list = col()
+          .key("export-objects")
+          .role("list")
+          .label("Objects")
+          .wFull()
+          .grow(1)
+          .scrollbars(t.scrollbars())
+          .rows(lines.size(), height, i -> line(lines.get(i), i, height, running));
     }
-    boolean free = !running();
-    heading
-        .child(button(SECONDARY, "All", free ? () -> all(s, true) : null).key("tables-all"))
-        .child(button(SECONDARY, "None", free ? () -> all(s, false) : null).key("tables-none"));
-    var list = col().gap(t.space().xs()).padding(t.space().s());
-    if (tables.isEmpty()) {
-      list.child(label(Label.Variant.MUTED, "It has no tables or views."));
-    }
-    for (var table : tables) {
-      var name = table.kind() == Table.Kind.VIEW ? table.name() + " (view)" : table.name();
-      list.child(checkbox(checked.contains(table), name, free ? () -> toggle(s, table) : null));
+    var checked = Set.copyOf(checked());
+    var tables = all.stream()
+        .filter(l -> l.item().kind() == Item.Kind.TABLE && checked.contains(l.item()))
+        .toList();
+    var summary = new StringBuilder(String.format(
+        Locale.ROOT,
+        "%,d of %s checked, %,d %s",
+        checked.size(),
+        objects(all.size()),
+        tables.size(),
+        tables.size() == 1 ? "table" : "tables"));
+    if (content.data() && !tables.isEmpty()) {
+      long rows = 0;
+      long bytes = 0;
+      boolean known = true;
+      for (var table : tables) {
+        known &= table.rows().isPresent();
+        rows += table.rows().orElse(0);
+        bytes += table.bytes().orElse(0);
+      }
+      summary
+          .append(known ? ", about " : ", at least about ")
+          .append(ConsoleTab.rows(rows))
+          .append(" in ")
+          .append(Format.BYTES.text(bytes));
     }
     return col()
+        .w(22 * unit)
         .gap(t.space().s())
-        .child(heading)
-        .child(Card.flush(list.scroll().key("tables")).h(6 * unit));
+        .child(TextField.searchField(filter, "Filter by name", v -> filter = v)
+            .key("export-filter")
+            .wFull())
+        .child(Card.flush(list).wFull().h(14 * unit))
+        .child(label(Label.Variant.MUTED, summary.toString()).wrapText().key("export-summary"));
   }
 
-  private void all(State s, boolean on) {
-    checked.clear();
-    if (on) {
-      checked.addAll(tables);
-    }
-    columnsFor(s);
-  }
-
-  private void toggle(State s, Table table) {
-    if (!checked.remove(table)) {
-      checked.add(table);
-    }
-    columnsFor(s);
-  }
-
-  private Form.Entry[] entries(State s, boolean busy) {
-    var entries = new ArrayList<Form.Entry>();
-    entries.add(Form.field(
-        "Format",
-        Select.select(
-                List.of(Kind.values()), kind, k -> k.label, kindMenu, busy ? null : k -> kind(k))
-            .key("format")
-            .label("Format")));
-    if (kind.delimited()) {
-      entries.addAll(options.delimitedFields(this, busy, kind == Kind.CSV));
-    } else {
-      entries.add(options.lineEndField(this, busy));
-    }
-    entries.add(columnsField(busy));
-    entries.add(folderField(s, busy));
-    return entries.toArray(Form.Entry[]::new);
-  }
-
-  // A new format takes the line ends its files usually have.
-  private void kind(Kind k) {
-    if (k.delimited() != kind.delimited()) {
-      options.lineEnd = k.delimited() ? LineEnd.CRLF : LineEnd.LF;
-    }
-    kind = k;
-  }
-
-  private static final String COLUMNS_FIELD = "Columns";
-
-  private Form.Field columnsField(boolean busy) {
+  private El line(Line line, int index, float height, boolean running) {
     Theme t = Theme.CURRENT.get();
-    if (checked.size() != 1) {
-      return Form.field(
-          COLUMNS_FIELD, label(Label.Variant.MUTED, "All columns of each table").key("columns"));
+    El row = row()
+        .key("line-" + index)
+        .role("listitem")
+        .h(height)
+        .wFull()
+        .align(Style.Align.CENTER)
+        .gap(t.space().s())
+        .padding(0, t.space().s());
+    return switch (line) {
+      case Heading(var container) -> {
+        var name = container.name();
+        yield row.child(Label.label(Label.Variant.STRONG, name).ellipsis().grow(1))
+            .child(button(GHOST, "All", running ? null : () -> checkAll(container, true))
+                .label("Check all of " + name))
+            .child(button(GHOST, "None", running ? null : () -> checkAll(container, false))
+                .label("Check none of " + name));
+      }
+      case Kind(var kind) ->
+        row.padding(0, t.space().l()).child(label(Label.Variant.MUTED, plural(kind)));
+      case Entry(var listed) -> {
+        var item = listed.item();
+        var box = Checkbox.checkbox(
+                !unchecked.contains(item), item.shown(), running ? null : () -> toggle(item))
+            .grow(1);
+        row.padding(0, t.space().l()).child(box);
+        detail(listed).ifPresent(detail -> row.child(label(Label.Variant.MUTED, detail)));
+        yield row;
+      }
+    };
+  }
+
+  // A table's estimates, as the list shows them beside it.
+  private static Optional<String> detail(Listed listed) {
+    var bytes = listed.bytes().stream().mapToObj(Format.BYTES::text).findFirst();
+    if (listed.rows().isEmpty()) {
+      return bytes;
     }
-    if (columns == null) {
-      return Form.field(
-          COLUMNS_FIELD,
-          row()
-              .gap(t.space().s())
-              .role("status")
-              .label("Reading the columns")
-              .child(Progress.spinner())
-              .child(label(Label.Variant.MUTED, "Reading the columns…")));
+    var rows = "~" + ConsoleTab.rows(listed.rows().getAsLong());
+    return Optional.of(bytes.map(b -> rows + ", " + b).orElse(rows));
+  }
+
+  private El optionsView(State s, float unit, boolean running) {
+    var what = Form.field(
+        EXPORT,
+        Radio.radioGroup(
+                List.of(Dump.Content.values()),
+                content,
+                ExportDialog::title,
+                running ? null : v -> content = v)
+            .key("export-content")
+            .label(EXPORT));
+    var rows = Form.field(
+        "Rows per INSERT",
+        NumberField.numberField(
+                rowsPerInsert,
+                1,
+                MOST_ROWS_PER_INSERT,
+                10,
+                running || !content.data() ? null : v -> rowsPerInsert = v)
+            .key("export-rows-per-insert")
+            .label("Rows per INSERT"));
+    return col()
+        .w(18 * unit)
+        .child(Form.form(
+            Form.Labels.ABOVE,
+            Form.group(null, what, howField(running), rows, fileField(s, running))));
+  }
+
+  // The options, each of them disabled where what goes has no use for it.
+  private Form.Field howField(boolean running) {
+    Theme t = Theme.CURRENT.get();
+    boolean structure = content.structure();
+    boolean data = content.data();
+    var options = new ArrayList<El>();
+    options.add(Checkbox.checkbox(
+            drop && structure,
+            "Drop each object first",
+            running || !structure ? null : () -> drop = !drop)
+        .key("export-drop"));
+    options.add(Checkbox.checkbox(
+            create,
+            schemas() ? "Create the schemas" : "Create the database",
+            running ? null : () -> create = !create)
+        .key("export-create"));
+    options.add(Checkbox.checkbox(
+            keysAfterData && structure && data,
+            "Indexes and foreign keys after the rows",
+            running || !(structure && data) ? null : () -> keysAfterData = !keysAfterData)
+        .key("export-keys-after"));
+    options.add(Checkbox.checkbox(
+            transaction && data,
+            "One transaction around the rows",
+            running || !data ? null : () -> transaction = !transaction)
+        .key("export-transaction"));
+    if (provider.dialect().dump().foreignKeyChecks()) {
+      options.add(Checkbox.checkbox(
+              noForeignKeyChecks,
+              "No foreign key checks (FOREIGN_KEY_CHECKS = 0)",
+              running ? null : () -> noForeignKeyChecks = !noForeignKeyChecks)
+          .key("export-no-checks"));
     }
-    var list = col().gap(t.space().xs()).padding(t.space().s());
-    for (int i = 0; i < columns.size(); i++) {
-      int index = i;
-      var column = columns.get(i);
-      list.child(checkbox(
-          chosen.contains(i),
-          column.name(),
-          busy
-              ? null
-              : () -> {
-                if (!chosen.remove(index)) {
-                  chosen.add(index);
-                }
-              }));
+    return Form.field("Options", col().gap(t.space().s()).children(options.toArray(El[]::new)));
+  }
+
+  // The file's name, and its folder below, each cut short where it is long.
+  private Form.Field fileField(State s, boolean running) {
+    Theme t = Theme.CURRENT.get();
+    El chosen = col().grow(1).minSize(0, 0);
+    if (file == null) {
+      chosen.child(label(Label.Variant.MUTED, "No file chosen"));
+    } else {
+      chosen
+          .key("export-file")
+          .label(file.toString())
+          .child(label(String.valueOf(file.getFileName())).ellipsis().wFull())
+          .child(label(Label.Variant.MUTED, String.valueOf(file.getParent()))
+              .ellipsis()
+              .wFull());
     }
     return Form.field(
-        COLUMNS_FIELD,
-        Card.flush(list.scroll().key("columns")).h(4 * t.size().control()).wFull());
+            "File",
+            row()
+                .wFull()
+                .gap(t.space().s())
+                .align(Style.Align.CENTER)
+                .child(chosen)
+                .child(button(SECONDARY, "Choose…", running ? null : () -> choose(s))
+                    .key("export-choose")
+                    .label("Choose the file")))
+        .required();
   }
 
-  private Form.Field folderField(State s, boolean busy) {
+  private static String title(Dump.Content content) {
+    return switch (content) {
+      case STRUCTURE_AND_DATA -> "Structure and data";
+      case STRUCTURE -> "Structure only";
+      case DATA -> "Data only, of the tables";
+    };
+  }
+
+  // How far the export is, or how it ended; and what of the snapshot an engine cannot keep.
+  private El statusView(State s, List<Listed> all) {
     Theme t = Theme.CURRENT.get();
-    var names = planned().isEmpty() ? List.<String>of() : Export.fileNames(planned(), formatOr());
-    var help = names.isEmpty() ? null : writes(names);
-    var field = Form.field(
-        "Folder",
-        row()
-            .wFull()
-            .gap(t.space().s())
-            .child(label(folder == null ? "None chosen" : folder.toString())
-                .key("folder")
-                .grow(1))
-            .child(button(SECONDARY, "Choose…", busy ? null : () -> chooseFolder(s))
-                .key("choose-folder")
-                .label("Choose folder")));
-    return help == null ? field : field.help(help);
-  }
-
-  // The files that an export writes, the first three by name.
-  private static String writes(List<String> names) {
-    var named = names.size() > 3 ? names.subList(0, 3) : names;
-    var more = names.size() > 3 ? " and " + (names.size() - 3) + " more" : "";
-    return "Writes " + String.join(", ", named) + more
-        + ". A file of the same name is replaced once the new one is whole.";
-  }
-
-  // The format, or CSV's where the options cannot make one, for the names of the files.
-  private Format formatOr() {
-    try {
-      return format();
-    } catch (IllegalArgumentException _) {
-      return Format.Delimited.CSV;
+    El status = col().wFull().gap(t.space().s());
+    var checked = Set.copyOf(checked());
+    var tables = all.stream()
+        .filter(l -> l.item().kind() == Item.Kind.TABLE && checked.contains(l.item()))
+        .toList();
+    long outside = tables.stream().filter(l -> !l.consistent()).count();
+    if (content.data() && outside > 0) {
+      status.child(outsideView(outside));
     }
+    if (!checked.isEmpty() && noData()) {
+      status.child(label(
+              Label.Variant.MUTED,
+              "Data only writes the rows of tables and the values of sequences, and none of them"
+                  + " is checked.")
+          .wrapText()
+          .key("export-no-data"));
+    }
+    var triggered = objects == null ? List.<String>of() : triggered();
+    if (!triggered.isEmpty()) {
+      status.child(Callout.callout(
+              Callout.Kind.WARNING,
+              triggered.size() == 1
+                  ? "A table has triggers"
+                  : triggered.size() + " tables have triggers",
+              provider.displayName() + " cannot keep the triggers of "
+                  + String.join(", ", triggered)
+                  + " from firing for the rows read back, which would change them. Export them"
+                  + " with their structure, or uncheck them.")
+          .key("export-triggered"));
+    }
+    if (replacing != null && replacing.found()) {
+      status.child(replacingView(s));
+    }
+    if (exporting != null) {
+      status.child(progressView(tables, checked.size()));
+    } else {
+      status.child(endedView());
+    }
+    return status;
   }
 
-  // How the export ended: cancelled, or with the tables written.
-  private El outcome(int files, long written, boolean none) {
-    var where = folder == null ? "" : " in " + folder;
-    var summary = files + (files == 1 ? " table" : " tables") + ", " + ConsoleTab.rows(written)
-        + ", written" + where + ".";
-    if (cancelled) {
-      return Callout.callout(
-          Callout.Kind.WARNING,
-          "Export cancelled",
-          (files == 0 ? "No table was written." : summary)
-              + " The table it was writing left no file.");
-    }
+  // The file .sql was added to exists, and the system's dialog asked about another.
+  private El replacingView(State s) {
+    Theme t = Theme.CURRENT.get();
+    var name = String.valueOf(replacing.file().getFileName());
     return Callout.callout(
-        none ? Callout.Kind.SUCCESS : Callout.Kind.WARNING,
-        none ? "Exported" : "Exported with failures",
-        summary);
+            Callout.Kind.WARNING,
+            name + " exists already",
+            "The name chosen had no extension, so .sql was added to it. Export replaces " + name
+                + ".",
+            row()
+                .gap(t.space().s())
+                .child(button(SECONDARY, "Replace it", this::replace).key("export-replace"))
+                .child(button(SECONDARY, "Choose another…", () -> choose(s))
+                    .key("export-choose-another")))
+        .key("export-replacing");
   }
 
-  private El progress() {
-    Theme t = Theme.CURRENT.get();
-    var box = col().wFull().gap(t.space().s()).key("export-progress");
-    int total = plan.size();
-    if (running()) {
-      var table = at < total ? plan.get(at).name() : "";
-      box.child(Progress.labeled(
-              "Exporting " + table + " (" + (at + 1) + " of " + total + ")",
-              total == 0 ? 0 : (double) outcomes.size() / total,
-              ConsoleTab.rows(rows) + " written")
-          .wFull());
-    }
-    long written = 0;
-    var failed = new ArrayList<Outcome.Failed>();
-    int files = 0;
-    for (var outcome : outcomes) {
-      switch (outcome) {
-        case Outcome.Written w -> {
-          written += w.rows();
-          files++;
-        }
-        case Outcome.Failed f -> failed.add(f);
-      }
-    }
-    if (!running()) {
-      box.child(outcome(files, written, failed.isEmpty()).key("export-outcome"));
-    }
-    for (var f : failed) {
-      box.child(
-          Callout.callout(Callout.Kind.DANGER, f.table().name() + " was not exported", f.why()));
-    }
-    return box;
+  // Tables of an engine without transactions, as MyISAM.
+  private El outsideView(long outside) {
+    var text = "Their engine keeps no transactions, as MyISAM: their rows are read as they are at"
+        + " that moment, not as of the export's start";
+    return Callout.callout(
+            Callout.Kind.WARNING,
+            outside == 1
+                ? "A table is read outside the snapshot"
+                : outside + " tables are read outside the snapshot",
+            transaction
+                ? text + ", and where the file is read, a failure does not undo their rows."
+                : text + ".")
+        .key("export-inconsistent");
   }
 
-  /** The options of delimited text and line ends, which the import's dialog shares in part. */
-  static final class Options {
+  private El progressView(List<Listed> tables, int checked) {
+    var total = tables.stream().mapToLong(l -> l.rows().orElse(0)).sum();
+    long rows = rowsBefore + atRows;
+    var counted = content.data() && total > 0;
+    double fraction =
+        counted ? (double) rows / total : (double) objectsBefore / Math.max(1, checked);
+    var what = at == null ? "Starting the snapshot" : "Exporting " + at.shown();
+    var detail = counted
+        ? ConsoleTab.rows(rows) + " of about " + ConsoleTab.rows(total)
+        : objects(objectsBefore) + " of " + objects(checked);
+    return Progress.labeled(what, Math.min(1, fraction), detail).wFull().key("export-progress");
+  }
 
-    /** The delimiters of CSV that can be chosen; TSV has the tab. */
-    enum Delimiter {
-      COMMA(',', "Comma"),
-      SEMICOLON(';', "Semicolon"),
-      PIPE('|', "Pipe"),
-      TAB('\t', "Tab");
-
-      final char character;
-      final String label;
-
-      Delimiter(char character, String label) {
-        this.character = character;
-        this.label = label;
-      }
+  // How the last export ended; null before one.
+  private El endedView() {
+    if (exported != null) {
+      var written = exported.written();
+      return Callout.callout(
+              Callout.Kind.SUCCESS,
+              "Exported",
+              objects(written.objects())
+                  + (exported.content().data() ? " and " + ConsoleTab.rows(written.rows()) : "")
+                  + " to " + written.file() + ", " + Format.BYTES.text(written.bytes()) + ".")
+          .key("export-done");
     }
-
-    Delimiter delimiter = Delimiter.COMMA;
-    char quote = '"';
-    Format.Quoting quoting = Format.Quoting.AS_NEEDED;
-    boolean header = true;
-    String nullText = "";
-    Encoding encoding = Encoding.UTF_8;
-    LineEnd lineEnd = LineEnd.CRLF;
-
-    Format.Delimited delimited(char delimiter) {
-      return new Format.Delimited(delimiter, quote, quoting, header, nullText, encoding, lineEnd);
+    if (failed != null) {
+      return Callout.callout(
+              Callout.Kind.DANGER,
+              "The export failed",
+              failed + "\nThe chosen file was left as it was.")
+          .key("export-failed");
     }
-
-    private List<Form.Entry> delimitedFields(ExportDialog d, boolean busy, boolean csv) {
-      var fields = new ArrayList<Form.Entry>();
-      if (csv) {
-        fields.add(Form.field(
-            "Delimiter",
-            Select.select(
-                    List.of(Delimiter.COMMA, Delimiter.SEMICOLON, Delimiter.PIPE),
-                    delimiter == Delimiter.TAB ? Delimiter.COMMA : delimiter,
-                    x -> x.label,
-                    d.delimiterMenu,
-                    busy ? null : x -> delimiter = x)
-                .key("delimiter")
-                .label("Delimiter")));
-      }
-      fields.add(Form.field(
-          "Header",
-          checkbox(header, "First row names the columns", busy ? null : () -> header = !header)
-              .key("header")));
-      fields.add(Form.field(
-          "Quote",
-          Select.select(
-                  List.of('"', '\''),
-                  quote,
-                  c -> c == '"' ? "Double quote \"" : "Single quote '",
-                  d.quoteMenu,
-                  busy ? null : c -> quote = c)
-              .key("quote")
-              .label("Quote")));
-      fields.add(Form.field(
-          "Quoting",
-          Select.select(
-                  List.of(Format.Quoting.values()),
-                  quoting,
-                  q -> q == Format.Quoting.ALL ? "Every value but NULL" : "Where needed",
-                  d.quotingMenu,
-                  busy ? null : q -> quoting = q)
-              .key("quoting")
-              .label("Quoting")));
-      fields.add(Form.field(
-              "NULL as",
-              TextField.textField(nullText, "Empty", busy ? null : v -> nullText = v)
-                  .key("null-text")
-                  .label("NULL as")
-                  .wFull())
-          .help("An unquoted value of this text is NULL; a text equal to it is quoted."));
-      fields.add(Form.field(
-          "Encoding",
-          Select.select(
-                  List.of(Encoding.values()),
-                  encoding,
-                  Encoding::label,
-                  d.encodingMenu,
-                  busy ? null : e -> encoding = e)
-              .key("encoding")
-              .label("Encoding")));
-      fields.add(lineEndField(d, busy));
-      return fields;
-    }
-
-    private Form.Field lineEndField(ExportDialog d, boolean busy) {
-      return Form.field(
-          "Line ends",
-          Select.select(
-                  List.of(LineEnd.values()),
-                  lineEnd,
-                  e -> e == LineEnd.CRLF ? "CRLF (Windows)" : "LF (Linux, macOS)",
-                  d.lineEndMenu,
-                  busy ? null : e -> lineEnd = e)
-              .key("line-ends")
-              .label("Line ends"));
-    }
+    return cancelled
+        ? Callout.callout(Callout.Kind.INFO, "Cancelled", "The chosen file was left as it was.")
+            .key("export-cancelled")
+        : null;
   }
 }

@@ -5,6 +5,7 @@ import static dev.hoori.db.core.connection.Capability.ERROR_POSITION;
 import static dev.hoori.db.core.connection.Capability.EXPLAIN;
 import static dev.hoori.db.core.connection.Capability.EXPLAIN_ANALYZE;
 import static dev.hoori.db.core.connection.Capability.EXPLAIN_JSON;
+import static dev.hoori.db.core.connection.Capability.IDENTITY_OVERRIDE;
 import static dev.hoori.db.core.connection.Capability.SCHEMAS;
 import static dev.hoori.db.core.connection.Capability.TRANSACTIONAL_DDL;
 import static dev.hoori.db.core.dialect.Reflection.call;
@@ -13,7 +14,9 @@ import static dev.hoori.db.core.dialect.Since.since;
 import static dev.hoori.db.core.dialect.Words.union;
 import static dev.hoori.db.core.dialect.Words.words;
 
+import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Database;
+import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.Provider;
@@ -22,19 +25,34 @@ import dev.hoori.db.core.data.PostgreSqlRows;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.data.RowsDialect;
 import dev.hoori.db.core.driver.Driver;
+import dev.hoori.db.core.dump.DumpDialect;
+import dev.hoori.db.core.dump.PostgreSqlDump;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Transaction;
+import dev.hoori.db.core.log.Journal;
+import dev.hoori.db.core.log.Outcome;
+import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.monitor.ServerSession;
+import dev.hoori.db.core.query.Query;
+import dev.hoori.db.core.query.QueryException;
+import java.io.IOException;
+import java.io.Reader;
+import java.lang.reflect.InvocationTargetException;
+import java.math.BigDecimal;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /** PostgreSQL, with pgjdbc. */
 public final class PostgreSql implements Dialect {
@@ -48,16 +66,22 @@ public final class PostgreSql implements Dialect {
       ERROR_POSITION, always(),
       EXPLAIN, always("EXPLAIN "),
       EXPLAIN_JSON, since(9, 0, 0, "EXPLAIN (FORMAT JSON) "),
-      EXPLAIN_ANALYZE, since(7, 2, 0, "EXPLAIN ANALYZE "));
+      EXPLAIN_ANALYZE, since(7, 2, 0, "EXPLAIN ANALYZE "),
+      IDENTITY_OVERRIDE, since(10, 0, 0, null));
   private final Driver driver = new Driver("org.postgresql", "postgresql", "org.postgresql.Driver");
   private final ConnectDialect connecting = new Connect();
   private final CatalogDialect catalog = new Catalog();
   private final ErrorDialect errors = new Errors();
   private final PlanDialect plan = new Plan();
+  private final RoutineDialect routines = new PostgreSqlRoutines();
   private final SyntaxDialect syntax = new Syntax();
+  private final ClientDialect client = new Client();
   private final SessionDialect session = new Session();
   private final RowsDialect rows = new PostgreSqlRows();
+  private final DumpDialect dump = new PostgreSqlDump();
   private final MonitorDialect monitor = new Monitor();
+  private final TransferDialect transfer = new Transfer();
+  private final FindDialect find = new Find();
 
   private PostgreSql() {}
 
@@ -112,8 +136,18 @@ public final class PostgreSql implements Dialect {
   }
 
   @Override
+  public RoutineDialect routines() {
+    return routines;
+  }
+
+  @Override
   public SyntaxDialect syntax() {
     return syntax;
+  }
+
+  @Override
+  public ClientDialect client() {
+    return client;
   }
 
   @Override
@@ -129,6 +163,111 @@ public final class PostgreSql implements Dialect {
   @Override
   public MonitorDialect monitor() {
     return monitor;
+  }
+
+  @Override
+  public TransferDialect transfer() {
+    return transfer;
+  }
+
+  // psql, and pgjdbc's copy API.
+  static final class Client implements ClientDialect {
+
+    // pg_dump since 17.6 writes these around a dump: they have psql refuse the meta-commands
+    // between them, which a run of a file never runs anyway.
+    private static final Set<String> SKIPPED = Set.of("restrict", "unrestrict");
+
+    @Override
+    public boolean backslashCommands() {
+      return true;
+    }
+
+    @Override
+    public Set<String> skippedCommands() {
+      return SKIPPED;
+    }
+
+    // BEGIN, START TRANSACTION, COMMIT and END, ABORT and ROLLBACK, but to a savepoint, and
+    // PREPARE TRANSACTION, which ends it as well.
+    @Override
+    public boolean controlsTransaction(List<String> words) {
+      if (words.isEmpty()) {
+        return false;
+      }
+      return switch (words.getFirst()) {
+        case "begin", "start", "commit", "end", "abort" -> true;
+        case "rollback" -> !words.contains("to");
+        case "prepare" -> words.size() > 1 && words.get(1).equals("transaction");
+        default -> false;
+      };
+    }
+
+    // Only a statement that ends the transaction commits it.
+    @Override
+    public boolean commitsImplicitly(List<String> words) {
+      return false;
+    }
+
+    // A procedure that a CALL runs in a transaction block cannot commit, nor can a DO block.
+    @Override
+    public boolean mayEndUnseen(List<String> words) {
+      return false;
+    }
+
+    // Its LOCK TABLE holds until the transaction ends, which commits nothing by itself.
+    @Override
+    public TableLocks tableLocks(List<String> words) {
+      return TableLocks.KEEPS;
+    }
+
+    // COPY … FROM STDIN, as psql reads it: the first FROM names the source, and a later one is
+    // of its WHERE.
+    @Override
+    public boolean copiesFromClient(String first, Supplier<List<String>> words) {
+      if (!first.equals("copy")) {
+        return false;
+      }
+      var all = words.get();
+      int from = all.indexOf("from");
+      return from >= 0 && from + 1 < all.size() && all.get(from + 1).equals("stdin");
+    }
+
+    @Override
+    public String endOfRows() {
+      return "\\.";
+    }
+
+    @Override
+    public long copyIn(Connection connection, String sql, Reader rows)
+        throws SQLException, IOException {
+      try {
+        var manager = call(connection, "getCopyAPI");
+        return (Long) manager
+            .getClass()
+            .getMethod("copyIn", String.class, Reader.class)
+            .invoke(manager, sql, rows);
+      } catch (InvocationTargetException e) {
+        switch (e.getCause()) {
+          case SQLException failure -> throw failure;
+          case IOException failure -> throw failure;
+          case RuntimeException failure -> throw failure;
+          case Error failure -> throw failure;
+          default -> throw new SQLException(e.getCause());
+        }
+      } catch (ReflectiveOperationException e) {
+        throw new SQLException("This version of pgjdbc has no copy API: " + e.getMessage(), e);
+      }
+    }
+  }
+
+  @Override
+  public FindDialect find() {
+    return find;
+  }
+
+  @Override
+  public DumpDialect dump() {
+    return dump;
   }
 
   // pgjdbc.
@@ -379,13 +518,14 @@ public final class PostgreSql implements Dialect {
 
     // Key columns only (up to indnkeyatts, omitting INCLUDE columns); ordinary columns use their
     // unquoted attname while expression key parts (attnum = 0) come from pg_get_indexdef, as text,
-    // which a name would cut at 63 bytes. Not yet valid indexes count, as psql's \d shows them.
+    // which a name would cut at 63 bytes. Not yet valid indexes count, as psql's \d shows them,
+    // but as partial ones do, a unique one of them names not every row once.
     @Override
     public String indexes() {
       return "SELECT ic.relname,"
           + " COALESCE(a.attname::pg_catalog.text,"
           + " pg_catalog.pg_get_indexdef(i.indexrelid, k.pos::pg_catalog.int4, true)),"
-          + " i.indisunique, i.indisprimary"
+          + " i.indisunique, i.indisprimary, i.indpred IS NOT NULL OR NOT i.indisvalid"
           + " FROM pg_catalog.pg_index i"
           + " JOIN pg_catalog.pg_class c ON c.oid" + EQ + "i.indrelid"
           + JOIN_SCHEMA
@@ -628,6 +768,12 @@ public final class PostgreSql implements Dialect {
       return false;
     }
 
+    // As psql reads them since PostgreSQL 14, which has them.
+    @Override
+    public boolean atomicBodies() {
+      return true;
+    }
+
     @Override
     public boolean userVariables() {
       return false;
@@ -662,6 +808,126 @@ public final class PostgreSql implements Dialect {
     @Override
     public Set<String> passwordWords() {
       return Set.of("PASSWORD");
+    }
+  }
+
+  // Every value travels as the server writes it, and pgjdbc binds it as of no type, which the
+  // server reads as a value of the column it goes into or is compared with.
+  static final class Transfer implements TransferDialect {
+
+    @Override
+    public Carry carry(Column column) {
+      return Carry.TEXT;
+    }
+
+    @Override
+    public String read(Column column, String name) {
+      return "CAST(" + name + " AS pg_catalog.text)";
+    }
+
+    @Override
+    public void bind(PreparedStatement statement, int index, Object value) throws SQLException {
+      switch (value) {
+        case null -> statement.setNull(index, Types.OTHER);
+        case String text -> statement.setObject(index, text, Types.OTHER);
+        case BigDecimal number -> statement.setBigDecimal(index, number);
+        case byte[] bytes -> statement.setBytes(index, bytes);
+        default -> throw new IllegalArgumentException("No value to copy: " + value.getClass());
+      }
+    }
+
+    // A float written with as many digits as name it, also before PostgreSQL 12 wrote them so,
+    // and money as the C locale writes it, which each server has, as the text of money depends on
+    // the session's monetary locale, which may be another on the other server.
+    @Override
+    public List<String> prepare() {
+      return List.of("SET extra_float_digits = 3", "SET lc_monetary = 'C'");
+    }
+
+    // Which every version has, saying NEVER before PostgreSQL 12.
+    @Override
+    public String generated() {
+      return "SELECT column_name FROM information_schema.columns"
+          + " WHERE table_schema = ? AND table_name = ? AND is_generated = 'ALWAYS'";
+    }
+
+    // The moment its server started, which no other shares, as a number that no session's zone
+    // writes otherwise, and the database.
+    @Override
+    public String identity() {
+      return "SELECT pg_catalog.date_part('epoch', pg_catalog.pg_postmaster_start_time()),"
+          + " pg_catalog.current_database()";
+    }
+
+    @Override
+    public Optional<String> statementLimit() {
+      return Optional.empty();
+    }
+
+    @Override
+    public String insertInto(String table, List<String> columns, boolean overriding) {
+      return "INSERT INTO " + table + " (" + String.join(", ", columns) + ")"
+          + (overriding ? " OVERRIDING SYSTEM VALUE" : "") + " VALUES";
+    }
+
+    // Each sequence of a column copied into, of an identity or a serial, moved to the column's
+    // highest value, or its lowest where the sequence counts down, where that is within its bounds
+    // and its next value is not past it already: its next value is the one after.
+    @Override
+    public void written(Connection connection, Provider provider, Table table, List<String> columns)
+        throws QueryException {
+      var qualified = Rows.qualified(provider, table);
+      var sql = "SELECT a.attname, pg_catalog.pg_get_serial_sequence(?, a.attname)"
+          + " FROM pg_catalog.pg_attribute a"
+          + " WHERE a.attrelid OPERATOR(pg_catalog.=) CAST(? AS pg_catalog.regclass)"
+          + " AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped";
+      record Sequence(String column, String name) {}
+      var sequences = Journal.sql(
+          provider,
+          Purpose.TRANSFER,
+          sql,
+          found -> Outcome.rows(found.size()),
+          () -> Query.run(connection, provider, sql, statement -> {
+            statement.setString(1, qualified);
+            statement.setString(2, qualified);
+            var found = new ArrayList<Sequence>();
+            try (var rows = statement.executeQuery()) {
+              while (rows.next()) {
+                if (rows.getString(2) != null && columns.contains(rows.getString(1))) {
+                  found.add(new Sequence(rows.getString(1), rows.getString(2)));
+                }
+              }
+            }
+            return found;
+          }));
+      for (var sequence : sequences) {
+        var column = provider.quote(sequence.column());
+        var up = "p.seqincrement OPERATOR(pg_catalog.>) 0";
+        var set = "SELECT pg_catalog.setval(s.id, x.m)"
+            + " FROM (SELECT CAST(? AS pg_catalog.regclass) AS id) s"
+            + " JOIN pg_catalog.pg_sequence p ON p.seqrelid OPERATOR(pg_catalog.=) s.id"
+            + " CROSS JOIN LATERAL (SELECT pg_catalog.pg_sequence_last_value(s.id) AS v) l"
+            + " CROSS JOIN (SELECT pg_catalog.max(" + column + ") AS hi, pg_catalog.min(" + column
+            + ") AS lo FROM " + qualified + ") b"
+            + " CROSS JOIN LATERAL (SELECT CASE WHEN " + up + " THEN b.hi ELSE b.lo END AS m) x"
+            + " WHERE x.m OPERATOR(pg_catalog.>=) p.seqmin AND x.m OPERATOR(pg_catalog.<=) p.seqmax"
+            + " AND CASE WHEN " + up
+            + " THEN x.m OPERATOR(pg_catalog.>) l.v"
+            + " OR l.v IS NULL AND x.m OPERATOR(pg_catalog.>=) p.seqstart"
+            + " ELSE x.m OPERATOR(pg_catalog.<) l.v"
+            + " OR l.v IS NULL AND x.m OPERATOR(pg_catalog.<=) p.seqstart END";
+        Journal.sql(
+            provider,
+            Purpose.TRANSFER,
+            set,
+            moved -> Outcome.rows(moved ? 1 : 0),
+            () -> Query.run(connection, provider, set, statement -> {
+              statement.setString(1, sequence.name());
+              try (var rows = statement.executeQuery()) {
+                return rows.next();
+              }
+            }));
+      }
     }
   }
 
@@ -930,6 +1196,179 @@ public final class PostgreSql implements Dialect {
       }
       var shown = host.indexOf(':') >= 0 ? "[" + host + "]" : host;
       return none ? shown : shown + ":" + port;
+    }
+  }
+
+  static final class Find implements FindDialect {
+
+    private static final String EQ = Catalog.EQ;
+    private static final String NE = " OPERATOR(pg_catalog.<>) ";
+
+    // The schema n, by the parameter or as one that is not the system's, as schemas() tells them.
+    private static String in(Scope scope) {
+      return switch (scope) {
+        case CONTAINER -> "n.nspname" + EQ + "?";
+        case USER_SCHEMAS ->
+          "pg_catalog.left(n.nspname, 3)" + NE + "'pg_' AND n.nspname" + NE
+              + "'information_schema'";
+      };
+    }
+
+    // The relation c is one the catalog lists, in the schema n of the scope, with what the joins
+    // add.
+    private static String relations(Scope scope, String joins) {
+      return "FROM pg_catalog.pg_class c" + Catalog.JOIN_SCHEMA + joins + " WHERE c.relkind"
+          + Catalog.PG_KINDS + " AND " + in(scope);
+    }
+
+    // A size of what holds rows: a table, also a partition, and a materialized view; never
+    // analyzed, as reltuples says with -1 or, before PostgreSQL 14, with 0 pages, none. A
+    // partition's rows are read with its table's where that is in the scope too: in a database
+    // always, as both are in schemas of the user's, in a schema where the table is in the same one.
+    @Override
+    public String tables(Scope scope) {
+      var parent = switch (scope) {
+        case CONTAINER ->
+          " AND EXISTS (SELECT FROM pg_catalog.pg_inherits i"
+              + " JOIN pg_catalog.pg_class t ON t.oid" + EQ + "i.inhparent"
+              + " WHERE i.inhrelid" + EQ + "c.oid AND t.relnamespace" + EQ + "c.relnamespace)";
+        case USER_SCHEMAS -> "";
+      };
+      return """
+          SELECT n.nspname, c.relname, c.relkind,
+            CASE WHEN c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p,m}'::pg_catalog."char"[])
+              AND c.reltuples OPERATOR(pg_catalog.>=) 0 AND c.relpages OPERATOR(pg_catalog.>) 0
+              THEN CAST(c.reltuples AS pg_catalog.int8) END,
+            CASE WHEN c.relkind OPERATOR(pg_catalog.=) ANY ('{r,m}'::pg_catalog."char"[])
+              THEN pg_catalog.pg_table_size(c.oid) END,
+            c.relispartition%s
+          %s
+          ORDER BY n.nspname, c.relname""".formatted(parent, relations(scope, ""));
+    }
+
+    // The type a domain is over, through a domain over a domain: the end of its chain, with the
+    // modifier the last domain gave it; an enum's as text, which is how it is compared.
+    private static final String DOMAIN_BASE = """
+        WITH RECURSIVE d (base, typmod) AS (
+          SELECT t.typbasetype, t.typtypmod
+          UNION ALL SELECT b.typbasetype, b.typtypmod FROM pg_catalog.pg_type b
+            JOIN d ON b.oid OPERATOR(pg_catalog.=) d.base
+            WHERE b.typtype OPERATOR(pg_catalog.=) 'd')
+        SELECT CASE WHEN b.typtype OPERATOR(pg_catalog.=) 'e' THEN 'text'
+            ELSE pg_catalog.format_type(d.base, d.typmod) END
+          FROM d JOIN pg_catalog.pg_type b ON b.oid OPERATOR(pg_catalog.=) d.base
+          WHERE b.typtype OPERATOR(pg_catalog.<>) 'd'""";
+
+    @Override
+    public String columns(Scope scope) {
+      return """
+          SELECT n.nspname, c.relname, a.attname,
+            CASE WHEN t.typtype OPERATOR(pg_catalog.=) 'e' THEN 'text'
+              WHEN t.typtype OPERATOR(pg_catalog.=) 'd' THEN (%s)
+              ELSE pg_catalog.format_type(a.atttypid, a.atttypmod) END
+          %s
+            AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped
+          ORDER BY n.nspname, c.relname, a.attnum""".formatted(
+              DOMAIN_BASE,
+              relations(
+                  scope,
+                  " JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) c.oid"
+                      + " JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) a.atttypid"));
+    }
+
+    @Override
+    public String views(Scope scope) {
+      return """
+          SELECT n.nspname, c.relname, pg_catalog.pg_get_viewdef(c.oid)
+          FROM pg_catalog.pg_class c%s
+          WHERE c.relkind OPERATOR(pg_catalog.=) ANY ('{v,m}'::pg_catalog."char"[]) AND %s
+          ORDER BY n.nspname, c.relname""".formatted(Catalog.JOIN_SCHEMA, in(scope));
+    }
+
+    // Functions and procedures, not aggregates or window functions, which have no text of their
+    // own; those an extension made are the extension's.
+    @Override
+    public String routines(Scope scope) {
+      return """
+          SELECT n.nspname, p.proname, p.prokind, pg_catalog.pg_get_functiondef(p.oid)
+          FROM pg_catalog.pg_proc p
+          JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) p.pronamespace
+          WHERE p.prokind OPERATOR(pg_catalog.=) ANY ('{f,p}'::pg_catalog."char"[]) AND %s
+            AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d
+              WHERE d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_proc'::pg_catalog.regclass
+              AND d.objid OPERATOR(pg_catalog.=) p.oid AND d.deptype OPERATOR(pg_catalog.=) 'e')
+          ORDER BY n.nspname, p.proname, p.oid""".formatted(in(scope));
+    }
+
+    @Override
+    public String triggers(Scope scope) {
+      return """
+          SELECT n.nspname, c.relname, t.tgname, pg_catalog.pg_get_triggerdef(t.oid, true)
+          FROM pg_catalog.pg_trigger t
+          JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) t.tgrelid%s
+          WHERE NOT t.tgisinternal AND %s
+          ORDER BY n.nspname, c.relname, t.tgname""".formatted(Catalog.JOIN_SCHEMA, in(scope));
+    }
+
+    private static final Set<String> TEXTS = Set.of(
+        "text",
+        "character varying",
+        "character",
+        "name",
+        "\"char\"",
+        "citext",
+        "bpchar",
+        "varchar");
+    private static final String OID = "oid";
+    private static final String REAL = "real";
+    private static final Set<String> NUMBERS =
+        Set.of("smallint", "integer", "bigint", "numeric", OID);
+
+    // As format_type writes it, with a length or precision in parentheses; an array is other.
+    @Override
+    public Holds holds(String type) {
+      if (type.endsWith("]")) {
+        return Holds.OTHER;
+      }
+      var base = base(type);
+      if (TEXTS.contains(base)) {
+        return Holds.TEXT;
+      }
+      if (NUMBERS.contains(base)) {
+        return Holds.NUMBER;
+      }
+      return switch (base) {
+        case "double precision" -> Holds.DOUBLE;
+        case REAL -> Holds.FLOAT;
+        default -> Holds.OTHER;
+      };
+    }
+
+    private static String base(String type) {
+      int at = type.indexOf('(');
+      return (at < 0 ? type : type.substring(0, at)).strip();
+    }
+
+    // In the database's collation, which is deterministic: a column's may not be, and then = goes
+    // by it whatever the case asked, and ILIKE and regular expressions refuse it.
+    @Override
+    public String asText(String column, Holds holds) {
+      return cast(column, "pg_catalog.text") + " COLLATE pg_catalog.\"default\"";
+    }
+
+    // An oid as a bigint, as no operator compares it with a numeric; a real as one, which the
+    // numeric would be compared as a double with.
+    @Override
+    public String equalNumber(String column, String type, String number) {
+      return switch (base(type)) {
+        case OID -> cast(column, "pg_catalog.int8") + EQ + number;
+        case REAL -> column + EQ + cast(number, "pg_catalog.float4");
+        default -> column + EQ + number;
+      };
+    }
+
+    private static String cast(String expression, String type) {
+      return "CAST(" + expression + " AS " + type + ")";
     }
   }
 }

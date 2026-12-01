@@ -495,9 +495,13 @@ final class LogPanel {
       case CHANGES -> "Changes";
       case ESTIMATE -> "Estimate";
       case STATEMENT -> "Console";
+      case FILE -> "File";
       case TRANSACTION -> "Transaction";
       case SESSION -> "Session";
       case MONITOR -> "Monitor";
+      case TRANSFER -> "Copy";
+      case DEFINITION -> "Definition";
+      case SEARCH -> "Find";
       case EXPORT -> "Export";
       case IMPORT -> "Import";
     };

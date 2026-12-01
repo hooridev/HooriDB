@@ -309,6 +309,13 @@ public final class PostgreSqlRows extends RowsDialect {
     };
   }
 
+  // The type's output function's text, as anyText() reads it, in the collation of bytes, whose
+  // order is that of the code points in a database of UTF8.
+  @Override
+  String textOrder(String column) {
+    return "pg_catalog.concat(" + column + ") COLLATE pg_catalog.\"C\"";
+  }
+
   @Override
   String keyEquality() {
     return "OPERATOR(pg_catalog.=)";
@@ -325,8 +332,51 @@ public final class PostgreSqlRows extends RowsDialect {
     }
   }
 
+  // One block, so that it runs alike from a script, for each sequence of an identity or serial
+  // column: moved to the column's highest value, or its lowest where the sequence counts down,
+  // where that is within its bounds and its next value is not past it already, so that its next
+  // value is the one after, as a copy of rows moves them.
   @Override
-  String literal(Object value) {
+  List<String> afterWrites(Provider provider, Table table) {
+    var named = literal(Rows.qualified(provider, table));
+    var body = """
+        DECLARE
+          c record;
+          m bigint;
+        BEGIN
+          FOR c IN
+            SELECT a.attname, s.id, p.seqincrement OPERATOR(pg_catalog.>) 0 AS up, p.seqmin,
+              p.seqmax, p.seqstart, pg_catalog.pg_sequence_last_value(s.id) AS v
+            FROM pg_catalog.pg_attribute a
+            CROSS JOIN LATERAL (SELECT CAST(pg_catalog.pg_get_serial_sequence(%1$s, a.attname)
+              AS pg_catalog.regclass) AS id) s
+            JOIN pg_catalog.pg_sequence p ON p.seqrelid OPERATOR(pg_catalog.=) s.id
+            WHERE a.attrelid OPERATOR(pg_catalog.=) CAST(%1$s AS pg_catalog.regclass)
+            AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped
+          LOOP
+            EXECUTE pg_catalog.format('SELECT pg_catalog.%%s(%%I) FROM %%s',
+              CASE WHEN c.up THEN 'max' ELSE 'min' END, c.attname, %1$s) INTO m;
+            IF m OPERATOR(pg_catalog.>=) c.seqmin AND m OPERATOR(pg_catalog.<=) c.seqmax
+              AND (CASE WHEN c.up
+                THEN m OPERATOR(pg_catalog.>) c.v
+                  OR c.v IS NULL AND m OPERATOR(pg_catalog.>=) c.seqstart
+                ELSE m OPERATOR(pg_catalog.<) c.v
+                  OR c.v IS NULL AND m OPERATOR(pg_catalog.<=) c.seqstart END) THEN
+              PERFORM pg_catalog.setval(c.id, m);
+            END IF;
+          END LOOP;
+        END
+        """.formatted(named);
+    // A tag of the dollar quote that the table's name does not hold.
+    var tag = "$sequences$";
+    for (int n = 1; body.contains(tag); n++) {
+      tag = "$sequences" + n + "$";
+    }
+    return List.of("DO " + tag + "\n" + body + tag);
+  }
+
+  @Override
+  public String literal(Object value) {
     return switch (value) {
       case null -> "NULL";
       case Boolean truth -> truth.booleanValue() ? "TRUE" : "FALSE";
@@ -362,6 +412,13 @@ public final class PostgreSqlRows extends RowsDialect {
     return asText(column, field) + " ILIKE " + literal(pattern) + " ESCAPE '!'";
   }
 
+  // By bytes, as equalsExactly compares, which in LIKE match characters alike.
+  @Override
+  String likeExactly(String column, Field field, String pattern) {
+    return asText(column, field) + " COLLATE pg_catalog.\"C\" LIKE " + literal(pattern)
+        + " ESCAPE '!'";
+  }
+
   @Override
   String equalsIgnoringCase(String column, Field field, String value) {
     return "LOWER(" + asText(column, field) + ") = LOWER(" + literal(value) + ")";
@@ -376,6 +433,12 @@ public final class PostgreSqlRows extends RowsDialect {
   @Override
   String matches(String column, Field field, String expression) {
     return asText(column, field) + " ~* " + literal(expression);
+  }
+
+  // In the column's collation, whose classes of characters a pattern's [[:alpha:]] and \w are.
+  @Override
+  String matchesExactly(String column, Field field, String expression) {
+    return asText(column, field) + " ~ " + literal(expression);
   }
 
   // A number as an untyped literal, which the server reads as the column's type: a real, also
