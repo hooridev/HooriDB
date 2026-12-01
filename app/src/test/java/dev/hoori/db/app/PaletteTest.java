@@ -139,7 +139,8 @@ class PaletteTest {
         "Help: Nightly updates")) {
       assertFalse(all.contains(removed), all.toString());
     }
-    // Disabled in the menu, disabled here: no tab is open, and nothing is selected for a console.
+    // Disabled in the menu, disabled here: no tab is open, nothing is selected for a console, and
+    // no connection is open to find in.
     assertTrue(line(open, "label=\"File: New console\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: Server monitor\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: Run SQL file…\"").contains("disabled"), open);
@@ -239,7 +240,8 @@ class PaletteTest {
     assertTrue(mixed.contains("role=group label=\"" + GoTo.GROUP + "\""), mixed);
     assertFalse(mixed.contains(GoTo.UNREAD), mixed);
     var found = c.tree("found");
-    assertEquals(List.of("orders"), options(found), found);
+    // And after it a search for the text in the database selected in the tree.
+    assertEquals(List.of("orders", "Find “orders” in inventory"), options(found), found);
     assertFalse(found.contains(GoTo.UNREAD), found);
     assertEquals("orders", tabs(c.tree("end")));
     assertFalse(c.tree("end").contains("label=\"Command palette\""));
@@ -918,5 +920,91 @@ class PaletteTest {
             + "key 1 control\nframe\nadvance 1\nframe\nsnap table-focus-" + look + "\n",
         app,
         out);
+  }
+
+  @Test
+  void findWithoutAScopeAsksForAConnectionAndThenItsDatabaseOrSchema() throws Exception {
+    var app = connected();
+    c.run(app, FindTabTest.INVENTORY_ROW + PALETTE + "type \"file: find\"\nframe\nsnap command\n");
+    var command = c.tree("command");
+    assertFalse(line(command, "label=\"File: Find…\"").contains("disabled"), command);
+    c.run(app, "press role=option label=\"File: Find…\"\n" + SHOWN + "snap connections\n");
+    var connections = c.tree("connections");
+    assertTrue(
+        line(connections, "role=textbox").contains("label=\"" + FindIn.CONNECTION + "\""),
+        connections);
+    assertEquals(List.of("shop-prod", "inventory"), options(connections), connections);
+    assertTrue(option(connections, "shop-prod").contains("\"PostgreSQL\""), connections);
+    c.run(app, "type \"shop\"\nframe\nkey Enter\n" + SHOWN + "snap where\n");
+    var where = c.tree("where");
+    assertTrue(
+        line(where, "role=textbox").contains("label=\"Database or schema of shop-prod to search\""),
+        where);
+    // What the tree read: the databases and the schemas of shop, the system's last; the
+    // connection's own database highlighted first.
+    assertEquals(
+        List.of(
+            "shop",
+            "shop.public",
+            "shop.sales",
+            "analytics",
+            "postgres",
+            "shop.information_schema",
+            "shop.pg_catalog",
+            "shop.pg_toast",
+            "template0",
+            "template1"),
+        options(where),
+        where);
+    assertTrue(line(where, "role=option label=\"shop\"").contains("selected"), where);
+    c.run(app, "type \"sales\"\nframe\nkey Enter\n" + SHOWN + SETTLE + "snap opened\n");
+    var opened = c.tree("opened");
+    assertTrue(opened.contains("role=tab label=\"shop-prod: Find in shop.sales\""), opened);
+    assertFalse(opened.contains("label=\"Command palette\""), opened);
+  }
+
+  @Test
+  void itsKeysWithoutAScopeOpenThePaletteAtItsFirstStep() throws Exception {
+    var app = connected();
+    c.run(
+        app,
+        FindTabTest.INVENTORY_ROW + "key F control shift\n" + SHOWN + "snap asked\n"
+            + "type \"inv\"\nframe\nkey Enter\n" + SHOWN + "snap where\n");
+    var asked = c.tree("asked");
+    assertTrue(line(asked, "role=dialog").contains("label=\"Command palette\""), asked);
+    assertTrue(line(asked, "role=textbox").contains("label=\"" + FindIn.CONNECTION + "\""), asked);
+    var where = c.tree("where");
+    assertTrue(
+        line(where, "role=textbox").contains("label=\"Database of inventory to search\""), where);
+    assertEquals(
+        List.of("inventory", "information_schema", "mysql", "performance_schema"),
+        options(where),
+        where);
+    c.run(app, "key Enter\n" + SHOWN + SETTLE + "snap opened\n");
+    var opened = c.tree("opened");
+    assertTrue(opened.contains("role=tab label=\"inventory: Find in inventory\""), opened);
+  }
+
+  @Test
+  void aConnectionWhoseDatabasesTheTreeHasNotReadCannotBeChosen() throws Exception {
+    var app = c.app(SHOP, INVENTORY);
+    c.ready(app, SHOP, INVENTORY);
+    c.servers.fail("databases " + PG, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
+    c.run(
+        app,
+        START + open("inventory") + SETTLE + open("shop-prod") + SETTLE + FindTabTest.INVENTORY_ROW
+            + "key F control shift\n" + SHOWN + "snap asked\n");
+    var asked = c.tree("asked");
+    assertTrue(line(asked, "role=option label=\"shop-prod\"").contains("disabled"), asked);
+    assertTrue(option(asked, "shop-prod").contains("\"Its databases are not read\""), asked);
+    assertFalse(line(asked, "role=option label=\"inventory\"").contains("disabled"), asked);
+  }
+
+  @Test
+  void findIsDisabledWhileNoConnectionIsOpen() throws Exception {
+    var app = c.app(SHOP, INVENTORY);
+    c.run(app, START + "key F control shift\n" + SHOWN + "snap none\n");
+    assertFalse(c.tree("none").contains("label=\"Command palette\""), c.tree("none"));
+    assertTrue(app.state().finds(null).isEmpty());
   }
 }

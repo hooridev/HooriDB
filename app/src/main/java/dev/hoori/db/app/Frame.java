@@ -1240,9 +1240,9 @@ final class Frame {
                     .icon(Symbol.DOCUMENT),
                 Menu.item(
                         "Find…",
-                        find.isEmpty()
-                            ? null
-                            : () -> s.openFind(find.get().id(), find.get().scope(), group))
+                        find.isPresent()
+                            ? () -> s.openFind(find.get().id(), find.get().scope(), group)
+                            : !modal && FindIn.any(s) ? () -> FindIn.ask(s, group) : null)
                     .icon(Symbol.SEARCH)
                     .shortcut(Key.CONTROL | Key.SHIFT, "F"),
                 Menu.item(

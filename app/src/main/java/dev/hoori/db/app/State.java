@@ -1801,18 +1801,34 @@ final class State {
    * goes to the one it has, in whichever window.
    */
   void openFind(UUID id, Container scope, TabGroups.Group<Tab> group) {
+    openFind(id, scope, group, null);
+  }
+
+  /**
+   * As {@link #openFind(UUID, Container, TabGroups.Group)}, and with a text a search of its objects
+   * for it at once; null for none. The tab it has takes the text too, but not while it searches.
+   */
+  FindTab openFind(UUID id, Container scope, TabGroups.Group<Tab> group, String text) {
     if (profile(id) == null) {
-      return;
+      return null;
     }
     for (var each : tabs.groups()) {
       for (int i = 0; i < each.tabs().size(); i++) {
         if (each.tabs().get(i) instanceof FindTab x && x.id.equals(id) && x.scope.equals(scope)) {
           tabs.select(each, i);
-          return;
+          if (text != null) {
+            x.findObjects(this, text);
+          }
+          return x;
         }
       }
     }
-    tabs.add(group, group.tabs().size(), new FindTab(this, id, scope));
+    var find = new FindTab(this, id, scope, text == null ? "" : text);
+    tabs.add(group, group.tabs().size(), find);
+    if (text != null) {
+      find.findObjects(this, text);
+    }
+    return find;
   }
 
   /** The searches of every window, of the connection or of all where it is null. */
@@ -1833,7 +1849,9 @@ final class State {
 
   /**
    * What Find searches from the window of these tabs: in the main window the schema or database of
-   * the node selected in the tree, else that of the window's active tab; empty for none.
+   * the node selected in the tree, or the database of the connection selected, else that of the
+   * window's active tab; empty for none. What is not a table's or Find's own is of a connected
+   * connection alone.
    */
   Optional<FindScope> findScope(TabGroups.Group<Tab> group) {
     if (group == tabs.main().active() && selected != null) {
@@ -1842,17 +1860,87 @@ final class State {
         case Node.OfDatabase n -> n.database();
         case Node.OfTable n -> n.table().container();
         case Node.OfColumn n -> n.column().table().container();
+        case Node.ForeignKeys n -> n.table().container();
+        case Node.KeyGroup n -> n.table().container();
+        case Node.OfKey n -> n.table().container();
+        case Node.Indexes n -> n.table().container();
+        case Node.OfIndex n -> n.table().container();
+        case Node.OfRoutines n -> n.container();
+        case Node.OfRoutine n -> n.routine().container();
+        case Node.Connection n -> {
+          var found = findScope(n.id(), ownDatabase(n.id()), "");
+          yield found == null ? null : found.scope();
+        }
         default -> null;
       };
       if (scope != null) {
         return Optional.of(new FindScope(selected.id(), scope));
       }
     }
-    return switch (group.activeTab()) {
-      case TableTab x -> Optional.of(new FindScope(x.id, x.table.container()));
-      case FindTab x -> Optional.of(new FindScope(x.id, x.scope));
-      case null, default -> Optional.empty();
-    };
+    return Optional.ofNullable(
+        switch (group.activeTab()) {
+          case TableTab x -> new FindScope(x.id, x.table.container());
+          case FindTab x -> new FindScope(x.id, x.scope);
+          case ConsoleTab x when x.id != null -> findScope(x.id, x.database, "");
+          case ViewTab x -> findScope(x.id, x.container);
+          case RoutineTab x -> findScope(x.id, x.container);
+          case SyncTab x -> findScope(x.id, x.table.container());
+          case TransferTab x ->
+            x.source.id == null
+                ? null
+                : findScope(
+                    x.source.id,
+                    x.source.database.isEmpty() ? ownDatabase(x.source.id) : x.source.database,
+                    x.source.schema);
+          case MonitorTab x -> findScope(x.id, ownDatabase(x.id), "");
+          case null, default -> null;
+        });
+  }
+
+  /** The scope of a connected connection; null where it is not connected. */
+  private FindScope findScope(UUID id, Container scope) {
+    return scope != null && catalog.connected(id) ? new FindScope(id, scope) : null;
+  }
+
+  /**
+   * The database, or its schema where one is named, of a connected connection, as the tree read
+   * it where it did; null where it is not connected or no database is named.
+   */
+  private FindScope findScope(UUID id, String database, String schema) {
+    if (database == null || database.isBlank() || !catalog.connected(id)) {
+      return null;
+    }
+    var of = catalog.databasesRead(id).stream()
+        .filter(d -> d.name().equals(database))
+        .findFirst()
+        .orElse(new Database(database, false));
+    if (schema.isEmpty()) {
+      return new FindScope(id, of);
+    }
+    return new FindScope(
+        id,
+        catalog.schemas(id, of).stream()
+            .filter(x -> x.name().equals(schema))
+            .findFirst()
+            .orElse(new Schema(of, schema, false)));
+  }
+
+  /**
+   * The database a connection works in: the one its profile names, else the one it connected to
+   * where it reads one alone; empty for none.
+   */
+  private String ownDatabase(UUID id) {
+    var profile = profile(id);
+    if (profile == null) {
+      return "";
+    }
+    if (!profile.database().isBlank()) {
+      return profile.database();
+    }
+    var live = catalog.lives.get(id);
+    return live != null && live.phase instanceof Live.Connected c && c.database() != null
+        ? c.database()
+        : "";
   }
 
   /**
