@@ -389,6 +389,7 @@ final class SyncTab implements Tab {
   private static final String CHANGE = "change";
   private static final String DIFFERENCE = "difference";
   private static final String NOT_CONNECTED = "Not connected";
+  private static final String NOTHING_WRITTEN = "Nothing was written";
 
   // What the writing came to, of the rows for which the condition held, which a comparison after
   // reads again.
@@ -410,12 +411,12 @@ final class SyncTab implements Tab {
       }
       case Changes.Outcome.Missed _ ->
         problem = new Problem(
-            "Nothing was written",
+            NOTHING_WRITTEN,
             "A row of " + table(target) + " changed while the changes were written, so all was"
                 + " rolled back. Compare the tables again.");
       case Changes.Outcome.Refused _ ->
         problem = new Problem(
-            "Nothing was written",
+            NOTHING_WRITTEN,
             table(target) + " cannot take the changes all or nothing, as its storage keeps no"
                 + " transactions, or a value of its key is a moment in an hour that the"
                 + " session's zone repeats.");
@@ -618,7 +619,7 @@ final class SyncTab implements Tab {
       case QueryException e
       when Batches.brokeAConstraint(e) ->
         new Problem(
-            "Nothing was written",
+            NOTHING_WRITTEN,
             "A change broke a key or constraint of " + table(target) + ", so all was rolled back: "
                 + words(s, target, e.detail()) + " Two rows that are updated and swap a unique"
                 + " value meet one, as does a new row whose key the target has where the"
@@ -833,6 +834,25 @@ final class SyncTab implements Tab {
   /** The tab's content: the tables, how they pair, what was found, and the status line. */
   El view(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
+    El top = Card.toolbar("Compare data", null, actions(s));
+    El line = ConnectionColors.line(s.color(id));
+    var content = col()
+        .grow(1)
+        .minSize(0, 0)
+        .child(top)
+        .child(line == null ? Divider.divider() : line)
+        .child(tables(s, app, t).key("tables"));
+    var note = note();
+    if (note != null) {
+      content.child(col().padding(t.space().m()).shrink(0).child(note).key("note"));
+    }
+    body(s, app, t, content);
+    El status = Label.label(Label.Variant.MUTED, status()).key("status").ellipsis();
+    return content.child(Card.footer(status, footerEnd(s)).key("footer"));
+  }
+
+  // The toolbar's buttons: Cancel while something runs, and Compare.
+  private El[] actions(State s) {
     var actions = new ArrayList<El>();
     if (running != null) {
       boolean committing =
@@ -849,18 +869,11 @@ final class SyncTab implements Tab {
                 .icon(Symbol.ARROW_SYNC)
                 .state(running == Running.COMPARING ? Button.State.BUSY : Button.State.READY))
         .key("compare"));
-    El top = Card.toolbar("Compare data", null, actions.toArray(El[]::new));
-    El line = ConnectionColors.line(s.color(id));
-    var content = col()
-        .grow(1)
-        .minSize(0, 0)
-        .child(top)
-        .child(line == null ? Divider.divider() : line)
-        .child(tables(s, app, t).key("tables"));
-    var note = note();
-    if (note != null) {
-      content.child(col().padding(t.space().m()).shrink(0).child(note).key("note"));
-    }
+    return actions.toArray(El[]::new);
+  }
+
+  // Below the tables: what was found, what runs, or what to do first.
+  private void body(State s, App<State> app, Theme t, El content) {
     if (compared != null) {
       content.child(summary(s, t).key("found"));
       content.child(differences(s, app).key("differences"));
@@ -885,7 +898,10 @@ final class SyncTab implements Tab {
     } else {
       content.child(col().grow(1).key("nothing"));
     }
-    El status = Label.label(Label.Variant.MUTED, status()).key("status").ellipsis();
+  }
+
+  // The status line's end: what was said last, and the pages of differences.
+  private El[] footerEnd(State s) {
     var end = new ArrayList<El>();
     if (said != null) {
       end.add(Label.label(Label.Variant.MUTED, said).key("said"));
@@ -898,7 +914,7 @@ final class SyncTab implements Tab {
       end.add(button(GHOST, "Next page", idle && morePages() ? () -> nextPage(s) : null)
           .key("next-page"));
     }
-    return content.child(Card.footer(status, end.toArray(El[]::new)).key("footer"));
+    return end.toArray(El[]::new);
   }
 
   // The source, and the chooser of the target.
@@ -1142,51 +1158,12 @@ final class SyncTab implements Tab {
   private El differences(State s, App<State> app) {
     var pairing = compared.pairing();
     var shown = lines;
-    if (shown.isEmpty() && compared.from() > 0) {
-      return EmptyState.emptyState(
-          Symbol.ARROW_SYNC,
-          "No more differences",
-          String.format(
-              Locale.ROOT,
-              "The tables changed since the page before was read: %,d rows differ now. Go back"
-                  + " a page, or compare them again.",
-              compared.tally().differences()),
-          null);
-    }
     if (shown.isEmpty()) {
-      return EmptyState.emptyState(
-          Symbol.CHECKMARK_CIRCLE,
-          "The rows are equal",
-          "Every row of " + table.name() + " has a row of " + table(target) + " with the same"
-              + " key and the same values in the compared columns.",
-          null);
+      return noDifferences();
     }
     var columns = new ArrayList<DataGrid.Column>();
     Theme t = Theme.CURRENT.get();
-    var kept = compared.kept();
-    boolean idle = running == null;
-    columns.add(new DataGrid.Column(
-            "Apply",
-            2 * t.size().control(),
-            DataGrid.Align.LEFT,
-            false,
-            false,
-            row -> shown.get(row).first()
-                ? choice.takes(kept.get(shown.get(row).kept()).row()) ? "Yes" : "No"
-                : "")
-        .view(row -> {
-          var line = shown.get(row);
-          if (!line.first()) {
-            return null;
-          }
-          var chosen = kept.get(line.kept()).row();
-          return row()
-              .grow(1)
-              .center()
-              .child(Checkbox.checkbox(
-                      choice.takes(chosen), idle ? () -> choice = choice.flip(chosen) : null)
-                  .label("Apply " + key(pairing, chosen)));
-        }));
+    columns.add(applyColumn(pairing, shown, t));
     columns.add(new DataGrid.Column(
         "Row",
         6 * t.size().control(),
@@ -1226,6 +1203,61 @@ final class SyncTab implements Tab {
         .key("differences-grid")
         .label("Differences")
         .grow(1);
+  }
+
+  // In place of the grid where no difference is kept on this page.
+  private El noDifferences() {
+    if (compared.from() > 0) {
+      return EmptyState.emptyState(
+          Symbol.ARROW_SYNC,
+          "No more differences",
+          String.format(
+              Locale.ROOT,
+              "The tables changed since the page before was read: %,d rows differ now. Go back"
+                  + " a page, or compare them again.",
+              compared.tally().differences()),
+          null);
+    }
+    return EmptyState.emptyState(
+        Symbol.CHECKMARK_CIRCLE,
+        "The rows are equal",
+        "Every row of " + table.name() + " has a row of " + table(target) + " with the same"
+            + " key and the same values in the compared columns.",
+        null);
+  }
+
+  // Whether a difference is applied, on its first line, which a checkbox chooses.
+  private DataGrid.Column applyColumn(Pairing pairing, List<Line> shown, Theme t) {
+    var kept = compared.kept();
+    boolean idle = running == null;
+    return new DataGrid.Column(
+            "Apply",
+            2 * t.size().control(),
+            DataGrid.Align.LEFT,
+            false,
+            false,
+            row -> applied(shown.get(row), kept))
+        .view(row -> {
+          var line = shown.get(row);
+          if (!line.first()) {
+            return null;
+          }
+          var chosen = kept.get(line.kept()).row();
+          return row()
+              .grow(1)
+              .center()
+              .child(Checkbox.checkbox(
+                      choice.takes(chosen), idle ? () -> choice = choice.flip(chosen) : null)
+                  .label("Apply " + key(pairing, chosen)));
+        });
+  }
+
+  // The Apply column's text of a line: Yes or No on a difference's first line.
+  private String applied(Line line, List<Sync.Kept> kept) {
+    if (!line.first()) {
+      return "";
+    }
+    return choice.takes(kept.get(line.kept()).row()) ? "Yes" : "No";
   }
 
   // The columns before the compared ones: whether to apply, and what the line is.

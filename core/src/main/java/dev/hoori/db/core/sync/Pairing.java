@@ -130,39 +130,54 @@ public record Pairing(
         var key = names.stream()
             .map(name -> new Pair(indexOf(sourceColumns, name), targets.get(name)))
             .toList();
-        var columns = new ArrayList<Pair>();
-        var generated = new ArrayList<String>();
-        for (int i = 0; i < sourceColumns.size(); i++) {
-          var name = sourceColumns.get(i).name();
-          var at = targets.get(name);
-          if (at == null) {
-            continue;
-          }
-          var pair = new Pair(i, at);
-          if (targetGenerated.of(name) && !key.contains(pair)) {
-            generated.add(name);
-          } else {
-            columns.add(pair);
-          }
-        }
-        boolean overriding =
-            names.stream().anyMatch(name -> targetGenerated.identities().contains(name));
-        return new Paired(new Pairing(
-            source,
-            sourceColumns,
-            target,
-            targetColumns,
-            columns,
-            key,
-            mine.getKey(),
-            List.of(),
-            generated,
-            overriding));
+        return paired(
+            source, sourceColumns, target, targetColumns, targets, key, mine, targetGenerated);
       }
     }
     return new Unpaired(source.name() + " and " + target.name() + " share no primary key or"
         + " unique key of columns that are not null, by the columns' names, so their rows cannot"
         + " be paired.");
+  }
+
+  // The tables paired by the key, with the columns of the same names but those the target
+  // makes the values of, which are only named.
+  private static Paired paired(
+      Table source,
+      List<Column> sourceColumns,
+      Table target,
+      List<Column> targetColumns,
+      Map<String, Integer> targets,
+      List<Pair> key,
+      Map.Entry<String, List<String>> mine,
+      Generated targetGenerated) {
+    var columns = new ArrayList<Pair>();
+    var generated = new ArrayList<String>();
+    for (int i = 0; i < sourceColumns.size(); i++) {
+      var name = sourceColumns.get(i).name();
+      var at = targets.get(name);
+      if (at == null) {
+        continue;
+      }
+      var pair = new Pair(i, at);
+      if (targetGenerated.of(name) && !key.contains(pair)) {
+        generated.add(name);
+      } else {
+        columns.add(pair);
+      }
+    }
+    boolean overriding =
+        mine.getValue().stream().anyMatch(name -> targetGenerated.identities().contains(name));
+    return new Paired(new Pairing(
+        source,
+        sourceColumns,
+        target,
+        targetColumns,
+        columns,
+        key,
+        mine.getKey(),
+        List.of(),
+        generated,
+        overriding));
   }
 
   // The keys whose values name each row once: the primary key, then each unique key of columns
@@ -361,7 +376,7 @@ public record Pairing(
     return switch (difference) {
       case Difference.OnlyInSource(var row) -> values(row, sourceKey());
       case Difference.OnlyInTarget(var row) -> values(row, targetKey());
-      case Difference.Different(var row, var _, var _) -> values(row, sourceKey());
+      case Difference.Different different -> values(different.source(), sourceKey());
     };
   }
 

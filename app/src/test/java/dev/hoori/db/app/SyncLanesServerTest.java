@@ -54,7 +54,7 @@ class SyncLanesServerTest {
     var source = table(provider, "sync_lane_source_" + suffix);
     var target = table(provider, "sync_lane_target_" + suffix);
     var setup = ServersServerTest.open(server);
-    try (AutoCloseable _ = setup::close;
+    try (var _ = (AutoCloseable) setup::close;
         var _ = dropping(setup, provider, source, target)) {
       run(
           setup,
@@ -109,7 +109,7 @@ class SyncLanesServerTest {
         ? "integer GENERATED ALWAYS AS (id * 2) STORED"
         : "integer AS (id * 2) STORED";
     var setup = ServersServerTest.open(server);
-    try (AutoCloseable _ = setup::close;
+    try (var _ = (AutoCloseable) setup::close;
         var _ = dropping(setup, provider, source, target)) {
       run(
           setup,
@@ -182,7 +182,7 @@ class SyncLanesServerTest {
     var target = table(provider, "sync_script_target_" + suffix);
     var moment = provider == Provider.POSTGRESQL ? "timestamptz" : "timestamp(6)";
     var setup = ServersServerTest.open(server);
-    try (AutoCloseable _ = setup::close;
+    try (var _ = (AutoCloseable) setup::close;
         var _ = dropping(setup, provider, source, target)) {
       run(
           setup,
