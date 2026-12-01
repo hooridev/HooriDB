@@ -1547,6 +1547,9 @@ final class CatalogTree {
         Callout.Kind.DANGER, trouble.title(), trouble.text(), actions.toArray(El[]::new));
   }
 
+  /** The item of a connection's and a database's menu that opens Run SQL file. */
+  static final String FILE_RUN = "Run SQL file…";
+
   /** The context menu of the selected node. */
   List<Menu.Item> items(State s, Node node) {
     if (node == null) {
@@ -1598,6 +1601,8 @@ final class CatalogTree {
             Menu.item(
                     "Server monitor", () -> s.openMonitor(n.id(), s.tabs.main().active()))
                 .icon(Symbol.SERVER),
+            Menu.item(FILE_RUN, s.canRunFile(n.id()) ? () -> s.openFileRun(n.id(), "") : null)
+                .icon(Symbol.DOCUMENT),
             Menu.separator(),
             Menu.item("Disconnect", active(n.id()) ? () -> disconnect(s, n.id()) : null)
                 .icon(Symbol.PLUG_DISCONNECTED),
@@ -1621,9 +1626,18 @@ final class CatalogTree {
             refresh,
             copy);
       case Node.OfDatabase(var id, var database) ->
-        exportable(s, id, database, connected, find(s, id, database), refresh, copy);
+        exportable(
+            s,
+            id,
+            database,
+            connected,
+            find(s, id, database),
+            Menu.item(FILE_RUN, s.canRunFile(id) ? () -> s.openFileRun(id, database.name()) : null)
+                .icon(Symbol.DOCUMENT),
+            refresh,
+            copy);
       case Node.OfSchema(var id, var schema) ->
-        exportable(s, id, schema, connected, find(s, id, schema), refresh, copy);
+        exportable(s, id, schema, connected, find(s, id, schema), null, refresh, copy);
       case Node.ForeignKeys(var id, var table) ->
         List.of(Menu.item(
                 "Refresh", connected ? () -> refresh(s, new Node.OfTable(id, table)) : null)
@@ -1752,8 +1766,8 @@ final class CatalogTree {
   }
 
   /**
-   * The menu of a database or schema: Find…, Export to SQL where its server speaks SQL, and the
-   * rest.
+   * The menu of a database or schema: Find…, and where its server speaks SQL Run SQL file, where
+   * given, and Export to SQL; then the rest.
    */
   private static List<Menu.Item> exportable(
       State s,
@@ -1761,21 +1775,26 @@ final class CatalogTree {
       Container container,
       boolean connected,
       Menu.Item find,
+      Menu.Item run,
       Menu.Item refresh,
       Menu.Item copy) {
     var profile = s.profile(id);
     if (profile == null || profile.provider().keepsDocuments()) {
       return List.of(find, refresh, copy);
     }
-    return List.of(
-        find,
-        Menu.item(
-                "Export to SQL…",
-                connected && !s.dialogs.anyOpen() ? () -> s.openExport(id, container) : null)
-            .icon(Symbol.ARROW_EXPORT_LTR),
-        Menu.separator(),
-        refresh,
-        copy);
+    var items = new ArrayList<Menu.Item>();
+    items.add(find);
+    if (run != null) {
+      items.add(run);
+    }
+    items.add(Menu.item(
+            "Export to SQL…",
+            connected && !s.dialogs.anyOpen() ? () -> s.openExport(id, container) : null)
+        .icon(Symbol.ARROW_EXPORT_LTR));
+    items.add(Menu.separator());
+    items.add(refresh);
+    items.add(copy);
+    return List.copyOf(items);
   }
 
   /**

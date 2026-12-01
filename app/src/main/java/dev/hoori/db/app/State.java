@@ -1086,6 +1086,9 @@ final class State {
     exitAt = noticed;
     consoles(null).forEach(ConsoleTab::end);
     monitors(null).forEach(m -> m.end(this));
+    if (dialogs.fileRun != null) {
+      dialogs.fileRun.end(this, "HooriDB closed");
+    }
     finds(null).forEach(f -> f.end(this));
     int at = ++exits;
     app.after(EXIT_SECONDS, () -> {
@@ -1339,6 +1342,33 @@ final class State {
   }
 
   /**
+   * Run SQL file for the connection, on the database or, where it is empty, on the one it connects
+   * to; a run under way shows instead. Not while another dialog is open.
+   */
+  void openFileRun(UUID id, String database) {
+    if (dialogs.fileRun != null) {
+      dialogs.fileRun.hidden = false;
+      return;
+    }
+    if (!canRunFile(id)) {
+      return;
+    }
+    dialogs.fileRun = FileRunDialog.open(this, id, database);
+  }
+
+  /** Whether Run SQL file can open for the connection: one of SQL that is connected. */
+  boolean canRunFile(UUID id) {
+    var profile = id == null ? null : profile(id);
+    if (dialogs.fileRun != null) {
+      return !dialogs.anyOpen() || dialogs.fileRun.shown();
+    }
+    return profile != null
+        && !profile.provider().keepsDocuments()
+        && catalog.connected(id)
+        && !dialogs.anyOpen();
+  }
+
+  /**
    * Opens a search of the schema or database of the connection in the window of these tabs, or
    * goes to the one it has, in whichever window.
    */
@@ -1513,7 +1543,10 @@ final class State {
     }
   }
 
-  /** The tabs that may hold uncommitted work (consoles and tables), of the connection or all. */
+  /**
+   * What may hold uncommitted work, of the connection or all: consoles, tables, and a file that runs
+   * in one transaction.
+   */
   List<Guard.Guarded> guarded(UUID id) {
     var all = new ArrayList<Guard.Guarded>();
     for (var group : tabs.groups()) {
@@ -1522,6 +1555,10 @@ final class State {
           all.add(g);
         }
       }
+    }
+    var run = dialogs.fileRun;
+    if (run != null && (id == null || id.equals(run.connectionId()))) {
+      all.add(run);
     }
     return all;
   }
@@ -1580,6 +1617,9 @@ final class State {
   void ended(UUID id) {
     tables(id).forEach(TableTab::stop);
     monitors(id).forEach(m -> m.end(this));
+    if (dialogs.fileRun != null && dialogs.fileRun.id.equals(id)) {
+      dialogs.fileRun.end(this, "its connection ended");
+    }
     finds(id).forEach(f -> f.end(this));
     if (dialogs.export != null && dialogs.export.id.equals(id)) {
       dialogs.export.close(this);
@@ -1855,6 +1895,9 @@ final class State {
     tables(null).forEach(TableTab::close);
     consoles(null).forEach(ConsoleTab::close);
     monitors(null).forEach(MonitorTab::close);
+    if (dialogs.fileRun != null) {
+      dialogs.fileRun.closeAll(this);
+    }
     finds(null).forEach(FindTab::close);
     if (dialogs.export != null) {
       dialogs.export.close(this);
