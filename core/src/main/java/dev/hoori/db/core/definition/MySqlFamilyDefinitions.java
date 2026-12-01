@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * How MariaDB's and MySQL's objects are defined: as {@code SHOW CREATE} gives them, on a session on
@@ -217,11 +218,15 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
         table,
         "SHOW CREATE TABLE " + provider.quote(table.container().name()) + "."
             + provider.quote(table.name()));
+    // Under another name, its constraints would clash with the source's own in the same database,
+    // where MySQL keeps the names of foreign keys and checks once; under its own, with those of
+    // the target's other tables.
+    var renamed = !placement.into().name().equals(table.name());
     var made = Created.of(
         provider,
         placed(provider, shown, table, placement, into),
         into,
-        !placement.into().name().equals(table.name()));
+        name -> renamed || placement.taken(name));
     return new Definition(
         table,
         List.of(made.create()),
@@ -580,14 +585,15 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
   record Created(String create, List<String> indexes, List<String> keys) {
 
     static Created of(Provider provider, String created, String name) {
-      return of(provider, created, name, false);
+      return of(provider, created, name, constraint -> false);
     }
 
     /**
      * As {@link #of(Provider, String, String)}, with its constraints that the server names apart
-     * from the table, its foreign keys and checks, without their names where {@code unnamed}.
+     * from the table, its foreign keys and checks, without their names where {@code unnamed} holds
+     * for their names.
      */
-    static Created of(Provider provider, String created, String name, boolean unnamed) {
+    static Created of(Provider provider, String created, String name, Predicate<String> unnamed) {
       var outline = Outline.of(created, Statements.pieces(created, provider));
       if (outline.isEmpty()) {
         return new Created(created, List.of(), List.of());
@@ -607,13 +613,13 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
       var keys = new ArrayList<String>();
       for (var part : parts) {
         if (foreignKey(part)) {
-          keys.add("ALTER TABLE " + name + " ADD " + (unnamed ? withoutName(part) : part));
+          keys.add("ALTER TABLE " + name + " ADD " + withoutName(part, unnamed));
         } else if (index(part)
             .filter(first -> counted.isEmpty() || !first.equals(counted))
             .isPresent()) {
           indexes.add("ALTER TABLE " + name + " ADD " + part);
         } else {
-          kept.add(unnamed ? withoutName(part) : part);
+          kept.add(withoutName(part, unnamed));
         }
       }
       return new Created(
@@ -669,13 +675,18 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
       return "";
     }
 
-    // The part without the CONSTRAINT `name` it begins with, where it does.
-    private static String withoutName(String part) {
+    // The part without the CONSTRAINT `name` it begins with, where it does and the name is to go.
+    private static String withoutName(String part, Predicate<String> unnamed) {
       if (!part.startsWith("CONSTRAINT `")) {
         return part;
       }
-      var end = quotedEnd(part, "CONSTRAINT ".length());
-      return end > 0 && part.startsWith(" ", end) ? part.substring(end + 1) : part;
+      var start = "CONSTRAINT ".length();
+      var end = quotedEnd(part, start);
+      return end > 0
+              && part.startsWith(" ", end)
+              && unnamed.test(unquoted(part.substring(start, end)))
+          ? part.substring(end + 1)
+          : part;
     }
 
     private static boolean foreignKey(String part) {

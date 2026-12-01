@@ -64,6 +64,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -628,6 +629,24 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
         }
 
         @Override
+        public long unmatched(ForeignKey key)
+            throws QueryException, CatalogException, InterruptedException {
+          return copying(of(key.table()), () -> target.unmatched(key));
+        }
+
+        @Override
+        public Set<String> taken(Table table)
+            throws QueryException, CatalogException, InterruptedException {
+          return copying(of(table), () -> target.taken(table));
+        }
+
+        @Override
+        public boolean transactional(Table table)
+            throws QueryException, CatalogException, InterruptedException {
+          return copying(of(table), () -> target.transactional(table));
+        }
+
+        @Override
         public void begin() throws QueryException, CatalogException, InterruptedException {
           copying(null, () -> {
             target.begin();
@@ -648,9 +667,10 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
         }
 
         @Override
-        public Written writeEach(Table table, List<String> columns, List<List<Object>> rows)
+        public Written writeEach(
+            Table table, List<String> columns, List<List<Object>> rows, boolean transactional)
             throws QueryException, CatalogException, InterruptedException {
-          return copying(of(table), () -> target.writeEach(table, columns, rows));
+          return copying(of(table), () -> target.writeEach(table, columns, rows, transactional));
         }
 
         @Override

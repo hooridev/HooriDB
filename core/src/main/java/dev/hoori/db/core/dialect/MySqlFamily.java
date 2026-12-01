@@ -756,6 +756,21 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
           + " AND (extra LIKE '%VIRTUAL%' OR extra LIKE '%STORED%' OR extra LIKE '%PERSISTENT%')";
     }
 
+    @Override
+    public String taken() {
+      return "SELECT constraint_name FROM information_schema.table_constraints"
+          + " WHERE constraint_schema = ? AND table_name <> ?"
+          + " AND constraint_type IN ('FOREIGN KEY', 'CHECK')";
+    }
+
+    // By the engine of the table, as the server says whether it has transactions.
+    @Override
+    public Optional<String> transactional() {
+      return Optional.of("SELECT e.transactions = 'YES' FROM information_schema.tables t"
+          + " JOIN information_schema.engines e ON e.engine = t.engine"
+          + " WHERE t.table_schema = ? AND t.table_name = ?");
+    }
+
     // The database is the table's own.
     @Override
     public String identity() {

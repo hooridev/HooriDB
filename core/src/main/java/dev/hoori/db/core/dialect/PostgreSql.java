@@ -873,6 +873,20 @@ public final class PostgreSql implements Dialect {
           + " WHERE table_schema = ? AND table_name = ? AND is_generated = 'ALWAYS'";
     }
 
+    @Override
+    public String taken() {
+      return "SELECT c.relname FROM pg_catalog.pg_class c"
+          + " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = ?"
+          + " AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_index i"
+          + " JOIN pg_catalog.pg_class t ON t.oid = i.indrelid"
+          + " WHERE i.indexrelid = c.oid AND t.relname = ?)";
+    }
+
+    @Override
+    public Optional<String> transactional() {
+      return Optional.empty();
+    }
+
     // The moment its server started, which no other shares, as a number that no session's zone
     // writes otherwise, and the database.
     @Override

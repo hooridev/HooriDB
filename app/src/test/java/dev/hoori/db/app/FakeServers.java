@@ -3032,6 +3032,22 @@ final class FakeServers implements Servers {
           return false;
         }
 
+        // Never asked, as the checks are never off.
+        @Override
+        public long unmatched(ForeignKey key) {
+          return 0;
+        }
+
+        @Override
+        public java.util.Set<String> taken(Table t) {
+          return java.util.Set.of();
+        }
+
+        @Override
+        public boolean transactional(Table t) {
+          return true;
+        }
+
         @Override
         public void begin() {
           noted("copy begin " + host);
@@ -3073,7 +3089,8 @@ final class FakeServers implements Servers {
 
         // As write, but for a row that holds a value refusesImported gives, which it leaves out.
         @Override
-        public Written writeEach(Table t, List<String> columns, List<List<Object>> rows)
+        public Written writeEach(
+            Table t, List<String> columns, List<List<Object>> rows, boolean transactional)
             throws QueryException {
           var path = path(t);
           var refusing = refusedValues.getOrDefault(path, java.util.Set.of());

@@ -58,6 +58,26 @@ public interface Target {
    */
   boolean keyChecks(boolean on) throws QueryException, CatalogException, InterruptedException;
 
+  /**
+   * How many rows of the key's table refer by it to no row of the table it refers to: of those
+   * whose columns of the key all have a value, as the server checks them, the rows that the other
+   * table has none of the same values for. The rows written while the checks of keys were off are
+   * counted so, which the server did not check.
+   */
+  long unmatched(ForeignKey key) throws QueryException, CatalogException, InterruptedException;
+
+  /**
+   * The names that other objects of the target hold where a table created as the given one would
+   * give its constraints and indexes theirs, as the dialect's {@code taken} reads them.
+   */
+  Set<String> taken(Table table) throws QueryException, CatalogException, InterruptedException;
+
+  /**
+   * Whether the table's changes are undone with its transaction, as the dialect's {@code
+   * transactional} says: not those of a table of MyISAM.
+   */
+  boolean transactional(Table table) throws QueryException, CatalogException, InterruptedException;
+
   /** Turns auto-commit off, where it is on: what follows is written in a transaction. */
   void begin() throws QueryException, CatalogException, InterruptedException;
 
@@ -71,10 +91,13 @@ public interface Target {
   /**
    * Inserts the rows as {@link #write} does, within a savepoint, and where that fails, one at a
    * time, each within a savepoint of its own: a row that the server refuses is left out, and the
-   * others go in. A failure of the session or the table rather than of a row, as a lost connection,
-   * a refused access, a cancel or a table that is gone, is thrown.
+   * others go in. Into a table that is not {@link #transactional}, whose rows a failed statement
+   * may have left in part, which no savepoint undoes, they go one at a time from the first. A
+   * failure of the session or the table rather than of a row, as a lost connection, a refused
+   * access, a cancel or a table that is gone, is thrown.
    */
-  Written writeEach(Table table, List<String> columns, List<List<Object>> rows)
+  Written writeEach(
+      Table table, List<String> columns, List<List<Object>> rows, boolean transactional)
       throws QueryException, CatalogException, InterruptedException;
 
   /** What {@link #writeEach} did: how many rows it inserted, and those it left out. */

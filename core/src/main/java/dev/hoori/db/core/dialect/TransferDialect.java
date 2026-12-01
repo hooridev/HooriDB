@@ -54,6 +54,23 @@ public interface TransferDialect {
   String generated();
 
   /**
+   * The query of the names that other objects hold where a new table's constraints and indexes
+   * would take theirs, with the name of the table's schema, or database where it has none, and the
+   * table's name as its parameters: on PostgreSQL the names of the schema's relations but the
+   * table's own indexes, which its indexes and the constraints that make one share; on MySQL and
+   * MariaDB the names of the foreign keys and checks of the database's other tables, which MySQL
+   * keeps once a database.
+   */
+  String taken();
+
+  /**
+   * The query whose one value, 1 or 0, says whether a table's changes are undone with its
+   * transaction, with the name of the table's database and its name as its parameters: not of a
+   * table of MyISAM, whose rows stay as they are written; empty where every table's are.
+   */
+  Optional<String> transactional();
+
+  /**
    * The query whose one row names the server and the database the session is on, so that two
    * sessions on the same read the same values.
    */

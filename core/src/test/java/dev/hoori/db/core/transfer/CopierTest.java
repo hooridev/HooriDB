@@ -57,6 +57,10 @@ class CopierTest {
   private String targetIdentity = "into server";
   private OptionalLong limit = OptionalLong.empty();
   private boolean switchesChecks; // whether the target turns its checks of keys off
+  // Of each foreign key by name, how many rows the target says refer to no row by it.
+  private final Map<String, Long> unmatched = new HashMap<>();
+  private Set<String> taken = Set.of(); // the names the target says other objects hold
+  private boolean transactional = true; // whether the target's tables have transactions
   // The target's tables that it lacks, by name, until the run creates them.
   private final Set<String> missing = new HashSet<>();
   // The values that the target refuses as a row's.
@@ -374,6 +378,98 @@ class CopierTest {
   }
 
   @Test
+  void rowsWrittenWithoutChecksThatReferToNoRowOfATableWrittenBeforeFailTheirTable() {
+    rows("a", 1);
+    rows("b", 1);
+    switchesChecks = true;
+    keys.add(new ForeignKey("ab", into("a"), List.of("v"), into("b"), List.of("v"), null, null));
+    keys.add(new ForeignKey("ba", into("b"), List.of("v"), into("a"), List.of("v"), null, null));
+    // A lookup table outside the run, which the checks being off would not see either.
+    keys.add(new ForeignKey("al", into("a"), List.of("w"), into("l"), List.of("w"), null, null));
+    unmatched.put("al", 2L);
+
+    var report = run(transfer(OnError.SKIP, Commit.BATCH, 10, "a", "b"));
+
+    var a = report.tables().getFirst();
+    assertEquals(State.FAILED, a.state(), report.toString());
+    assertTrue(
+        a.problem().startsWith("2 of its rows refer by the foreign key al to rows that l"),
+        a.problem());
+    assertEquals(0, a.kept());
+    assertTrue(targetRows.getOrDefault("a", List.of()).isEmpty(), targetRows.toString());
+    // The key to b, which comes later, waits; b's key to a is checked before b is committed.
+    assertTrue(calls.contains("unmatched ba"), calls.toString());
+    assertTrue(calls.indexOf("unmatched ba") < calls.lastIndexOf("commit"), calls.toString());
+  }
+
+  @Test
+  void rowsWrittenWithoutChecksThatReferToATableOfTheCircleWrittenLaterAreCheckedAtTheEnd() {
+    rows("a", 1);
+    rows("b", 1);
+    switchesChecks = true;
+    keys.add(new ForeignKey("ab", into("a"), List.of("v"), into("b"), List.of("v"), null, null));
+    keys.add(new ForeignKey("ba", into("b"), List.of("v"), into("a"), List.of("v"), null, null));
+    unmatched.put("ab", 3L);
+
+    var report = run(transfer(OnError.STOP, Commit.TABLE, 10, "a", "b"));
+
+    assertEquals(Stage.DONE, report.stage(), report.toString());
+    assertEquals(List.of(State.COPIED, State.COPIED), states(report));
+    assertTrue(
+        report.problem().contains("3 rows of a refer by ab to rows that b does not have"),
+        report.toString());
+    assertTrue(calls.indexOf("unmatched ab") > calls.indexOf("write b"), calls.toString());
+  }
+
+  @Test
+  void aCircleLeftUncheckedAsTheRunStopsSaysSo() {
+    rows("a", 1);
+    rows("b", 1);
+    switchesChecks = true;
+    keys.add(new ForeignKey("ab", into("a"), List.of("v"), into("b"), List.of("v"), null, null));
+    keys.add(new ForeignKey("ba", into("b"), List.of("v"), into("a"), List.of("v"), null, null));
+    failing.put("write b", QueryException.of(QueryException.Failure.OTHER, "too long"));
+    failing.put("unmatched ab", QueryException.of(QueryException.Failure.CONNECTION_LOST, "gone"));
+
+    var report = run(transfer(OnError.STOP, Commit.TABLE, 10, "a", "b"));
+
+    assertTrue(report.problem().contains("ab could not be checked"), report.toString());
+  }
+
+  @Test
+  void rowsOfATableWithoutTransactionsAreWrittenOneAtATimeWhereRowsAreSkipped() {
+    rows("x", 3);
+    transactional = false;
+
+    var report = run(transfer(OnError.SKIP_ROW, Commit.TABLE, 10, "x"));
+
+    assertEquals(Stage.DONE, report.stage(), report.toString());
+    assertTrue(calls.contains("write each x alone"), calls.toString());
+  }
+
+  @Test
+  void aCancelBeforeTheIndexesOfATableCreatedSaysTheyAreMissing() throws Exception {
+    rows("x", 3);
+    missing.add("x");
+    failing.put(
+        "execute x index x", QueryException.of(QueryException.Failure.CANCELLED, "cancelled"));
+
+    // On a thread of its own, which the cancel leaves interrupted.
+    var result = new AtomicReference<Report>();
+    Thread.ofVirtual()
+        .start(() -> result.set(run(transfer(OnError.STOP, Commit.TABLE, 10, "x"))))
+        .join();
+
+    var report = result.get();
+
+    assertEquals(Stage.CANCELLED, report.stage(), report.toString());
+    assertEquals(State.COPIED, report.tables().getFirst().state());
+    assertTrue(
+        report.problem().contains("The indexes and foreign keys of x were not all added"),
+        report.toString());
+  }
+
+  @Test
   void aCircleOnAServerWithoutTheSwitchSaysWhyAWriteFails() {
     rows("a", 1);
     rows("b", 1);
@@ -520,7 +616,9 @@ class CopierTest {
             "commit",
             "write y",
             "commit",
-            "execute x index x, key x, after x",
+            "execute x index x",
+            "commit",
+            "execute x key x, after x",
             "commit"),
         structure);
     // Read before anything was written, for the target's own name of the table.
@@ -552,8 +650,11 @@ class CopierTest {
             "execute parent drop parent, create parent",
             "write parent",
             "write child",
-            "execute parent index parent, key parent, after parent",
-            "execute child index child, key child, after child"),
+            // Every index first, which a key of another table may refer to.
+            "execute parent index parent",
+            "execute child index child",
+            "execute parent key parent, after parent",
+            "execute child key child, after child"),
         calls.stream()
             .filter(c -> c.startsWith("execute") || c.startsWith("write"))
             .toList());
@@ -710,6 +811,24 @@ class CopierTest {
     }
 
     @Override
+    public long unmatched(ForeignKey key)
+        throws QueryException, CatalogException, InterruptedException {
+      return target.unmatched(key);
+    }
+
+    @Override
+    public Set<String> taken(Table table)
+        throws QueryException, CatalogException, InterruptedException {
+      return target.taken(table);
+    }
+
+    @Override
+    public boolean transactional(Table table)
+        throws QueryException, CatalogException, InterruptedException {
+      return target.transactional(table);
+    }
+
+    @Override
     public void begin() throws QueryException, CatalogException, InterruptedException {
       target.begin();
     }
@@ -726,9 +845,10 @@ class CopierTest {
     }
 
     @Override
-    public Written writeEach(Table table, List<String> columns, List<List<Object>> rows)
+    public Written writeEach(
+        Table table, List<String> columns, List<List<Object>> rows, boolean transactional)
         throws QueryException, CatalogException, InterruptedException {
-      return target.writeEach(table, columns, rows);
+      return target.writeEach(table, columns, rows, transactional);
     }
 
     @Override
@@ -943,6 +1063,24 @@ class CopierTest {
       }
 
       @Override
+      public long unmatched(ForeignKey key) throws QueryException {
+        calls.add("unmatched " + key.name());
+        fail("unmatched " + key.name());
+        return unmatched.getOrDefault(key.name(), 0L);
+      }
+
+      @Override
+      public Set<String> taken(Table table) {
+        return taken;
+      }
+
+      @Override
+      public boolean transactional(Table table) {
+
+        return transactional;
+      }
+
+      @Override
       public void begin() {
         calls.add("begin");
       }
@@ -966,10 +1104,11 @@ class CopierTest {
       }
 
       @Override
-      public Written writeEach(Table table, List<String> columns, List<List<Object>> rows)
+      public Written writeEach(
+          Table table, List<String> columns, List<List<Object>> rows, boolean transactional)
           throws QueryException {
         writes++;
-        calls.add("write each " + table.name());
+        calls.add("write each " + table.name() + (transactional ? "" : " alone"));
         fail("write " + table.name());
         var left = new ArrayList<Refused>();
         long written = 0;
@@ -988,6 +1127,7 @@ class CopierTest {
       public void execute(Table table, List<String> statements) throws QueryException {
         calls.add("execute " + table.name() + " " + String.join(", ", statements));
         fail("execute " + table.name());
+        fail("execute " + table.name() + " " + statements.getFirst());
         for (var statement : statements) {
           if (statement.startsWith("drop ")) {
             targetRows.remove(table.name());

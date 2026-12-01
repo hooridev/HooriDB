@@ -236,9 +236,11 @@ schema of a server of SQL into the tables of the same names, or of the name type
 another connection, database or schema of the same provider, or beside themselves under other
 names, on a session of its own for each end, creating a table the target lacks, or all anew after
 dropping them where asked, from core's definition of it (columns, defaults, identity, keys and
-checks; a `serial` its own sequence; under another name its constraints unnamed) with its indexes,
-foreign keys (to the run's tables as the target names them) and row security added once all rows
-are in, each table's in a transaction of its own: columns by name (one the
+checks; a `serial` its own sequence with the source's options and nullability; its constraints
+unnamed under another name or where another table of the target holds their names; on PostgreSQL
+its row security on before the rows) with its indexes, then foreign keys (to the run's tables as
+the target names them) and policies added once all rows are in, each table's in a transaction of
+its own: columns by name (one the
 target lacks fails the table, as do two that would go into one, one it generates gets no value,
 PostgreSQL's sequences are set past what was copied in their direction, never back), per table stop
 where the target has rows, empty it first (in its copy's transaction, refused where another table's
@@ -246,8 +248,9 @@ key would cascade) or append, each table read in one statement in its key's orde
 multi-row `INSERT`s of a batch of at most 8 MB (or half of `max_allowed_packet`), never a table
 whole, committed per table or per batch, ordered by the target's foreign keys (tables there before
 in a circle, or that refer to themselves, written on MariaDB and MySQL with the session's
-`foreign_key_checks` off for that table alone, as the dialect's `keyChecks` says, and on PostgreSQL
-failing with why), with what every table needs read before anything is written; it shows each table's rows and those of all, cancels at any
+`foreign_key_checks` off for that table alone, as the dialect's `keyChecks` says, their keys then
+checked by core before the table's one commit or, to a table of its circle written later, once all
+are written, and on PostgreSQL failing with why), with what every table needs read before anything is written; it shows each table's rows and those of all, cancels at any
 point, asks before Close, Exit, Disconnect and a change of a connection end a copy that runs, stops
 at an error, skips the table unless its rollback failed, or skips a row the target refuses (each
 batch within a savepoint, row by row where it fails), listing the first 1,000 with their table,

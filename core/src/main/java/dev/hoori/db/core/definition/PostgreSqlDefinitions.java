@@ -429,6 +429,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         }
       }
       var lines = new ArrayList<String>();
+      var serials = new ArrayList<String>();
       var overrides = new ArrayList<String>();
       var comments = new ArrayList<String>();
       var restore = new ArrayList<String>();
@@ -439,6 +440,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         }
         if (column.local()) {
           lines.add(column(column, restore));
+          serials.addAll(serialOptions(column));
         } else {
           overrides.addAll(overridden(column));
         }
@@ -446,6 +448,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       var constraints = constraints(relation.kind().equals("p") ? "" : "ONLY ");
       var statements = new ArrayList<String>();
       statements.add(created(relation, parents, lines, constraints.inline()));
+      statements.addAll(serials);
       statements.addAll(overrides);
       if (relation.comment() != null) {
         statements.add("COMMENT ON TABLE " + name + " IS " + literal(relation.comment()));
@@ -453,8 +456,13 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       statements.addAll(comments);
       statements.addAll(owned());
       var afterRows = new ArrayList<>(constraints.notValid());
-      afterRows.addAll(security(relation));
       var copied = placement != null;
+      if (copied && relation.rowSecurity()) {
+        // On before any row goes in, which without a policy yet lets no other role read the rows;
+        // the policies follow them, and FORCE, which would hold the copy's own writes to them.
+        statements.add(ALTER_ONLY + name + " ENABLE ROW LEVEL SECURITY");
+      }
+      afterRows.addAll(security(relation, !copied));
       return new Definition(
           item,
           statements,
@@ -494,10 +502,11 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         String using,
         String check) {}
 
-    // Row security as the table has it, and its policies.
-    private List<String> security(Relation relation) throws QueryException {
+    // Row security as the table has it, and its policies; without turning it on where it is on
+    // already.
+    private List<String> security(Relation relation, boolean enable) throws QueryException {
       var statements = new ArrayList<String>();
-      if (relation.rowSecurity()) {
+      if (enable && relation.rowSecurity()) {
         statements.add(ALTER_ONLY + name + " ENABLE ROW LEVEL SECURITY");
       }
       if (relation.forceRowSecurity()) {
@@ -577,8 +586,9 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       var refers = new HashSet<Item>();
       for (var constraint : constraints) {
         var definition = placement == null ? constraint.definition() : copied(constraint);
-        var named =
-            renamed ? definition : "CONSTRAINT " + quote(constraint.name()) + " " + definition;
+        var named = unnamed(constraint)
+            ? definition
+            : "CONSTRAINT " + quote(constraint.name()) + " " + definition;
         // Added NOT VALID, as its definition says, to the table and what inherits it.
         if (!constraint.valid()) {
           notValid.add(ALTER + name + " ADD " + named);
@@ -600,6 +610,16 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       return new Constraints(inline, keys, dropKeys, notValid, refers);
     }
 
+    // Whether the copy's constraint goes without its name: where the table goes under another,
+    // or where the constraint makes an index whose name another relation of the target's schema
+    // has.
+    private boolean unnamed(Constraint constraint) {
+      return renamed
+          || placement != null
+              && "pux".contains(constraint.type())
+              && placement.taken(constraint.name());
+    }
+
     // A foreign key's definition for the copy, which refers to the table of the target that the
     // placement says, where the table it refers to is of the copied table's schema.
     private String copied(Constraint constraint) throws QueryException {
@@ -608,8 +628,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         return definition;
       }
       var written = ") REFERENCES " + constraint.referredAs() + "(";
-      var at = definition.indexOf(written);
-      if (at < 0) {
+      var at = columnsEnd(definition);
+      if (at < 0 || !definition.startsWith(written, at)) {
         throw QueryException.of(
             QueryException.Failure.OTHER,
             "The foreign key " + constraint.name() + " of " + item.name()
@@ -624,6 +644,25 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       }
       return definition.substring(0, at) + ") REFERENCES " + to + "("
           + definition.substring(at + written.length());
+    }
+
+    // Where the column list of a foreign key's definition ends, at its parenthesis, past quoted
+    // names that may hold any text; -1 where it is not written so.
+    static int columnsEnd(String definition) {
+      var head = "FOREIGN KEY (";
+      if (!definition.startsWith(head)) {
+        return -1;
+      }
+      var quoted = false;
+      for (var i = head.length(); i < definition.length(); i++) {
+        var c = definition.charAt(i);
+        if (c == '"') {
+          quoted = !quoted; // a doubled quote within a name turns it off and on again
+        } else if (c == ')' && !quoted) {
+          return i;
+        }
+      }
+      return -1;
     }
 
     // The CREATE TABLE itself.
@@ -669,6 +708,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     private String column(Column column, List<String> restore) throws QueryException {
       var serial = placement == null ? null : serial(column);
       if (serial != null) {
+        // NOT NULL, which serial adds, is dropped after where the column has none.
         return quote(column.name()) + " " + serial + (column.notNull() ? " NOT NULL" : "");
       }
       var line = new StringBuilder(quote(column.name())).append(' ').append(column.type());
@@ -743,6 +783,34 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         case "bigint" -> "bigserial";
         default -> null;
       };
+    }
+
+    // What follows the CREATE TABLE of a column made serial for the copy: its NOT NULL dropped
+    // where the source's column has none, and its sequence's options as the source's has them,
+    // where they are not those serial gives it, set on the sequence the server named.
+    private List<String> serialOptions(Column column) throws QueryException {
+      var serial = placement == null ? null : serial(column);
+      if (serial == null) {
+        return List.of();
+      }
+      var statements = new ArrayList<String>();
+      if (!column.notNull()) {
+        statements.add(ALTER_ONLY + name + ALTER_COLUMN + quote(column.name()) + " DROP NOT NULL");
+      }
+      var options = identityOptions(column.serial());
+      var most = switch (serial) {
+        case "smallserial" -> Short.MAX_VALUE;
+        case "serial" -> Integer.MAX_VALUE;
+        default -> Long.MAX_VALUE;
+      };
+      var given = " START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE " + most + " CACHE 1 NO CYCLE";
+      if (options != null && !options.equals(given)) {
+        statements.add(
+            "DO $copy$ BEGIN EXECUTE 'ALTER SEQUENCE ' || pg_catalog.pg_get_serial_sequence("
+                + literal(name) + ", " + literal(column.name()) + ") || "
+                + literal(options + " RESTART") + "; END $copy$");
+      }
+      return statements;
     }
 
     private String identityOptions(String sequence) throws QueryException {
@@ -914,7 +982,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       for (var head : List.of("CREATE UNIQUE INDEX ", "CREATE INDEX ")) {
         var written = head + index.own() + " ON " + index.tableAs() + " USING ";
         if (definition.startsWith(written)) {
-          return head + (renamed ? "" : index.own() + " ") + "ON " + name + " USING "
+          var unnamed = renamed || placement.taken(unquoted(index.own()));
+          return head + (unnamed ? "" : index.own() + " ") + "ON " + name + " USING "
               + definition.substring(written.length());
         }
       }
@@ -922,6 +991,13 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           QueryException.Failure.OTHER,
           "The index " + index.own() + " of " + item.name()
               + " is written in a way that a copy does not know.");
+    }
+
+    // A name as quote_ident wrote it, without its quotes.
+    private static String unquoted(String name) {
+      return name.startsWith("\"") && name.endsWith("\"") && name.length() > 1
+          ? name.substring(1, name.length() - 1).replace("\"\"", "\"")
+          : name;
     }
 
     private record View(

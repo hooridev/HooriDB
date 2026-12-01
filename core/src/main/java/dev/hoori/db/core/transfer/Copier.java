@@ -55,8 +55,9 @@ import java.util.stream.IntStream;
  * fails to be created fails, and a server whose DDL commits by itself, as MariaDB and MySQL, keeps
  * the drop. A table created takes its rows without its indexes and foreign keys, which are added
  * once all tables were copied, also where the run stopped at a failure, each table's in a
- * transaction of its own, so that rows refer to rows of any table of the run and tables to each
- * other in a circle; where that fails, the table fails, with its rows kept.
+ * transaction of its own, the indexes of all tables before the first foreign key, so that rows
+ * refer to rows of any table of the run and tables to each other in a circle; where that fails,
+ * the table fails, with its rows kept.
  *
  * <p>Then the tables are copied, a table after the tables it refers to, each in a transaction of
  * its own, committed as the transfer says. Where a row fails and the transfer skips rows, each
@@ -66,8 +67,13 @@ import java.util.stream.IntStream;
  * first in that transaction, after the tables to be emptied that refer to it, which are emptied
  * with it, so that a table that fails before its first commit keeps its rows. A table that fails
  * is rolled back to its last commit, and the run stops or goes on with the next; where that
- * rollback fails, the run stops, as the session may still hold what it wrote. What the run is told
- * after each step, and what it ends with, is a {@link Report}.
+ * rollback fails, the run stops, as the session may still hold what it wrote. A table that was
+ * there before and refers to others of the run in a circle, or to itself, is written with the
+ * session's checks of keys off where the server can, and its keys are then checked by the run
+ * itself, as the server does not: before its commit, which waits for its last row, those to
+ * tables written before it or not of its circle, which fail it; once all tables are written, those
+ * to tables of its circle written after it, whose rows that refer to no row the report's problem
+ * names. What the run is told after each step, and what it ends with, is a {@link Report}.
  *
  * <p>The call blocks. An interrupt of the calling thread cancels the call that runs, rolls back
  * what was not committed, and ends the run as {@link Stage#CANCELLED}, with the thread still
@@ -85,7 +91,8 @@ public final class Copier {
   // Why a table that refers to others in a circle may fail as its rows are written.
   static final String CIRCLE = "Its table and others of the copy refer to each other in a circle,"
       + " which no order of the tables serves, so that a row that refers to one written later"
-      + " fails. Drop and create the tables in the copy, which adds their keys after all rows.";
+      + " fails. Remove the foreign keys that close the circle from the target's tables first,"
+      + " or copy into a target that does not have them.";
 
   // Why a table whose rows refer to rows of its own may fail as its rows are written.
   static final String SELF = "Its rows refer to rows of their own table, and are written in the"
@@ -106,6 +113,10 @@ public final class Copier {
   private final Set<Table> circled = new HashSet<>();
   private final Set<Table> selfReferring = new HashSet<>();
   private Exception unchecking; // where the checks of keys could not be turned on again
+  // The keys of the tables written with the checks off that refer to a table of their circle
+  // written after them, which are checked once all tables are written.
+  private final List<ForeignKey> unresolved = new ArrayList<>();
+  private final Set<Table> finished = new HashSet<>(); // created, with all indexes and keys added
   private final Set<ForeignKey> keys = new LinkedHashSet<>(); // of the target's tables
   private final Set<Table> emptied = new HashSet<>(); // the target's tables emptied and committed
   private final List<Table> deleting = new ArrayList<>(); // and emptied, not committed yet
@@ -158,6 +169,8 @@ public final class Copier {
       // interrupted all the same.
       Thread.currentThread().interrupt();
       stage = Stage.CANCELLED;
+      unfinished();
+      uncheckedLeft();
       tables.replaceAll(table -> table.state() == State.WAITING
               || table.state() == State.CREATING
               || table.state() == State.EMPTYING
@@ -168,6 +181,8 @@ public final class Copier {
       // The session itself failed, as where it cannot be put in the state a copy needs, or a
       // table's rollback failed.
       stage = Stage.STOPPED;
+      unfinished();
+      uncheckedLeft();
       tables.replaceAll(
           table -> table.state() == State.WAITING ? table.with(State.FAILED, why(e)) : table);
     } finally {
@@ -198,6 +213,7 @@ public final class Copier {
     }
     stage = Stage.COPYING;
     var all = copyAll();
+    resolve();
     if (!finishAll() || !all) {
       stop();
       return;
@@ -326,7 +342,8 @@ public final class Copier {
 
   // Where the copy's table goes, with the names in the target of the tables copied with it from
   // its schema or database into the same, which its foreign keys refer to there.
-  private Placement placement(Transfer.Copy copy) {
+  private Placement placement(Transfer.Copy copy)
+      throws QueryException, CatalogException, InterruptedException {
     var names = new HashMap<String, String>();
     for (var other : transfer.copies()) {
       if (other.from().container().equals(copy.from().container())
@@ -335,7 +352,9 @@ public final class Copier {
       }
     }
     return new Placement(
-        Item.of(copy.to().container(), Item.Kind.TABLE, copy.to().name()), names);
+        Item.of(copy.to().container(), Item.Kind.TABLE, copy.to().name()),
+        names,
+        target.taken(copy.to()));
   }
 
   // The plan of the copy into the target's table of the shape, or why it does not fit.
@@ -546,23 +565,34 @@ public final class Copier {
     }
     stage = Stage.FINISHING;
     var all = true;
-    for (var i = 0; i < tables.size(); i++) {
-      if (created.contains(tables.get(i).copy().to())) {
-        all &= finish(i);
+    // The indexes of all tables first, so that a foreign key finds the unique index it refers to,
+    // also one of a table that comes later.
+    for (var keys : List.of(false, true)) {
+      for (var i = 0; i < tables.size(); i++) {
+        if (created.contains(tables.get(i).copy().to())) {
+          all &= finish(i, keys);
+        }
       }
     }
     return all || transfer.onError() != Transfer.OnError.STOP;
   }
 
-  // Adds the table's indexes, foreign keys and what follows its rows; whether they were.
-  private boolean finish(int index)
+  // Adds the table's indexes, or its foreign keys and what follows its rows; whether they were.
+  private boolean finish(int index, boolean keys)
       throws Cancel, QueryException, CatalogException, InterruptedException {
     var table = tables.get(index);
     var definition = definitions.get(table.copy());
-    var statements = new ArrayList<String>(definition.indexes());
-    statements.addAll(definition.keys());
-    statements.addAll(definition.afterRows());
+    var statements = new ArrayList<String>();
+    if (keys) {
+      statements.addAll(definition.keys());
+      statements.addAll(definition.afterRows());
+    } else {
+      statements.addAll(definition.indexes());
+    }
     if (statements.isEmpty()) {
+      if (keys && table.state() != State.FAILED) {
+        finished.add(table.copy().to());
+      }
       return true;
     }
     if (table.state() == State.COPIED) {
@@ -572,6 +602,9 @@ public final class Copier {
       target.execute(table.copy().to(), statements);
       target.commit();
       tables.set(index, table);
+      if (keys && table.state() != State.FAILED) {
+        finished.add(table.copy().to());
+      }
       tell();
       return true;
     } catch (InterruptedException e) {
@@ -673,6 +706,7 @@ public final class Copier {
     private long skipped; // the rows the target refused
     private boolean writing; // whether a write runs, whose failure may be a row's
     private boolean unchecked; // whether the session's checks of keys are off for it
+    private Boolean transactional; // whether its rows are undone with a rollback, once asked
 
     Copying(Entry table) {
       this.table = table;
@@ -697,6 +731,7 @@ public final class Copier {
       if (copying.unchecked) {
         target.keyChecks(true);
         copying.unchecked = false;
+        check(index, into);
       }
       if (copying.written > 0) {
         target.written(copying.table.copy().to(), plan.columns());
@@ -752,7 +787,10 @@ public final class Copier {
       if (!batch.rows().isEmpty()) {
         copying.writing = true;
         if (transfer.onError() == Transfer.OnError.SKIP_ROW) {
-          var written = target.writeEach(into, plan.columns(), batch.rows());
+          if (copying.transactional == null) {
+            copying.transactional = target.transactional(into);
+          }
+          var written = target.writeEach(into, plan.columns(), batch.rows(), copying.transactional);
           copying.written += written.count();
           skip(copying, plan, batch.rows(), written.refused());
         } else {
@@ -760,7 +798,8 @@ public final class Copier {
         }
         copying.writing = false;
         copying.read += batch.rows().size();
-        if (transfer.commit() == Transfer.Commit.BATCH) {
+        // Rows written with the checks off are committed once they are checked, at the end.
+        if (transfer.commit() == Transfer.Commit.BATCH && !copying.unchecked) {
           commit();
           copying.kept = copying.written;
         }
@@ -859,6 +898,111 @@ public final class Copier {
     tables.set(index, left.with(State.FAILED, problem));
     tell();
     return false;
+  }
+
+  // Checks the foreign keys of the table written with the checks off, which the server did not
+  // check, before its rows are committed: those to tables written before it, or not in its
+  // circle, or to itself, fail it where a row refers to no row; those to a table of its circle
+  // written after it wait until all are written.
+  private void check(int index, Table table)
+      throws QueryException, CatalogException, InterruptedException {
+    for (var key : keys) {
+      if (!key.table().equals(table)) {
+        continue;
+      }
+      if (later(index, key.referenced())) {
+        unresolved.add(key);
+        continue;
+      }
+      var unmatched = target.unmatched(key);
+      if (unmatched > 0) {
+        throw QueryException.of(
+            QueryException.Failure.OTHER,
+            String.format(
+                Locale.ROOT,
+                "%,d of its rows refer by the foreign key %s to rows that %s does not have,"
+                    + " which the server did not check as its checks of foreign keys were off"
+                    + " for them.",
+                unmatched,
+                key.name(),
+                key.referenced().name()));
+      }
+    }
+  }
+
+  // Whether the table is one of the run's that waits to be written after the index's.
+  private boolean later(int index, Table table) {
+    for (var i = index + 1; i < tables.size(); i++) {
+      if (tables.get(i).copy().to().equals(table) && tables.get(i).state() == State.WAITING) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Checks the keys that waited for the tables of their circle written later, once all are
+  // written; the rows that refer to no row stay, committed, and the run's problem says where.
+  private void resolve() throws Cancel {
+    var found = new ArrayList<String>();
+    for (var key : unresolved) {
+      try {
+        var unmatched = target.unmatched(key);
+        if (unmatched > 0) {
+          found.add(String.format(
+              Locale.ROOT,
+              "%,d rows of %s refer by %s to rows that %s does not have",
+              unmatched,
+              key.table().name(),
+              key.name(),
+              key.referenced().name()));
+        }
+      } catch (InterruptedException _) {
+        Thread.currentThread().interrupt();
+        throw new Cancel();
+      } catch (QueryException | CatalogException | RuntimeException e) {
+        if (cancelled(e)) {
+          throw new Cancel();
+        }
+        found.add(key.table().name() + "'s key " + key.name() + " could not be checked: " + why(e));
+      }
+    }
+    unresolved.clear();
+    if (!found.isEmpty()) {
+      ended("Rows written with the checks of foreign keys off were committed, and "
+          + String.join("; ", found) + ". Correct or delete them in the target.");
+    }
+  }
+
+  // Where the run ends before the keys that waited for the tables of their circle were checked:
+  // the problem says which tables' rows may refer to rows that are not there.
+  private void uncheckedLeft() {
+    if (unresolved.isEmpty()) {
+      return;
+    }
+    var names = new LinkedHashSet<String>();
+    unresolved.forEach(key -> names.add(key.table().name()));
+    unresolved.clear();
+    ended("The rows of " + String.join(", ", names) + " were committed with the checks of foreign"
+        + " keys off, and were not checked as the run ended before the tables they refer to were"
+        + " written: they may refer to rows that are not there.");
+  }
+
+  // Where the run ends before the indexes and foreign keys of the tables created were all added:
+  // the problem says which tables have their rows without them.
+  private void unfinished() {
+    var names = new ArrayList<String>();
+    for (var table : tables) {
+      var to = table.copy().to();
+      if (created.contains(to)
+          && !finished.contains(to)
+          && (table.state() == State.COPIED || table.state() == State.FINISHING)) {
+        names.add(to.name());
+      }
+    }
+    if (!names.isEmpty()) {
+      ended("The indexes and foreign keys of " + String.join(", ", names) + " were not all added,"
+          + " as the run ended before: their rows were kept.");
+    }
   }
 
   // What its transaction commits: what was written, and the tables emptied in it.

@@ -172,7 +172,7 @@ final class TransferTab implements Tab, Guard.Guarded {
   private final Map<String, Menu.State> existingMenus = new HashMap<>();
   private final Map<String, String> names = new HashMap<>(); // in the target, as typed, by table
   final DataGrid.Selection skippedSelection = new DataGrid.Selection(DataGrid.Mode.ROWS);
-  Tables tables = Tables.CREATE_MISSING;
+  Tables targetTables = Tables.CREATE_MISSING;
   final Menu.State allMenu = new Menu.State();
   Commit commit = Commit.TABLE;
   OnError onError = OnError.STOP;
@@ -582,7 +582,7 @@ final class TransferTab implements Tab, Guard.Guarded {
         .map(t -> new Transfer.Copy(
             t, new Table(into, targetName(t.name()), Table.Kind.TABLE), existing(t.name())))
         .toList();
-    var transfer = new Transfer(copies, tables, commit, onError, batch);
+    var transfer = new Transfer(copies, targetTables, commit, onError, batch);
     var targetId = target.id;
     var from = source(source.lane, provider);
     var to = target(target.lane, provider);
@@ -894,6 +894,24 @@ final class TransferTab implements Tab, Guard.Guarded {
       }
 
       @Override
+      public long unmatched(ForeignKey key)
+          throws QueryException, CatalogException, InterruptedException {
+        return on(lane, link -> link.target().unmatched(key));
+      }
+
+      @Override
+      public Set<String> taken(Table table)
+          throws QueryException, CatalogException, InterruptedException {
+        return on(lane, link -> link.target().taken(table));
+      }
+
+      @Override
+      public boolean transactional(Table table)
+          throws QueryException, CatalogException, InterruptedException {
+        return on(lane, link -> link.target().transactional(table));
+      }
+
+      @Override
       public void begin() throws QueryException, CatalogException, InterruptedException {
         on(lane, link -> {
           link.target().begin();
@@ -913,9 +931,10 @@ final class TransferTab implements Tab, Guard.Guarded {
       }
 
       @Override
-      public Written writeEach(Table table, List<String> columns, List<List<Object>> rows)
+      public Written writeEach(
+          Table table, List<String> columns, List<List<Object>> rows, boolean transactional)
           throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.target().writeEach(table, columns, rows));
+        return on(lane, link -> link.target().writeEach(table, columns, rows, transactional));
       }
 
       @Override
@@ -1105,7 +1124,8 @@ final class TransferTab implements Tab, Guard.Guarded {
     var runs = running != null;
     var key = "table-" + i;
     var into = targetName(name);
-    var made = tables == Tables.DROP_AND_CREATE || target.tables != null && !there.contains(into);
+    var made =
+        targetTables == Tables.DROP_AND_CREATE || target.tables != null && !there.contains(into);
     var box = Checkbox.checkbox(!unchecked.contains(name), name, runs ? null : () -> toggle(name))
         .grow(1);
     var line = row()
@@ -1148,7 +1168,7 @@ final class TransferTab implements Tab, Guard.Guarded {
     if (!there) {
       return "Not in the target: created first";
     }
-    return tables == Tables.DROP_AND_CREATE
+    return targetTables == Tables.DROP_AND_CREATE
         ? "In the target: dropped and created"
         : "In the target";
   }
@@ -1213,7 +1233,10 @@ final class TransferTab implements Tab, Guard.Guarded {
             Form.field(
                 "Target tables",
                 Segmented.segmented(
-                        TABLES, tables, TransferTab::title, runs ? null : v -> tables = v)
+                        TABLES,
+                        targetTables,
+                        TransferTab::title,
+                        runs ? null : v -> targetTables = v)
                     .key("transfer-tables-option")
                     .label("Target tables")),
             Form.field(
@@ -1291,18 +1314,20 @@ final class TransferTab implements Tab, Guard.Guarded {
                     + skippedLine()))
             .key("transfer-stopped"));
       case CANCELLED ->
-        report.problem() == null
-            ? Callout.callout(
-                    Callout.Kind.INFO,
-                    "Cancelled",
-                    tables(copied.size()) + " copied, " + kept() + " in all; what was not"
-                        + " committed was rolled back.")
-                .key("transfer-cancelled")
-            : Callout.callout(
-                    Callout.Kind.WARNING,
-                    "Cancelled, but not cleanly",
-                    tables(copied.size()) + " copied, " + kept() + " in all.\n" + report.problem())
-                .key("transfer-cancelled");
+        withSkipped(
+            report.problem() == null
+                ? Callout.callout(
+                        Callout.Kind.INFO,
+                        "Cancelled",
+                        tables(copied.size()) + " copied, " + kept() + " in all; what was not"
+                            + " committed was rolled back." + skippedLine())
+                    .key("transfer-cancelled")
+                : Callout.callout(
+                        Callout.Kind.WARNING,
+                        "Cancelled, but not cleanly",
+                        tables(copied.size()) + " copied, " + kept() + " in all.\n"
+                            + report.problem() + skippedLine())
+                    .key("transfer-cancelled"));
       case REFUSED ->
         Callout.callout(Callout.Kind.DANGER, "The copy was refused", report.problem())
             .key("transfer-refused");

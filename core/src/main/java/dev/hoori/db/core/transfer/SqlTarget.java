@@ -22,6 +22,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -130,6 +131,73 @@ public record SqlTarget(
   }
 
   @Override
+  public long unmatched(ForeignKey key) throws QueryException {
+    var sql = new StringBuilder("SELECT COUNT(*) FROM ")
+        .append(Rows.qualified(provider, key.table()))
+        .append(" c WHERE ");
+    var matched = new ArrayList<String>();
+    for (var i = 0; i < key.columns().size(); i++) {
+      var column = "c." + provider.quote(key.columns().get(i));
+      sql.append(i == 0 ? "" : " AND ").append(column).append(" IS NOT NULL");
+      matched.add("p." + provider.quote(key.referencedColumns().get(i)) + " = " + column);
+    }
+    sql.append(" AND NOT EXISTS (SELECT 1 FROM ")
+        .append(Rows.qualified(provider, key.referenced()))
+        .append(" p WHERE ")
+        .append(String.join(" AND ", matched))
+        .append(')');
+    var text = sql.toString();
+    return Journal.sql(
+        provider,
+        Purpose.TRANSFER,
+        text,
+        count -> Outcome.rows(1),
+        () -> Query.query(connection, provider, text, rows -> rows.next() ? rows.getLong(1) : 0L));
+  }
+
+  @Override
+  public Set<String> taken(Table table) throws QueryException {
+    var sql = provider.dialect().transfer().taken();
+    return Journal.sql(
+        provider,
+        Purpose.CATALOG,
+        sql,
+        names -> Outcome.rows(names.size()),
+        () -> Query.run(connection, provider, sql, statement -> {
+          statement.setString(1, table.container().name());
+          statement.setString(2, table.name());
+          var names = new HashSet<String>();
+          try (var rows = statement.executeQuery()) {
+            while (rows.next()) {
+              names.add(rows.getString(1));
+            }
+          }
+          return names;
+        }));
+  }
+
+  @Override
+  public boolean transactional(Table table) throws QueryException {
+    var query = provider.dialect().transfer().transactional();
+    if (query.isEmpty()) {
+      return true;
+    }
+    var sql = query.get();
+    return Journal.sql(
+        provider,
+        Purpose.CATALOG,
+        sql,
+        is -> Outcome.rows(1),
+        () -> Query.run(connection, provider, sql, statement -> {
+          statement.setString(1, table.container().name());
+          statement.setString(2, table.name());
+          try (var rows = statement.executeQuery()) {
+            return !rows.next() || rows.getBoolean(1);
+          }
+        }));
+  }
+
+  @Override
   public void begin() throws QueryException {
     autoCommit(false);
   }
@@ -178,9 +246,11 @@ public record SqlTarget(
     return written;
   }
 
-  // As an import does: the batch within a savepoint, and where it fails, each row within one.
+  // As an import does: the batch within a savepoint, and where it fails, each row within one; into
+  // a table without transactions, each row alone from the first.
   @Override
-  public Written writeEach(Table table, List<String> columns, List<List<Object>> rows)
+  public Written writeEach(
+      Table table, List<String> columns, List<List<Object>> rows, boolean transactional)
       throws QueryException {
     for (var row : rows) {
       if (row.size() != columns.size()) {
@@ -189,29 +259,36 @@ public record SqlTarget(
       }
     }
     var into = insertInto(table, columns);
-    var savepoint = Transactions.savepoint(connection, provider, Purpose.TRANSFER);
-    try {
-      var written = insertAll(into, columns.size(), rows);
-      Transactions.release(connection, provider, Purpose.TRANSFER, savepoint);
-      return new Written(written, List.of());
-    } catch (QueryException e) {
-      if (!ofRow(e)) {
-        throw e;
-      }
-      Transactions.rollBack(connection, provider, Purpose.TRANSFER, savepoint);
-    }
-    long written = 0;
-    var refused = new ArrayList<Refused>();
-    for (var i = 0; i < rows.size(); i++) {
-      var each = Transactions.savepoint(connection, provider, Purpose.TRANSFER);
+    if (transactional) {
+      var savepoint = Transactions.savepoint(connection, provider, Purpose.TRANSFER);
       try {
-        written += insert(into, columns.size(), List.of(rows.get(i)));
-        Transactions.release(connection, provider, Purpose.TRANSFER, each);
+        var written = insertAll(into, columns.size(), rows);
+        Transactions.release(connection, provider, Purpose.TRANSFER, savepoint);
+        return new Written(written, List.of());
       } catch (QueryException e) {
         if (!ofRow(e)) {
           throw e;
         }
-        Transactions.rollBack(connection, provider, Purpose.TRANSFER, each);
+        Transactions.rollBack(connection, provider, Purpose.TRANSFER, savepoint);
+      }
+    }
+    long written = 0;
+    var refused = new ArrayList<Refused>();
+    for (var i = 0; i < rows.size(); i++) {
+      var each =
+          transactional ? Transactions.savepoint(connection, provider, Purpose.TRANSFER) : null;
+      try {
+        written += insert(into, columns.size(), List.of(rows.get(i)));
+        if (each != null) {
+          Transactions.release(connection, provider, Purpose.TRANSFER, each);
+        }
+      } catch (QueryException e) {
+        if (!ofRow(e)) {
+          throw e;
+        }
+        if (each != null) {
+          Transactions.rollBack(connection, provider, Purpose.TRANSFER, each);
+        }
         refused.add(new Refused(i, e.detail().isEmpty() ? e.getMessage() : e.detail()));
       }
     }
