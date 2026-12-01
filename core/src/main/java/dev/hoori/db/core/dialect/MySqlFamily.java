@@ -117,8 +117,23 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
   abstract static sealed class Plan implements PlanDialect permits MariaDb.Plan, MySql.Plan {
 
     @Override
+    public String explainJson(String sql) {
+      return PLAN_JSON + sql;
+    }
+
+    @Override
+    public boolean rollsBackWrites() {
+      return false;
+    }
+
+    @Override
     public String beginReadOnly() {
       return "START TRANSACTION READ ONLY";
+    }
+
+    @Override
+    public String beginReadWrite() {
+      return "START TRANSACTION READ WRITE"; // whatever transaction_read_only says
     }
 
     // MariaDB's and MySQL's ROLLBACK would chain or disconnect as completion_type says.

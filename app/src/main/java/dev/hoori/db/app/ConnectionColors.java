@@ -2,6 +2,7 @@ package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.el;
 
+import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.kit.HuePicker;
 import com.rethinkj.ui.kit.Theme;
@@ -83,19 +84,20 @@ final class ConnectionColors {
   }
 
   /**
-   * The mark before a connection's icon in the tree: an upright line in its color, or as much
-   * room without one, so that the icons of all connections line up.
+   * The mark before a connection's icon in the tree: a crisp colored dot, or an empty slot of the
+   * same width without one, so that the icons of all connections line up without colliding with
+   * tree indent guides.
    */
   static El mark(Color color) {
     Theme t = Theme.CURRENT.get();
-    float w = t.size().indicator();
-    El mark = el().size(w, t.size().icon()).shrink(0).radius(w / 2);
-    return color == null ? mark : mark.key("color").value(value(color)).fill(edge(color));
+    float size = Math.max(t.size().dot() + t.space().xs(), 6);
+    El dot = el().size(size, size).shrink(0).radius(size / 2);
+    return color == null ? dot : dot.key("color").value(value(color)).fill(edge(color));
   }
 
   /**
-   * The line under a tab's header in its connection's color, also in a window torn off; null for
-   * none.
+   * A quiet tinted hairline under a tab's header in its connection's color, also in a window torn
+   * off; null for none.
    */
   static El line(Color color) {
     Theme t = Theme.CURRENT.get();
@@ -103,9 +105,9 @@ final class ConnectionColors {
         ? null
         : el().key("color")
             .value(value(color))
-            .h(t.size().indicator())
+            .h(t.size().stroke())
             .wFull()
             .shrink(0)
-            .fill(edge(color));
+            .fill(Colors.alpha(edge(color), 0.55f));
   }
 }

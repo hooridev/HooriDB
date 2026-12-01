@@ -17,6 +17,7 @@ import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.Work;
+import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.ComboBox;
@@ -26,6 +27,7 @@ import com.rethinkj.ui.kit.Form;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.HuePicker;
 import com.rethinkj.ui.kit.Icon;
+import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Part;
 import com.rethinkj.ui.kit.Popover;
@@ -803,6 +805,7 @@ final class ConnectionDialog {
     El content = col()
         .w(formWidth())
         .gap(t.space().l())
+        .child(preview(p))
         .child(form)
         // Enter while Save cannot go shows what keeps it, the empty host too.
         .onKey(k -> {
@@ -828,6 +831,61 @@ final class ConnectionDialog {
         List.of(cancel, save),
         () -> cancel(s),
         options);
+  }
+
+  /** A live summary banner of the connection being edited: provider logo, endpoint and badges. */
+  private static El preview(ConnectionProfile p) {
+    Theme t = Theme.CURRENT.get();
+    String title = !p.name().isBlank()
+        ? p.name().strip()
+        : !p.host().isBlank() ? p.host().strip() : p.provider().displayName();
+    String host = p.host().isBlank() ? "localhost" : p.host().strip();
+    String endpoint;
+    if (p.srv()) {
+      endpoint = "mongodb+srv://" + host
+          + (p.database().isBlank() ? "" : "/" + p.database().strip());
+    } else {
+      StringBuilder sb = new StringBuilder();
+      if (!p.user().isBlank()) {
+        sb.append(p.user().strip()).append('@');
+      }
+      sb.append(host);
+      if (p.port() > 0) {
+        sb.append(':').append(p.port());
+      }
+      if (!p.database().isBlank()) {
+        sb.append('/').append(p.database().strip());
+      }
+      endpoint = sb.toString();
+    }
+    El badges = row().gap(t.space().xs()).align(Style.Align.CENTER).shrink(0);
+    if (p.tls() != Tls.OFF) {
+      badges.child(Badge.badge(
+          p.tls() == Tls.VERIFIED ? Badge.Kind.SUCCESS : Badge.Kind.WARNING,
+          p.tls() == Tls.VERIFIED ? "TLS" : "TLS unverified"));
+    }
+    if (p.readOnly()) {
+      badges.child(Badge.badge(Badge.Kind.NEUTRAL, "Read-only"));
+    }
+    return row()
+        .wFull()
+        .padding(t.space().m(), t.space().l())
+        .gap(t.space().m())
+        .align(Style.Align.CENTER)
+        .radius(t.radius().medium())
+        .fill(t.surface().band())
+        .border(t.size().stroke(), t.border().subtle())
+        .child(Icon.icon(Logos.of(p.provider()), Icon.Variant.NORMAL, 24).shrink(0))
+        .child(col()
+            .grow(1)
+            .minSize(0, 0)
+            .gap(t.space().xs())
+            .child(label(Label.Variant.STRONG, title).ellipsis())
+            .child(label(Label.Variant.SMALL, endpoint)
+                .font(t.type().mono().font().get())
+                .fontSize(t.type().small().size())
+                .ellipsis()))
+        .child(badges);
   }
 
   /** A button's state: busy while its work runs, and else ready where it can go. */
@@ -993,11 +1051,9 @@ final class ConnectionDialog {
         .help(
             switch (p.provider().traits()) {
               case Dialect _ ->
-                "The server keeps the session read-only and refuses what writes to tables or"
-                    + " changes the schema. A statement that would turn that off is not sent.";
+                "The server keeps the session read-only and refuses writes or schema changes.";
               case DocumentDialect _ ->
-                "Only reads are sent: find, aggregate without $out or $merge, counts and the"
-                    + " like. Inserts, updates, deletes and every other change are refused.";
+                "Only read commands are sent; inserts, updates and deletes are refused.";
             });
   }
 

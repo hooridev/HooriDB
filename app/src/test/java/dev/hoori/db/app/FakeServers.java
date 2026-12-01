@@ -492,6 +492,27 @@ final class FakeServers implements Servers {
     return this;
   }
 
+  private final Map<String, String> explains = new ConcurrentHashMap<>();
+  private final Map<String, String> analyzes = new ConcurrentHashMap<>();
+
+  /**
+   * The server's plan of the statement, as its explain gives it, an empty one without this; its
+   * call is keyed {@code explain <host> <sql>}, as an estimate's is.
+   */
+  FakeServers explains(String sql, String plan) {
+    explains.put(sql, plan);
+    return this;
+  }
+
+  /**
+   * The server's measured plan of the statement for {@code EXPLAIN ANALYZE}; keyed {@code analyze
+   * <host> <sql>}.
+   */
+  FakeServers analyzes(String sql, String plan) {
+    analyzes.put(sql, plan);
+    return this;
+  }
+
   /** The database the last estimate read its names on. */
   volatile String estimatedOn;
 
@@ -989,11 +1010,40 @@ final class FakeServers implements Servers {
           Purpose.ESTIMATE,
           "EXPLAIN " + sql,
           rows -> Outcome.rows(rows.isPresent() ? 1 : 0),
-          () -> explain(on, sql));
+          () -> {
+            explain(on, sql);
+            return plans.getOrDefault(sql, OptionalLong.empty());
+          });
     }
 
-    private OptionalLong explain(String on, String sql) throws QueryException {
-      var key = "explain " + host + " " + sql;
+    @Override
+    public String plan(String on, String sql) throws QueryException {
+      return Journal.sql(
+          made.provider(), Purpose.ESTIMATE, "EXPLAIN " + sql, plan -> Outcome.rows(1), () -> {
+            explain("explain ", on, sql);
+            return explains.getOrDefault(sql, "");
+          });
+    }
+
+    @Override
+    public String analyze(String on, String sql, boolean readOnly) throws QueryException {
+      return Journal.sql(
+          made.provider(),
+          Purpose.ESTIMATE,
+          "EXPLAIN ANALYZE " + sql,
+          plan -> Outcome.rows(1),
+          () -> {
+            explain("analyze ", on, sql);
+            return analyzes.getOrDefault(sql, explains.getOrDefault(sql, ""));
+          });
+    }
+
+    private void explain(String on, String sql) throws QueryException {
+      explain("explain ", on, sql);
+    }
+
+    private void explain(String prefix, String on, String sql) throws QueryException {
+      var key = prefix + host + " " + sql;
       // A PostgreSQL link is on its one database; MariaDB's and MySQL's switch to the one given,
       // and stay on it where they were on none.
       String at;
@@ -1024,7 +1074,6 @@ final class FakeServers implements Servers {
         throw queryFailure(QueryException.Failure.OTHER);
       }
       done.add(key);
-      return plans.getOrDefault(sql, OptionalLong.empty());
     }
 
     @Override

@@ -39,6 +39,22 @@ public final class Reads {
     return true;
   }
 
+  /**
+   * Whether the text is at most one statement, with no semicolon before its last token, by every
+   * way the server may read it.
+   */
+  public static boolean single(String sql, Provider provider) {
+    for (var reading : Tokens.readings(provider)) {
+      var tokens = Tokens.of(sql, provider, reading);
+      for (int k = 0; k < tokens.size() - 1; k++) {
+        if (tokens.get(k).is(";")) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   private static boolean plain(List<Tokens.Token> tokens) {
     int n = tokens.size();
     if (n == 0) {

@@ -144,6 +144,7 @@ final class DocumentDialog {
     var provider = profile == null ? null : profile.provider();
     editor.occurrences(s.settings.highlightOccurrences());
     El code = CodeEditor.codeEditor(app, text, editor, ShellSyntax.document(), this::edited)
+        .lineHeight(1.45f)
         .key("document-editor")
         .label("Document");
     if (provider != null && s.catalog.connected(tab.id)) {
@@ -209,6 +210,7 @@ final class DocumentDialog {
     int lines = (int) command.lines().count();
     El code = CodeEditor.embedded(
         CodeEditor.codeEditor(app, command, previewEditor, ShellSyntax.of(), null)
+            .lineHeight(1.45f)
             .key("preview-command")
             .label("Command preview"));
     El content = col()
