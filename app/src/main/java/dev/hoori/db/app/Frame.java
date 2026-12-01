@@ -1173,6 +1173,18 @@ final class Frame {
   }
 
   /**
+   * Find: opens the search of the scope these tabs know, else asks the palette for one where a
+   * connection has its databases read; null where neither can be.
+   */
+  private static Runnable findIn(State s, TabGroups.Group<Tab> group, boolean modal) {
+    var scope = s.findScope(group);
+    if (scope.isPresent()) {
+      return () -> s.openFind(scope.get().id(), scope.get().scope(), group);
+    }
+    return !modal && FindIn.any(s) ? () -> FindIn.ask(s, group) : null;
+  }
+
+  /**
    * Only what does something today: a new connection, a console, the drivers, the settings, the
    * tabs of the window, quitting, the palette, where the focus goes, and About. They are the
    * commands of the palette too, and their keys act in the window of these tabs, with or without
@@ -1184,7 +1196,7 @@ final class Frame {
     var palette = s.palette(group);
     var console = s.consoleFor(group);
     var copied = s.transferFor(group);
-    var find = s.findScope(group);
+    Runnable find = findIn(s, group, modal);
     var exported = s.exportFor(group);
     var viewed = s.viewFor(group);
     var compare = modal ? null : s.compareFor(group);
@@ -1238,13 +1250,7 @@ final class Frame {
                             ? inMain(s, () -> s.openFileRun(console, ""))
                             : null)
                     .icon(Symbol.DOCUMENT),
-                Menu.item(
-                        "Find…",
-                        find.isEmpty()
-                            ? null
-                            : () -> s.openFind(find.get().id(), find.get().scope(), group))
-                    .icon(Symbol.SEARCH)
-                    .shortcut(Key.CONTROL | Key.SHIFT, "F"),
+                Menu.item("Find…", find).icon(Symbol.SEARCH).shortcut(Key.CONTROL | Key.SHIFT, "F"),
                 Menu.item(
                         "Export to SQL…",
                         free && exported != null
