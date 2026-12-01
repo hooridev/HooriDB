@@ -1632,9 +1632,7 @@ final class CatalogTree {
             database,
             connected,
             find(s, id, database),
-            Menu.item(
-                    FILE_RUN,
-                    s.canRunFile(id) ? () -> s.openFileRun(id, database.name()) : null)
+            Menu.item(FILE_RUN, s.canRunFile(id) ? () -> s.openFileRun(id, database.name()) : null)
                 .icon(Symbol.DOCUMENT),
             refresh,
             copy);
