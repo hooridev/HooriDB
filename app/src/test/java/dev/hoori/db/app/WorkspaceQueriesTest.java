@@ -247,7 +247,7 @@ class WorkspaceQueriesTest {
             + "press 339,128\n" + SHOWN + "key Enter\n" + SHOWN
             + SETTLE + "snap marker\n");
     // The first marker stands on the comment's line: it ran nothing, and SELECT 2 stayed unsent.
-    assertTrue(line(c.tree("opened"), "#marker-1").contains("333,122"), c.tree("opened"));
+    assertTrue(line(c.tree("opened"), "#marker-1").contains("333,119"), c.tree("opened"));
     assertFalse(
         k.servers.calls.stream().anyMatch(s -> s.startsWith("run " + MARIA)),
         k.servers.calls.toString());

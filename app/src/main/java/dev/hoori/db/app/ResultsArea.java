@@ -1,6 +1,7 @@
 package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
+import static com.rethinkj.ui.El.row;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
 
@@ -8,6 +9,8 @@ import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Len;
+import com.rethinkj.ui.Side;
+import com.rethinkj.ui.Style;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
@@ -17,12 +20,14 @@ import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
+import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Tabs;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.data.Cut;
+import dev.hoori.db.core.data.Export;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.Values;
@@ -32,7 +37,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * A console's results area: the results of its last runs in tabs, each rows in a grid, documents
@@ -55,21 +62,28 @@ final class ResultsArea {
     this.tab = tab;
   }
 
+  // What the console waits for: its connection, a plan or a run.
+  private String busyMessage() {
+    if (tab.activity instanceof ConsoleTab.Waiting || tab.explainWaiting()) {
+      return "Connecting…";
+    }
+    return tab.explaining() && !tab.working() ? "Explaining…" : "Running…";
+  }
+
   /** The results of the last runs in tabs, with Messages; what went wrong above them. */
   El view(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
     El note = note(s);
     boolean none = tab.outputs.isEmpty() && tab.log.isEmpty();
-    if (none && tab.working()) {
+    if (none && (tab.working() || tab.explaining())) {
+      var message = busyMessage();
       return col()
           .grow(1)
           .center()
           .gap(t.space().m())
           .label("Results")
           .child(Progress.spinner())
-          .child(Label.label(
-              Label.Variant.MUTED,
-              tab.activity instanceof ConsoleTab.Waiting ? "Connecting…" : "Running…"));
+          .child(Label.label(Label.Variant.MUTED, message));
     }
     El body = none
         ? EmptyState.emptyState(
@@ -90,7 +104,8 @@ final class ResultsArea {
   private El tabs(State s, App<State> app) {
     var tabs = new ArrayList<Tabs.Tab>();
     for (var o : tab.outputs) {
-      tabs.add(new Tabs.Tab("Result " + o.number, false, false, icon(o)));
+      var title = o.plan != null ? "Plan " + o.number : "Result " + o.number;
+      tabs.add(new Tabs.Tab(title, false, false, icon(o)));
     }
     tabs.add(new Tabs.Tab("Messages", false, false, Symbol.TEXT_BULLET_LIST_LTR));
     int at = tab.shown == null ? -1 : tab.outputs.indexOf(tab.shown);
@@ -106,10 +121,13 @@ final class ResultsArea {
         .grow(1);
   }
 
-  /** A result's tab's icon: pinned, a count, or rows. */
+  /** A result's tab's icon: pinned, plan, a count, or rows. */
   private static Symbol icon(ConsoleTab.Output o) {
     if (o.pinned) {
       return Symbol.PIN;
+    }
+    if (o.plan != null) {
+      return Symbol.FLASH;
     }
     return o.fields == null ? Symbol.CHECKMARK_CIRCLE : Symbol.TABLE;
   }
@@ -192,36 +210,47 @@ final class ResultsArea {
 
   /** A result: its rows in the grid, documents whole, or the number of rows it changed. */
   private El output(State s, App<State> app, ConsoleTab.Output o) {
+    Theme t = Theme.CURRENT.get();
     El pin = Button.toggleIcon(
             Symbol.PIN, o.pinned ? "Unpin" : "Pin", o.pinned, on -> o.pinned = on)
         .key("pin");
     if (o.fields == null) {
       return changed(s, o, pin);
     }
+    if (o.plan != null) {
+      return PlanView.view(
+          app, o.plan, o.planState, o.statement, o.planRolledBack, pin, msg -> tab.say(s, msg));
+    }
     boolean ofDocuments = o.ofDocuments;
     String about = about(o, ofDocuments);
     var presented = o.presentation.view(
         app, s.zone, ofDocuments, () -> gridView(s, app, o), () -> documentPage(s, o));
     var footer = new ArrayList<El>();
-    if (tab.canStopReading(s, o)) {
-      // An icon, as Pin: the footer of an open MongoDB cursor holds the switcher and paging too.
-      footer.add(
-          Button.icon(Button.Variant.GHOST, Symbol.STOP, "Stop reading", () -> tab.stopReading(s))
-              .key("stop-reading"));
-    }
     if (ofDocuments) {
       footer.add(o.presentation.picker("result-shown", o.presentation::mode));
     }
     ResultEdits.editControls(s, tab, o, footer, footer);
     // The edit feedback may shorten to nothing, so the status's tooltip has it too.
-    String why = null;
-    for (El e : footer) {
-      if ("edit-status".equals(e.key())) {
-        why = e.text().string();
+    String why = editStatus(footer);
+    var actions = row().gap(t.space().xs()).align(Style.Align.CENTER);
+    if (tab.canStopReading(s, o)) {
+      // An icon, as Pin: the footer of an open MongoDB cursor holds the switcher and paging too.
+      actions.child(
+          Button.icon(Button.Variant.GHOST, Symbol.STOP, "Stop reading", () -> tab.stopReading(s))
+              .key("stop-reading"));
+    }
+    if (!ofDocuments && o.plan == null && !o.rows.isEmpty()) {
+      actions.child(exportMenu(s, app, o));
+    }
+    for (El e : presented.footer()) {
+      if ("value-toggle".equals(e.key())) {
+        actions.child(e);
+      } else {
+        footer.add(e);
       }
     }
-    footer.addAll(presented.footer());
-    footer.add(pin);
+    actions.child(pin);
+    footer.add(actions);
     El label = Label.label(Label.Variant.MUTED, about).key("result-status").ellipsis();
     El status = why == null
         ? Tooltip.whenShortened(label, about)
@@ -234,6 +263,58 @@ final class ResultsArea {
         .child(ResultEdits.writeProblemCallout(o.edits))
         .child(presented.body().grow(1))
         .child(Card.footer(status, footer.toArray(El[]::new)));
+  }
+
+  /** The text of the footer's edit status, or null where it has none. */
+  private static String editStatus(List<El> footer) {
+    String why = null;
+    for (El e : footer) {
+      if ("edit-status".equals(e.key())) {
+        why = e.text().string();
+      }
+    }
+    return why;
+  }
+
+  private El exportMenu(State s, App<State> app, ConsoleTab.Output o) {
+    var profile = tab.id == null ? null : s.profile(tab.id);
+    var provider = profile == null ? null : profile.provider();
+    var cols = o.fields.stream().map(Field::name).toList();
+    Function<Object, String> text = v -> Cells.text(v, s.zone);
+    var items = List.of(
+        Menu.item(
+            "Copy as CSV",
+            () -> copyExport(s, app, o, "CSV", () -> Export.csv(cols, o.rows, text))),
+        Menu.item(
+            "Copy as JSON",
+            () -> copyExport(s, app, o, "JSON", () -> Export.json(cols, o.rows, text))),
+        Menu.item(
+            "Copy as Markdown",
+            () -> copyExport(s, app, o, "Markdown", () -> Export.markdown(cols, o.rows, text))),
+        Menu.item(
+            "Copy as SQL INSERT",
+            () -> copyExport(
+                s,
+                app,
+                o,
+                "SQL INSERT",
+                () -> Export.sqlInserts("results", provider, cols, o.rows, text))));
+    El trigger = Button.icon(
+            Button.Variant.GHOST, Symbol.ARROW_EXPORT_LTR, "Export", o.exportMenu::toggle)
+        .expanded(o.exportMenu.isOpen())
+        .key("export");
+    return Menu.dropdown(trigger, o.exportMenu, items, Side.TOP, Style.Align.END);
+  }
+
+  private void copyExport(
+      State s, App<State> app, ConsoleTab.Output o, String format, Supplier<String> text) {
+    var refusal = Export.refusal(o.rows, format.equals("SQL INSERT"));
+    if (refusal != null) {
+      tab.say(s, "Not copied as " + format + ": " + refusal);
+      return;
+    }
+    app.clipboard().write(text.get());
+    tab.say(s, "Copied " + ConsoleTab.rows(o.rows.size(), false) + " as " + format);
   }
 
   /** A count: the number of rows, or documents, the statement changed. */
@@ -446,6 +527,8 @@ final class ResultsArea {
         .onResize((c, w) -> o.widths[c] = w)
         .fitColumns(o.fit)
         .rowNumbers()
+        .columnLines(true)
+        .nullBadge(true)
         .copy(app.clipboard())
         .find(app, o.find)
         .nullText(nullText)
@@ -543,7 +626,9 @@ final class ResultsArea {
               case ERROR -> CellIcon.before(Symbol.ERROR_CIRCLE, Icon.Variant.DANGER);
             }));
     return DataGrid.dataGrid(
-            columns, tab.log.size(), DataGrid.options().select(logSelection).rowNumbers())
+            columns,
+            tab.log.size(),
+            DataGrid.options().select(logSelection).rowNumbers().columnLines(true))
         .key("messages")
         .label("Messages")
         .grow(1);

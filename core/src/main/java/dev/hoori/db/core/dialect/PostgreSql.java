@@ -605,8 +605,18 @@ public final class PostgreSql implements Dialect {
     }
 
     @Override
+    public String beginReadWrite() {
+      return "BEGIN READ WRITE"; // whatever default_transaction_read_only says
+    }
+
+    @Override
     public String rollback() {
       return "ROLLBACK";
+    }
+
+    @Override
+    public boolean rollsBackWrites() {
+      return true;
     }
 
     // A function outside the system's schemas that the planner evaluates, immutable or stable, in
@@ -631,6 +641,16 @@ public final class PostgreSql implements Dialect {
     @Override
     public String explain(String sql) {
       return "EXPLAIN " + sql;
+    }
+
+    @Override
+    public String explainJson(String sql) {
+      return "EXPLAIN (FORMAT JSON) " + sql;
+    }
+
+    @Override
+    public String explainAnalyze(String sql) {
+      return "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql;
     }
 
     @Override

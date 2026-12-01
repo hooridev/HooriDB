@@ -10,7 +10,9 @@ import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Len;
+import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Style;
+import com.rethinkj.ui.kit.Breadcrumb;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
@@ -37,6 +39,7 @@ import dev.hoori.db.core.data.ColumnFilter;
 import dev.hoori.db.core.data.Condition;
 import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.data.Editable;
+import dev.hoori.db.core.data.Export;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.data.Page;
@@ -168,8 +171,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
   final DocumentPresentation.Summed summed = new DocumentPresentation.Summed();
   final DataGrid.Find find = new DataGrid.Find();
+  private final Breadcrumb.State breadcrumb = new Breadcrumb.State();
   final Menu.State menu = new Menu.State();
   final Menu.State treeMenu = new Menu.State();
+  private final Menu.State exportMenu = new Menu.State();
   final ValuePanel value = new ValuePanel();
   Rows.Filter filter = Rows.Filter.NONE; // the clauses applied to reads and counts
   private int query; // counts the applied queries, so that JSON and Tree start anew with each
@@ -1531,7 +1536,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     Theme t = Theme.CURRENT.get();
     var connected = s.catalog.connected(id);
     var profile = s.profile(id);
-    String connection = profile == null ? null : State.name(profile);
     boolean ofDocuments = profile != null && Language.of(profile.provider()).documents();
     // Loading cells only while something is read, or was: not for a table that failed at once.
     // Built before the toolbar so JSON and Tree views update their active document on the first
@@ -1541,8 +1545,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         ? presentation.view(
             app, s.zone, ofDocuments, () -> gridView(s, app, ofDocuments), () -> documentPage(s))
         : null;
-    El top =
-        Card.toolbar(path(), connection, actions(s, connected, ofDocuments).toArray(El[]::new));
+    El top = toolbar(s, connected, ofDocuments);
     El line = ConnectionColors.line(s.color(id));
     El content = col().grow(1).minSize(0, 0).child(top);
     content.child(Card.filters(filters(s, app, ofDocuments)).shrink(0));
@@ -1613,17 +1616,95 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .child(clauseGroup(s, app, order, 2, ofDocuments));
   }
 
+  /** The tab's top toolbar: an interactive path breadcrumb at the start and its actions at the end. */
+  private El toolbar(State s, boolean connected, boolean ofDocuments) {
+    Theme t = Theme.CURRENT.get();
+    var bar =
+        row().padding(t.space().m(), t.space().xl()).gap(t.space().m()).align(Style.Align.CENTER);
+    bar.style().minHeight = Len.px(t.size().control() + 2 * t.space().m());
+    bar.child(Breadcrumb.breadcrumb(breadcrumb, crumbs(s)).grow(1).minSize(0, 0));
+    for (El action : actions(s, connected, ofDocuments)) {
+      bar.child(action.shrink(0));
+    }
+    return bar;
+  }
+
+  private List<Breadcrumb.Crumb> crumbs(State s) {
+    var siblings = siblings(s);
+    var tableCrumb =
+        Breadcrumb.crumb(table.name(), null).icon(CatalogModel.tableIcon(s, id, table));
+    return switch (table.container()) {
+      case Schema x -> {
+        var schemaCrumb = Breadcrumb.crumb(x.name(), null).icon(Glyphs.SCHEMA);
+        if (!siblings.isEmpty()) {
+          schemaCrumb = schemaCrumb.children(() -> siblingItems(s, siblings));
+        }
+        yield List.of(
+            Breadcrumb.crumb(x.database().name(), null).icon(Symbol.DATABASE),
+            schemaCrumb,
+            tableCrumb);
+      }
+      case dev.hoori.db.core.catalog.Database d -> {
+        var dbCrumb = Breadcrumb.crumb(d.name(), null).icon(Symbol.DATABASE);
+        if (!siblings.isEmpty()) {
+          dbCrumb = dbCrumb.children(() -> siblingItems(s, siblings));
+        }
+        yield List.of(dbCrumb, tableCrumb);
+      }
+    };
+  }
+
+  private List<Table> siblings(State s) {
+    var live = s.catalog.live(id);
+    if (live == null) {
+      return List.of();
+    }
+    Node parent = switch (table.container()) {
+      case Schema x -> new Node.OfSchema(id, x);
+      case dev.hoori.db.core.catalog.Database d -> new Node.OfDatabase(id, d);
+    };
+    if (!(live.levels.get(parent) instanceof CatalogTree.Read(var children))) {
+      return List.of();
+    }
+    var tables = new ArrayList<Table>();
+    for (var child : children) {
+      if (child instanceof Node.OfTable ofTable) {
+        tables.add(ofTable.table());
+      }
+    }
+    return tables;
+  }
+
+  private List<Menu.Item> siblingItems(State s, List<Table> tables) {
+    var group = s.tabs.groupOf(this);
+    var target = group == null ? s.tabs.main().active() : group;
+    var items = new ArrayList<Menu.Item>(tables.size());
+    for (var candidate : tables) {
+      items.add(Menu.item(candidate.name(), () -> s.openTable(id, candidate, target))
+          .icon(CatalogModel.tableIcon(s, id, candidate))
+          .checked(candidate.equals(table)));
+    }
+    return items;
+  }
+
   private El clauseGroup(State s, App<State> app, Clause clause, float grow, boolean ofDocuments) {
     Theme t = Theme.CURRENT.get();
-    El heading = Label.label(Label.Variant.MUTED, clause.label(ofDocuments))
-        .font(t.type().mono().font().get())
-        .fontSize(t.type().mono().size())
-        .shrink(0);
+    El heading = row()
+        .h(t.size().control())
+        .padding(0, t.space().s())
+        .align(Style.Align.CENTER)
+        .radius(t.radius().small())
+        .fill(t.surface().band())
+        .border(t.size().stroke(), t.border().subtle())
+        .shrink(0)
+        .child(Label.label(Label.Variant.MUTED, clause.label(ofDocuments).toUpperCase(Locale.ROOT))
+            .font(t.type().mono().font().get())
+            .fontSize(t.type().small().size()));
     El group = row()
         .grow(grow)
         .basis(0)
         .minSize(0, 0)
-        .gap(t.space().s())
+        .gap(t.space().xs())
         .align(Style.Align.CENTER)
         .child(heading)
         .child(clauseField(s, app, clause, ofDocuments));
@@ -1631,7 +1712,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       var profile = s.profile(id);
       boolean enabled = canApply(s) && profile != null && columns != null;
       group.child(
-          button(SECONDARY, Symbol.FILTER, "Conditions…", enabled ? () -> openConditions(s) : null)
+          button(GHOST, Symbol.FILTER, "Conditions…", enabled ? () -> openConditions(s) : null)
               .key("conditions")
               .shrink(0));
     }
@@ -1729,24 +1810,40 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
 
   /** The toolbar's actions: how documents show, document edits, Open in console, and Refresh. */
   private List<El> actions(State s, boolean connected, boolean ofDocuments) {
+    Theme t = Theme.CURRENT.get();
     var actions = new ArrayList<El>();
     if (ofDocuments) {
       actions.add(presentation.switcher("shown", v -> show(s, v)));
       if (canEditDocuments(s)) {
-        actions.addAll(documentActions(s, connected));
+        actions.add(toolbarDivider(t));
+        actions.add(row()
+            .gap(t.space().xs())
+            .align(Style.Align.CENTER)
+            .children(documentActions(s, connected).toArray(El[]::new)));
       }
+      actions.add(toolbarDivider(t));
     }
-    actions.add(Button.icon(GHOST, Symbol.CODE, "Open in console", () -> openInConsole(s))
-        .key("open-in-console"));
-    actions.add(Button.icon(
-            GHOST,
-            Symbol.ARROW_CLOCKWISE,
-            "Refresh",
-            connected ? () -> refresh(s) : null,
-            Button.options()
-                .state(opening != null && connected ? Button.State.BUSY : Button.State.READY))
-        .key("refresh"));
+    var buttons = row().gap(t.space().xs()).align(Style.Align.CENTER);
+    if (!ofDocuments) {
+      buttons.child(exportMenu(s));
+    }
+    buttons
+        .child(Button.icon(GHOST, Symbol.CODE, "Open in console", () -> openInConsole(s))
+            .key("open-in-console"))
+        .child(Button.icon(
+                GHOST,
+                Symbol.ARROW_CLOCKWISE,
+                "Refresh",
+                connected ? () -> refresh(s) : null,
+                Button.options()
+                    .state(opening != null && connected ? Button.State.BUSY : Button.State.READY))
+            .key("refresh"));
+    actions.add(buttons);
     return actions;
+  }
+
+  private static El toolbarDivider(Theme t) {
+    return Divider.vertical().h(t.size().control() * 0.6f).alignSelf(Style.Align.CENTER);
   }
 
   // Insert, and Edit, Copy and Delete of the current document.
@@ -1868,6 +1965,62 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       end.addAll(presented.footer());
     }
     return end;
+  }
+
+  private El exportMenu(State s) {
+    boolean ready = columns != null && !pages.isEmpty();
+    var profile = s.profile(id);
+    var provider = profile == null ? null : profile.provider();
+    var cols =
+        columns == null ? List.<String>of() : columns.stream().map(Column::name).toList();
+    var target = provider == null ? table.name() : Rows.qualified(provider, table);
+    var items = ready
+        ? List.of(
+            Menu.item(
+                "Copy as CSV",
+                () -> copyExport(
+                    s, "CSV", loaded -> Export.csv(cols, loaded, v -> Cells.text(v, s.zone)))),
+            Menu.item(
+                "Copy as JSON",
+                () -> copyExport(
+                    s, "JSON", loaded -> Export.json(cols, loaded, v -> Cells.text(v, s.zone)))),
+            Menu.item(
+                "Copy as Markdown",
+                () -> copyExport(
+                    s,
+                    "Markdown",
+                    loaded -> Export.markdown(cols, loaded, v -> Cells.text(v, s.zone)))),
+            Menu.item(
+                "Copy as SQL INSERT",
+                () -> copyExport(
+                    s,
+                    "SQL INSERT",
+                    loaded -> Export.sqlInserts(
+                        target, provider, cols, loaded, v -> Cells.text(v, s.zone)))))
+        : List.<Menu.Item>of();
+    El trigger = Button.icon(
+            GHOST, Symbol.ARROW_EXPORT_LTR, "Export", ready ? exportMenu::toggle : null)
+        .expanded(exportMenu.isOpen())
+        .key("export");
+    return Menu.dropdown(trigger, exportMenu, items, Side.BOTTOM, Style.Align.END);
+  }
+
+  private void copyExport(
+      State s, String format, java.util.function.Function<List<List<Object>>, String> formatter) {
+    var loaded = new ArrayList<List<Object>>();
+    pages.entrySet().stream()
+        .sorted(Map.Entry.comparingByKey())
+        .forEach(e -> loaded.addAll(e.getValue()));
+    if (loaded.isEmpty()) {
+      return;
+    }
+    var refusal = Export.refusal(loaded, format.equals("SQL INSERT"));
+    if (refusal != null) {
+      say(s, "Not copied as " + format + ": " + refusal);
+      return;
+    }
+    s.app.clipboard().write(formatter.apply(loaded));
+    say(s, "Copied " + ConsoleTab.rows(loaded.size(), false) + " as " + format);
   }
 
   /**
@@ -2239,6 +2392,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .onResize((c, w) -> widths[c] = w)
         .fitColumns(fit)
         .rowNumbers()
+        .columnLines(true)
+        .nullBadge(true)
         .copy(app.clipboard())
         .nullText(Cells.nullText(s.settings.copyNull()))
         .copyLimit(

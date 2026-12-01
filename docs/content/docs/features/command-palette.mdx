@@ -27,12 +27,13 @@ The command palette works in torn-off windows too. Tab commands act on that wind
   alt="The command palette in @ mode filtering tables matching @ord and listing an unread database below under Not read yet"
 />
 
-1. Press `Ctrl+P`, choose **Go > Go to table…**, or type `@` at the start of the command palette.
-2. Type part of a table, view, or workspace query name. Matching is case-insensitive and matches exact names, prefixes, word starts, word initials (such as `oi` for `order_items`), or text anywhere in the name.
-3. Press `Enter` to open the selected table, view, or query in the current window (or switch to it if it is already open).
+1. Open the command palette (`Ctrl+Shift+P`, `F1`, or the title bar search field) and start typing a table, view, or workspace query name. Matching tables and queries appear after the matching commands (blank text lists commands only).
+2. To search tables, views, and workspace queries alone, press `Ctrl+P`, choose **Go > Go to table…**, or type `@` at the start of the command palette.
+3. Matching is case-insensitive and matches exact names, prefixes, word starts, word initials (such as `oi` for `order_items`), or text anywhere in the name.
+4. Press `Enter` to open the selected table, view, or query in the current window (or switch to it if it is already open).
 
 The list searches every table and view that Workspace has loaded across all open connections (showing each connection's color bar, name, database, and schema) as well as every [workspace query](/docs/features/saved-queries) with its folder path.
 
 ### Load unread databases from the palette
 
-Databases whose tables have not been loaded yet appear under `Not read yet`. Select a database and press `Enter` to load its tables without closing the palette. Its tables appear in the list as soon as they arrive. Closing the palette cancels any unread-database scan it started.
+In `@` mode (`Ctrl+P`), databases whose tables have not been loaded yet appear under `Not read yet`. Select a database and press `Enter` to load its tables without closing the palette. Its tables appear in the list as soon as they arrive. Closing the palette cancels any unread-database scan it started.

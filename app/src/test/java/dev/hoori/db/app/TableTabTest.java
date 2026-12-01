@@ -201,7 +201,10 @@ class TableTabTest {
     String opened = c.tree("opened");
     assertEquals("orders", tabs(opened));
     assertFalse(line(opened, "role=tab label=\"orders\"").contains("busy"), opened);
-    assertTrue(line(opened, "role=heading \"shop.public.orders\"").contains("level=3"), opened);
+    assertTrue(
+        opened.contains("role=navigation label=\"Breadcrumb\"")
+            && line(opened, "role=link label=\"orders\"").contains("current"),
+        opened);
     // The columns: their names, the server's types, the key and the kind's icon.
     String id = c.tree("opened").substring(opened.indexOf("#column-0"));
     assertTrue(id.substring(0, id.indexOf("#column-1")).contains("label=\"key\""), opened);
