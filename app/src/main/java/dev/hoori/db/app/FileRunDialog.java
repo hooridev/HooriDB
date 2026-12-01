@@ -305,8 +305,7 @@ final class FileRunDialog implements Guard.Guarded {
   // Its session closes, which Exit waits for, and what that reports goes to the notices.
   private void closeSession(State s) {
     if (lane != null) {
-      s.closeSession(
-          lane, connectionName(s), "the file's session", file.getFileName().toString(), password);
+      s.close(lane, id, password, "the file's session");
       lane = null;
     }
   }

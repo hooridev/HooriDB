@@ -507,7 +507,7 @@ final class RoutineTab implements Tab, Guard.Guarded {
     changing = null;
     applying = null;
     cancelling = false;
-    s.closeSession(lane, connection(s), "the routine's session", part(routine), password);
+    s.close(lane, id, password, "the routine's session");
     Arrays.fill(password, '\0');
     s.closed();
   }

@@ -68,8 +68,11 @@ final class Frame {
     // One dialog at a time: what the catalog asks waits for the others to close.
     El asked = ownDialog(s) ? null : s.catalog.dialog(s, main);
     El question = question(s, main);
-    boolean before =
-        ownDialog(s) || asked != null || s.dialogs.driverList != null || question != null;
+    boolean before = ownDialog(s)
+        || asked != null
+        || s.dialogs.driverList != null
+        || s.dialogs.export != null
+        || question != null;
     El confirmation = before ? null : confirmation(s, main);
     boolean modal = before || confirmation != null;
     closePalette(s, main, modal);
@@ -126,7 +129,16 @@ final class Frame {
     if (s.dialogs.driverList != null && !ownDialog(s) && asked == null) {
       root.overlay(s.dialogs.driverList.view(s)).overlay(s.dialogs.driverList.question(s));
     }
+    root.overlay(exportDialog(s, asked, question));
     return root.overlay(modal ? null : palette(s, main, menus));
+  }
+
+  // Export to SQL, while neither the window's own dialog, what the catalog asks nor what a console
+  // asks, as before HooriDB closes, is open.
+  private static El exportDialog(State s, El asked, El question) {
+    return s.dialogs.export != null && !ownDialog(s) && asked == null && question == null
+        ? s.dialogs.export.view(s)
+        : null;
   }
 
   /** The window closes once what was begun has ended and the connections are written. */
@@ -232,6 +244,11 @@ final class Frame {
                     : Symbol.MATH_FORMULA,
                 ConnectionColors.hue(s.color(x.id)),
                 x.busy());
+          case FindTab x ->
+            new Tabs.Tab(s.title(x))
+                .icon(Symbol.SEARCH)
+                .hue(ConnectionColors.hue(s.color(x.id)))
+                .busy(x.busy());
         },
         tab -> switch (tab) {
           case null -> group == s.tabs.main().active() ? welcome(s, group) : null;
@@ -239,6 +256,7 @@ final class Frame {
           case ConsoleTab x -> x.view(s, app);
           case MonitorTab x -> x.view(s, app);
           case RoutineTab x -> x.view(s, app);
+          case FindTab x -> x.view(s, app);
         });
   }
 
@@ -397,6 +415,7 @@ final class Frame {
       case ConsoleTab x -> s.title(x);
       case MonitorTab x -> s.title(x);
       case RoutineTab x -> s.title(x);
+      case FindTab x -> s.title(x);
     };
   }
 
@@ -447,6 +466,7 @@ final class Frame {
       case ConsoleTab x -> x.id;
       case MonitorTab x -> x.id;
       case RoutineTab x -> x.id;
+      case FindTab x -> x.id;
     };
   }
 
@@ -1083,6 +1103,8 @@ final class Frame {
   static List<Menu.Item> menus(State s, TabGroups.Group<Tab> group, boolean modal) {
     var palette = s.palette(group);
     var console = s.consoleFor(group);
+    var find = s.findScope(group);
+    var exported = s.exportFor(group);
     // What opens a dialog of the main window waits for the one open there, from every window.
     boolean free = !mainDialog(s);
     Runnable close = group.activeTab() == null ? null : () -> s.closeTab(group);
@@ -1115,6 +1137,19 @@ final class Frame {
                             ? inMain(s, () -> s.openFileRun(console, ""))
                             : null)
                     .icon(Symbol.DOCUMENT),
+                Menu.item(
+                        "Find…",
+                        find.isEmpty()
+                            ? null
+                            : () -> s.openFind(find.get().id(), find.get().scope(), group))
+                    .icon(Symbol.SEARCH)
+                    .shortcut(Key.CONTROL | Key.SHIFT, "F"),
+                Menu.item(
+                        "Export to SQL…",
+                        free && exported != null
+                            ? inMain(s, () -> s.openExport(exported.id(), exported.container()))
+                            : null)
+                    .icon(Symbol.ARROW_EXPORT_LTR),
                 Menu.item(
                         "Explain",
                         !modal && group.activeTab() instanceof ConsoleTab c && c.canExplain(s)
@@ -1210,6 +1245,7 @@ final class Frame {
         || s.dialogs.about
         || s.dialogs.driverList != null
         || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
+        || s.dialogs.export != null
         || asks(s, s.tabs.main().active());
   }
 

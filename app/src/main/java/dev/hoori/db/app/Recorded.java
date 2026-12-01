@@ -21,10 +21,17 @@ import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.document.DocumentEdit;
 import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.driver.LoadedDriver;
+import dev.hoori.db.core.dump.Dump;
+import dev.hoori.db.core.dump.Exporter;
+import dev.hoori.db.core.dump.Listed;
 import dev.hoori.db.core.execution.Abandoned;
 import dev.hoori.db.core.execution.FileRun;
 import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.execution.Status;
+import dev.hoori.db.core.find.Candidate;
+import dev.hoori.db.core.find.Found;
+import dev.hoori.db.core.find.Hits;
+import dev.hoori.db.core.find.Search;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Logged;
 import dev.hoori.db.core.log.Outcome;
@@ -38,6 +45,9 @@ import dev.hoori.db.core.monitor.ServerSession;
 import dev.hoori.db.core.monitor.ServerVariable;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.routine.Routines;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -397,6 +407,49 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
           return monitor.locks();
         }
       };
+    }
+
+    // What the export sends, logged about the database it exports.
+    @Override
+    public Exporter exporter() throws QueryException {
+      var exporter = link.exporter();
+      return new Exporter() {
+        @Override
+        public List<Listed> list(Container container) throws QueryException {
+          return recorded(of(container), () -> exporter.list(container));
+        }
+
+        @Override
+        public Dump.Written write(Dump.Choice choice, Path file, Dump.Progress progress)
+            throws QueryException, IOException {
+          try {
+            return recorded(choice.database().name(), () -> {
+              try {
+                return exporter.write(choice, file, progress);
+              } catch (IOException e) {
+                throw new UncheckedIOException(e); // one kind of failure through the journal
+              }
+            });
+          } catch (UncheckedIOException e) {
+            throw e.getCause();
+          }
+        }
+      };
+    }
+
+    @Override
+    public List<Found> objects(Container scope, Search search) throws QueryException {
+      return recorded(of(scope), () -> link.objects(scope, search));
+    }
+
+    @Override
+    public List<Candidate> candidates(Container scope) throws QueryException {
+      return recorded(of(scope), () -> link.candidates(scope));
+    }
+
+    @Override
+    public Hits search(Candidate table, Search search, boolean others) throws QueryException {
+      return recorded(of(table.table()), () -> link.search(table, search, others));
     }
 
     @Override

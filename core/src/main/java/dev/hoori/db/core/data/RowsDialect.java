@@ -112,14 +112,20 @@ public abstract class RowsDialect {
   abstract void bind(PreparedStatement statement, int index, Object value) throws SQLException;
 
   /**
-   * The value as a literal of the provider's SQL, for people to read.
+   * The value as a literal of the provider's SQL, which its server reads back as the value: for
+   * people to read, and in an export's {@code INSERT}s. A text is quoted as the server reads it:
+   * on PostgreSQL, one with a backslash as {@code E'…'}, whatever {@code
+   * standard_conforming_strings} says; on MariaDB and MySQL with backslashes as escapes.
    *
    * @throws IllegalArgumentException if it is of no kind's type
    */
-  abstract String literal(Object value);
+  public abstract String literal(Object value);
 
   /** A case-insensitive {@code LIKE} of the quoted column as text, {@code !} escaping. */
   abstract String like(String column, Field field, String pattern);
+
+  /** A {@code LIKE} of the quoted column as text, case and all, {@code !} escaping. */
+  abstract String likeExactly(String column, Field field, String pattern);
 
   /** The quoted column as text equal to {@code value}, whatever the case. */
   abstract String equalsIgnoringCase(String column, Field field, String value);
@@ -129,6 +135,9 @@ public abstract class RowsDialect {
 
   /** A case-insensitive regular expression match of the quoted column as text. */
   abstract String matches(String column, Field field, String expression);
+
+  /** A regular expression match of the quoted column as text, case and all. */
+  abstract String matchesExactly(String column, Field field, String expression);
 
   /**
    * The quoted column compared by {@code operator} ({@code =}, {@code >=} or {@code <=}) with a
