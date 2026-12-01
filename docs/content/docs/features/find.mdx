@@ -15,7 +15,13 @@ description: Find tables, views, columns and routines by name or definition, and
 The connection must be connected. Open Find in any of these ways:
 
 - Right-click a database or a schema in Workspace and choose **Find…**.
-- Select one and choose **File > Find…**, or run **Find…** from the [command palette](/docs/features/command-palette).
+- Press `Ctrl+Shift+F`, choose **File > Find…**, or run **Find…** from the [command palette](/docs/features/command-palette). Find searches the database or schema that is known where you are:
+  - in Workspace, the selected database, schema, table, column or other node below a database, or the database a selected connection names;
+  - otherwise the tab in front: a table's, a console's current database (on PostgreSQL every schema of it), a view's, a routine's, Compare data's table, Copy tables' source, or the server monitor's connection and its database.
+- Where none of these knows a database, but a connection is connected, **Find…** asks in the command palette for the connection and then for one of its databases, or schemas, that Workspace has read. Type to narrow each list and press Enter.
+- Type text into the command palette: below the matching tables and queries, **Find "text" in database** searches the database or schema that **Find…** would search for that text right away. It is not offered after `@` or `>`.
+
+Find opens a tab for each database or schema, and goes to the one it has; a search from the command palette runs in that tab with the new text.
 
 Type what to find and press Enter or **Find**. Beside the field, choose how the text matches:
 

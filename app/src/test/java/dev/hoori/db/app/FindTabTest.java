@@ -14,6 +14,7 @@ import static dev.hoori.db.app.MonitorTabTest.row;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -431,5 +432,156 @@ class FindTabTest {
     c.run(app, "press role=menuitem label=\"Find…\"\nframe\n" + SETTLE + "snap again\n");
     var tree = c.tree("again");
     assertEquals(1, tree.split("role=tab label=\"" + TAB, -1).length - 1, tree);
+  }
+
+  /** Selects the connection inventory, connected and of no database: no scope of its own. */
+  static final String INVENTORY_ROW = "press role=treeitem level=1 label=\"inventory\"\nframe\n";
+
+  /** The app with shop-prod's schema public and inventory read in the tree. */
+  private App<State> both() throws Exception {
+    var app = c.app(SHOP, CatalogTreeTest.INVENTORY);
+    c.ready(app, SHOP, CatalogTreeTest.INVENTORY);
+    c.run(
+        app,
+        START
+            + open("shop-prod")
+            + SETTLE
+            + open("shop")
+            + SETTLE
+            + open("public")
+            + SETTLE
+            + open("inventory")
+            + SETTLE);
+    return app;
+  }
+
+  private static State.FindScope scope(App<State> app) {
+    var s = app.state();
+    return s.findScope(s.tabs.main().active()).orElse(null);
+  }
+
+  @Test
+  void aConsoleFindsInItsDatabaseWhereTheTreeSelectsNoScope() throws Exception {
+    var app = both();
+    c.run(app, menu("shop-prod", "New console") + SETTLE + INVENTORY_ROW);
+    // The console's database, as the tree read it: on PostgreSQL every schema of it.
+    assertEquals(new State.FindScope(SHOP.id(), new Database("shop", false)), scope(app));
+    c.run(app, "key F control shift\nframe\n" + SETTLE + "snap find\n");
+    var tree = c.tree("find");
+    assertTrue(tree.contains("role=tab label=\"shop-prod: Find in shop\""), tree);
+    assertFalse(tree.contains("label=\"Command palette\""), tree);
+  }
+
+  @Test
+  void aConnectionSelectedFindsInTheDatabaseItsProfileNames() throws Exception {
+    var app = both();
+    var row = "press role=treeitem level=1 label=\"shop-prod\"\nframe\n";
+    c.run(app, row);
+    assertEquals(new State.FindScope(SHOP.id(), new Database("shop", false)), scope(app));
+    // A connection that names none has none, and no tab gives one.
+    c.run(app, INVENTORY_ROW);
+    assertNull(scope(app));
+    // Nor one that is not connected.
+    c.run(app, menu("shop-prod", "Disconnect") + SETTLE + row);
+    assertNull(scope(app));
+  }
+
+  @Test
+  void theTabsThatKnowADatabaseFindInIt() throws Exception {
+    var app = both();
+    var main = app.state().tabs.main();
+    c.run(app, menu("shop-prod", "Server monitor") + SETTLE + INVENTORY_ROW);
+    assertTrue(main.active().activeTab() instanceof MonitorTab);
+    assertEquals(new State.FindScope(SHOP.id(), new Database("shop", false)), scope(app));
+    c.run(app, menu("order_totals", "Definition") + SETTLE + INVENTORY_ROW);
+    assertTrue(main.active().activeTab() instanceof ViewTab);
+    assertEquals(new State.FindScope(SHOP.id(), PUBLIC), scope(app));
+    c.run(app, menu("customers", SyncTab.COMPARE_DATA) + SETTLE + INVENTORY_ROW);
+    assertTrue(main.active().activeTab() instanceof SyncTab);
+    assertEquals(new State.FindScope(SHOP.id(), PUBLIC), scope(app));
+    c.run(app, menu("shop", "Copy tables…") + SETTLE + INVENTORY_ROW);
+    var copy = (TransferTab) main.active().activeTab();
+    // The source's database, and the schema it took.
+    var schema = new Schema(new Database("shop", false), copy.source.schema, false);
+    assertEquals(new State.FindScope(SHOP.id(), schema), scope(app));
+  }
+
+  @Test
+  void thePalettesTextIsSearchedForInTheScopeAtOnceAndAgainInTheSameTab() throws Exception {
+    var app = both();
+    c.run(
+        app,
+        "press role=treeitem label=\"public\"\nframe\n" + PaletteTest.PALETTE
+            + "type \"cust\"\nframe\nsnap typed\n");
+    var typed = c.tree("typed");
+    var options = PaletteTest.options(typed);
+    var entry = "Find “cust” in shop.public";
+    // After the tables, under a heading of its own.
+    assertEquals(entry, options.getLast(), typed);
+    assertTrue(options.indexOf("customers") < options.indexOf(entry), typed);
+    assertTrue(typed.contains("role=group label=\"" + FindIn.GROUP + "\""), typed);
+    assertTrue(PaletteTest.option(typed, entry).contains("\"shop-prod\""), typed);
+    c.run(
+        app,
+        "press role=option label=\"" + entry + "\"\n" + PaletteTest.SHOWN + SETTLE
+            + "snap found\n");
+    var found = c.tree("found");
+    assertTrue(found.contains("role=tab label=\"" + TAB + "\""), found);
+    assertTrue(line(found, "role=textbox label=\"Find\"").contains("\"cust\""), found);
+    assertTrue(found.contains("\"4 objects\""), found);
+    assertTrue(
+        c.servers.calls.contains("objects " + PG + "/shop.public"), c.servers.calls.toString());
+    // Again, from the Find tab itself: the same tab searches the new text.
+    c.run(
+        app,
+        PaletteTest.PALETTE + "type \"order_t\"\nframe\n"
+            + "press role=option label=\"Find “order_t” in shop.public\"\n" + PaletteTest.SHOWN
+            + SETTLE + "snap again\n");
+    var again = c.tree("again");
+    assertEquals(1, again.split("role=tab label=\"" + TAB, -1).length - 1, again);
+    assertTrue(line(again, "role=textbox label=\"Find\"").contains("\"order_t\""), again);
+    assertFalse(again.contains("\"4 objects\""), again);
+  }
+
+  @Test
+  void thePalettesSearchWaitsWhileItsTabSearches() throws Exception {
+    var app = both();
+    var gate = c.servers.hold("objects " + PG + "/shop.public");
+    c.run(
+        app,
+        "press role=treeitem label=\"public\"\nframe\n" + PaletteTest.PALETTE
+            + "type \"cust\"\nframe\npress role=option label=\"Find “cust” in shop.public\"\n"
+            + PaletteTest.SHOWN + PaletteTest.PALETTE + "type \"order_t\"\nframe\nsnap busy\n");
+    var busy = c.tree("busy");
+    var entry = "Find “order_t” in shop.public";
+    assertTrue(line(busy, "role=option label=\"" + entry + "\"").contains("disabled"), busy);
+    assertTrue(PaletteTest.option(busy, entry).contains("\"" + FindIn.BUSY + "\""), busy);
+    gate.countDown();
+    c.run(
+        app,
+        "key Escape\n" + PaletteTest.SHOWN + SETTLE + PaletteTest.PALETTE
+            + "type \"order_t\"\nframe\nsnap idle\n");
+    var idle = c.tree("idle");
+    assertFalse(line(idle, "role=option label=\"" + entry + "\"").contains("disabled"), idle);
+    assertTrue(PaletteTest.option(idle, entry).contains("\"shop-prod\""), idle);
+  }
+
+  @Test
+  void afterAPrefixOrWithoutAScopeThePaletteOffersNoSearch() throws Exception {
+    var app = both();
+    c.run(
+        app,
+        "press role=treeitem label=\"public\"\nframe\n" + PaletteTest.PALETTE
+            + "type \"@cust\"\nframe\nsnap at\n"
+            + "key A control\ntype \">cust\"\nframe\nsnap commands\n"
+            + "key Escape\n" + PaletteTest.SHOWN + INVENTORY_ROW + PaletteTest.PALETTE
+            + "type \"cust\"\nframe\nsnap none\n");
+    for (var snap : List.of("at", "commands", "none")) {
+      var tree = c.tree(snap);
+      assertFalse(
+          PaletteTest.options(tree).stream().anyMatch(o -> o.startsWith("Find “")),
+          snap + ": " + tree);
+    }
+    assertTrue(PaletteTest.options(c.tree("none")).contains("customers"), c.tree("none"));
   }
 }

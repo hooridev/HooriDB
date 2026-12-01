@@ -27,7 +27,8 @@ import java.util.UUID;
  * connected connection and every workspace query, by name, and opens the chosen one in its tab.
  * After {@code @} it lists them alone, with a database whose tables are not read yet below them;
  * choosing it reads them in the background, and the palette stays open and shows that it waits.
- * Without a prefix, non-blank text lists matching tables and queries after the matching commands.
+ * Without a prefix, non-blank text lists matching tables and queries after the matching commands,
+ * and after them a search of the objects of the database or schema that Find… would search for it.
  */
 final class GoTo {
 
@@ -104,6 +105,10 @@ final class GoTo {
         new ArrayList<FilterList.Entry>(found.size() + (notes ? search.notes.size() + 1 : 0));
     for (var f : found) {
       entries.add(entry(s, group, f));
+    }
+    // The text as a search of the database or schema that Find… searches, after the tables.
+    if (!notes && !search.q.isEmpty()) {
+      s.findScope(group).ifPresent(scope -> entries.add(FindIn.entry(s, group, scope, search.q)));
     }
     if (notes) {
       if (connected.isEmpty()) {
@@ -319,7 +324,8 @@ final class GoTo {
     }
   }
 
-  private static El lead(Color color, El icon) {
+  /** An entry's leading mark: the connection's color and the icon. */
+  static El lead(Color color, El icon) {
     Theme t = Theme.CURRENT.get();
     return row()
         .gap(t.space().s())
