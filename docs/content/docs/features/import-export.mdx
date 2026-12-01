@@ -7,6 +7,11 @@ You can export the rows of tables and views on PostgreSQL, MySQL and MariaDB to 
 
 ## Export tables
 
+<Shot
+  name="export-data"
+  alt="The Export data dialog after customers, orders and products of shop.public were written to CSV files in a folder"
+/>
+
 1. Open **Export data…** in either of two ways:
    - Right-click a table, a view, a schema, or (on MySQL and MariaDB) a database in Workspace.
    - Select one in Workspace, or open a table's tab, and choose **File > Export data…**. The command palette (`Ctrl+Shift+P`) has the same command.
@@ -58,6 +63,11 @@ Each table is read with one statement whose rows are streamed from the server an
 **Cancel** stops the table being written, whose file stays as it was, and skips the remaining tables. Tables that were already written keep their new files: a file that one of them replaced is not put back.
 
 ## Import a file into a table
+
+<Shot
+  name="import-data"
+  alt="The Import into customers dialog with a CSV file of newsletter sign-ups, its preview, and its columns mapped to the columns of customers by name"
+/>
 
 1. Right-click a table in Workspace and choose **Import data…**. You can also select a table, or open its tab, and choose **File > Import data…**.
 2. Press **Choose…** beside **File** and pick a CSV, TSV or text file. A `.tsv` file sets the delimiter to Tab.

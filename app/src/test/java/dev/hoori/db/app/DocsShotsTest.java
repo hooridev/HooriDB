@@ -21,16 +21,26 @@ import static dev.hoori.db.app.TableTabTest.table;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.render.Png;
+import dev.hoori.db.core.catalog.Database;
+import dev.hoori.db.core.catalog.Routine;
+import dev.hoori.db.core.catalog.Schema;
+import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Tls;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.definition.Item;
+import dev.hoori.db.core.definition.Listed;
+import dev.hoori.db.core.definition.Reference;
+import dev.hoori.db.core.definition.References;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.driver.DriverStore;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Result;
+import dev.hoori.db.core.find.Found;
+import dev.hoori.db.core.monitor.ServerSession;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
@@ -40,6 +50,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.text.Normalizer;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -49,6 +60,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.Random;
 import java.util.jar.JarEntry;
 import java.util.jar.JarInputStream;
@@ -605,6 +617,462 @@ class DocsShotsTest {
             + SHOWN + "press role=menuitem label=\"About HooriDB\"\n" + SHOWN,
         "about",
         look);
+  }
+
+  // The database tools.
+
+  static final Database SHOP_DB = new Database("shop", false);
+  static final Schema PUBLIC = new Schema(SHOP_DB, "public", false);
+  static final Schema BILLING = new Schema(SHOP_DB, "billing", false);
+
+  static final String ORDER_TOTALS = """
+      CREATE VIEW public.order_totals AS
+       SELECT o.customer_id,
+          count(*) AS orders,
+          sum(o.total) AS total
+         FROM public.orders o
+        WHERE o.status <> 'cancelled'::text
+        GROUP BY o.customer_id""";
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void views(String look) throws Exception {
+    servers.view(
+        PROD + "/shop.public.order_totals",
+        List.of(ORDER_TOTALS, "COMMENT ON VIEW public.order_totals IS 'Revenue per customer'"),
+        new References(
+            List.of(new Reference(PUBLIC, Reference.Kind.TABLE, "orders", "")),
+            List.of(
+                new Reference(PUBLIC, Reference.Kind.VIEW, "top_customers", ""),
+                new Reference(BILLING, Reference.Kind.FUNCTION, "dunning_level", "integer"))),
+        false);
+    var app = app(look);
+    shot(
+        app,
+        START + SHOP_TREE + menu("order_totals", "Definition") + SETTLE,
+        "view-definition",
+        look);
+  }
+
+  static final Routine ORDER_TOTAL = new Routine(
+      PUBLIC,
+      "order_total",
+      "p_order_id bigint",
+      Routine.Kind.FUNCTION,
+      "numeric",
+      List.of(new Routine.Parameter("p_order_id", "bigint", Routine.Mode.IN)));
+  static final Routine ARCHIVE_ORDERS = new Routine(
+      PUBLIC,
+      "archive_orders",
+      "p_before date",
+      Routine.Kind.PROCEDURE,
+      "",
+      List.of(new Routine.Parameter("p_before", "date", Routine.Mode.IN)));
+  static final Routine RESTOCK = new Routine(
+      PUBLIC,
+      "restock",
+      "p_product_id integer, p_warehouse text, p_quantity integer",
+      Routine.Kind.PROCEDURE,
+      "",
+      List.of(
+          new Routine.Parameter("p_product_id", "integer", Routine.Mode.IN),
+          new Routine.Parameter("p_warehouse", "text", Routine.Mode.IN),
+          new Routine.Parameter("p_quantity", "integer", Routine.Mode.IN)));
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void routines(String look) throws Exception {
+    servers
+        .routine(
+            PROD,
+            ARCHIVE_ORDERS,
+            "CREATE OR REPLACE PROCEDURE public.archive_orders(p_before date) …")
+        .routine(PROD, ORDER_TOTAL, """
+            CREATE OR REPLACE FUNCTION public.order_total(p_order_id bigint)
+             RETURNS numeric
+             LANGUAGE plpgsql
+             STABLE
+            AS $function$
+            DECLARE
+              v_total numeric(12,2);
+            BEGIN
+              SELECT coalesce(sum(i.quantity * i.unit_price), 0)
+                INTO v_total
+                FROM public.order_items i
+               WHERE i.order_id = p_order_id;
+              RETURN v_total;
+            END;
+            $function$""")
+        .routine(
+            PROD, RESTOCK, "CREATE OR REPLACE PROCEDURE public.restock(p_product_id integer, …) …");
+    var app = app(look);
+    shot(
+        app,
+        START + SHOP_TREE + close("customers") + open("Routines") + SETTLE
+            + "press role=treeitem label=\"order_total(bigint)\"\nkey Enter\n" + SETTLE,
+        "routine",
+        look);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void serverMonitor(String look) throws Exception {
+    servers.sessions(
+        PROD,
+        session(
+            "18342",
+            "shop_app",
+            "active",
+            "shop-api (10.0.4.21:51734)",
+            """
+                UPDATE inventory SET quantity = quantity - $1, updated_at = now() \
+                WHERE product_id = $2 AND warehouse = $3""",
+            2,
+            "Lock: transactionid"),
+        session("18344", "shop_app", "idle", "shop-api (10.0.4.21:51740)", "", 41, ""),
+        session("18351", "shop_app", "active", "shop-api (10.0.4.22:40112)", """
+                UPDATE inventory SET quantity = quantity - $1, updated_at = now() \
+                WHERE product_id = $2 AND warehouse = $3""", 1, ""),
+        session(
+            "18377",
+            "reporting",
+            "active",
+            "metabase (10.0.7.3:39022)",
+            REVENUE.replace('\n', ' ').replaceAll(" +", " "),
+            74,
+            ""),
+        session(
+            "18402",
+            "shop_worker",
+            "idle in transaction",
+            "order-worker (10.0.4.30:58810)",
+            "SELECT id FROM orders WHERE status = 'pending' FOR UPDATE SKIP LOCKED",
+            12,
+            ""),
+        session("18419", "shop_worker", "idle", "order-worker (10.0.4.31:58902)", "", 305, ""),
+        session("18433", "backup", "active", "pg_dump (10.0.9.2:44310)", """
+                COPY public.order_items (order_id, line, product_id, quantity, unit_price) \
+                TO stdout;""", 196, ""),
+        session("18450", "analyst", "idle", "psql (10.0.7.15:50418)", "", 1_840, ""));
+    var app = app(look);
+    shot(
+        app,
+        START + open("shop-prod") + SETTLE + menu("shop-prod", "Server monitor") + SETTLE
+            // The session that waits for a lock, which Cancel statement and End session act on.
+            + "press #cell-1-1\nframe\n",
+        "server-monitor",
+        look);
+  }
+
+  /** A session of another client, as PostgreSQL's monitor lists it. */
+  static ServerSession session(
+      String id,
+      String user,
+      String state,
+      String client,
+      String statement,
+      int seconds,
+      String waiting) {
+    return new ServerSession(
+        id,
+        statement.isEmpty() ? "" : id,
+        "",
+        false,
+        true,
+        user,
+        client,
+        "shop",
+        state,
+        statement,
+        Duration.ofSeconds(seconds),
+        waiting);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void statementLog(String look) throws Exception {
+    var app = withConsole(look);
+    shot(
+        app,
+        type(PENDING + ";\n\n" + REVENUE + ";\n\n" + TOP + ";\n\n" + TYPO + ";")
+            + RUN_ALL
+            + StatementLogTest.TOGGLE
+            + SETTLE
+            + StatementLogTest.filter("Part", "Console")
+            // The second entry, the statement that reads the revenue, whole beside the list.
+            + "press #statement-log-entries at left+200,top+30\nkey ArrowDown\nframe\n",
+        "statement-log",
+        look);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void copyTables(String look) throws Exception {
+    for (var table : List.of("customers", "orders", "products")) {
+      servers.values(LOCAL + "/shop.public." + table, List.of());
+    }
+    var app = app(look);
+    shot(
+        app,
+        START + open("shop-prod") + SETTLE + menu("shop", "Copy tables…") + SETTLE
+            + TransferTabTest.choose("Target connection", "shop-local") + SETTLE
+            + "press role=button label=\"Connect shop-local\"\nframe\n" + SETTLE
+            + TransferTabTest.choose("Target database", "shop") + SETTLE
+            + "press role=button label=\"Check no table\"\nframe\n"
+            + "press role=checkbox label=\"customers\"\nframe\n"
+            + "press role=checkbox label=\"orders\"\nframe\n"
+            + "press role=checkbox label=\"products\"\nframe\n"
+            + TransferTabTest.COPY + SETTLE,
+        "copy-tables",
+        look);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void compareData(String look) throws Exception {
+    // Staging lags behind: the newest orders are not there yet, some changed since, and two
+    // test orders are there alone.
+    int newest = 48_213;
+    int lags = 9;
+    var staging = rows(newest - lags + 2, i -> {
+      if (i < 2) {
+        var test = new ArrayList<>(order(i));
+        test.set(0, 99_998L + i);
+        test.set(1, 1001L);
+        test.set(2, "pending");
+        test.set(4, null);
+        return test;
+      }
+      var row = new ArrayList<>(order(i - 2));
+      if ((i - 2) % 3_917 == 1_204) {
+        row.set(2, "shipped");
+        row.set(4, null);
+      } else if ((i - 2) % 5_101 == 2_330) {
+        row.set(5, ((BigDecimal) row.get(5)).add(BigDecimal.TEN));
+      }
+      return row;
+    });
+    servers.values(STAGING + "/shop.public.orders", staging);
+    var app = app(look);
+    shot(
+        app,
+        START + open("shop-staging") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE
+            + close("shop-staging") + SHOP_TREE + menu("orders", SyncTab.COMPARE_DATA) + SETTLE
+            + SyncTabTest.choose("shop-staging · shop.public.orders") + SETTLE
+            + SyncTabTest.COMPARE + "frame\nframe\n",
+        "compare-data",
+        look);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void find(String look) throws Exception {
+    servers.defined(
+        PROD,
+        new FakeServers.Defined(Found.Kind.FUNCTION, PUBLIC, null, "order_total", """
+            CREATE OR REPLACE FUNCTION public.order_total(p_order_id bigint)
+             RETURNS numeric
+            AS $function$ SELECT sum(quantity * unit_price) FROM public.order_items \
+            WHERE order_id = p_order_id $function$"""),
+        new FakeServers.Defined(
+            Found.Kind.PROCEDURE,
+            PUBLIC,
+            null,
+            "merge_customers",
+            "CREATE OR REPLACE PROCEDURE public.merge_customers(p_keep integer, p_drop integer)"
+                + "\nAS $procedure$ UPDATE orders SET customer_id = p_keep"
+                + " WHERE customer_id = p_drop $procedure$"),
+        new FakeServers.Defined(
+            Found.Kind.VIEW,
+            PUBLIC,
+            new Table(PUBLIC, "order_totals", Table.Kind.VIEW),
+            "order_totals",
+            " SELECT customer_id, count(*) AS orders, sum(total) AS total FROM orders"
+                + " GROUP BY customer_id"));
+    var app = app(look);
+    shot(
+        app,
+        START
+            + open("shop-prod")
+            + SETTLE
+            + open("shop")
+            + SETTLE
+            + menu("public", "Find…")
+            + SETTLE
+            + FindTabTest.search("customer"),
+        "find",
+        look);
+  }
+
+  // A file of the module's own folder, by its relative name alone, as the dialogs show its path.
+  static Path local(String name) {
+    return Path.of(name);
+  }
+
+  static void delete(Path path) throws Exception {
+    if (Files.exists(path)) {
+      try (var all = Files.walk(path)) {
+        for (var each : all.sorted(Comparator.reverseOrder()).toList()) {
+          Files.delete(each);
+        }
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void exportData(String look) throws Exception {
+    var folder = Files.createDirectories(local("exports"));
+    try {
+      var app = app(look);
+      shot(
+          app,
+          START + SHOP_TREE + menu("public", CatalogTree.EXPORT) + SETTLE
+              + "press #tables-none\nframe\n"
+              + "press role=checkbox label=\"customers\"\nframe\n"
+              + "press role=checkbox label=\"orders\"\nframe\n"
+              + "press role=checkbox label=\"products\"\nframe\n"
+              + "dialog \"exports\"\npress #choose-folder\nframe\nawait\nframe\n"
+              + "press #export\nframe\n" + SETTLE,
+          "export-data",
+          look);
+    } finally {
+      delete(folder);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void importData(String look) throws Exception {
+    var file = local("newsletter-signups.csv");
+    var csv = new StringBuilder("email,first_name,last_name,country,newsletter\n");
+    for (int i = 0; i < 40; i++) {
+      var row = customer(20_000 + i * 13);
+      csv.append(row.get(1))
+          .append(',')
+          .append(row.get(2))
+          .append(',')
+          .append(row.get(3))
+          .append(',')
+          .append(row.get(4))
+          .append(",true\n");
+    }
+    Files.writeString(file, csv);
+    try {
+      var app = app(look);
+      shot(
+          app,
+          START + SHOP_TREE + menu("customers", CatalogTree.IMPORT) + SETTLE + "dialog \"" + file
+              + "\"\npress #choose-file\nframe\n" + SETTLE,
+          "import-data",
+          look);
+    } finally {
+      delete(file);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void exportSql(String look) throws Exception {
+    servers
+        .rows(PROD + "/shop.public.orders", 48_213, OptionalLong.of(48_000))
+        .rows(PROD + "/shop.public.customers", 12_408, OptionalLong.of(12_400))
+        .rows(PROD + "/shop.public.products", 1_240, OptionalLong.of(1_240))
+        .rows(PROD + "/shop.public.order_items", 131_877, OptionalLong.of(132_000))
+        .rows(PROD + "/shop.public.inventory", 3_720, OptionalLong.of(3_700))
+        .objects(
+            PROD,
+            Listed.of(new Item(PUBLIC, Item.Kind.FUNCTION, "order_total", "bigint", "")),
+            Listed.of(new Item(PUBLIC, Item.Kind.PROCEDURE, "archive_orders", "date", "")),
+            Listed.of(new Item(PUBLIC, Item.Kind.TRIGGER, "stamp_updated_at", "", "inventory")));
+    // Ready to export: the made-up server would write a file too small for the rows it counts.
+    var app = app(look);
+    shot(
+        app,
+        START
+            + SHOP_TREE
+            + menu("public", "Export to SQL…")
+            + SETTLE
+            + ExportDialogTest.choose(local("exports").resolve("shop-public.sql"))
+            + SETTLE,
+        "export-sql",
+        look);
+  }
+
+  static final String SEED = """
+      -- Promotions for the winter sale, on staging first.
+      CREATE TABLE IF NOT EXISTS promo_codes (
+        code text PRIMARY KEY,
+        percent integer NOT NULL,
+        valid_until date NOT NULL
+      );
+
+      INSERT INTO promo_codes VALUES ('WINTER25', 25, '2027-01-31');
+      INSERT INTO promo_codes VALUES ('WELCOME10', 10, '2027-12-31');
+
+      COPY promo_codes (code, percent, valid_until) FROM stdin;
+      SNOW15\t15\t2027-01-15
+      GIFT20\t20\t2026-12-24
+      \\.
+
+      UPDATE products SET price = round(price * 0.85, 2) WHERE sku LIKE 'WS-%';
+      INSERT INTO promo_codes VALUES ('WINTER25', 30, '2027-02-28');
+      UPDATE customers SET newsletter = true WHERE country IN ('AT', 'CH');
+      """;
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void runSqlFile(String look) throws Exception {
+    servers
+        .statement("""
+            CREATE TABLE IF NOT EXISTS promo_codes (
+              code text PRIMARY KEY,
+              percent integer NOT NULL,
+              valid_until date NOT NULL
+            )""", List.of(new Result.Count(0)))
+        .statement(
+            "INSERT INTO promo_codes VALUES ('WINTER25', 25, '2027-01-31')",
+            List.of(new Result.Count(1)))
+        .statement(
+            "INSERT INTO promo_codes VALUES ('WELCOME10', 10, '2027-12-31')",
+            List.of(new Result.Count(1)))
+        .statement(
+            "UPDATE products SET price = round(price * 0.85, 2) WHERE sku LIKE 'WS-%'",
+            List.of(new Result.Count(84)))
+        .statement(
+            "INSERT INTO promo_codes VALUES ('WINTER25', 30, '2027-02-28')",
+            List.of(new Failure(
+                Failure.Kind.CONSTRAINT,
+                "duplicate key value violates unique constraint \"promo_codes_pkey\"",
+                "23505",
+                0,
+                0,
+                "",
+                0,
+                0,
+                "",
+                "Key (code)=(WINTER25) already exists.",
+                "",
+                "")))
+        .statement(
+            "UPDATE customers SET newsletter = true WHERE country IN ('AT', 'CH')",
+            List.of(new Result.Count(1_164)));
+    var file = local("winter-sale.sql");
+    Files.writeString(file, SEED);
+    try {
+      var app = app(look);
+      shot(
+          app,
+          START + open("shop-staging") + SETTLE + menu("shop-staging", CatalogTree.FILE_RUN)
+              + "dialog \"" + file
+              + "\"\npress role=button label=\"Choose…\"\nframe\nawait\nframe\n"
+              + "press label=\"Go on\"\nframe\nadvance 1\nframe\n"
+              + "press role=button label=\"Run\"\n" + SETTLE,
+          "run-sql-file",
+          look);
+    } finally {
+      delete(file);
+    }
   }
 
   // Statements of the console.
