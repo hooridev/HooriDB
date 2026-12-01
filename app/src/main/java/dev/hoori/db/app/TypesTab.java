@@ -424,7 +424,7 @@ final class TypesTab implements Tab {
         .gap(t.space().s())
         .align(Style.Align.CENTER)
         .child(Label.label(Label.Variant.MUTED, words))
-        .child(select.key(key).label(words).w(3 * t.size().control()));
+        .child(select.key(key).label(words).w(4 * t.size().control()));
   }
 
   static String title(Form form) {

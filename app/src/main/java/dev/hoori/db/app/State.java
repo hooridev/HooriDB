@@ -862,6 +862,7 @@ final class State {
     catalog.drop(this, profile.id());
     closeTabs(profile.id()); // its consoles, and with them their texts
     keeping.forget(profile.id());
+    keeping.forgetTypes(profile.id());
     change(workspace.remove(profile.id()));
     if (selected != null && selected.id().equals(profile.id())) {
       selected = null;

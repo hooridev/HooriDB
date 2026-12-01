@@ -55,6 +55,8 @@ final class Keeping {
   final Kept typesKept;
   // How each connection's tables are declared in TypeScript, where it was ever changed.
   private Map<UUID, TypeScript.Options> typeOptions = Map.of();
+  // Connections deleted: their type options loaded after that go too.
+  private final Set<UUID> typesForgotten = new HashSet<>();
   final Kept historyKept;
   final Kept settingsKept;
   private boolean preloaded; // the settings were already read before the first frame
@@ -454,7 +456,7 @@ final class Keeping {
         typesStore::load,
         loaded -> {
           var all = new HashMap<>(loaded);
-          all.keySet().removeAll(forgotten);
+          all.keySet().removeAll(typesForgotten);
           all.putAll(typeOptions); // changed before the load
           typeOptions = Map.copyOf(all);
           typesKept.canSave = true;
@@ -625,11 +627,16 @@ final class Keeping {
     }
   }
 
-  /** Deletes the history of the connection and how its types are generated. */
+  /** Deletes the history of the connection. */
   void forget(UUID id) {
     forgotten.add(id);
     history = history.stream().filter(e -> !e.connection().equals(id)).toList();
     persist(historyKept);
+  }
+
+  /** Deletes how the connection's types are generated, as the connection is deleted. */
+  void forgetTypes(UUID id) {
+    typesForgotten.add(id);
     if (typeOptions.containsKey(id)) {
       var all = new HashMap<>(typeOptions);
       all.remove(id);
