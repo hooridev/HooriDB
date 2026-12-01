@@ -477,6 +477,7 @@ final class CatalogTree {
         result -> {
           if (live.levels.get(node) == reading) {
             onRead.accept(result);
+            revealed(s);
           }
         },
         error -> {
@@ -846,7 +847,8 @@ final class CatalogTree {
 
   /**
    * A session as {@link #session} opens it, read-only at the server as the tree's are, for what
-   * only reads, such as an export: what it runs cannot change the server's data.
+   * only reads, such as a search or an export: what it runs cannot change the server's data, as a
+   * view whose functions write.
    */
   Session browsingSession(State s, UUID id, String database) {
     return session(s, id, database, true);
@@ -1619,8 +1621,9 @@ final class CatalogTree {
             refresh,
             copy);
       case Node.OfDatabase(var id, var database) ->
-        exportable(s, id, database, connected, refresh, copy);
-      case Node.OfSchema(var id, var schema) -> exportable(s, id, schema, connected, refresh, copy);
+        exportable(s, id, database, connected, find(s, id, database), refresh, copy);
+      case Node.OfSchema(var id, var schema) ->
+        exportable(s, id, schema, connected, find(s, id, schema), refresh, copy);
       case Node.ForeignKeys(var id, var table) ->
         List.of(Menu.item(
                 "Refresh", connected ? () -> refresh(s, new Node.OfTable(id, table)) : null)
@@ -1639,14 +1642,133 @@ final class CatalogTree {
     };
   }
 
-  /** The menu of a database or schema: Export to SQL, where its server speaks SQL, and the rest. */
+  /** Find…: a search of the schema or database, in the main window. */
+  private static Menu.Item find(State s, UUID id, Container scope) {
+    return Menu.item("Find…", () -> s.openFind(id, scope, s.tabs.main().active()))
+        .icon(Symbol.SEARCH);
+  }
+
+  /**
+   * Selects the table or view in the tree, opening the folders and nodes above it and reading what
+   * they hold where it is not read yet, or anew where what was read lacks it, as a table made
+   * since; with a column, the column once the table's columns are read, and with the path of a
+   * document's field the field it is in that the tree shows.
+   */
+  void reveal(State s, Node.OfTable node, String column) {
+    var live = lives.get(node.id());
+    if (live == null || !(live.phase instanceof Live.Connected)) {
+      return;
+    }
+    for (var folder : s.workspace().path(node.id())) {
+      s.openFolder(folder.id(), true);
+    }
+    var above = new ArrayList<Node>();
+    for (Node n = node.parent(); n != null; n = n.parent()) {
+      above.addFirst(n);
+    }
+    for (var n : above) {
+      if (!open.contains(n)) {
+        toggle(s, n, true);
+      }
+    }
+    var parent = node.parent();
+    if (live.levels.get(parent) instanceof Read(var siblings) && shown(siblings, node) == null) {
+      refresh(s, parent);
+    }
+    s.selected = node;
+    revealing = new Revealing(node, column);
+    revealed(s);
+  }
+
+  // The table or view to select, and the column in it or null, once what holds them is read.
+  private Revealing revealing;
+
+  private record Revealing(Node.OfTable table, String column) {}
+
+  // The tree's node of the table among the nodes, by its container and name; null where none is.
+  private static Node.OfTable shown(List<Node> nodes, Node.OfTable table) {
+    for (var n : nodes) {
+      if (n instanceof Node.OfTable t
+          && t.table().container().equals(table.table().container())
+          && t.table().name().equals(table.table().name())) {
+        return t;
+      }
+    }
+    return null;
+  }
+
+  // A level was read: the table waited for is selected once its own level is, and then its
+  // column once its columns are, if the user did not go elsewhere meanwhile.
+  private void revealed(State s) {
+    var wanted = revealing;
+    if (wanted == null) {
+      return;
+    }
+    var live = lives.get(wanted.table().id());
+    if (live == null || !wanted.table().equals(s.selected)) {
+      revealing = null;
+      return;
+    }
+    if (!(live.levels.get(wanted.table().parent()) instanceof Read(var siblings))) {
+      return; // still read
+    }
+    var table = shown(siblings, wanted.table());
+    if (table == null) {
+      revealing = null; // gone
+      return;
+    }
+    s.selected = table;
+    if (wanted.column() == null) {
+      revealing = null;
+      return;
+    }
+    revealing = new Revealing(table, wanted.column());
+    if (!open.contains(table)) {
+      toggle(s, table, true);
+    }
+    if (!(live.levels.get(table) instanceof Read(var children))) {
+      return; // its columns still read
+    }
+    revealing = null;
+    var column = column(children, wanted.column());
+    if (column != null) {
+      s.selected = column;
+    }
+  }
+
+  // The column of the name, or for the path of a document's field, as address.city, the deepest
+  // field of it that the tree shows; null where none is.
+  private static Node column(List<Node> children, String name) {
+    for (var path = name; ; path = path.substring(0, path.lastIndexOf('.'))) {
+      for (var child : children) {
+        if (child instanceof Node.OfColumn c && c.column().name().equals(path)) {
+          return c;
+        }
+      }
+      if (path.lastIndexOf('.') < 0) {
+        return null;
+      }
+    }
+  }
+
+  /**
+   * The menu of a database or schema: Find…, Export to SQL where its server speaks SQL, and the
+   * rest.
+   */
   private static List<Menu.Item> exportable(
-      State s, UUID id, Container container, boolean connected, Menu.Item refresh, Menu.Item copy) {
+      State s,
+      UUID id,
+      Container container,
+      boolean connected,
+      Menu.Item find,
+      Menu.Item refresh,
+      Menu.Item copy) {
     var profile = s.profile(id);
     if (profile == null || profile.provider().keepsDocuments()) {
-      return List.of(refresh, copy);
+      return List.of(find, refresh, copy);
     }
     return List.of(
+        find,
         Menu.item(
                 "Export to SQL…",
                 connected && !s.dialogs.anyOpen() ? () -> s.openExport(id, container) : null)

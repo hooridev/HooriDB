@@ -33,6 +33,9 @@ public non-sealed interface Dialect extends Traits {
   /** How its servers tell what their sessions do. */
   MonitorDialect monitor();
 
+  /** How its objects and data are searched. */
+  FindDialect find();
+
   /** How its objects and their rows are exported to a file of SQL. */
   DumpDialect dump();
 }
