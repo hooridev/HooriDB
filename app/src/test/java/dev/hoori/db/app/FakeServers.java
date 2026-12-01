@@ -3110,12 +3110,12 @@ final class FakeServers implements Servers {
             uncommitted.add(() -> {
               var stored = new ArrayList<>(materializeRows(path, tableColumns(t, table)));
               for (var row : taken) {
-                var made = new ArrayList<Object>();
+                var cells = new ArrayList<Object>();
                 for (var column : tableColumns(t, table)) {
                   var at = columns.indexOf(column.name());
-                  made.add(at < 0 ? null : row.get(at));
+                  cells.add(at < 0 ? null : row.get(at));
                 }
-                stored.add(Collections.unmodifiableList(made));
+                stored.add(Collections.unmodifiableList(cells));
               }
               store(path, stored);
             });

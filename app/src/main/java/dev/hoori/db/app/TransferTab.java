@@ -515,7 +515,7 @@ final class TransferTab implements Tab, Guard.Guarded {
   /** Why the copy cannot run now, in words for the user; null where it can. */
   String blocked(State s) {
     for (var end : List.of(source, target)) {
-      if (end.problem == null && (end.lane == null || end.tables == null) && end.reading != null) {
+      if (reading(end)) {
         return null; // the view says that it reads
       }
       var why = blocked(s, end);
@@ -556,6 +556,11 @@ final class TransferTab implements Tab, Guard.Guarded {
             + " database" + (target.schemas == null || target.schemas.isEmpty() ? "" : " or schema")
             + ", or give " + name + " a name in the target that no table copied has.")
         .orElse(null);
+  }
+
+  // Whether the end reads what it needs, without a problem so far.
+  private static boolean reading(End end) {
+    return end.problem == null && (end.lane == null || end.tables == null) && end.reading != null;
   }
 
   // What of the end stands in the way of a copy, or null.

@@ -506,18 +506,23 @@ public final class Copier {
       }
     }
     for (var table : among) {
-      var reached = new HashSet<Table>();
-      var frontier = new ArrayDeque<>(refers.getOrDefault(table, Set.of()));
-      while (!frontier.isEmpty()) {
-        var next = frontier.removeFirst();
-        if (reached.add(next)) {
-          frontier.addAll(refers.getOrDefault(next, Set.of()));
-        }
-      }
-      if (reached.contains(table)) {
+      if (reached(table, refers).contains(table)) {
         circled.add(table);
       }
     }
+  }
+
+  // The tables that the table refers to, also through others.
+  private static Set<Table> reached(Table table, Map<Table, Set<Table>> refers) {
+    var reached = new HashSet<Table>();
+    var frontier = new ArrayDeque<>(refers.getOrDefault(table, Set.of()));
+    while (!frontier.isEmpty()) {
+      var next = frontier.removeFirst();
+      if (reached.add(next)) {
+        frontier.addAll(refers.getOrDefault(next, Set.of()));
+      }
+    }
+    return reached;
   }
 
   // Drops the table where it is to be created anew, creates it and plans its copy; whether it
