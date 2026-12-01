@@ -1002,6 +1002,130 @@ class TransferServerTest {
     }
   }
 
+  @ParameterizedTest
+  @MethodSource(TYPES)
+  void tablesInACircleOrReferringToThemselvesAreEmptiedAndCopiedAgain(Provider provider)
+      throws Exception {
+    assumeTrue(provider != Provider.POSTGRESQL, "only MySQL and MariaDB turn their checks off");
+    var a = unique("transfer_again_a");
+    var b = unique("transfer_again_b");
+    var self = unique("transfer_again_self");
+    var outside = unique("transfer_again_outside");
+    var statements = List.of(
+        "CREATE TABLE " + qualified(provider, a) + " (id integer PRIMARY KEY, b_id integer)",
+        "CREATE TABLE " + qualified(provider, b) + " (id integer PRIMARY KEY, a_id integer"
+            + ", FOREIGN KEY (a_id) REFERENCES " + qualified(provider, a) + " (id))",
+        "ALTER TABLE " + qualified(provider, a) + " ADD CONSTRAINT " + provider.quote(a + "_b")
+            + " FOREIGN KEY (b_id) REFERENCES " + qualified(provider, b) + " (id)",
+        "CREATE TABLE " + qualified(provider, self) + " (id integer PRIMARY KEY,"
+            + " parent_id integer, FOREIGN KEY (parent_id) REFERENCES "
+            + qualified(provider, self) + " (id))");
+    try (var from = open(provider, TestServer.DATABASE);
+        var into = open(provider, TestServer.SPACED_DATABASE)) {
+      for (var sql : statements) {
+        execute(from, sql);
+        execute(into, sql);
+      }
+      try {
+        execute(
+            from,
+            "INSERT INTO " + qualified(provider, a) + " VALUES (1, NULL), (2, NULL)",
+            "INSERT INTO " + qualified(provider, b) + " VALUES (1, 1), (2, 2)",
+            "UPDATE " + qualified(provider, a) + " SET b_id = 1",
+            "INSERT INTO " + qualified(provider, self) + " VALUES (1, NULL), (2, 1), (3, 2)");
+        var transfer = new Transfer(
+            List.of(
+                new Copy(source(provider, a), target(provider, a), Existing.EMPTY),
+                new Copy(source(provider, b), target(provider, b), Existing.EMPTY),
+                new Copy(source(provider, self), target(provider, self), Existing.EMPTY)),
+            Commit.TABLE,
+            OnError.STOP,
+            10);
+
+        // The second time, each table has rows that the others' and its own rows refer to.
+        for (var time = 1; time <= 2; time++) {
+          var report = Copier.run(
+              transfer,
+              new SqlSource(from, provider),
+              new SqlTarget(into, provider, version(into), false),
+              told -> {});
+
+          assertEquals(Stage.DONE, report.stage(), report.toString());
+          assertEquals(null, report.problem(), report.toString());
+          assertEquals("1\t1\n2\t1", text(into, provider, target(provider, a)));
+          assertEquals("1\t1\n2\t2", text(into, provider, target(provider, b)));
+          assertEquals("1\tnull\n2\t1\n3\t2", text(into, provider, target(provider, self)));
+          assertEquals(List.of("1"), strings(into, "SELECT @@SESSION.foreign_key_checks"));
+        }
+
+        // A table of the target outside the copy refers to a row of a that the source lacks:
+        // emptying a fails, as the server would refuse it, and all rows stay.
+        execute(
+            into,
+            "CREATE TABLE " + qualified(provider, outside) + " (id integer PRIMARY KEY,"
+                + " a_id integer, FOREIGN KEY (a_id) REFERENCES " + qualified(provider, a)
+                + " (id))",
+            "INSERT INTO " + qualified(provider, outside) + " VALUES (1, 2)");
+        execute(
+            from,
+            "UPDATE " + qualified(provider, b) + " SET a_id = 1",
+            "DELETE FROM " + qualified(provider, a) + " WHERE id = 2");
+
+        var report = Copier.run(
+            transfer,
+            new SqlSource(from, provider),
+            new SqlTarget(into, provider, version(into), false),
+            told -> {});
+
+        assertEquals(Stage.STOPPED, report.stage(), report.toString());
+        var failed = report.in(State.FAILED).getFirst();
+        assertTrue(
+            failed.problem().contains("1 rows of " + outside + " refer by its foreign key"),
+            failed.problem());
+        assertEquals("1\t1\n2\t1", text(into, provider, target(provider, a)));
+        assertEquals("1\t1\n2\t2", text(into, provider, target(provider, b)));
+        assertEquals(List.of("1"), strings(into, "SELECT @@SESSION.foreign_key_checks"));
+      } finally {
+        execute(into, "DROP TABLE IF EXISTS " + qualified(provider, outside));
+        for (var connection : List.of(from, into)) {
+          execute(
+              connection,
+              "ALTER TABLE " + qualified(provider, a) + " DROP FOREIGN KEY "
+                  + provider.quote(a + "_b"));
+          execute(connection, "DROP TABLE " + qualified(provider, b));
+          execute(connection, "DROP TABLE " + qualified(provider, a));
+          execute(connection, "DROP TABLE " + qualified(provider, self));
+        }
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource(TYPES)
+  void aRunTurnsOnTheChecksOfKeysThatTheTargetsSessionHadOff(Provider provider) throws Exception {
+    assumeTrue(provider != Provider.POSTGRESQL, "only MySQL and MariaDB turn their checks off");
+    var name = unique("transfer_checks");
+    try (var from = open(provider, TestServer.DATABASE);
+        var into = open(provider, TestServer.SPACED_DATABASE)) {
+      for (var connection : List.of(from, into)) {
+        execute(connection, "CREATE TABLE " + qualified(provider, name) + " (id integer)");
+      }
+      try {
+        // As a run before that could not turn them on again would have left them.
+        execute(into, "SET SESSION foreign_key_checks = 0");
+
+        var report = run(provider, from, into, Existing.STOP, Commit.TABLE, 10, name);
+
+        assertEquals(Stage.DONE, report.stage(), report.toString());
+        assertEquals(List.of("1"), strings(into, "SELECT @@SESSION.foreign_key_checks"));
+      } finally {
+        for (var connection : List.of(from, into)) {
+          execute(connection, "DROP TABLE " + qualified(provider, name));
+        }
+      }
+    }
+  }
+
   // The name of the table's one foreign key.
   private static String constraint(Connection connection, Provider provider, String table)
       throws Exception {

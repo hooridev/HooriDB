@@ -577,7 +577,7 @@ public final class PostgreSql implements Dialect {
         // PostgreSQL's statement timeout, which a cancel from another session shares, and
         // lock_not_available, of lock_timeout and NOWAIT.
         case TIMEOUT -> Set.of("57014", "55P03");
-        case ROUTINE_DENIED, TIME_LIMIT, CONSTRAINT, NO_SUCH_SESSION -> Set.of();
+        case ROUTINE_DENIED, TIME_LIMIT, CONSTRAINT, VALUE, NO_SUCH_SESSION -> Set.of();
       };
     }
 

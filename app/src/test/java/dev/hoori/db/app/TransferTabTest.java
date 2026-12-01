@@ -10,12 +10,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
 import dev.hoori.db.core.catalog.CatalogException;
+import dev.hoori.db.core.catalog.Database;
+import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.transfer.Report;
 import dev.hoori.db.core.transfer.Transfer.Existing;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.concurrent.CountDownLatch;
@@ -147,7 +150,23 @@ class TransferTabTest {
     // What is done where it has rows does not matter for a table created anew.
     assertFalse(chosen.contains("label=\"Where items has rows\""), chosen);
 
-    c.run(app, COPY + SETTLE + "snap copied\n");
+    // It asks first, naming the table it drops, and that MariaDB keeps a drop it commits.
+    c.run(app, COPY + "advance 1\nframe\nsnap asked\n");
+    var asked = c.tree("asked");
+    assertTrue(asked.contains("Drop a table?"), asked);
+    assertTrue(asked.contains("The target's table items is dropped with all its rows"), asked);
+    assertTrue(asked.contains("where a table cannot be created after it, it stays dropped"), asked);
+    c.run(app, "press #drop-cancel\nframe\nadvance 1\nframe\n" + SETTLE + "snap kept\n");
+    assertFalse(c.tree("kept").contains("Drop a table?"), c.tree("kept"));
+    assertTrue(
+        c.servers.calls.stream().noneMatch(call -> call.startsWith("copy ")),
+        c.servers.calls.toString());
+    assertEquals(List.of(List.of(7, "old", "x")), c.servers.rowsOf(ITEMS));
+
+    c.run(
+        app,
+        COPY + "advance 1\nframe\npress #drop-go\nframe\nadvance 1\nframe\n" + SETTLE
+            + "snap copied\n");
     assertTrue(c.tree("copied").contains("5 rows copied, created"), c.tree("copied"));
     var rows = c.servers.rowsOf(ITEMS);
     assertEquals(5, rows.size());
@@ -160,6 +179,29 @@ class TransferTabTest {
             < calls.indexOf("copy ddl " + HOST
                 + " CREATE TABLE archive.items (*id: int(11); name: varchar(200))"),
         calls.toString());
+  }
+
+  @Test
+  void dropAndCreateAsksNamingAFewTablesAndCountingTheOthers() throws Exception {
+    var app = opened(MARIA);
+    c.run(app, choose("Target database", "archive") + SETTLE);
+    var tab = app.state().transfers(null).getFirst();
+    var many = new ArrayList<Table>();
+    for (var i = 1; i <= 8; i++) {
+      many.add(new Table(new Database("shop", false), "t" + i, Table.Kind.TABLE));
+    }
+    tab.source.tables = many;
+    tab.target.tables = many.stream()
+        .map(t -> new Table(new Database("archive", false), t.name(), t.kind()))
+        .toList();
+    c.run(
+        app,
+        "frame\npress role=radio label=\"Drop and create\"\nframe\nadvance 1\nframe\n" + COPY
+            + "advance 1\nframe\nsnap asked\n");
+    var asked = c.tree("asked");
+    assertTrue(asked.contains("Drop 8 tables?"), asked);
+    assertTrue(asked.contains("t1, t2, t3, t4, t5 and 3 more are dropped"), asked);
+    assertTrue(asked.contains("label=\"Drop 8 and copy\""), asked);
   }
 
   @Test

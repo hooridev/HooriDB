@@ -651,6 +651,7 @@ final class Frame {
         || group.activeTab() instanceof MonitorTab monitor && monitor.asked != null
         || group.activeTab() instanceof ViewTab view && view.asked != null
         || group.activeTab() instanceof SyncTab sync && sync.preview != null
+        || group.activeTab() instanceof TransferTab transfer && transfer.dropping != null
         || group.activeTab() instanceof RoutineTab routine && routine.asked != null
         || s.catalog.asks(s, group);
   }
@@ -668,6 +669,9 @@ final class Frame {
     }
     if (group.activeTab() instanceof SyncTab sync) {
       return sync.previewDialog(s, app(s, group));
+    }
+    if (group.activeTab() instanceof TransferTab transfer) {
+      return transfer.dropQuestion(s);
     }
     if (group.activeTab() instanceof RoutineTab routine) {
       return routine.dialog(s, app(s, group));

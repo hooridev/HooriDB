@@ -107,8 +107,20 @@ public interface Target {
     }
   }
 
-  /** A row left out, by its index among the rows given, and why, in the server's words. */
-  record Refused(int index, String message) {}
+  /**
+   * A row left out, by its index among the rows given, and why, in the server's words.
+   *
+   * @param kind what kind of failure it was, as its SQLSTATE and code, where that may not be the
+   *     row's own but the target's, as a timeout of a lock or a full disk, which would refuse every
+   *     row; null where it surely is the row's, as a value or a constraint it breaks
+   */
+  record Refused(int index, String message, String kind) {
+
+    /** A row left out for a reason that is surely its own. */
+    public Refused(int index, String message) {
+      this(index, message, null);
+    }
+  }
 
   /**
    * Runs the statements of the table's structure, one after another, as its definition gives

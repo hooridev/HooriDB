@@ -63,7 +63,9 @@ import java.util.stream.IntStream;
  * its own, committed as the transfer says. Where a row fails and the transfer skips rows, each
  * batch is written within a savepoint, and where it fails, row by row, so that only the rows the
  * target refuses are left out, which the report lists, at most {@link Inserts#LISTED} of them, with
- * what the server said, masked as the statement log masks it. A table to be emptied is emptied
+ * what the server said, masked as the statement log masks it; {@link #REPEATED} rows refused one
+ * after another for the same reason that may not be theirs, as a timeout of a lock, fail the table
+ * instead. A table to be emptied is emptied
  * first in that transaction, after the tables to be emptied that refer to it, which are emptied
  * with it, so that a table that fails before its first commit keeps its rows. A table that fails
  * is rolled back to its last commit, and the run stops or goes on with the next; where that
@@ -73,7 +75,9 @@ import java.util.stream.IntStream;
  * itself, as the server does not: before its commit, which waits for its last row, those to
  * tables written before it or not of its circle, which fail it; once all tables are written, those
  * to tables of its circle written after it, whose rows that refer to no row the report's problem
- * names. What the run is told after each step, and what it ends with, is a {@link Report}.
+ * names. Tables to be emptied of which one is such a table are emptied with the checks off too,
+ * which fails them where rows of a table not emptied refer to the rows deleted, as the server
+ * would. What the run is told after each step, and what it ends with, is a {@link Report}.
  *
  * <p>The call blocks. An interrupt of the calling thread cancels the call that runs, rolls back
  * what was not committed, and ends the run as {@link Stage#CANCELLED}, with the thread still
@@ -99,6 +103,12 @@ public final class Copier {
       + " order of its key, so that a row that refers to a later one fails.";
 
   private static final String ROLLBACK_FAILED = " Rolling it back failed: ";
+
+  /**
+   * How many rows refused one after another, for the same reason that may not be theirs, as a
+   * timeout of a lock or a full disk, fail their table, as the reason is then the target's.
+   */
+  static final int REPEATED = 10;
 
   private final Transfer transfer;
   private final Source source;
@@ -173,6 +183,7 @@ public final class Copier {
       stage = Stage.CANCELLED;
       unfinished();
       uncheckedLeft();
+      checksLeftOff();
       tables.replaceAll(Copier::cancelled);
     } catch (Exception e) {
       // The session itself failed, as where it cannot be put in the state a copy needs, or a
@@ -180,6 +191,7 @@ public final class Copier {
       stage = Stage.STOPPED;
       unfinished();
       uncheckedLeft();
+      checksLeftOff();
       tables.replaceAll(
           table -> table.state() == State.WAITING ? table.with(State.FAILED, why(e)) : table);
     } finally {
@@ -262,8 +274,8 @@ public final class Copier {
       if (tables.get(i).state() == State.WAITING) {
         var copied = copy(i);
         if (unchecking != null) {
-          // The session would write the next tables unchecked: the run stops, as where it failed.
-          ended("Turning the checks of foreign keys on again failed: " + why(unchecking));
+          // The session would write the next tables unchecked: the run stops, as where it failed,
+          // which says so.
           rethrow(unchecking);
         }
         if (!copied && transfer.onError() == Transfer.OnError.STOP) {
@@ -740,6 +752,9 @@ public final class Copier {
     private long skipped; // the rows the target refused
     private boolean writing; // whether a write runs, whose failure may be a row's
     private boolean unchecked; // whether the session's checks of keys are off for it
+    private String repeating; // the kind of the last row's refusal that may not be the row's
+    private long repeats; // how many rows one after another were refused so
+    private long refusedAt = -1; // the place of the last row refused among those read
     private Boolean transactional; // whether its rows are undone with a rollback, once asked
 
     Copying(Entry table) {
@@ -753,14 +768,18 @@ public final class Copier {
       throws Cancel, QueryException, CatalogException, InterruptedException {
     var copying = new Copying(tables.get(index));
     var plan = plans.get(copying.table.copy());
+    var into = copying.table.copy().to();
     Source.Reading reading = null;
     try {
-      emptyFirst(index, copying);
+      var emptying = emptying(index);
+      // Where turning them off fails after the server did, they are turned on again all the same.
+      copying.unchecked = unchecks(into, emptying);
+      if (copying.unchecked) {
+        copying.unchecked = target.keyChecks(false);
+      }
+      emptyFirst(index, copying, emptying);
       enter(index, copying, State.COPYING);
       reading = source.read(plan.selection());
-      var into = copying.table.copy().to();
-      var circling = circled.contains(into) || selfReferring.contains(into);
-      copying.unchecked = circling && !created.contains(into) && target.keyChecks(false);
       copyRows(index, plan, reading, copying);
       if (copying.unchecked) {
         target.keyChecks(true);
@@ -797,10 +816,24 @@ public final class Copier {
     tell();
   }
 
-  // Empties the tables that go before the table's copy, in its transaction.
-  private void emptyFirst(int index, Copying copying)
+  // Whether the table is written, or the tables are emptied before it, with the session's checks
+  // of keys off where the server can: a table there before that refers to others of the run in a
+  // circle or to itself, and tables to be emptied of which one does, whose rows the server would
+  // not delete otherwise.
+  private boolean unchecks(Table table, List<Table> emptying) {
+    return !created.contains(table)
+        && (circling(table) || emptying.stream().anyMatch(this::circling));
+  }
+
+  private boolean circling(Table table) {
+    return circled.contains(table) || selfReferring.contains(table);
+  }
+
+  // Empties the tables that go before the table's copy, in its transaction. With the checks of
+  // keys off, the rows of tables not emptied must not refer to the rows deleted, as the server
+  // would have refused their deletion otherwise.
+  private void emptyFirst(int index, Copying copying, List<Table> emptying)
       throws QueryException, CatalogException, InterruptedException {
-    var emptying = emptying(index);
     if (emptying.isEmpty()) {
       return;
     }
@@ -808,6 +841,34 @@ public final class Copier {
     for (var other : emptying) {
       target.empty(other);
       deleting.add(other);
+    }
+    if (copying.unchecked) {
+      for (var key : keys) {
+        if (emptying.contains(key.referenced()) && !emptying.contains(key.table())) {
+          referredTo(key);
+        }
+      }
+    }
+  }
+
+  // Fails the table being emptied where rows of the key's table, which is not emptied, refer by
+  // it to the rows deleted, which the server did not check as its checks of keys were off.
+  private void referredTo(ForeignKey key)
+      throws QueryException, CatalogException, InterruptedException {
+    var unmatched = target.unmatched(key);
+    if (unmatched > 0) {
+      throw QueryException.of(
+          QueryException.Failure.OTHER,
+          String.format(
+              Locale.ROOT,
+              "%,d rows of %s refer by its foreign key %s to rows of %s, which the server would"
+                  + " keep from being deleted: empty %s in the copy too, or delete those rows"
+                  + " first.",
+              unmatched,
+              key.table().name(),
+              key.name(),
+              key.referenced().name(),
+              key.table().name()));
     }
   }
 
@@ -847,7 +908,11 @@ public final class Copier {
   // Counts the rows of the batch that the target refused, and lists them while the list has
   // room, by their place among the rows read and their key.
   private void skip(
-      Copying copying, Plan plan, List<List<Object>> rows, List<Target.Refused> refused) {
+      Copying copying, Plan plan, List<List<Object>> rows, List<Target.Refused> refused)
+      throws QueryException {
+    for (var row : refused) {
+      repeated(copying, copying.read + row.index(), row);
+    }
     copying.skipped += refused.size();
     for (var row : refused) {
       if (skipped.size() >= Inserts.LISTED) {
@@ -858,6 +923,28 @@ public final class Copier {
           copying.read + row.index() + 1,
           key(plan.selection(), rows.get(row.index())),
           Secrets.masked(row.message(), target.provider())));
+    }
+  }
+
+  // Counts the rows refused one after another for the same reason that may not be theirs, the
+  // row's place among those read; at REPEATED of them, that reason fails the table.
+  private static void repeated(Copying copying, long at, Target.Refused row) throws QueryException {
+    if (row.kind() != null && row.kind().equals(copying.repeating) && at == copying.refusedAt + 1) {
+      copying.repeats++;
+    } else {
+      copying.repeating = row.kind();
+      copying.repeats = 1;
+    }
+    copying.refusedAt = at;
+    if (copying.repeating != null && copying.repeats >= REPEATED) {
+      throw QueryException.of(
+          QueryException.Failure.OTHER,
+          String.format(
+              Locale.ROOT,
+              "The target refused %,d rows one after another for the same reason, which is not"
+                  + " theirs: %s",
+              copying.repeats,
+              row.message()));
     }
   }
 
@@ -1022,6 +1109,15 @@ public final class Copier {
     ended("The rows of " + String.join(", ", names) + " were committed with the checks of foreign"
         + " keys off, and were not checked as the run ended before the tables they refer to were"
         + " written: they may refer to rows that are not there.");
+  }
+
+  // Where the checks of foreign keys could not be turned on again as a table ended: the problem
+  // says so, as the session may still have them off.
+  private void checksLeftOff() {
+    if (unchecking != null) {
+      ended("Turning the checks of foreign keys on again failed: " + why(unchecking));
+      unchecking = null;
+    }
   }
 
   // Where the run ends before the indexes and foreign keys of the tables created were all added:

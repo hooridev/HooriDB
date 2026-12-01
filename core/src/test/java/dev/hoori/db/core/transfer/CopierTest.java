@@ -65,6 +65,8 @@ class CopierTest {
   private final Set<String> missing = new HashSet<>();
   // The values that the target refuses as a row's.
   private final Set<Object> refused = new HashSet<>();
+  // The kind of the target's refusal of a row where it may not be the row's, or null.
+  private String refusedKind;
 
   // A row written, or a table emptied where the row is null, not committed yet.
   private record Pending(String table, List<Object> row) {}
@@ -739,6 +741,95 @@ class CopierTest {
   }
 
   @Test
+  void rowsRefusedOneAfterAnotherForAReasonNotTheirsFailTheTable() {
+    rows("x", 30);
+    // Across batches of four.
+    IntStream.range(5, 5 + Copier.REPEATED).forEach(i -> refused.add("x " + i));
+    refusedKind = "HY000 1205";
+    sourceColumns.put("x", List.of("v"));
+
+    var report = run(transfer(OnError.SKIP_ROW, Commit.TABLE, 4, "x"));
+
+    var x = report.tables().getFirst();
+    assertEquals(State.FAILED, x.state(), report.toString());
+    assertTrue(
+        x.problem().startsWith("The target refused 10 rows one after another for the same reason"),
+        x.problem());
+    assertTrue(targetRows.getOrDefault("x", List.of()).isEmpty(), targetRows.toString());
+  }
+
+  @Test
+  void fewerRowsRefusedOneAfterAnotherOrForTheirOwnReasonAreSkipped() {
+    rows("x", 30);
+    rows("y", 30);
+    IntStream.range(5, 4 + Copier.REPEATED).forEach(i -> refused.add("x " + i));
+    IntStream.range(5, 25).forEach(i -> refused.add("y " + i));
+    refusedKind = "HY000 1205";
+    sourceColumns.put("x", List.of("v"));
+    sourceColumns.put("y", List.of("v"));
+
+    var report = run(transfer(OnError.SKIP_ROW, Commit.TABLE, 4, "x"));
+
+    assertEquals(State.COPIED, report.tables().getFirst().state(), report.toString());
+    assertEquals(Copier.REPEATED - 1L, report.tables().getFirst().skipped());
+
+    // A row's own reason, as a duplicate key, skips any number of them.
+    refusedKind = null;
+    report = run(transfer(OnError.SKIP_ROW, Commit.TABLE, 4, "y"));
+
+    assertEquals(State.COPIED, report.tables().getFirst().state(), report.toString());
+    assertEquals(20, report.tables().getFirst().skipped());
+  }
+
+  @Test
+  void tablesOfACircleAreEmptiedWithoutChecksOfKeysWhereTheServerCanTurnThemOff() {
+    rows("a", 1);
+    rows("b", 1);
+    targetRows.put("a", new ArrayList<>(List.of(List.of("old"))));
+    targetRows.put("b", new ArrayList<>(List.of(List.of("old"))));
+    switchesChecks = true;
+    keys.add(new ForeignKey("ab", into("a"), List.of("v"), into("b"), List.of("v"), null, null));
+    keys.add(new ForeignKey("ba", into("b"), List.of("v"), into("a"), List.of("v"), null, null));
+    // A table outside the run whose rows may refer to a's.
+    keys.add(new ForeignKey("ca", into("c"), List.of("v"), into("a"), List.of("v"), null, null));
+    var both = List.of(
+        new Copy(from("a"), into("a"), Existing.EMPTY),
+        new Copy(from("b"), into("b"), Existing.EMPTY));
+
+    var report = run(new Transfer(both, Commit.TABLE, OnError.STOP, 10));
+
+    assertEquals(Stage.DONE, report.stage(), report.toString());
+    var emptied = calls.stream().filter(c -> c.startsWith("empty")).toList();
+    assertEquals(2, emptied.size(), calls.toString());
+    assertTrue(
+        calls.indexOf("checks off") < calls.indexOf(emptied.getFirst())
+            && calls.indexOf(emptied.getLast()) < calls.indexOf("unmatched ca"),
+        calls.toString());
+    assertEquals(List.of(List.of("a 0")), targetRows.get("a"));
+    assertEquals(List.of(List.of("b 0")), targetRows.get("b"));
+
+    // Rows of c that refer to the rows deleted fail the table, as the server would, all kept.
+    targetRows.put("a", new ArrayList<>(List.of(List.of("old"))));
+    targetRows.put("b", new ArrayList<>(List.of(List.of("old"))));
+    unmatched.put("ca", 2L);
+
+    report = run(new Transfer(both, Commit.TABLE, OnError.STOP, 10));
+
+    assertEquals(Stage.STOPPED, report.stage(), report.toString());
+    var failed = report.in(State.FAILED).getFirst();
+    assertTrue(
+        failed
+            .problem()
+            .startsWith("Its rows could not be deleted: 2 rows of c refer by its"
+                + " foreign key ca to rows of a"),
+        failed.problem());
+    assertEquals(List.of(List.of("old")), targetRows.get("a"));
+    assertEquals(List.of(List.of("old")), targetRows.get("b"));
+    assertEquals(
+        "checks on", calls.stream().filter(c -> c.startsWith("checks")).toList().getLast());
+  }
+
+  @Test
   void rowsSkippedAreListedAsAnImportListsThem() {
     rows("x", Inserts.LISTED + 5);
     sourceRows.get("x").forEach(row -> refused.add(row.getFirst()));
@@ -1114,7 +1205,8 @@ class CopierTest {
         long written = 0;
         for (var i = 0; i < rows.size(); i++) {
           if (refused.contains(rows.get(i).getFirst())) {
-            left.add(new Refused(i, "refused password 'secret' " + rows.get(i).getFirst()));
+            left.add(
+                new Refused(i, "refused password 'secret' " + rows.get(i).getFirst(), refusedKind));
           } else {
             pending.add(new Pending(table.name(), rows.get(i)));
             written++;

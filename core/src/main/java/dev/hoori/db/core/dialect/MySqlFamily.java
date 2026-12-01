@@ -245,8 +245,13 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         case COLUMN_GONE -> Set.of("42S22");
         // MariaDB's and MySQL's "Query execution was interrupted".
         case CANCELLED -> Set.of("70100");
-        case ACCESS_DENIED, ROUTINE_DENIED, TIME_LIMIT, TIMEOUT, CONSTRAINT, NO_SUCH_SESSION ->
-          Set.of();
+        case ACCESS_DENIED,
+            ROUTINE_DENIED,
+            TIME_LIMIT,
+            TIMEOUT,
+            CONSTRAINT,
+            VALUE,
+            NO_SUCH_SESSION -> Set.of();
       };
     }
 
@@ -265,6 +270,9 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         case TIMEOUT -> Set.of(1969, 3024, 1205);
         // MySQL's check constraint, whose state is the general HY000.
         case CONSTRAINT -> Set.of(3819);
+        // MariaDB's and MySQL's incorrect value of a column, a field without a default and an
+        // incorrect value of a function, whose state is the general HY000.
+        case VALUE -> Set.of(1366, 1364, 1411);
         // MariaDB's and MySQL's unknown thread id, of a KILL.
         case NO_SUCH_SESSION -> Set.of(1094);
         case COLUMN_GONE, CANCELLED -> Set.of();

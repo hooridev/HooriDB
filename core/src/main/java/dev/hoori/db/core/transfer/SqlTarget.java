@@ -9,6 +9,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.data.Transactions;
+import dev.hoori.db.core.dialect.ErrorDialect.Condition;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
@@ -16,6 +17,7 @@ import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -46,9 +48,12 @@ public record SqlTarget(
    */
   static final int MOST_PARAMETERS = Short.MAX_VALUE;
 
+  // The checks of foreign keys are turned on, which a run before may have left off where it
+  // failed to turn them on again.
   @Override
   public void prepare() throws QueryException {
     new SqlSource(connection, provider).prepare();
+    keyChecks(true);
   }
 
   @Override
@@ -272,8 +277,10 @@ public record SqlTarget(
       if (failure == null) {
         written++;
       } else {
-        refused.add(
-            new Refused(i, failure.detail().isEmpty() ? failure.getMessage() : failure.detail()));
+        refused.add(new Refused(
+            i,
+            failure.detail().isEmpty() ? failure.getMessage() : failure.detail(),
+            kind(failure)));
       }
     }
     return new Written(written, refused);
@@ -331,6 +338,23 @@ public record SqlTarget(
       case CONNECTION_LOST, ABORTED, CANCELLED, ACCESS_DENIED, NOT_FOUND -> false;
       case COLUMNS_CHANGED, CLAUSE_REFUSED, OTHER -> true;
     };
+  }
+
+  // The kind of a row's refusal by its SQLSTATE and error code, where it may not be the row's
+  // own; null where it surely is: a value or a constraint that the row breaks.
+  private String kind(QueryException e) {
+    if (!(e.getCause() instanceof SQLException sql)) {
+      return e.failure() + " " + e.detail();
+    }
+    var state = sql.getSQLState() == null ? "" : sql.getSQLState();
+    var code = sql.getErrorCode();
+    if (state.startsWith("22")
+        || state.startsWith("23")
+        || Condition.CONSTRAINT.in(provider, state, code)
+        || Condition.VALUE.in(provider, state, code)) {
+      return null;
+    }
+    return state + " " + code;
   }
 
   // Each as a plain statement, as the server writes it, which may hold a question mark, as

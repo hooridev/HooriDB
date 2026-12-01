@@ -97,6 +97,9 @@ final class TransferTab implements Tab, Guard.Guarded {
   /** The most rows a batch may hold here. */
   static final int MOST_BATCH = 100_000;
 
+  /** The most tables that the question before a drop names, the others counted. */
+  static final int NAMED = 5;
+
   /** One end of the copy: a connection, its database and schema, and what was read of them. */
   static final class End {
     final String role; // "Source" or "Target", as its controls are labeled
@@ -182,6 +185,7 @@ final class TransferTab implements Tab, Guard.Guarded {
   Report report; // how far the copy is, or how the last ended; null before one
   boolean cancelling; // the copy was cancelled and has not ended yet
   String failed; // why the last copy could not run, or null
+  List<String> dropping; // the target's tables a copy would drop, while it asks first; or null
   private boolean closed;
   private final State state; // for close, which is called without one
 
@@ -581,11 +585,36 @@ final class TransferTab implements Tab, Guard.Guarded {
 
   // The run
 
-  /** Copies the tables checked, on the two sessions, unless it cannot now. */
+  /**
+   * Copies the tables checked, on the two sessions, unless it cannot now; where it would drop
+   * tables of the target, it asks first.
+   */
   void copy(State s) {
     if (running != null || blocked(s) != null || source.reading != null || target.reading != null) {
       return;
     }
+    var dropped = dropped();
+    if (!dropped.isEmpty()) {
+      dropping = dropped;
+      return;
+    }
+    run(s);
+  }
+
+  // The tables of the target, as last read, that the copy would drop and create anew.
+  private List<String> dropped() {
+    if (targetTables != Tables.DROP_AND_CREATE) {
+      return List.of();
+    }
+    var there = names(target.tables);
+    return checked().stream()
+        .map(table -> targetName(table.name()))
+        .filter(there::contains)
+        .toList();
+  }
+
+  // Runs the copy of the tables checked.
+  private void run(State s) {
     var provider = provider(s, source);
     var into = target.container(provider);
     var copies = checked().stream()
@@ -651,6 +680,51 @@ final class TransferTab implements Tab, Guard.Guarded {
         settle(state);
       }
     });
+  }
+
+  /** The question before a copy that drops tables of the target, while it asks; or null. */
+  El dropQuestion(State s) {
+    var dropped = dropping;
+    if (dropped == null) {
+      return null;
+    }
+    Theme t = Theme.CURRENT.get();
+    var provider = provider(s, target);
+    var named = dropped.size() <= NAMED + 1
+        ? String.join(", ", dropped)
+        : String.join(", ", dropped.subList(0, NAMED)) + " and " + (dropped.size() - NAMED)
+            + " more";
+    var text = (dropped.size() == 1 ? "The target's table " : "The target's tables ") + named
+        + (dropped.size() == 1
+            ? " is dropped with all its rows"
+            : " are dropped with all their rows")
+        + ", and created anew from the source.";
+    if (provider != null
+        && !provider.supports(Capability.TRANSACTIONAL_DDL, ServerVersion.UNKNOWN)) {
+      text += " " + provider.displayName() + " commits a drop at once: where a table cannot be"
+          + " created after it, it stays dropped.";
+    }
+    El drop = button(
+            PRIMARY,
+            dropped.size() == 1 ? "Drop and copy" : "Drop " + dropped.size() + " and copy",
+            () -> {
+              dropping = null;
+              run(s);
+            },
+            Button.options().tone(Button.Tone.DANGER))
+        .key("drop-go");
+    return Dialog.dialog(
+            dropped.size() == 1 ? "Drop a table?" : "Drop " + dropped.size() + " tables?",
+            col()
+                .w(ConnectionDialog.width())
+                .gap(t.space().m())
+                .child(label(text).wrapText()),
+            List.of(
+                button(SECONDARY, ConsoleTab.CANCEL_BUTTON, () -> dropping = null)
+                    .key("drop-cancel"),
+                drop),
+            () -> dropping = null)
+        .key("transfer-drop");
   }
 
   // The question
