@@ -28,12 +28,20 @@ public enum Purpose {
   DEFINITION,
   /** A search of the objects or the data of a database or schema. */
   SEARCH,
-  /** An export to a file of SQL: the snapshot it reads in, its objects' definitions and rows. */
+  /**
+   * An export: to a file of SQL, the snapshot it reads in, its objects' definitions and rows; or
+   * the rows of tables read whole into files of their own.
+   */
   EXPORT,
   /**
    * Copying tables' rows into another connection's or database's tables: counting and reading the
    * source's rows, and emptying and writing the target's. A write's failure's message is not
    * recorded, as it may quote a row.
    */
-  TRANSFER
+  TRANSFER,
+  /**
+   * Writing the rows of a file into a table: emptying it first, the inserts, and the savepoints
+   * around them. A failure's message is not recorded, as it may quote a row of the file.
+   */
+  IMPORT
 }

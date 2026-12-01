@@ -503,6 +503,7 @@ final class LogPanel {
       case DEFINITION -> "Definition";
       case SEARCH -> "Find";
       case EXPORT -> "Export";
+      case IMPORT -> "Import";
     };
   }
 

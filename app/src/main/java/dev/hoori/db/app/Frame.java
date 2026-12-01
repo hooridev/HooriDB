@@ -62,6 +62,17 @@ final class Frame {
 
   private Frame() {}
 
+  // The dialogs of the main window over it, those open.
+  private static void overlayDialogs(State s, El root) {
+    root.overlay(s.dialogs.deleting == null ? null : deleteDialog(s));
+    root.overlay(s.dialogs.folderDialog == null ? null : s.dialogs.folderDialog.view(s));
+    root.overlay(s.dialogs.queryDialog == null ? null : s.dialogs.queryDialog.view(s));
+    root.overlay(s.dialogs.about ? aboutDialog(s) : null);
+    root.overlay(s.dialogs.dataExport == null ? null : s.dialogs.dataExport.view(s));
+    root.overlay(FileRunDialog.overlay(s));
+    root.overlay(s.dialogs.importing == null ? null : s.dialogs.importing.view(s));
+  }
+
   static El view(State s) {
     Theme t = Theme.CURRENT.get();
     var main = s.tabs.main().active();
@@ -117,11 +128,7 @@ final class Frame {
           .overlay(s.dialogs.dialog.driverDialog(s))
           .overlay(s.dialogs.dialog.question(s));
     }
-    root.overlay(s.dialogs.deleting == null ? null : deleteDialog(s));
-    root.overlay(s.dialogs.folderDialog == null ? null : s.dialogs.folderDialog.view(s));
-    root.overlay(s.dialogs.queryDialog == null ? null : s.dialogs.queryDialog.view(s));
-    root.overlay(s.dialogs.about ? aboutDialog(s) : null);
-    root.overlay(FileRunDialog.overlay(s));
+    overlayDialogs(s, root);
     root.overlay(asked);
     root.overlay(question);
     root.overlay(confirmation);
@@ -159,7 +166,9 @@ final class Frame {
         || s.dialogs.folderDialog != null
         || s.dialogs.queryDialog != null
         || s.dialogs.about
-        || s.dialogs.fileRun != null && s.dialogs.fileRun.shown();
+        || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
+        || s.dialogs.dataExport != null
+        || s.dialogs.importing != null;
   }
 
   /**
@@ -1071,21 +1080,30 @@ final class Frame {
     if (n == 0) {
       return "A file that runs in one transaction holds uncommitted work";
     }
-    if (!run && n == consoles) {
-      return consoles + (consoles == 1 ? " console may" : " consoles may")
-          + " hold uncommitted work";
-    }
-    if (!run && n == tables) {
-      return tables + (tables == 1 ? " table has" : " tables have") + " uncommitted changes";
-    }
-    if (!run && n == routines) {
-      return routines + (routines == 1 ? " routine has" : " routines have") + " unsaved edits";
-    }
-    if (!run && n == copies) {
-      return copies == 1 ? "A copy of tables runs" : copies + " copies of tables run";
+    var alike = run ? null : alike(n, consoles, tables, routines, copies);
+    if (alike != null) {
+      return alike;
     }
     return n + (n == 1 ? " tab" : " tabs") + (run ? " and a file's run" : "")
         + " may hold uncommitted work";
+  }
+
+  // What the n tabs at stake say where all of them are of one kind; null where they are not.
+  private static String alike(int n, int consoles, int tables, int routines, int copies) {
+    if (n == consoles) {
+      return consoles + (consoles == 1 ? " console may" : " consoles may")
+          + " hold uncommitted work";
+    }
+    if (n == tables) {
+      return tables + (tables == 1 ? " table has" : " tables have") + " uncommitted changes";
+    }
+    if (n == routines) {
+      return routines + (routines == 1 ? " routine has" : " routines have") + " unsaved edits";
+    }
+    if (n == copies) {
+      return copies == 1 ? "A copy of tables runs" : copies + " copies of tables run";
+    }
+    return null;
   }
 
   /** The version that runs, its authors, license and website. */
@@ -1138,6 +1156,8 @@ final class Frame {
     var compare = modal ? null : s.compareFor(group);
     // What opens a dialog of the main window waits for the one open there, from every window.
     boolean free = !mainDialog(s);
+    var export = s.dataExportFor(group);
+    var into = s.importFor(group);
     Runnable close = group.activeTab() == null ? null : () -> s.closeTab(group);
     boolean several = group.tabs().size() > 1;
     boolean tree =
@@ -1162,6 +1182,10 @@ final class Frame {
                         "Server monitor",
                         console == null ? null : () -> s.openMonitor(console, group))
                     .icon(Symbol.SERVER),
+                Menu.item(CatalogTree.EXPORT, free && export != null ? inMain(s, export) : null)
+                    .icon(Symbol.ARROW_EXPORT_LTR),
+                Menu.item(CatalogTree.IMPORT, free && into != null ? inMain(s, into) : null)
+                    .icon(Symbol.ARROW_IMPORT),
                 Menu.item(
                         "Copy tables…",
                         copied == null
@@ -1289,6 +1313,8 @@ final class Frame {
         || s.dialogs.driverList != null
         || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
         || s.dialogs.export != null
+        || s.dialogs.dataExport != null
+        || s.dialogs.importing != null
         || asks(s, s.tabs.main().active());
   }
 

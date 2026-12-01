@@ -891,6 +891,12 @@ final class CatalogTree {
     return new Session(lane, live.driver, live.password.clone());
   }
 
+  /** Whether the connected server holds schemas in its databases, false while not connected. */
+  boolean schemas(UUID id) {
+    var live = lives.get(id);
+    return live != null && live.phase instanceof Live.Connected c && c.schemas();
+  }
+
   /** The names of the connection's databases as the tree read them, or none where it has not. */
   List<String> databases(UUID id) {
     var live = id == null ? null : lives.get(id);
@@ -1677,6 +1683,26 @@ final class CatalogTree {
       }
       case Node.Problem n ->
         List.of(Menu.item(TRY_AGAIN, () -> retry(s, n.of())).icon(Symbol.ARROW_CLOCKWISE));
+      case Node.OfTable n
+      when files(s, n.id()) ->
+        List.of(
+            Menu.item("Open", () -> s.openTable(n.id(), n.table())).icon(Symbol.TABLE),
+            Menu.item(
+                    SyncTab.COMPARE_DATA,
+                    SyncTab.comparable(s, n.id(), n.table())
+                        ? () -> s.openSync(n.id(), n.table(), s.tabs.main().active())
+                        : null)
+                .icon(Symbol.ARROW_SYNC),
+            refresh,
+            copy,
+            Menu.separator(),
+            exportItem(s, connected, n.id(), n.table().container(), n.table()),
+            Menu.item(
+                    IMPORT,
+                    connected && n.table().kind() == Table.Kind.TABLE
+                        ? () -> s.openImport(n.id(), n.table())
+                        : null)
+                .icon(Symbol.ARROW_IMPORT));
       case Node.OfTable n ->
         List.of(
             Menu.item("Open", () -> s.openTable(n.id(), n.table())).icon(Symbol.TABLE),
@@ -1697,10 +1723,20 @@ final class CatalogTree {
             find(s, id, database),
             Menu.item(FILE_RUN, s.canRunFile(id) ? () -> s.openFileRun(id, database.name()) : null)
                 .icon(Symbol.DOCUMENT),
+            files(s, id) && !schemas(id) ? exportItem(s, connected, id, database, null) : null,
             refresh,
             copy);
       case Node.OfSchema(var id, var schema) ->
-        exportable(s, id, schema, connected, find(s, id, schema), null, refresh, copy);
+        exportable(
+            s,
+            id,
+            schema,
+            connected,
+            find(s, id, schema),
+            null,
+            files(s, id) ? exportItem(s, connected, id, schema, null) : null,
+            refresh,
+            copy);
       case Node.ForeignKeys(var id, var table) ->
         List.of(Menu.item(
                 "Refresh", connected ? () -> refresh(s, new Node.OfTable(id, table)) : null)
@@ -1755,6 +1791,24 @@ final class CatalogTree {
       }
       default -> List.of(refresh, copy);
     };
+  }
+
+  /** What exports the data of tables, and imports a file into a table. */
+  static final String EXPORT = "Export data…";
+
+  static final String IMPORT = "Import data…";
+
+  /** Export data… of the container's tables, the table checked alone where one is given. */
+  private static Menu.Item exportItem(
+      State s, boolean connected, UUID id, Container container, Table table) {
+    return Menu.item(EXPORT, connected ? () -> s.openDataExport(id, container, table) : null)
+        .icon(Symbol.ARROW_EXPORT_LTR);
+  }
+
+  /** Whether the connection's tables are written to files and read from them: those of SQL. */
+  static boolean files(State s, UUID id) {
+    var profile = s.profile(id);
+    return profile != null && !Language.of(profile.provider()).documents();
   }
 
   /** Whether routines can be created, changed and dropped on the connection now. */
@@ -1904,8 +1958,8 @@ final class CatalogTree {
   }
 
   /**
-   * The menu of a database or schema: Find…, and where its server speaks SQL Run SQL file, where
-   * given, Export to SQL and Copy tables; then the rest.
+   * The menu of a database or schema: Find…, and where its server speaks SQL Run SQL file and
+   * Export data…, where given, Export to SQL and Copy tables; then the rest.
    */
   private static List<Menu.Item> exportable(
       State s,
@@ -1914,6 +1968,7 @@ final class CatalogTree {
       boolean connected,
       Menu.Item find,
       Menu.Item run,
+      Menu.Item data,
       Menu.Item refresh,
       Menu.Item copy) {
     var profile = s.profile(id);
@@ -1929,6 +1984,9 @@ final class CatalogTree {
             "Export to SQL…",
             connected && !s.dialogs.anyOpen() ? () -> s.openExport(id, container) : null)
         .icon(Symbol.ARROW_EXPORT_LTR));
+    if (data != null) {
+      items.add(data);
+    }
     items.add(copyTables(s, id, container));
     items.add(Menu.separator());
     items.add(refresh);

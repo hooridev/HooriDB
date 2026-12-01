@@ -1091,6 +1091,7 @@ final class State {
     exitAt = noticed;
     consoles(null).forEach(ConsoleTab::end);
     monitors(null).forEach(m -> m.end(this));
+    dialogs.end(this, null);
     transfers(null).forEach(x -> x.end(this));
     syncs(null).forEach(x -> x.end(this));
     if (dialogs.fileRun != null) {
@@ -1328,6 +1329,96 @@ final class State {
       return;
     }
     dialogs.export = dialog;
+  }
+
+  /**
+   * Export data… of the container's tables, with the table checked alone where one is given;
+   * nothing while another dialog is open or the connection is not connected.
+   */
+  void openDataExport(UUID id, Container container, Table table) {
+    if (!dialogs.anyOpen() && catalog.connected(id)) {
+      dialogs.dataExport = DataExportDialog.open(this, id, container, table);
+    }
+  }
+
+  /** Import data… into the table, as {@link #openDataExport} opens its dialog. */
+  void openImport(UUID id, Table table) {
+    if (!dialogs.anyOpen() && catalog.connected(id)) {
+      dialogs.importing = ImportDialog.open(this, id, table);
+    }
+  }
+
+  /** What an import wrote into the table: its tabs that hold no edits read it anew. */
+  void imported(UUID id, Table table) {
+    for (var tab : tables(id)) {
+      if (tab.table.equals(table) && !tab.atStake()) {
+        tab.open(this, true);
+      }
+    }
+  }
+
+  /**
+   * The tables File, Export data… exports in the window: in the main one those of the node
+   * selected in the tree, a table's alone, else the active tab's table; null for none.
+   */
+  Runnable dataExportFor(TabGroups.Group<Tab> group) {
+    if (group == tabs.main().active()
+        && selected != null
+        && CatalogTree.files(this, selected.id())
+        && catalog.connected(selected.id())) {
+      var id = selected.id();
+      switch (selected) {
+        case Node.OfTable n -> {
+          return () -> openDataExport(id, n.table().container(), n.table());
+        }
+        case Node.OfColumn n -> {
+          return () ->
+              openDataExport(id, n.column().table().container(), n.column().table());
+        }
+        case Node.OfSchema n -> {
+          return () -> openDataExport(id, n.schema(), null);
+        }
+        case Node.OfDatabase n
+        when !catalog.schemas(id) -> {
+          return () -> openDataExport(id, n.database(), null);
+        }
+        default -> {
+          // Another node exports the active tab's table, as below.
+        }
+      }
+    }
+    return group.activeTab() instanceof TableTab x
+            && CatalogTree.files(this, x.id)
+            && catalog.connected(x.id)
+        ? () -> openDataExport(x.id, x.table.container(), x.table)
+        : null;
+  }
+
+  /** The table File, Import data… imports into, found as {@link #dataExportFor} finds it; or null. */
+  Runnable importFor(TabGroups.Group<Tab> group) {
+    Table table = null;
+    UUID id = null;
+    if (group == tabs.main().active() && selected != null) {
+      id = selected.id();
+      table = switch (selected) {
+        case Node.OfTable n -> n.table();
+        case Node.OfColumn n -> n.column().table();
+        default -> null;
+      };
+    }
+    if (table == null && group.activeTab() instanceof TableTab x) {
+      id = x.id;
+      table = x.table;
+    }
+    if (table == null
+        || table.kind() != Table.Kind.TABLE
+        || !CatalogTree.files(this, id)
+        || !catalog.connected(id)) {
+      return null;
+    }
+    var into = table;
+    var of = id;
+    return () -> openImport(of, into);
   }
 
   /**
@@ -1835,6 +1926,7 @@ final class State {
   void ended(UUID id) {
     tables(id).forEach(TableTab::stop);
     monitors(id).forEach(m -> m.end(this));
+    dialogs.end(this, id);
     transfers(id).forEach(x -> x.ended(this, id));
     syncs(id).forEach(x -> x.end(this));
     if (dialogs.fileRun != null && dialogs.fileRun.id.equals(id)) {
@@ -2137,6 +2229,7 @@ final class State {
     tables(null).forEach(TableTab::close);
     consoles(null).forEach(ConsoleTab::close);
     monitors(null).forEach(MonitorTab::close);
+    dialogs.end(this, null);
     transfers(null).forEach(TransferTab::close);
     syncs(null).forEach(SyncTab::close);
     routines(null).forEach(RoutineTab::close);
