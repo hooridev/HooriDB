@@ -34,6 +34,14 @@ The command palette works in torn-off windows too. Tab commands act on that wind
 
 The list searches every table and view that Workspace has loaded across all open connections (showing each connection's color bar, name, database, and schema) as well as every [workspace query](/docs/features/saved-queries) with its folder path.
 
+### Find the text in a database
+
+When a database or schema is known where you are, such as the database selected in Workspace or a console's current database, the palette lists **Find "text" in database** after the matching tables and queries. Choose it to open [Find](/docs/features/find) there and search the objects for the text at once. It does not appear after `@` or `>`.
+
+### Choose where Find… searches
+
+Where no database is known, **File: Find…** (`Ctrl+Shift+F`) asks in the palette for a connected connection and then for one of its databases or schemas that Workspace has read, and opens Find there. `Escape` closes the palette without opening anything.
+
 ### Load unread databases from the palette
 
 In `@` mode (`Ctrl+P`), databases whose tables have not been loaded yet appear under `Not read yet`. Select a database and press `Enter` to load its tables without closing the palette. Its tables appear in the list as soon as they arrive. Closing the palette cancels any unread-database scan it started.

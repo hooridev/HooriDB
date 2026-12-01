@@ -940,9 +940,14 @@ final class CatalogTree {
 
   /** The names of the connection's databases as the tree read them, or none where it has not. */
   List<String> databases(UUID id) {
+    return databasesRead(id).stream().map(Database::name).toList();
+  }
+
+  /** The connection's databases as the tree read them, or none where it has not. */
+  List<Database> databasesRead(UUID id) {
     var live = id == null ? null : lives.get(id);
     if (live != null && live.levels.get(new Node.Connection(id)) instanceof Read(var children)) {
-      return children.stream().map(n -> ((Node.OfDatabase) n).database().name()).toList();
+      return children.stream().map(n -> ((Node.OfDatabase) n).database()).toList();
     }
     return List.of();
   }

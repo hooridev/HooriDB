@@ -129,10 +129,12 @@ final class FindTab implements Tab {
   private boolean closed;
   private final State state; // for close, which is called without one
 
-  FindTab(State state, UUID id, Container scope) {
+  /** A search of the scope, with this text in its field to start with. */
+  FindTab(State state, UUID id, Container scope, String text) {
     this.state = state;
     this.id = id;
     this.scope = scope;
+    this.text = text;
   }
 
   /** Whether the server is one of documents, whose search in data has no other types to choose. */
@@ -143,6 +145,11 @@ final class FindTab implements Tab {
 
   /** The schema or database as its name tells it, with the database before a schema. */
   String place() {
+    return place(scope);
+  }
+
+  /** The schema or database as its name tells it, with the database before a schema. */
+  static String place(Container scope) {
     return switch (scope) {
       case Schema x -> x.database().name() + "." + x.name();
       case Database x -> x.name();
@@ -248,6 +255,19 @@ final class FindTab implements Tab {
       }
     }
     return list;
+  }
+
+  /**
+   * Searches the objects for the text, as Find does with it in the field; while a call is under
+   * way, the tab keeps what it has.
+   */
+  void findObjects(State s, String text) {
+    if (asked != null) {
+      return;
+    }
+    this.text = text;
+    in = In.OBJECTS;
+    find(s);
   }
 
   /** Find: searches the objects, or the chosen tables one after another. */
