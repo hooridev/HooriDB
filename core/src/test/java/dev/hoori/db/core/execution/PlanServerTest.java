@@ -62,6 +62,10 @@ class PlanServerTest {
         assertThrows(QueryException.class, () -> Plan.rows(connection, provider, null, MISSING));
         assertThrows(
             QueryException.class, () -> Plan.rows(connection, provider, null, "SHOW TABLES"));
+        // The plan itself, as the server gives it, leaves no transaction open.
+        var text = Plan.text(connection, provider, null, "SELECT * FROM planned");
+        assertTrue(text.contains("planned"), provider + ": " + text);
+        assertEquals(Transaction.NONE, Transaction.of(connection, provider));
       } finally {
         execute(connection, "DROP TABLE planned");
       }
@@ -271,6 +275,8 @@ class PlanServerTest {
         long wrote = selectLong(connection, "SELECT count(*) FROM plan_log");
         assertTrue(wrote > 0, provider + " ran no function");
         estimate(connection, provider, sql);
+        // The plan shown, as the console's Explain asks for it: refused, or failed where it wrote.
+        assertThrows(QueryException.class, () -> Plan.text(connection, provider, null, sql));
         assertEquals(Transaction.NONE, Transaction.of(connection, provider));
         assertEquals(wrote, selectLong(connection, "SELECT count(*) FROM plan_log"));
       } finally {
@@ -412,5 +418,24 @@ class PlanServerTest {
             server.driver(),
             Duration.ofSeconds(10))
         .connection();
+  }
+
+  /** A write is analyzed, and undone, where the session's transactions default to read-only. */
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"POSTGRESQL"})
+  void aWriteIsAnalyzedWhereTransactionsDefaultToReadOnly(Provider provider) throws Exception {
+    try (var connection = open(provider)) {
+      table(connection, provider);
+      try {
+        execute(connection, "SET default_transaction_read_only = on");
+        var plan = Plan.analyze(connection, provider, null, "DELETE FROM planned", false);
+        assertTrue(plan.contains("Delete"), plan);
+        assertEquals(5000, selectLong(connection, "SELECT count(*) FROM planned"));
+      } finally {
+        execute(connection, "SET default_transaction_read_only = off", "DROP TABLE planned");
+      }
+    }
   }
 }

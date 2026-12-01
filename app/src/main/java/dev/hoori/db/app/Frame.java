@@ -23,7 +23,9 @@ import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.CommandPalette;
 import com.rethinkj.ui.kit.Dialog;
+import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.Format;
+import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Markdown;
 import com.rethinkj.ui.kit.Menu;
@@ -41,6 +43,7 @@ import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.kit.Tree;
 import com.rethinkj.ui.window.Windows;
 import dev.hoori.db.core.connection.Color;
+import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.update.Channel;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -222,19 +225,158 @@ final class Frame {
                 .busy(x.busy());
         },
         tab -> switch (tab) {
-          case null ->
-            group == s.tabs.main().active()
-                ? emptyState(
-                    Symbol.TABLE,
-                    "No tabs open",
-                    "Open a table in the tree, with a double press or Enter, to see its rows, or"
-                        + " a console from a connection's menu to run statements.",
-                    null)
-                : null;
+          case null -> group == s.tabs.main().active() ? welcome(s, group) : null;
           case TableTab x -> x.view(s, app);
           case ConsoleTab x -> x.view(s, app);
           case MonitorTab x -> x.view(s, app);
         });
+  }
+
+  /**
+   * The welcome launchpad shown in the main window while no tabs are open: a calm ambient glow,
+   * HooriDB's mark, quick-action cards with keyboard hints, and direct launchers for saved
+   * connections when any exist.
+   */
+  private static El welcome(State s, TabGroups.Group<Tab> group) {
+    Theme t = Theme.CURRENT.get();
+    var palette = s.palette(group);
+    boolean free = !mainDialog(s);
+    El hero = col()
+        .align(Style.Align.CENTER)
+        .gap(t.space().s())
+        .child(el().size(48, 48)
+            .radius(t.radius().large() + 4)
+            .fill(t.surface().band())
+            .border(t.size().stroke(), t.border().subtle())
+            .center()
+            .child(el().size(36, 36).child(AppIcon.appIcon(36, HooriDb.COLOR, Symbol.DATABASE))))
+        .child(label(Label.Variant.TITLE, HooriDb.NAME).margin(t.space().s(), 0, 0, 0))
+        .child(label(
+                Label.Variant.MUTED,
+                s.profiles.isEmpty()
+                    ? "Connect a database to browse schemas, inspect data and run queries."
+                    : "Open a table from the workspace, or jump straight into a workflow.")
+            .wrapText()
+            .textAlign(Style.Align.CENTER));
+
+    El grid = col()
+        .wFull()
+        .gap(t.space().m())
+        .child(row()
+            .wFull()
+            .gap(t.space().m())
+            .child(welcomeAction(
+                t,
+                Symbol.ADD,
+                "Create a connection",
+                "PostgreSQL, MySQL, MariaDB or MongoDB",
+                null,
+                free && s.canChange() ? s::newConnection : null))
+            .child(welcomeAction(
+                t,
+                Symbol.SEARCH,
+                "Quick commands",
+                "Search commands and actions",
+                Menu.shortcutText(new Key("P", Key.CONTROL | Key.SHIFT, false)),
+                free ? palette::open : null)))
+        .child(row()
+            .wFull()
+            .gap(t.space().m())
+            .child(welcomeAction(
+                t,
+                Symbol.TABLE,
+                "Go to table",
+                "Jump to any table, view or saved query",
+                Menu.shortcutText(new Key("P", Key.CONTROL, false)),
+                free ? () -> palette.open(GoTo.PREFIX) : null))
+            .child(welcomeAction(
+                t,
+                Symbol.SETTINGS,
+                "Preferences",
+                "Theme, accent, row density and editor",
+                Menu.shortcutText(new Key(",", Key.CONTROL, false)),
+                free && !s.guard.exiting() ? () -> SettingsWindow.open(s) : null)));
+
+    El inner =
+        col().w(540).align(Style.Align.CENTER).gap(t.space().xl()).child(hero).child(grid);
+
+    if (!s.profiles.isEmpty()) {
+      inner.child(quickConsole(s, group, free));
+    }
+
+    int glow = Colors.alpha(HooriDb.COLOR, 0.08f);
+    return col()
+        .role("status")
+        .label("No tabs open")
+        .grow(1)
+        .center()
+        .padding(t.space().xxl())
+        .background(Background.radial(
+            Len.percent(0.5f),
+            Len.percent(0.32f),
+            Len.px(320),
+            Len.px(200),
+            glow,
+            Colors.alpha(HooriDb.COLOR, 0)))
+        .child(inner);
+  }
+
+  /** Launchers of a console on each of the first saved connections. */
+  private static El quickConsole(State s, TabGroups.Group<Tab> group, boolean free) {
+    Theme t = Theme.CURRENT.get();
+    El chips = row().wrap().justify(Style.Content.CENTER).gap(t.space().s());
+    int limit = Math.min(4, s.profiles.size());
+    for (int i = 0; i < limit; i++) {
+      ConnectionProfile p = s.profiles.get(i);
+      El chip = row()
+          .h(t.size().control() + t.space().s())
+          .padding(0, t.space().l())
+          .gap(t.space().s())
+          .align(Style.Align.CENTER)
+          .radius(t.radius().medium())
+          .fill(t.surface().band())
+          .border(t.size().stroke(), t.border().subtle())
+          .child(
+              p.color() == null
+                  ? null
+                  : el().size(6, 6).radius(3).fill(ConnectionColors.edge(p.color())))
+          .child(Icon.icon(Logos.plain(p.provider()), Icon.Variant.MUTED))
+          .child(label(Label.Variant.STRONG, State.name(p)));
+      chips.child(Card.pressable(
+          chip,
+          "Open console on " + State.name(p),
+          false,
+          free ? () -> s.openConsole(p.id(), group) : null));
+    }
+    return col()
+        .wFull()
+        .align(Style.Align.CENTER)
+        .gap(t.space().s())
+        .child(label(Label.Variant.SMALL, "Quick console"))
+        .child(chips);
+  }
+
+  private static El welcomeAction(
+      Theme t, Symbol symbol, String title, String description, String shortcut, Runnable action) {
+    El top = row()
+        .wFull()
+        .align(Style.Align.CENTER)
+        .gap(t.space().s())
+        .child(Icon.icon(symbol, Icon.Variant.MUTED))
+        .child(label(Label.Variant.STRONG, title).grow(1))
+        .child(shortcut == null ? null : Badge.badge(shortcut));
+    El card = col()
+        .grow(1)
+        .basis(0)
+        .padding(t.space().l())
+        .gap(t.space().s())
+        .radius(t.radius().medium())
+        .fill(t.surface().band())
+        .border(t.size().stroke(), t.border().subtle())
+        .motion(t.motion().feedback(), false)
+        .child(top)
+        .child(label(Label.Variant.SMALL, description).wrapText());
+    return Card.pressable(card, title, false, action);
   }
 
   /** What a window of tabs is called: its active tab's title. */
@@ -297,16 +439,16 @@ final class Frame {
   }
 
   /**
-   * A soft wash from the window's top left corner across the window, through its title bar and the
-   * gaps between its cards: of the color of its active connection, or else in green.
+   * An atmospheric corner wash from the window's top left across the title bar, rail and card
+   * gaps: in the color of its active connection, or else in HooriDB's own teal.
    */
   private static Background wash(State s, TabGroups.Group<Tab> group) {
     var id = connection(group.activeTab());
     Color color = id == null ? null : s.color(id);
-    int edge = ConnectionColors.edge(color == null ? Color.GREEN : color);
+    int edge = color == null ? HooriDb.COLOR : ConnectionColors.edge(color);
     var glow = TitleBar.glow(edge);
     return Background.radial(
-        Len.ZERO, Len.ZERO, Len.percent(1), Len.percent(1), glow.inner(), glow.outer());
+        Len.ZERO, Len.ZERO, Len.px(560), Len.px(320), glow.inner(), glow.outer());
   }
 
   /** The field in the middle of the main window's title bar that opens its command palette. */
@@ -548,14 +690,14 @@ final class Frame {
             s.rail,
             "Tool windows",
             Side.LEFT,
-            List.of(Rail.item(Symbol.FOLDER, WORKSPACE), notices),
+            List.of(Rail.item(Symbol.DATABASE, WORKSPACE), notices),
             List.of(Rail.action(
                 Symbol.SETTINGS,
                 "Settings",
                 modal || s.guard.exiting() ? null : () -> SettingsWindow.open(s))),
             s.panel,
             panel -> s.panel = panel,
-            Rail.options().surface(Rail.Surface.TRANSPARENT))
+            Rail.options().surface(Rail.Surface.TRANSPARENT).indicator(true))
         .key("rail");
   }
 
@@ -860,27 +1002,34 @@ final class Frame {
   /** The version that runs, its authors, license and website. */
   private static El aboutDialog(State s) {
     Theme t = Theme.CURRENT.get();
-    float side = t.size().icon();
-    El mark = AppIcon.appIcon(Math.round(side), HooriDb.COLOR, Symbol.DATABASE).size(side, side);
+    String channel = s.updates.channel() == Channel.NIGHTLY ? "Nightly" : "Stable";
     Runnable close = () -> s.dialogs.about = false;
     El ok = button(Button.Variant.PRIMARY, "Close", close);
-    El content = Properties.properties(
+    El header = col()
+        .align(Style.Align.CENTER)
+        .gap(t.space().s())
+        .padding(t.space().s(), 0, t.space().s(), 0)
+        .child(el().size(52, 52)
+            .radius(t.radius().large() + 4)
+            .fill(t.surface().band())
+            .border(t.size().stroke(), t.border().subtle())
+            .center()
+            .child(el().size(40, 40).child(AppIcon.appIcon(40, HooriDb.COLOR, Symbol.DATABASE))))
+        .child(label(Label.Variant.TITLE, HooriDb.NAME))
+        .child(Badge.badge(s.version + " · " + channel));
+    El details = Properties.properties(
             List.of(
                 Properties.property("Version", s.version),
-                Properties.property(
-                    "Updates", s.updates.channel() == Channel.NIGHTLY ? "Nightly" : "Stable"),
+                Properties.property("Updates", channel),
                 Properties.property("Authors", "HooriDB contributors"),
                 Properties.property("License", "MIT"),
                 Properties.property("Website", "https://db.hoori.dev")),
             null)
         // Room beside the longest line, which would otherwise touch the dialog's edge.
-        .minSize(10 * t.size().control(), 0);
+        .minSize(11 * t.size().control(), 0);
+    El content = col().gap(t.space().l()).child(header).child(Divider.divider()).child(details);
     return Dialog.dialog(
-        "About " + HooriDb.NAME,
-        content,
-        List.of(ok),
-        close,
-        Dialog.options().leading(mark).defaultButton(ok));
+        "About " + HooriDb.NAME, content, List.of(ok), close, Dialog.options().defaultButton(ok));
   }
 
   /**
@@ -926,6 +1075,20 @@ final class Frame {
                     .icon(Symbol.ARROW_EXPORT_LTR),
                 Menu.item(CatalogTree.IMPORT, free && into != null ? inMain(s, into) : null)
                     .icon(Symbol.ARROW_IMPORT),
+                Menu.item(
+                        "Explain",
+                        !modal && group.activeTab() instanceof ConsoleTab c && c.canExplain(s)
+                            ? () -> c.explain(s)
+                            : null)
+                    .icon(Symbol.FLASH)
+                    .shortcut(Key.CONTROL | Key.SHIFT, "E"),
+                Menu.item(
+                        "Explain Analyze",
+                        !modal && group.activeTab() instanceof ConsoleTab c && c.canExplain(s)
+                            ? () -> c.explainAnalyze(s)
+                            : null)
+                    .icon(Symbol.FLASH)
+                    .shortcut(Key.CONTROL | Key.SHIFT, "A"),
                 Menu.item(
                         "History…",
                         !modal && group.activeTab() instanceof ConsoleTab c && c.id != null
