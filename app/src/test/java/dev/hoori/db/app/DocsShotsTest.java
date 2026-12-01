@@ -47,6 +47,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.text.Normalizer;
@@ -905,6 +906,8 @@ class DocsShotsTest {
   }
 
   // A file of the module's own folder, by its relative name alone, as the dialogs show its path.
+  // Each is created with CREATE_NEW or createDirectory, so a shot fails on a path a developer
+  // already has there instead of overwriting it, and deletes only what it created itself.
   static Path local(String name) {
     return Path.of(name);
   }
@@ -922,7 +925,7 @@ class DocsShotsTest {
   @ParameterizedTest
   @ValueSource(strings = {"dark", "light"})
   void exportData(String look) throws Exception {
-    var folder = Files.createDirectories(local("exports"));
+    var folder = Files.createDirectory(local("exports"));
     try {
       var app = app(look);
       shot(
@@ -957,7 +960,7 @@ class DocsShotsTest {
           .append(row.get(4))
           .append(",true\n");
     }
-    Files.writeString(file, csv);
+    Files.writeString(file, csv, StandardOpenOption.CREATE_NEW);
     try {
       var app = app(look);
       shot(
@@ -1058,7 +1061,7 @@ class DocsShotsTest {
             "UPDATE customers SET newsletter = true WHERE country IN ('AT', 'CH')",
             List.of(new Result.Count(1_164)));
     var file = local("winter-sale.sql");
-    Files.writeString(file, SEED);
+    Files.writeString(file, SEED, StandardOpenOption.CREATE_NEW);
     try {
       var app = app(look);
       shot(
