@@ -38,8 +38,11 @@ import java.util.stream.IntStream;
  * @param columns all the table's columns, in their order, as {@link
  *     dev.hoori.db.core.catalog.Catalog#columns} read them, which give the primary key
  * @param changes the changes in the order they were made, one per row
+ * @param overriding whether a new row's {@code INSERT} gives the columns that the server always
+ *     generates an identity for the values given, as {@code OVERRIDING SYSTEM VALUE} does on
+ *     PostgreSQL, rather than refusing them
  */
-public record Changes(Table table, List<Column> columns, List<Change> changes) {
+public record Changes(Table table, List<Column> columns, List<Change> changes, boolean overriding) {
 
   /**
    * @throws IllegalArgumentException if no column is in a primary key, a column is not the
@@ -69,6 +72,11 @@ public record Changes(Table table, List<Column> columns, List<Change> changes) {
         case Change.Delete(var row) -> requireRow(columns, row);
       }
     }
+  }
+
+  /** Changes whose new rows give no identity that the server always generates. */
+  public Changes(Table table, List<Column> columns, List<Change> changes) {
+    this(table, columns, changes, false);
   }
 
   /**
@@ -113,7 +121,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes) {
     var values = new TreeMap<Integer, Object>();
     values.put(column, value);
     changed.add(new Change.Update(row, values));
-    return new Changes(table, columns, changed);
+    return new Changes(table, columns, changed, overriding);
   }
 
   // With the update of the row at the index given the cell's value, and without it where that
@@ -136,14 +144,14 @@ public record Changes(Table table, List<Column> columns, List<Change> changes) {
     } else {
       changed.set(index, new Change.Update(row, edited));
     }
-    return new Changes(table, columns, changed);
+    return new Changes(table, columns, changed, overriding);
   }
 
   /** With a new row, the last change, with values of the given columns. */
   public Changes insert(Map<Integer, Object> values) {
     var changed = new ArrayList<>(changes);
     changed.add(new Change.Insert(values));
-    return new Changes(table, columns, changed);
+    return new Changes(table, columns, changed, overriding);
   }
 
   /**
@@ -159,7 +167,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes) {
     values.put(column, value);
     var changed = new ArrayList<>(changes);
     changed.set(change, new Change.Insert(values));
-    return new Changes(table, columns, changed);
+    return new Changes(table, columns, changed, overriding);
   }
 
   /** With the row as it was read to be deleted, in place of its update. */
@@ -180,14 +188,14 @@ public record Changes(Table table, List<Column> columns, List<Change> changes) {
       }
     }
     changed.add(new Change.Delete(row));
-    return new Changes(table, columns, changed);
+    return new Changes(table, columns, changed, overriding);
   }
 
   /** Without the change: a row's update or deletion taken back, or a new row given up. */
   public Changes revert(int change) {
     var changed = new ArrayList<>(changes);
     changed.remove(change);
-    return new Changes(table, columns, changed);
+    return new Changes(table, columns, changed, overriding);
   }
 
   /**
@@ -628,7 +636,8 @@ public record Changes(Table table, List<Column> columns, List<Change> changes) {
           names.add(name(provider, column));
           values.add(value.apply(v));
         });
-        yield "INSERT INTO " + table + " (" + names + ") VALUES (" + values + ")";
+        var overrides = overriding ? provider.dialect().rows().overriding() : "";
+        yield "INSERT INTO " + table + " (" + names + ")" + overrides + " VALUES (" + values + ")";
       }
     };
   }

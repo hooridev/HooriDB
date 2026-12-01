@@ -14,6 +14,7 @@ import dev.hoori.db.core.data.Kind;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /** Which columns and key two tables are compared by, and the changes that make them equal. */
@@ -191,6 +192,77 @@ class PairingTest {
     assertEquals(false, none.any());
     assertEquals(true, pairing.change(only, none).isEmpty());
     assertEquals(true, pairing.change(gone, new Choice(true, true, false)).isEmpty());
+  }
+
+  // Rows chosen one by one, by their sort and key, whatever the key's Java type.
+  @Test
+  void aRowFlippedByItsKeyIsTakenOrLeftAlone() {
+    var pairing = paired(
+        List.of(column(SOURCE, "id", "int", 1), column(SOURCE, "name", "text", 0)),
+        List.of(),
+        List.of(column(TARGET, "id", "int", 1), column(TARGET, "name", "text", 0)),
+        List.of());
+    var only = new Difference.OnlyInSource(List.of(1L, "one"));
+    var gone = new Difference.OnlyInTarget(List.of(9, "nine"));
+    assertEquals(List.of(1L), pairing.key(only));
+    var choice = Choice.ALL.flip(new Choice.Row(Choice.Sort.INSERT, List.of(1)));
+    assertEquals(true, pairing.change(only, choice).isEmpty());
+    assertEquals(true, pairing.change(gone, choice).isPresent());
+    // Of another sort, the row's choice does not hold.
+    var delete = new Choice(false, false, false)
+        .flip(new Choice.Row(Choice.Sort.DELETE, List.of(new java.math.BigDecimal("9.0"))));
+    assertEquals(true, delete.any());
+    assertEquals(true, delete.mayTake(Choice.Sort.DELETE));
+    assertEquals(false, delete.mayTake(Choice.Sort.INSERT));
+    assertEquals(true, pairing.change(gone, delete).isPresent());
+    assertEquals(
+        true,
+        pairing.change(new Difference.OnlyInSource(List.of(9L, "x")), delete).isEmpty());
+    // Flipped twice, as it was; a sort chosen as a whole forgets its rows.
+    assertEquals(Choice.ALL, choice.flip(new Choice.Row(Choice.Sort.INSERT, List.of(1L))));
+    assertEquals(Choice.ALL, choice.with(Choice.Sort.INSERT, true));
+    assertEquals(1, new Tally(3, 2, 0, 0, 3, 2).taken(delete));
+    assertEquals(4, new Tally(3, 2, 0, 0, 3, 2).taken(choice));
+  }
+
+  // The target's computed columns are left out but for a key, which a new row could not give, so
+  // that another key pairs the rows; an identity it always generates is compared where it is the
+  // key, and a new row overrides it.
+  @Test
+  void columnsTheTargetGeneratesAreLeftOutButForTheKey() {
+    var source = List.of(
+        new Column(SOURCE, "id", "int", false, 1),
+        new Column(SOURCE, "code", "varchar(10)", false, 0),
+        new Column(SOURCE, "total", "int", true, 0),
+        new Column(SOURCE, "serial", "int", true, 0),
+        new Column(SOURCE, "name", "text", true, 0));
+    var target = List.of(
+        new Column(TARGET, "id", "int", false, 1),
+        new Column(TARGET, "code", "varchar(10)", false, 0),
+        new Column(TARGET, "total", "int", true, 0),
+        new Column(TARGET, "serial", "int", true, 0),
+        new Column(TARGET, "name", "text", true, 0));
+    var generated = new Generated(Set.of("total"), Set.of("id", "serial"));
+    var found = Pairing.of(SOURCE, source, List.of(), TARGET, target, List.of(), generated);
+    var pairing = assertInstanceOf(Pairing.Paired.class, found).pairing();
+    assertEquals(List.of("total", "serial"), pairing.generated());
+    assertEquals(
+        List.of(new Pairing.Pair(0, 0), new Pairing.Pair(1, 1), new Pairing.Pair(4, 4)),
+        pairing.columns());
+    assertEquals(List.of(), pairing.onlyInSource());
+    assertEquals(List.of(), pairing.onlyInTarget());
+    assertEquals(true, pairing.overriding());
+    assertEquals(true, pairing.changes(List.of()).overriding());
+
+    var byCode = List.of(new Index("by_code", SOURCE, List.of("code"), true, false));
+    var computedKey = new Generated(Set.of("id"), Set.of());
+    var other = assertInstanceOf(
+            Pairing.Paired.class,
+            Pairing.of(SOURCE, source, byCode, TARGET, target, byCode, computedKey))
+        .pairing();
+    assertEquals("by_code", other.keyName());
+    assertEquals(false, other.overriding());
+    assertEquals(List.of("id"), other.generated());
   }
 
   private static Pairing paired(

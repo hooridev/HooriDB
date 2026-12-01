@@ -61,8 +61,23 @@ final class Sync {
   /** A table, the lane it is read on, and where what ending a read says goes. */
   record Side(Lane lane, Table table, Delivery.Tell tell) {}
 
-  /** The two tables compared: the source, and the target that is made equal to it. */
-  record Sides(Side source, Side target) {}
+  /**
+   * The two tables compared: the source, and the target that is made equal to it, of their rows
+   * for which the condition holds.
+   *
+   * @param where the condition of a {@code WHERE} clause as the user typed it, which names the
+   *     columns of either table alike, blank for all rows
+   */
+  record Sides(Side source, Side target, String where) {
+
+    Sides {
+      where = where == null ? "" : where.strip();
+    }
+
+    Sides(Side source, Side target) {
+      this(source, target, "");
+    }
+  }
 
   /** Where a run is, as its progress says. */
   enum Stage {
@@ -75,20 +90,23 @@ final class Sync {
   record Progress(Stage stage, Tally tally, long written) {}
 
   /**
-   * A difference kept to show, with its long values cut ({@link Difference#shown}), and the
-   * statements of its change, as the preview shows them, with long values cut short.
+   * A difference kept to show, with its long values cut ({@link Difference#shown}), the statements
+   * of its change, as the preview shows them, with long values cut short, and its row, of whole
+   * values, as a {@link Choice} takes it or not.
    */
-  record Kept(Difference difference, List<String> statements) {}
+  record Kept(Difference difference, List<String> statements, Choice.Row row) {}
 
   /** What a comparison came to: what it found, or why the tables cannot be compared. */
   sealed interface Comparison permits Compared, NotPaired {}
 
   /**
    * What a comparison found: the pairing as the reads say the kinds, the source's columns as its
-   * read says them, every count, and the first differences in the key's order, at most {@link
-   * #KEPT} and {@link #KEPT_CHARACTERS}.
+   * read says them, every count, and differences in the key's order from the one at {@code from},
+   * counted from 0, at most {@link #KEPT} and {@link #KEPT_CHARACTERS}; of the rows for which the
+   * condition {@code where} held.
    */
-  record Compared(Pairing pairing, List<Field> fields, Tally tally, List<Kept> kept)
+  record Compared(
+      Pairing pairing, List<Field> fields, Tally tally, List<Kept> kept, long from, String where)
       implements Comparison {}
 
   /** The tables cannot be compared, as their pairing says. */
@@ -139,15 +157,32 @@ final class Sync {
     var sourceIndexes = Lane.await(source.lane().submit(link -> link.indexes(source.table())));
     var targetColumns = Lane.await(target.lane().submit(link -> link.columns(target.table())));
     var targetIndexes = Lane.await(target.lane().submit(link -> link.indexes(target.table())));
+    var generated = Lane.await(target.lane().submit(link -> link.generated(target.table())));
     return Pairing.of(
-        source.table(), sourceColumns, sourceIndexes, target.table(), targetColumns, targetIndexes);
+        source.table(),
+        sourceColumns,
+        sourceIndexes,
+        target.table(),
+        targetColumns,
+        targetIndexes,
+        generated);
   }
 
   /** Pairs the tables anew, and compares their rows where they pair. */
   static Comparison compare(Sides sides, Provider provider, Work.Progress<Progress> progress)
       throws Exception {
+    return compare(sides, provider, 0, progress);
+  }
+
+  /**
+   * Pairs the tables anew, and compares their rows where they pair, keeping the differences from
+   * the one at {@code from} on.
+   */
+  static Comparison compare(
+      Sides sides, Provider provider, long from, Work.Progress<Progress> progress)
+      throws Exception {
     return switch (pair(sides)) {
-      case Pairing.Paired(var pairing) -> compare(sides, pairing, provider, progress);
+      case Pairing.Paired(var pairing) -> compare(sides, pairing, provider, from, progress);
       case Pairing.Unpaired why -> new NotPaired(why);
     };
   }
@@ -159,14 +194,26 @@ final class Sync {
   static Compared compare(
       Sides sides, Pairing pairing, Provider provider, Work.Progress<Progress> progress)
       throws Exception {
+    return compare(sides, pairing, provider, 0, progress);
+  }
+
+  /**
+   * As {@link #compare(Sides, Pairing, Provider, Work.Progress)}, keeping the differences from the
+   * one at {@code from} on, counted from 0, as a page of them further on: the tables are read
+   * whole each time, so that the counts stay exact, and the differences before it are let go.
+   */
+  static Compared compare(
+      Sides sides, Pairing pairing, Provider provider, long from, Work.Progress<Progress> progress)
+      throws Exception {
     try (var reading = Reading.open(sides, pairing)) {
       var merge = reading.merge();
       var paired = merge.pairing();
       var reporter = new Reporter(progress, Stage.READING);
       var kept = new ArrayList<Kept>();
       long characters = 0;
+      long at = 0;
       for (var d = merge.next(); d != null; d = merge.next()) {
-        if (kept.size() < KEPT && characters < KEPT_CHARACTERS) {
+        if (at++ >= from && kept.size() < KEPT && characters < KEPT_CHARACTERS) {
           var shown = d.shown();
           var statements = paired
               .change(d, Choice.ALL)
@@ -174,12 +221,13 @@ final class Sync {
                   .map(statement -> statement + ";")
                   .toList())
               .orElse(List.of());
-          kept.add(new Kept(shown, statements));
+          kept.add(new Kept(shown, statements, paired.row(d)));
           characters += shown.characters() + Rows.characters(statements);
         }
         reporter.read(merge.tally(), 0);
       }
-      return new Compared(paired, merge.sourceFields(), merge.tally(), List.copyOf(kept));
+      return new Compared(
+          paired, merge.sourceFields(), merge.tally(), List.copyOf(kept), from, sides.where());
     }
   }
 
@@ -260,6 +308,9 @@ final class Sync {
         out.write(comment("Makes the rows of "
             + Rows.qualified(provider, sides.target().table()) + " equal to those of "
             + Rows.qualified(provider, sides.source().table()) + "."));
+        if (!sides.where().isEmpty()) {
+          out.write(comment("Of their rows where " + sides.where()));
+        }
         for (var statement : Changes.scriptOpens(provider)) {
           out.write(statement);
           out.write(";\n");
@@ -320,7 +371,7 @@ final class Sync {
     for (var kind : List.of(
         Difference.OnlyInTarget.class, Difference.Different.class, Difference.OnlyInSource.class)) {
       for (var kept : compared.kept()) {
-        if (kind.isInstance(kept.difference()) && choice.takes(kept.difference())) {
+        if (kind.isInstance(kept.difference()) && choice.takes(kept.row())) {
           statements.addAll(kept.statements());
         }
       }
@@ -366,10 +417,11 @@ final class Sync {
     private record Run(Side side, Servers.Run run) {}
 
     static Reading open(Sides sides, Pairing pairing) throws Exception {
-      var source = scan(sides.source(), pairing.sourceColumns(), pairing.sourceKey());
+      var where = sides.where();
+      var source = scan(sides.source(), pairing.sourceColumns(), pairing.sourceKey(), where);
       Run target = null;
       try {
-        target = scan(sides.target(), pairing.targetColumns(), pairing.targetKey());
+        target = scan(sides.target(), pairing.targetColumns(), pairing.targetKey(), where);
         var merge = Merge.of(pairing, cursor(source), cursor(target));
         return new Reading(merge, source, target);
       } catch (Exception e) {
@@ -381,9 +433,11 @@ final class Sync {
       }
     }
 
-    private static Run scan(Side side, List<Column> columns, List<Integer> key) throws Exception {
+    private static Run scan(Side side, List<Column> columns, List<Integer> key, String where)
+        throws Exception {
       return new Run(
-          side, Lane.await(side.lane().submit(link -> link.scan(side.table(), columns, key))));
+          side,
+          Lane.await(side.lane().submit(link -> link.scan(side.table(), columns, key, where))));
     }
 
     @Override

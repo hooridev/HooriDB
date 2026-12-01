@@ -96,6 +96,78 @@ class SyncLanesServerTest {
     }
   }
 
+  // On read-only lanes, a condition limits the rows read, a page further on keeps the differences
+  // after the first, and the target's computed column is read from its catalog and left out.
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aConditionAndAComputedColumnOnLanesOfItsOwn(Provider provider) throws Exception {
+    var server = TestServer.of(provider);
+    var suffix = UUID.randomUUID().toString().substring(0, 8);
+    var source = table(provider, "sync_lane_where_source_" + suffix);
+    var target = table(provider, "sync_lane_where_target_" + suffix);
+    var computed = provider == Provider.POSTGRESQL
+        ? "integer GENERATED ALWAYS AS (id * 2) STORED"
+        : "integer AS (id * 2) STORED";
+    var setup = ServersServerTest.open(server);
+    try (AutoCloseable _ = setup::close;
+        var _ = dropping(setup, provider, source, target)) {
+      run(
+          setup,
+          "CREATE TABLE " + qualified(provider, source)
+              + " (id integer PRIMARY KEY, v varchar(9), twice integer)",
+          "CREATE TABLE " + qualified(provider, target)
+              + " (id integer PRIMARY KEY, v varchar(9), twice " + computed + ")",
+          "INSERT INTO " + qualified(provider, source)
+              + " VALUES (1, 'a', 0), (2, 'b', 0), (3, 'c', 0), (4, 'd', 0)",
+          "INSERT INTO " + qualified(provider, target) + " (id, v) VALUES (2, 'B'), (5, 'e')");
+      var reader = server.profile().withReadOnly(true);
+      var mine = lane(reader);
+      var theirs = lane(reader);
+      var writer = lane(server.profile());
+      try {
+        var sides = new Sync.Sides(side(mine, source), side(theirs, target), "id <= 3");
+        var pairing = assertInstanceOf(Pairing.Paired.class, Sync.pair(sides)).pairing();
+        assertEquals(List.of("twice"), pairing.generated());
+        var compared = Sync.compare(sides, pairing, provider, QUIET);
+        assertEquals(new Tally(2, 0, 1, 0, 3, 1), compared.tally());
+        assertEquals("id <= 3", compared.where());
+        var later = Sync.compare(sides, pairing, provider, 1, QUIET);
+        assertEquals(1, later.from());
+        assertEquals(2, later.kept().size());
+
+        // A condition that may turn the read-only session off is not sent on it.
+        var refused = assertThrows(
+            QueryException.class,
+            () -> Sync.compare(
+                new Sync.Sides(side(mine, source), side(theirs, target), "1 = 1; COMMIT"),
+                pairing,
+                provider,
+                QUIET));
+        assertEquals(QueryException.Failure.CLAUSE_REFUSED, refused.failure());
+
+        var applied =
+            Sync.apply(sides, writer, compared.pairing(), Choice.ALL, new Sync.Commit(), QUIET);
+        assertEquals(3, applied.written());
+        assertEquals(
+            new Tally(0, 0, 0, 3, 3, 3),
+            Sync.compare(sides, pairing, provider, QUIET).tally());
+        // Row 5, which the condition leaves out, stays; and 4 is still only in the source.
+        assertEquals(
+            new Tally(1, 1, 0, 3, 4, 4),
+            Sync.compare(
+                    new Sync.Sides(side(mine, source), side(theirs, target)),
+                    pairing,
+                    provider,
+                    QUIET)
+                .tally());
+      } finally {
+        for (var lane : new Lane[] {mine, theirs, writer}) {
+          lane.close(ended -> {}).join();
+        }
+      }
+    }
+  }
+
   // A script runs as applying would, on any of the servers: a moment of the key written as each
   // reads it back, which MariaDB reads with no offset in a literal, and the names in its comment
   // on one line, though a name holds a line break. Given up before it takes the file's place, it
