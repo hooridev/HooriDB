@@ -69,9 +69,7 @@ public abstract sealed class ViewDialect permits MySqlFamilyViews, PostgreSqlVie
    * before its first statement, as that transaction's first; empty where it still is, or nothing is
    * asked.
    */
-  Optional<String> changedSince(Sql sql, ViewChange change) throws QueryException {
-    return Optional.empty();
-  }
+  abstract Optional<String> changedSince(Sql sql, ViewChange change) throws QueryException;
 
   /**
    * What sets the session up for a change of a view as it was read, whose text was written for

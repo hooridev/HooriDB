@@ -212,6 +212,12 @@ public final class MySqlFamilyViews extends ViewDialect {
   }
 
   // Each statement of DDL commits what went before it, and itself.
+  // A view of theirs keeps no rows, which another session could have changed since it was read.
+  @Override
+  Optional<String> changedSince(Sql sql, ViewChange change) {
+    return Optional.empty();
+  }
+
   @Override
   public boolean changesInTransaction() {
     return false;

@@ -455,10 +455,16 @@ class ViewTabTest {
     var sent = "ddl " + PG + " " + tab(app).asked.change().statements().getFirst();
     var gate = c.servers.hold(sent);
     try {
-      c.run(
-          app,
-          "press role=button label=\"Save\"\nframe\nadvance 1\nframe\n"
-              + "press #definition\nkey End control\ntype \"zz\"\nframe\n");
+      c.run(app, """
+          press role=button label="Save"
+          frame
+          advance 1
+          frame
+          press #definition
+          key End control
+          type "zz"
+          frame
+          """);
       assertFalse(tab(app).text.contains("zz"), "Not taken while it runs: " + tab(app).text);
     } finally {
       gate.countDown();

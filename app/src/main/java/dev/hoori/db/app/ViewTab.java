@@ -369,7 +369,7 @@ final class ViewTab implements Tab, Guard.Guarded {
           "It creates " + other.named() + ", where Save replaces " + view.name()
               + " alone: name " + view.name() + " in it again, or create the other view with New"
               + " view… of its schema.");
-    } catch (IllegalArgumentException e) {
+    } catch (IllegalArgumentException _) {
       problem = new Problem(
           "Nothing to save",
           creating
@@ -451,7 +451,7 @@ final class ViewTab implements Tab, Guard.Guarded {
           running = null;
           switch (outcome) {
             case Views.Done _ -> done(s, change);
-            case Views.KeepsColumns kept -> kept(s, kept.words());
+            case Views.KeepsColumns keeps -> kept(s, keeps.words());
             case Views.DependedOn depended -> dependedOn(s, depended.words());
             case Views.Stale changed -> stale(s, changed.words());
           }
@@ -709,26 +709,11 @@ final class ViewTab implements Tab, Guard.Guarded {
 
   // A new view's schema and name, else Edit, or Revert while editing.
   private List<El> editing(State s, Theme t, String off) {
-    var actions = new ArrayList<El>();
     if (creating) {
-      var choices = choices(s);
-      // Neither changes while a change runs, nor while the view it made is read.
-      if (choices.size() > 1) {
-        actions.add(Select.select(choices, container, Container::name, containers, c -> {
-              if (!busy()) {
-                container = c;
-              }
-            })
-            .key("schema")
-            .label("Schema")
-            .w(5 * t.size().control()));
-      }
-      actions.add(TextField.textField(name, "Name", busy() ? null : v -> name = v)
-          .key("name")
-          .label("Name")
-          .w(7 * t.size().control()));
-    } else if (!editing) {
-      actions.add(gated(
+      return naming(s, t);
+    }
+    if (!editing) {
+      return List.of(gated(
           button(
                   SECONDARY,
                   "Edit",
@@ -736,14 +721,34 @@ final class ViewTab implements Tab, Guard.Guarded {
                   Button.options().icon(Symbol.EDIT))
               .key("edit"),
           off));
-    } else {
-      actions.add(button(
-              SECONDARY,
-              "Revert",
-              edited() && !busy() ? this::revert : null,
-              Button.options().icon(Symbol.ARROW_UNDO))
-          .key("revert"));
     }
+    return List.of(button(
+            SECONDARY,
+            "Revert",
+            edited() && !busy() ? this::revert : null,
+            Button.options().icon(Symbol.ARROW_UNDO))
+        .key("revert"));
+  }
+
+  // A new view's schema, where there are several, and its name.
+  private List<El> naming(State s, Theme t) {
+    var actions = new ArrayList<El>();
+    var choices = choices(s);
+    // Neither changes while a change runs, nor while the view it made is read.
+    if (choices.size() > 1) {
+      actions.add(Select.select(choices, container, Container::name, containers, c -> {
+            if (!busy()) {
+              container = c;
+            }
+          })
+          .key("schema")
+          .label("Schema")
+          .w(5 * t.size().control()));
+    }
+    actions.add(TextField.textField(name, "Name", busy() ? null : v -> name = v)
+        .key("name")
+        .label("Name")
+        .w(7 * t.size().control()));
     return actions;
   }
 

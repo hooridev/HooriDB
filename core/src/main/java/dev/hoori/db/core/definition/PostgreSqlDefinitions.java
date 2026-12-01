@@ -46,6 +46,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
   private static final String TYPE = "'pg_catalog.pg_type'::pg_catalog.regclass";
   private static final String ALTER = "ALTER TABLE ";
   private static final String ALTER_ONLY = "ALTER TABLE ONLY ";
+  private static final String ALTER_COLUMN = " ALTER COLUMN ";
 
   public PostgreSqlDefinitions() {
     // Nothing to set up.
@@ -617,7 +618,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     // another default, or none, NOT NULL, and another expression of a generated column, which a
     // partition or a child may have since PostgreSQL 17. Identity comes with the column.
     private List<String> overridden(Column column) {
-      var alter = ALTER_ONLY + name + " ALTER COLUMN " + quote(column.name());
+      var alter = ALTER_ONLY + name + ALTER_COLUMN + quote(column.name());
       if (!column.generated().isEmpty()) {
         return Objects.equals(column.expression(), column.inheritedDefault())
             ? List.of()
@@ -874,7 +875,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       var statements = new ArrayList<String>();
       for (var column : columns) {
         if (column.fallback() != null) {
-          statements.add("ALTER VIEW " + name + " ALTER COLUMN " + quote(column.name())
+          statements.add("ALTER VIEW " + name + ALTER_COLUMN + quote(column.name())
               + " SET DEFAULT " + column.fallback());
         }
       }
@@ -887,7 +888,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       var statements = new ArrayList<String>();
       for (var column : columns) {
         if (column.fallback() != null) {
-          statements.add("DO $hooridb$ BEGIN ALTER VIEW IF EXISTS " + name + " ALTER COLUMN "
+          statements.add("DO $hooridb$ BEGIN ALTER VIEW IF EXISTS " + name + ALTER_COLUMN
               + quote(column.name()) + " DROP DEFAULT; EXCEPTION WHEN undefined_column THEN"
               + " NULL; END $hooridb$");
         }

@@ -156,14 +156,6 @@ final class Suggestions {
     this.own = connection;
   }
 
-  // The connection it suggests for: its console's, its table tab's, or its own.
-  private UUID connectionFor() {
-    if (tab != null) {
-      return tab.id;
-    }
-    return grid != null ? grid.id : own;
-  }
-
   /**
    * The entries for the word before the caret, best first: made again only where the text, the
    * caret, the word or the keyword case changed since the last, or the list was closed meanwhile.
@@ -378,6 +370,14 @@ final class Suggestions {
       named = !database.isEmpty() || connected == null ? database : connected.database();
       var profile = connection == null ? null : s.profile(connection);
       path = profile == null ? List.of("public") : List.of(profile.user(), "public");
+    }
+
+    // The connection it suggests for: its console's, its table tab's, or its own.
+    private UUID connectionFor() {
+      if (tab != null) {
+        return tab.id;
+      }
+      return grid != null ? grid.id : own;
     }
 
     /** A name as the server compares it, for a set of names. */

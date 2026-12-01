@@ -484,13 +484,18 @@ class ViewsServerTest {
             database.strings(connection, "SELECT pg_catalog.pg_backend_pid()").getFirst();
         try (var running = Executors.newSingleThreadExecutor()) {
           var changed = running.submit(() -> views.change(change));
-          var waits = "SELECT pg_catalog.count(*) FROM pg_catalog.pg_stat_activity"
-              + " WHERE pid = " + pid + " AND wait_event_type = 'Lock'";
-          var deadline = System.nanoTime() + TIMEOUT.toNanos();
-          while (database.strings(watcher, waits).getFirst().equals("0")) {
-            assertTrue(System.nanoTime() < deadline, "The change waits for the refresh");
-            Thread.sleep(20);
+          var waits = "SELECT 1 FROM pg_catalog.pg_stat_activity" + " WHERE pid = " + pid
+              + " AND wait_event_type = 'Lock'";
+          // The server waits until the change waits for the lock, reading the sessions anew each
+          // time, as a transaction otherwise keeps the first it read.
+          try (var statement = watcher.createStatement()) {
+            statement.execute("DO $$ BEGIN FOR i IN 1.." + TIMEOUT.toMillis() / 20 + " LOOP"
+                + " PERFORM pg_catalog.pg_stat_clear_snapshot();"
+                + " EXIT WHEN EXISTS (" + waits + ");"
+                + " PERFORM pg_catalog.pg_sleep(0.02); END LOOP; END $$");
           }
+          assertEquals(
+              List.of("1"), database.strings(watcher, waits), "The change waits for the refresh");
           other.commit();
           assertInstanceOf(Views.Stale.class, changed.get(TIMEOUT.toSeconds(), TimeUnit.SECONDS));
         }

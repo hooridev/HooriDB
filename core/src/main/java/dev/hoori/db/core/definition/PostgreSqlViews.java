@@ -171,8 +171,8 @@ public final class PostgreSqlViews extends ViewDialect {
     var kind = view.kind() == Table.Kind.MATERIALIZED ? "MATERIALIZED VIEW " : "VIEW ";
     var unset = new ArrayList<String>();
     unset.addAll(sql.rows(
-        VIEW + """
-        SELECT 1 WHERE pg_catalog.obj_description((SELECT oid FROM v), 'pg_class') IS NOT NULL""",
+        VIEW + "SELECT 1 WHERE pg_catalog.obj_description((SELECT oid FROM v), 'pg_class') IS NOT"
+            + " NULL",
         rows -> "COMMENT ON " + kind + name + " IS NULL",
         view.container().name(),
         view.name()));
@@ -216,11 +216,11 @@ public final class PostgreSqlViews extends ViewDialect {
     }
     sql.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     sql.execute("EXPLAIN SELECT 1 FROM " + Rows.qualified(sql.provider(), view));
-    var populated =
-        sql.one(view.name(), """
+    boolean populated = Boolean.TRUE.equals(sql.one(
+        view.name(), """
         SELECT c.relispopulated
         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = ? AND c.relname = ? AND c.relkind = 'm'""", rows -> rows.getBoolean(1), view.container().name(), view.name());
+        WHERE n.nspname = ? AND c.relname = ? AND c.relkind = 'm'""", rows -> rows.getBoolean(1), view.container().name(), view.name()));
     if (populated == change.populated()) {
       return Optional.empty();
     }
