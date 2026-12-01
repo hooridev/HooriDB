@@ -18,7 +18,9 @@ import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.sql.Checks;
 import dev.hoori.db.core.sql.Context;
+import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Keywords;
 import dev.hoori.db.core.sql.Statement;
 import dev.hoori.db.core.sql.Statements;
@@ -29,6 +31,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * What a console's editor shows beyond the kit's: the place of the last run's error in its own
@@ -42,6 +45,7 @@ final class ConsoleEditor {
   private static final String DOCUMENTATION = "document a completion";
 
   private static final String ERROR_LAYER = "error";
+  private static final String LIVE_LAYER = "live";
   private static final String STATEMENTS_LAYER = "statements";
 
   /**
@@ -62,6 +66,7 @@ final class ConsoleEditor {
       return switch (target) {
         case Target.OfTable(var table) -> tableDoc(table, columns, keys, indexes, provider);
         case Target.OfColumn(var column) -> columnDoc(column, keys, provider);
+        case Target.OfFunction(var fn) -> functionDoc(fn);
       };
     }
   }
@@ -90,9 +95,17 @@ final class ConsoleEditor {
   // two statements of equal text are told apart.
   private final Map<String, Statement> sent = new IdentityHashMap<>();
   private String sentFrom; // the text they were taken from
+  // A text sent in place of one of those, as parameters or Explain rewrote it, to that one.
+  private final Map<String, String> rewritten = new IdentityHashMap<>();
   private final Map<String, Ran> outcomes = new HashMap<>(); // last outcome by exact statement text
   private Statements marked; // the statements scan markers were last built for, or null
   int markersBuilt; // how often statement markers were rebuilt, which a test counts
+  private String checkedText; // last text live checks ran on
+  private Provider checkedProvider; // last provider live checks ran for
+  private long checkedCatalog = -1; // cached catalog version for unknown-column checks
+  private String checkedDatabase; // the console's database the checks last ran on
+  // Unknown-column findings by statement text, for that catalog version and provider.
+  private final Map<String, List<Checks.Finding>> columnFindings = new HashMap<>();
   private final Map<String, Table> navigable = new HashMap<>(); // targets handed to onOpen
   private final Completion.State completion = new Completion.State().openAfter(".");
   private Described described; // the highlighted completion's documentation, or null
@@ -110,6 +123,7 @@ final class ConsoleEditor {
   List<String> sent(String text, int from, List<Statement> statements) {
     clear();
     sent.clear();
+    rewritten.clear();
     sentFrom = text;
     var sql = new ArrayList<String>(statements.size());
     for (var at : statements) {
@@ -128,7 +142,8 @@ final class ConsoleEditor {
    * where they hold the password), and the caret goes there while the text has not changed.
    */
   void failed(String sql, Failure failure, Provider provider, String words) {
-    Statement span = sent.get(sql);
+    // A rewritten text's place is not one in the editor's.
+    Statement span = rewritten.containsKey(sql) ? null : sent.get(sql);
     var place =
         span == null || provider == null ? null : failure.place(sql, provider).orElse(null);
     if (place == null) {
@@ -143,11 +158,20 @@ final class ConsoleEditor {
     }
   }
 
+  /** {@code to} goes to the server in place of {@code from}, which {@link #sent} returned. */
+  String rewrite(String from, String to) {
+    if (!to.equals(from)) {
+      rewritten.put(to, rewritten.getOrDefault(from, from));
+    }
+    return to;
+  }
+
   /** Records a statement's outcome for its gutter marker, keyed by the exact sent SQL. */
   void recorded(String sql, boolean failed, Duration took, String detail) {
     if (sql == null) {
       return;
     }
+    sql = rewritten.getOrDefault(sql, sql);
     outcomes.put(sql, new Ran(failed, took, detail == null ? "" : detail));
     marked = null;
   }
@@ -157,6 +181,7 @@ final class ConsoleEditor {
     if (sql == null) {
       return;
     }
+    sql = rewritten.getOrDefault(sql, sql);
     var ran = outcomes.get(sql);
     if (ran != null && !ran.failed()) {
       outcomes.put(sql, ran.withDetail(detail == null ? "" : detail));
@@ -174,13 +199,16 @@ final class ConsoleEditor {
           .documentation(offset -> documentation(s, provider, offset))
           .declaration(offset -> declaration(s, provider, offset))
           .onOpen(location -> open(s, location));
+      updateLiveChecks(s, provider);
     } else {
       navigable.clear();
       tab.editor.documentation(null).declaration(null).onOpen(null);
+      clearLiveChecks();
     }
     if (provider == null && !tab.isQuery()) {
       if (marked != null) {
         tab.editor.noMarkup(STATEMENTS_LAYER);
+        tab.editor.foldRanges(List.of());
         marked = null;
       }
       return;
@@ -194,24 +222,154 @@ final class ConsoleEditor {
     var statements = scanned.statements();
     if (statements.isEmpty()) {
       tab.editor.noMarkup(STATEMENTS_LAYER);
+      tab.editor.foldRanges(List.of());
       return;
     }
     var markers = new ArrayList<CodeEditor.Marker>(statements.size());
+    var folds = new ArrayList<El.Fold>();
+    int counted = 0; // lines are counted on from the statement before, which comes earlier
+    int line = 0;
     for (var stmt : statements) {
       var ran = outcomes.get(tab.text.substring(stmt.start(), stmt.end()));
-      Runnable runIt = () -> tab.runStatement(s, stmt);
-      if (ran == null) {
-        markers.add(new CodeEditor.Marker(
-            stmt.start(), Symbol.PLAY, Icon.Variant.ACCENT, "Run statement", runIt));
-      } else if (ran.failed()) {
-        markers.add(new CodeEditor.Marker(
-            stmt.start(), Symbol.ERROR_CIRCLE, Icon.Variant.DANGER, ran.tooltip(), runIt));
-      } else {
-        markers.add(new CodeEditor.Marker(
-            stmt.start(), Symbol.CHECKMARK_CIRCLE, Icon.Variant.SUCCESS, ran.tooltip(), runIt));
+      markers.add(marker(stmt.start(), ran, () -> tab.runStatement(s, stmt)));
+      line += lines(tab.text, counted, stmt.start());
+      counted = Math.max(counted, stmt.start());
+      int firstLine = line;
+      int lastLine = firstLine + lines(tab.text, stmt.start(), stmt.end() - 1);
+      if (lastLine > firstLine) {
+        folds.add(new El.Fold(firstLine, lastLine));
       }
     }
     tab.editor.markup(STATEMENTS_LAYER, tab.text, markers);
+    tab.editor.foldRanges(folds);
+  }
+
+  /** A statement's gutter marker: to run it, or its last outcome, to run it again. */
+  private static CodeEditor.Marker marker(int start, Ran ran, Runnable runIt) {
+    if (ran == null) {
+      return new CodeEditor.Marker(start, Symbol.PLAY, Icon.Variant.ACCENT, "Run statement", runIt);
+    }
+    if (ran.failed()) {
+      return new CodeEditor.Marker(
+          start, Symbol.ERROR_CIRCLE, Icon.Variant.DANGER, ran.tooltip(), runIt);
+    }
+    return new CodeEditor.Marker(
+        start, Symbol.CHECKMARK_CIRCLE, Icon.Variant.SUCCESS, ran.tooltip(), runIt);
+  }
+
+  private void updateLiveChecks(State s, Provider provider) {
+    var live = tab.id == null ? null : s.catalog.live(tab.id);
+    // The levels read, each by its identity: columns arriving turn a Reading into a Read, and
+    // columns read anew put a new Read in place of the old one.
+    long catalogVersion = live == null
+        ? -1
+        : (live.forgetting << 32)
+            + live.levels.values().stream()
+                .filter(CatalogTree.Read.class::isInstance)
+                .mapToLong(level -> System.identityHashCode(level) + 1L)
+                .sum();
+    if (tab.text.equals(checkedText)
+        && provider == checkedProvider
+        && catalogVersion == checkedCatalog
+        && Objects.equals(tab.database, checkedDatabase)) {
+      return;
+    }
+    if (provider != checkedProvider
+        || catalogVersion != checkedCatalog
+        || !Objects.equals(tab.database, checkedDatabase)
+        || columnFindings.size() > 256) {
+      columnFindings.clear();
+    }
+    checkedDatabase = tab.database;
+    checkedText = tab.text;
+    checkedProvider = provider;
+    checkedCatalog = catalogVersion;
+    var findings = Checks.check(
+        tab.text, provider, ref -> cachedColumns(s, live, provider, ref), columnFindings);
+    if (findings.isEmpty()) {
+      tab.editor.noMarkup(LIVE_LAYER);
+      return;
+    }
+    var diagnostics = findings.stream()
+        .map(f -> new CodeEditor.Diagnostic(
+            f.start(),
+            f.end(),
+            f.level() == Checks.Level.ERROR
+                ? CodeEditor.Severity.ERROR
+                : CodeEditor.Severity.WARNING,
+            f.message()))
+        .toList();
+    tab.editor.markup(LIVE_LAYER, tab.text, diagnostics);
+  }
+
+  private void clearLiveChecks() {
+    if (checkedText != null) {
+      tab.editor.noMarkup(LIVE_LAYER);
+      checkedText = null;
+      checkedProvider = null;
+      checkedCatalog = -1;
+      checkedDatabase = null;
+      columnFindings.clear();
+    }
+  }
+
+  // Looks up already-cached columns for a table reference without starting any background read.
+  private List<String> cachedColumns(State s, Live live, Provider provider, Context.Reference ref) {
+    if (live == null || tab.id == null) {
+      return List.of();
+    }
+    boolean exact = provider.dialect().syntax().caseSensitiveNames();
+    Table matched = null;
+    for (var entry : live.levels.entrySet()) {
+      if (!(entry.getKey() instanceof Node.OfTable ofTable)) {
+        continue;
+      }
+      var table = ofTable.table();
+      if (!refersTo(ref, table, exact, tab.database)) {
+        continue;
+      }
+      if (matched != null) {
+        return List.of(); // ambiguous across multiple cached schemas; do not guess
+      }
+      matched = table;
+    }
+    if (matched == null) {
+      return List.of();
+    }
+    var cols = s.catalog.columns(tab.id, matched);
+    return cols == null ? List.of() : cols.stream().map(Column::name).toList();
+  }
+
+  /** Whether a reference names the table, in the database where one is chosen. */
+  private static boolean refersTo(
+      Context.Reference ref, Table table, boolean exact, String database) {
+    boolean nameMatch =
+        exact ? table.name().equals(ref.name()) : table.name().equalsIgnoreCase(ref.name());
+    if (!nameMatch) {
+      return false;
+    }
+    if (ref.schema() != null) {
+      var container = table.container().name();
+      boolean schemaMatch =
+          exact ? container.equals(ref.schema()) : container.equalsIgnoreCase(ref.schema());
+      if (!schemaMatch) {
+        return false;
+      }
+    }
+    // Also a qualified name: another database may have a schema and table of the same names.
+    return database.isEmpty() || table.container().database().name().equalsIgnoreCase(database);
+  }
+
+  /** The line breaks in {@code text} from {@code from} to before {@code to}. */
+  private static int lines(String text, int from, int to) {
+    int line = 0;
+    int limit = Math.min(to, text.length());
+    for (int i = from; i < limit; i++) {
+      if (text.charAt(i) == '\n') {
+        line++;
+      }
+    }
+    return line;
   }
 
   /** The editor as built, with its completions. */
@@ -262,7 +420,10 @@ final class ConsoleEditor {
   /** The query tab switched target connection: forget old target's outcomes, errors and scans. */
   void clearForSwitch() {
     clear();
+    clearLiveChecks();
+    tab.editor.foldRanges(List.of());
     sent.clear();
+    rewritten.clear();
     sentFrom = null;
     outcomes.clear();
     marked = null;
@@ -288,6 +449,7 @@ final class ConsoleEditor {
             table, known.columns(table), known.foreignKeys(table), known.indexes(table), provider);
       case Target.OfColumn(var column) ->
         columnDoc(column, known.foreignKeys(column.table()), provider);
+      case Target.OfFunction(var fn) -> functionDoc(fn);
     };
   }
 
@@ -314,6 +476,8 @@ final class ConsoleEditor {
             List.copyOf(known.foreignKeys(column.table())),
             List.of(),
             provider);
+      case Target.OfFunction _ ->
+        new Described(entry, target, List.of(), List.of(), List.of(), provider);
     };
   }
 
@@ -330,7 +494,11 @@ final class ConsoleEditor {
         var outgoing = ForeignKeys.outgoing(c.table(), c.name(), known.foreignKeys(c.table()));
         yield outgoing.size() == 1 ? outgoing.getFirst().referenced() : c.table();
       }
+      case Target.OfFunction _ -> null;
     };
+    if (table == null) {
+      return null;
+    }
     String key = tableKey(table);
     navigable.put(key, table);
     return new CodeEditor.Location(key, 0, 0, table.name());
@@ -345,6 +513,10 @@ final class ConsoleEditor {
     var group = s.tabs.groupOf(tab);
     Frame.focusContentSoon(
         s, s.openTable(tab.id, table, group == null ? s.tabs.main().active() : group));
+  }
+
+  private static MarkdownDocument functionDoc(Functions.Function fn) {
+    return Markdown.parse("**Function** `" + fn.signature() + "`\n\n" + fn.summary());
   }
 
   /** Resolves the SQL identifier at {@code offset} in {@link ConsoleTab#text} to a table or column. */

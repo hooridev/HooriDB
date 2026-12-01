@@ -4,6 +4,7 @@ import static dev.hoori.db.core.connection.Provider.MARIADB;
 import static dev.hoori.db.core.connection.Provider.MYSQL;
 import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.connection.Provider;
@@ -188,23 +189,123 @@ class ContextTest {
   }
 
   @Test
-  void aStatementWithACteOrASubqueryOffersNothingAfterADot() {
+  void ctesAndSubqueriesResolveInTheirOwnScope() {
+    // A CTE shadows a real table of the same name and exposes its projected column.
     var cte = at("WITH orders AS (SELECT 1 AS cte_only) SELECT o.| FROM orders o", POSTGRESQL);
-    assertEquals(Asked.NOTHING, cte.asked());
-    assertEquals(List.of(), cte.tables());
+    assertEquals(Asked.MEMBER, cte.asked());
+    assertEquals(List.of("o"), cte.path());
+    assertEquals(List.of(ref(null, "orders", "o")), cte.tables());
     assertEquals(
-        Asked.NOTHING,
-        at("SELECT o.| FROM orders o WHERE o.id IN (SELECT o.id FROM items o)", MYSQL)
-            .asked());
-    // Keywords and plain tables still.
+        List.of(new Context.Virtual("orders", List.of("cte_only"), List.of())), cte.virtuals());
+
+    // An outer query ignores inner subquery aliases, while a subquery sees its own and outer
+    // tables.
+    var outer = at("SELECT o.| FROM orders o WHERE o.id IN (SELECT o.id FROM items o)", MYSQL);
+    assertEquals(Asked.MEMBER, outer.asked());
+    assertEquals(List.of(ref(null, "orders", "o")), outer.tables());
+
+    var correlated = at(
+        "SELECT * FROM orders o WHERE EXISTS (SELECT 1 FROM items i WHERE i.order_id = o.|)",
+        POSTGRESQL);
+    assertEquals(Asked.MEMBER, correlated.asked());
+    assertEquals(List.of("o"), correlated.path());
+    assertEquals(List.of(ref(null, "items", "i"), ref(null, "orders", "o")), correlated.tables());
+
+    // Derived tables expose their projected aliases and wildcard sources.
+    var derived =
+        at("SELECT s.| FROM (SELECT id, sum(total) AS rev FROM orders GROUP BY id) s", POSTGRESQL);
+    assertEquals(Asked.MEMBER, derived.asked());
+    assertEquals(List.of("s"), derived.path());
+    assertEquals(
+        List.of(new Context.Virtual("s", List.of("id", "rev"), List.of())), derived.virtuals());
+
+    // CTEs with SELECT * retain wildcard references to their source tables.
+    var wildcardCte = at(
+        "WITH recent AS (SELECT * FROM orders WHERE total > 10) SELECT r.| FROM recent r",
+        POSTGRESQL);
+    assertEquals(
+        List.of(new Context.Virtual("recent", List.of(), List.of(ref(null, "orders", null)))),
+        wildcardCte.virtuals());
+
+    // Explicit CTE column lists override SELECT projection names.
+    var explicitCols =
+        at("WITH totals(cid, amt) AS (SELECT 1, 2) SELECT t.| FROM totals t", POSTGRESQL);
+    assertEquals(
+        List.of(new Context.Virtual("totals", List.of("cid", "amt"), List.of())),
+        explicitCols.virtuals());
+
+    // Keywords, plain tables and parenthesized IN lists still work.
     assertEquals(
         Asked.TABLE, at("WITH x AS (SELECT 1) SELECT * FROM ord|", POSTGRESQL).asked());
     assertEquals(
         Asked.ANY, at("SELECT * FROM t WHERE id IN (SELECT 1) OR|", POSTGRESQL).asked());
-    // Parentheses that hold no SELECT are no subquery.
     assertEquals(
         Asked.MEMBER,
         at("SELECT o.| FROM orders o WHERE o.id IN (1, 2)", POSTGRESQL).asked());
+  }
+
+  @Test
+  void activeClauseAndInsertColumnsAreTracked() {
+    assertEquals(Context.Clause.SELECT, at("SELECT | FROM orders", POSTGRESQL).clause());
+    assertEquals(Context.Clause.FROM, at("SELECT * FROM |", POSTGRESQL).clause());
+    assertEquals(
+        Context.Clause.WHERE, at("SELECT * FROM orders WHERE |", POSTGRESQL).clause());
+    assertEquals(
+        Context.Clause.GROUP_BY,
+        at("SELECT * FROM orders GROUP BY |", POSTGRESQL).clause());
+    assertEquals(
+        Context.Clause.HAVING,
+        at("SELECT customer_id FROM orders GROUP BY customer_id HAVING |", POSTGRESQL)
+            .clause());
+    assertEquals(
+        Context.Clause.ORDER_BY,
+        at("SELECT * FROM orders ORDER BY id |", POSTGRESQL).clause());
+    assertEquals(Context.Clause.SET, at("UPDATE orders SET |", POSTGRESQL).clause());
+
+    var insert = at("INSERT INTO orders (customer_id, |) VALUES (1, 2)", POSTGRESQL);
+    assertEquals(Context.Clause.INSERT_COLUMNS, insert.clause());
+    assertEquals(java.util.Set.of("customer_id"), insert.usedColumns());
+    assertEquals(
+        Context.Clause.SELECT,
+        at("INSERT INTO archive SELECT coalesce(|) FROM orders", POSTGRESQL).clause());
+  }
+
+  @Test
+  void aNameOfManyLikeWordStartsIsRejectedQuickly() {
+    var name = "a_".repeat(27) + "z";
+    long began = System.nanoTime();
+    assertFalse(Ranking.boundaryMatch(name, "a".repeat(13) + "b"));
+    assertTrue(System.nanoTime() - began < 1_000_000_000L, "took too long");
+  }
+
+  @Test
+  void wordBoundaryAcronymMatchingFindsSnakeCaseAndCamelCaseNames() {
+    var candidates = List.of(
+        new Named("customer_id", true),
+        new Named("order_items", false),
+        new Named("placed_at", true),
+        new Named("createdAt", true),
+        new Named("total", true));
+    assertEquals(
+        List.of("customer_id"),
+        Ranking.rank(candidates, Named::name, c -> c.ofStatement() ? 1 : 0, "cid").stream()
+            .map(Named::name)
+            .toList());
+    assertEquals(
+        List.of("order_items"),
+        Ranking.rank(candidates, Named::name, c -> c.ofStatement() ? 1 : 0, "oi").stream()
+            .map(Named::name)
+            .toList());
+    assertEquals(
+        List.of("placed_at"),
+        Ranking.rank(candidates, Named::name, c -> c.ofStatement() ? 1 : 0, "pat").stream()
+            .map(Named::name)
+            .toList());
+    assertEquals(
+        List.of("createdAt"),
+        Ranking.rank(candidates, Named::name, c -> c.ofStatement() ? 1 : 0, "cA").stream()
+            .map(Named::name)
+            .toList());
   }
 
   @Test

@@ -8,6 +8,7 @@ import dev.hoori.db.core.catalog.Index;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
+import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Ranking;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -26,17 +27,20 @@ import java.util.UUID;
  */
 final class Suggestions {
 
-  /** What a SQL name stands for: a table or view, or a column. */
+  /** What a SQL name stands for: a table or view, a column, or a SQL function. */
   sealed interface Target {
     record OfTable(Table table) implements Target {}
 
     record OfColumn(Column column) implements Target {}
+
+    record OfFunction(Functions.Function function) implements Target {}
   }
 
   /**
    * A name it may suggest, as it is listed, and as it is put in, quoted where it needs to be; its
-   * ranking priority (higher ranks first within prefix or substring matches); the table or column
-   * it stands for, or null; and for a column, how the statement names its table, or null.
+   * ranking priority (higher ranks first within prefix or substring matches); the table, column or
+   * function it stands for, or null; for a column, how the statement names its table, or null; and
+   * optional statement-relative replacement offsets ({@code -1} to replace the word at the caret).
    */
   record Candidate(
       String name,
@@ -46,7 +50,22 @@ final class Suggestions {
       String kind,
       int priority,
       Target target,
-      String label) {
+      String label,
+      String qualifier,
+      int from,
+      int to) {
+    Candidate(
+        String name,
+        String shown,
+        String text,
+        Icon symbol,
+        String kind,
+        int priority,
+        Target target,
+        String label) {
+      this(name, shown, text, symbol, kind, priority, target, label, null, -1, -1);
+    }
+
     Candidate(
         String name,
         String shown,
@@ -55,15 +74,15 @@ final class Suggestions {
         String kind,
         int priority,
         Target target) {
-      this(name, shown, text, symbol, kind, priority, target, null);
+      this(name, shown, text, symbol, kind, priority, target, null, null, -1, -1);
     }
 
     Candidate(String name, String shown, String text, Icon symbol, String kind, int priority) {
-      this(name, shown, text, symbol, kind, priority, null, null);
+      this(name, shown, text, symbol, kind, priority, null, null, null, -1, -1);
     }
 
     Candidate(String name, String shown, String text, Icon symbol, String kind, boolean own) {
-      this(name, shown, text, symbol, kind, own ? 1 : 0, null, null);
+      this(name, shown, text, symbol, kind, own ? 1 : 0, null, null, null, -1, -1);
     }
   }
 
@@ -167,7 +186,13 @@ final class Suggestions {
     // The statement the caret writes in, with the comments around it, from the console's split.
     var around = tab.statements(language, provider).around(caret);
     var statement = text.substring(around.start(), around.end());
-    entries = make(s, language, provider, tab.database, statement, caret - around.start(), word);
+    entries = make(
+        language,
+        new Known(s, provider, tab.database, language.completion().exactNames(provider)),
+        statement,
+        caret - around.start(),
+        word,
+        around.start());
     made++;
     madeFor = text;
     madeAt = caret;
@@ -195,7 +220,14 @@ final class Suggestions {
     if (!same) {
       askAgain();
     }
-    entries = make(s, Language.of(provider), provider, database, statement, at, word);
+    var language = Language.of(provider);
+    entries = make(
+        language,
+        new Known(s, provider, database, language.completion().exactNames(provider)),
+        statement,
+        at,
+        word,
+        0);
     made++;
     madeFor = statement;
     madeAt = at;
@@ -248,15 +280,8 @@ final class Suggestions {
   }
 
   private List<Completion.Entry> make(
-      State s,
-      Language language,
-      Provider provider,
-      String database,
-      String statement,
-      int caret,
-      String word) {
+      Language language, Known known, String statement, int caret, String word, int offset) {
     var strategy = language.completion();
-    var known = new Known(s, provider, database, strategy.exactNames(provider));
     var ranked = Ranking.rank(
         strategy.candidates(known, statement, caret, word),
         Candidate::name,
@@ -268,14 +293,27 @@ final class Suggestions {
     var named = new HashMap<String, Integer>();
     ranked.forEach(c -> named.merge(repeats(c), 1, Integer::sum));
     return ranked.stream()
-        .map(c -> new Completion.Entry(
-            c.shown(), c.symbol(), c.kind(), c.text(), detail(c, named), -1, -1, List.of()))
+        .map(c -> {
+          boolean repeated = c.target() != null && named.getOrDefault(repeats(c), 0) >= 2;
+          String insert =
+              repeated && c.qualifier() != null ? c.qualifier() + "." + c.text() : c.text();
+          int from = c.from() >= 0 ? offset + c.from() : -1;
+          int to = c.to() >= 0 ? offset + c.to() : -1;
+          return new Completion.Entry(
+              c.shown(), c.symbol(), c.kind(), insert, detail(c, named), from, to, List.of());
+        })
         .toList();
   }
 
   // Where a repeated name comes from, unless its entry already says so, as audit.orders does.
   private static String detail(Candidate c, Map<String, Integer> named) {
-    if (c.target() == null || named.get(repeats(c)) < 2) {
+    if (c.target() == null) {
+      return c.label();
+    }
+    if (c.target() instanceof Target.OfFunction(var fn)) {
+      return fn.signature();
+    }
+    if (named.getOrDefault(repeats(c), 0) < 2) {
       return null;
     }
     var whose = c.label() != null ? c.label() : whose(c.target());
@@ -287,6 +325,7 @@ final class Suggestions {
     return switch (c.target()) {
       case Target.OfColumn _ -> "column\0" + c.shown();
       case Target.OfTable _ -> "table\0" + c.name();
+      case Target.OfFunction _ -> "\0";
       case null -> "\0";
     };
   }
@@ -296,6 +335,7 @@ final class Suggestions {
     return switch (target) {
       case Target.OfColumn(var column) -> column.table().name();
       case Target.OfTable(var table) -> table.container().name();
+      case Target.OfFunction _ -> "";
     };
   }
 

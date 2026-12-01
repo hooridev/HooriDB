@@ -25,6 +25,7 @@ import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Toggle;
+import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.UiState;
 import dev.hoori.db.core.log.Logged;
@@ -155,16 +156,29 @@ final class LogPanel {
             ? entries.size() + " of " + all.size()
             : all.size() == 1 ? "1 entry" : all.size() + " entries",
         Toggle.toggle(log.on(), "Logging", () -> log.turn(!log.on())).key("statement-log-on"),
-        button(SECONDARY, Symbol.COPY, "Copy statement", chosen == null ? null : () -> copy(s))
-            .key("statement-log-copy"),
-        button(
-                SECONDARY,
-                Symbol.DELETE,
-                "Clear…",
-                // With a problem, the file may hold what does not show, or what a clear left.
-                (all.isEmpty() && log.problem() == null) || clearing ? null : () -> clearing = true)
-            .key("statement-log-clear"),
-        button(SECONDARY, Symbol.DISMISS, "Close", () -> toggle(s)).key("statement-log-close"));
+        Tooltip.tooltip(
+            Button.icon(
+                    Button.Variant.GHOST,
+                    Symbol.COPY,
+                    "Copy statement",
+                    chosen == null ? null : () -> copy(s))
+                .key("statement-log-copy"),
+            "Copy statement"),
+        Tooltip.tooltip(
+            Button.icon(
+                    Button.Variant.GHOST,
+                    Symbol.DELETE,
+                    "Clear…",
+                    // With a problem, the file may hold what does not show, or what a clear left.
+                    (all.isEmpty() && log.problem() == null) || clearing
+                        ? null
+                        : () -> clearing = true)
+                .key("statement-log-clear"),
+            "Clear statement log"),
+        Tooltip.tooltip(
+            Button.icon(Button.Variant.GHOST, Symbol.DISMISS, "Close", () -> toggle(s))
+                .key("statement-log-close"),
+            "Close"));
     El body;
     if (entries.isEmpty()) {
       body = empty(log, all.isEmpty());
@@ -416,6 +430,7 @@ final class LogPanel {
             DataGrid.options()
                 .select(selection)
                 .rowNumbers()
+                .columnLines(true)
                 .copy(s.app.clipboard())
                 .find(s.app, find)
                 .onSelect(() -> {

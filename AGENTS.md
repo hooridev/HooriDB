@@ -109,9 +109,10 @@ waits for the sessions it ends and stays open on a failure. The system keyring's
 another; one that does not answer can be given up, and what is asked of the keyring next waits
 behind it; a saved password it does not give in time is asked of the user, and where the dialog does
 not know what the keyring holds, not keeping the password there deletes it. A command palette
-(Control+Shift+P, or the View menu) runs the menus' commands in its window, and after `@`
-(Control+P) finds the tables and views the tree has read and workspace queries by name and opens
-one, reading a database it has not read when chosen; the menus give keys to a new console, closing
+(Control+Shift+P, or the View menu) runs the menus' commands in its window, and finds the tables and
+views the tree has read and workspace queries by name and opens one, after the commands on
+non-blank text or alone after `@` (Control+P), where it also offers databases not read yet and reads
+one when chosen; the menus give keys to a new console, closing
 a tab, the next and previous tab, and the focus on the tree or the tab. Consoles and open workspace
 query tabs are kept: a console's text, connection and database, and a query tab's id and last
 target (with its text kept in `workspace.json` alone), are saved beside the workspace and reopened

@@ -176,9 +176,24 @@ public final class MariaDb extends MySqlFamily {
   // select of the outermost UNION, summed, at most its LIMIT.
   static final class Plan extends MySqlFamily.Plan {
 
+    private static final Set<String> ANALYZED =
+        Set.of("FORMAT", "SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "(");
+
     @Override
     public String explain(String sql) {
       return "EXPLAIN " + sql;
+    }
+
+    @Override
+    public String explainAnalyze(String sql) {
+      return "ANALYZE FORMAT=JSON " + sql;
+    }
+
+    // MariaDB's ANALYZE of a query or a change runs it and shows its plan; ANALYZE TABLE does not.
+    @Override
+    public boolean plans(String first, String second) {
+      return super.plans(first, second)
+          || first.equals("ANALYZE") && second != null && ANALYZED.contains(second);
     }
 
     @Override
