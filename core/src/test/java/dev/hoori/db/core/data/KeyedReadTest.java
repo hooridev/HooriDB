@@ -2,8 +2,14 @@ package dev.hoori.db.core.data;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.hoori.db.core.catalog.Column;
+import dev.hoori.db.core.catalog.Database;
+import dev.hoori.db.core.catalog.Table;
+import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.query.QueryException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.OffsetDateTime;
@@ -89,5 +95,19 @@ class KeyedReadTest {
     int by = KeyedRead.compare("0000-00-00", date);
     assertEquals(-Integer.signum(by), Integer.signum(KeyedRead.compare(date, "0000-00-00")));
     assertNotEquals(0, by);
+  }
+
+  // A condition is checked as a page's WHERE is, before the connection is used at all.
+  @Test
+  void aConditionThatWouldRunMoreIsRefusedUnsent() {
+    var table = new Table(new Database("shop", false), "orders", Table.Kind.TABLE);
+    var columns = List.of(new Column(table, "id", "integer", false, 1));
+    for (var provider : List.of(Provider.POSTGRESQL, Provider.MYSQL, Provider.MARIADB)) {
+      var refused = assertThrows(
+          QueryException.class,
+          () -> KeyedRead.of(
+              null, provider, table, columns, List.of(0), "id = 1; DELETE FROM orders", true));
+      assertEquals(QueryException.Failure.CLAUSE_REFUSED, refused.failure());
+    }
   }
 }

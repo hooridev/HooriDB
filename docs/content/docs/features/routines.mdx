@@ -5,6 +5,11 @@ description: Browse, read, change, create, drop, and run the functions and proce
 
 The functions and procedures of a database, its **routines**, are in Workspace under a **Routines** node. On PostgreSQL that node is in each schema; on MySQL and MariaDB it is in each database. It comes after the schema's tables and views, and HooriDB reads it when you open it. MongoDB connections have no routines in HooriDB.
 
+<Shot
+  name="routine"
+  alt="The source of the PL/pgSQL function order_total in a tab, with the Routines node open in Workspace beside it"
+/>
+
 ## Browse routines
 
 Each row shows a routine's name with the types of its arguments, such as `add(integer, integer)`, and what it returns. A procedure shows `procedure` instead, and its OUT arguments show as `OUT integer`. Routines with the same name and different arguments (overloads, on PostgreSQL) each get a row of their own, and every action below applies to the one you chose. On PostgreSQL, aggregate functions and window functions are listed too, marked `aggregate` and `window`. The functions that an extension installed, such as PostGIS's, belong to the extension and are not listed.

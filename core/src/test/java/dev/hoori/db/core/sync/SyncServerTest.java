@@ -337,16 +337,153 @@ class SyncServerTest {
     }
   }
 
+  // A condition limits the rows compared and changed: the target's rows for which it does not
+  // hold stay as they are, also where they differ from the source's or the source has none.
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aConditionLimitsTheRowsComparedAndChanged(Provider provider) throws Exception {
+    var source = unique("sync_where_source");
+    var target = unique("sync_where_target");
+    try (var connection = open(provider);
+        var _ = dropping(provider, source, target)) {
+      var create = " (id integer PRIMARY KEY, region varchar(2) NOT NULL, n integer)";
+      execute(
+          connection,
+          "CREATE TABLE " + qualified(provider, source) + create,
+          "CREATE TABLE " + qualified(provider, target) + create,
+          "INSERT INTO " + qualified(provider, source) + " VALUES (1, 'eu', 1), (2, 'eu', 2),"
+              + " (3, 'us', 3), (4, 'us', 4), (5, 'eu', 5)",
+          "INSERT INTO " + qualified(provider, target) + " VALUES (1, 'eu', 1), (2, 'eu', 20),"
+              + " (4, 'us', 40), (6, 'us', 6), (7, 'eu', 7)");
+      var pairing = pairing(connection, provider, source, target);
+      var where = Rows.ALIAS + "." + provider.quote("region") + " = 'eu'";
+      var compared = compare(provider, pairing, where);
+      assertEquals(new Tally(1, 1, 1, 1, 3, 3), compared.tally());
+
+      apply(provider, compared.pairing(), Choice.ALL, where);
+      assertEquals(
+          new Tally(0, 0, 0, 3, 3, 3), compare(provider, pairing, where).tally());
+      // Row 3 is still only in the source, 4 still differs, and 6 is still only in the target.
+      assertEquals(new Tally(1, 1, 1, 3, 5, 5), compare(provider, pairing).tally());
+    }
+  }
+
+  // Columns that the target computes are neither compared nor written; an identity of the key
+  // that it always generates takes the source's values, and the next value it makes is past them.
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void columnsTheTargetGeneratesAreLeftOut(Provider provider) throws Exception {
+    var pg = provider == Provider.POSTGRESQL;
+    var source = unique("sync_generated_source");
+    var target = unique("sync_generated_target");
+    try (var connection = open(provider);
+        var _ = dropping(provider, source, target)) {
+      execute(
+          connection,
+          "CREATE TABLE " + qualified(provider, source)
+              + " (id integer PRIMARY KEY, a integer, doubled integer, half integer)",
+          pg
+              ? "CREATE TABLE " + qualified(provider, target) + " (id integer GENERATED ALWAYS AS"
+                  + " IDENTITY PRIMARY KEY, a integer, doubled integer GENERATED ALWAYS AS (a * 2)"
+                  + " STORED, half integer)"
+              : "CREATE TABLE " + qualified(provider, target) + " (id integer PRIMARY KEY,"
+                  + " a integer, doubled integer AS (a * 2) STORED, half integer AS (a DIV 2)"
+                  + " VIRTUAL)",
+          "INSERT INTO " + qualified(provider, source)
+              + " VALUES (1, 1, 2, 0), (2, 2, 4, 1), (3, 3, 99, 1)",
+          "INSERT INTO " + qualified(provider, target) + " (id, a)"
+              + (pg ? " OVERRIDING SYSTEM VALUE" : "") + " VALUES (2, 5), (4, 4)");
+      var pairing = pairing(connection, provider, source, target);
+      assertEquals(pg ? List.of("doubled") : List.of("doubled", "half"), pairing.generated());
+      assertEquals(pg, pairing.overriding());
+      assertEquals(List.of(), pairing.onlyInSource());
+
+      var compared = compare(provider, pairing);
+      assertEquals(new Tally(2, 1, 1, 0, 3, 2), compared.tally());
+      apply(provider, compared.pairing(), Choice.ALL);
+      assertEquals(new Tally(0, 0, 0, 3, 3, 3), compare(provider, pairing).tally());
+      try (var statement = connection.createStatement();
+          var rows = statement.executeQuery(
+              "SELECT id, doubled FROM " + qualified(provider, target) + " ORDER BY id")) {
+        var doubled = new ArrayList<List<Integer>>();
+        while (rows.next()) {
+          doubled.add(List.of(rows.getInt(1), rows.getInt(2)));
+        }
+        // Computed from a, not the source's 99.
+        assertEquals(List.of(List.of(1, 2), List.of(2, 4), List.of(3, 6)), doubled);
+      }
+      if (pg) {
+        execute(connection, "INSERT INTO " + qualified(provider, target) + " (a) VALUES (10)");
+        try (var statement = connection.createStatement();
+            var rows =
+                statement.executeQuery("SELECT max(id) FROM " + qualified(provider, target))) {
+          rows.next();
+          assertEquals(4, rows.getInt(1));
+        }
+      }
+    }
+  }
+
+  // Single rows taken out of their sort's choice, or into it, by their key.
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void rowsChosenOneByOneAreChangedAlone(Provider provider) throws Exception {
+    var source = unique("sync_rows_source");
+    var target = unique("sync_rows_target");
+    try (var connection = open(provider);
+        var _ = dropping(provider, source, target)) {
+      var create = " (id integer PRIMARY KEY, n integer)";
+      execute(
+          connection,
+          "CREATE TABLE " + qualified(provider, source) + create,
+          "CREATE TABLE " + qualified(provider, target) + create,
+          "INSERT INTO " + qualified(provider, source) + " VALUES (1, 1), (2, 2), (3, 3), (4, 4)",
+          "INSERT INTO " + qualified(provider, target)
+              + " VALUES (3, 30), (4, 40), (5, 5), (6, 6)");
+      var pairing = pairing(connection, provider, source, target);
+      var compared = compare(provider, pairing);
+      assertEquals(new Tally(2, 2, 2, 0, 4, 4), compared.tally());
+      // All new rows but 2, the update of 4 alone, and the deletion of 6 alone.
+      var choice = new Choice(true, false, false)
+          .flip(new Choice.Row(Choice.Sort.INSERT, List.of(2)))
+          .flip(new Choice.Row(Choice.Sort.UPDATE, List.of(4L)))
+          .flip(new Choice.Row(Choice.Sort.DELETE, List.of(new BigDecimal(6))));
+      assertEquals(3, compared.tally().taken(choice));
+      var made = apply(provider, compared.pairing(), choice);
+      assertEquals(3, made.changes());
+      // 2 only in the source, 3 different, 5 only in the target.
+      assertEquals(new Tally(1, 1, 1, 2, 4, 4), compare(provider, pairing).tally());
+    }
+  }
+
   private record Compared(Pairing pairing, List<Difference> differences, Tally tally) {}
 
   // Both tables read in the key's order on connections of their own, two rows a portion.
   private static Compared compare(Provider provider, Pairing pairing) throws Exception {
+    return compare(provider, pairing, "");
+  }
+
+  // Of the rows for which the condition holds, blank for all.
+  private static Compared compare(Provider provider, Pairing pairing, String where)
+      throws Exception {
     try (var mine = open(provider);
         var theirs = open(provider)) {
       var source = KeyedRead.of(
-          mine, provider, pairing.source(), pairing.sourceColumns(), pairing.sourceKey());
+          mine,
+          provider,
+          pairing.source(),
+          pairing.sourceColumns(),
+          pairing.sourceKey(),
+          where,
+          false);
       var target = KeyedRead.of(
-          theirs, provider, pairing.target(), pairing.targetColumns(), pairing.targetKey());
+          theirs,
+          provider,
+          pairing.target(),
+          pairing.targetColumns(),
+          pairing.targetKey(),
+          where,
+          false);
       try (var sourceRows = new Execution(mine, provider, source);
           var targetRows = new Execution(theirs, provider, target)) {
         var merge =
@@ -366,13 +503,19 @@ class SyncServerTest {
   // connections of their own for each pass.
   private static Batches.Made apply(Provider provider, Pairing pairing, Choice choice)
       throws Exception {
+    return apply(provider, pairing, choice, "");
+  }
+
+  // Of the rows for which the condition holds, blank for all.
+  private static Batches.Made apply(Provider provider, Pairing pairing, Choice choice, String where)
+      throws Exception {
     try (var connection = open(provider);
         var mine = open(provider);
         var theirs = open(provider)) {
       Batches.Made made;
       try (var writer = Changes.writer(connection, provider, pairing.target())) {
         made = Batches.make(
-            reads(provider, pairing, mine, theirs), choice, 2, writer::write, (_, _) -> {
+            reads(provider, pairing, mine, theirs, where), choice, 2, writer::write, (_, _) -> {
               // Nothing shows it.
             });
         assertEquals(Optional.empty(), made.ended());
@@ -386,17 +529,34 @@ class SyncServerTest {
   // Both tables read anew on the connections, two rows a portion.
   private static Batches.Reads<Exception> reads(
       Provider provider, Pairing pairing, Connection mine, Connection theirs) {
+    return reads(provider, pairing, mine, theirs, "");
+  }
+
+  private static Batches.Reads<Exception> reads(
+      Provider provider, Pairing pairing, Connection mine, Connection theirs, String where) {
     return () -> {
       var sourceRows = new Execution(
           mine,
           provider,
           KeyedRead.of(
-              mine, provider, pairing.source(), pairing.sourceColumns(), pairing.sourceKey()));
+              mine,
+              provider,
+              pairing.source(),
+              pairing.sourceColumns(),
+              pairing.sourceKey(),
+              where,
+              false));
       var targetRows = new Execution(
           theirs,
           provider,
           KeyedRead.of(
-              theirs, provider, pairing.target(), pairing.targetColumns(), pairing.targetKey()));
+              theirs,
+              provider,
+              pairing.target(),
+              pairing.targetColumns(),
+              pairing.targetKey(),
+              where,
+              false));
       Merge merge;
       try {
         merge = Merge.of(pairing, Cursor.of(sourceRows::next, 2), Cursor.of(targetRows::next, 2));
@@ -426,6 +586,7 @@ class SyncServerTest {
         .toList();
   }
 
+  // With the columns the target's server makes the values of, as the app reads them.
   private static Pairing pairing(
       Connection connection, Provider provider, String source, String target) throws Exception {
     var mine = table(provider, source);
@@ -436,7 +597,8 @@ class SyncServerTest {
         Catalog.indexes(connection, provider, mine),
         theirs,
         Catalog.columns(connection, provider, theirs),
-        Catalog.indexes(connection, provider, theirs));
+        Catalog.indexes(connection, provider, theirs),
+        Generated.of(connection, provider, theirs));
     return assertInstanceOf(Pairing.Paired.class, found).pairing();
   }
 

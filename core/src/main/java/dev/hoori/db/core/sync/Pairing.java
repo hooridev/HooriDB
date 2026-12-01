@@ -22,7 +22,8 @@ import java.util.stream.IntStream;
  * both have, whose values pair a row of the source with the row of the target. The key is the
  * source's primary key, or else one of its unique keys, whose columns are all {@code NOT NULL} and
  * which holds for every row, not {@link Index#partial}, that the target has too, as its primary key
- * or such a unique key of the same columns.
+ * or such a unique key of the same columns, and none of whose columns the target computes
+ * ({@link Generated#computed}), as a new row could not give it their values.
  *
  * <p>Once their reads say what kinds the columns' values are, {@link #read} leaves out the matched
  * columns whose kinds the two read differently, as a number and a text, or whose target cannot
@@ -38,6 +39,11 @@ import java.util.stream.IntStream;
  * @param keyName what the key is, as the user is told: {@code primary key}, or a unique key's name
  * @param unlike the names of the columns left out of {@code columns} as their kinds differ, or the
  *     target's cannot hold the source's values
+ * @param generated the names of the columns left out of {@code columns} as the target's server
+ *     makes their values itself, {@link Generated}, which it would not take: a column it computes
+ *     and an identity it always generates but for one of the key, which is compared and written
+ * @param overriding whether a new row's {@code INSERT} overrides an identity of the key that the
+ *     target's server always generates, so that the row keeps the source's key
  */
 public record Pairing(
     Table source,
@@ -47,7 +53,9 @@ public record Pairing(
     List<Pair> columns,
     List<Pair> key,
     String keyName,
-    List<String> unlike) {
+    List<String> unlike,
+    List<String> generated,
+    boolean overriding) {
 
   /** What a primary key is called, as the user is told which key pairs the rows. */
   public static final String PRIMARY_KEY = "primary key";
@@ -61,6 +69,7 @@ public record Pairing(
     columns = List.copyOf(columns);
     key = List.copyOf(key);
     unlike = List.copyOf(unlike);
+    generated = List.copyOf(generated);
   }
 
   /** What pairing two tables found: how to compare them, or why they cannot be. */
@@ -87,16 +96,28 @@ public record Pairing(
       Table target,
       List<Column> targetColumns,
       List<Index> targetIndexes) {
+    return of(
+        source, sourceColumns, sourceIndexes, target, targetColumns, targetIndexes, Generated.NONE);
+  }
+
+  /**
+   * As {@link #of(Table, List, List, Table, List, List)}, where the target's server makes the
+   * values of some of its columns itself, which are then not written, and not compared but for
+   * those of the key.
+   *
+   * @param targetGenerated the target's columns that its server makes the values of
+   */
+  public static Found of(
+      Table source,
+      List<Column> sourceColumns,
+      List<Index> sourceIndexes,
+      Table target,
+      List<Column> targetColumns,
+      List<Index> targetIndexes,
+      Generated targetGenerated) {
     var targets = new LinkedHashMap<String, Integer>();
     for (int i = 0; i < targetColumns.size(); i++) {
       targets.put(targetColumns.get(i).name(), i);
-    }
-    var columns = new ArrayList<Pair>();
-    for (int i = 0; i < sourceColumns.size(); i++) {
-      var at = targets.get(sourceColumns.get(i).name());
-      if (at != null) {
-        columns.add(new Pair(i, at));
-      }
     }
     // A key of the target of the same columns, in any order, names each row as the source's does.
     var theirs = keys(targetColumns, targetIndexes);
@@ -104,17 +125,59 @@ public record Pairing(
       var names = mine.getValue();
       var shared = theirs.values().stream()
           .anyMatch(other -> other.size() == names.size() && other.containsAll(names));
-      if (shared) {
+      // A new row could not give the target the key's value of a column it computes.
+      if (shared && names.stream().noneMatch(targetGenerated.computed()::contains)) {
         var key = names.stream()
             .map(name -> new Pair(indexOf(sourceColumns, name), targets.get(name)))
             .toList();
-        return new Paired(new Pairing(
-            source, sourceColumns, target, targetColumns, columns, key, mine.getKey(), List.of()));
+        return paired(
+            source, sourceColumns, target, targetColumns, targets, key, mine, targetGenerated);
       }
     }
     return new Unpaired(source.name() + " and " + target.name() + " share no primary key or"
         + " unique key of columns that are not null, by the columns' names, so their rows cannot"
         + " be paired.");
+  }
+
+  // The tables paired by the key, with the columns of the same names but those the target
+  // makes the values of, which are only named.
+  private static Paired paired(
+      Table source,
+      List<Column> sourceColumns,
+      Table target,
+      List<Column> targetColumns,
+      Map<String, Integer> targets,
+      List<Pair> key,
+      Map.Entry<String, List<String>> mine,
+      Generated targetGenerated) {
+    var columns = new ArrayList<Pair>();
+    var generated = new ArrayList<String>();
+    for (int i = 0; i < sourceColumns.size(); i++) {
+      var name = sourceColumns.get(i).name();
+      var at = targets.get(name);
+      if (at == null) {
+        continue;
+      }
+      var pair = new Pair(i, at);
+      if (targetGenerated.of(name) && !key.contains(pair)) {
+        generated.add(name);
+      } else {
+        columns.add(pair);
+      }
+    }
+    boolean overriding =
+        mine.getValue().stream().anyMatch(name -> targetGenerated.identities().contains(name));
+    return new Paired(new Pairing(
+        source,
+        sourceColumns,
+        target,
+        targetColumns,
+        columns,
+        key,
+        mine.getKey(),
+        List.of(),
+        generated,
+        overriding));
   }
 
   // The keys whose values name each row once: the primary key, then each unique key of columns
@@ -165,8 +228,9 @@ public record Pairing(
   public List<String> onlyInSource() {
     var matched = columns.stream().map(Pair::source).toList();
     return IntStream.range(0, sourceColumns.size())
-        .filter(
-            i -> !matched.contains(i) && !unlike.contains(sourceColumns.get(i).name()))
+        .filter(i -> !matched.contains(i)
+            && !unlike.contains(sourceColumns.get(i).name())
+            && !generated.contains(sourceColumns.get(i).name()))
         .mapToObj(i -> sourceColumns.get(i).name())
         .toList();
   }
@@ -178,8 +242,9 @@ public record Pairing(
   public List<String> onlyInTarget() {
     var matched = columns.stream().map(Pair::target).toList();
     return IntStream.range(0, targetColumns.size())
-        .filter(
-            i -> !matched.contains(i) && !unlike.contains(targetColumns.get(i).name()))
+        .filter(i -> !matched.contains(i)
+            && !unlike.contains(targetColumns.get(i).name())
+            && !generated.contains(targetColumns.get(i).name()))
         .mapToObj(i -> targetColumns.get(i).name())
         .toList();
   }
@@ -217,7 +282,16 @@ public record Pairing(
       }
     }
     return new Pairing(
-        this.source, sourceColumns, this.target, targetColumns, compared, key, keyName, left);
+        this.source,
+        sourceColumns,
+        this.target,
+        targetColumns,
+        compared,
+        key,
+        keyName,
+        left,
+        generated,
+        overriding);
   }
 
   // Whether a column of the target's kind holds the values of the source's, which compare and sort
@@ -267,7 +341,7 @@ public record Pairing(
    * cells that differ, or the row's deletion; empty where the choice does not take it.
    */
   public Optional<Change> change(Difference difference, Choice choice) {
-    if (!choice.takes(difference)) {
+    if (!choice.takes(row(difference))) {
       return Optional.empty();
     }
     return Optional.of(
@@ -286,8 +360,34 @@ public record Pairing(
         });
   }
 
-  /** The changes of the target, in their order, as {@link Changes} writes them. */
+  /**
+   * The changes of the target, in their order, as {@link Changes} writes them: a new row's {@code
+   * INSERT} overriding an identity of the key where the target's server always generates it.
+   */
   public Changes changes(List<Change> changes) {
-    return new Changes(target, keyedTarget(), changes);
+    return new Changes(target, keyedTarget(), changes, overriding);
+  }
+
+  /**
+   * The values of the key of the difference's rows, in the key's order: of the source's row where
+   * it has one, else of the target's; a key's values of both compare as equal.
+   */
+  public List<Object> key(Difference difference) {
+    return switch (difference) {
+      case Difference.OnlyInSource(var row) -> values(row, sourceKey());
+      case Difference.OnlyInTarget(var row) -> values(row, targetKey());
+      case Difference.Different different -> values(different.source(), sourceKey());
+    };
+  }
+
+  /** The difference as a row that a {@link Choice} takes or not: its sort and its key. */
+  public Choice.Row row(Difference difference) {
+    return new Choice.Row(Choice.Sort.of(difference), key(difference));
+  }
+
+  private static List<Object> values(List<Object> row, List<Integer> at) {
+    var values = new ArrayList<>(at.size());
+    at.forEach(i -> values.add(row.get(i)));
+    return values;
   }
 }

@@ -3,6 +3,7 @@
   "pages": [
     "workspace",
     "browse",
+    "find",
     "table-data",
     "views",
     "typescript-types",
@@ -13,10 +14,13 @@
     "copy-tables",
     "history",
     "saved-queries",
+    "export-sql",
     "run-sql-file",
     "routines",
     "command-palette",
     "tabs-and-windows",
+    "server-monitor",
+    "statement-log",
     "drivers",
     "mongodb"
   ]

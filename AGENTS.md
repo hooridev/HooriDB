@@ -316,13 +316,17 @@ equal value still matches) and says so, and reads the collection anew. Compare d
 table's menu, the File menu or the palette, opens a tab that compares its rows with those of a table
 the tree read of a connected connection of the same provider, the target: columns matched by name,
 rows paired by the primary key or a unique key of `NOT NULL` columns, not partial, both have, a
-column left out where the target cannot hold the source's values, and both read whole
-in that key's order, a portion at a time, on read-only sessions of the tab's own, text keys by their
-code points rather than the server's collation, so that a key out of that order stops it rather
-than pairing the wrong rows; it counts rows only in the source, only in the target, different and
-equal, shows the first 1,000 differences row by row with the cells that differ marked and long
-values cut, and, after a preview of the statements, makes the target equal as far as chosen
-(insert, update, delete), read anew and written in batches of one kind in one transaction on a
+column left out where the target cannot hold the source's values or its server computes them or
+always generates them as an identity (but for the key's, which a new row gives with `OVERRIDING
+SYSTEM VALUE`), as its catalog says, and both read whole, of the rows for which a `WHERE`
+condition typed with completion holds, sent as a table tab's is, in that key's order, a portion at
+a time, on read-only sessions of the tab's own, text keys by their code points rather than the
+server's collation, so that a key out of that order stops it rather than pairing the wrong rows; it
+counts rows only in the source, only in the target, different and equal, shows the differences
+1,000 a page, each page read anew, row by row with the cells that differ marked and long values
+cut, and, after a preview of the statements, makes the target equal as far as chosen (insert,
+update, delete, each as a whole, and rows one by one with a check box), of the rows the condition
+compared, read anew and written in batches of one kind in one transaction on a
 session that opens for it, deletions, then updates, then new rows, with progress and cancel, which
 a commit that has begun no longer takes: what came of it shows, or goes to the notices where the
 tab closed; or it writes those statements in that order to a file as a script, which runs on each
@@ -525,7 +529,10 @@ that GitHub-compatible REST API instead of api.github.com, to try updates betwee
   test that closes a tab or ends a connection does it before the grid's next frame and the reads in
   flight have settled, as a user can.
 - Compare data reads each table whole in its key's order on a read-only link, keyed
-  `scan <host>/<path>`, sorted as core orders keys, and each portion `scan <host>/<path> <from>`;
+  `scan <host>/<path>`, with ` WHERE …` after the path where a condition limits it, whose rows
+  `values` gives by that key, sorted as core orders keys, and each portion
+  `scan <host>/<path> <from>`; the columns the server makes the values of, which `generated`
+  gives, are read keyed `generated <host>/<path>`;
   its writing of the target is keyed `writer <host>/<path>` as it begins, `batch <host>/<path>` for
   each batch and `commit <host>/<path>`, which alone stores what the batches wrote and, as core's
   commit within its bound, ends whatever interrupts it, held or not; a rollback notes

@@ -1,0 +1,41 @@
+---
+title: Statement log
+description: See every statement and command HooriDB sends to a server, with its time, connection, part, duration and outcome.
+---
+
+The **statement log** lists what HooriDB sends to your servers: what the Workspace tree reads, a table's pages and counts, the planner's estimates, a console's statements and transactions, saved edits, and what the database tools send, such as a copy, a search or an export. Each entry has its time, connection, the part of HooriDB that sent it, how long it took and how it ended.
+
+<Shot
+  name="statement-log"
+  alt="The statement log below an SQL console, filtered to the console's statements, with one selected and shown whole in SQL colors beside the list"
+/>
+
+## Open the log
+
+The log is a panel below the tabs, closed at first. Open or close it in any of these ways:
+
+- Press **Statement log** at the right of the status line.
+- Choose **View > Statement log**, or run **Statement log** from the [command palette](/docs/features/command-palette).
+
+Drag the edge above the panel to change its height. HooriDB remembers whether the log is open, its height and the width of its list for the next start.
+
+## Read and narrow the entries
+
+The list shows the newest entries at its end. Select one to see its statement whole beside the list, in the colors of its server's language, with its connection, part and database above it.
+
+- **All connections** narrows the list to one connection.
+- **All parts** narrows it to one part: **Tree**, **Grid**, **Changes**, **Estimate**, **Console**, **File**, **Transaction**, **Session**, **Monitor**, **Copy**, **Definition**, **Find**, **Export** or **Import**.
+- **Any outcome** narrows it to the entries that **Succeeded** or **Failed**.
+- **Search** keeps the entries whose statement holds the text.
+
+`Ctrl+F` in the list finds a value in its rows, as in a table's grid. **Copy statement** copies the selected statement to the clipboard.
+
+## Turn it off or clear it
+
+The **Logging** switch turns the log off and on; while it is off, nothing that is sent is logged. **Clear…** deletes every entry, after asking.
+
+HooriDB keeps the log beside the workspace, in `statement-log.jsonl`, up to 8 MB and one older file, readable by your user alone. It writes entries in batches, so logging never waits for the disk.
+
+## Passwords
+
+A password in a statement, such as in `CREATE USER … PASSWORD '…'` or `ALTER ROLE … PASSWORD '…'`, or in a MongoDB command such as `createUser`, is masked before the statement is logged. The [server monitor](/docs/features/server-monitor) logs only its cancels and ends, not the reads it repeats every few seconds.
