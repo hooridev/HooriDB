@@ -123,10 +123,12 @@ class PaletteTest {
             "File: New folder…",
             "File: New console",
             "File: Server monitor",
-            "File: Settings…",
-            "File: Close tab",
-            // The rows that fit: the rest of View's, Go's and Help's come after.
-            "View: Command palette…")),
+            "File: Copy tables…",
+            "File: Run SQL file…",
+            "File: Find…",
+            "File: Export to SQL…",
+            // The rows that fit: the rest of File's, View's, Go's and Help's come after.
+            "File: Settings…")),
         all.toString());
     for (var removed : List.of(
         "View: System theme",
@@ -137,19 +139,29 @@ class PaletteTest {
       assertFalse(all.contains(removed), all.toString());
     }
     assertTrue(option(open, "File: Settings…").contains("\"Ctrl+,\""), open);
-    assertTrue(option(open, "View: Command palette…").contains("\"Ctrl+Shift+P\""), open);
     // Disabled in the menu, disabled here: no tab is open, and nothing is selected for a console.
-    assertTrue(line(open, "label=\"File: Close tab\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: New console\"").contains("disabled"), open);
     assertTrue(line(open, "label=\"File: Server monitor\"").contains("disabled"), open);
+    assertTrue(line(open, "label=\"File: Run SQL file…\"").contains("disabled"), open);
+    assertTrue(line(open, "label=\"File: Find…\"").contains("disabled"), open);
+    assertTrue(line(open, "label=\"File: Export to SQL…\"").contains("disabled"), open);
     c.run(
         app,
         "type \"theme\"\nframe\nsnap no-theme\n"
             + "key A control\ntype \"updates\"\nframe\nsnap no-updates\n"
             + "key A control\ntype \"go to table\"\nframe\nsnap go\n"
+            + "key A control\ntype \"command pal\"\nframe\nsnap palette-row\n"
+            + "key A control\ntype \"close tab\"\nframe\nsnap close-row\n"
             + "key A control\ntype \"statement l\"\nframe\nsnap log\nkey Enter\n" + SHOWN
             + "snap ran\n");
     assertTrue(option(c.tree("go"), "Go: Go to table…").contains("\"Ctrl+P\""), c.tree("go"));
+    assertTrue(
+        option(c.tree("palette-row"), "View: Command palette…").contains("\"Ctrl+Shift+P\""),
+        c.tree("palette-row"));
+    // Disabled in the menu, disabled here: no tab is open.
+    assertTrue(
+        line(c.tree("close-row"), "label=\"File: Close tab\"").contains("disabled"),
+        c.tree("close-row"));
     assertFalse(
         line(c.tree("log"), "label=\"View: Statement log\"").contains("disabled"), c.tree("log"));
     assertEquals(List.of(), options(c.tree("no-theme")), c.tree("no-theme"));

@@ -16,6 +16,7 @@ import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.ForeignKey;
 import dev.hoori.db.core.catalog.Index;
+import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
@@ -152,6 +153,7 @@ final class CatalogTree {
       }
       case Node.Query(var id) -> s.openQuery(id);
       case Node.OfTable(var id, var table) -> s.openTable(id, table);
+      case Node.OfRoutine(var id, var routine) -> s.openRoutine(id, routine);
       case Node.OfKey(var id, var _, var key, var incoming) ->
         s.openTable(id, incoming ? key.table() : key.referenced());
       default -> {
@@ -477,6 +479,7 @@ final class CatalogTree {
         result -> {
           if (live.levels.get(node) == reading) {
             onRead.accept(result);
+            revealed(s);
           }
         },
         error -> {
@@ -503,7 +506,12 @@ final class CatalogTree {
             .toList();
       case Node.OfDatabase n -> tables(id, n.database());
       case Node.OfSchema n -> tables(id, n.schema());
-      case Node.OfTable _,
+      case Node.OfRoutines n ->
+        link -> link.routines(n.container()).stream()
+            .map(r -> (Node) new Node.OfRoutine(id, r))
+            .toList();
+      case Node.OfRoutine _,
+          Node.OfTable _,
           Node.OfColumn _,
           Node.ForeignKeys _,
           Node.KeyGroup _,
@@ -723,6 +731,17 @@ final class CatalogTree {
         : further(s, live, database);
   }
 
+  /**
+   * The lane that reads the content of the schema or database, as the tree reads it, or null while
+   * its connection is not connected.
+   */
+  Lane lane(State s, UUID id, Container container) {
+    var live = lives.get(id);
+    return live != null && live.phase instanceof Live.Connected
+        ? lane(s, live, container.database().name())
+        : null;
+  }
+
   /** The lane that reads the table's rows, or null while its connection is not connected. */
   Lane lane(State s, UUID id, Table table) {
     var live = lives.get(id);
@@ -845,14 +864,19 @@ final class CatalogTree {
   }
 
   /**
-   * As {@link #session(State, UUID, String)}, for what only reads: read-only at a server of SQL
-   * from its opening, as the tree's, so that reading a view whose functions write changes nothing.
+   * A session as {@link #session} opens it, read-only at the server as the tree's are, for what
+   * only reads, such as a search or an export: what it runs cannot change the server's data, as a
+   * view whose functions write.
    */
   Session browsingSession(State s, UUID id, String database) {
     return session(s, id, database, true);
   }
 
-  private Session session(State s, UUID id, String database, boolean browsing) {
+  /**
+   * As {@link #session(State, UUID, String)}, read-only at the server where {@code readOnly}, as
+   * the tree's own are on a server of SQL, for a session that only reads.
+   */
+  Session session(State s, UUID id, String database, boolean readOnly) {
     var live = lives.get(id);
     if (live == null || !(live.phase instanceof Live.Connected)) {
       return null;
@@ -860,7 +884,7 @@ final class CatalogTree {
     // A console finds a lost connection in what its statements give, not through the tree.
     var lane = new Lane(e -> {});
     var profile = database.isEmpty() ? live.profile : live.profile.withDatabase(database);
-    if (browsing) {
+    if (readOnly) {
       profile = browsing(profile);
     }
     lane.open(servers, profile, live.password, live.driver, s.settings.connectTimeout());
@@ -910,6 +934,24 @@ final class CatalogTree {
   ServerVersion version(UUID id) {
     var live = lives.get(id);
     return live != null && live.phase instanceof Live.Connected c ? c.version() : null;
+  }
+
+  /** The tables, not views, that the tree has read of the connection, in no order. */
+  List<Table> tablesRead(UUID id) {
+    var live = lives.get(id);
+    var tables = new ArrayList<Table>();
+    if (live != null) {
+      for (var level : live.levels.values()) {
+        if (level instanceof Read(var children)) {
+          for (var child : children) {
+            if (child instanceof Node.OfTable t && t.table().kind() == Table.Kind.TABLE) {
+              tables.add(t.table());
+            }
+          }
+        }
+      }
+    }
+    return tables;
   }
 
   /** The table's columns as the tree read them, or null where it has not. */
@@ -1076,8 +1118,7 @@ final class CatalogTree {
     };
   }
 
-  private static Lane.Call<List<Node>> tables(
-      UUID id, dev.hoori.db.core.catalog.Container container) {
+  private static Lane.Call<List<Node>> tables(UUID id, Container container) {
     return link ->
         link.tables(container).stream().map(x -> (Node) new Node.OfTable(id, x)).toList();
   }
@@ -1097,6 +1138,8 @@ final class CatalogTree {
       case Node.OfKey n -> n.table().container().database().name();
       case Node.Indexes n -> n.table().container().database().name();
       case Node.OfIndex n -> n.table().container().database().name();
+      case Node.OfRoutines n -> n.container().database().name();
+      case Node.OfRoutine n -> n.routine().container().database().name();
       case Node.Problem(var of) -> database(of);
     };
   }
@@ -1182,7 +1225,7 @@ final class CatalogTree {
     var profile = s.profile(id);
     var name = profile == null ? "the connection" : State.name(profile);
     if (s.guard.asks(
-        s, act, name + " disconnects", s.guarded(id), () -> disconnect(s, act, id, then))) {
+        s, act, name + " disconnects", s.sessions(id), () -> disconnect(s, act, id, then))) {
       return;
     }
     var live = lives.get(id);
@@ -1372,6 +1415,8 @@ final class CatalogTree {
       case Node.OfKey n -> n.key().name();
       case Node.Indexes _ -> "Indexes";
       case Node.OfIndex n -> n.index().name();
+      case Node.OfRoutines _ -> "Routines";
+      case Node.OfRoutine n -> n.routine().name();
       case Node.Problem(var of) -> name(s, of);
     };
   }
@@ -1382,6 +1427,8 @@ final class CatalogTree {
   String label(State s, Node node) {
     return switch (node) {
       case Node.Problem(var of) -> problem(s, of).title();
+      // Overloads of one name apart.
+      case Node.OfRoutine n -> n.routine().label();
       default -> name(s, node);
     };
   }
@@ -1397,9 +1444,20 @@ final class CatalogTree {
             n.table(), n.key(), n.incoming(), profile == null ? null : profile.provider());
       }
       case Node.OfIndex n -> indexDetail(n.index());
+      case Node.OfRoutine n -> routineDetail(n.routine());
       case Node.Connection(var id) -> s.profile(id).provider().displayName();
       case Node.Query(var id) -> QueryDialog.languageLabel(s.query(id).language());
       default -> null;
+    };
+  }
+
+  // What a function returns, or what the routine is where it returns nothing.
+  private static String routineDetail(Routine routine) {
+    return switch (routine.kind()) {
+      case FUNCTION -> routine.returns();
+      case PROCEDURE -> "procedure";
+      case AGGREGATE -> routine.returns() + " · aggregate";
+      case WINDOW -> routine.returns() + " · window";
     };
   }
 
@@ -1545,6 +1603,9 @@ final class CatalogTree {
         Callout.Kind.DANGER, trouble.title(), trouble.text(), actions.toArray(El[]::new));
   }
 
+  /** The item of a connection's and a database's menu that opens Run SQL file. */
+  static final String FILE_RUN = "Run SQL file…";
+
   /** The context menu of the selected node. */
   List<Menu.Item> items(State s, Node node) {
     if (node == null) {
@@ -1597,6 +1658,8 @@ final class CatalogTree {
                     "Server monitor", () -> s.openMonitor(n.id(), s.tabs.main().active()))
                 .icon(Symbol.SERVER),
             copyTables(s, n.id(), null),
+            Menu.item(FILE_RUN, s.canRunFile(n.id()) ? () -> s.openFileRun(n.id(), "") : null)
+                .icon(Symbol.DOCUMENT),
             Menu.separator(),
             Menu.item("Disconnect", active(n.id()) ? () -> disconnect(s, n.id()) : null)
                 .icon(Symbol.PLUG_DISCONNECTED),
@@ -1617,8 +1680,27 @@ final class CatalogTree {
       case Node.OfTable n ->
         List.of(
             Menu.item("Open", () -> s.openTable(n.id(), n.table())).icon(Symbol.TABLE),
+            Menu.item(
+                    SyncTab.COMPARE_DATA,
+                    SyncTab.comparable(s, n.id(), n.table())
+                        ? () -> s.openSync(n.id(), n.table(), s.tabs.main().active())
+                        : null)
+                .icon(Symbol.ARROW_SYNC),
             refresh,
             copy);
+      case Node.OfDatabase(var id, var database) ->
+        exportable(
+            s,
+            id,
+            database,
+            connected,
+            find(s, id, database),
+            Menu.item(FILE_RUN, s.canRunFile(id) ? () -> s.openFileRun(id, database.name()) : null)
+                .icon(Symbol.DOCUMENT),
+            refresh,
+            copy);
+      case Node.OfSchema(var id, var schema) ->
+        exportable(s, id, schema, connected, find(s, id, schema), null, refresh, copy);
       case Node.ForeignKeys(var id, var table) ->
         List.of(Menu.item(
                 "Refresh", connected ? () -> refresh(s, new Node.OfTable(id, table)) : null)
@@ -1633,12 +1715,225 @@ final class CatalogTree {
                 "Refresh", connected ? () -> refresh(s, new Node.OfTable(id, table)) : null)
             .icon(Symbol.ARROW_CLOCKWISE));
       case Node.OfIndex _ -> List.of(copy);
-      case Node.OfDatabase(var id, var database) ->
-        List.of(copyTables(s, id, database), Menu.separator(), refresh, copy);
-      case Node.OfSchema(var id, var schema) ->
-        List.of(copyTables(s, id, schema), Menu.separator(), refresh, copy);
+      case Node.OfRoutines n -> {
+        var changes = changesRoutines(s, n.id());
+        yield List.of(
+            Menu.item(
+                    "New function…",
+                    changes
+                        ? () -> s.newRoutine(n.id(), n.container(), Routine.Kind.FUNCTION)
+                        : null)
+                .icon(Symbol.MATH_FORMULA),
+            Menu.item(
+                    "New procedure…",
+                    changes
+                        ? () -> s.newRoutine(n.id(), n.container(), Routine.Kind.PROCEDURE)
+                        : null)
+                .icon(Symbol.CODE),
+            Menu.separator(),
+            refresh);
+      }
+      case Node.OfRoutine(var id, var routine) -> {
+        var profile = s.profile(id);
+        boolean called = profile != null
+            && profile.provider().dialect().routines().uncalled(routine).isEmpty();
+        Menu.Item again = Menu.item(
+                "Refresh",
+                connected ? () -> refresh(s, new Node.OfRoutines(id, routine.container())) : null)
+            .icon(Symbol.ARROW_CLOCKWISE);
+        yield List.of(
+            Menu.item("Open", () -> s.openRoutine(id, routine)).icon(Symbol.CODE),
+            Menu.item("Run…", called && connected ? () -> s.runRoutine(id, routine) : null)
+                .icon(Symbol.PLAY),
+            Menu.separator(),
+            Menu.item("Drop…", changesRoutines(s, id) ? () -> s.dropRoutine(id, routine) : null)
+                .icon(Symbol.DELETE)
+                .danger(),
+            Menu.separator(),
+            again,
+            copy);
+      }
       default -> List.of(refresh, copy);
     };
+  }
+
+  /** Whether routines can be created, changed and dropped on the connection now. */
+  boolean changesRoutines(State s, UUID id) {
+    var profile = s.profile(id);
+    return profile != null && !profile.readOnly() && connected(id);
+  }
+
+  /**
+   * A routine of the container was created, changed or dropped: the tree reads its routines again
+   * where it read them, leaving what is open and selected as it is.
+   */
+  void routinesChanged(State s, UUID id, Container container) {
+    var live = lives.get(id);
+    var node = new Node.OfRoutines(id, container);
+    if (live == null || !(live.phase instanceof Live.Connected) || unread(live.levels.get(node))) {
+      return;
+    }
+    if (live.levels.get(node) instanceof Reading r && r.asked != null) {
+      r.asked.cancel();
+    }
+    read(s, live, node);
+  }
+
+  /**
+   * The row of the routines of a schema, or of a database where the server has no schemas, after
+   * the node's tables; null where the node holds none, as on a server of documents.
+   */
+  static Node.OfRoutines routines(Live live, Node node) {
+    if (live.profile.provider().keepsDocuments() || !(live.phase instanceof Live.Connected c)) {
+      return null;
+    }
+    return switch (node) {
+      case Node.OfSchema n -> new Node.OfRoutines(n.id(), n.schema());
+      case Node.OfDatabase n when !c.schemas() -> new Node.OfRoutines(n.id(), n.database());
+      default -> null;
+    };
+  }
+
+  /** Find…: a search of the schema or database, in the main window. */
+  private static Menu.Item find(State s, UUID id, Container scope) {
+    return Menu.item("Find…", () -> s.openFind(id, scope, s.tabs.main().active()))
+        .icon(Symbol.SEARCH);
+  }
+
+  /**
+   * Selects the table or view in the tree, opening the folders and nodes above it and reading what
+   * they hold where it is not read yet, or anew where what was read lacks it, as a table made
+   * since; with a column, the column once the table's columns are read, and with the path of a
+   * document's field the field it is in that the tree shows.
+   */
+  void reveal(State s, Node.OfTable node, String column) {
+    var live = lives.get(node.id());
+    if (live == null || !(live.phase instanceof Live.Connected)) {
+      return;
+    }
+    for (var folder : s.workspace().path(node.id())) {
+      s.openFolder(folder.id(), true);
+    }
+    var above = new ArrayList<Node>();
+    for (Node n = node.parent(); n != null; n = n.parent()) {
+      above.addFirst(n);
+    }
+    for (var n : above) {
+      if (!open.contains(n)) {
+        toggle(s, n, true);
+      }
+    }
+    var parent = node.parent();
+    if (live.levels.get(parent) instanceof Read(var siblings) && shown(siblings, node) == null) {
+      refresh(s, parent);
+    }
+    s.selected = node;
+    revealing = new Revealing(node, column);
+    revealed(s);
+  }
+
+  // The table or view to select, and the column in it or null, once what holds them is read.
+  private Revealing revealing;
+
+  private record Revealing(Node.OfTable table, String column) {}
+
+  // The tree's node of the table among the nodes, by its container and name; null where none is.
+  private static Node.OfTable shown(List<Node> nodes, Node.OfTable table) {
+    for (var n : nodes) {
+      if (n instanceof Node.OfTable t
+          && t.table().container().equals(table.table().container())
+          && t.table().name().equals(table.table().name())) {
+        return t;
+      }
+    }
+    return null;
+  }
+
+  // A level was read: the table waited for is selected once its own level is, and then its
+  // column once its columns are, if the user did not go elsewhere meanwhile.
+  private void revealed(State s) {
+    var wanted = revealing;
+    if (wanted == null) {
+      return;
+    }
+    var live = lives.get(wanted.table().id());
+    if (live == null || !wanted.table().equals(s.selected)) {
+      revealing = null;
+      return;
+    }
+    if (!(live.levels.get(wanted.table().parent()) instanceof Read(var siblings))) {
+      return; // still read
+    }
+    var table = shown(siblings, wanted.table());
+    if (table == null) {
+      revealing = null; // gone
+      return;
+    }
+    s.selected = table;
+    if (wanted.column() == null) {
+      revealing = null;
+      return;
+    }
+    revealing = new Revealing(table, wanted.column());
+    if (!open.contains(table)) {
+      toggle(s, table, true);
+    }
+    if (!(live.levels.get(table) instanceof Read(var children))) {
+      return; // its columns still read
+    }
+    revealing = null;
+    var column = column(children, wanted.column());
+    if (column != null) {
+      s.selected = column;
+    }
+  }
+
+  // The column of the name, or for the path of a document's field, as address.city, the deepest
+  // field of it that the tree shows; null where none is.
+  private static Node column(List<Node> children, String name) {
+    for (var path = name; ; path = path.substring(0, path.lastIndexOf('.'))) {
+      for (var child : children) {
+        if (child instanceof Node.OfColumn c && c.column().name().equals(path)) {
+          return c;
+        }
+      }
+      if (path.lastIndexOf('.') < 0) {
+        return null;
+      }
+    }
+  }
+
+  /**
+   * The menu of a database or schema: Find…, and where its server speaks SQL Run SQL file, where
+   * given, Export to SQL and Copy tables; then the rest.
+   */
+  private static List<Menu.Item> exportable(
+      State s,
+      UUID id,
+      Container container,
+      boolean connected,
+      Menu.Item find,
+      Menu.Item run,
+      Menu.Item refresh,
+      Menu.Item copy) {
+    var profile = s.profile(id);
+    if (profile == null || profile.provider().keepsDocuments()) {
+      return List.of(find, refresh, copy);
+    }
+    var items = new ArrayList<Menu.Item>();
+    items.add(find);
+    if (run != null) {
+      items.add(run);
+    }
+    items.add(Menu.item(
+            "Export to SQL…",
+            connected && !s.dialogs.anyOpen() ? () -> s.openExport(id, container) : null)
+        .icon(Symbol.ARROW_EXPORT_LTR));
+    items.add(copyTables(s, id, container));
+    items.add(Menu.separator());
+    items.add(refresh);
+    items.add(copy);
+    return List.copyOf(items);
   }
 
   /**
