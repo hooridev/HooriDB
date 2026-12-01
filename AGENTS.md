@@ -326,7 +326,15 @@ values cut, and, after a preview of the statements, makes the target equal as fa
 session that opens for it, deletions, then updates, then new rows, with progress and cancel, which
 a commit that has begun no longer takes: what came of it shows, or goes to the notices where the
 tab closed; or it writes those statements in that order to a file as a script, which runs on each
-server; a read-only target is compared, not changed. Nothing else can be edited yet.
+server; a read-only target is compared, not changed. Nothing else can be edited yet. "TypeScript types",
+in the tree's menu of a schema, a database without schemas, a table or a view, the File menu or the
+palette, opens a tab with a declaration per table and view and a property per column, its type named
+by the dialect from the catalog's (PostgreSQL's enums as unions and its domains as their base type,
+MySQL's and MariaDB's `enum` from `COLUMN_TYPE`, `unknown` for what it does not know) and comments as
+JSDoc, read on a read-only session of its own and written by core's `types.TypeScript` behind a seam
+per language, in TypeScript's colors, to copy or save as a `.ts` file; its options (interface or
+type, export, NULL as `| null` or `?`, how `bigint`, decimals and dates are written) apply at once
+and are kept per connection (`types.json`).
 
 - Later home: https://db.hoori.dev
 - License: MIT, as rethinkj UI's and rethinkj Updater's ([LICENSE](LICENSE)). The bundle carries it
