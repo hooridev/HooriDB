@@ -1814,7 +1814,7 @@ final class FakeServers implements Servers {
       } catch (Exception _) {
         throw queryFailure(QueryException.Failure.OTHER);
       }
-      var refusing = refusedValues.getOrDefault(path, java.util.Set.of());
+      var refusedHere = refusedValues.getOrDefault(path, java.util.Set.of());
       // The table's rows as committed, which only a commit replaces, and those of the open
       // transaction, which the emptying is in, of which the import wrote those after the kept.
       var original = materializeRows(path, columns);
@@ -1838,7 +1838,7 @@ final class FakeServers implements Servers {
               for (int i = 0; i < targets.size() && failure == null; i++) {
                 var text = texts.get(i);
                 var column = columns.get(targets.get(i));
-                if (text != null && refusing.contains(text)) {
+                if (text != null && refusedHere.contains(text)) {
                   failure = new Inserts.Failed(
                       line,
                       "ERROR: duplicate key value violates unique constraint\nDetail: Key ("

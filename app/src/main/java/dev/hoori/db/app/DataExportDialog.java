@@ -242,7 +242,7 @@ final class DataExportDialog {
     }
     try {
       format();
-    } catch (IllegalArgumentException e) {
+    } catch (IllegalArgumentException _) {
       return "NULL as cannot hold the delimiter, the quote character or a line end.";
     }
     return null;

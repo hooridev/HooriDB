@@ -197,7 +197,7 @@ class TableFilesTest {
     CatalogTreeTest.eventually(() -> {
       try {
         return files().isEmpty();
-      } catch (Exception e) {
+      } catch (Exception _) {
         return false;
       }
     });
