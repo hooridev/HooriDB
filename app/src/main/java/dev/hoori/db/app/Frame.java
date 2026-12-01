@@ -233,6 +233,11 @@ final class Frame {
                 .icon(Symbol.SERVER)
                 .hue(ConnectionColors.hue(s.color(x.id)))
                 .busy(x.busy());
+          case TransferTab x ->
+            new Tabs.Tab(s.title(x))
+                .icon(Symbol.COPY)
+                .hue(ConnectionColors.hue(s.color(x.id())))
+                .busy(x.busy());
           case SyncTab x ->
             new Tabs.Tab(s.title(x))
                 .icon(Symbol.ARROW_SYNC)
@@ -260,6 +265,7 @@ final class Frame {
           case TableTab x -> x.view(s, app);
           case ConsoleTab x -> x.view(s, app);
           case MonitorTab x -> x.view(s, app);
+          case TransferTab x -> x.view(s);
           case SyncTab x -> x.view(s, app);
           case RoutineTab x -> x.view(s, app);
           case FindTab x -> x.view(s, app);
@@ -420,6 +426,7 @@ final class Frame {
       case TableTab x -> s.title(x);
       case ConsoleTab x -> s.title(x);
       case MonitorTab x -> s.title(x);
+      case TransferTab x -> s.title(x);
       case SyncTab x -> s.title(x);
       case RoutineTab x -> s.title(x);
       case FindTab x -> s.title(x);
@@ -472,6 +479,7 @@ final class Frame {
       case TableTab x -> x.id;
       case ConsoleTab x -> x.id;
       case MonitorTab x -> x.id;
+      case TransferTab x -> x.id();
       case SyncTab x -> x.id;
       case RoutineTab x -> x.id;
       case FindTab x -> x.id;
@@ -1032,12 +1040,14 @@ final class Frame {
     int consoles = 0;
     int tables = 0;
     int routines = 0;
+    int copies = 0;
     boolean run = false;
     for (var tab : tabs) {
       switch (tab) {
         case ConsoleTab _ -> consoles++;
         case TableTab _ -> tables++;
         case RoutineTab _ -> routines++;
+        case TransferTab _ -> copies++;
         case FileRunDialog _ -> run = true;
       }
     }
@@ -1046,27 +1056,34 @@ final class Frame {
     return StatusBar.item(
             Badge.Kind.WARNING,
             Symbol.LOCK_OPEN,
-            uncommitted(consoles, tables, routines, run),
+            uncommitted(consoles, tables, routines, copies, run),
             asking ? null : () -> first.show(s))
         .key("uncommitted");
   }
 
-  /** What the consoles, tables, routines and a file's run that may hold uncommitted work say. */
-  private static String uncommitted(int consoles, int tables, int routines, boolean run) {
-    if (consoles + tables + routines == 0) {
+  /**
+   * What the consoles, tables, routines, copies of tables and a file's run that may hold
+   * uncommitted work, or run, say.
+   */
+  private static String uncommitted(
+      int consoles, int tables, int routines, int copies, boolean run) {
+    int n = consoles + tables + routines + copies;
+    if (n == 0) {
       return "A file that runs in one transaction holds uncommitted work";
     }
-    if (tables + routines == 0 && !run) {
+    if (!run && n == consoles) {
       return consoles + (consoles == 1 ? " console may" : " consoles may")
           + " hold uncommitted work";
     }
-    if (consoles + routines == 0 && !run) {
+    if (!run && n == tables) {
       return tables + (tables == 1 ? " table has" : " tables have") + " uncommitted changes";
     }
-    if (consoles + tables == 0 && !run) {
+    if (!run && n == routines) {
       return routines + (routines == 1 ? " routine has" : " routines have") + " unsaved edits";
     }
-    int n = consoles + tables + routines;
+    if (!run && n == copies) {
+      return copies == 1 ? "A copy of tables runs" : copies + " copies of tables run";
+    }
     return n + (n == 1 ? " tab" : " tabs") + (run ? " and a file's run" : "")
         + " may hold uncommitted work";
   }
@@ -1115,6 +1132,7 @@ final class Frame {
   static List<Menu.Item> menus(State s, TabGroups.Group<Tab> group, boolean modal) {
     var palette = s.palette(group);
     var console = s.consoleFor(group);
+    var copied = s.transferFor(group);
     var find = s.findScope(group);
     var exported = s.exportFor(group);
     var compare = modal ? null : s.compareFor(group);
@@ -1144,6 +1162,12 @@ final class Frame {
                         "Server monitor",
                         console == null ? null : () -> s.openMonitor(console, group))
                     .icon(Symbol.SERVER),
+                Menu.item(
+                        "Copy tables…",
+                        copied == null
+                            ? null
+                            : () -> s.openTransfer(copied.id(), copied.container(), group))
+                    .icon(Symbol.COPY),
                 Menu.item(
                         SyncTab.COMPARE_DATA,
                         compare == null

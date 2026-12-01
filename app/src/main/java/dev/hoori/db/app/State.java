@@ -1091,6 +1091,7 @@ final class State {
     exitAt = noticed;
     consoles(null).forEach(ConsoleTab::end);
     monitors(null).forEach(m -> m.end(this));
+    transfers(null).forEach(x -> x.end(this));
     syncs(null).forEach(x -> x.end(this));
     if (dialogs.fileRun != null) {
       dialogs.fileRun.end(this, "HooriDB closed");
@@ -1271,6 +1272,7 @@ final class State {
       case TableTab x -> x.id;
       case ConsoleTab x -> x.id;
       case MonitorTab x -> x.id;
+      case TransferTab x -> x.id();
       case SyncTab x -> x.id;
       case RoutineTab x -> x.id;
       case FindTab x -> x.id;
@@ -1347,6 +1349,72 @@ final class State {
     var monitor = new MonitorTab(this, id);
     tabs.add(group, group.tabs().size(), monitor);
     monitor.open(this);
+  }
+
+  /**
+   * Opens Copy tables of the connection's database or schema, or of the connection where the
+   * container is null, in the window of these tabs, on sessions of its own; not for a server of
+   * documents.
+   */
+  void openTransfer(UUID id, Container container, TabGroups.Group<Tab> group) {
+    var profile = profile(id);
+    if (profile == null) {
+      return;
+    }
+    if (profile.provider().keepsDocuments()) {
+      tell(profile.provider().displayName() + "'s collections are not copied yet");
+      return;
+    }
+    var transfer = new TransferTab(this, id, container);
+    tabs.add(group, group.tabs().size(), transfer);
+    transfer.open(this);
+  }
+
+  /**
+   * What Copy tables of the File menu copies from: in the main window the connection, database or
+   * schema of the node selected in the tree, else the connection of the window's active tab; null
+   * for none, as for a server of documents.
+   */
+  Copied transferFor(TabGroups.Group<Tab> group) {
+    var node = group == tabs.main().active() ? selected : null;
+    if (node instanceof Node.Problem(var of)) {
+      node = of;
+    }
+    Copied found = switch (node) {
+      case Node.Connection(var id) -> new Copied(id, null);
+      case Node.OfDatabase(var id, var database) -> new Copied(id, database);
+      case Node.OfSchema(var id, var schema) -> new Copied(id, schema);
+      case Node.OfTable(var id, var table) -> new Copied(id, table.container());
+      case Node.OfColumn(var id, var column) -> new Copied(id, column.table().container());
+      case null, default -> {
+        var id = consoleFor(group);
+        yield id == null ? null : new Copied(id, null);
+      }
+    };
+    var profile = found == null ? null : profile(found.id());
+    return profile == null || profile.provider().keepsDocuments() ? null : found;
+  }
+
+  /** What Copy tables is opened on: a connection, and its database or schema, or null. */
+  record Copied(UUID id, Container container) {}
+
+  /** The tabs that copy tables, in every window, from or into the connection, or all for null. */
+  List<TransferTab> transfers(UUID id) {
+    var all = new ArrayList<TransferTab>();
+    for (var group : tabs.groups()) {
+      for (var tab : group.tabs()) {
+        if (tab instanceof TransferTab x && (id == null || x.on(id))) {
+          all.add(x);
+        }
+      }
+    }
+    return all;
+  }
+
+  /** A copy of tables' title: its source connection's name. */
+  String title(TransferTab tab) {
+    var profile = profile(tab.id());
+    return (profile == null ? "" : name(profile) + ": ") + "Copy tables";
   }
 
   /**
@@ -1676,13 +1744,13 @@ final class State {
 
   /**
    * What may hold uncommitted work, of the connection or all: consoles, tables, routines with edits
-   * not saved, and a file that runs in one transaction.
+   * not saved, copies of tables that run, and a file that runs in one transaction.
    */
   List<Guard.Guarded> guarded(UUID id) {
     var all = new ArrayList<Guard.Guarded>();
     for (var group : tabs.groups()) {
       for (var tab : group.tabs()) {
-        if (tab instanceof Guard.Guarded g && (id == null || id.equals(g.connectionId()))) {
+        if (tab instanceof Guard.Guarded g && (id == null || g.on(id))) {
           all.add(g);
         }
       }
@@ -1729,6 +1797,7 @@ final class State {
       }
     }
     all.addAll(monitors(id));
+    all.addAll(transfers(id));
     all.addAll(comparisons(id));
     all.addAll(routines(id));
     all.addAll(finds(id));
@@ -1766,6 +1835,7 @@ final class State {
   void ended(UUID id) {
     tables(id).forEach(TableTab::stop);
     monitors(id).forEach(m -> m.end(this));
+    transfers(id).forEach(x -> x.ended(this, id));
     syncs(id).forEach(x -> x.end(this));
     if (dialogs.fileRun != null && dialogs.fileRun.id.equals(id)) {
       dialogs.fileRun.end(this, "its connection ended");
@@ -1795,6 +1865,9 @@ final class State {
     }
     for (var monitor : monitors(id)) {
       monitor.connected(this);
+    }
+    for (var transfer : transfers(id)) {
+      transfer.connected(this, id);
     }
     for (var routine : routines(id)) {
       routine.connected(this);
@@ -2064,6 +2137,7 @@ final class State {
     tables(null).forEach(TableTab::close);
     consoles(null).forEach(ConsoleTab::close);
     monitors(null).forEach(MonitorTab::close);
+    transfers(null).forEach(TransferTab::close);
     syncs(null).forEach(SyncTab::close);
     routines(null).forEach(RoutineTab::close);
     if (dialogs.fileRun != null) {

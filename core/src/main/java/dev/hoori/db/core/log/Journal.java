@@ -68,6 +68,20 @@ public final class Journal {
   }
 
   /**
+   * Runs the call that sends the SQL, which writes rows, recorded as {@link #sql} does it, with a
+   * failure's message withheld, as a failed constraint's may quote the row.
+   */
+  public static <T, E extends Exception> T written(
+      Provider provider,
+      Purpose purpose,
+      String sql,
+      Function<? super T, Outcome> outcome,
+      Call<T, E> call)
+      throws E {
+    return sql(provider, purpose, sql, true, outcome, call);
+  }
+
+  /**
    * Runs the call that sends the SQL with rows of the client, as a {@code COPY … FROM STDIN} does,
    * recorded as {@link #sql} records it, with a failure's message withheld, as it may quote a row.
    */

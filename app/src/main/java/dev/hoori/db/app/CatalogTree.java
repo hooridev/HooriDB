@@ -1657,6 +1657,7 @@ final class CatalogTree {
             Menu.item(
                     "Server monitor", () -> s.openMonitor(n.id(), s.tabs.main().active()))
                 .icon(Symbol.SERVER),
+            copyTables(s, n.id(), null),
             Menu.item(FILE_RUN, s.canRunFile(n.id()) ? () -> s.openFileRun(n.id(), "") : null)
                 .icon(Symbol.DOCUMENT),
             Menu.separator(),
@@ -1904,7 +1905,7 @@ final class CatalogTree {
 
   /**
    * The menu of a database or schema: Find…, and where its server speaks SQL Run SQL file, where
-   * given, and Export to SQL; then the rest.
+   * given, Export to SQL and Copy tables; then the rest.
    */
   private static List<Menu.Item> exportable(
       State s,
@@ -1928,10 +1929,25 @@ final class CatalogTree {
             "Export to SQL…",
             connected && !s.dialogs.anyOpen() ? () -> s.openExport(id, container) : null)
         .icon(Symbol.ARROW_EXPORT_LTR));
+    items.add(copyTables(s, id, container));
     items.add(Menu.separator());
     items.add(refresh);
     items.add(copy);
     return List.copyOf(items);
+  }
+
+  /**
+   * Copy tables of the connection's database or schema, or of the connection where null: not of a
+   * server of documents, whose collections are not copied yet.
+   */
+  private static Menu.Item copyTables(State s, UUID id, Container container) {
+    var profile = s.profile(id);
+    return Menu.item(
+            "Copy tables…",
+            profile == null || profile.provider().keepsDocuments()
+                ? null
+                : () -> s.openTransfer(id, container, s.tabs.main().active()))
+        .icon(Symbol.COPY);
   }
 
   /**
