@@ -65,6 +65,7 @@ import dev.hoori.db.core.monitor.ServerVariable;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.routine.Routines;
 import dev.hoori.db.core.sql.EditableQuery;
+import dev.hoori.db.core.sync.Generated;
 import dev.hoori.db.core.transfer.Batch;
 import dev.hoori.db.core.transfer.Selection;
 import dev.hoori.db.core.transfer.Source;
@@ -124,9 +125,11 @@ import java.util.stream.IntStream;
  * the path as of {@code columns}, such as {@code pg.example.com/shop.public.orders}, and a whole
  * value's, which {@link #whole} gives, {@code whole <host>/<path> <column> <key>}, the key's values
  * joined by commas. A keyed read of all its rows, as a comparison of two tables reads them, is
- * keyed {@code scan <host>/<path>}, gives them sorted by the key as core orders keys, and each of
- * its portions {@code scan <host>/<path> <from>}; a scan closed with rows unread notes {@code close
- * scan <host>/<path>}. Writing a table's changes a batch at a time in one transaction is keyed
+ * keyed {@code scan <host>/<path>}, with {@code  WHERE …} after the path where a condition limits
+ * it, whose rows {@link #values} gives by that key, gives them sorted by the key as core orders
+ * keys, and each of its portions {@code scan <host>/<path> <from>}; a scan closed with rows unread
+ * notes {@code close scan <host>/<path>}. The columns whose values the server makes, which {@link
+ * #generated} gives, are read keyed {@code generated <host>/<path>}. Writing a table's changes a batch at a time in one transaction is keyed
  * {@code writer <host>/<path>} as it begins, {@code batch <host>/<path>} for each batch and {@code
  * commit <host>/<path>}, which alone stores what the batches wrote; a rollback notes {@code
  * rollback <host>/<path>}, and a read-only link refuses the writer before anything is sent.
@@ -466,6 +469,17 @@ final class FakeServers implements Servers {
   }
 
   private final Set<String> refusing = ConcurrentHashMap.newKeySet();
+
+  private final Map<String, Generated> generated = new ConcurrentHashMap<>();
+
+  /**
+   * The table at the path has columns whose values its server makes itself, as the catalog says
+   * them, read keyed {@code generated <host>/<path>}; none by default.
+   */
+  FakeServers generated(String path, Set<String> computed, Set<String> identities) {
+    generated.put(path, new Generated(computed, identities));
+    return this;
+  }
 
   /**
    * The table at the path takes no changes all or nothing, as one of MyISAM: a batch of its
@@ -2094,9 +2108,22 @@ final class FakeServers implements Servers {
     }
 
     @Override
-    public Run scan(Table t, List<Column> columns, List<Integer> key) throws QueryException {
+    public Generated generated(Table t) throws QueryException {
       var path = path(t);
-      var rows = rows("scan " + path, t, table -> {
+      return rows(
+          "generated " + path,
+          t,
+          table -> FakeServers.this.generated.getOrDefault(path, Generated.NONE));
+    }
+
+    @Override
+    public Run scan(Table t, List<Column> columns, List<Integer> key, String where)
+        throws QueryException {
+      var filter = new Rows.Filter(where, "");
+      check(filter);
+      var path = path(t);
+      var scan = "scan " + path + suffix(filter);
+      var rows = rows(scan, t, isWrite(filter), table -> {
         // As core reads: the columns given must be the table's now, by name, order and type.
         var now = tableColumns(t, table).stream()
             .map(c -> List.of(c.name(), c.type()))
@@ -2104,7 +2131,8 @@ final class FakeServers implements Servers {
         if (!now.equals(columns.stream().map(c -> List.of(c.name(), c.type())).toList())) {
           return null;
         }
-        var sorted = new ArrayList<>(materializeRows(path, columns));
+        var given = values.get(path + suffix(filter));
+        var sorted = new ArrayList<>(given != null ? given : materializeRows(path, columns));
         sorted.sort((a, b) -> {
           for (var i : key) {
             int by = KeyedRead.compare(a.get(i), b.get(i));
@@ -2125,7 +2153,7 @@ final class FakeServers implements Servers {
 
         @Override
         public Portion next(int count) {
-          var portion = "scan " + path + " " + at;
+          var portion = scan + " " + at;
           try {
             note(portion);
             call(portion, queryFailure(QueryException.Failure.CANCELLED));
@@ -2164,11 +2192,11 @@ final class FakeServers implements Servers {
         public Abandoned close() {
           var unread = !over;
           if (unread) {
-            noted("close scan " + path);
+            noted("close " + scan);
             over = true;
           }
           giving = null;
-          var failure = unread ? givingUp.get("scan " + path) : null;
+          var failure = unread ? givingUp.get(scan) : null;
           return failure == null
               ? Abandoned.NOTHING
               : new Abandoned(Optional.of(failure), List.of());

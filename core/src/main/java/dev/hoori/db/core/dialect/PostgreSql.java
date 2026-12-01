@@ -867,6 +867,13 @@ public final class PostgreSql implements Dialect {
           + " WHERE table_schema = ? AND table_name = ? AND is_generated = 'ALWAYS'";
     }
 
+    // Which every version has, with none before PostgreSQL 10 had identities.
+    @Override
+    public Optional<String> identities() {
+      return Optional.of("SELECT column_name FROM information_schema.columns"
+          + " WHERE table_schema = ? AND table_name = ? AND identity_generation = 'ALWAYS'");
+    }
+
     // The moment its server started, which no other shares, as a number that no session's zone
     // writes otherwise, and the database.
     @Override

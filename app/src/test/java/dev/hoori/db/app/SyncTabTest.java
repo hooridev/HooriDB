@@ -7,6 +7,7 @@ import static dev.hoori.db.app.CatalogTreeTest.open;
 import static dev.hoori.db.app.MonitorTabTest.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,6 +17,7 @@ import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.query.QueryException;
+import dev.hoori.db.core.sync.Pairing;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -150,9 +152,9 @@ class SyncTabTest {
     // the cell that differs marked.
     assertTrue(line(tree, "#row-0 role=row").contains("value=\"new\""), tree);
     assertTrue(line(tree, "#row-1 role=row").contains("value=\"changed\""), tree);
-    assertTrue(line(tree, "#cell-1-2 ").contains("value=\"changed\""), tree);
-    assertFalse(line(tree, "#cell-1-3 ").contains("value=\"changed\""), tree);
-    assertTrue(line(tree, "#cell-2-2 ").contains("value=\"changed\""), tree);
+    assertTrue(line(tree, "#cell-1-3 ").contains("value=\"changed\""), tree);
+    assertFalse(line(tree, "#cell-1-4 ").contains("value=\"changed\""), tree);
+    assertTrue(line(tree, "#cell-2-3 ").contains("value=\"changed\""), tree);
     assertTrue(line(tree, "#row-3 role=row").contains("value=\"deleted\""), tree);
 
     // Both read on read-only sessions of the comparison's own, never the tree's first one.
@@ -575,5 +577,192 @@ class SyncTabTest {
     assertTrue(tree.contains("Writing the changes was cancelled."), tree);
     assertEquals(4, c.servers.rowsOf(COPY).size());
     assertTrue(c.servers.calls.stream().noneMatch(l -> l.startsWith("commit ")));
+  }
+
+  static String where(String condition) {
+    return """
+        press role=textbox label="Where"
+        frame
+        clipboard "%s"
+        key V control
+        frame
+        key Escape
+        frame
+        """.formatted(condition);
+  }
+
+  // The condition limits the rows of both tables that are read, compared and written: a row of
+  // the target it leaves out is not deleted, and the script says it.
+  @Test
+  void aConditionLimitsTheRowsComparedAndWritten() throws Exception {
+    c.servers.values(
+        ORDERS + " WHERE id <= 2",
+        List.of(row(1L, "new", "10.00", "a"), row(2L, "paid", "20.00", "b")));
+    c.servers.values(COPY + " WHERE id <= 2", List.of(row(2L, "paid", "20.000", "x")));
+    var app = compared(SHOP);
+    c.run(
+        app,
+        where("id <= 2") + "press role=textbox label=\"Where\"\nkey Enter\nframe\n" + SETTLE
+            + "frame\nframe\nsnap filtered\n");
+    var tree = c.tree("filtered");
+    assertTrue(tree.contains("1 row only in the source"), tree);
+    assertTrue(tree.contains("0 rows only in the target"), tree);
+    assertTrue(tree.contains("1 row equal"), tree);
+    assertTrue(
+        tree.contains("2 rows in the source, 1 row in the target where the condition holds"), tree);
+    assertTrue(
+        c.servers.calls.contains("scan " + ORDERS + " WHERE id <= 2"), c.servers.calls.toString());
+    assertTrue(
+        c.servers.calls.contains("scan " + COPY + " WHERE id <= 2"), c.servers.calls.toString());
+
+    var file = dir.resolve("filtered.sql");
+    c.run(
+        app,
+        "dialog \"" + file.toString().replace('\\', '/') + "\"\n"
+            + "press role=button label=\"Save as script…\"\nframe\n" + SETTLE);
+    var script = Files.readString(file);
+    assertTrue(script.contains("-- Of their rows where id <= 2\n"), script);
+    assertTrue(script.contains("INSERT INTO"), script);
+    assertFalse(script.contains("DELETE FROM"), script);
+
+    // A condition typed since is not the one applied: what was compared is.
+    c.run(app, where(" AND false") + "snap typed\n");
+    assertTrue(c.tree("typed").contains("Compare to take this condition"), c.tree("typed"));
+    c.run(app, APPLY + SETTLE + "frame\nframe\n");
+    var rows = c.servers.rowsOf(COPY);
+    assertEquals(5, rows.size(), rows.toString());
+    assertTrue(rows.stream().anyMatch(r -> r.getFirst().equals(1L)), rows.toString());
+    assertTrue(rows.stream().anyMatch(r -> r.getFirst().equals(5L)), rows.toString());
+    assertTrue(
+        c.servers.calls.stream().noneMatch(l -> l.contains("AND false")),
+        c.servers.calls.toString());
+  }
+
+  // A condition that would run more than a condition is refused before anything is sent.
+  @Test
+  void aConditionOfMoreThanOneStatementIsNotSent() throws Exception {
+    var app = compared(SHOP);
+    c.run(app, where("id = 1; DELETE FROM orders") + COMPARE + "snap refused\n");
+    var tree = c.tree("refused");
+    assertTrue(tree.contains("The condition was not sent"), tree);
+    assertTrue(
+        c.servers.calls.stream().noneMatch(l -> l.startsWith("scan ")), c.servers.calls.toString());
+  }
+
+  // The target's server makes a column's values itself: it is neither compared nor written.
+  @Test
+  void aColumnTheTargetGeneratesIsLeftOut() throws Exception {
+    c.servers.generated(COPY, java.util.Set.of("status"), java.util.Set.of());
+    var app = compared(SHOP);
+    c.run(app, COMPARE + "frame\nframe\nsnap generated\n");
+    var tree = c.tree("generated");
+    // The tree keeps the start of a long text, the note's whole is the tab's.
+    var tab = app.state().syncs(null).getFirst();
+    var paired = assertInstanceOf(Pairing.Paired.class, tab.found).pairing();
+    assertEquals(List.of("status"), paired.generated());
+    assertTrue(tree.contains("2 columns of the same name are compared"), tree);
+    // Row 3 differs only in its status, which is not compared.
+    assertTrue(tree.contains("0 rows different"), tree);
+    assertTrue(tree.contains("3 rows equal"), tree);
+    c.run(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\nsnap preview\n");
+    var preview = c.tree("preview");
+    assertTrue(preview.contains("INSERT INTO"), preview);
+    assertFalse(preview.contains("\\\"status\\\""), preview);
+  }
+
+  // Differences beyond the first page are read anew a page at a time, and rows are chosen one by
+  // one, on any page, for what is applied.
+  @Test
+  void pagesOfDifferencesAndRowsChosenOneByOne() throws Exception {
+    var many = new ArrayList<List<Object>>();
+    for (long id = 1; id <= 2_500; id++) {
+      many.add(row(id, "new", "1.00", "n"));
+    }
+    c.servers.values(ORDERS, many);
+    c.servers.values(COPY, List.of());
+    var app = compared(SHOP);
+    c.run(app, COMPARE + "snap first\n");
+    var first = c.tree("first");
+    assertTrue(first.contains("showing the first 1,000 differences of 2,500"), first);
+    assertTrue(line(first, "label=\"Previous page\"").endsWith("disabled"), first);
+    long scans =
+        c.servers.calls.stream().filter(l -> l.equals("scan " + ORDERS)).count();
+
+    c.run(
+        app,
+        "press role=button label=\"Next page\"\nframe\n" + SETTLE + "frame\nframe\nsnap second\n");
+    var second = c.tree("second");
+    assertTrue(second.contains("showing differences 1,001 to 2,000 of 2,500"), second);
+    assertEquals(
+        scans + 1,
+        c.servers.calls.stream().filter(l -> l.equals("scan " + ORDERS)).count());
+    assertFalse(
+        line(second, "role=checkbox label=\"Apply id 1001\"").contains("checked=false"), second);
+    c.run(app, "press role=checkbox label=\"Apply id 1001\"\nframe\nsnap unchecked\n");
+    assertTrue(
+        line(c.tree("unchecked"), "role=checkbox label=\"Apply id 1001\"")
+            .contains("checked=false"),
+        c.tree("unchecked"));
+
+    c.run(
+        app,
+        "press role=button label=\"Next page\"\nframe\n" + SETTLE + "frame\nframe\nsnap third\n");
+    var third = c.tree("third");
+    assertTrue(third.contains("showing differences 2,001 to 2,500 of 2,500"), third);
+    assertTrue(line(third, "label=\"Next page\"").endsWith("disabled"), third);
+    c.run(
+        app,
+        "press role=button label=\"Previous page\"\nframe\n" + SETTLE
+            + "frame\nframe\nsnap back\n");
+    var back = c.tree("back");
+    assertTrue(back.contains("showing differences 1,001 to 2,000 of 2,500"), back);
+    assertTrue(line(back, "role=checkbox label=\"Apply id 1001\"").contains("checked=false"), back);
+
+    c.run(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\nsnap preview\n");
+    var preview = c.tree("preview");
+    assertTrue(preview.contains("2,499 changes will be written to orders_copy"), preview);
+    assertTrue(preview.contains("Those of the differences shown are shown."), preview);
+    c.run(app, "press role=button label=\"Apply\"\nframe\nadvance 1\nframe\n" + SETTLE);
+    var rows = c.servers.rowsOf(COPY);
+    assertEquals(2_499, rows.size());
+    assertFalse(rows.stream().anyMatch(r -> r.getFirst().equals(1_001L)));
+  }
+
+  // None, and one row chosen alone: that row alone is written.
+  @Test
+  void noneAndOneRowChosenWritesThatRowAlone() throws Exception {
+    var app = compared(SHOP);
+    c.run(app, COMPARE + "press role=button label=\"Choose none\"\nframe\nsnap none\n");
+    var none = c.tree("none");
+    assertTrue(line(none, "label=\"Apply…\"").endsWith("disabled"), none);
+    assertTrue(line(none, "role=checkbox label=\"Apply id 5\"").contains("checked=false"), none);
+    c.run(app, "press role=checkbox label=\"Apply id 5\"\nframe\n" + APPLY + SETTLE);
+    var rows = c.servers.rowsOf(COPY);
+    assertEquals(3, rows.size(), rows.toString());
+    assertFalse(rows.stream().anyMatch(r -> r.getFirst().equals(5L)), rows.toString());
+    assertTrue(rows.contains(row(3L, "new", "30.000", "y")), rows.toString());
+  }
+
+  // A change that breaks a key of the target rolls all back and says what may cause it.
+  @Test
+  void aBrokenKeyRollsAllBackAndSaysWhy() throws Exception {
+    var app = compared(SHOP);
+    c.run(app, COMPARE);
+    var connection = (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+        getClass().getClassLoader(),
+        new Class<?>[] {java.sql.Connection.class},
+        (proxy, method, args) -> method.getName().equals("isClosed") ? false : null);
+    c.servers.fail(
+        "batch " + COPY,
+        dev.hoori.db.core.query.Query.failure(
+            connection,
+            Provider.POSTGRESQL,
+            new java.sql.SQLException("duplicate key value violates unique constraint", "23505")));
+    c.run(app, APPLY + SETTLE + "snap broken\n");
+    var tree = c.tree("broken");
+    assertTrue(tree.contains("A change broke a key or constraint of orders_copy"), tree);
+    assertTrue(
+        app.state().syncs(null).getFirst().problem.text().contains("swap a unique value"), tree);
+    assertEquals(4, c.servers.rowsOf(COPY).size());
   }
 }
