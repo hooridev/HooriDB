@@ -200,15 +200,19 @@ final class Agents implements Guard.Guarded {
     final Map<Integer, AgentRequest> requests = new LinkedHashMap<>() {
       @Override
       protected boolean removeEldestEntry(Map.Entry<Integer, AgentRequest> eldest) {
-        var it = values().iterator();
-        while (size() > KEPT_REQUESTS && it.hasNext()) {
-          if (it.next().state == RequestState.DONE) {
-            it.remove();
-          }
-        }
+        trimRequests();
         return false;
       }
     };
+
+    void trimRequests() {
+      var it = requests.values().iterator();
+      while (requests.size() > KEPT_REQUESTS && it.hasNext()) {
+        if (it.next().state == RequestState.DONE) {
+          it.remove();
+        }
+      }
+    }
 
     AgentSession(int number, String handle, String client, String transportSessionId, Instant now) {
       this.number = number;
@@ -2482,6 +2486,7 @@ final class Agents implements Guard.Guarded {
       req.session.activeRequest = null;
     }
     req.outcome.complete(result);
+    req.session.trimRequests(); // many that waited may end at once
     if (sessions.contains(req.session)) {
       if (s != null) {
         touch(s, req.session);

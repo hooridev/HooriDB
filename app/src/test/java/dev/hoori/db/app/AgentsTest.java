@@ -2629,6 +2629,17 @@ class AgentsTest {
     assertTrue(session.requests.size() <= Agents.KEPT_REQUESTS + 1, "done ones are trimmed");
     assertTrue(session.requests.containsKey(1), "the waiting one stays addressable");
     assertTrue(session.requests.containsKey(Agents.KEPT_REQUESTS * 2), "the newest stays");
+
+    // Many that waited, as rollbacks behind a write, end together: their ends trim too.
+    var waited = new Agents.AgentSession(2, "handle2", "client", null, Instant.EPOCH);
+    for (int n = 1; n <= Agents.KEPT_REQUESTS * 2; n++) {
+      waited.requests.put(n, request(waited, n, Agents.RequestState.RUNNING));
+    }
+    assertEquals(Agents.KEPT_REQUESTS * 2, waited.requests.size(), "unfinished ones all stay");
+    waited.requests.values().forEach(r -> r.state = Agents.RequestState.DONE);
+    waited.trimRequests();
+    assertEquals(Agents.KEPT_REQUESTS, waited.requests.size());
+    assertTrue(waited.requests.containsKey(Agents.KEPT_REQUESTS * 2), "the newest stays");
   }
 
   private static Agents.AgentRequest request(
