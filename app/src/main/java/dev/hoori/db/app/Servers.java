@@ -62,6 +62,7 @@ import dev.hoori.db.core.transfer.Source;
 import dev.hoori.db.core.transfer.SqlSource;
 import dev.hoori.db.core.transfer.SqlTarget;
 import dev.hoori.db.core.transfer.Target;
+import dev.hoori.db.core.types.CollectionSample;
 import dev.hoori.db.core.types.TableType;
 import dev.hoori.db.core.types.Types;
 import java.io.IOException;
@@ -355,6 +356,16 @@ interface Servers {
      */
     List<TableType> types(Container container, Optional<String> table) throws QueryException;
 
+    /**
+     * Opens a sample of the collection's documents for their types, of the size or of all where it
+     * is empty, read a batch at a time as {@link CollectionSample} says.
+     *
+     * @throws QueryException {@link QueryException.Failure#OTHER} on a server of SQL
+     */
+    default Sampling sample(Table collection, OptionalLong size) throws QueryException {
+      throw QueryException.of(QueryException.Failure.OTHER, "A table of SQL has its columns");
+    }
+
     /** What a search finds in the table's data, as {@link Finder#search} says. */
     Hits search(Candidate table, Search search, boolean others) throws QueryException;
 
@@ -405,6 +416,16 @@ interface Servers {
 
     /** Rolls back what the batches wrote, where it is not over. */
     void rollBack() throws QueryException;
+  }
+
+  /** A sample of a collection's documents, as {@link CollectionSample}: read on its link. */
+  interface Sampling {
+
+    /** Reads up to the number of documents more, as {@link CollectionSample#next} says. */
+    CollectionSample.Step next(int count) throws QueryException;
+
+    /** Frees the server's cursor, where one is left; what was read stays. */
+    void close() throws QueryException;
   }
 
   /** A statement run on a link, as {@link Execution}: it has the link until it is over. */
@@ -790,6 +811,36 @@ interface Servers {
     public List<TableType> types(Container container, Optional<String> table)
         throws QueryException {
       throw QueryException.of(QueryException.Failure.OTHER, "A collection has no fixed columns");
+    }
+
+    @Override
+    public Sampling sample(Table collection, OptionalLong size) throws QueryException {
+      usable();
+      CollectionSample sample;
+      try {
+        sample = CollectionSample.open(session, collection, size, CollectionSample.BATCH);
+      } catch (QueryException e) {
+        throw saw(e);
+      }
+      return new Sampling() {
+        @Override
+        public CollectionSample.Step next(int count) throws QueryException {
+          try {
+            return sample.next(count);
+          } catch (QueryException e) {
+            throw saw(e);
+          }
+        }
+
+        @Override
+        public void close() throws QueryException {
+          try {
+            sample.close();
+          } catch (QueryException e) {
+            throw saw(e);
+          }
+        }
+      };
     }
 
     @Override

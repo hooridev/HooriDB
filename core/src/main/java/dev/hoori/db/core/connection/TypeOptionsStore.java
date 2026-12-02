@@ -37,6 +37,7 @@ public final class TypeOptionsStore {
   private static final String BIG_INTEGERS = "bigIntegers";
   private static final String DECIMALS = "decimals";
   private static final String MOMENTS = "moments";
+  private static final String OBJECT_IDS = "objectIds";
 
   private final JsonFile json;
 
@@ -86,7 +87,8 @@ public final class TypeOptionsStore {
         constant(node, NULLABLE, TypeScript.Nullable.class, fallback.nullable()),
         constant(node, BIG_INTEGERS, TypeScript.BigIntegers.class, fallback.bigIntegers()),
         constant(node, DECIMALS, TypeScript.Decimals.class, fallback.decimals()),
-        constant(node, MOMENTS, TypeScript.Moments.class, fallback.moments()));
+        constant(node, MOMENTS, TypeScript.Moments.class, fallback.moments()),
+        constant(node, OBJECT_IDS, TypeScript.ObjectIds.class, fallback.objectIds()));
   }
 
   private static <E extends Enum<E>> E constant(
@@ -126,7 +128,8 @@ public final class TypeOptionsStore {
           .put(NULLABLE, name(o.nullable()))
           .put(BIG_INTEGERS, name(o.bigIntegers()))
           .put(DECIMALS, name(o.decimals()))
-          .put(MOMENTS, name(o.moments()));
+          .put(MOMENTS, name(o.moments()))
+          .put(OBJECT_IDS, name(o.objectIds()));
     });
     var bytes = JsonFile.bytes(root);
     if (bytes.capacity() > MAX_SIZE) {

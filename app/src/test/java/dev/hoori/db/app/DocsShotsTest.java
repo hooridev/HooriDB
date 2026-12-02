@@ -35,6 +35,8 @@ import dev.hoori.db.core.definition.Item;
 import dev.hoori.db.core.definition.Listed;
 import dev.hoori.db.core.definition.Reference;
 import dev.hoori.db.core.definition.References;
+import dev.hoori.db.core.document.Bson;
+import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.driver.DriverStore;
 import dev.hoori.db.core.execution.Failure;
@@ -61,6 +63,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.OptionalLong;
 import java.util.Random;
 import java.util.jar.JarEntry;
@@ -1328,6 +1331,59 @@ class DocsShotsTest {
             + TypesTabTest.choose("Decimals as", "number")
             + TypesTabTest.choose("Dates as", "Date"),
         "typescript-types-options",
+        look);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void typescriptTypesMongoDb(String look) throws Exception {
+    var host = "catalog-db.example.com";
+    var catalog = ConnectionProfile.of(Provider.MONGODB)
+        .withName("catalog")
+        .withHost(host)
+        .withDatabase("store")
+        .withUser("catalog_app")
+        .withColor(Color.TEAL);
+    servers.serve(host, Provider.MONGODB, "8.0.4", """
+        store
+          products
+            *_id: objectId
+            name: string
+          reviews
+            *_id: objectId
+        """);
+    var products = new ArrayList<Document>();
+    for (int i = 0; i < 1_000; i++) {
+      var product = Document.of(
+          "_id",
+          new Bson.ObjectId(String.format(Locale.ROOT, "65a1f0c2e4b0%012x", i)),
+          "name",
+          "Linen shirt " + i,
+          "price",
+          i % 4 == 0 ? (Object) new Bson.Decimal128("49.90") : (Object) 49.9,
+          "tags",
+          List.of("linen", "summer"),
+          "stock",
+          Document.of("warehouse", "Graz", "count", i % 40),
+          "variants",
+          List.of(Document.of("size", "M", "color", "sand")));
+      products.add(i % 3 == 0 ? product.with("discontinued", i % 2 == 0 ? null : true) : product);
+    }
+    servers.documents(host + "/store.products", products);
+    var app = c.app(catalog);
+    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
+    c.ready(app, catalog);
+    shot(
+        app,
+        START
+            + open("catalog")
+            + SETTLE
+            + open("store")
+            + SETTLE
+            + menu("products", TypesTab.TITLE)
+            + SETTLE
+            + SETTLE,
+        "typescript-types-mongodb",
         look);
   }
 }

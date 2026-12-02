@@ -253,6 +253,43 @@ public final class DocumentSession implements AutoCloseable {
             Document.of(BATCH_SIZE, SAMPLE)));
   }
 
+  /**
+   * A cursor over documents of the collection, read a batch at a time as it is asked, recorded for
+   * the purpose given: up to {@code limit} chosen at random by {@code $sample} where {@code random}
+   * says so and the server can, else the first ones in their natural order; {@code limit} 0 for
+   * all of them. Close it where it is not read to its end.
+   */
+  public Cursor sample(Purpose purpose, Table collection, long limit, boolean random, int batch)
+      throws DocumentException {
+    if (limit < 0 || batch <= 0) {
+      throw new IllegalArgumentException("A sample of " + limit + " in batches of " + batch);
+    }
+    var database = database(collection);
+    if (random && limit > 0) {
+      var command = Document.of(
+          "aggregate",
+          collection.name(),
+          "pipeline",
+          Document.array(Document.of("$sample", Document.of("size", limit))),
+          CURSOR,
+          Document.of(BATCH_SIZE, batch));
+      try {
+        return new Cursor(purpose, database, command(purpose, database, command));
+      } catch (DocumentException e) {
+        // A server or view that cannot sample: the first documents then.
+        if (e.kind() != DocumentException.Kind.SERVER) {
+          throw e;
+        }
+      }
+    }
+    var command = Document.of("find", collection.name());
+    if (limit > 0) {
+      command = command.with("limit", limit);
+    }
+    command = command.with(BATCH_SIZE, limit > 0 ? (int) Math.min(batch, limit) : batch);
+    return new Cursor(purpose, database, command(purpose, database, command));
+  }
+
   /** The fields that the documents have, as {@link #fields(Table)} says. */
   public static List<Column> fields(Table collection, List<Document> documents) {
     Map<String, Set<String>> types = new LinkedHashMap<>();

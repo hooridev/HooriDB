@@ -358,8 +358,14 @@ by the dialect from the catalog's (PostgreSQL's enums as unions and its domains 
 MySQL's and MariaDB's `enum` from `COLUMN_TYPE`, `unknown` for what it does not know) and comments as
 JSDoc, read on a read-only session of its own and written by core's `types.TypeScript` behind a seam
 per language, in TypeScript's colors, to copy or save as a `.ts` file; its options (interface or
-type, export, NULL as `| null` or `?`, how `bigint`, decimals and dates are written) apply at once
-and are kept per connection (`types.json`).
+type, export, NULL as `| null` or `?`, how `bigint`, decimals, dates and MongoDB's ids are written)
+apply at once and are kept per connection (`types.json`). On MongoDB, from a database's or a
+collection's menu, the types of each collection are inferred by core's `types.DocumentTypes` from
+a sample of its documents (100 to 100,000 at random by `$sample`, or all), which
+`types.CollectionSample` reads in batches of 500 on the tab's own session, keeping the types and
+dropping the documents: a field some documents lack is optional, several types a union, a
+subdocument an object in its place and one of more than 100 names a `Record`; the declarations
+grow with each batch, with progress and Stop, which keeps what was read.
 
 - Later home: https://db.hoori.dev
 - License: MIT, as rethinkj UI's and rethinkj Updater's ([LICENSE](LICENSE)). The bundle carries it
@@ -719,6 +725,12 @@ start, not fixed in a review round after it:
   server's own client in its container (`TestServer.client`: `psql`, `mariadb`, `mysql`), and
   compares what each server's catalog tells of the objects (`pg_catalog`, `information_schema`),
   their definitions and their rows, each value exactly.
+- The types of a collection's documents are sampled against `FakeServers` too, from the documents
+  `documents` gives: the sample opens keyed `sample <host>/<path>`, reads each batch keyed
+  `sample <host>/<path> <from>` and frees its cursor, where Stop leaves it open, keyed
+  `sample <host>/<path> close`. Core's `DocumentTypesTest` infers types without a server,
+  `CollectionSampleTest` reads batches from a made-up client, and `CollectionSampleServerTest`
+  samples MongoDB's `TestServer` on a read-only session.
 - Updates run against `FakeUpdater`: releases published by version, the helper's result given,
   downloads and restarts recorded, each failable and the download held at its gate `downloading`.
   `State.shown()`, which `main` hands the window's `onShown`, stands for the first frame shown,

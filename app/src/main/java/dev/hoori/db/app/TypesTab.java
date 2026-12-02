@@ -30,19 +30,24 @@ import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.query.QueryException;
+import dev.hoori.db.core.types.CollectionSample;
 import dev.hoori.db.core.types.TableType;
 import dev.hoori.db.core.types.TypeScript.BigIntegers;
 import dev.hoori.db.core.types.TypeScript.Decimals;
 import dev.hoori.db.core.types.TypeScript.Form;
 import dev.hoori.db.core.types.TypeScript.Moments;
 import dev.hoori.db.core.types.TypeScript.Nullable;
+import dev.hoori.db.core.types.TypeScript.ObjectIds;
 import dev.hoori.db.core.types.TypeScript.Options;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
 
 /**
@@ -50,6 +55,11 @@ import java.util.UUID;
  * has no schemas, or of one table or view: read on a session of the tab's own, read-only at the
  * server as the tree's, written as the connection's options say, which apply at once and are kept
  * for it, and shown in TypeScript's colors to copy or to save as a {@code .ts} file.
+ *
+ * <p>On a server of documents, of a database's collections and views or of one of them: their
+ * types are inferred from a sample of each one's documents, of the size chosen, which is read a
+ * batch at a time, one collection after another, and the declarations grow with each batch, until
+ * all are read or Stop keeps what was read.
  */
 final class TypesTab implements Tab {
 
@@ -64,6 +74,31 @@ final class TypesTab implements Tab {
   static final List<BigIntegers> BIG_INTEGERS = List.of(BigIntegers.values());
   static final List<Decimals> DECIMALS = List.of(Decimals.values());
   static final List<Moments> MOMENTS = List.of(Moments.values());
+  static final List<ObjectIds> OBJECT_IDS = List.of(ObjectIds.values());
+
+  /** How many documents of each collection its types are inferred from. */
+  enum Sample {
+    HUNDRED(100),
+    THOUSAND(1_000),
+    TEN_THOUSAND(10_000),
+    HUNDRED_THOUSAND(100_000),
+    ALL(0);
+
+    private final long documents;
+
+    Sample(long documents) {
+      this.documents = documents;
+    }
+
+    /** The number of documents, or none for all of them. */
+    OptionalLong size() {
+      return documents == 0 ? OptionalLong.empty() : OptionalLong.of(documents);
+    }
+  }
+
+  static final List<Sample> SAMPLES = List.of(Sample.values());
+
+  private static final String READ_FAILED = "The types could not be read";
 
   /** Why a call failed: a title and what the server said. */
   record Problem(String title, String text) {}
@@ -82,6 +117,19 @@ final class TypesTab implements Tab {
   private final Menu.State bigIntegersMenu = new Menu.State();
   private final Menu.State decimalsMenu = new Menu.State();
   private final Menu.State momentsMenu = new Menu.State();
+  private final Menu.State objectIdsMenu = new Menu.State();
+  private final Menu.State sampleMenu = new Menu.State();
+
+  // On a server of documents: how many documents of each collection are read, the collections
+  // to read in turn and the one read now, the sample of it under way, the types read so far, and
+  // how far its sample is.
+  Sample sample = Sample.THOUSAND;
+  private List<Table> queue; // null while none are read
+  private int sampled;
+  private Servers.Sampling sampling; // null while no sample is open
+  private final List<TableType> declared = new ArrayList<>();
+  CollectionSample.Step step; // of the collection read now, or last; null before one
+  boolean stopped; // whether Stop ended the last read before its end
 
   Path file; // where it was last saved, or null
   Path replacing; // the file .ts was added to, which exists and waits to be let replace, or null
@@ -119,6 +167,12 @@ final class TypesTab implements Tab {
     return asked != null;
   }
 
+  /** Whether it declares collections of documents, whose types it infers from a sample. */
+  boolean documents(State s) {
+    var profile = s.profile(id);
+    return profile != null && Language.of(profile.provider()).documents();
+  }
+
   // The session
 
   /** The tab's session, opened where it has none; empty while the tree's connection is closed. */
@@ -147,6 +201,10 @@ final class TypesTab implements Tab {
     // Where it has no session, the note says that it is not connected.
     lane(s).ifPresent(session -> {
       problem = null;
+      if (documents(s)) {
+        sampleAll(s, session);
+        return;
+      }
       var of = container;
       var named = table.map(Table::name);
       asked = session.ask(
@@ -159,12 +217,146 @@ final class TypesTab implements Tab {
             found = got;
             written = null;
           },
-          error -> failed(s, error, "The types could not be read"));
+          error -> failed(s, error, READ_FAILED));
     });
+  }
+
+  // Reads the collection, or each of the database's in turn, from a sample of its documents.
+  private void sampleAll(State s, Lane session) {
+    stopped = false;
+    step = null;
+    sampling = null;
+    declared.clear();
+    if (table.isPresent()) {
+      begin(s, session, List.of(table.get()));
+      return;
+    }
+    var of = container;
+    asked = session.ask(
+        s.app,
+        "read the collections of " + place(),
+        Lane.Priority.VIEW,
+        link -> link.tables(of),
+        got -> {
+          asked = null;
+          begin(s, session, got);
+        },
+        error -> failed(s, error, READ_FAILED));
+  }
+
+  private void begin(State s, Lane session, List<Table> collections) {
+    sampled = 0;
+    if (collections.isEmpty()) {
+      queue = null;
+      found = List.of();
+      written = null;
+      return;
+    }
+    queue = List.copyOf(collections);
+    open(s, session);
+  }
+
+  // Opens the sample of the collection read now.
+  private void open(State s, Lane session) {
+    var collection = queue.get(sampled);
+    var size = sample.size();
+    asked = session.ask(
+        s.app,
+        "sample the documents of " + collection.name(),
+        Lane.Priority.VIEW,
+        link -> link.sample(collection, size),
+        got -> {
+          asked = null;
+          sampling = got;
+          more(s, session);
+        },
+        error -> failed(s, error, READ_FAILED));
+  }
+
+  // Reads the next batch of the sample.
+  private void more(State s, Lane session) {
+    var open = sampling;
+    asked = session.ask(
+        s.app,
+        "sample the documents of " + queue.get(sampled).name(),
+        Lane.Priority.VIEW,
+        link -> open.next(CollectionSample.BATCH),
+        got -> {
+          asked = null;
+          took(s, session, got);
+        },
+        error -> failed(s, error, READ_FAILED));
+  }
+
+  // The types grow by what a batch held; then the next batch, or the next collection.
+  private void took(State s, Lane session, CollectionSample.Step got) {
+    step = got;
+    if (declared.size() > sampled) {
+      declared.set(sampled, got.type());
+    } else {
+      declared.add(got.type());
+    }
+    found = List.copyOf(declared);
+    written = null;
+    if (!got.done()) {
+      more(s, session);
+      return;
+    }
+    sampling = null;
+    if (++sampled < queue.size()) {
+      open(s, session);
+    } else {
+      queue = null;
+    }
+  }
+
+  /** Stop: ends the read under way, keeping the types read so far, and frees its cursor. */
+  void stop(State s) {
+    if (asked == null) {
+      return;
+    }
+    asked.cancel();
+    asked = null;
+    var open = sampling;
+    sampling = null;
+    queue = null;
+    stopped = true;
+    found = List.copyOf(declared);
+    written = null;
+    if (open != null && lane != null) {
+      lane.ask(
+          s.app,
+          "free the sample's cursor",
+          Lane.Priority.COUNT,
+          link -> {
+            open.close();
+            return true;
+          },
+          done -> {
+            // Freed; what was read stays.
+          },
+          error -> {
+            // The server frees it as the session ends, or after its own timeout.
+          });
+    }
+  }
+
+  /** Samples anew, of the number of documents chosen. */
+  void resample(State s, Sample chosen) {
+    if (chosen == sample) {
+      return;
+    }
+    sample = chosen;
+    if (found != null || asked != null) {
+      stop(s);
+      read(s);
+    }
   }
 
   private void failed(State s, Exception error, String title) {
     asked = null;
+    queue = null;
+    sampling = null;
     if (error instanceof InterruptedException) {
       return; // cancelled, or its session ended under it
     }
@@ -303,7 +495,10 @@ final class TypesTab implements Tab {
     if (asked != null) {
       asked.cancel();
       asked = null;
+      stopped = queue != null;
     }
+    queue = null;
+    sampling = null; // its cursor goes with the session
     closeSession(s);
   }
 
@@ -334,15 +529,19 @@ final class TypesTab implements Tab {
     var profile = s.profile(id);
     String where = profile == null ? place() : State.name(profile) + ": " + place();
     boolean ready = found != null && !found.isEmpty();
-    El top = Card.toolbar(
-        where,
-        null,
-        button(
+    El refresh = asked != null && documents(s)
+        ? button(SECONDARY, "Stop", () -> stop(s), Button.options().icon(Symbol.STOP))
+            .key("types-stop")
+        : button(
                 SECONDARY,
                 "Refresh",
                 asked == null && s.catalog.connected(id) ? () -> read(s) : null,
                 Button.options().icon(Symbol.ARROW_CLOCKWISE))
-            .key("types-refresh"),
+            .key("types-refresh");
+    El top = Card.toolbar(
+        where,
+        null,
+        refresh,
         button(SECONDARY, "Copy", ready ? () -> copy(s) : null, Button.options().icon(Symbol.COPY))
             .key("types-copy"),
         button(
@@ -360,17 +559,44 @@ final class TypesTab implements Tab {
       content.child(col().padding(t.space().m()).shrink(0).child(note).key("note"));
     }
     content.child(body(s, app, t));
-    El count = Label.label(Label.Variant.MUTED, said != null ? said : summary())
+    El count = Label.label(Label.Variant.MUTED, said != null ? said : summary(s))
         .key("count")
         .ellipsis();
-    return content.child(Card.footer(count).key("footer"));
+    El progress = progress(t);
+    return content.child(
+        (progress == null ? Card.footer(count) : Card.footer(count, progress)).key("footer"));
   }
 
-  // How the declarations are written: the connection's options.
+  // How the declarations are written: the connection's options; on a server of documents, also
+  // how ids are written and how many documents are read.
   private El options(State s, Theme t) {
     var o = s.keeping.typeOptions(id);
+    El options = writing(s, t, o);
+    if (documents(s)) {
+      options
+          .child(choice(
+              t,
+              "ObjectId as",
+              Select.select(
+                  OBJECT_IDS,
+                  o.objectIds(),
+                  TypesTab::shown,
+                  objectIdsMenu,
+                  x -> options(s, o.withObjectIds(x))),
+              "types-object-ids"))
+          .child(choice(
+              t,
+              "Documents",
+              Select.select(SAMPLES, sample, TypesTab::shown, sampleMenu, x -> resample(s, x)),
+              "types-sample"));
+    }
+    return options;
+  }
+
+  private El writing(State s, Theme t, Options o) {
     return row()
         .key("types-options")
+        .wrap()
         .grow(1)
         .minSize(0, 0)
         .gap(t.space().m())
@@ -467,6 +693,17 @@ final class TypesTab implements Tab {
     };
   }
 
+  static String shown(ObjectIds ids) {
+    return switch (ids) {
+      case STRING -> STRING_TYPE;
+      case OBJECT_ID -> "ObjectId";
+    };
+  }
+
+  static String shown(Sample sample) {
+    return sample == Sample.ALL ? "All" : String.format(Locale.US, "%,d", sample.documents);
+  }
+
   /** Why it cannot read, or what failed, with what the user can do; null where nothing did. */
   private El note(State s) {
     if (!s.catalog.connected(id) && found == null) {
@@ -512,7 +749,8 @@ final class TypesTab implements Tab {
       if (asked == null) {
         return col().grow(1).key("types-none");
       }
-      var reading = "Reading the types of " + place() + "…";
+      var reading =
+          (documents(s) ? "Sampling the documents of " : "Reading the types of ") + place() + "…";
       return col()
           .grow(1)
           .center()
@@ -524,8 +762,8 @@ final class TypesTab implements Tab {
           .child(Label.label(Label.Variant.MUTED, reading));
     }
     if (found.isEmpty()) {
-      return EmptyState.emptyState(
-              Symbol.BRACES, "Nothing to declare", place() + " has no tables or views.", null)
+      var none = documents(s) ? " has no collections." : " has no tables or views.";
+      return EmptyState.emptyState(Symbol.BRACES, "Nothing to declare", place() + none, null)
           .key("types-empty");
     }
     return CodeEditor.embedded(CodeEditor.codeEditor(app, text(s), editor, TypeScript.of(), null)
@@ -535,23 +773,53 @@ final class TypesTab implements Tab {
         .minSize(0, 0);
   }
 
-  // How many tables and views are declared, in which language.
-  private String summary() {
+  // How far the sample is: of which collection, and how many of its documents are read.
+  private El progress(Theme t) {
+    if (asked == null || queue == null) {
+      return null;
+    }
+    var collection = queue.get(sampled).name();
+    var what = queue.size() == 1
+        ? "Sampling " + collection
+        : "Sampling " + collection + " (" + (sampled + 1) + " of " + queue.size() + ")";
+    var now = step != null && declared.size() > sampled ? step : null;
+    long read = now == null ? 0 : now.read();
+    var of = now == null ? sample.size() : now.of();
+    double fraction =
+        of.isPresent() && of.getAsLong() > 0 ? Math.min(1, (double) read / of.getAsLong()) : 0;
+    var detail = of.isPresent()
+        ? number(read) + " of " + number(of.getAsLong()) + " documents"
+        : number(read) + " documents";
+    return Progress.labeled(what, fraction, detail)
+        .key("types-progress")
+        .w(14 * t.size().control());
+  }
+
+  private static String number(long n) {
+    return String.format(Locale.US, "%,d", n);
+  }
+
+  // How many tables and views, or collections, are declared, in which language.
+  private String summary(State s) {
     if (found == null) {
       return asked != null ? "Reading…" : "";
     }
     long views = found.stream().filter(x -> x.table().kind().view()).count();
     long tables = found.size() - views;
-    var parts = new StringBuilder();
+    var parts = new ArrayList<String>(2);
     if (tables > 0 || views == 0) {
-      parts.append(tables).append(tables == 1 ? " table" : " tables");
+      parts.add(
+          documents(s)
+              ? counted(tables, " collection", " collections")
+              : counted(tables, " table", " tables"));
     }
     if (views > 0) {
-      parts
-          .append(parts.isEmpty() ? "" : " and ")
-          .append(views)
-          .append(views == 1 ? " view" : " views");
+      parts.add(counted(views, " view", " views"));
     }
-    return parts + " · TypeScript";
+    return (stopped ? "Stopped · " : "") + String.join(" and ", parts) + " · TypeScript";
+  }
+
+  private static String counted(long n, String one, String many) {
+    return n + (n == 1 ? one : many);
   }
 }

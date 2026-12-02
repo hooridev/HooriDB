@@ -4,6 +4,7 @@ import dev.hoori.db.core.catalog.Table;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -17,6 +18,11 @@ import java.util.Set;
  * of a column alone is the union in its place. Comments become JSDoc. Two names that come to the
  * same declaration, or to a type of TypeScript's own that a declaration would hide, as {@code
  * Date}, are told apart by a number, from 2.
+ *
+ * <p>A collection of documents is declared as a table, a field that some documents lack optional,
+ * a subdocument as an object of its members in its place, a field of several types as their union
+ * and a map as a {@code Record}; where the ids of documents are written as the driver's {@code
+ * ObjectId}, the file imports it as a type.
  */
 public record TypeScript(TypeScript.Options options) implements Generator {
 
@@ -27,11 +33,21 @@ public record TypeScript(TypeScript.Options options) implements Generator {
       Nullable nullable,
       BigIntegers bigIntegers,
       Decimals decimals,
-      Moments moments) {
+      Moments moments,
+      ObjectIds objectIds) {
 
-    /** Exported interfaces, {@code | null}, and big integers, decimals and moments as text. */
+    /**
+     * Exported interfaces, {@code | null}, and big integers, decimals, moments and the ids of
+     * documents as text.
+     */
     public static final Options DEFAULT = new Options(
-        Form.INTERFACE, true, Nullable.UNION, BigIntegers.STRING, Decimals.STRING, Moments.STRING);
+        Form.INTERFACE,
+        true,
+        Nullable.UNION,
+        BigIntegers.STRING,
+        Decimals.STRING,
+        Moments.STRING,
+        ObjectIds.STRING);
 
     public Options {
       Objects.requireNonNull(form, "form");
@@ -39,30 +55,46 @@ public record TypeScript(TypeScript.Options options) implements Generator {
       Objects.requireNonNull(bigIntegers, "bigIntegers");
       Objects.requireNonNull(decimals, "decimals");
       Objects.requireNonNull(moments, "moments");
+      Objects.requireNonNull(objectIds, "objectIds");
+    }
+
+    /** The options with the ids of documents as text. */
+    public Options(
+        Form form,
+        boolean export,
+        Nullable nullable,
+        BigIntegers bigIntegers,
+        Decimals decimals,
+        Moments moments) {
+      this(form, export, nullable, bigIntegers, decimals, moments, ObjectIds.STRING);
     }
 
     public Options withForm(Form form) {
-      return new Options(form, export, nullable, bigIntegers, decimals, moments);
+      return new Options(form, export, nullable, bigIntegers, decimals, moments, objectIds);
     }
 
     public Options withExport(boolean export) {
-      return new Options(form, export, nullable, bigIntegers, decimals, moments);
+      return new Options(form, export, nullable, bigIntegers, decimals, moments, objectIds);
     }
 
     public Options withNullable(Nullable nullable) {
-      return new Options(form, export, nullable, bigIntegers, decimals, moments);
+      return new Options(form, export, nullable, bigIntegers, decimals, moments, objectIds);
     }
 
     public Options withBigIntegers(BigIntegers bigIntegers) {
-      return new Options(form, export, nullable, bigIntegers, decimals, moments);
+      return new Options(form, export, nullable, bigIntegers, decimals, moments, objectIds);
     }
 
     public Options withDecimals(Decimals decimals) {
-      return new Options(form, export, nullable, bigIntegers, decimals, moments);
+      return new Options(form, export, nullable, bigIntegers, decimals, moments, objectIds);
     }
 
     public Options withMoments(Moments moments) {
-      return new Options(form, export, nullable, bigIntegers, decimals, moments);
+      return new Options(form, export, nullable, bigIntegers, decimals, moments, objectIds);
+    }
+
+    public Options withObjectIds(ObjectIds objectIds) {
+      return new Options(form, export, nullable, bigIntegers, decimals, moments, objectIds);
     }
   }
 
@@ -102,6 +134,14 @@ public record TypeScript(TypeScript.Options options) implements Generator {
   public enum Moments {
     STRING,
     DATE
+  }
+
+  /** How the id of a document, as MongoDB makes it, is written. */
+  public enum ObjectIds {
+    /** {@code string}, its 24 hex digits, as JSON gives it. */
+    STRING,
+    /** {@code ObjectId}, the class of MongoDB's driver, which the file imports as a type. */
+    OBJECT_ID
   }
 
   // Types of TypeScript's own and its library's that a declaration of the same name would hide.
@@ -198,6 +238,7 @@ public record TypeScript(TypeScript.Options options) implements Generator {
       "Worker");
 
   private static final String INDENT = "  ";
+  private static final String OBJECT_ID = "ObjectId";
   private static final String NUMBER_TYPE = "number";
   private static final String STRING_TYPE = "string";
   // Line ends of JavaScript's strings before ES2019, which a string of TypeScript writes escaped.
@@ -231,11 +272,18 @@ public record TypeScript(TypeScript.Options options) implements Generator {
         named(field.type(), enumerations, taken);
       }
     }
+    boolean imports = options.objectIds() == ObjectIds.OBJECT_ID && usesObjectIds(tables);
+    if (imports) {
+      taken.add(OBJECT_ID);
+    }
     var names = new ArrayList<String>();
     for (var table : tables) {
       names.add(unique(pascal(table.table().name(), fallback(table.table())), taken));
     }
     var out = new StringBuilder();
+    if (imports) {
+      out.append("import type { ").append(OBJECT_ID).append(" } from \"mongodb\";\n");
+    }
     var export = options.export() ? "export " : "";
     for (var entry : enumerations.entrySet()) {
       separate(out);
@@ -273,18 +321,56 @@ public record TypeScript(TypeScript.Options options) implements Generator {
     out.append(type ? " = {\n" : " {\n");
     for (var field : table.columns()) {
       doc(out, INDENT, field.comment());
-      boolean optional = field.column().nullable() && options.nullable() == Nullable.OPTIONAL;
-      var written = written(field.type(), enumerations);
-      out.append(INDENT)
-          .append(property(field.column().name()))
-          .append(optional ? "?: " : ": ")
-          .append(written);
-      if (field.column().nullable() && options.nullable() == Nullable.UNION) {
-        out.append(" | null");
-      }
-      out.append(";\n");
+      member(
+          out,
+          INDENT,
+          new ValueType.Member(
+              field.column().name(), field.type(), field.column().nullable(), field.optional()),
+          enumerations);
     }
     out.append(type ? "};\n" : "}\n");
+  }
+
+  // A property on a line of its own: optional where some lack it or, as the options say, where it
+  // may be null.
+  private void member(
+      StringBuilder out,
+      String indent,
+      ValueType.Member member,
+      Map<ValueType.OneOf, String> enumerations) {
+    boolean nullable = member.nullable();
+    boolean optional = member.optional() || nullable && options.nullable() == Nullable.OPTIONAL;
+    out.append(indent)
+        .append(property(member.name()))
+        .append(optional ? "?: " : ": ")
+        .append(written(member.type(), enumerations, indent));
+    if (nullable && options.nullable() == Nullable.UNION) {
+      out.append(" | null");
+    }
+    out.append(";\n");
+  }
+
+  // Whether a type of the tables is or holds the id of a document.
+  private static boolean usesObjectIds(List<TableType> tables) {
+    for (var table : tables) {
+      for (var field : table.columns()) {
+        if (holdsObjectId(field.type())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean holdsObjectId(ValueType type) {
+    return switch (type) {
+      case ValueType.Basic basic -> basic == ValueType.Basic.OBJECT_ID;
+      case ValueType.ArrayOf(var element) -> holdsObjectId(element);
+      case ValueType.MapOf(var value) -> holdsObjectId(value);
+      case ValueType.AnyOf(var types) -> types.stream().anyMatch(TypeScript::holdsObjectId);
+      case ValueType.Shape(var members) -> members.stream().anyMatch(m -> holdsObjectId(m.type()));
+      case ValueType.OneOf _, ValueType.Unknown _ -> false;
+    };
   }
 
   // What a declaration is named where the table's name holds no letter or digit.
@@ -300,6 +386,10 @@ public record TypeScript(TypeScript.Options options) implements Generator {
       when !e.name().isEmpty() && !enumerations.containsKey(e) ->
         enumerations.put(e, unique(pascal(e.name(), "Enumeration"), taken));
       case ValueType.ArrayOf(var element) -> named(element, enumerations, taken);
+      case ValueType.MapOf(var value) -> named(value, enumerations, taken);
+      case ValueType.AnyOf(var types) -> types.forEach(t -> named(t, enumerations, taken));
+      case ValueType.Shape(var members) ->
+        members.forEach(m -> named(m.type(), enumerations, taken));
       default -> {
         // Any other type names no enumeration.
       }
@@ -308,18 +398,55 @@ public record TypeScript(TypeScript.Options options) implements Generator {
 
   /** The type as TypeScript writes it, without what a NULL adds. */
   String written(ValueType type, Map<ValueType.OneOf, String> enumerations) {
+    return written(type, enumerations, "");
+  }
+
+  // As written, an object's members on lines of their own, indented one further than the line
+  // the object is on.
+  private String written(ValueType type, Map<ValueType.OneOf, String> enumerations, String indent) {
     return switch (type) {
       case ValueType.Basic basic -> basic(basic);
-      case ValueType.ArrayOf(var element) -> {
-        var inner = written(element, enumerations);
-        yield (inner.contains(" ") ? "(" + inner + ")" : inner) + "[]";
-      }
+      case ValueType.ArrayOf(var element) -> array(element, enumerations, indent);
       case ValueType.OneOf e -> {
         var name = enumerations.get(e);
         yield name != null ? name : union(e.values());
       }
+      case ValueType.AnyOf(var types) -> {
+        // Each once: an int and a double are both a number.
+        var written = new LinkedHashSet<String>();
+        types.forEach(t -> written.add(written(t, enumerations, indent)));
+        yield String.join(" | ", written);
+      }
+      case ValueType.Shape(var members) -> shape(members, enumerations, indent);
+      case ValueType.MapOf(var value) ->
+        "Record<string, " + written(value, enumerations, indent) + ">";
       case ValueType.Unknown _ -> "unknown";
     };
+  }
+
+  // An array of the element's type, in parentheses where that is a union.
+  private String array(
+      ValueType element, Map<ValueType.OneOf, String> enumerations, String indent) {
+    var inner = written(element, enumerations, indent);
+    boolean apart = switch (element) {
+      case ValueType.Shape _, ValueType.MapOf _ -> false;
+      case ValueType.AnyOf _ -> inner.contains(" | ");
+      default -> inner.contains(" ");
+    };
+    return (apart ? "(" + inner + ")" : inner) + "[]";
+  }
+
+  // An object of its members, or of none.
+  private String shape(
+      List<ValueType.Member> members, Map<ValueType.OneOf, String> enumerations, String indent) {
+    if (members.isEmpty()) {
+      return "Record<string, never>";
+    }
+    var out = new StringBuilder("{\n");
+    for (var member : members) {
+      member(out, indent + INDENT, member, enumerations);
+    }
+    return out.append(indent).append('}').toString();
   }
 
   private String basic(ValueType.Basic basic) {
@@ -337,6 +464,8 @@ public record TypeScript(TypeScript.Options options) implements Generator {
       case DATE, TIMESTAMP -> options.moments() == Moments.DATE ? "Date" : STRING_TYPE;
       case JSON -> "unknown";
       case BINARY -> "Uint8Array";
+      case OBJECT_ID -> options.objectIds() == ObjectIds.OBJECT_ID ? OBJECT_ID : STRING_TYPE;
+      case NULL -> "null";
     };
   }
 
