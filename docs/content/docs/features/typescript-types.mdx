@@ -1,9 +1,9 @@
 ---
 title: TypeScript types
-description: Generate TypeScript declarations from the tables and views of a schema, a database, or one table.
+description: Generate TypeScript declarations from the tables and views of a schema, a database, or one table, and from the documents of MongoDB collections.
 ---
 
-HooriDB writes a TypeScript declaration for each table and view, with a property for each column, typed from the column's type, and `| null` where the column may be NULL. You can copy the declarations or save them as a `.ts` file. This works on PostgreSQL, MySQL and MariaDB. MongoDB collections have no fixed columns, so they have no types.
+HooriDB writes a TypeScript declaration for each table and view, with a property for each column, typed from the column's type, and `| null` where the column may be NULL. You can copy the declarations or save them as a `.ts` file. This works on PostgreSQL, MySQL and MariaDB, and on MongoDB, whose collections have no fixed columns: there the types come from a [sample of their documents](#mongodb).
 
 <Shot
   name="typescript-types"
@@ -73,6 +73,44 @@ export interface People {
 
 A column of a domain that is `NOT NULL` is not nullable in a table. MariaDB keeps a `json` column as `longtext`, so its type is `string`. A column of a view may be NULL unless the server says otherwise; PostgreSQL never says so of a view's column.
 
+## MongoDB
+
+A collection has no fixed columns, so HooriDB infers its types from its documents. Right-click a database or a collection (or view) in Workspace and choose **TypeScript types**, or use the File menu or the command palette as above. A database gives each of its collections and views in turn.
+
+<Shot
+  name="typescript-types-mongodb"
+  alt="A tab with the TypeScript interface of a MongoDB collection of products, with a nested stock object, an array of variants and an optional discontinued field"
+/>
+
+- **Documents** chooses how many documents of each collection are read: 100, 1,000 (the default), 10,000, 100,000 or **All**. A number smaller than the collection is chosen at random with `$sample`; where it covers the collection, or the server cannot sample, the documents are read in their natural order.
+- The documents are read in batches of 500. After each batch the declarations show what was read so far, and the status line shows how far the read is. **Stop** ends it and keeps the types read so far. Changing **Documents** reads again.
+- HooriDB keeps only the types, never the documents, so even **All** of a large collection takes little memory. It takes as long as reading the whole collection, though.
+- The declaration's JSDoc says how many documents its types come from, of the server's estimate.
+
+How the types are inferred:
+
+- A field that some documents lack is optional (`note?: string`). A field that holds `null` is nullable, as **NULL as** says.
+- A field with values of several types is a union of them: `price: string | number`. An `int` and a `double` are both `number`.
+- A subdocument is an object type in its place, with the fields of all subdocuments of that field. An array is an array of its elements' types: `tags: string[]`, `variants: { size: string }[]`. An array that was always empty is `unknown[]`.
+- A subdocument with more than 100 different field names, such as a map keyed by ids, is `Record<string, T>`. Subdocuments nested deeper than 12 levels are `unknown`. A collection is declared with at most 1,000 fields of its own and 10,000 names in all, at any depth; its JSDoc says where fields were left out.
+
+| BSON type                                                       | TypeScript                         |
+| --------------------------------------------------------------- | ---------------------------------- |
+| `double`, `int`                                                 | `number`                           |
+| `long`                                                          | as **bigint as** says              |
+| `decimal`                                                       | as **Decimals as** says            |
+| `string`                                                        | `string`                           |
+| `bool`                                                          | `boolean`                          |
+| `date`                                                          | as **Dates as** says               |
+| `objectId`                                                      | `string`, or `ObjectId`, as chosen |
+| `binData`                                                       | `Uint8Array`                       |
+| `null` alone                                                    | `null`                             |
+| Others, such as `regex`, `timestamp`, `minKey` and `javascript` | `unknown`                          |
+
+With **ObjectId as** set to `ObjectId`, the file begins with `import type { ObjectId } from "mongodb";`, the type of MongoDB's Node.js driver. Without **export**, the declarations stay global, so the file imports nothing and writes `import("mongodb").ObjectId` in place.
+
+The sample is read on a connection of the tab's own, with `aggregate` (`$sample`) or `find`, which a read-only connection lets through.
+
 ## Options
 
 The options above the declarations apply at once. HooriDB keeps them for each connection, so its other type tabs and the next start use them too.
@@ -88,6 +126,7 @@ The options above the declarations apply at once. HooriDB keeps them for each co
 - **bigint as**: `string` (the default, which holds every value exactly), `number` (exact only up to 2^53) or `bigint`.
 - **Decimals as**: `string` (the default, exact) or `number`.
 - **Dates as**: `string` (the default) or `Date`, for dates and timestamps.
+- **ObjectId as** (MongoDB): `string` (the default, the id's 24 hex digits) or `ObjectId`.
 
 The options are kept in `types.json` beside the workspace. Deleting a connection deletes its options.
 
@@ -95,7 +134,7 @@ The options are kept in `types.json` beside the workspace. Deleting a connection
 
 - Types for inserts and updates, which would leave out generated and defaulted columns.
 - Other languages, such as Kotlin, Java records, Python dataclasses, Go structs or Zod schemas.
-- Types from the sampled fields of MongoDB collections.
+- MongoDB: types from a collection's `$jsonSchema` validator, unions of literals inferred from a field's values, and keeping inferred types between reads.
 
 ## Statement log
 

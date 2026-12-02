@@ -29,12 +29,14 @@ class TypeOptionsStoreTest {
         TypeScript.Nullable.OPTIONAL,
         TypeScript.BigIntegers.BIGINT,
         TypeScript.Decimals.NUMBER,
-        TypeScript.Moments.DATE);
+        TypeScript.Moments.DATE,
+        TypeScript.ObjectIds.OBJECT_ID);
     store.save(Map.of(one, options, other, TypeScript.Options.DEFAULT));
     assertEquals(Map.of(one, options, other, TypeScript.Options.DEFAULT), store.load());
     var text = Files.readString(dir.resolve(TypeOptionsStore.FILE));
     assertTrue(text.contains("\"bigIntegers\""), text);
     assertTrue(text.contains("\"bigint\""), text);
+    assertTrue(text.contains("\"objectIds\"") && text.contains("\"object_id\""), text);
   }
 
   @Test

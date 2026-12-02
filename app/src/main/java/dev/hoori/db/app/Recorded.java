@@ -57,6 +57,7 @@ import dev.hoori.db.core.transfer.Batch;
 import dev.hoori.db.core.transfer.Selection;
 import dev.hoori.db.core.transfer.Source;
 import dev.hoori.db.core.transfer.Target;
+import dev.hoori.db.core.types.CollectionSample;
 import dev.hoori.db.core.types.TableType;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -784,6 +785,26 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     public List<TableType> types(Container container, Optional<String> table)
         throws QueryException {
       return recorded(of(container), () -> link.types(container, table));
+    }
+
+    @Override
+    public Sampling sample(Table collection, OptionalLong size) throws QueryException {
+      var database = of(collection);
+      var sampling = recorded(database, () -> link.sample(collection, size));
+      return new Sampling() {
+        @Override
+        public CollectionSample.Step next(int count) throws QueryException {
+          return recorded(database, () -> sampling.next(count));
+        }
+
+        @Override
+        public void close() throws QueryException {
+          recorded(database, () -> {
+            sampling.close();
+            return null;
+          });
+        }
+      };
     }
 
     @Override

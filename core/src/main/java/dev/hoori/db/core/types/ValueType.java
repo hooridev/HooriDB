@@ -32,7 +32,11 @@ public sealed interface ValueType {
     /** A value of JSON, whose structure the column does not say. */
     JSON,
     /** Bytes. */
-    BINARY
+    BINARY,
+    /** The id of a document as MongoDB makes it, of twelve bytes, written as 24 hex digits. */
+    OBJECT_ID,
+    /** Null alone, as an element of an array that holds it beside other values. */
+    NULL
   }
 
   /** An array of values of the element's type. */
@@ -52,6 +56,50 @@ public sealed interface ValueType {
     public OneOf {
       Objects.requireNonNull(name, "name");
       values = List.copyOf(values);
+    }
+  }
+
+  /**
+   * One of several types, as a field of documents that holds values of each, in the order they
+   * first came.
+   */
+  record AnyOf(List<ValueType> types) implements ValueType {
+    public AnyOf {
+      types = List.copyOf(types);
+    }
+  }
+
+  /**
+   * An object of named members, as a subdocument, each with the type of its values.
+   *
+   * @param members in the order they first came
+   */
+  record Shape(List<Member> members) implements ValueType {
+    public Shape {
+      members = List.copyOf(members);
+    }
+  }
+
+  /**
+   * A member of a {@link Shape}.
+   *
+   * @param nullable whether it holds null
+   * @param optional whether some of the objects lack it
+   */
+  record Member(String name, ValueType type, boolean nullable, boolean optional) {
+    public Member {
+      Objects.requireNonNull(name, "name");
+      Objects.requireNonNull(type, "type");
+    }
+  }
+
+  /**
+   * An object whose names are data rather than a structure, as a map keyed by ids, each value of
+   * the type given.
+   */
+  record MapOf(ValueType value) implements ValueType {
+    public MapOf {
+      Objects.requireNonNull(value, "value");
     }
   }
 

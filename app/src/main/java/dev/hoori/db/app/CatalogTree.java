@@ -1860,8 +1860,18 @@ final class CatalogTree {
                 : null)
         .icon(Symbol.ARROW_SYNC);
     var profile = s.profile(n.id());
-    if (profile == null || !files(s, n.id())) {
+    if (profile == null) {
       return List.of(open, compare, refresh, copy);
+    }
+    if (!files(s, n.id())) {
+      // A collection: its types from a sample of its documents.
+      return List.of(
+          open,
+          compare,
+          refresh,
+          copy,
+          Menu.separator(),
+          typesItem(s, connected, n.id(), table.container(), Optional.of(table)));
     }
     var items = new ArrayList<Menu.Item>();
     items.add(open);
@@ -2098,8 +2108,16 @@ final class CatalogTree {
       Menu.Item refresh,
       Menu.Item copy) {
     var profile = s.profile(id);
-    if (profile == null || profile.provider().keepsDocuments()) {
+    if (profile == null) {
       return List.of(find, refresh, copy);
+    }
+    if (profile.provider().keepsDocuments()) {
+      return List.of(
+          find,
+          typesItem(s, connected, id, container, Optional.empty()),
+          Menu.separator(),
+          refresh,
+          copy);
     }
     var items = new ArrayList<Menu.Item>();
     items.add(find);

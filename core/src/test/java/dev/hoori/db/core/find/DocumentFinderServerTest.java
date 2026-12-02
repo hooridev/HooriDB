@@ -186,6 +186,9 @@ class DocumentFinderServerTest {
         "needle",
         "v",
         Document.of("u.t", "needle"));
+    if (!TestServer.of(Provider.MONGODB).storesDollarNames()) {
+      document = document.without("$z");
+    }
     with(List.of(document), (session, candidate) -> {
       var hits =
           DocumentFinder.search(session, candidate, new Search("needle", Match.CONTAINS, true));

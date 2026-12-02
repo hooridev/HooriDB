@@ -1997,12 +1997,11 @@ final class State {
 
   /**
    * Opens the TypeScript types of the schema or database of the connection, or of its table or
-   * view, in the window of these tabs, or goes to the tab it has, in whichever window; none of a
-   * server of documents.
+   * view, in the window of these tabs, or goes to the tab it has, in whichever window; of a server
+   * of documents, of a database's collections or of one of them.
    */
   void openTypes(UUID id, Container container, Optional<Table> table, TabGroups.Group<Tab> group) {
-    var profile = profile(id);
-    if (profile == null || profile.provider().keepsDocuments()) {
+    if (profile(id) == null) {
       return;
     }
     for (var each : tabs.groups()) {
@@ -2039,7 +2038,7 @@ final class State {
    * What the types are generated of from the window of these tabs: in the main window the table or
    * view, or the schema, or the database where the server has no schemas, selected in the tree, or
    * that holds what is; else the table of the window's active tab; null for none or where the
-   * connection is not connected or keeps documents.
+   * connection is not connected.
    */
   Typed typesFor(TabGroups.Group<Tab> group) {
     Typed found = null;
@@ -2061,8 +2060,7 @@ final class State {
     if (found == null || !catalog.connected(found.id())) {
       return null;
     }
-    var profile = profile(found.id());
-    return profile == null || profile.provider().keepsDocuments() ? null : found;
+    return profile(found.id()) == null ? null : found;
   }
 
   /** The searches of every window, of the connection or of all where it is null. */

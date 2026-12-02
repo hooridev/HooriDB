@@ -30,11 +30,13 @@ import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Result;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -97,6 +99,14 @@ class ConsoleTest {
 
   static final String RUN = "key Enter control\n" + SETTLE;
   static final String RUN_ALL = "key Enter control shift\n" + SETTLE;
+
+  // The kit's find searches for 10 ms of a frame and goes on in the next ones (GridFind), so on a
+  // slow machine a match or a count can take more frames than one.
+  private void framesUntil(App<State> app, BooleanSupplier done) throws IOException {
+    for (int i = 0; i < 100 && !done.getAsBoolean(); i++) {
+      c.run(app, "frame\n");
+    }
+  }
 
   ConsoleTab tab(App<State> app) {
     return app.state().consoles(null).getFirst();
@@ -162,13 +172,17 @@ class ConsoleTest {
         frame
         type "13.49"
         frame
-        snap found
         """);
+    framesUntil(
+        app,
+        () -> o.selection.row() == 10 && line(app.tree().dump(), "#count").contains("\"1 of 3+\""));
+    c.run(app, "snap found\n");
     String found = c.tree("found");
     assertTrue(o.find.isOpen(), found);
     assertTrue(line(found, "#count").contains("\"1 of 3+\""), found);
     assertEquals(List.of(10, 1), List.of(o.selection.row(), o.selection.column()));
     c.run(app, "key Enter\nframe\n");
+    framesUntil(app, () -> o.selection.row() != 10);
     assertEquals(90, o.selection.row());
     assertFalse(servers.calls.contains("next " + PG + " " + ORDERS + " 200"), "find reads nothing");
   }
