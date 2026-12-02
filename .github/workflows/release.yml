@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Google's mirror of Central first, and more retries where Central answers 429 (see the file);
+  # the first property is Maven 3.9's (Resolver 1), the second 3.10's (Resolver 2).
+  MAVEN_ARGS: --global-settings .github/maven-settings.xml -Daether.connector.http.retryHandler.count=8 -Daether.transport.http.retryHandler.count=8
+
 jobs:
   check:
     runs-on: ubuntu-24.04
