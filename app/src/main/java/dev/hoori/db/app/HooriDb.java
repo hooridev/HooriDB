@@ -3,6 +3,7 @@ package dev.hoori.db.app;
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.Script;
+import com.rethinkj.ui.diagram.er.ErStyle;
 import com.rethinkj.ui.kit.AppIcon;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
@@ -112,9 +113,13 @@ public final class HooriDb {
     return app;
   }
 
+  static App<State> provide(App<State> app) {
+    return app.provide(Theme.CURRENT, s -> s.theme).provide(ErStyle.CURRENT, _ -> DiagramTab.STYLE);
+  }
+
   static App<State> create(Path folder, Services services, String version) {
     var state = new State(folder, services, version);
-    App<State> app = new App<>(state, Frame::view).provide(Theme.CURRENT, s -> s.theme);
+    App<State> app = provide(new App<>(state, Frame::view));
     app.state().app = app;
     // A script's images must not depend on the platform they were made on.
     app.textRendering(TextRendering.LINUX);

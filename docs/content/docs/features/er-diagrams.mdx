@@ -28,13 +28,13 @@ Tables of other schemas (PostgreSQL) or other databases (MySQL, MariaDB) come al
 
 ## Read the diagram
 
-- A key icon marks the primary key, a link icon a column of a foreign key, `UQ` a column that a unique index covers alone, and `?` after the type a column that may be NULL.
-- The indexes of a table follow its columns, with `UQ` where they are unique.
+- A key icon marks the primary key, a link icon a column of a foreign key, `UQ` a column that a unique index covers alone, and `?` after the type a column that may be NULL. Hover a column to see its default and foreign keys.
+- Each table's non-primary indexes follow its columns, with `UQ` where they are unique.
 - A line runs from a foreign key's column to the column it refers to. At the referring end a crow's foot means many rows, a bar one row; at the other end `o|` means the key may be NULL.
 - Press a table to select it: its lines stand out and the tables it is not joined to fade.
 - Double-click a table, or select it and press `Space`, to open its rows in a tab.
 
-Use **All columns**, **Keys only** and **Collapsed** to show more or less of every table, or the arrow in a table's header for that table alone. Drag a table to put it somewhere; it stays there. **Arrange** places the tables you did not move, **Arrange all** places all of them anew, and **Fit** brings all of them into view. **Refresh** reads the tables again, for example after a table changed.
+All controls sit in one bar above the canvas: filter tables, switch between **All columns**, **Keys only** and **Collapsed** (or use the arrow in a table's header for that table alone), **Arrange**, **Arrange all**, **Fit**, **Depth**, **Refresh**, **Save to workspace…** and **Export PNG…**. Drag a table to put it somewhere; it stays there. **Refresh** reads the tables again while keeping your zoom and position, and **Export PNG…** saves the whole diagram as an image. The status bar below shows the table count and the zoom percentage with **Zoom out**, **Zoom in** and **Fit** buttons.
 
 The diagram reads on a connection of its own, which only reads, as Workspace's does.
 
@@ -48,4 +48,4 @@ Press **Save to workspace…**, enter a **Name** and press **Save**. The diagram
 - Right-click it for **Open**, **Rename…**, **Duplicate**, **Move to…** and **Delete…**, or drag it into another folder. The command palette finds it by name.
 - Deleting its connection leaves the diagram in Workspace; its tab then says that the connection is gone.
 
-Diagram tabs do not reopen at the next start; open them again from Workspace.
+Open tabs of saved diagrams reopen unconnected at the next start, as consoles do; unsaved diagram tabs do not.

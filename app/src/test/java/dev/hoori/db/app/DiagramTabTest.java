@@ -122,8 +122,9 @@ class DiagramTabTest {
             .anyMatch(e -> e.sent().text().equals("columns " + PG + "/shop.public.orders")
                 && e.sent().purpose() == Purpose.CATALOG),
         app.state().statements.entries().toString());
-    // Indexes appear in the tree dump.
+    // Non-primary indexes appear in the tree dump; primary-key indexes are omitted.
     assertTrue(c.tree("er").contains("customers_email_uq"), c.tree("er"));
+    assertFalse(c.tree("er").contains("orders_pkey"), c.tree("er"));
 
     // Save to workspace -> goes into the connection's folder ("Shop").
     c.run(

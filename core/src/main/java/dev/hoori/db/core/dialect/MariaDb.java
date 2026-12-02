@@ -100,7 +100,7 @@ public final class MariaDb extends MySqlFamily {
           + " ORDER BY 1, 2");
 
   private MariaDb() {
-    super(false, false);
+    super(false, false, true);
   }
 
   @Override

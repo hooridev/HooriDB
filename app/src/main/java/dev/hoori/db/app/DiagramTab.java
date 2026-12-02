@@ -2,16 +2,19 @@ package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.El.row;
+import static com.rethinkj.ui.kit.Button.Variant.GHOST;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
 
 import com.rethinkj.ui.El;
+import com.rethinkj.ui.FileDialog;
 import com.rethinkj.ui.Style;
+import com.rethinkj.ui.Work;
 import com.rethinkj.ui.diagram.er.ErDiagram;
+import com.rethinkj.ui.diagram.er.ErStyle;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
-import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Progress;
@@ -33,6 +36,9 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.query.QueryException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -52,6 +58,23 @@ final class DiagramTab implements Tab {
 
   static final List<Integer> DEPTHS = List.of(1, 2, 3);
 
+  /** Wider table cards than the kit's 240 so column names and types stay readable. */
+  static final ErStyle STYLE = new ErStyle(
+      300,
+      ErStyle.DEFAULT.header(),
+      ErStyle.DEFAULT.row(),
+      ErStyle.DEFAULT.frame(),
+      ErStyle.DEFAULT.frameLabel(),
+      ErStyle.DEFAULT.nudge(),
+      ErStyle.DEFAULT.dimming(),
+      ErStyle.DEFAULT.skeleton(),
+      ErStyle.DEFAULT.names(),
+      ErStyle.DEFAULT.barHeight(),
+      ErStyle.DEFAULT.barShare(),
+      ErStyle.DEFAULT.barPerCharacter(),
+      ErStyle.DEFAULT.readable());
+
+  private static final String PNG = ".png";
   private static final String GONE_TITLE = "Connection deleted";
   private static final String GONE_TEXT =
       "The connection this diagram belongs to is no longer in the workspace.";
@@ -76,10 +99,13 @@ final class DiagramTab implements Tab {
   List<com.rethinkj.ui.diagram.er.Schema> schemas = List.of();
   Map<String, Table> tablesByKey = Map.of();
   private boolean initialSelect = true;
+  private int loadedDepth;
 
   Lane.Asked asked;
   private int reads;
   Problem problem;
+  private Work exporting;
+  private Path exportFile;
 
   private Lane lane;
   private char[] password;
@@ -180,31 +206,44 @@ final class DiagramTab implements Tab {
    * Opens a saved workspace diagram (one tab per diagram), connecting its connection if needed so
    * the tab reads as soon as it connects.
    */
-  static TabGroups.Group<Tab> openSaved(State s, UUID diagramId, TabGroups.Group<Tab> group) {
-    var entry = s.diagram(diagramId);
+  static TabGroups.Group<Tab> openSaved(State s, UUID savedId, TabGroups.Group<Tab> group) {
+    return openSaved(s, savedId, group, true);
+  }
+
+  /** Reopens a saved workspace diagram at start without connecting its connection. */
+  static TabGroups.Group<Tab> restoreSaved(State s, UUID savedId, TabGroups.Group<Tab> group) {
+    return openSaved(s, savedId, group, false);
+  }
+
+  private static TabGroups.Group<Tab> openSaved(
+      State s, UUID savedId, TabGroups.Group<Tab> group, boolean connect) {
+    var entry = s.diagram(savedId);
     if (entry == null) {
       return null;
     }
     var conn = entry.connection();
     var profile = s.profile(conn);
     boolean sql = profile != null && !profile.provider().keepsDocuments();
-    var existing = s.diagramTab(diagramId);
+    var existing = s.diagramTab(savedId);
     if (existing != null) {
       var in = s.tabs.groupOf(existing);
       s.tabs.select(in, in.tabs().indexOf(existing));
       s.raise(in);
       // An open tab of a connection ended since reads again once Open connects it.
-      if (sql && !s.catalog.connected(conn) && !s.catalog.active(conn)) {
+      if (connect && sql && !s.catalog.connected(conn) && !s.catalog.active(conn)) {
         s.catalog.connect(s, conn);
       }
       return in;
     }
     var tab = new DiagramTab(s, entry, true);
     s.tabs.add(group, group.tabs().size(), tab);
+    if (connect) {
+      s.keeping.persist(s.keeping.consolesKept);
+    }
     if (sql) {
       if (s.catalog.connected(conn)) {
         tab.read(s);
-      } else if (!s.catalog.active(conn)) {
+      } else if (connect && !s.catalog.active(conn)) {
         s.catalog.connect(s, conn);
       }
     }
@@ -325,7 +364,10 @@ final class DiagramTab implements Tab {
     tablesByKey = Map.copyOf(byKey);
     diagram.pins(erPins(pins));
     diagram.modes(erMode(mode), erModes(modes));
-    diagram.viewport().fit();
+    if (loadedDepth != got.depth()) {
+      loadedDepth = got.depth();
+      diagram.viewport().fit();
+    }
     if (initialSelect) {
       initialSelect = false;
       diagram.select(ErDiagram.key(
@@ -362,6 +404,13 @@ final class DiagramTab implements Tab {
           case ConnectionException c -> c.detail().isEmpty() ? c.failure().toString() : c.detail();
           default -> error.getMessage() == null ? error.toString() : error.getMessage();
         });
+  }
+
+  /** Reads anew at the view as it is: a fit still running ends, so that no notice changes it. */
+  private void refresh(State s) {
+    var viewport = diagram.viewport();
+    viewport.panTo(viewport.left(), viewport.top());
+    read(s);
   }
 
   /** Changes depth, autosaving if bound to a workspace diagram, and reads anew. */
@@ -411,8 +460,83 @@ final class DiagramTab implements Tab {
           modes));
       if (saved != null) {
         diagramId = saved.id();
+        s.keeping.persist(s.keeping.consolesKept);
       }
     });
+  }
+
+  /** Opens the system's save dialog and writes the whole diagram as a PNG off the app's thread. */
+  void exportPng(State s) {
+    if (found == null || exporting != null) {
+      return;
+    }
+    var saved = diagramId == null ? null : s.diagram(diagramId);
+    // A file name alone, valid on Windows too, which the system's dialog takes.
+    var base = (saved != null ? saved.name() : place()).replaceAll("[<>:\"/\\\\|?*\\p{Cc}]", "-");
+    var suggested = base.endsWith(PNG) ? base : base + PNG;
+    var dialog = FileDialog.save("Export ER diagram").fileName(suggested).filter("PNG", "png");
+    if (exportFile != null && exportFile.getParent() != null) {
+      dialog = dialog.in(exportFile.getParent());
+    }
+    s.app.fileDialog(
+        dialog,
+        choice -> {
+          if (!choice.cancelled()) {
+            writePng(s, choice.path());
+          }
+        },
+        error -> s.tell("The system's file dialog did not open: " + error));
+  }
+
+  private void writePng(State s, Path chosen) {
+    if (closed || found == null || exporting != null) {
+      return;
+    }
+    byte[] bytes;
+    // The whole diagram, not only the tables the filter shows.
+    var filter = diagram.filter();
+    diagram.filter("");
+    try {
+      bytes = Theme.CURRENT.with(
+          s.theme, () -> ErStyle.CURRENT.with(STYLE, () -> ErDiagram.png(diagram, schemas)));
+    } catch (IllegalArgumentException e) {
+      s.tell("The ER diagram could not be exported: " + State.messageOf(e));
+      return;
+    } finally {
+      diagram.filter(filter);
+    }
+    exporting = s.app.background(
+        "export the ER diagram",
+        () -> {
+          // The path as the dialog confirmed it, replaced only once the image is whole: a move that
+          // is not atomic may delete the file and then fail.
+          var temporary =
+              Files.createTempFile(chosen.toAbsolutePath().getParent(), ".hooridb-", PNG);
+          try {
+            Files.write(temporary, bytes);
+            if (Thread.currentThread().isInterrupted()) {
+              throw new InterruptedException(
+                  "The tab closed before the image took the file's place");
+            }
+            Files.move(
+                temporary,
+                chosen,
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING);
+          } finally {
+            Files.deleteIfExists(temporary);
+          }
+          return chosen;
+        },
+        wrote -> {
+          exporting = null;
+          exportFile = wrote;
+          s.tell("Exported the ER diagram to " + wrote.getFileName());
+        },
+        error -> {
+          exporting = null;
+          s.tell("The ER diagram could not be exported: " + State.messageOf(error));
+        });
   }
 
   private void persistIfSaved(State s) {
@@ -452,6 +576,10 @@ final class DiagramTab implements Tab {
   @Override
   public void close() {
     closed = true;
+    if (exporting != null) {
+      exporting.cancel();
+      exporting = null;
+    }
     end(state);
   }
 
@@ -510,15 +638,16 @@ final class DiagramTab implements Tab {
 
   private static com.rethinkj.ui.diagram.er.Table erTable(
       Table start, String tableFrame, Neighborhood.Member member, Provider provider) {
+    var catalog = provider.dialect().catalog();
     var cols = new ArrayList<com.rethinkj.ui.diagram.er.Column>(member.columns().size());
     for (var c : member.columns()) {
       cols.add(new com.rethinkj.ui.diagram.er.Column(
           c.name(),
-          c.type(),
+          catalog.shortType(c.type()),
           c.nullable(),
           c.keyPosition() > 0,
           member.uniqueColumns().contains(c.name()),
-          null));
+          c.defaultValue()));
     }
     var fks =
         new ArrayList<com.rethinkj.ui.diagram.er.ForeignKey>(member.outgoing().size());
@@ -539,7 +668,7 @@ final class DiagramTab implements Tab {
     }
     var idxs = new ArrayList<com.rethinkj.ui.diagram.er.Index>(member.indexes().size());
     for (var idx : member.indexes()) {
-      if (!idx.columns().isEmpty()) {
+      if (!idx.primary() && !idx.columns().isEmpty()) {
         idxs.add(new com.rethinkj.ui.diagram.er.Index(
             idx.name(), idx.columns(), idx.unique() && !idx.partial()));
       }
@@ -598,36 +727,11 @@ final class DiagramTab implements Tab {
 
   El view(State s) {
     Theme t = Theme.CURRENT.get();
-    var profile = s.profile(id);
-    boolean sql = profile != null && !profile.provider().keepsDocuments();
-    String heading = profile == null ? place() : State.name(profile) + ": " + place();
-    El depthControl = row()
-        .gap(t.space().s())
-        .align(Style.Align.CENTER)
-        .child(Label.label(Label.Variant.MUTED, "Depth"))
-        .child(Segmented.segmented(DEPTHS, depth, String::valueOf, d -> setDepth(s, d))
-            .key("diagram-depth")
-            .label("Depth"));
-    var actions = new ArrayList<El>();
-    actions.add(depthControl);
-    actions.add(button(
-            SECONDARY,
-            "Refresh",
-            sql && s.catalog.connected(id) ? () -> read(s) : null,
-            Button.options().icon(Symbol.ARROW_CLOCKWISE))
-        .key("diagram-refresh"));
-    if (diagramId == null) {
-      actions.add(button(
-              SECONDARY,
-              "Save to workspace…",
-              sql && s.canChange() ? () -> saveToWorkspace(s) : null,
-              Button.options().icon(Symbol.SAVE))
-          .key("diagram-save"));
-    }
-    El top = Card.toolbar(heading, null, actions.toArray(El[]::new));
+    El content = col().grow(1).minSize(0, 0);
     El line = ConnectionColors.line(s.color(id));
-    El content = col().grow(1).minSize(0, 0).child(top);
-    content.child(line == null ? Divider.divider() : line);
+    if (line != null) {
+      content.child(line);
+    }
     var notices = notices(s);
     if (!notices.isEmpty()) {
       El strip = col().padding(t.space().m()).gap(t.space().s()).shrink(0).key("notes");
@@ -636,7 +740,57 @@ final class DiagramTab implements Tab {
     }
     content.child(body(s, t));
     El count = Label.label(Label.Variant.MUTED, summary()).key("count").ellipsis();
-    return content.child(Card.footer(count).key("footer"));
+    El footer = found == null ? Card.footer(count) : Card.footer(count, zoomControls(t));
+    return content.child(footer.key("footer"));
+  }
+
+  private El[] actions(State s, Theme t) {
+    var profile = s.profile(id);
+    boolean sql = profile != null && !profile.provider().keepsDocuments();
+    El depthControl = row()
+        .gap(t.space().s())
+        .align(Style.Align.CENTER)
+        .child(Label.label(Label.Variant.MUTED, "Depth"))
+        .child(Segmented.segmented(DEPTHS, depth, String::valueOf, d -> setDepth(s, d))
+            .key("diagram-depth")
+            .label("Depth"));
+    var list = new ArrayList<El>();
+    list.add(depthControl);
+    list.add(button(
+            GHOST,
+            "Refresh",
+            sql && s.catalog.connected(id) ? () -> refresh(s) : null,
+            Button.options().icon(Symbol.ARROW_CLOCKWISE))
+        .key("diagram-refresh"));
+    if (diagramId == null) {
+      list.add(button(
+              GHOST,
+              "Save to workspace…",
+              sql && s.canChange() ? () -> saveToWorkspace(s) : null,
+              Button.options().icon(Symbol.SAVE))
+          .key("diagram-save"));
+    }
+    list.add(button(
+            GHOST,
+            "Export PNG…",
+            found != null && exporting == null ? () -> exportPng(s) : null,
+            Button.options().icon(Symbol.IMAGE))
+        .key("diagram-export"));
+    return list.toArray(El[]::new);
+  }
+
+  private El zoomControls(Theme t) {
+    var viewport = diagram.viewport();
+    var small = Button.options().size(Button.Size.SMALL);
+    return row()
+        .gap(t.space().xs())
+        .align(Style.Align.CENTER)
+        .key("zoom")
+        .child(Label.label(Label.Variant.MUTED, Math.round(viewport.zoom() * 100) + " %")
+            .key("diagram-zoom"))
+        .child(Button.icon(GHOST, Symbol.SUBTRACT, "Zoom out", viewport::zoomOut, small))
+        .child(Button.icon(GHOST, Symbol.ADD, "Zoom in", viewport::zoomIn, small))
+        .child(button(GHOST, "Fit", viewport::fit, small));
   }
 
   private List<El> notices(State s) {
@@ -743,7 +897,8 @@ final class DiagramTab implements Tab {
           .child(Progress.spinner())
           .child(Label.label(Label.Variant.MUTED, reading));
     }
-    return ErDiagram.erDiagram(diagram, schemas, () -> layoutChanged(s), key -> openTable(s, key))
+    return ErDiagram.erDiagram(
+            diagram, schemas, () -> layoutChanged(s), key -> openTable(s, key), actions(s, t))
         .grow(1)
         .minSize(0, 0)
         .key("diagram-canvas");

@@ -8,7 +8,8 @@ import java.sql.SQLException;
  * The queries of a provider's own catalog. Each takes its names as parameters, in the order its
  * method says; those of tables and columns give a name and a kind, as {@code r} for a table, {@code
  * v} or {@code m} for a view and {@code f} for a foreign table, and those of columns the name, the
- * type, whether it may be NULL and its place in the primary key.
+ * type, whether it may be NULL, its place in the primary key and its default expression (or NULL
+ * for none, generated or identity columns).
  */
 public interface CatalogDialect {
 
@@ -49,7 +50,11 @@ public interface CatalogDialect {
    */
   String allTables();
 
-  /** The columns of the table in the schema or database named, in their order. */
+  /**
+   * The columns of the table in the schema or database named, in their order: name, type, whether
+   * it may be NULL, its place in the primary key and its default expression (or NULL for none,
+   * generated or identity columns).
+   */
   String columns();
 
   /** One row where the table in the schema or database named exists. */
@@ -84,4 +89,13 @@ public interface CatalogDialect {
    * unspecified referential action, as MariaDB and MySQL do.
    */
   boolean restrictIsNoAction();
+
+  /**
+   * A shorter alias of the provider's own for a column type that means the exact same type, such as
+   * {@code varchar(255)} for PostgreSQL's {@code character varying(255)}; returns {@code type}
+   * unchanged where the provider has no shorter alias.
+   */
+  default String shortType(String type) {
+    return type;
+  }
 }

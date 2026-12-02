@@ -138,12 +138,17 @@ public final class Catalog {
             }));
   }
 
-  /** The columns of the table or view, in their order, with their places in the primary key. */
+  /** The columns of the table or view, in their order, with their primary key and default. */
   public static List<Column> columns(Connection connection, Provider provider, Table table)
       throws CatalogException {
     requireConnectedTo(connection, provider, table.container().database());
-    Row<Column> column = rows ->
-        new Column(table, rows.getString(1), rows.getString(2), rows.getBoolean(3), rows.getInt(4));
+    Row<Column> column = rows -> new Column(
+        table,
+        rows.getString(1),
+        rows.getString(2),
+        rows.getBoolean(3),
+        rows.getInt(4),
+        rows.getString(5));
     var schema = table.container().name();
     var catalog = provider.dialect().catalog();
     var columns = query(connection, provider, catalog.columns(), column, schema, table.name());

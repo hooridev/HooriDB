@@ -27,6 +27,7 @@ public final class ConsoleStore {
 
   private static final String CONSOLES = "consoles";
   private static final String QUERY = "query";
+  private static final String DIAGRAM = "diagram";
   private static final String CONNECTION = "connection";
 
   private final JsonFile json;
@@ -53,7 +54,13 @@ public final class ConsoleStore {
     for (int i = 0; i < list.size(); i++) {
       var where = "console " + (i + 1);
       var node = list.get(i);
-      if (node.get(QUERY) != null) {
+      if (node.get(DIAGRAM) != null) {
+        if (node.get(QUERY) != null) {
+          throw json.unreadable(
+              "in " + where + ", both \"" + QUERY + "\" and \"" + DIAGRAM + "\" are set");
+        }
+        consoles.add(StoredConsole.ofDiagram(json.uuid(node, where, DIAGRAM)));
+      } else if (node.get(QUERY) != null) {
         var query = json.uuid(node, where, QUERY);
         var connection = node.get(CONNECTION) != null ? json.uuid(node, where, CONNECTION) : null;
         consoles.add(StoredConsole.ofQuery(query, connection));
@@ -77,7 +84,9 @@ public final class ConsoleStore {
     var list = root.putArray(CONSOLES);
     for (var console : consoles) {
       var object = list.addObject();
-      if (console.query() != null) {
+      if (console.diagram() != null) {
+        object.put(DIAGRAM, console.diagram().toString());
+      } else if (console.query() != null) {
         object.put(QUERY, console.query().toString());
         if (console.connection() != null) {
           object.put(CONNECTION, console.connection().toString());

@@ -39,8 +39,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
   private final ClientDialect client = new Client();
   private final FindDialect find = new Find();
 
-  MySqlFamily(boolean flagsHiddenIndexColumns, boolean functionalIndexExpressions) {
-    catalog = new Catalog(flagsHiddenIndexColumns, functionalIndexExpressions);
+  MySqlFamily(
+      boolean flagsHiddenIndexColumns,
+      boolean functionalIndexExpressions,
+      boolean nullDefaultAsText) {
+    catalog = new Catalog(flagsHiddenIndexColumns, functionalIndexExpressions, nullDefaultAsText);
   }
 
   @Override
@@ -428,10 +431,15 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
 
     private final boolean flagHiddenIndexColumns;
     private final boolean functionalIndexExpressions;
+    private final boolean nullDefaultAsText;
 
-    Catalog(boolean flagHiddenIndexColumns, boolean functionalIndexExpressions) {
+    Catalog(
+        boolean flagHiddenIndexColumns,
+        boolean functionalIndexExpressions,
+        boolean nullDefaultAsText) {
       this.flagHiddenIndexColumns = flagHiddenIndexColumns;
       this.functionalIndexExpressions = functionalIndexExpressions;
+      this.nullDefaultAsText = nullDefaultAsText;
     }
 
     @Override
@@ -483,7 +491,17 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     // connection ever creates temporary tables.
     @Override
     public String columns() {
-      return "SELECT c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE = 'YES', k.ORDINAL_POSITION"
+      // Generated columns carry their expression elsewhere, not as a default; MySQL's
+      // DEFAULT_GENERATED marks an expression default and stays. MariaDB reports no default on a
+      // nullable column as the text 'NULL' (while a string default 'NULL' is quoted as "'NULL'").
+      var emptyDefault =
+          nullDefaultAsText ? " OR CAST(c.COLUMN_DEFAULT AS BINARY) = CAST('NULL' AS BINARY)" : "";
+      return "SELECT c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE = 'YES', k.ORDINAL_POSITION,"
+          + " CASE WHEN UPPER(c.EXTRA) LIKE '%VIRTUAL GENERATED%'"
+          + " OR UPPER(c.EXTRA) LIKE '%STORED GENERATED%'"
+          + " OR UPPER(c.EXTRA) LIKE '%PERSISTENT GENERATED%'"
+          + emptyDefault
+          + " THEN NULL ELSE c.COLUMN_DEFAULT END"
           + " FROM information_schema.COLUMNS c"
           + " LEFT JOIN information_schema.KEY_COLUMN_USAGE k"
           // Exact names, as MariaDB's information_schema compares them regardless of case and
