@@ -241,14 +241,23 @@ class TableTabTest {
         frame
         type "13.49"
         frame
-        snap found
         """);
+    c.framesUntil(
+        app,
+        () -> tab(app).selection.row() == 10
+            && line(app.tree().dump(), "#count").contains("\"1 of 4+\""));
+    c.run(app, "snap found\n");
     String found = c.tree("found");
     assertTrue(found.contains("role=search label=\"Find\""), found);
     assertTrue(line(found, "#count").contains("\"1 of 4+\""), found);
     assertEquals(
         List.of(10, 3), List.of(tab(app).selection.row(), tab(app).selection.column()));
-    c.run(app, "key Enter\nframe\nsnap next\n");
+    c.run(app, "key Enter\nframe\n");
+    c.framesUntil(
+        app,
+        () -> tab(app).selection.row() != 10
+            && line(app.tree().dump(), "#count").contains("\"2 of 4+\""));
+    c.run(app, "snap next\n");
     assertEquals(170, tab(app).selection.row());
     assertTrue(line(c.tree("next"), "#count").contains("\"2 of 4+\""), c.tree("next"));
     assertEquals(

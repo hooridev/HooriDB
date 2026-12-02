@@ -303,6 +303,14 @@ class CatalogTreeTest {
     }
   }
 
+  // The kit's find searches for 10 ms of a frame and goes on in the next ones (GridFind), so on a
+  // slow machine a match or a count can take more frames than one.
+  void framesUntil(App<State> app, BooleanSupplier done) throws IOException {
+    for (int i = 0; i < 100 && !done.getAsBoolean(); i++) {
+      run(app, "frame\n");
+    }
+  }
+
   /** The drivers loaded and the passwords kept for this session, so that opening connects. */
   void ready(App<State> app, ConnectionProfile... profiles) throws Exception {
     downloaded();
