@@ -86,27 +86,18 @@ final class DiagramTab implements Tab {
   private boolean closed;
   private final State state;
 
-  private DiagramTab(
-      State state,
-      UUID id,
-      UUID diagramId,
-      String database,
-      String schema,
-      String tableName,
-      int depth,
-      Map<String, Workspace.Diagram.Pin> pins,
-      Workspace.Diagram.Mode mode,
-      Map<String, Workspace.Diagram.Mode> modes) {
+  /** A tab of the diagram, bound to its workspace entry where saved, else unsaved. */
+  private DiagramTab(State state, Workspace.Diagram from, boolean saved) {
     this.state = state;
-    this.id = id;
-    this.diagramId = diagramId;
-    this.database = database;
-    this.schema = schema;
-    this.tableName = tableName;
-    this.depth = depth;
-    this.pins.putAll(pins);
-    this.mode = mode;
-    this.modes.putAll(modes);
+    this.id = from.connection();
+    this.diagramId = saved ? from.id() : null;
+    this.database = from.database();
+    this.schema = from.schema();
+    this.tableName = from.table();
+    this.depth = from.depth();
+    this.pins.putAll(from.pins());
+    this.mode = from.mode();
+    this.modes.putAll(from.modes());
   }
 
   /** Whether an ER diagram can open for the table on this connection: SQL regular tables alone. */
@@ -160,15 +151,18 @@ final class DiagramTab implements Tab {
     }
     var tab = new DiagramTab(
         s,
-        id,
-        null,
-        db,
-        sch,
-        table.name(),
-        Neighborhood.DEFAULT_DEPTH,
-        Map.of(),
-        Workspace.Diagram.Mode.ALL,
-        Map.of());
+        new Workspace.Diagram(
+            UUID.randomUUID(),
+            table.name(),
+            id,
+            db,
+            sch,
+            table.name(),
+            Neighborhood.DEFAULT_DEPTH,
+            Map.of(),
+            Workspace.Diagram.Mode.ALL,
+            Map.of()),
+        false);
     s.tabs.add(group, group.tabs().size(), tab);
     tab.read(s);
     return group;
@@ -191,28 +185,23 @@ final class DiagramTab implements Tab {
     if (entry == null) {
       return null;
     }
+    var conn = entry.connection();
+    var profile = s.profile(conn);
+    boolean sql = profile != null && !profile.provider().keepsDocuments();
     var existing = s.diagramTab(diagramId);
     if (existing != null) {
       var in = s.tabs.groupOf(existing);
       s.tabs.select(in, in.tabs().indexOf(existing));
       s.raise(in);
+      // An open tab of a connection ended since reads again once Open connects it.
+      if (sql && !s.catalog.connected(conn) && !s.catalog.active(conn)) {
+        s.catalog.connect(s, conn);
+      }
       return in;
     }
-    var tab = new DiagramTab(
-        s,
-        entry.connection(),
-        entry.id(),
-        entry.database(),
-        entry.schema(),
-        entry.table(),
-        entry.depth(),
-        entry.pins(),
-        entry.mode(),
-        entry.modes());
+    var tab = new DiagramTab(s, entry, true);
     s.tabs.add(group, group.tabs().size(), tab);
-    var conn = entry.connection();
-    var profile = s.profile(conn);
-    if (profile != null && !profile.provider().keepsDocuments()) {
+    if (sql) {
       if (s.catalog.connected(conn)) {
         tab.read(s);
       } else if (!s.catalog.active(conn)) {
@@ -409,8 +398,17 @@ final class DiagramTab implements Tab {
       return;
     }
     s.saveDiagram(id, tableName, chosenName -> {
-      var saved = s.createSavedDiagram(
-          id, chosenName, database, schema, tableName, depth, pins, mode, modes);
+      var saved = s.createSavedDiagram(new Workspace.Diagram(
+          UUID.randomUUID(),
+          chosenName,
+          id,
+          database,
+          schema,
+          tableName,
+          depth,
+          pins,
+          mode,
+          modes));
       if (saved != null) {
         diagramId = saved.id();
       }
@@ -569,7 +567,7 @@ final class DiagramTab implements Tab {
   }
 
   private static Map<String, ErDiagram.Pin> erPins(Map<String, Workspace.Diagram.Pin> stored) {
-    var out = new LinkedHashMap<String, ErDiagram.Pin>(stored.size());
+    var out = LinkedHashMap.<String, ErDiagram.Pin>newLinkedHashMap(stored.size());
     stored.forEach((k, p) -> out.put(k, new ErDiagram.Pin(p.x(), p.y())));
     return out;
   }
@@ -583,7 +581,7 @@ final class DiagramTab implements Tab {
   }
 
   private static Map<String, ErDiagram.Mode> erModes(Map<String, Workspace.Diagram.Mode> stored) {
-    var out = new LinkedHashMap<String, ErDiagram.Mode>(stored.size());
+    var out = LinkedHashMap.<String, ErDiagram.Mode>newLinkedHashMap(stored.size());
     stored.forEach((k, m) -> out.put(k, erMode(m)));
     return out;
   }

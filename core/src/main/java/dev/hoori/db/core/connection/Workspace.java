@@ -147,11 +147,11 @@ public record Workspace(List<Workspace.Entry> entries) {
       Objects.requireNonNull(pins, "pins");
       Objects.requireNonNull(mode, "mode");
       Objects.requireNonNull(modes, "modes");
-      var copiedPins = new LinkedHashMap<String, Pin>(pins.size());
+      var copiedPins = LinkedHashMap.<String, Pin>newLinkedHashMap(pins.size());
       pins.forEach((k, v) ->
           copiedPins.put(Objects.requireNonNull(k, "pin key"), Objects.requireNonNull(v, "pin")));
       pins = Collections.unmodifiableMap(copiedPins);
-      var copiedModes = new LinkedHashMap<String, Mode>(modes.size());
+      var copiedModes = LinkedHashMap.<String, Mode>newLinkedHashMap(modes.size());
       modes.forEach((k, v) -> {
         var key = Objects.requireNonNull(k, "mode key");
         var val = Objects.requireNonNull(v, "mode");

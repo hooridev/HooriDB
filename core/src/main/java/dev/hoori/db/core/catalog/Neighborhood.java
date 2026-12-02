@@ -181,20 +181,25 @@ public record Neighborhood(
     ordered.sort(TABLE_ORDER);
 
     if (hop == 1) {
-      Map<TableId, Table> incoming = new LinkedHashMap<>();
-      for (var fk : startKeys) {
-        if (TableId.of(fk.referenced()).equals(startId)) {
-          var referrer = fk.table();
-          var id = TableId.of(referrer);
-          if (!seen.contains(id) && !outgoing.containsKey(id)) {
-            incoming.putIfAbsent(id, referrer);
-          }
-        }
-      }
-      var incomingOrdered = new ArrayList<>(incoming.values());
-      incomingOrdered.sort(TABLE_ORDER);
-      ordered.addAll(incomingOrdered);
+      ordered.addAll(incoming(startId, startKeys, seen, outgoing.keySet()));
     }
+    return ordered;
+  }
+
+  // The tables that refer to the start table, not yet seen nor referred to, sorted.
+  private static List<Table> incoming(
+      TableId startId, List<ForeignKey> startKeys, Set<TableId> seen, Set<TableId> outgoing) {
+    Map<TableId, Table> incoming = new LinkedHashMap<>();
+    for (var fk : startKeys) {
+      var id = TableId.of(fk.table());
+      if (TableId.of(fk.referenced()).equals(startId)
+          && !seen.contains(id)
+          && !outgoing.contains(id)) {
+        incoming.putIfAbsent(id, fk.table());
+      }
+    }
+    var ordered = new ArrayList<>(incoming.values());
+    ordered.sort(TABLE_ORDER);
     return ordered;
   }
 
@@ -232,7 +237,7 @@ public record Neighborhood(
   }
 
   private static Set<String> uniqueColumns(List<Column> columns, List<Index> indexes) {
-    var names = new HashSet<String>(columns.size());
+    var names = HashSet.<String>newHashSet(columns.size());
     for (var column : columns) {
       names.add(column.name());
     }

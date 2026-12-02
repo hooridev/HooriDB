@@ -313,10 +313,12 @@ class WorkspaceTest {
     // Invalid depth or non-finite pin is refused; unique id across all entry kinds.
     assertThrows(IllegalArgumentException.class, () -> new Pin(Double.NaN, 0));
     assertThrows(IllegalArgumentException.class, () -> new Pin(0, Double.POSITIVE_INFINITY));
+    var bad = UUID.randomUUID();
+    var connection = A.id();
     assertThrows(
         IllegalArgumentException.class,
         () -> new Workspace.Diagram(
-            UUID.randomUUID(), "Bad", A.id(), "shop", "", "t", 4, Map.of(), Mode.ALL, Map.of()));
+            bad, "Bad", connection, "shop", "", "t", 4, Map.of(), Mode.ALL, Map.of()));
     var dup = new Workspace.Diagram(
         A.id(), "Dup", A.id(), "shop", "", "t", 2, Map.of(), Mode.ALL, Map.of());
     var both = List.<Workspace.Entry>of(A, dup);

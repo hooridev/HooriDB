@@ -109,6 +109,7 @@ final class State {
   private String setAside;
   String saveError; // why the workspace could not be saved, or null
   private static final String IS_DELETED = " is deleted";
+  private static final String COPY = " (copy)";
   private boolean unsaved; // the workspace differs from what was last written
   Keyring keyring; // null while it is looked up
   private boolean lookingForKeyring;
@@ -390,8 +391,8 @@ final class State {
 
   /** A copy of the query under a new id, right after it. */
   void duplicateQuery(Workspace.Query query) {
-    var copy = new Workspace.Query(
-        UUID.randomUUID(), query.name() + " (copy)", query.text(), query.language());
+    var copy =
+        new Workspace.Query(UUID.randomUUID(), query.name() + COPY, query.text(), query.language());
     change(workspace.after(query.id(), copy));
     selected = new Node.Query(copy.id());
     persist();
@@ -517,25 +518,14 @@ final class State {
   }
 
   /** Creates a workspace ER diagram in its connection's folder, selects it and persists. */
-  Workspace.Diagram createSavedDiagram(
-      UUID connectionId,
-      String name,
-      String database,
-      String schema,
-      String table,
-      int depth,
-      Map<String, Workspace.Diagram.Pin> pins,
-      Workspace.Diagram.Mode mode,
-      Map<String, Workspace.Diagram.Mode> modes) {
-    var path = connectionId == null ? null : workspace.path(connectionId);
+  Workspace.Diagram createSavedDiagram(Workspace.Diagram diagram) {
+    var path = workspace.path(diagram.connection());
     UUID in = path == null || path.isEmpty() ? null : path.getLast().id();
     var at = folder(in) == null ? null : in;
-    var diagram = new Workspace.Diagram(
-        UUID.randomUUID(), name, connectionId, database, schema, table, depth, pins, mode, modes);
     change(revealing(workspace.into(at, diagram), diagram.id()));
     selected = new Node.Diagram(diagram.id());
     persist();
-    tell("Saved the ER diagram " + name + " to the workspace");
+    tell("Saved the ER diagram " + diagram.name() + " to the workspace");
     return diagram;
   }
 
@@ -577,7 +567,7 @@ final class State {
   void duplicateDiagram(Workspace.Diagram diagram) {
     var copy = new Workspace.Diagram(
         UUID.randomUUID(),
-        diagram.name() + " (copy)",
+        diagram.name() + COPY,
         diagram.connection(),
         diagram.database(),
         diagram.schema(),
@@ -762,7 +752,7 @@ final class State {
   void duplicate(ConnectionProfile profile) {
     var copy = new ConnectionProfile(
         UUID.randomUUID(),
-        name(profile) + " (copy)",
+        name(profile) + COPY,
         profile.provider(),
         profile.host(),
         profile.port(),

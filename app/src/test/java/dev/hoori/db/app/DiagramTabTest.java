@@ -165,8 +165,7 @@ class DiagramTabTest {
 
     // Switch back to depth 2: public.products returns with its pin and mode restored!
     c.run(app, "press role=radio label=\"2\"\nframe\n" + SETTLE + "frame\n");
-    assertEquals(new ErDiagram.Pin(320.0, 140.0), tab.diagram.pins().get(productsKey));
-    assertEquals(ErDiagram.Mode.COLLAPSED, tab.diagram.modes().get(productsKey));
+    assertKept(tab, productsKey);
 
     // Pressing a table card focuses the canvas and selects it; Space opens its rows tab.
     c.run(app, "press #public.orders\nframe\nkey Space\nframe\n" + SETTLE);
@@ -179,8 +178,14 @@ class DiagramTabTest {
         foundInPalette.stream().anyMatch(e -> ("diagram\0" + saved.id()).equals(e.key())),
         foundInPalette.toString());
 
-    // Closing the tab, disconnecting and reopening the saved diagram connects and restores layout.
+    // Disconnecting with the saved tab open and opening the diagram again connects it.
     var main = app.state().tabs.main().active();
+    c.run(app, menu("shop-prod", "Disconnect") + SETTLE);
+    DiagramTab.openSaved(app.state(), saved.id(), main);
+    c.run(app, SETTLE + SETTLE + "frame\n");
+    assertTrue(app.state().catalog.connected(SHOP.id()));
+
+    // Closing the tab, disconnecting and reopening the saved diagram connects and restores layout.
     app.state().tabs.close(main, main.tabs().indexOf(tab));
     c.run(app, menu("shop-prod", "Disconnect") + SETTLE);
     assertFalse(app.state().catalog.connected(SHOP.id()));
@@ -189,8 +194,7 @@ class DiagramTabTest {
     var reopened = diagramTab(app);
     assertTrue(app.state().catalog.connected(SHOP.id()));
     assertEquals(2, reopened.depth);
-    assertEquals(new ErDiagram.Pin(320.0, 140.0), reopened.diagram.pins().get(productsKey));
-    assertEquals(ErDiagram.Mode.COLLAPSED, reopened.diagram.modes().get(productsKey));
+    assertKept(reopened, productsKey);
 
     // Deleting the connection leaves the diagram in the workspace and its tab says the connection
     // is gone.
@@ -200,5 +204,11 @@ class DiagramTabTest {
     app.state().tabs.select(main, main.tabs().indexOf(reopened));
     c.run(app, "frame\nsnap diagram-gone\n");
     assertTrue(c.tree("diagram-gone").contains("Connection deleted"), c.tree("diagram-gone"));
+  }
+
+  /** The pin and the mode given to the products table, as kept. */
+  private static void assertKept(DiagramTab tab, String key) {
+    assertEquals(new ErDiagram.Pin(320.0, 140.0), tab.diagram.pins().get(key));
+    assertEquals(ErDiagram.Mode.COLLAPSED, tab.diagram.modes().get(key));
   }
 }
