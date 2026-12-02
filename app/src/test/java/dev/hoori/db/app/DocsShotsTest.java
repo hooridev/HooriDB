@@ -1330,4 +1330,35 @@ class DocsShotsTest {
         "typescript-types-options",
         look);
   }
+
+  /** The shop with its foreign keys and a few indexes, for the ER diagram. */
+  static final String KEYED_OUTLINE = SHOP_OUTLINE
+      .replace(
+          "newsletter: boolean\n",
+          "newsletter: boolean\n      #customers_email_key (email) unique\n")
+      .replace("*product_id: integer", "*product_id: integer > products.id")
+      .replace("*order_id: bigint", "*order_id: bigint > orders.id on delete cascade")
+      .replace("      product_id: integer\n", "      product_id: integer > products.id\n")
+      .replace(
+          "customer_id: integer\n      status: text",
+          "customer_id: integer > customers.id\n      status: text")
+      .replace(
+          "currency: character(3)\n",
+          "currency: character(3)\n      #orders_customer_idx (customer_id)\n")
+      .replace(
+          "order_id: bigint\n      issued_at",
+          "order_id: bigint > public.orders.id\n      issued_at")
+      .replace("invoice_id: bigint", "invoice_id: bigint > invoices.id");
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void erDiagram(String look) throws Exception {
+    servers.serve(PROD, Provider.POSTGRESQL, "17.2", KEYED_OUTLINE);
+    var app = app(look);
+    shot(
+        app,
+        START + SHOP_TREE + menu("orders", DiagramTab.TITLE) + SETTLE + "advance 1\nframe\n",
+        "er-diagram",
+        look);
+  }
 }

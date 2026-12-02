@@ -1,0 +1,51 @@
+---
+title: ER diagrams
+description: See a table with the tables around it, joined by their foreign keys, and keep the diagram in Workspace.
+---
+
+An ER diagram shows a table, the tables it refers to and the tables that refer to it, each as a card with its columns and indexes, joined by lines for their foreign keys. HooriDB reads them from the database each time the diagram opens. You can keep a diagram in [Workspace](/docs/features/workspace) like a [query](/docs/features/saved-queries), with the tables where you put them. This works on PostgreSQL, MySQL and MariaDB.
+
+<Shot
+  name="er-diagram"
+  alt="An ER diagram of the orders table with customers, order_items, products and billing's invoices around it, joined by crow's-foot lines"
+/>
+
+## Open a diagram
+
+- Right-click a table in Workspace and choose **ER diagram**.
+- Select a table, or have its rows tab in front, and choose **File > ER diagram**, or run **ER diagram** from the [command palette](/docs/features/command-palette).
+
+Views, PostgreSQL's foreign tables and MongoDB collections have no foreign keys of their own, so they have no diagram. Choosing the same table again goes to the tab that is already open.
+
+## Which tables it shows
+
+- **Depth 1:** the tables the start table refers to, and the tables that refer to it.
+- **Depth 2 and 3:** also the tables that those refer to, one step further each. Tables that refer to them are not added, so a table that many others point at, such as `customers`, brings them in only when you start from it.
+
+Choose the depth above the diagram; it starts at 2. A diagram holds at most 50 tables. Where there are more, the nearest come first, and the note below the diagram says how many were left out.
+
+Tables of other schemas (PostgreSQL) or other databases (MySQL, MariaDB) come along where a key leads to them, each in a frame of its own. A table HooriDB may not read is left out and named.
+
+## Read the diagram
+
+- A key icon marks the primary key, a link icon a column of a foreign key, `UQ` a column that a unique index covers alone, and `?` after the type a column that may be NULL.
+- The indexes of a table follow its columns, with `UQ` where they are unique.
+- A line runs from a foreign key's column to the column it refers to. At the referring end a crow's foot means many rows, a bar one row; at the other end `o|` means the key may be NULL.
+- Press a table to select it: its lines stand out and the tables it is not joined to fade.
+- Double-click a table, or select it and press `Space`, to open its rows in a tab.
+
+Use **All columns**, **Keys only** and **Collapsed** to show more or less of every table, or the arrow in a table's header for that table alone. Drag a table to put it somewhere; it stays there. **Arrange** places the tables you did not move, **Arrange all** places all of them anew, and **Fit** brings all of them into view. **Refresh** reads the tables again, for example after a table changed.
+
+The diagram reads on a connection of its own, which only reads, as Workspace's does.
+
+## Keep a diagram in Workspace
+
+Press **Save to workspace…**, enter a **Name** and press **Save**. The diagram goes into the folder of its connection.
+
+- From then on the diagram keeps its depth, where you put its tables and how much of each one shows, as you change them.
+- It stays bound to its connection. Opening it connects the connection where it is not connected yet.
+- Each time it opens, HooriDB reads the tables anew: a new foreign key brings its table in, and a dropped table is gone. If the start table is gone, the tab says so.
+- Right-click it for **Open**, **Rename…**, **Duplicate**, **Move to…** and **Delete…**, or drag it into another folder. The command palette finds it by name.
+- Deleting its connection leaves the diagram in Workspace; its tab then says that the connection is gone.
+
+Diagram tabs do not reopen at the next start; open them again from Workspace.
