@@ -190,6 +190,14 @@ final class AgentQueries {
       Consumer<QueryRun> onDone) {
     if (outcome.connectionLost()) {
       closeLane(s, readLanes, key);
+      if (outcome instanceof AgentQuery.Outcome.Rows) { // the read went well, its rollback not
+        s.notice(
+            live.profile.name(),
+            null,
+            "An agent's read session could not roll back after its query and was closed.",
+            true,
+            null);
+      }
     }
     switch (outcome) {
       case AgentQuery.Outcome.Refused(var msg) ->
