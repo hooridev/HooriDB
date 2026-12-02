@@ -2319,37 +2319,40 @@ final class Agents implements Guard.Guarded {
     req.runningWrite = AgentWrites.execute(s, ws, req.database, req.statement, masked, run -> {
       req.runningWrite = null;
       if (req.state == RequestState.RUNNING) {
-        if (req.timedOut) {
-          long seconds = Math.max(1L, queryTimeout.toSeconds());
-          recordAction(s, req, "Timed out", -1, -1, false, queryTimeout, null);
-          // A loss that came with the timeout is not hidden behind it.
-          String loss = run.loss() == null ? "" : " " + run.loss();
-          finishRequest(
-              s,
-              req,
-              McpTools.ToolResult.error(
-                  "Statement timed out after " + seconds + " seconds." + loss));
-          return;
-        }
-        ActionRows rowsData = run.fields() == null || run.fields().isEmpty()
-            ? null
-            : new ActionRows(run.fields(), run.rows());
-        var action = recordAction(
-            s,
-            req,
-            run.outcomeLabel(),
-            run.rowCount(),
-            run.affectedRows(),
-            run.truncated(),
-            run.duration(),
-            rowsData);
-        if (action != null) {
-          action.warnings = run.warnings();
-        }
-        finishRequest(s, req, run.result());
+        executeDone(s, req, run);
       }
     });
     scheduleExecuteTimeout(s, req);
+  }
+
+  private void executeDone(State s, AgentRequest req, AgentWrites.ExecuteRun run) {
+    if (req.timedOut) {
+      long seconds = Math.max(1L, queryTimeout.toSeconds());
+      recordAction(s, req, "Timed out", -1, -1, false, queryTimeout, null);
+      // A loss that came with the timeout is not hidden behind it.
+      String loss = run.loss() == null ? "" : " " + run.loss();
+      finishRequest(
+          s,
+          req,
+          McpTools.ToolResult.error("Statement timed out after " + seconds + " seconds." + loss));
+      return;
+    }
+    ActionRows rowsData = run.fields() == null || run.fields().isEmpty()
+        ? null
+        : new ActionRows(run.fields(), run.rows());
+    var action = recordAction(
+        s,
+        req,
+        run.outcomeLabel(),
+        run.rowCount(),
+        run.affectedRows(),
+        run.truncated(),
+        run.duration(),
+        rowsData);
+    if (action != null) {
+      action.warnings = run.warnings();
+    }
+    finishRequest(s, req, run.result());
   }
 
   private void startCommitRun(State s, AgentRequest req, AgentWrites.WriteSession ws) {
