@@ -282,10 +282,16 @@ class DiagramTabTest {
 
     // Cancelling a refresh of an already-loaded diagram restores the previous diagram.
     var refreshGate = c.servers.hold("columns " + PG + "/shop.public.orders");
-    c.run(
-        app,
-        "press role=tab label=\"shop-prod: ER diagram of orders\"\nframe\nadvance 1\nframe\n"
-            + "press role=button label=\"Refresh\"\nframe\nadvance 1\nframe\n");
+    c.run(app, """
+        press role=tab label="shop-prod: ER diagram of orders"
+        frame
+        advance 1
+        frame
+        press role=button label="Refresh"
+        frame
+        advance 1
+        frame
+        """);
     assertNotNull(ordersTab.asked);
     c.run(app, "press role=button label=\"Cancel\"\nframe\nadvance 1\nframe\nsnap kept\n");
     refreshGate.countDown();

@@ -77,6 +77,7 @@ final class DiagramTab implements Tab {
       ErStyle.DEFAULT.readable());
 
   private static final int NAMED_OMITTED = 10;
+  private static final String TABLES = " tables";
   private static final String PNG = ".png";
   private static final String GONE_TITLE = "Connection deleted";
   private static final String GONE_TEXT =
@@ -1043,7 +1044,7 @@ final class DiagramTab implements Tab {
       int limit = wholeContainer() ? Neighborhood.CONTAINER_LIMIT : Neighborhood.LIMIT;
       list.add(Callout.callout(
               Callout.Kind.INFO,
-              "Showing " + found.members().size() + " tables",
+              "Showing " + found.members().size() + TABLES,
               "Reached the limit of "
                   + limit
                   + " tables. Left out: "
@@ -1083,7 +1084,7 @@ final class DiagramTab implements Tab {
 
   private String progressText() {
     return "Read " + progressRead + " of " + progressTotal
-        + (progressTotal == 1 ? " table" : " tables");
+        + (progressTotal == 1 ? " table" : TABLES);
   }
 
   private El body(State s, Theme t) {
@@ -1144,7 +1145,7 @@ final class DiagramTab implements Tab {
     }
     int count = found.members().size();
     var text = new StringBuilder();
-    text.append(count).append(count == 1 ? " table" : " tables");
+    text.append(count).append(count == 1 ? " table" : TABLES);
     if (!wholeContainer()) {
       text.append(" · depth ").append(found.depth());
     }
