@@ -63,6 +63,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     private static final String TABLE = "table";
     private static final String TEMPORARY = "temporary";
     private static final String COLON = ":";
+    private static final String START = "start";
     private static final Set<String> REPLICATION_TARGETS =
         Set.of("replica", "slave", "group_replication", "all");
     private static final Set<String> COMPOUND_STARTERS =
@@ -100,7 +101,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       }
       return switch (first) {
         case "begin" -> !second.equals("not") || controlsWithin(words);
-        case "start" -> second.equals("transaction");
+        case START -> second.equals("transaction");
         case "commit", "xa" -> true;
         case "rollback" -> !words.contains("to");
         case "set" -> assignsAutocommit(words);
@@ -116,7 +117,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
           case "commit", "xa" -> true;
           // ROLLBACK [WORK] TO a savepoint leaves the transaction open.
           case "rollback" -> !next.equals("to") && !(next.equals("work") && after.equals("to"));
-          case "start" -> next.equals("transaction");
+          case START -> next.equals("transaction");
           default -> assigns(words, i);
         };
         if (controls) {
@@ -242,7 +243,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         case "reset" -> !second.equals("persist");
         case "purge" -> second.equals("binary") || second.equals("master");
         case "change" -> second.equals("master") || second.equals("replication");
-        case "start", "stop" -> REPLICATION_TARGETS.contains(second);
+        case START, "stop" -> REPLICATION_TARGETS.contains(second);
         default -> false;
       };
     }

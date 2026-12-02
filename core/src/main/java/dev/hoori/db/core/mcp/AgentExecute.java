@@ -32,8 +32,8 @@ public final class AgentExecute {
   /** MariaDB and MySQL warning code when non-transactional tables could not be rolled back. */
   public static final int NOT_ROLLED_BACK = 1196;
 
-  public static final String COMMIT = "COMMIT";
-  public static final String ROLLBACK = "ROLLBACK";
+  public static final String COMMIT_SQL = "COMMIT";
+  public static final String ROLLBACK_SQL = "ROLLBACK";
   public static final String UNVERIFIABLE_AUTOCOMMIT =
       "Cannot verify the session's auto-commit state; refusing to execute without a confirmed"
           + " manual transaction.";

@@ -1824,7 +1824,7 @@ class AgentsTest {
       assertTrue(
           s.statements.entries().stream()
               .anyMatch(e -> e.sent().purpose() == Purpose.TRANSACTION
-                  && AgentExecute.COMMIT.equals(e.sent().text())),
+                  && AgentExecute.COMMIT_SQL.equals(e.sent().text())),
           "COMMIT must log under Purpose.TRANSACTION");
       assertEquals(0, s.agents.openTransactionCount());
 
@@ -1983,7 +1983,7 @@ class AgentsTest {
           OPENED + "press #approve-request-" + ex4Req + "\n" + AWAIT_FRAME, rig.app, rig.out);
       assertFalse(awaitDone(rig, session, ex4).at(POINTER_IS_ERROR).asBoolean());
 
-      rig.servers.statement(AgentExecute.COMMIT, List.of(Failure.connectionLost()));
+      rig.servers.statement(AgentExecute.COMMIT_SQL, List.of(Failure.connectionLost()));
       var lostCommit = json(call2026(s, McpProtocol.TOOL_COMMIT, connArgs(session, pg.id())));
       int lostReq = lostCommit.at(POINTER_REQUEST).intValue();
       Script.run(

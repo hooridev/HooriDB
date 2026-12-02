@@ -80,13 +80,7 @@ final class Tokens {
       int start = from + piece.start();
       int next = k + 1;
       switch (piece.kind()) {
-        case STRING -> {
-          // left out, but for a name in double quotes where the reading takes them for one
-          if (reading.quotedNames() && sql.charAt(start) == '"') {
-            tokens.add(new Token(
-                sql.substring(start, from + piece.end()), start, from + piece.end(), depth, true));
-          }
-        }
+        case STRING -> quotedName(tokens, sql, from, piece, reading, depth);
         case COMMENT -> depth = comment(tokens, sql, from, piece, provider, reading, depth);
         case QUOTED ->
           tokens.add(new Token(
@@ -105,6 +99,21 @@ final class Tokens {
       k = next;
     }
     return depth;
+  }
+
+  // Leaves a string out, but for a name in double quotes where the reading takes them for one.
+  private static void quotedName(
+      List<Token> tokens,
+      String sql,
+      int from,
+      Statements.Piece piece,
+      Reading reading,
+      int depth) {
+    int start = from + piece.start();
+    if (reading.quotedNames() && sql.charAt(start) == '"') {
+      tokens.add(new Token(
+          sql.substring(start, from + piece.end()), start, from + piece.end(), depth, true));
+    }
   }
 
   // Adds the code of the comment where it is executable; the depth after it.

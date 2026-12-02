@@ -456,7 +456,7 @@ final class AgentWrites {
         + earlier
         + (earlier == 1 ? " earlier statement is" : " earlier statements are")
         + " lost.";
-    s.notice(connectionName(s, ws.connectionId), AgentExecute.ROLLBACK, loss, true, null);
+    s.notice(connectionName(s, ws.connectionId), AgentExecute.ROLLBACK_SQL, loss, true, null);
     var failed =
         ExecuteRun.failed(run.result().text() + " " + loss, run.outcomeLabel(), run.duration());
     return new ExecuteRun(
@@ -667,7 +667,7 @@ final class AgentWrites {
   private static String endSql(State s, UUID connectionId, boolean commit) {
     var profile = s.profile(connectionId);
     if (profile == null) {
-      return commit ? AgentExecute.COMMIT : AgentExecute.ROLLBACK;
+      return commit ? AgentExecute.COMMIT_SQL : AgentExecute.ROLLBACK_SQL;
     }
     return AgentExecute.endSql(profile.provider(), commit);
   }
@@ -713,7 +713,7 @@ final class AgentWrites {
       return;
     }
     var portion = finished.portion();
-    postWarnings(s, connName, AgentExecute.COMMIT, live, portion.messages());
+    postWarnings(s, connName, AgentExecute.COMMIT_SQL, live, portion.messages());
     var failure = AgentExecute.firstFailure(portion);
     if (failure != null) {
       onCommitFailed(s, ws, sameLane, connName, live, failure, finished, onDone);
@@ -752,7 +752,7 @@ final class AgentWrites {
       default -> {
         s.notice(
             connName,
-            AgentExecute.COMMIT,
+            AgentExecute.COMMIT_SQL,
             "Commit was not sent: the server did not confirm that an agent transaction is open.",
             true,
             null);
@@ -783,7 +783,7 @@ final class AgentWrites {
       String notice =
           "Commit outcome is uncertain: the connection was lost while committing an agent"
               + " transaction. What it wrote may have taken effect.";
-      s.notice(connName, AgentExecute.COMMIT, notice, true, null);
+      s.notice(connName, AgentExecute.COMMIT_SQL, notice, true, null);
       onDone.accept(new EndRun(
           McpTools.ToolResult.error(
               "Commit outcome is uncertain: the connection was lost while committing. Do not"
@@ -802,7 +802,7 @@ final class AgentWrites {
       }
     }
     String detail = formatFailure(live, failure);
-    s.notice(connName, AgentExecute.COMMIT, "Agent commit failed: " + detail, true, null);
+    s.notice(connName, AgentExecute.COMMIT_SQL, "Agent commit failed: " + detail, true, null);
     onDone.accept(new EndRun(
         McpTools.ToolResult.error(detail), OUTCOME_FAILED, finished.took(), false, false));
   }
@@ -826,7 +826,7 @@ final class AgentWrites {
       }
     }
     String detail = formatException(live, error, "Commit failed.");
-    s.notice(connName, AgentExecute.COMMIT, "Agent commit failed: " + detail, true, null);
+    s.notice(connName, AgentExecute.COMMIT_SQL, "Agent commit failed: " + detail, true, null);
     onDone.accept(new EndRun(
         McpTools.ToolResult.error(detail),
         lost ? OUTCOME_UNCERTAIN : OUTCOME_FAILED,
@@ -873,7 +873,7 @@ final class AgentWrites {
     boolean sameLane = ws.laneSession == ranSession;
     String connName = connectionName(s, ws.connectionId);
     var portion = finished.portion();
-    postWarnings(s, connName, AgentExecute.ROLLBACK, live, portion.messages());
+    postWarnings(s, connName, AgentExecute.ROLLBACK_SQL, live, portion.messages());
     var failure = AgentExecute.firstFailure(portion);
     if (failure != null) {
       if (finished.connectionLost()) {
@@ -882,7 +882,7 @@ final class AgentWrites {
         }
         String msg =
             "The connection was lost while rolling back; the server rolls back uncommitted work.";
-        s.notice(connName, AgentExecute.ROLLBACK, msg, false, null);
+        s.notice(connName, AgentExecute.ROLLBACK_SQL, msg, false, null);
         onDone.accept(new EndRun(
             McpTools.ToolResult.error(msg), OUTCOME_FAILED, finished.took(), true, false));
         return;
@@ -895,7 +895,7 @@ final class AgentWrites {
         }
       }
       String detail = formatFailure(live, failure);
-      s.notice(connName, AgentExecute.ROLLBACK, "Agent rollback failed: " + detail, true, null);
+      s.notice(connName, AgentExecute.ROLLBACK_SQL, "Agent rollback failed: " + detail, true, null);
       onDone.accept(new EndRun(
           McpTools.ToolResult.error(detail), OUTCOME_FAILED, finished.took(), false, false));
       return;
@@ -933,7 +933,7 @@ final class AgentWrites {
       }
     }
     String detail = formatException(live, error, "Rollback failed.");
-    s.notice(connName, AgentExecute.ROLLBACK, "Agent rollback failed: " + detail, !lost, null);
+    s.notice(connName, AgentExecute.ROLLBACK_SQL, "Agent rollback failed: " + detail, !lost, null);
     onDone.accept(
         new EndRun(McpTools.ToolResult.error(detail), OUTCOME_FAILED, Duration.ZERO, lost, false));
   }
@@ -987,7 +987,7 @@ final class AgentWrites {
                 if (ok && statements > 0) { // the user hears of the writes that ended with it
                   s.notice(
                       connName,
-                      AgentExecute.ROLLBACK,
+                      AgentExecute.ROLLBACK_SQL,
                       "An agent's session ended; its open transaction of "
                           + statements
                           + (statements == 1 ? " statement" : " statements")
@@ -1006,7 +1006,7 @@ final class AgentWrites {
                 String detail = formatException(live, error, "Rollback failed.");
                 s.notice(
                     connName,
-                    AgentExecute.ROLLBACK,
+                    AgentExecute.ROLLBACK_SQL,
                     "Agent rollback failed: " + detail,
                     !lost,
                     null);
@@ -1052,7 +1052,7 @@ final class AgentWrites {
       State s, UUID connId, String connName, CatalogTree.Session laneSession) {
     s.notice(
         connName,
-        AgentExecute.ROLLBACK,
+        AgentExecute.ROLLBACK_SQL,
         "The end of an agent transaction is in doubt: rolling it back did not end within "
             + TEARDOWN.toSeconds()
             + " seconds, so its connection was given up. The server rolls back what was not"
@@ -1078,7 +1078,8 @@ final class AgentWrites {
     if (finished.portion() == null) {
       return true;
     }
-    postWarnings(s, connName, AgentExecute.ROLLBACK, live, finished.portion().messages());
+    postWarnings(
+        s, connName, AgentExecute.ROLLBACK_SQL, live, finished.portion().messages());
     var failure = AgentExecute.firstFailure(finished.portion());
     if (failure == null) {
       return true;
@@ -1086,7 +1087,7 @@ final class AgentWrites {
     if (finished.connectionLost()) {
       s.notice(
           connName,
-          AgentExecute.ROLLBACK,
+          AgentExecute.ROLLBACK_SQL,
           "The connection was lost while rolling back an agent transaction; the server rolls back"
               + " uncommitted work.",
           false,
@@ -1094,7 +1095,7 @@ final class AgentWrites {
       return true;
     }
     String detail = formatFailure(live, failure);
-    s.notice(connName, AgentExecute.ROLLBACK, "Agent rollback failed: " + detail, true, null);
+    s.notice(connName, AgentExecute.ROLLBACK_SQL, "Agent rollback failed: " + detail, true, null);
     return false;
   }
 

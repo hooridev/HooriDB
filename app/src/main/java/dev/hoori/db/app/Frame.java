@@ -1168,9 +1168,11 @@ final class Frame {
       return "A file that runs in one transaction holds uncommitted work";
     }
     var alike = run || agentTx > 0 ? null : alike(n, consoles, tables, routines, views, copies);
-    if (alike != null) {
-      return alike;
-    }
+    return alike != null ? alike : mixed(n, run, agentTx);
+  }
+
+  // What tabs of several kinds, a file's run and agent transactions at stake say together.
+  private static String mixed(int n, boolean run, int agentTx) {
     var parts = new ArrayList<String>(3);
     if (n > 0) {
       parts.add(n + (n == 1 ? " tab" : " tabs"));

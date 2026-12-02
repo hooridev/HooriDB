@@ -104,7 +104,7 @@ final class AgentsTab implements Tab {
     if (!(s.guard.pending instanceof Guard.Pending.Question asked) || asked.tab() != agents) {
       return null;
     }
-    var scope = Agents.scopeOf(s, asked.owner());
+    var scope = Agents.scopeOf(s, asked.owner()).orElse(null);
     int count = Math.max(1, agents.openTransactionCount(scope));
     boolean busy = agents.hasRunningWrite(scope);
     String title = count == 1 ? "Roll back agent transaction?" : "Roll back agent transactions?";

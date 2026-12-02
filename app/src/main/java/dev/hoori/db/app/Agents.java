@@ -34,6 +34,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -740,28 +741,27 @@ final class Agents implements Guard.Guarded {
   }
 
   /**
-   * The connection ids affected by a {@link Guard} owner, or {@code null} when the act affects all
+   * The connection ids affected by a {@link Guard} owner, or empty when the act affects all
    * connections (Exit, turning the MCP server off, Regenerate).
    */
-  static Set<UUID> scopeOf(State s, Object owner) {
+  static Optional<Set<UUID>> scopeOf(State s, Object owner) {
     if (owner == Guard.EXIT || SERVER_OFF_ACT.equals(owner) || REGENERATE_ACT.equals(owner)) {
-      return null;
+      return Optional.empty();
     }
     if (owner instanceof Guard.Act(var _, var target)) {
       if (target instanceof UUID id) {
         var folder = s.folder(id);
         if (folder != null) {
-          return folder.connections().stream()
-              .map(ConnectionProfile::id)
-              .collect(Collectors.toSet());
+          return Optional.of(
+              folder.connections().stream().map(ConnectionProfile::id).collect(Collectors.toSet()));
         }
-        return Set.of(id);
+        return Optional.of(Set.of(id));
       }
       if (target instanceof ConnectionDialog dialog) {
-        return Set.of(dialog.connectionId());
+        return Optional.of(Set.of(dialog.connectionId()));
       }
     }
-    return null;
+    return Optional.empty();
   }
 
   /**
@@ -770,19 +770,11 @@ final class Agents implements Guard.Guarded {
    * and continue the guarded act once all rollbacks succeed.
    */
   void confirmGuard(State s, Guard.Pending.Question asked) {
-    var scope = scopeOf(s, asked.owner());
+    var scope = scopeOf(s, asked.owner()).orElse(null);
     rejectPendingInScope(s, scope, "The operation was cancelled by HooriDB.");
     s.guard.pending =
         new Guard.Pending.Locked(asked.owner(), "Rolling back agent transactions", scope);
-    var affected = new ArrayList<AgentWrites.WriteSession>();
-    for (var session : sessions) {
-      for (var ws : List.copyOf(session.writes.values())) {
-        if (ws.atStake() && (scope == null || scope.contains(ws.connectionId))) {
-          affected.add(ws);
-          session.writes.remove(ws.connectionId);
-        }
-      }
-    }
+    var affected = takeAtStake(scope);
     if (affected.isEmpty()) {
       s.guard.drop(asked.owner());
       asked.then().run();
@@ -802,18 +794,36 @@ final class Agents implements Guard.Guarded {
     var failed = new AtomicBoolean();
     for (var ws : affected) {
       AgentWrites.rollBackAndClose(s, ws, ok -> {
-        if (!ok) {
+        if (!Boolean.TRUE.equals(ok)) {
           failed.set(true);
         }
         if (remaining.decrementAndGet() == 0) {
-          s.guard.drop(asked.owner());
-          if (failed.get()) {
-            s.tell("Rolling back an agent transaction failed. See Notices.");
-          } else {
-            asked.then().run();
-          }
+          rolledBack(s, asked, failed.get());
         }
       });
+    }
+  }
+
+  /** Takes out of their sessions the write sessions in scope (all where null) with work at stake. */
+  private List<AgentWrites.WriteSession> takeAtStake(Set<UUID> scope) {
+    var affected = new ArrayList<AgentWrites.WriteSession>();
+    for (var session : sessions) {
+      for (var ws : List.copyOf(session.writes.values())) {
+        if (ws.atStake() && (scope == null || scope.contains(ws.connectionId))) {
+          affected.add(ws);
+          session.writes.remove(ws.connectionId);
+        }
+      }
+    }
+    return affected;
+  }
+
+  private static void rolledBack(State s, Guard.Pending.Question asked, boolean failed) {
+    s.guard.drop(asked.owner());
+    if (failed) {
+      s.tell("Rolling back an agent transaction failed. See Notices.");
+    } else {
+      asked.then().run();
     }
   }
 
@@ -919,7 +929,7 @@ final class Agents implements Guard.Guarded {
     return switch (s.guard.pending) {
       case null -> false;
       case Guard.Pending.Locked locked -> locked.scope() == null;
-      case Guard.Pending.Question q -> scopeOf(s, q.owner()) == null;
+      case Guard.Pending.Question q -> scopeOf(s, q.owner()).isEmpty();
     };
   }
 
@@ -945,7 +955,7 @@ final class Agents implements Guard.Guarded {
   }
 
   private static boolean questionPauses(State s, Guard.Pending.Question q, UUID id) {
-    var scope = scopeOf(s, q.owner());
+    var scope = scopeOf(s, q.owner()).orElse(null);
     if (scope == null || scope.contains(id)) {
       return true;
     }
@@ -960,53 +970,58 @@ final class Agents implements Guard.Guarded {
    */
   void revoke(State s, UUID connectionId, String reason) {
     pausedConnections.remove(connectionId);
-    for (var req : List.copyOf(waiting)) {
-      if (connectionId.equals(req.connectionId)) {
-        waiting.remove(req);
-        finishRequest(s, req, McpTools.ToolResult.error(reason));
-      }
-    }
-    for (var req : List.copyOf(connecting)) {
-      if (connectionId.equals(req.connectionId)) {
-        connecting.remove(req);
-        finishRequest(s, req, McpTools.ToolResult.error(reason));
-      }
-    }
+    withdraw(s, waiting, connectionId, reason);
+    withdraw(s, connecting, connectionId, reason);
     boolean lost = "The connection was lost.".equals(reason);
     for (var session : sessions) {
-      session.approvedConnections.remove(connectionId);
-      session.readGrants.remove(connectionId);
-      AgentQueries.closeForConnection(s, session.readLanes, connectionId);
-      var ws = session.writes.remove(connectionId);
-      if (ws != null) {
-        if (lost) {
-          AgentWrites.closeWithoutRollback(s, ws);
-        } else {
-          AgentWrites.rollBackAndClose(s, ws, null);
-        }
-      }
-      var active = session.activeRequest;
-      if (active != null && connectionId.equals(active.connectionId)) {
-        boolean isWrite = active.kind == RequestKind.EXECUTE || active.kind == RequestKind.COMMIT;
-        if (!isWrite) {
-          if (active.state == RequestState.RUNNING) { // it was sent: the tab keeps its end
-            recordAction(s, active, OUTCOME_REVOKED, -1, -1, false, elapsed(active), null);
-          }
-          cancelRunningRead(active);
-          finishRequest(s, active, McpTools.ToolResult.error(reason));
-        }
-      }
-      // What it read and the agent has not fetched yet is no more to be had; why it failed still
-      // is, and so is what a write, commit or rollback came to, which the agent must learn.
-      session
-          .requests
-          .values()
-          .removeIf(r -> connectionId.equals(r.connectionId)
-              && r.kind != RequestKind.EXECUTE
-              && r.kind != RequestKind.COMMIT
-              && r.outcome.isDone()
-              && !r.outcome.join().isError());
+      revokeIn(s, session, connectionId, reason, lost);
     }
+  }
+
+  /** Finishes with {@code reason} and takes out of {@code requests} those of the connection. */
+  private void withdraw(State s, List<AgentRequest> requests, UUID connectionId, String reason) {
+    for (var req : List.copyOf(requests)) {
+      if (connectionId.equals(req.connectionId)) {
+        requests.remove(req);
+        finishRequest(s, req, McpTools.ToolResult.error(reason));
+      }
+    }
+  }
+
+  private void revokeIn(
+      State s, AgentSession session, UUID connectionId, String reason, boolean lost) {
+    session.approvedConnections.remove(connectionId);
+    session.readGrants.remove(connectionId);
+    AgentQueries.closeForConnection(s, session.readLanes, connectionId);
+    var ws = session.writes.remove(connectionId);
+    if (ws != null) {
+      if (lost) {
+        AgentWrites.closeWithoutRollback(s, ws);
+      } else {
+        AgentWrites.rollBackAndClose(s, ws, null);
+      }
+    }
+    var active = session.activeRequest;
+    if (active != null
+        && connectionId.equals(active.connectionId)
+        && active.kind != RequestKind.EXECUTE
+        && active.kind != RequestKind.COMMIT) {
+      if (active.state == RequestState.RUNNING) { // it was sent: the tab keeps its end
+        recordAction(s, active, OUTCOME_REVOKED, -1, -1, false, elapsed(active), null);
+      }
+      cancelRunningRead(active);
+      finishRequest(s, active, McpTools.ToolResult.error(reason));
+    }
+    // What it read and the agent has not fetched yet is no more to be had; why it failed still
+    // is, and so is what a write, commit or rollback came to, which the agent must learn.
+    session
+        .requests
+        .values()
+        .removeIf(r -> connectionId.equals(r.connectionId)
+            && r.kind != RequestKind.EXECUTE
+            && r.kind != RequestKind.COMMIT
+            && r.outcome.isDone()
+            && !r.outcome.join().isError());
   }
 
   /** The connection's Live was replaced, as by Try again: its agents' sessions roll back and close. */
@@ -1685,8 +1700,8 @@ final class Agents implements Guard.Guarded {
         RequestKind.COMMIT,
         null,
         ws.pinnedDatabase,
-        AgentExecute.COMMIT,
-        AgentExecute.COMMIT,
+        AgentExecute.COMMIT_SQL,
+        AgentExecute.COMMIT_SQL,
         0,
         transportSessionId,
         transportRequestId,
@@ -1762,8 +1777,8 @@ final class Agents implements Guard.Guarded {
         RequestKind.COMMIT, // completed directly without approval card
         null,
         ws == null ? null : ws.pinnedDatabase,
-        AgentExecute.ROLLBACK,
-        AgentExecute.ROLLBACK,
+        AgentExecute.ROLLBACK_SQL,
+        AgentExecute.ROLLBACK_SQL,
         0,
         transportSessionId,
         transportRequestId,
@@ -1829,7 +1844,7 @@ final class Agents implements Guard.Guarded {
             req.connectionId,
             db,
             McpProtocol.TOOL_ROLLBACK,
-            AgentExecute.ROLLBACK,
+            AgentExecute.ROLLBACK_SQL,
             endRun.outcomeLabel(),
             endRun.duration());
       }
@@ -1874,7 +1889,7 @@ final class Agents implements Guard.Guarded {
             connectionId,
             db,
             McpProtocol.TOOL_COMMIT,
-            AgentExecute.COMMIT,
+            AgentExecute.COMMIT_SQL,
             endRun.outcomeLabel(),
             endRun.duration());
       }
@@ -1899,7 +1914,7 @@ final class Agents implements Guard.Guarded {
             connectionId,
             db,
             McpProtocol.TOOL_ROLLBACK,
-            AgentExecute.ROLLBACK,
+            AgentExecute.ROLLBACK_SQL,
             endRun.outcomeLabel(),
             endRun.duration());
       }
@@ -2345,8 +2360,8 @@ final class Agents implements Guard.Guarded {
     if (s.app == null) {
       return;
     }
-    var running = req.runningWrite;
-    if (running == null) {
+    var write = req.runningWrite;
+    if (write == null) {
       return; // it ended at once
     }
     long seconds = Math.max(1L, queryTimeout.toSeconds());
@@ -2354,8 +2369,8 @@ final class Agents implements Guard.Guarded {
     // write still runs ahead of the rollback that waits for it; stopping one that ended does
     // nothing.
     s.app.after(seconds, () -> {
-      req.timedOut = req.runningWrite == running;
-      running.stop();
+      req.timedOut = req.runningWrite == write;
+      write.stop();
     });
   }
 
@@ -2401,7 +2416,7 @@ final class Agents implements Guard.Guarded {
     };
     String stmt = switch (req.kind) {
       case QUERY, EXECUTE -> maskedSql(s, req);
-      case COMMIT -> AgentExecute.COMMIT;
+      case COMMIT -> AgentExecute.COMMIT_SQL;
       case USE_CONNECTION, CATALOG -> AgentsTab.operationTarget(req.operation);
     };
     var action = new Action(
