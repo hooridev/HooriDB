@@ -3389,9 +3389,76 @@ class AgentsTest {
     }
   }
 
+  @Test
+  void aMongoDbWriteAfterADisconnectAnswersItsOwnOutcomeAsItsSessionEnds(@TempDir Path dir)
+      throws Exception {
+    var mongo = mongoReadWrite();
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41258), mongo);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(mongo.id(), "mongo-secret".toCharArray());
+      String first = "db.users.insertOne({ _id: 4, name: 'Kay' })";
+      String held = "db.users.insertOne({ _id: 5, name: 'Lin' })";
+      rig.servers.statement(first, List.of(new Result.Count(1)));
+      rig.servers.statement(held, List.of(new Result.Count(1)));
+      var session = openSession2026(s, "Claude Code");
+      approveExecute(rig, session, mongo.id(), "shop", first);
+      // The disconnect takes the write session away while the write settles.
+      var request = heldWriteAsSessionEnds(
+          rig, session, mongo.id(), held, () -> s.catalog.disconnect(s, mongo.id()));
+      rig.servers.openAll();
+      pumpUntil(rig.app, request.outcome::isDone);
+      var out = request.outcome.get();
+      assertFalse(out.isError(), out.text());
+      assertEquals(1, out.structured().get("affectedRows").intValue());
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void aMongoDbWriteStoppedAtItsDeadlineSaysWhetherItTookEffectIsUnknown(@TempDir Path dir)
+      throws Exception {
+    var mongo = mongoReadWrite();
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41259), mongo);
+    try {
+      var s = rig.app.state();
+      s.agents.queryTimeout = Duration.ofSeconds(2);
+      rig.secrets.store(mongo.id(), "mongo-secret".toCharArray());
+      String first = "db.users.insertOne({ _id: 4, name: 'Kay' })";
+      String held = "db.users.insertOne({ _id: 5, name: 'Lin' })";
+      rig.servers.statement(first, List.of(new Result.Count(1)));
+      rig.servers.statement(held, List.of(new Result.Count(1)));
+      var session = openSession2026(s, "Claude Code");
+      approveExecute(rig, session, mongo.id(), "shop", first);
+      String key = "run " + MONGO_HOST + " " + held;
+      rig.servers.hold(key);
+      var call = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongo.id(), "shop", held)));
+      approveWaiting(s, call.at(POINTER_REQUEST).intValue());
+      assertTrue(rig.servers.awaitCall(key, Duration.ofSeconds(5)));
+      Script.run("advance 3\nframe\n" + AWAIT_FRAME, rig.app, rig.out);
+      var out = awaitDone(rig, session, call);
+      String text = out.at(POINTER_TEXT).stringValue();
+      assertTrue(out.at(POINTER_IS_ERROR).asBoolean(), out.toString());
+      assertTrue(text.contains("timed out"), text);
+      assertTrue(text.contains("unknown"), text);
+      assertTrue(text.contains("Do not repeat"), text);
+      rig.servers.openAll();
+    } finally {
+      closeRig(rig);
+    }
+  }
+
   // Approves a write held at the server, then ends its session while it runs.
   private static Agents.AgentRequest heldWriteAsSessionEnds(
       Rig rig, String session, UUID connectionId, String statement) throws Exception {
+    return heldWriteAsSessionEnds(rig, session, connectionId, statement, () -> {});
+  }
+
+  private static Agents.AgentRequest heldWriteAsSessionEnds(
+      Rig rig, String session, UUID connectionId, String statement, Runnable beforeEnd)
+      throws Exception {
     var s = rig.app.state();
     String key = "run " + MONGO_HOST + " " + statement;
     rig.servers.hold(key);
@@ -3405,6 +3472,7 @@ class AgentsTest {
         .orElseThrow();
     approveWaiting(s, number);
     assertTrue(rig.servers.awaitCall(key, Duration.ofSeconds(5)));
+    beforeEnd.run();
     call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(session));
     assertFalse(request.outcome.isDone(), "the write answers, not the session's end");
     return request;
@@ -3452,6 +3520,8 @@ class AgentsTest {
       for (var text : List.of(
           "db.c.insertOne({ x: { pwd: 's3cret' }, x: 1 })",
           "db.c.insertOne({ x: { 'pwd': 's3cret' }, x: 1 })",
+          "db.c.insertOne({ x: { 'p\\x77d': 's3cret' }, x: 1 })",
+          "db.c.insertOne({ x: { \"p\\u0077d\": 's3cret' }, x: 1 })",
           "db.c.insertOne({ x: { pwd: 's3cret' }")) {
         var masked = AgentQueries.maskStatement(
             s, mongo.id(), Provider.MONGODB, text, AgentQueries.parsed(Provider.MONGODB, text));

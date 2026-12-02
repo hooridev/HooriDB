@@ -1185,10 +1185,13 @@ final class AgentWrites {
         };
   }
 
+  static final String UNCERTAIN_ADVICE =
+      "Do not repeat it automatically; inspect the database to see whether it took effect.";
+
   private static String writeUncertain() {
     return "Whether the write took effect is unknown: its session ended before the server"
-        + " answered. Do not repeat it automatically; inspect the database to see whether it took"
-        + " effect.";
+        + " answered. "
+        + UNCERTAIN_ADVICE;
   }
 
   private static String writeInDoubt() {

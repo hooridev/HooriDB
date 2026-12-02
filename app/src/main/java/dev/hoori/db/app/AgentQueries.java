@@ -5,6 +5,8 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.document.Lexer;
 import dev.hoori.db.core.document.Script;
+import dev.hoori.db.core.document.Shell;
+import dev.hoori.db.core.document.SyntaxException;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.mcp.McpTools;
@@ -110,7 +112,7 @@ final class AgentQueries {
       String word = text.substring(token.start(), token.end());
       String name = switch (token.kind()) {
         case NAME -> word;
-        case STRING -> QUOTES.matcher(word).replaceAll("");
+        case STRING -> decoded(word);
         default -> null;
       };
       if (name != null && secrets.contains(name)) {
@@ -118,6 +120,15 @@ final class AgentQueries {
       }
     }
     return false;
+  }
+
+  // A name in quotes as the shell reads it, escapes decoded, as "p\x77d" is pwd.
+  private static String decoded(String word) {
+    try {
+      return Shell.parse(word) instanceof String text ? text : null;
+    } catch (SyntaxException _) {
+      return QUOTES.matcher(word).replaceAll("");
+    }
   }
 
   /** Warnings produced by core's SQL classifiers for an approval card. */

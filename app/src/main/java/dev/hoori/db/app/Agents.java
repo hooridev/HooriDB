@@ -2360,10 +2360,16 @@ final class Agents implements Guard.Guarded {
       recordAction(s, req, "Timed out", -1, -1, false, queryTimeout, null);
       // A loss that came with the timeout is not hidden behind it.
       String loss = run.loss() == null ? "" : " " + run.loss();
+      // A MongoDB write takes effect by itself, so one stopped at its deadline may have; SQL's
+      // transaction is rolled back.
+      String effect = req.parsed == null
+          ? ""
+          : " Whether the write took effect is unknown. " + AgentWrites.UNCERTAIN_ADVICE;
       finishRequest(
           s,
           req,
-          McpTools.ToolResult.error("Statement timed out after " + seconds + " seconds." + loss));
+          McpTools.ToolResult.error(
+              "Statement timed out after " + seconds + " seconds." + effect + loss));
       return;
     }
     ActionRows rowsData = run.fields() == null || run.fields().isEmpty()
@@ -2621,7 +2627,7 @@ final class Agents implements Guard.Guarded {
     var active = session.activeRequest;
     // A commit that runs ends with its own outcome, which the teardown queued behind it awaits; so
     // does a MongoDB write, which takes effect by itself and settles before its lane closes.
-    if (active != null && !endsByItself(session, active)) {
+    if (active != null && !endsByItself(active)) {
       cancelRunningRead(active);
       finishRequest(s, active, McpTools.ToolResult.error(reason));
     }
@@ -2636,13 +2642,13 @@ final class Agents implements Guard.Guarded {
     session.requests.clear(); // its timers still hold the session for a while, not its outcomes
   }
 
-  private static boolean endsByItself(AgentSession session, AgentRequest active) {
+  // By the request itself: a Disconnect takes the write session away while its write settles.
+  private static boolean endsByItself(AgentRequest active) {
     if (active.state != RequestState.RUNNING) {
       return false;
     }
-    var ws = session.writes.get(active.connectionId);
     return active.kind == RequestKind.COMMIT
-        || (active.kind == RequestKind.EXECUTE && ws != null && ws.documents);
+        || (active.kind == RequestKind.EXECUTE && active.parsed != null);
   }
 
   // A session that outlived its transport, as one whose transaction is open, goes on with the
