@@ -92,6 +92,9 @@ class TypesTabTest {
     var tree = c.tree("types");
     assertTrue(tree.contains("label=\"shop-prod: Types of shop.public\""), tree);
     assertTrue(tree.contains("\"2 tables and 1 view · TypeScript\""), tree);
+    // What reads documents is not offered for tables of SQL.
+    assertFalse(tree.contains("label=\"Documents\""), tree);
+    assertFalse(tree.contains("label=\"ObjectId as\""), tree);
     assertEquals("""
         /** Everyone who ordered. */
         export interface Customers {

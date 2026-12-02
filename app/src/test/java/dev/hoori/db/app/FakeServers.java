@@ -71,6 +71,8 @@ import dev.hoori.db.core.transfer.Batch;
 import dev.hoori.db.core.transfer.Selection;
 import dev.hoori.db.core.transfer.Source;
 import dev.hoori.db.core.transfer.Target;
+import dev.hoori.db.core.types.CollectionSample;
+import dev.hoori.db.core.types.DocumentTypes;
 import dev.hoori.db.core.types.PostgreSqlTypes;
 import dev.hoori.db.core.types.TableType;
 import java.io.IOException;
@@ -3293,6 +3295,58 @@ final class FakeServers implements Servers {
 
     private String place(Container c) {
       return host + "/" + (c instanceof Schema x ? x.database().name() + "." + x.name() : c.name());
+    }
+
+    // A sample of a collection's documents, those documents gives in their order, read as core's
+    // is a batch at a time: its opening keyed "sample <host>/<path>", each batch
+    // "sample <host>/<path> <from>", and the freeing of its cursor where it is left open
+    // "sample <host>/<path> close".
+    @Override
+    public Sampling sample(Table t, OptionalLong size) throws QueryException {
+      if (!made.provider().keepsDocuments()) {
+        throw queryFailure(QueryException.Failure.OTHER);
+      }
+      var path = path(t);
+      var collectionDatabase = t.container().database();
+      var all = reading(
+          "sample " + path,
+          collectionDatabase,
+          Purpose.CATALOG,
+          () -> documents.getOrDefault(path, List.of()));
+      var docs = all.subList(0, (int) Math.min(size.orElse(Long.MAX_VALUE), all.size()));
+      var types = new DocumentTypes(t);
+      return new Sampling() {
+        private int at;
+        private boolean open = true;
+
+        @Override
+        public CollectionSample.Step next(int count) throws QueryException {
+          if (open && at < docs.size()) {
+            int from = at;
+            int to = Math.min(docs.size(), from + count);
+            reading("sample " + path + " " + from, collectionDatabase, Purpose.CATALOG, () -> {
+              types.addAll(docs.subList(from, to));
+              return to;
+            });
+            at = to;
+            open = at < docs.size();
+          }
+          open &= at < docs.size();
+          return new CollectionSample.Step(
+              types.type(String.format(Locale.US, "From %,d documents.", at)),
+              at,
+              OptionalLong.of(open ? docs.size() : at),
+              !open);
+        }
+
+        @Override
+        public void close() throws QueryException {
+          if (open) {
+            open = false;
+            reading("sample " + path + " close", collectionDatabase, Purpose.CATALOG, () -> true);
+          }
+        }
+      };
     }
 
     // The tables of the scope with their columns: a database of PostgreSQL stands for its schemas
