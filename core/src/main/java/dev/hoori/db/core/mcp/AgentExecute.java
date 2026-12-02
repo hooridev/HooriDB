@@ -285,7 +285,8 @@ public final class AgentExecute {
     return new ReadStep(null, tx, false);
   }
 
-  private static boolean lost(Portion portion) {
+  /** Whether any failure of the portion lost the connection, also one behind another failure. */
+  public static boolean lost(Portion portion) {
     return portion.results().stream()
         .anyMatch(r -> r instanceof Failure f && f.kind() == Failure.Kind.CONNECTION_LOST);
   }
@@ -348,7 +349,7 @@ public final class AgentExecute {
     var messages = portion.messages();
     var after = portion.transaction();
     if (failure != null) {
-      boolean lost = connectionLost || failure.kind() == Failure.Kind.CONNECTION_LOST;
+      boolean lost = connectionLost || lost(portion);
       if (!lost && after == Transaction.UNKNOWN) {
         after = readTransaction(connection, provider);
       }

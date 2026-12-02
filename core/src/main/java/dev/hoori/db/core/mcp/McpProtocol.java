@@ -678,7 +678,9 @@ public final class McpProtocol {
     tool.put(
         FIELD_DESCRIPTION,
         "Ends an open HooriDB agent session, rolling back any open transactions (never"
-            + " committing) and closing its database sessions.");
+            + " committing) and closing its database sessions. A commit already running finishes,"
+            + " but its outcome is then reported only to the HooriDB user, as await_approval no"
+            + " longer finds the session: await a pending commit before ending the session.");
     var schema = tool.putObject(FIELD_INPUT_SCHEMA);
     schema.put(FIELD_TYPE, TYPE_OBJECT);
     schema

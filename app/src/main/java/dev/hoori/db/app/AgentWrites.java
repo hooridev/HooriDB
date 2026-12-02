@@ -716,8 +716,7 @@ final class AgentWrites {
         lost = true;
       }
     }
-    var failure = AgentExecute.firstFailure(portion);
-    if (failure != null && failure.kind() == Failure.Kind.CONNECTION_LOST) {
+    if (AgentExecute.lost(portion)) {
       lost = true;
     }
     var after = portion.transaction();
