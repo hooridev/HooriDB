@@ -20,6 +20,7 @@ import java.sql.Connection;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntFunction;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -238,7 +239,7 @@ public final class AgentExecute {
     Transaction tx = Transaction.UNKNOWN;
     var execution = new Execution(connection, provider, sql, false, Purpose.AGENT);
     try {
-      var step = readAll(execution, collector);
+      var step = readAll(execution::next, collector);
       failure = step.failure();
       connectionLost = step.connectionLost();
       tx = step.transaction();
@@ -260,33 +261,33 @@ public final class AgentExecute {
     return collector.finish(tx, took, connectionLost);
   }
 
-  private record ReadStep(Failure failure, Transaction transaction, boolean connectionLost) {}
+  /** What reading a statement to its end came to: its first failure, if any. */
+  public record ReadStep(Failure failure, Transaction transaction, boolean connectionLost) {}
 
-  private static ReadStep readAll(Execution execution, Collector collector) {
+  /**
+   * Reads a statement's portions to its end, keeping the rows within the collector's limits and
+   * discarding the rest, so that a write streamed with its rows, as a function called per row,
+   * runs whole; stops at the first portion that fails, whose loss of the connection is told
+   * whatever failure comes first in it.
+   */
+  public static ReadStep readAll(IntFunction<Portion> next, Collector collector) {
     Transaction tx = Transaction.UNKNOWN;
     boolean more = true;
     while (more) {
-      int want = Math.min(AgentQuery.DEFAULT_MAX_ROWS - collector.rowCount(), PORTION_SIZE);
-      if (want < 1) {
-        collector.markMoreRows();
-        return new ReadStep(null, tx, false);
-      }
-      var portion = execution.next(want);
+      var portion = next.apply(PORTION_SIZE);
       tx = portion.transaction();
       var failure = collector.apply(portion);
       if (failure != null) {
-        return new ReadStep(failure, tx, failure.kind() == Failure.Kind.CONNECTION_LOST);
+        return new ReadStep(failure, tx, lost(portion));
       }
       more = portion.more();
-      if (collector.truncated()) {
-        return new ReadStep(null, tx, false);
-      }
-      if (more && collector.rowCount() >= AgentQuery.DEFAULT_MAX_ROWS) {
-        collector.markMoreRows();
-        return new ReadStep(null, tx, false);
-      }
     }
     return new ReadStep(null, tx, false);
+  }
+
+  private static boolean lost(Portion portion) {
+    return portion.results().stream()
+        .anyMatch(r -> r instanceof Failure f && f.kind() == Failure.Kind.CONNECTION_LOST);
   }
 
   /**
@@ -435,10 +436,6 @@ public final class AgentExecute {
       return rows.truncated();
     }
 
-    public void markMoreRows() {
-      rows.markMoreRows();
-    }
-
     public long affectedRows() {
       return affectedRows;
     }
@@ -468,9 +465,10 @@ public final class AgentExecute {
       return null;
     }
 
+    // Rows beyond the limits are discarded: none is kept after the first that did not fit.
     private void addRows(List<List<Object>> list) {
       for (var row : list) {
-        if (!rows.addRow(row)) {
+        if (rows.truncated() || !rows.addRow(row)) {
           return;
         }
       }

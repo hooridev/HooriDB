@@ -30,6 +30,7 @@ import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.mcp.McpResponse;
 import dev.hoori.db.core.mcp.McpServer;
 import dev.hoori.db.core.mcp.TokenStore;
+import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.secret.Keyring;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -323,10 +324,38 @@ class AgentsTest {
     assertEquals(200, legacyOpen.status());
     assertEquals(1, app.state().agents.sessions().size());
 
+    // Its handle used on another transport, as after the first one expired, goes on with that one,
+    // whose DELETE then ends it.
+    var legacyHandle = json(legacyOpen).at(POINTER_STRUCTURED + "/session").stringValue();
+    var nextInit = app.state().agents.dispatchPost(app.state(), Map.of(), """
+            {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "initialize",
+              "params": { "protocolVersion": "2025-11-25", "capabilities": {} }
+            }""".getBytes(
+            StandardCharsets.UTF_8));
+    var nextTransport = nextInit.headers().get(McpProtocol.HEADER_SESSION_ID);
+    app.state()
+        .agents
+        .dispatchPost(
+            app.state(),
+            Map.of(McpProtocol.HEADER_SESSION_ID, List.of(nextTransport)),
+            """
+            {
+              "jsonrpc": "2.0",
+              "id": 3,
+              "method": "tools/call",
+              "params": { "name": "await_approval", "arguments": %s }
+            }""".formatted(awaitArgs(legacyHandle, 999)).getBytes(StandardCharsets.UTF_8));
     var delRes = app.state()
         .agents
         .dispatchDelete(app.state(), Map.of(McpProtocol.HEADER_SESSION_ID, List.of(transportId)));
     assertEquals(204, delRes.status());
+    assertEquals(1, app.state().agents.sessions().size(), "the first transport no longer holds it");
+    app.state()
+        .agents
+        .dispatchDelete(app.state(), Map.of(McpProtocol.HEADER_SESSION_ID, List.of(nextTransport)));
     assertTrue(app.state().agents.sessions().isEmpty());
 
     // Regenerate ends every active agent session and replaces the token file.
@@ -2081,8 +2110,10 @@ class AgentsTest {
       rig.servers.calls.clear();
       var session2 = openSession2026(s, "Codex");
       approveExecute(rig, session2, pg.id(), "shop", insert1);
-      var waiting2 = json(
-          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session2, pg.id(), null, insert1)));
+      String unsent = "INSERT INTO orders VALUES (11)";
+      rig.servers.statement(unsent, List.of(new Result.Count(1)));
+      var waiting2 =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session2, pg.id(), null, unsent)));
       int waiting2Req = waiting2.at(POINTER_REQUEST).intValue();
 
       s.requestClose();
@@ -2102,6 +2133,10 @@ class AgentsTest {
       assertFalse(rig.servers.calls.contains("run " + PG_HOST + " COMMIT"));
       assertEquals(0, s.agents.openTransactionCount());
       assertTrue(waiting2Req > 0);
+      Script.run(AWAIT_FRAME, rig.app, rig.out);
+      assertFalse(
+          rig.servers.calls.contains("run " + PG_HOST + " " + unsent),
+          "the waiting request is rejected unsent: " + rig.servers.calls);
     } finally {
       closeRig(rig);
     }
@@ -2364,14 +2399,12 @@ class AgentsTest {
       assertTrue(s.notices.stream().anyMatch(n -> n.what().contains("earlier statement is lost")));
       assertEquals(0, s.agents.openTransactionCount());
 
-      // So does a capped result whose rows, given up, take the connection with them.
+      // A capped result is read to its end, so that every write it streams runs, and gives up no
+      // rows, which here would take the connection with them.
       String capped = "INSERT INTO orders SELECT g FROM generate_series(1, 150) g RETURNING id";
       rig.servers.statement(capped, List.of(FakeServers.made(150, "id: int4")));
       rig.servers.failsAtGiveUp(capped, Failure.connectionLost());
       approveExecute(rig, session, pg.id(), "shop", insert);
-      long lossNotices = s.notices.stream()
-          .filter(n -> n.what().contains("earlier statement is lost"))
-          .count();
       var cappedCall =
           json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, capped)));
       Script.run(
@@ -2380,15 +2413,12 @@ class AgentsTest {
           rig.app,
           rig.out);
       var cappedOut = awaitDone(rig, session, cappedCall);
-      assertTrue(cappedOut.at(POINTER_IS_ERROR).asBoolean(), cappedOut.toString());
-      assertTrue(
-          cappedOut.at(POINTER_TEXT).stringValue().contains("1 earlier statement is lost"),
-          cappedOut.toString());
-      assertEquals(
-          lossNotices + 1,
-          s.notices.stream()
-              .filter(n -> n.what().contains("earlier statement is lost"))
-              .count());
+      assertFalse(cappedOut.at(POINTER_IS_ERROR).asBoolean(), cappedOut.toString());
+      assertTrue(cappedOut.at(POINTER_STRUCTURED + "/truncated").asBoolean());
+      assertEquals(100, cappedOut.at(POINTER_STRUCTURED + "/rowCount").intValue());
+      var cappedRolledBack =
+          json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, pg.id())));
+      assertFalse(awaitDone(rig, session, cappedRolledBack).at(POINTER_IS_ERROR).asBoolean());
       assertEquals(0, s.agents.openTransactionCount());
 
       // A rollback behind a running write waits while a question pauses the connection, and runs
@@ -2519,8 +2549,10 @@ class AgentsTest {
       approveExecute(rig, third, pg.id(), "shop", insert);
       s.choose(SettingsWindow.restore(s, SettingsWindow.Page.AGENTS));
       assertTrue(s.settings.mcpServer(), "the server stays on while the question waits");
+      s.choose(s.settings.withLook(Settings.Look.DARK)); // an edit while the question waits
       Script.run(OPENED + "press #answer-rollback\n" + AWAIT_FRAME, rig.app, rig.out);
       pumpUntil(rig.app, () -> !s.settings.mcpServer() && s.settings.mcpPort() == null);
+      assertEquals(Settings.Look.DARK, s.settings.look(), "the answer keeps what changed since");
     } finally {
       closeRig(rig);
     }
@@ -2580,6 +2612,142 @@ class AgentsTest {
       assertTrue(
           s.notices.stream().noneMatch(n -> n.what().contains("rolled back")),
           s.notices.toString());
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void doneRequestsAreLetGoPastAnUnfinishedOneThatStaysAddressable() {
+    var session = new Agents.AgentSession(1, "handle", "client", null, Instant.EPOCH);
+    session.requests.put(1, request(session, 1, Agents.RequestState.WAITING));
+    for (int n = 2; n <= Agents.KEPT_REQUESTS * 2; n++) {
+      var req = request(session, n, Agents.RequestState.RUNNING);
+      session.requests.put(n, req);
+      req.state = Agents.RequestState.DONE;
+    }
+    assertTrue(session.requests.size() <= Agents.KEPT_REQUESTS + 1, "done ones are trimmed");
+    assertTrue(session.requests.containsKey(1), "the waiting one stays addressable");
+    assertTrue(session.requests.containsKey(Agents.KEPT_REQUESTS * 2), "the newest stays");
+  }
+
+  private static Agents.AgentRequest request(
+      Agents.AgentSession session, int number, Agents.RequestState state) {
+    return new Agents.AgentRequest(
+        number,
+        session,
+        null,
+        Agents.RequestKind.COMMIT,
+        null,
+        null,
+        AgentExecute.ROLLBACK_SQL,
+        AgentExecute.ROLLBACK_SQL,
+        0,
+        null,
+        null,
+        Instant.EPOCH,
+        Instant.EPOCH,
+        state);
+  }
+
+  @Test
+  void aRollbackWaitingAtTeardownGetsItsOutcomeAndALossBeforeCommitIsCertain(@TempDir Path dir)
+      throws Exception {
+    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName(SHOP_PG)
+        .withHost(PG_HOST)
+        .withDatabase("shop")
+        .withUser("secret_pg_user")
+        .withAgentAccess(AgentAccess.READ_WRITE);
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41250), pg);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
+      String insert = "INSERT INTO orders VALUES (1)";
+      String slow = "INSERT INTO orders VALUES (3)";
+      for (var sql : List.of(insert, slow)) {
+        rig.servers.statement(sql, List.of(new Result.Count(1)));
+      }
+
+      var session = openSession2026(s, "Claude Code");
+      approveExecute(rig, session, pg.id(), "shop", insert);
+
+      // A rollback that waits for a write as its session ends answers what the teardown did.
+      String slowKey = "run " + PG_HOST + " " + slow;
+      rig.servers.hold(slowKey);
+      var slowCall =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, slow)));
+      approveWaiting(s, slowCall.at(POINTER_REQUEST).intValue());
+      assertTrue(rig.servers.awaitCall(slowKey, Duration.ofSeconds(5)));
+      var rb = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, pg.id())));
+      var rbReq =
+          s.agents.sessions().getFirst().requests.get(rb.at(POINTER_REQUEST).intValue());
+      call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(session));
+      rig.servers.openAll();
+      pumpUntil(rig.app, rbReq.outcome::isDone);
+      var rbOut = rbReq.outcome.get();
+      assertFalse(rbOut.isError(), rbOut.text());
+      assertTrue(rbOut.structured().get("rolledBack").booleanValue(), rbOut.text());
+
+      // A connection lost before COMMIT is sent fails it for certain: nothing was committed.
+      var second = openSession2026(s, "Claude Code");
+      approveExecute(rig, second, pg.id(), "shop", insert);
+      rig.servers.calls.clear();
+      String statusKey = "transaction " + PG_HOST;
+      rig.servers.fail(statusKey, FakeServers.queryFailure(QueryException.Failure.CONNECTION_LOST));
+      var commit = json(call2026(s, McpProtocol.TOOL_COMMIT, connArgs(second, pg.id())));
+      approveWaiting(s, commit.at(POINTER_REQUEST).intValue());
+      Script.run(AWAIT_FRAME + AWAIT_FRAME, rig.app, rig.out);
+      var commitOut = awaitDone(rig, second, commit);
+      rig.servers.heal(statusKey);
+      String text = commitOut.at(POINTER_TEXT).stringValue();
+      assertTrue(commitOut.at(POINTER_IS_ERROR).asBoolean(), commitOut.toString());
+      assertTrue(text.contains("COMMIT was not sent"), text);
+      assertFalse(text.contains("uncertain"), text);
+      assertFalse(rig.servers.calls.contains("run " + PG_HOST + " COMMIT"));
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void aSwitchOfDatabaseThatFailedSwitchesAgainNextTime(@TempDir Path dir) throws Exception {
+    var maria = ConnectionProfile.of(Provider.MARIADB)
+        .withName("shop-maria")
+        .withHost(MARIA_HOST)
+        .withDatabase("inventory")
+        .withUser("secret_maria_user")
+        .withAgentAccess(AgentAccess.READ_WRITE);
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41251), maria);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(maria.id(), "maria-secret".toCharArray());
+      String insert = "INSERT INTO items VALUES (1)";
+      rig.servers.statement(insert, List.of(new Result.Count(1)));
+      var session = openSession2026(s, "Claude Code");
+      approveExecute(rig, session, maria.id(), "inventory", insert);
+      var rolledBack = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, maria.id())));
+      assertFalse(awaitDone(rig, session, rolledBack).at(POINTER_IS_ERROR).asBoolean());
+
+      // It switches to mysql, then fails before its statement as the status read fails.
+      String statusKey = "transaction " + MARIA_HOST;
+      rig.servers.fail(statusKey, FakeServers.queryFailure(QueryException.Failure.OTHER));
+      var failed = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, maria.id(), "mysql", insert)));
+      approveWaiting(s, failed.at(POINTER_REQUEST).intValue());
+      Script.run(AWAIT_FRAME + AWAIT_FRAME, rig.app, rig.out);
+      assertTrue(awaitDone(rig, session, failed).at(POINTER_IS_ERROR).asBoolean());
+      assertTrue(rig.servers.calls.contains("use " + MARIA_HOST + " mysql"));
+      rig.servers.heal(statusKey);
+      var cleared = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, maria.id())));
+      awaitDone(rig, session, cleared);
+
+      // Back on inventory, it switches again rather than trust a database it may have left.
+      rig.servers.calls.clear();
+      approveExecute(rig, session, maria.id(), "inventory", insert);
+      assertTrue(
+          rig.servers.calls.contains("use " + MARIA_HOST + " inventory"),
+          rig.servers.calls.toString());
     } finally {
       closeRig(rig);
     }

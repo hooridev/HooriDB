@@ -106,6 +106,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
 /**
@@ -191,6 +192,10 @@ import java.util.stream.IntStream;
  * search <host>/<path>}, over its rows as a read makes them up.
  */
 final class FakeServers implements Servers {
+
+  // Comments of a statement, as /* … */, -- … and # … end them, which a clause's words are not.
+  private static final Pattern COMMENTS = Pattern.compile("(?s)/\\*.*?\\*/|--[^\\n]*|#[^\\n]*");
+  private static final Pattern NO_CHAIN = Pattern.compile("\\bAND\\s+NO\\s+CHAIN\\b");
 
   /** A made-up server: its kind, version and content, and the password it wants, or null. */
   record Made(Provider provider, String version, Outline root, String password) {}
@@ -2914,6 +2919,12 @@ final class FakeServers implements Servers {
       };
     }
 
+    // Whether the completion clause says AND NO CHAIN, outside the statement's comments.
+    private static boolean noChain(String sql) {
+      var code = COMMENTS.matcher(sql).replaceAll(" ").toUpperCase(Locale.ROOT);
+      return NO_CHAIN.matcher(code).find();
+    }
+
     // The transaction as the server leaves it after the statement, with its auto-commit.
     private Transaction after(
         String word, String setting, String sql, Failure failure, boolean pg) {
@@ -2948,7 +2959,7 @@ final class FakeServers implements Servers {
             return transaction; // to a savepoint: what came before it stays
           }
           if (!fails) {
-            boolean chains = chain && !sql.toUpperCase(Locale.ROOT).contains("NO CHAIN");
+            boolean chains = chain && !noChain(sql);
             return chains ? Transaction.OPEN : Transaction.NONE;
           }
           return pg && word.equals("COMMIT") || rolledBack(failure)

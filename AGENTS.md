@@ -404,7 +404,8 @@ the background a desktop notification and taskbar attention, without bringing th
 taking focus, and with Approve not bound to Enter) asking to use it; Approve connects it as the tree
 does (driver download and password dialog included) and lets the session browse its SQL catalog on
 the tree's read-only lanes (`list_objects` for databases, schemas, tables and views; `describe` for
-columns, foreign keys and indexes), while Reject returns an error with an optional one-line reason
+columns, foreign keys and indexes), or, where that first request is an `execute`, connects it and
+runs the statement the card shows, while Reject returns an error with an optional one-line reason
 unsent. `query` accepts one plain-read SQL statement (`Reads.single`, `Reads.plain`; `USE`, `SET`,
 transaction control and writes refused unsent) and runs it on a read-only lane of the agent
 session's own (per database where the server needs one, opened with local-file loading off, as

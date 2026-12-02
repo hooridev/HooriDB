@@ -177,23 +177,70 @@ class AgentExecuteServerTest {
             var sql = "INSERT INTO agent_completion VALUES (" + ++id + ")";
             assertInstanceOf(
                 AgentExecute.Outcome.Count.class, AgentExecute.run(agent, provider, sql, false));
-            var ended = commit
-                ? AgentExecute.commit(agent, provider)
-                : AgentExecute.rollback(agent, provider);
-            var after = switch (ended) {
-              case AgentExecute.EndOutcome.Committed c -> c.after();
-              case AgentExecute.EndOutcome.RolledBack r -> r.after();
-              default -> throw new AssertionError(completion + ": " + ended);
-            };
+            var after = commit
+                ? assertInstanceOf(
+                        AgentExecute.EndOutcome.Committed.class,
+                        AgentExecute.commit(agent, provider),
+                        completion)
+                    .after()
+                : assertInstanceOf(
+                        AgentExecute.EndOutcome.RolledBack.class,
+                        AgentExecute.rollback(agent, provider),
+                        completion)
+                    .after();
             assertEquals(Transaction.NONE, after, completion + " chains no transaction");
             assertTrue(agent.isValid(5), completion + " keeps the session");
           }
         }
-        assertEquals(2, count(admin, "agent_completion"), "the commits wrote, the rollbacks not");
+        assertEquals(
+            List.of(1, 3), ids(admin, "agent_completion"), "the commits wrote, the rollbacks not");
       } finally {
         execute(admin, "DROP TABLE IF EXISTS agent_completion");
       }
     }
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aWriteStreamedWithItsRowsRunsToItsEndBeyondTheRowsKept(Provider provider) throws Exception {
+    if (provider != Provider.POSTGRESQL) {
+      return; // a function that writes, called once per row of a SELECT
+    }
+    try (var admin = openAdmin(provider)) {
+      execute(admin, "DROP TABLE IF EXISTS agent_streamed");
+      execute(admin, "CREATE TABLE agent_streamed (id integer PRIMARY KEY)");
+      execute(admin, """
+          CREATE OR REPLACE FUNCTION agent_write_one(i integer) RETURNS integer
+          LANGUAGE sql AS 'INSERT INTO agent_streamed VALUES (i) RETURNING id'""");
+      try (var agent = openAgent(provider)) {
+        var rows = assertInstanceOf(
+            AgentExecute.Outcome.Rows.class,
+            AgentExecute.run(
+                agent,
+                provider,
+                "SELECT agent_write_one(i) FROM generate_series(1, 1000) i",
+                false));
+        assertEquals(AgentQuery.DEFAULT_MAX_ROWS, rows.rows().size());
+        assertTrue(rows.truncated());
+        assertInstanceOf(
+            AgentExecute.EndOutcome.Committed.class, AgentExecute.commit(agent, provider));
+        assertEquals(1000, count(admin, "agent_streamed"), "every row's write ran");
+      } finally {
+        execute(admin, "DROP FUNCTION IF EXISTS agent_write_one(integer)");
+        execute(admin, "DROP TABLE IF EXISTS agent_streamed");
+      }
+    }
+  }
+
+  private static List<Integer> ids(Connection conn, String table) throws SQLException {
+    var ids = new java.util.ArrayList<Integer>();
+    try (var st = conn.createStatement();
+        var rs = st.executeQuery("SELECT id FROM " + table + " ORDER BY id")) {
+      while (rs.next()) {
+        ids.add(rs.getInt(1));
+      }
+    }
+    return ids;
   }
 
   private static Connection openAgent(Provider provider) throws Exception {

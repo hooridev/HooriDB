@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
+import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.execution.Result;
@@ -48,6 +49,16 @@ class AgentExecuteTest {
 
     // MongoDB is refused in part 4.
     assertNotNull(AgentExecute.validate("db.t.insertOne({})", MONGODB, false));
+
+    // MariaDB's SET STATEMENT … FOR runs its body as if sent alone, a USE too.
+    assertNotNull(AgentExecute.validate(
+        "SET STATEMENT max_statement_time=1 FOR USE other_db", MARIADB, false));
+    assertNotNull(AgentExecute.validate(
+        "set statement a=(select 1 for update), b=2 for use other_db", MARIADB, false));
+    assertNull(AgentExecute.validate(
+        "SET STATEMENT max_statement_time=1 FOR UPDATE t SET v = 1 WHERE id = 2", MARIADB, true));
+    assertNull(
+        AgentExecute.validate("SET STATEMENT max_statement_time=1 FOR SELECT 1", MARIADB, false));
 
     // PostgreSQL-specific transaction control and transactional DDL.
     assertNotNull(AgentExecute.validate("END", POSTGRESQL, true));
@@ -139,5 +150,57 @@ class AgentExecuteTest {
         Transaction.OPEN,
         false)));
     assertEquals(List.of(warning), collector.messages());
+  }
+
+  @Test
+  void aLossAfterAnotherFailureIsToldAndTheFirstFailureIsReported() {
+    var sqlError = Failure.of(Failure.Kind.OTHER, "duplicate key");
+    var step = AgentExecute.readAll(
+        _ -> portion(List.of(sqlError, Failure.connectionLost()), false),
+        new AgentExecute.Collector());
+    assertEquals(sqlError, step.failure());
+    assertTrue(step.connectionLost());
+
+    var alone =
+        AgentExecute.readAll(_ -> portion(List.of(sqlError), false), new AgentExecute.Collector());
+    assertEquals(sqlError, alone.failure());
+    assertFalse(alone.connectionLost());
+  }
+
+  @Test
+  void aStreamedWriteIsReadToItsEndBeyondTheLimitsAndALaterFailureIsTold() {
+    var fields = List.of(new Field("write_one", "integer", Kind.INTEGER, null));
+    var asked = new java.util.concurrent.atomic.AtomicInteger();
+    int portions = 12; // 1,200 rows, past the 100 kept
+    var collector = new AgentExecute.Collector();
+    var step = AgentExecute.readAll(
+        count -> {
+          int n = asked.incrementAndGet();
+          var rows = new java.util.ArrayList<List<Object>>();
+          for (int i = 0; i < count; i++) {
+            rows.add(List.of((long) i));
+          }
+          return portion(List.of(new Result.Rows(fields, 0, rows)), n < portions);
+        },
+        collector);
+    assertEquals(portions, asked.get(), "every portion is read");
+    assertNull(step.failure());
+    var rows = assertInstanceOf(
+        AgentExecute.Outcome.Rows.class, collector.finish(Transaction.OPEN, Duration.ZERO, false));
+    assertEquals(AgentQuery.DEFAULT_MAX_ROWS, rows.rows().size());
+    assertTrue(rows.truncated());
+
+    asked.set(0);
+    var late = Failure.of(Failure.Kind.OTHER, "division by zero");
+    var failed = AgentExecute.readAll(
+        _ -> asked.incrementAndGet() < portions
+            ? portion(List.of(new Result.Rows(fields, 0, List.of(List.of(1L)))), true)
+            : portion(List.of(late), false),
+        new AgentExecute.Collector());
+    assertEquals(late, failed.failure());
+  }
+
+  private static Portion portion(List<Result> results, boolean more) {
+    return new Portion(results, List.of(), more, Duration.ZERO, Transaction.OPEN, false);
   }
 }

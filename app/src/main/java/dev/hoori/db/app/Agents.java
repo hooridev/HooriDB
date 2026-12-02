@@ -182,7 +182,8 @@ final class Agents implements Guard.Guarded {
     final int number;
     final String handle;
     final String client;
-    final String transportSessionId;
+    // The 2025-11-25 transport that last used its handle, whose end ends it.
+    String transportSessionId;
     final Instant openedAt;
     Instant lastActivity;
     int activity;
@@ -195,10 +196,17 @@ final class Agents implements Guard.Guarded {
     Integer openedAction; // action number whose read-only rows grid is currently open, or null
     AgentRequest activeRequest;
     // Its last requests, for await_approval; older outcomes are let go, so memory stays bounded.
+    // Unfinished ones stay addressable, and one waiting at the head does not stop the trimming.
     final Map<Integer, AgentRequest> requests = new LinkedHashMap<>() {
       @Override
       protected boolean removeEldestEntry(Map.Entry<Integer, AgentRequest> eldest) {
-        return size() > KEPT_REQUESTS && eldest.getValue().state == RequestState.DONE;
+        var it = values().iterator();
+        while (size() > KEPT_REQUESTS && it.hasNext()) {
+          if (it.next().state == RequestState.DONE) {
+            it.remove();
+          }
+        }
+        return false;
       }
     };
 
@@ -609,7 +617,18 @@ final class Agents implements Guard.Guarded {
       return false;
     }
     String what = turnsOff ? "the MCP server turns off" : "the MCP server restarts";
-    return s.guard.asks(s, SERVER_OFF_ACT, what, List.of(this), () -> s.choose(now));
+    boolean portAsked = !Objects.equals(was.mcpPort(), now.mcpPort());
+    // Only what was asked of the server, onto the settings as they are once answered.
+    return s.guard.asks(s, SERVER_OFF_ACT, what, List.of(this), () -> {
+      var next = s.settings;
+      if (turnsOff) {
+        next = next.withMcpServer(false);
+      }
+      if (portAsked) {
+        next = next.withMcpPort(now.mcpPort());
+      }
+      s.choose(next);
+    });
   }
 
   /**
@@ -1565,7 +1584,7 @@ final class Agents implements Guard.Guarded {
       AgentSession session, ConnectionProfile profile, McpTools.ToolResult error) {}
 
   private CheckedCall checkSessionAndConnection(
-      State s, String sessionHandle, String connectionArg) {
+      State s, String sessionHandle, String connectionArg, String transportSessionId) {
     pruneIdle(s);
     var unavailable = workspaceError(s);
     if (unavailable != null) {
@@ -1575,6 +1594,7 @@ final class Agents implements Guard.Guarded {
     if (session == null) {
       return new CheckedCall(null, null, McpTools.ToolResult.error(UNKNOWN_SESSION));
     }
+    attach(session, transportSessionId);
     touch(s, session);
     var profile = exposedProfile(s, connectionArg);
     if (profile == null) {
@@ -1615,7 +1635,7 @@ final class Agents implements Guard.Guarded {
       String statement,
       String transportSessionId,
       String transportRequestId) {
-    var checked = checkSessionAndConnection(s, sessionHandle, connectionArg);
+    var checked = checkSessionAndConnection(s, sessionHandle, connectionArg, transportSessionId);
     if (checked.error() != null) {
       return Submitted.of(checked.error());
     }
@@ -1670,7 +1690,7 @@ final class Agents implements Guard.Guarded {
       String connectionArg,
       String transportSessionId,
       String transportRequestId) {
-    var checked = checkSessionAndConnection(s, sessionHandle, connectionArg);
+    var checked = checkSessionAndConnection(s, sessionHandle, connectionArg, transportSessionId);
     if (checked.error() != null) {
       return Submitted.of(checked.error());
     }
@@ -1747,7 +1767,7 @@ final class Agents implements Guard.Guarded {
       String connectionArg,
       String transportSessionId,
       String transportRequestId) {
-    var checked = checkSessionAndConnection(s, sessionHandle, connectionArg);
+    var checked = checkSessionAndConnection(s, sessionHandle, connectionArg, transportSessionId);
     if (checked.error() != null) {
       return Submitted.of(checked.error());
     }
@@ -1952,7 +1972,7 @@ final class Agents implements Guard.Guarded {
       AgentCatalog.Operation operation,
       String transportSessionId,
       String transportRequestId) {
-    var checked = checkSessionAndConnection(s, sessionHandle, connectionArg);
+    var checked = checkSessionAndConnection(s, sessionHandle, connectionArg, transportSessionId);
     if (checked.error() != null) {
       return Submitted.of(checked.error());
     }
@@ -1982,7 +2002,7 @@ final class Agents implements Guard.Guarded {
       int maxRows,
       String transportSessionId,
       String transportRequestId) {
-    var checked = checkSessionAndConnection(s, sessionHandle, connectionArg);
+    var checked = checkSessionAndConnection(s, sessionHandle, connectionArg, transportSessionId);
     if (checked.error() != null) {
       return Submitted.of(checked.error());
     }
@@ -2099,6 +2119,7 @@ final class Agents implements Guard.Guarded {
     if (session == null) {
       return Submitted.of(McpTools.ToolResult.error(UNKNOWN_SESSION));
     }
+    attach(session, transportSessionId);
     touch(s, session);
     var req = session.requests.get(requestNumber);
     if (req == null) {
@@ -2371,10 +2392,10 @@ final class Agents implements Guard.Guarded {
     long seconds = Math.max(1L, queryTimeout.toSeconds());
     // By the write itself, not the session's requests, which its end clears and finishes while the
     // write still runs ahead of the rollback that waits for it; stopping one that ended does
-    // nothing.
+    // nothing, and one that ended before its answer arrived reports that answer, not a timeout.
     s.app.after(seconds, () -> {
-      req.timedOut = req.runningWrite == write;
-      write.stop();
+      boolean stopped = write.stop();
+      req.timedOut = stopped && req.runningWrite == write;
     });
   }
 
@@ -2579,6 +2600,14 @@ final class Agents implements Guard.Guarded {
     session.actions.clear();
     session.openedAction = null;
     session.requests.clear(); // its timers still hold the session for a while, not its outcomes
+  }
+
+  // A session that outlived its transport, as one whose transaction is open, goes on with the
+  // transport that uses its handle now, whose DELETE then ends it.
+  private static void attach(AgentSession session, String transportSessionId) {
+    if (transportSessionId != null) {
+      session.transportSessionId = transportSessionId;
+    }
   }
 
   private AgentSession findSession(String handle) {

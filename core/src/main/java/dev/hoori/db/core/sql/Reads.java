@@ -56,20 +56,39 @@ public final class Reads {
   }
 
   /**
-   * Whether the statement starts with an unquoted {@code USE} keyword, by any way the server may
-   * read its text.
+   * Whether the statement starts with an unquoted {@code USE} keyword, or runs one after {@code SET
+   * STATEMENT … FOR}, by any way the server may read its text.
    */
   public static boolean uses(String sql, Provider provider) {
     for (var reading : Tokens.readings(provider)) {
       var tokens = Tokens.of(sql, provider, reading);
-      if (!tokens.isEmpty()) {
-        var first = tokens.getFirst();
-        if (!first.ident() && "USE".equals(Tokens.keyword(first.text()))) {
-          return true;
-        }
+      int start = body(tokens);
+      if (start < tokens.size() && tokens.get(start).is("USE")) {
+        return true;
       }
     }
     return false;
+  }
+
+  // Where the statement that runs begins: after the first FOR outside parentheses of MariaDB's SET
+  // STATEMENT var = value[, …] FOR <statement>, which runs it as if sent alone; else at 0.
+  private static int body(List<Tokens.Token> tokens) {
+    int start = 0;
+    while (start + 1 < tokens.size()
+        && tokens.get(start).is("SET")
+        && tokens.get(start + 1).is("STATEMENT")) {
+      int depth = tokens.get(start).depth();
+      int k = start + 2;
+      while (k < tokens.size()
+          && !(tokens.get(k).depth() == depth && tokens.get(k).is("FOR"))) {
+        k++;
+      }
+      if (k >= tokens.size()) {
+        return start;
+      }
+      start = k + 1;
+    }
+    return start;
   }
 
   /** Whether the text holds no SQL tokens under any reading (only whitespace or comments). */

@@ -9,7 +9,6 @@ import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.mcp.AgentExecute;
-import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.mcp.McpTools;
 import dev.hoori.db.core.query.QueryException;
@@ -43,7 +42,10 @@ final class AgentWrites {
   private static final String OUTCOME_UNCERTAIN = "Uncertain";
   private static final String FIELD_TRANSACTION = "transaction";
   private static final String FIELD_WARNINGS = "warnings";
-  private static final int PORTION_SIZE = 100;
+
+  // No database's name: where a lane is after a statement that may have switched it failed, so
+  // that the next one switches again.
+  private static final String LANE_DB_UNKNOWN = "\0unknown";
 
   /** How long a rollback before a write lane closes may take before the lane is given up. */
   static final Duration TEARDOWN = Lane.CLOSES;
@@ -62,7 +64,7 @@ final class AgentWrites {
     final UUID connectionId;
     CatalogTree.Session laneSession;
     String laneOpenDb = "";
-    String laneUsedDb;
+    String laneUsedDb; // the database a USE selected, LANE_DB_UNKNOWN after a switch that failed
     String pinnedDatabase;
     Transaction serverTx = Transaction.NONE;
     boolean empty = true;
@@ -283,6 +285,7 @@ final class AgentWrites {
       ws.pinnedDatabase = targetDb;
     }
     String prevUsed = ws.laneUsedDb;
+    boolean switches = useDb != null && !useDb.equals(prevUsed);
     var laneSession = ws.laneSession;
     var stoppable = laneSession
         .lane()
@@ -292,7 +295,12 @@ final class AgentWrites {
             Lane.Priority.VIEW,
             link -> runExecuteOnLink(link, useDb, prevUsed, statement),
             executed -> onExecuteDone(s, ws, laneSession, live, maskedStatement, executed, onDone),
-            error -> onExecuteError(s, ws, laneSession, live, maskedStatement, error, onDone));
+            error -> {
+              if (switches && ws.laneSession == laneSession) {
+                ws.laneUsedDb = LANE_DB_UNKNOWN; // it may have switched before it failed
+              }
+              onExecuteError(s, ws, laneSession, live, maskedStatement, error, onDone);
+            });
     ws.runningExecute = stoppable;
     return stoppable;
   }
@@ -338,7 +346,7 @@ final class AgentWrites {
     Transaction tx = Transaction.UNKNOWN;
     var run = link.run(sql, Purpose.AGENT);
     try {
-      var step = readExecutePortions(run, collector);
+      var step = AgentExecute.readAll(run::next, collector);
       failure = step.failure();
       connectionLost = step.connectionLost();
       tx = step.transaction();
@@ -397,35 +405,6 @@ final class AgentWrites {
     return null;
   }
 
-  private record ReadStep(Failure failure, Transaction transaction, boolean connectionLost) {}
-
-  private static ReadStep readExecutePortions(Servers.Run run, AgentExecute.Collector collector) {
-    Transaction tx = Transaction.UNKNOWN;
-    boolean more = true;
-    while (more) {
-      int want = Math.min(AgentQuery.DEFAULT_MAX_ROWS - collector.rowCount(), PORTION_SIZE);
-      if (want < 1) {
-        collector.markMoreRows();
-        return new ReadStep(null, tx, false);
-      }
-      var portion = run.next(want);
-      tx = portion.transaction();
-      var failure = collector.apply(portion);
-      if (failure != null) {
-        return new ReadStep(failure, tx, failure.kind() == Failure.Kind.CONNECTION_LOST);
-      }
-      more = portion.more();
-      if (collector.truncated()) {
-        return new ReadStep(null, tx, false);
-      }
-      if (more && collector.rowCount() >= AgentQuery.DEFAULT_MAX_ROWS) {
-        collector.markMoreRows();
-        return new ReadStep(null, tx, false);
-      }
-    }
-    return new ReadStep(null, tx, false);
-  }
-
   private static void onExecuteDone(
       State s,
       WriteSession ws,
@@ -447,7 +426,7 @@ final class AgentWrites {
       }
     }
     onDone.accept(run);
-    drainAfterExecute(ws, null);
+    drainIfSameLane(ws, sameLane);
   }
 
   /**
@@ -590,7 +569,7 @@ final class AgentWrites {
           ws,
           earlier,
           ExecuteRun.failed(Words.title(ce.failure()) + ".", OUTCOME_FAILED, Duration.ZERO)));
-      drainAfterExecute(ws, null);
+      drainIfSameLane(ws, sameLane);
       return;
     }
     if (error instanceof QueryException qe) {
@@ -607,7 +586,7 @@ final class AgentWrites {
           qe.failure() == QueryException.Failure.CANCELLED ? OUTCOME_CANCELLED : OUTCOME_FAILED;
       onDone.accept(withLoss(
           s, ws, earlier, ExecuteRun.failed(formatQueryException(live, qe), label, Duration.ZERO)));
-      drainAfterExecute(ws, null);
+      drainIfSameLane(ws, sameLane);
       return;
     }
     if (sameLane) {
@@ -615,7 +594,7 @@ final class AgentWrites {
       ws.addStatement(maskedStatement);
     }
     onDone.accept(ExecuteRun.failed("Execution failed.", OUTCOME_FAILED, Duration.ZERO));
-    drainAfterExecute(ws, null);
+    drainIfSameLane(ws, sameLane);
   }
 
   /**
@@ -629,6 +608,14 @@ final class AgentWrites {
       drainAfterExecute(ws, null);
     }
     return held || ws.runningRollbacks > 0;
+  }
+
+  // Only the execute of the lane in use dispatches the rollbacks that waited for it; a teardown
+  // that took the lane answers them with what it came to.
+  private static void drainIfSameLane(WriteSession ws, boolean sameLane) {
+    if (sameLane) {
+      drainAfterExecute(ws, null);
+    }
   }
 
   private static void drainAfterExecute(WriteSession ws, EndRun ended) {
@@ -675,24 +662,26 @@ final class AgentWrites {
     var laneSession = ws.laneSession;
     var sql = endSql(s, ws.connectionId, true);
     ws.runningCommit = true;
+    var sent = new AtomicBoolean(); // whether COMMIT went out, after which a loss leaves it unknown
     laneSession
         .lane()
         .ask(
             s.app,
             "agent commit",
             Lane.Priority.VIEW,
-            link -> runCommitOnLink(link, sql),
+            link -> runCommitOnLink(link, sql, sent),
             finished -> onCommitDone(s, ws, laneSession, live, statementCount, finished, onDone),
-            error -> onCommitError(s, ws, laneSession, live, error, onDone));
+            error -> onCommitError(s, ws, laneSession, live, error, sent.get(), onDone));
   }
 
-  private static Finished runCommitOnLink(Servers.Link link, String sql) throws QueryException {
+  private static Finished runCommitOnLink(Servers.Link link, String sql, AtomicBoolean sent)
+      throws QueryException {
     long started = System.nanoTime();
     var before = link.status().transaction();
     if (before != Transaction.OPEN) {
       return new Finished(before, null, before, false, elapsed(started));
     }
-    return runEndSqlOnLink(link, sql, before, started);
+    return runEndSqlOnLink(link, sql, before, started, sent);
   }
 
   // COMMIT or ROLLBACK as the dialect ends a transaction and does nothing else, as MariaDB's and
@@ -707,7 +696,15 @@ final class AgentWrites {
 
   private static Finished runEndSqlOnLink(
       Servers.Link link, String sql, Transaction before, long started) throws QueryException {
+    return runEndSqlOnLink(link, sql, before, started, new AtomicBoolean());
+  }
+
+  // A link that was lost refuses the run before anything is sent; once it took it, it is sent.
+  private static Finished runEndSqlOnLink(
+      Servers.Link link, String sql, Transaction before, long started, AtomicBoolean sent)
+      throws QueryException {
     var run = link.run(sql, Purpose.TRANSACTION);
+    sent.set(true);
     Portion portion;
     boolean lost = false;
     try {
@@ -819,21 +816,7 @@ final class AgentWrites {
       Finished finished,
       Consumer<EndRun> onDone) {
     if (finished.connectionLost()) {
-      if (sameLane) {
-        dropWriteLane(s, ws);
-      }
-      String notice =
-          "Commit outcome is uncertain: the connection was lost while committing an agent"
-              + " transaction. What it wrote may have taken effect.";
-      s.notice(connName, AgentExecute.COMMIT_SQL, notice, true, null);
-      onDone.accept(new EndRun(
-          McpTools.ToolResult.error(
-              "Commit outcome is uncertain: the connection was lost while committing. Do not"
-                  + " repeat automatically; inspect the database to see whether it took effect."),
-          OUTCOME_UNCERTAIN,
-          finished.took(),
-          false,
-          true));
+      commitLost(s, ws, sameLane, connName, finished.took(), onDone);
       return;
     }
     if (sameLane) {
@@ -849,17 +832,46 @@ final class AgentWrites {
         McpTools.ToolResult.error(detail), OUTCOME_FAILED, finished.took(), false, false));
   }
 
+  // The connection was lost once COMMIT was sent: whether it took effect is not known.
+  private static void commitLost(
+      State s,
+      WriteSession ws,
+      boolean sameLane,
+      String connName,
+      Duration took,
+      Consumer<EndRun> onDone) {
+    if (sameLane) {
+      dropWriteLane(s, ws);
+    }
+    String notice = "Commit outcome is uncertain: the connection was lost while committing an agent"
+        + " transaction. What it wrote may have taken effect.";
+    s.notice(connName, AgentExecute.COMMIT_SQL, notice, true, null);
+    onDone.accept(new EndRun(
+        McpTools.ToolResult.error(
+            "Commit outcome is uncertain: the connection was lost while committing. Do not"
+                + " repeat automatically; inspect the database to see whether it took effect."),
+        OUTCOME_UNCERTAIN,
+        took,
+        false,
+        true));
+  }
+
   private static void onCommitError(
       State s,
       WriteSession ws,
       CatalogTree.Session ranSession,
       Live live,
       Exception error,
+      boolean sent,
       Consumer<EndRun> onDone) {
     ws.runningCommit = false;
     boolean sameLane = ws.laneSession == ranSession;
     String connName = connectionName(s, ws.connectionId);
     boolean lost = isConnectionLost(error);
+    if (lost && sent) {
+      commitLost(s, ws, sameLane, connName, Duration.ZERO, onDone);
+      return;
+    }
     if (sameLane) {
       if (lost) {
         dropWriteLane(s, ws);
@@ -868,13 +880,12 @@ final class AgentWrites {
       }
     }
     String detail = formatException(live, error, "Commit failed.");
+    if (lost) { // before COMMIT was sent: nothing was committed, and the transaction is gone
+      detail += " COMMIT was not sent; the server rolls back the transaction and its statements.";
+    }
     s.notice(connName, AgentExecute.COMMIT_SQL, "Agent commit failed: " + detail, true, null);
-    onDone.accept(new EndRun(
-        McpTools.ToolResult.error(detail),
-        lost ? OUTCOME_UNCERTAIN : OUTCOME_FAILED,
-        Duration.ZERO,
-        false,
-        lost));
+    onDone.accept(
+        new EndRun(McpTools.ToolResult.error(detail), OUTCOME_FAILED, Duration.ZERO, false, false));
   }
 
   /**
@@ -999,6 +1010,9 @@ final class AgentWrites {
     var connId = ws.connectionId;
     boolean needsRollback = ws.atStake();
     int statements = ws.statements.size();
+    // The rollbacks that wait for a running write are answered by this teardown, not the write.
+    var waiting = List.copyOf(ws.afterExecute);
+    ws.afterExecute.clear();
     ws.laneSession = null;
     ws.runningExecute = null;
     ws.runningCommit = false;
@@ -1006,8 +1020,7 @@ final class AgentWrites {
     ws.clearTransaction();
     if (!needsRollback || laneSession.lane().broken() || s == null || s.app == null) {
       closeSession(s, connId, laneSession);
-      drainAfterExecute(ws, ended(false));
-      notifyBool(onDone, true);
+      tornDown(waiting, true, false, onDone);
       return;
     }
     var live = s.catalog.live(connId);
@@ -1028,7 +1041,7 @@ final class AgentWrites {
                 boolean rolledBack = ok && closeRolledBack(s, connName, finished, statements);
                 closeSession(s, connId, laneSession);
                 s.closed();
-                tornDown(ws, ok, rolledBack, onDone);
+                tornDown(waiting, ok, rolledBack, onDone);
               }
             },
             error -> {
@@ -1043,13 +1056,13 @@ final class AgentWrites {
                     null);
                 closeSession(s, connId, laneSession);
                 s.closed();
-                tornDown(ws, lost, false, onDone);
+                tornDown(waiting, lost, false, onDone);
               }
             });
     s.app.after(TEARDOWN.toSeconds(), () -> {
       if (settled.compareAndSet(false, true)) {
         giveUp(s, connId, connName, laneSession);
-        tornDown(ws, false, false, onDone);
+        tornDown(waiting, false, false, onDone);
       }
     });
   }
@@ -1081,7 +1094,7 @@ final class AgentWrites {
 
   // A rollback that waited for the write ends as the teardown's, which took its place.
   private static void tornDown(
-      WriteSession ws, boolean ok, boolean rolledBack, Consumer<Boolean> onDone) {
+      List<Consumer<EndRun>> waiting, boolean ok, boolean rolledBack, Consumer<Boolean> onDone) {
     var outcome = ok
         ? ended(rolledBack)
         : new EndRun(
@@ -1092,7 +1105,7 @@ final class AgentWrites {
             Duration.ZERO,
             false,
             true);
-    drainAfterExecute(ws, outcome);
+    waiting.forEach(cb -> cb.accept(outcome));
     notifyBool(onDone, ok);
   }
 
