@@ -445,6 +445,12 @@ final class AgentWrites {
     ws.runningExecute = null;
     boolean sameLane = ws.laneSession == ranSession;
     var outcome = executed.outcome();
+    if (outcome
+            instanceof AgentExecute.Outcome.Failed(var failure, var _, var took, var lost, var _)
+        && unanswered(ws, sameLane, lost || failure.kind() == Failure.Kind.CANCELLED)) {
+      onDone.accept(ExecuteRun.failed(writeUncertain(), OUTCOME_UNCERTAIN, took));
+      return;
+    }
     int earlier = ws.statements.size();
     var run = toExecuteRun(live, outcome, executed.messages());
     if (sameLane) {
@@ -601,11 +607,11 @@ final class AgentWrites {
       Exception error,
       Consumer<ExecuteRun> onDone) {
     ws.runningExecute = null;
-    if (ws.inDoubt) {
-      onDone.accept(ExecuteRun.failed(writeInDoubt(), OUTCOME_UNCERTAIN, Duration.ZERO));
+    boolean sameLane = ws.laneSession == ranSession;
+    if (unanswered(ws, sameLane, noAnswer(error))) {
+      onDone.accept(ExecuteRun.failed(writeUncertain(), OUTCOME_UNCERTAIN, Duration.ZERO));
       return;
     }
-    boolean sameLane = ws.laneSession == ranSession;
     int earlier = sameLane ? ws.statements.size() : 0;
     if (error instanceof ConnectionException ce) {
       if (sameLane) {
@@ -1163,6 +1169,26 @@ final class AgentWrites {
         close.accept(false);
       }
     });
+  }
+
+  // A MongoDB write whose session ended before the server answered it, or that the teardown gave
+  // up, may or may not have taken effect.
+  private static boolean unanswered(WriteSession ws, boolean sameLane, boolean noAnswer) {
+    return ws.documents && noAnswer && (ws.inDoubt || (!sameLane && ws.laneSession == null));
+  }
+
+  private static boolean noAnswer(Exception error) {
+    return !(error instanceof QueryException qe)
+        || switch (qe.failure()) {
+          case CANCELLED, ABORTED, CONNECTION_LOST -> true;
+          default -> false;
+        };
+  }
+
+  private static String writeUncertain() {
+    return "Whether the write took effect is unknown: its session ended before the server"
+        + " answered. Do not repeat it automatically; inspect the database to see whether it took"
+        + " effect.";
   }
 
   private static String writeInDoubt() {

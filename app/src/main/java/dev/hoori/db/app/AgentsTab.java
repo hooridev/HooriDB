@@ -335,12 +335,9 @@ final class AgentsTab implements Tab {
 
   private static String displayDatabase(
       State s, Agents.AgentRequest req, ConnectionProfile profile) {
-    var named = AgentQueries.namedDatabase(req.parsed);
-    if (named != null) {
-      return named;
-    }
-    if (req.database != null && !req.database.isEmpty()) {
-      return req.database;
+    var target = req.targetDatabase();
+    if (target != null && !target.isEmpty()) {
+      return target;
     }
     if (req.kind != Agents.RequestKind.QUERY
         && req.kind != Agents.RequestKind.EXECUTE
@@ -533,8 +530,8 @@ final class AgentsTab implements Tab {
   }
 
   private static void addRepeatNotice(El body, State s, Agents.AgentRequest req, String tool) {
-    var prior =
-        req.session.lastMatchingAction(tool, req.connectionId, req.database, req.maskedStatement);
+    var prior = req.session.lastMatchingAction(
+        tool, req.connectionId, req.targetDatabase(), req.maskedStatement);
     if (prior != null) {
       String at = TIME.text(LocalTime.ofInstant(prior.at, s.zone));
       body.child(Callout.callout(

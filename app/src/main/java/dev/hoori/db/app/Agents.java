@@ -367,6 +367,12 @@ final class Agents implements Guard.Guarded {
       this.expiresAt = expiresAt;
       this.state = state;
     }
+
+    // The database the statement runs on as far as it names it: getSiblingDB's, else the tool's.
+    String targetDatabase() {
+      var named = AgentQueries.namedDatabase(parsed);
+      return named != null ? named : database;
+    }
   }
 
   private record Started(String token, McpServer.Handle handle, McpProtocol protocol) {}
@@ -2473,7 +2479,7 @@ final class Agents implements Guard.Guarded {
     var action = new Action(
         ++req.session.actionSeq,
         req.connectionId,
-        req.database,
+        req.targetDatabase(),
         tool,
         stmt,
         outcome,
@@ -2613,9 +2619,9 @@ final class Agents implements Guard.Guarded {
       }
     }
     var active = session.activeRequest;
-    // A commit that runs ends with its own outcome, which the teardown queued behind it awaits.
-    if (active != null
-        && !(active.kind == RequestKind.COMMIT && active.state == RequestState.RUNNING)) {
+    // A commit that runs ends with its own outcome, which the teardown queued behind it awaits; so
+    // does a MongoDB write, which takes effect by itself and settles before its lane closes.
+    if (active != null && !endsByItself(session, active)) {
       cancelRunningRead(active);
       finishRequest(s, active, McpTools.ToolResult.error(reason));
     }
@@ -2628,6 +2634,15 @@ final class Agents implements Guard.Guarded {
     session.actions.clear();
     session.openedAction = null;
     session.requests.clear(); // its timers still hold the session for a while, not its outcomes
+  }
+
+  private static boolean endsByItself(AgentSession session, AgentRequest active) {
+    if (active.state != RequestState.RUNNING) {
+      return false;
+    }
+    var ws = session.writes.get(active.connectionId);
+    return active.kind == RequestKind.COMMIT
+        || (active.kind == RequestKind.EXECUTE && ws != null && ws.documents);
   }
 
   // A session that outlived its transport, as one whose transaction is open, goes on with the

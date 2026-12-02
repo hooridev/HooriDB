@@ -3,6 +3,7 @@ package dev.hoori.db.app;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.document.Lexer;
 import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.mcp.AgentQuery;
@@ -17,8 +18,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 /**
  * Runs SQL {@code query} calls for AI agents on read-only lanes owned by each agent session,
@@ -34,6 +37,7 @@ final class AgentQueries {
   private static final String OUTCOME_CANCELLED = "Cancelled";
   private static final String QUERY_FAILED = "Query failed.";
   private static final String NOT_CONNECTED = "The connection is not connected.";
+  private static final Pattern QUOTES = Pattern.compile("^[\"'`]|[\"'`]$");
 
   private AgentQueries() {}
 
@@ -88,16 +92,32 @@ final class AgentQueries {
     return parsed == null || parsed.request() == null ? null : parsed.request().database();
   }
 
+  // The text may hold a secret the command dropped, as one a duplicate field overwrote: where it
+  // names a secret field, the command shows masked, or nothing shows where there is none.
   private static String maskDocumentStatement(Script.Parsed parsed, Provider provider) {
-    if (parsed.request() != null && parsed.request().command() != null) {
-      var cmd = parsed.request().command();
-      var dialect = provider.documents();
-      var secrets = dialect.secretFields();
-      if (!cmd.masked(secrets, "a").equals(cmd.masked(secrets, "b"))) {
-        return dialect.shown(cmd);
+    var dialect = provider.documents();
+    var secrets = dialect.secretFields();
+    boolean named = namesSecret(parsed.statement(), secrets);
+    var cmd = parsed.request() == null ? null : parsed.request().command();
+    if (cmd != null && (named || !cmd.masked(secrets, "a").equals(cmd.masked(secrets, "b")))) {
+      return dialect.shown(cmd);
+    }
+    return named ? Recorded.WITHHELD : parsed.statement();
+  }
+
+  private static boolean namesSecret(String text, Set<String> secrets) {
+    for (var token : Lexer.tokens(text)) {
+      String word = text.substring(token.start(), token.end());
+      String name = switch (token.kind()) {
+        case NAME -> word;
+        case STRING -> QUOTES.matcher(word).replaceAll("");
+        default -> null;
+      };
+      if (name != null && secrets.contains(name)) {
+        return true;
       }
     }
-    return parsed.statement();
+    return false;
   }
 
   /** Warnings produced by core's SQL classifiers for an approval card. */

@@ -3345,6 +3345,132 @@ class AgentsTest {
     }
   }
 
+  @Test
+  void aMongoDbWriteAsItsSessionEndsAnswersItsOwnOutcomeOrThatItIsUnknown(@TempDir Path dir)
+      throws Exception {
+    var mongo = mongoReadWrite();
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41255), mongo);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(mongo.id(), "mongo-secret".toCharArray());
+      String first = "db.users.insertOne({ _id: 4, name: 'Kay' })";
+      String settles = "db.users.insertOne({ _id: 5, name: 'Lin' })";
+      String hangs = "db.users.insertOne({ _id: 6, name: 'Max' })";
+      for (var statement : List.of(first, settles, hangs)) {
+        rig.servers.statement(statement, List.of(new Result.Count(1)));
+      }
+
+      // A write that settles within the bound gives the agent its own outcome.
+      var session = openSession2026(s, "Claude Code");
+      approveExecute(rig, session, mongo.id(), "shop", first);
+      var settled = heldWriteAsSessionEnds(rig, session, mongo.id(), settles);
+      rig.servers.openAll();
+      pumpUntil(rig.app, settled.outcome::isDone);
+      var settledOut = settled.outcome.get();
+      assertFalse(settledOut.isError(), settledOut.text());
+      assertEquals(1, settledOut.structured().get("affectedRows").intValue());
+
+      // One the teardown gives up is neither OK nor cancelled: whether it took effect is unknown.
+      var other = openSession2026(s, "Claude Code");
+      approveExecute(rig, other, mongo.id(), "shop", first);
+      var given = heldWriteAsSessionEnds(rig, other, mongo.id(), hangs);
+      Script.run(
+          "advance " + (AgentWrites.TEARDOWN.toSeconds() + 1) + "\nframe\n" + AWAIT_FRAME,
+          rig.app,
+          rig.out);
+      pumpUntil(rig.app, given.outcome::isDone);
+      var givenOut = given.outcome.get();
+      assertTrue(givenOut.isError(), givenOut.text());
+      assertTrue(givenOut.text().contains("unknown"), givenOut.text());
+      assertTrue(givenOut.text().contains("Do not repeat"), givenOut.text());
+      rig.servers.openAll();
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  // Approves a write held at the server, then ends its session while it runs.
+  private static Agents.AgentRequest heldWriteAsSessionEnds(
+      Rig rig, String session, UUID connectionId, String statement) throws Exception {
+    var s = rig.app.state();
+    String key = "run " + MONGO_HOST + " " + statement;
+    rig.servers.hold(key);
+    var call = json(call2026(
+        s, McpProtocol.TOOL_EXECUTE, executeArgs(session, connectionId, "shop", statement)));
+    int number = call.at(POINTER_REQUEST).intValue();
+    var request = s.agents.sessions().stream()
+        .map(each -> each.requests.get(number))
+        .filter(r -> r != null && r.statement.equals(statement))
+        .findFirst()
+        .orElseThrow();
+    approveWaiting(s, number);
+    assertTrue(rig.servers.awaitCall(key, Duration.ofSeconds(5)));
+    call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(session));
+    assertFalse(request.outcome.isDone(), "the write answers, not the session's end");
+    return request;
+  }
+
+  @Test
+  void aRepeatNoticeNamesOnlyAStatementOfTheSameDatabase(@TempDir Path dir) throws Exception {
+    var mongo = mongoReadWrite();
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41256), mongo);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(mongo.id(), "mongo-secret".toCharArray());
+      String audit =
+          "db.getSiblingDB('audit').runCommand({ createUser: 'app', pwd: 'a1', roles: [] })";
+      String other =
+          "db.getSiblingDB('other').runCommand({ createUser: 'app', pwd: 'b2', roles: [] })";
+      rig.servers.statement(
+          audit,
+          List.of(new Result.Rows(
+              List.of(new Field("ok", "double", Kind.DECIMAL)),
+              0,
+              List.of(List.of(1.0)),
+              List.of(Document.of("ok", 1.0)))));
+      var session = openSession2026(s, "Claude Code");
+      approveExecute(rig, session, mongo.id(), "shop", audit);
+      var call = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongo.id(), "shop", other)));
+      int req = call.at(POINTER_REQUEST).intValue();
+      Script.run(OPENED + "snap other-card\n", rig.app, rig.out);
+      var tree = Files.readString(rig.out.resolve("other-card.tree.txt"));
+      assertTrue(tree.contains("· other"), tree);
+      assertFalse(tree.contains("repeat-notice-" + req), tree);
+      assertFalse(tree.contains("Same statement ran"), tree);
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void aPasswordTheCommandDroppedStaysOutOfTheCard(@TempDir Path dir) throws Exception {
+    var mongo = mongoReadWrite();
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41257), mongo);
+    try {
+      var s = rig.app.state();
+      for (var text : List.of(
+          "db.c.insertOne({ x: { pwd: 's3cret' }, x: 1 })",
+          "db.c.insertOne({ x: { 'pwd': 's3cret' }, x: 1 })",
+          "db.c.insertOne({ x: { pwd: 's3cret' }")) {
+        var masked = AgentQueries.maskStatement(
+            s, mongo.id(), Provider.MONGODB, text, AgentQueries.parsed(Provider.MONGODB, text));
+        assertFalse(masked.contains("s3cret"), text + " -> " + masked);
+      }
+      String plain = "db.c.insertOne({ password: 1 })";
+      assertEquals(
+          plain,
+          AgentQueries.maskStatement(
+              s,
+              mongo.id(),
+              Provider.MONGODB,
+              plain,
+              AgentQueries.parsed(Provider.MONGODB, plain)));
+    } finally {
+      closeRig(rig);
+    }
+  }
+
   private static String openSession2026(State s, String client) {
     var res = call2026(s, "open_session", "{\"client\":\"" + client + "\"}");
     assertEquals(200, res.status());

@@ -142,6 +142,12 @@ class AgentQueryTest {
       var refused = AgentQuery.validate(raw, mongo);
       assertTrue(refused != null && refused.contains("cursor"), raw + ": " + refused);
     }
+    var bulk = AgentExecute.validate(
+        "db.adminCommand({ bulkWrite: 1, ops: [{ insert: 0, document: { a: 1 } }],"
+            + " nsInfo: [{ ns: 'shop.orders' }] })",
+        mongo,
+        false);
+    assertTrue(bulk != null && bulk.contains("bulkWrite"), bulk);
     assertNotNull(AgentExecute.validate(
         "db.runCommand({ aggregate: 'orders', pipeline: [{ $out: 'copy' }], cursor: {} })",
         mongo,

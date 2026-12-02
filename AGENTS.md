@@ -409,7 +409,7 @@ indexes), or, where that first request is an `execute`, connects it and runs the
 shows, while Reject returns an error with an optional one-line reason unsent. `query` accepts one
 plain-read SQL statement (`Reads.single`, `Reads.plain`; `USE`, `SET`, transaction control and
 writes refused unsent) or one read-only MongoDB shell statement (`Script.split`; `use` and writes
-refused unsent, and for `execute` too a raw command that opens a cursor and what controls a client's
+refused unsent, and for `execute` too a raw command that opens a cursor, a raw `bulkWrite` and what controls a client's
 session or transaction, `Commands.controlsSession`; read once as a `Script.Parsed` when asked, whose
 card names the database it runs on, as `getSiblingDB` names it, and which is what runs) and runs it on a read-only lane of the agent session's own (per database where the
 server needs one, opened with local-file loading off on SQL, as MariaDB Connector/J's

@@ -174,7 +174,7 @@ public final class AgentQuery {
   /**
    * Why a MongoDB statement is refused unsent for any agent tool, or null: not one statement, not
    * valid, {@code use}, a session's or transaction's control, or a raw command that opens a
-   * cursor.
+   * cursor, or the raw bulkWrite command.
    */
   static String documentRefusal(Script.Parsed parsed, String tool) {
     var pieces = Script.split(parsed.statement());
@@ -203,6 +203,12 @@ public final class AgentQuery {
     if (request.shape() == Request.Shape.REPLY && CURSOR_COMMANDS.contains(command.first())) {
       return "A command that opens a cursor is refused unsent as a raw command; use"
           + " db.collection.find(…) or db.collection.aggregate(…), whose rows are bounded.";
+    }
+    // MongoDB 8's bulkWrite leaves a cursor of each write's result open and answers ok although
+    // some of its writes failed.
+    if (request.shape() == Request.Shape.REPLY && command.first().equals("bulkWrite")) {
+      return "The raw bulkWrite command is refused unsent; it reports success although writes"
+          + " fail and leaves a cursor open. Use one collection write per execute call.";
     }
     return null;
   }
