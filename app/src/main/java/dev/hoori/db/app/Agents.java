@@ -2355,7 +2355,10 @@ final class Agents implements Guard.Guarded {
   }
 
   private void executeDone(State s, AgentRequest req, AgentWrites.ExecuteRun run) {
-    if (req.timedOut) {
+    // A MongoDB write the server acknowledged as its deadline passed took effect: its result says
+    // so.
+    boolean acknowledged = req.parsed != null && !run.result().isError();
+    if (req.timedOut && !acknowledged) {
       long seconds = Math.max(1L, queryTimeout.toSeconds());
       recordAction(s, req, "Timed out", -1, -1, false, queryTimeout, null);
       // A loss that came with the timeout is not hidden behind it.
