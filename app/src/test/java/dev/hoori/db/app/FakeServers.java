@@ -57,6 +57,7 @@ import dev.hoori.db.core.find.Search;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
+import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.monitor.Block;
 import dev.hoori.db.core.monitor.Counter;
 import dev.hoori.db.core.monitor.Credentials;
@@ -66,6 +67,7 @@ import dev.hoori.db.core.monitor.ServerVariable;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.routine.Routines;
 import dev.hoori.db.core.sql.EditableQuery;
+import dev.hoori.db.core.sql.ReadWrite;
 import dev.hoori.db.core.sync.Generated;
 import dev.hoori.db.core.transfer.Batch;
 import dev.hoori.db.core.transfer.Selection;
@@ -333,6 +335,14 @@ final class FakeServers implements Servers {
    */
   FakeServers writes(String fragment) {
     writing.add(fragment.toLowerCase(Locale.ROOT));
+    return this;
+  }
+
+  /** Makes rolling back an agent query fail on the given 1-based link so its lane is replaced. */
+  private final Set<Integer> rollbackFailures = ConcurrentHashMap.newKeySet();
+
+  FakeServers failsAtRollback(int link) {
+    rollbackFailures.add(link);
     return this;
   }
 
@@ -2665,8 +2675,86 @@ final class FakeServers implements Servers {
       return run(sql, Purpose.STATEMENT);
     }
 
-    // A statement, sent for the purpose given: a console's, or a file's.
-    private Run run(String sql, Purpose purpose) {
+    @Override
+    public AgentQuery.Outcome agentQuery(String sql, int maxRows) throws QueryException {
+      if (lost) {
+        throw QueryException.of(QueryException.Failure.CONNECTION_LOST, GONE);
+      }
+      var invalid = AgentQuery.validate(sql, made.provider());
+      if (invalid != null) {
+        return new AgentQuery.Outcome.Refused(invalid);
+      }
+      if (readOnly && ReadWrite.in(sql, made.provider())) {
+        return new AgentQuery.Outcome.Failed(
+            Failure.of(
+                Failure.Kind.ACCESS_DENIED,
+                "The connection is read-only, and this statement may turn that off for the"
+                    + " session, so it was not sent. SHOW reads a setting."),
+            Duration.ZERO,
+            false);
+      }
+      int limit = Math.clamp(maxRows, 1, AgentQuery.MAX_ROWS_LIMIT);
+      var builder = new AgentQuery.Builder(limit);
+      manual(true);
+      Failure failure = null;
+      boolean connectionLost = false;
+      var running = run(sql, Purpose.AGENT);
+      try {
+        failure = readAgentPortions(running, builder, limit);
+        connectionLost = failure != null && failure.kind() == Failure.Kind.CONNECTION_LOST;
+      } finally {
+        var abandoned = running.close();
+        if (abandoned.failure().isPresent()
+            && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+          connectionLost = true;
+        }
+        if (rollbackFailures.contains(number)) {
+          noted("rollback failed " + host);
+          lost = true;
+          connectionLost = true;
+        } else {
+          Journal.call(Purpose.TRANSACTION, Journal.ROLLBACK, () -> {
+            noted("rollback " + host);
+            return null;
+          });
+          transaction = Transaction.NONE;
+          manual(false);
+        }
+      }
+      if (failure != null) {
+        return new AgentQuery.Outcome.Failed(failure, TOOK, connectionLost);
+      }
+      return builder.finish(TOOK, connectionLost);
+    }
+
+    private static Failure readAgentPortions(Run running, AgentQuery.Builder builder, int limit) {
+      boolean more = true;
+      while (more) {
+        int want = Math.min(limit - builder.rowCount(), 100);
+        if (want < 1) {
+          builder.markMoreRows();
+          return null;
+        }
+        var portion = running.next(want);
+        var failure = AgentQuery.applyPortion(portion, builder);
+        if (failure != null) {
+          return failure;
+        }
+        more = portion.more();
+        if (builder.truncated()) {
+          return null;
+        }
+        if (more && builder.rowCount() >= limit) {
+          builder.markMoreRows();
+          return null;
+        }
+      }
+      return null;
+    }
+
+    // A statement, sent for the purpose given: a console's, a file's, or an agent's.
+    @Override
+    public Run run(String sql, Purpose purpose) {
       var word = sql.strip().split("\\s+", 2)[0].toUpperCase(Locale.ROOT);
       boolean ends = word.equals("COMMIT") || word.equals("ROLLBACK");
       boolean pg = made.provider() == Provider.POSTGRESQL;

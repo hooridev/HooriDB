@@ -73,6 +73,20 @@ public interface McpTools {
       String transportRequestId);
 
   /**
+   * Runs one plain-read SQL statement on a read-only session of the agent session's own, wrapped
+   * in a transaction rolled back at its end. Asks the user for approval unless the session holds a
+   * read grant for the connection.
+   */
+  ToolResult query(
+      String session,
+      String connection,
+      String database,
+      String statement,
+      int maxRows,
+      String transportSessionId,
+      String transportRequestId);
+
+  /**
    * Waits for or retrieves the outcome of a pending or completed request in the given session. A
    * completed request, among those the session still keeps, returns the same outcome and is never
    * run a second time.

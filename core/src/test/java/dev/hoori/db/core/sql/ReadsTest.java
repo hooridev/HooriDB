@@ -53,6 +53,15 @@ class ReadsTest {
   }
 
   @Test
+  void anAssignmentOfAUserVariableIsFound() {
+    for (var p : Provider.SQL) {
+      assertTrue(Reads.assigns("SELECT @n := 1", p), p.toString());
+      assertTrue(Reads.assigns("SELECT @n:=@n + 1 FROM orders", p), p.toString());
+      assertFalse(Reads.assigns("SELECT ':=' AS x -- :=", p), p.toString());
+    }
+  }
+
+  @Test
   void writesDataModifyingCtesIntoAndUnknownFormsStayWrites() {
     for (var p : Provider.SQL) {
       for (var sql : List.of(

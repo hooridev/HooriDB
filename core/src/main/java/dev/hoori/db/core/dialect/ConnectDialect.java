@@ -23,6 +23,14 @@ public interface ConnectDialect {
   /** The properties the driver always gets. */
   Map<String, String> properties();
 
+  /**
+   * Extra driver properties that disable loading local files from the client (such as MariaDB
+   * Connector/J's {@code allowLocalInfile=false}), applied to AI agent sessions.
+   */
+  default Map<String, String> noLocalFiles() {
+    return Map.of();
+  }
+
   /** The property that names the database; empty where the name goes in the URL's path. */
   Optional<String> databaseProperty();
 

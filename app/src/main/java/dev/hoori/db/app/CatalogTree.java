@@ -178,6 +178,7 @@ final class CatalogTree {
     }
     end(s, lives.remove(id));
     s.ended(id);
+    s.agents.closeLanes(s, id);
     forgetBelow(s, new Node.Connection(id));
     open.add(new Node.Connection(id));
     var live = new Live(profile);
@@ -924,6 +925,19 @@ final class CatalogTree {
    * the tree's own are on a server of SQL, for a session that only reads.
    */
   Session session(State s, UUID id, String database, boolean readOnly) {
+    return openSession(s, id, database, readOnly, false);
+  }
+
+  /**
+   * Opens a session of an AI agent's own to the database, read-only at the server where {@code
+   * readOnly} and with the driver's local-file loading disabled.
+   */
+  Session agentSession(State s, UUID id, String database, boolean readOnly) {
+    return openSession(s, id, database, readOnly, true);
+  }
+
+  private Session openSession(
+      State s, UUID id, String database, boolean readOnly, boolean forAgent) {
     var live = lives.get(id);
     if (live == null || !(live.phase instanceof Live.Connected)) {
       return null;
@@ -934,7 +948,11 @@ final class CatalogTree {
     if (readOnly) {
       profile = browsing(profile);
     }
-    lane.open(servers, profile, live.password, live.driver, s.settings.connectTimeout());
+    if (forAgent) {
+      lane.openForAgent(servers, profile, live.password, live.driver, s.settings.connectTimeout());
+    } else {
+      lane.open(servers, profile, live.password, live.driver, s.settings.connectTimeout());
+    }
     return new Session(lane, live.driver, live.password.clone());
   }
 
@@ -1221,7 +1239,7 @@ final class CatalogTree {
     end(s, live);
     s.ended(live.id());
     live.phase = new Live.Lost(detail, discarded);
-    s.agents.revoke(live.id(), "The connection was lost.");
+    s.agents.revoke(s, live.id(), "The connection was lost.");
     s.unconnected(live.id()); // a console that waited for the databases, whose read ended too
     var root = new Node.Connection(live.id());
     forgetBelow(s, root);
@@ -1303,7 +1321,7 @@ final class CatalogTree {
     }
     var live = lives.get(id);
     boolean was = live != null && live.phase instanceof Live.Connected;
-    s.agents.revoke(id, "The connection was disconnected.");
+    s.agents.revoke(s, id, "The connection was disconnected.");
     drop(s, id);
     s.consoles(id).forEach(ConsoleTab::end);
     if (was) {

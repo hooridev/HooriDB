@@ -21,7 +21,7 @@ import java.util.Locale;
  * data in hex. A text that the server gave in place of a value of the kind, as a zero date, stays
  * as it is.
  */
-final class Texts {
+public final class Texts {
 
   private static final DateTimeFormatter MOMENT = new DateTimeFormatterBuilder()
       .append(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
@@ -35,7 +35,7 @@ final class Texts {
    *
    * @throws IllegalArgumentException if it was read only in part, or is of no kind's type
    */
-  static String of(Object value) {
+  public static String of(Object value) {
     return switch (value) {
       case null -> null;
       case String text -> text;

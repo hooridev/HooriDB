@@ -1,7 +1,9 @@
 package dev.hoori.db.app;
 
 import com.rethinkj.ui.El;
+import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Badge;
+import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Rail;
 import com.rethinkj.ui.kit.StatusBar;
 import com.rethinkj.ui.kit.Symbol;
@@ -9,6 +11,8 @@ import com.rethinkj.ui.window.Window;
 import dev.hoori.db.core.connection.AgentAccess;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Settings;
+import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.mcp.McpResponse;
 import dev.hoori.db.core.mcp.McpServer;
@@ -21,6 +25,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -60,6 +65,8 @@ final class Agents {
   private static final String SERVER_OFF_ERROR = "The MCP server is off.";
   private static final String UNKNOWN_SESSION = "Unknown or expired session.";
   static final int KEPT_REQUESTS = 50; // per agent session, for await_approval
+  static final int MAX_KEPT_ROW_RESULTS = 20; // per agent session, for read-only grid inspection
+  static final int MAX_ACTIONS = 200; // per agent session
   private static final String STATUS_KEY = "agents"; // the status line item's key
   private static final String UNKNOWN_CONNECTION = "Unknown or unexposed connection.";
   private static final String CONNECTION_BUSY =
@@ -67,6 +74,13 @@ final class Agents {
   private static final String REQUEST_CANCELLED = "Request cancelled by client.";
   private static final String REQUEST_EXPIRED =
       "Request expired after 10 minutes without approval.";
+  private static final String OUTCOME_FAILED = "Failed";
+  private static final String OUTCOME_CANCELLED = "Cancelled";
+  private static final String OUTCOME_EXPIRED = "Expired";
+  private static final String OUTCOME_REJECTED = "Rejected";
+  private static final String OUTCOME_REVOKED = "Revoked";
+  // Outcomes of requests whose statement never reached the server, which no repeat notice names.
+  private static final Set<String> UNSENT = Set.of(OUTCOME_REJECTED, OUTCOME_EXPIRED, "Refused");
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final HexFormat HEX = HexFormat.of();
 
@@ -78,10 +92,68 @@ final class Agents {
     DONE
   }
 
-  /** Kind of request shown on an approval card (extensible for query/execute/commit later). */
+  /** Kind of request shown on an approval card. */
   enum RequestKind {
     USE_CONNECTION,
-    CATALOG
+    CATALOG,
+    QUERY
+  }
+
+  /** Rows sent to an agent, kept in memory for read-only grid inspection until the session ends. */
+  static final class ActionRows {
+    final List<Field> fields;
+    final List<List<Object>> rows;
+    final float[] widths;
+    final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
+    final DataGrid.Fit fit = new DataGrid.Fit();
+    final DataGrid.Find find = new DataGrid.Find();
+
+    ActionRows(List<Field> fields, List<List<Object>> rows) {
+      this.fields = List.copyOf(fields);
+      this.rows = List.copyOf(rows);
+      this.widths = new float[this.fields.size()];
+      Arrays.fill(this.widths, -1);
+    }
+  }
+
+  /** One completed action in an agent session's history (passwords already masked). */
+  static final class Action {
+    final int number;
+    final UUID connectionId;
+    final String database;
+    final String tool;
+    final String statement;
+    final String outcome;
+    final int rowCount; // -1 when not a row result
+    final boolean truncated;
+    final Duration duration;
+    final Instant at;
+    ActionRows rowsData; // kept for the last 20 row-returning actions; null when evicted or none
+
+    Action(
+        int number,
+        UUID connectionId,
+        String database,
+        String tool,
+        String statement,
+        String outcome,
+        int rowCount,
+        boolean truncated,
+        Duration duration,
+        Instant at,
+        ActionRows rowsData) {
+      this.number = number;
+      this.connectionId = connectionId;
+      this.database = database;
+      this.tool = tool;
+      this.statement = statement;
+      this.outcome = outcome;
+      this.rowCount = rowCount;
+      this.truncated = truncated;
+      this.duration = duration;
+      this.at = at;
+      this.rowsData = rowsData;
+    }
   }
 
   /** One open agent session, independent of the MCP transport revision. */
@@ -94,6 +166,11 @@ final class Agents {
     Instant lastActivity;
     int activity;
     final Set<UUID> approvedConnections = new LinkedHashSet<>();
+    final Set<UUID> readGrants = new LinkedHashSet<>();
+    final Map<AgentQueries.LaneKey, CatalogTree.Session> readLanes = new LinkedHashMap<>();
+    final List<Action> actions = new ArrayList<>();
+    int actionSeq;
+    Integer openedAction; // action number whose read-only rows grid is currently open, or null
     AgentRequest activeRequest;
     // Its last requests, for await_approval; older outcomes are let go, so memory stays bounded.
     final Map<Integer, AgentRequest> requests = new LinkedHashMap<>() {
@@ -111,6 +188,50 @@ final class Agents {
       this.openedAt = now;
       this.lastActivity = now;
     }
+
+    void addAction(Action action) {
+      actions.add(action);
+      if (action.rowsData != null) {
+        trimRowResults();
+      }
+      while (actions.size() > MAX_ACTIONS) {
+        var dropped = actions.removeFirst();
+        if (openedAction != null && openedAction == dropped.number) {
+          openedAction = null;
+        }
+      }
+    }
+
+    private void trimRowResults() {
+      int kept = 0;
+      for (int i = actions.size() - 1; i >= 0; i--) {
+        var each = actions.get(i);
+        if (each.rowsData != null) {
+          kept++;
+          if (kept > MAX_KEPT_ROW_RESULTS) {
+            each.rowsData = null;
+            if (openedAction != null && openedAction == each.number) {
+              openedAction = null;
+            }
+          }
+        }
+      }
+    }
+
+    /** The most recent query action in this session with the same connection, database, and SQL. */
+    Action lastMatchingQuery(UUID connectionId, String database, String maskedStatement) {
+      for (int i = actions.size() - 1; i >= 0; i--) {
+        var each = actions.get(i);
+        if (McpProtocol.TOOL_QUERY.equals(each.tool)
+            && connectionId.equals(each.connectionId)
+            && Objects.equals(database, each.database)
+            && maskedStatement.equals(each.statement)
+            && !UNSENT.contains(each.outcome)) {
+          return each;
+        }
+      }
+      return null;
+    }
   }
 
   /** One request made by an agent session: waiting for approval, connecting, running, or done. */
@@ -119,15 +240,23 @@ final class Agents {
     final AgentSession session;
     final UUID connectionId;
     final RequestKind kind;
-    final AgentCatalog.Operation operation;
+    final AgentCatalog.Operation operation; // non-null for USE_CONNECTION / CATALOG
+    final String database; // requested database for QUERY, or null
+    final String statement; // raw SQL for QUERY (sent byte-for-byte, never shown in UI)
+    final String maskedStatement; // password-masked SQL for card, repeat check, and history
+    final int maxRows; // for QUERY
     final String transportSessionId;
     final String transportRequestId;
     final Instant createdAt;
     final Instant expiresAt;
     final CompletableFuture<McpTools.ToolResult> outcome = new CompletableFuture<>();
+    final CodeEditor.State editor = new CodeEditor.State().readOnly(true);
     RequestState state;
     String rejectReason = "";
+    boolean grantReads;
+    Instant startedAt;
     Lane.Asked runningRead;
+    AgentQueries.LaneKey laneKey; // a query's lane, which a stop retires
 
     AgentRequest(
         int number,
@@ -135,6 +264,10 @@ final class Agents {
         UUID connectionId,
         RequestKind kind,
         AgentCatalog.Operation operation,
+        String database,
+        String statement,
+        String maskedStatement,
+        int maxRows,
         String transportSessionId,
         String transportRequestId,
         Instant now,
@@ -145,6 +278,10 @@ final class Agents {
       this.connectionId = connectionId;
       this.kind = kind;
       this.operation = operation;
+      this.database = database;
+      this.statement = statement;
+      this.maskedStatement = maskedStatement;
+      this.maxRows = maxRows;
       this.transportSessionId = transportSessionId;
       this.transportRequestId = transportRequestId;
       this.createdAt = now;
@@ -172,6 +309,7 @@ final class Agents {
   private final String serverVersion;
   Clock clock = Clock.systemUTC(); // replaceable in tests without Thread.sleep
   Duration waitBound = DEFAULT_WAIT_BOUND; // replaceable in tests for fast timeout coverage
+  Duration queryTimeout = AgentQuery.STATEMENT_TIMEOUT; // replaceable in tests
   private final AtomicReference<String> token = new AtomicReference<>();
   private final Set<CompletableFuture<?>> inFlight = ConcurrentHashMap.newKeySet();
   private final Map<AwaitKey, CompletableFuture<McpTools.ToolResult>> awaitWaiters =
@@ -246,14 +384,14 @@ final class Agents {
       return;
     }
     if (was.mcpServer() && !now.mcpServer()) {
-      stopServer();
+      stopServer(s);
     } else if (!was.mcpServer() && now.mcpServer()) {
       startServer(s);
     } else if (now.mcpServer() && !Objects.equals(was.mcpPort(), now.mcpPort())) {
       if (server != null && Objects.equals(server.port(), now.mcpPort())) {
         return; // we just stored the newly assigned free port
       }
-      stopServer();
+      stopServer(s);
       startServer(s);
     }
   }
@@ -370,21 +508,26 @@ final class Agents {
     return false;
   }
 
-  /** Stops the MCP server and ends every active agent session. */
-  void stopServer() {
+  /** Stops the MCP server and ends every active agent session, closing their read lanes. */
+  void stopServer(State s) {
     ++generation;
     busy = false;
     running = false;
     error = null;
-    endAllSessions("The MCP server was turned off.");
+    endAllSessions(s, "The MCP server was turned off.");
     clearTransportSessions();
     closeSocket();
     cancelInFlight();
   }
 
+  /** Called on Exit from {@link State#endSessions()} so Exit waits for agent read lanes to close. */
+  void endSessions(State s) {
+    endAllSessions(s, "HooriDB is closing.");
+  }
+
   /** Called on Exit from {@link State#closeAll()}. */
-  void stop() {
-    stopServer();
+  void stop(State s) {
+    stopServer(s);
   }
 
   /**
@@ -393,7 +536,7 @@ final class Agents {
    */
   void regenerateToken(State s) {
     token.set(null); // the old token opens nothing while the new one is written
-    endAllSessions("The MCP token was regenerated.");
+    endAllSessions(s, "The MCP token was regenerated.");
     cancelInFlight();
     clearTransportSessions();
     error = null;
@@ -419,7 +562,7 @@ final class Agents {
           if (gen != generation) {
             return;
           }
-          stopServer(); // its token is gone; Try again regenerates before it starts again
+          stopServer(s); // its token is gone; Try again regenerates before it starts again
           rotationFailed = true;
           error = State.messageOf(failed);
           s.tell("Could not regenerate the MCP token: " + error);
@@ -427,10 +570,10 @@ final class Agents {
   }
 
   /** Ends one agent session when the user presses End in the Agents tab. */
-  void endSessionByUser(String handle) {
+  void endSessionByUser(State s, String handle) {
     var session = findSession(handle);
     if (session != null) {
-      removeSession(session, "Session ended by user.");
+      removeSession(s, session, "Session ended by user.");
     }
   }
 
@@ -440,18 +583,19 @@ final class Agents {
     for (var req : List.copyOf(waiting)) {
       if (!now.isBefore(req.expiresAt)) {
         waiting.remove(req);
+        recordAction(req, OUTCOME_EXPIRED, -1, false, Duration.ZERO, null);
         finishRequest(null, req, McpTools.ToolResult.error(REQUEST_EXPIRED));
       }
     }
   }
 
   /** Ends every agent session that has been idle for at least {@link #IDLE_TIMEOUT} with no active request. */
-  void pruneIdle() {
+  void pruneIdle(State s) {
     expireRequests();
     var cutoff = clock.instant().minus(IDLE_TIMEOUT);
     for (var session : List.copyOf(sessions)) {
       if (session.activeRequest == null && !session.lastActivity.isAfter(cutoff)) {
-        sessions.remove(session);
+        removeSession(s, session, "Session expired after 10 minutes idle.");
       }
     }
   }
@@ -507,29 +651,50 @@ final class Agents {
 
   /**
    * Revokes a connection across every agent session: rejects its waiting requests unsent, cancels
-   * any running read, and ends its approved use so the next call asks again.
+   * any running read, closes its read lanes, and ends its approved use and read grant so the next
+   * call asks again.
    */
-  void revoke(UUID connectionId, String reason) {
+  void revoke(State s, UUID connectionId, String reason) {
     pausedConnections.remove(connectionId);
     for (var req : List.copyOf(waiting)) {
       if (connectionId.equals(req.connectionId)) {
         waiting.remove(req);
-        finishRequest(null, req, McpTools.ToolResult.error(reason));
+        finishRequest(s, req, McpTools.ToolResult.error(reason));
       }
     }
     for (var req : List.copyOf(connecting)) {
       if (connectionId.equals(req.connectionId)) {
         connecting.remove(req);
-        finishRequest(null, req, McpTools.ToolResult.error(reason));
+        finishRequest(s, req, McpTools.ToolResult.error(reason));
       }
     }
     for (var session : sessions) {
       session.approvedConnections.remove(connectionId);
+      session.readGrants.remove(connectionId);
+      AgentQueries.closeForConnection(s, session.readLanes, connectionId);
       var active = session.activeRequest;
       if (active != null && connectionId.equals(active.connectionId)) {
+        if (active.state == RequestState.RUNNING) { // it was sent: the tab keeps its end
+          recordAction(s, active, OUTCOME_REVOKED, -1, false, elapsed(active), null);
+        }
         cancelRunningRead(active);
-        finishRequest(null, active, McpTools.ToolResult.error(reason));
+        finishRequest(s, active, McpTools.ToolResult.error(reason));
       }
+      // What it read and the agent has not fetched yet is no more to be had; why it failed still
+      // is.
+      session
+          .requests
+          .values()
+          .removeIf(r -> connectionId.equals(r.connectionId)
+              && r.outcome.isDone()
+              && !r.outcome.join().isError());
+    }
+  }
+
+  /** The connection's Live was replaced, as by Try again: its agents' read sessions close. */
+  void closeLanes(State s, UUID connectionId) {
+    for (var session : sessions) {
+      AgentQueries.closeForConnection(s, session.readLanes, connectionId);
     }
   }
 
@@ -537,14 +702,15 @@ final class Agents {
    * Called by {@link State#put} with a profile's old and new forms: a change that reaches another
    * server or database ends its use by agents, and so does lowering its Agents.
    */
-  void profileChanged(ConnectionProfile old, ConnectionProfile now, boolean keepConnected) {
+  void profileChanged(
+      State s, ConnectionProfile old, ConnectionProfile now, boolean keepConnected) {
     if (old == null) {
       return;
     }
     if (!keepConnected) {
-      revoke(now.id(), "The connection was changed.");
+      revoke(s, now.id(), "The connection was changed.");
     } else if (now.agentAccess().ordinal() < old.agentAccess().ordinal()) {
-      revoke(now.id(), "The connection's agent access was lowered.");
+      revoke(s, now.id(), "The connection's agent access was lowered.");
     }
   }
 
@@ -565,8 +731,11 @@ final class Agents {
         finishRequest(s, req, McpTools.ToolResult.error(CONNECTION_BUSY));
       } else {
         req.session.approvedConnections.add(connectionId);
+        if (req.kind == RequestKind.QUERY && req.grantReads) {
+          req.session.readGrants.add(connectionId);
+        }
         req.state = RequestState.RUNNING;
-        startCatalogRead(s, req);
+        startRequest(s, req);
       }
     }
   }
@@ -576,6 +745,7 @@ final class Agents {
     for (var req : List.copyOf(connecting)) {
       if (connectionId.equals(req.connectionId)) {
         connecting.remove(req);
+        recordAction(s, req, OUTCOME_FAILED, -1, false, Duration.ZERO, null);
         finishRequest(s, req, McpTools.ToolResult.error(connectFailureMessage(s, connectionId)));
       }
     }
@@ -659,7 +829,7 @@ final class Agents {
 
       @Override
       public ToolResult endSession(String session) {
-        return handleEndSession(session);
+        return handleEndSession(s, session);
       }
 
       @Override
@@ -703,6 +873,26 @@ final class Agents {
       }
 
       @Override
+      public ToolResult query(
+          String session,
+          String connection,
+          String database,
+          String statement,
+          int maxRows,
+          String transportSessionId,
+          String transportRequestId) {
+        return runDirect(() -> submitQueryRequest(
+            s,
+            session,
+            connection,
+            database,
+            statement,
+            maxRows,
+            transportSessionId,
+            transportRequestId));
+      }
+
+      @Override
       public ToolResult awaitApproval(
           String session, int request, String transportSessionId, String transportRequestId) {
         return runDirect(
@@ -711,12 +901,12 @@ final class Agents {
 
       @Override
       public void transportSessionEnded(String transportSessionId) {
-        handleTransportSessionEnded(transportSessionId);
+        handleTransportSessionEnded(s, transportSessionId);
       }
 
       @Override
       public void requestCancelled(String transportSessionId, String requestId) {
-        handleRequestCancelled(transportSessionId, requestId);
+        handleRequestCancelled(s, transportSessionId, requestId);
       }
     };
   }
@@ -730,7 +920,7 @@ final class Agents {
 
       @Override
       public ToolResult endSession(String session) {
-        return onAppThread(s, () -> handleEndSession(session));
+        return onAppThread(s, () -> handleEndSession(s, session));
       }
 
       @Override
@@ -778,6 +968,28 @@ final class Agents {
       }
 
       @Override
+      public ToolResult query(
+          String session,
+          String connection,
+          String database,
+          String statement,
+          int maxRows,
+          String transportSessionId,
+          String transportRequestId) {
+        return runWaitable(
+            s,
+            () -> submitQueryRequest(
+                s,
+                session,
+                connection,
+                database,
+                statement,
+                maxRows,
+                transportSessionId,
+                transportRequestId));
+      }
+
+      @Override
       public ToolResult awaitApproval(
           String session, int request, String transportSessionId, String transportRequestId) {
         return runWaitable(
@@ -788,7 +1000,7 @@ final class Agents {
       @Override
       public void transportSessionEnded(String transportSessionId) {
         onAppThread(s, () -> {
-          handleTransportSessionEnded(transportSessionId);
+          handleTransportSessionEnded(s, transportSessionId);
           return Boolean.TRUE;
         });
       }
@@ -796,7 +1008,7 @@ final class Agents {
       @Override
       public void requestCancelled(String transportSessionId, String requestId) {
         onAppThread(s, () -> {
-          handleRequestCancelled(transportSessionId, requestId);
+          handleRequestCancelled(s, transportSessionId, requestId);
           return Boolean.TRUE;
         });
       }
@@ -886,7 +1098,7 @@ final class Agents {
   }
 
   private McpTools.ToolResult handleOpenSession(State s, String client, String transportSessionId) {
-    pruneIdle();
+    pruneIdle(s);
     if (!running) {
       return McpTools.ToolResult.error(SERVER_OFF_ERROR);
     }
@@ -905,18 +1117,18 @@ final class Agents {
     return McpTools.ToolResult.ok(McpProtocol.newObject().put("session", handle));
   }
 
-  private McpTools.ToolResult handleEndSession(String handle) {
-    pruneIdle();
+  private McpTools.ToolResult handleEndSession(State s, String handle) {
+    pruneIdle(s);
     var session = findSession(handle);
     if (session == null) {
       return McpTools.ToolResult.error(UNKNOWN_SESSION);
     }
-    removeSession(session, "Session ended.");
+    removeSession(s, session, "Session ended.");
     return McpTools.ToolResult.ok(McpProtocol.newObject().put("ended", true));
   }
 
   private McpTools.ToolResult handleListConnections(State s) {
-    pruneIdle();
+    pruneIdle(s);
     var unavailable = workspaceError(s);
     if (unavailable != null) {
       return unavailable;
@@ -938,6 +1150,45 @@ final class Agents {
     return McpTools.ToolResult.ok(root);
   }
 
+  private record CheckedCall(
+      AgentSession session, ConnectionProfile profile, McpTools.ToolResult error) {}
+
+  private CheckedCall checkSessionAndConnection(
+      State s, String sessionHandle, String connectionArg) {
+    pruneIdle(s);
+    var unavailable = workspaceError(s);
+    if (unavailable != null) {
+      return new CheckedCall(null, null, unavailable);
+    }
+    var session = findSession(sessionHandle);
+    if (session == null) {
+      return new CheckedCall(null, null, McpTools.ToolResult.error(UNKNOWN_SESSION));
+    }
+    touch(s, session);
+    var profile = exposedProfile(s, connectionArg);
+    if (profile == null) {
+      return new CheckedCall(null, null, McpTools.ToolResult.error(UNKNOWN_CONNECTION));
+    }
+    return new CheckedCall(session, profile, null);
+  }
+
+  private McpTools.ToolResult checkAvailability(State s, AgentSession session, UUID connectionId) {
+    if (isPaused(s, connectionId)) {
+      return McpTools.ToolResult.error(
+          "The connection is temporarily unavailable while a change, disconnect, or deletion is"
+              + " pending. Try again.");
+    }
+    if (session.activeRequest != null) {
+      int existing = session.activeRequest.number;
+      return McpTools.ToolResult.error("Another request is already waiting or running (request "
+          + existing
+          + "). Call await_approval with request "
+          + existing
+          + " first.");
+    }
+    return null;
+  }
+
   private Submitted submitCatalogRequest(
       State s,
       String sessionHandle,
@@ -945,44 +1196,64 @@ final class Agents {
       AgentCatalog.Operation operation,
       String transportSessionId,
       String transportRequestId) {
-    pruneIdle();
-    var unavailable = workspaceError(s);
-    if (unavailable != null) {
-      return Submitted.of(unavailable);
+    var checked = checkSessionAndConnection(s, sessionHandle, connectionArg);
+    if (checked.error() != null) {
+      return Submitted.of(checked.error());
     }
-    var session = findSession(sessionHandle);
-    if (session == null) {
-      return Submitted.of(McpTools.ToolResult.error(UNKNOWN_SESSION));
-    }
-    touch(s, session);
-    var profile = exposedProfile(s, connectionArg);
-    if (profile == null) {
-      return Submitted.of(McpTools.ToolResult.error(UNKNOWN_CONNECTION));
-    }
-    String invalid = AgentCatalog.validate(profile, operation);
+    String invalid = AgentCatalog.validate(checked.profile(), operation);
     if (invalid != null) {
       return Submitted.of(McpTools.ToolResult.error(invalid));
     }
-    var connectionId = profile.id();
-    if (isPaused(s, connectionId)) {
-      return Submitted.of(McpTools.ToolResult.error(
-          "The connection is temporarily unavailable while a change, disconnect, or deletion is"
-              + " pending. Try again."));
+    var blocked = checkAvailability(s, checked.session(), checked.profile().id());
+    if (blocked != null) {
+      return Submitted.of(blocked);
     }
-    if (session.activeRequest != null) {
-      int existing = session.activeRequest.number;
-      return Submitted.of(
-          McpTools.ToolResult.error("Another request is already waiting or running (request "
-              + existing
-              + "). Call await_approval with request "
-              + existing
-              + " first."));
-    }
-    return startOrQueueRequest(
-        s, session, connectionId, operation, transportSessionId, transportRequestId);
+    return startOrQueueCatalogRequest(
+        s,
+        checked.session(),
+        checked.profile().id(),
+        operation,
+        transportSessionId,
+        transportRequestId);
   }
 
-  private Submitted startOrQueueRequest(
+  private Submitted submitQueryRequest(
+      State s,
+      String sessionHandle,
+      String connectionArg,
+      String database,
+      String statement,
+      int maxRows,
+      String transportSessionId,
+      String transportRequestId) {
+    var checked = checkSessionAndConnection(s, sessionHandle, connectionArg);
+    if (checked.error() != null) {
+      return Submitted.of(checked.error());
+    }
+    var profile = checked.profile();
+    String invalid = AgentQuery.validate(statement, profile.provider());
+    if (invalid != null) {
+      return Submitted.of(McpTools.ToolResult.error(invalid));
+    }
+    var blocked = checkAvailability(s, checked.session(), profile.id());
+    if (blocked != null) {
+      return Submitted.of(blocked);
+    }
+    String db = database == null || database.isEmpty() ? null : database;
+    String masked = AgentQueries.maskStatement(s, profile.id(), profile.provider(), statement);
+    return startOrQueueQueryRequest(
+        s,
+        checked.session(),
+        profile.id(),
+        db,
+        statement,
+        masked,
+        maxRows,
+        transportSessionId,
+        transportRequestId);
+  }
+
+  private Submitted startOrQueueCatalogRequest(
       State s,
       AgentSession session,
       UUID connectionId,
@@ -993,40 +1264,69 @@ final class Agents {
     int num = ++requestSeq;
     boolean alreadyApproved =
         session.approvedConnections.contains(connectionId) && s.catalog.connected(connectionId);
-    if (alreadyApproved) {
-      var req = new AgentRequest(
-          num,
-          session,
-          connectionId,
-          RequestKind.CATALOG,
-          operation,
-          transportSessionId,
-          transportRequestId,
-          now,
-          now.plus(REQUEST_EXPIRY),
-          RequestState.RUNNING);
-      session.activeRequest = req;
-      session.requests.put(num, req);
-      startCatalogRead(s, req);
-      return new Submitted(null, num, req.outcome, null);
-    }
     var req = new AgentRequest(
         num,
         session,
         connectionId,
-        RequestKind.USE_CONNECTION,
+        alreadyApproved ? RequestKind.CATALOG : RequestKind.USE_CONNECTION,
         operation,
+        null,
+        null,
+        null,
+        0,
         transportSessionId,
         transportRequestId,
         now,
         now.plus(REQUEST_EXPIRY),
-        RequestState.WAITING);
+        alreadyApproved ? RequestState.RUNNING : RequestState.WAITING);
+    return registerRequest(s, session, req, alreadyApproved);
+  }
+
+  private Submitted startOrQueueQueryRequest(
+      State s,
+      AgentSession session,
+      UUID connectionId,
+      String database,
+      String statement,
+      String maskedStatement,
+      int maxRows,
+      String transportSessionId,
+      String transportRequestId) {
+    var now = clock.instant();
+    int num = ++requestSeq;
+    boolean granted = session.readGrants.contains(connectionId)
+        && session.approvedConnections.contains(connectionId)
+        && s.catalog.connected(connectionId);
+    var req = new AgentRequest(
+        num,
+        session,
+        connectionId,
+        RequestKind.QUERY,
+        null,
+        database,
+        statement,
+        maskedStatement,
+        maxRows,
+        transportSessionId,
+        transportRequestId,
+        now,
+        now.plus(REQUEST_EXPIRY),
+        granted ? RequestState.RUNNING : RequestState.WAITING);
+    return registerRequest(s, session, req, granted);
+  }
+
+  private Submitted registerRequest(
+      State s, AgentSession session, AgentRequest req, boolean runNow) {
     session.activeRequest = req;
-    session.requests.put(num, req);
-    waiting.add(req);
-    scheduleRequestExpiry(s, req);
-    notifyIfBackground(s, req);
-    return new Submitted(null, num, req.outcome, null);
+    session.requests.put(req.number, req);
+    if (runNow) {
+      startRequest(s, req);
+    } else {
+      waiting.add(req);
+      scheduleRequestExpiry(s, req);
+      notifyIfBackground(s, req);
+    }
+    return new Submitted(null, req.number, req.outcome, null);
   }
 
   private Submitted submitAwaitApproval(
@@ -1035,7 +1335,7 @@ final class Agents {
       int requestNumber,
       String transportSessionId,
       String transportRequestId) {
-    pruneIdle();
+    pruneIdle(s);
     if (!running) {
       return Submitted.of(McpTools.ToolResult.error(SERVER_OFF_ERROR));
     }
@@ -1083,9 +1383,7 @@ final class Agents {
     }
     waiting.remove(req);
     if (s.catalog.connected(req.connectionId)) {
-      req.session.approvedConnections.add(req.connectionId);
-      req.state = RequestState.RUNNING;
-      startCatalogRead(s, req);
+      approveConnected(s, req);
       return;
     }
     req.state = RequestState.CONNECTING;
@@ -1093,17 +1391,25 @@ final class Agents {
       s.catalog.connect(s, req.connectionId);
     }
     if (s.catalog.connected(req.connectionId)) {
-      req.session.approvedConnections.add(req.connectionId);
-      req.state = RequestState.RUNNING;
-      startCatalogRead(s, req);
+      approveConnected(s, req);
       return;
     }
     var live = s.catalog.live(req.connectionId);
     if (live == null || CatalogTree.ended(live.phase)) {
+      recordAction(s, req, OUTCOME_FAILED, -1, false, Duration.ZERO, null);
       finishRequest(s, req, McpTools.ToolResult.error(connectFailureMessage(s, req.connectionId)));
       return;
     }
     connecting.add(req);
+  }
+
+  private void approveConnected(State s, AgentRequest req) {
+    req.session.approvedConnections.add(req.connectionId);
+    if (req.kind == RequestKind.QUERY && req.grantReads) {
+      req.session.readGrants.add(req.connectionId);
+    }
+    req.state = RequestState.RUNNING;
+    startRequest(s, req);
   }
 
   void reject(State s, AgentRequest req) {
@@ -1115,15 +1421,134 @@ final class Agents {
     String reason = req.rejectReason == null ? "" : req.rejectReason.strip();
     String msg =
         reason.isEmpty() ? "Request rejected by user." : "Request rejected by user: " + reason;
+    recordAction(s, req, OUTCOME_REJECTED, -1, false, Duration.ZERO, null);
     finishRequest(s, req, McpTools.ToolResult.error(msg));
+  }
+
+  private void startRequest(State s, AgentRequest req) {
+    req.startedAt = clock.instant();
+    if (req.kind == RequestKind.QUERY) {
+      startQueryRun(s, req);
+    } else {
+      startCatalogRead(s, req);
+    }
   }
 
   private void startCatalogRead(State s, AgentRequest req) {
     req.runningRead = AgentCatalog.run(s, req.connectionId, req.operation, result -> {
       if (req.state == RequestState.RUNNING) {
+        var duration = elapsed(req);
+        recordAction(s, req, result.isError() ? OUTCOME_FAILED : "OK", -1, false, duration, null);
         finishRequest(s, req, result);
       }
     });
+  }
+
+  private void startQueryRun(State s, AgentRequest req) {
+    scheduleQueryTimeout(s, req);
+    req.laneKey = AgentQueries.keyFor(s, req.connectionId, req.database);
+    req.runningRead = AgentQueries.run(
+        s,
+        req.session.readLanes,
+        req.connectionId,
+        req.database,
+        req.statement,
+        req.maxRows,
+        run -> {
+          if (req.state == RequestState.RUNNING) {
+            ActionRows rowsData = run.fields() == null || run.fields().isEmpty()
+                ? null
+                : new ActionRows(run.fields(), run.rows());
+            recordAction(
+                s,
+                req,
+                run.outcomeLabel(),
+                run.rowCount(),
+                run.truncated(),
+                run.duration(),
+                rowsData);
+            finishRequest(s, req, run.result());
+          }
+        });
+  }
+
+  private void scheduleQueryTimeout(State s, AgentRequest req) {
+    if (s.app == null) {
+      return;
+    }
+    long seconds = Math.max(1L, queryTimeout.toSeconds());
+    var session = req.session; // by number, so that the timer keeps no result alive
+    int number = req.number;
+    s.app.after(seconds, () -> {
+      var stillRunning = session.requests.get(number);
+      if (stillRunning != null && stillRunning.state == RequestState.RUNNING) {
+        stopRunning(s, stillRunning);
+        recordAction(s, stillRunning, "Timed out", -1, false, queryTimeout, null);
+        finishRequest(
+            s,
+            stillRunning,
+            McpTools.ToolResult.error("Query timed out after " + seconds + " seconds."));
+      }
+    });
+  }
+
+  private Duration elapsed(AgentRequest req) {
+    if (req.startedAt == null) {
+      return Duration.ZERO;
+    }
+    var delta = Duration.between(req.startedAt, clock.instant());
+    return delta.isNegative() ? Duration.ZERO : delta;
+  }
+
+  private void recordAction(
+      AgentRequest req,
+      String outcome,
+      int rowCount,
+      boolean truncated,
+      Duration duration,
+      ActionRows rowsData) {
+    recordAction(null, req, outcome, rowCount, truncated, duration, rowsData);
+  }
+
+  private void recordAction(
+      State s,
+      AgentRequest req,
+      String outcome,
+      int rowCount,
+      boolean truncated,
+      Duration duration,
+      ActionRows rowsData) {
+    if (!sessions.contains(req.session)) {
+      return;
+    }
+    String tool;
+    String stmt;
+    if (req.kind == RequestKind.QUERY) {
+      tool = McpProtocol.TOOL_QUERY;
+      var profile = s == null ? null : s.profile(req.connectionId);
+      stmt = profile == null
+          ? req.maskedStatement
+          : AgentQueries.maskStatement(s, req.connectionId, profile.provider(), req.statement);
+    } else if (req.operation instanceof AgentCatalog.Operation.Describe) {
+      tool = McpProtocol.TOOL_DESCRIBE;
+      stmt = AgentsTab.operationTarget(req.operation);
+    } else {
+      tool = McpProtocol.TOOL_LIST_OBJECTS;
+      stmt = AgentsTab.operationTarget(req.operation);
+    }
+    var action = new Action(
+        ++req.session.actionSeq,
+        req.connectionId,
+        req.database,
+        tool,
+        stmt,
+        outcome,
+        rowCount,
+        truncated,
+        duration == null ? Duration.ZERO : duration,
+        clock.instant(),
+        rowsData);
+    req.session.addAction(action);
   }
 
   private void finishRequest(State s, AgentRequest req, McpTools.ToolResult result) {
@@ -1145,6 +1570,16 @@ final class Agents {
     }
   }
 
+  // A query stopped midway may leave its lane in doubt, and a cancel drops the callback that would
+  // retire it: its connection's lanes of the session close, and the next query opens a new one.
+  private static void stopRunning(State s, AgentRequest req) {
+    boolean query = req.runningRead != null && req.laneKey != null;
+    cancelRunningRead(req);
+    if (query) {
+      AgentQueries.closeLane(s, req.session.readLanes, req.laneKey);
+    }
+  }
+
   private static void cancelRunningRead(AgentRequest req) {
     if (req.runningRead != null) {
       var read = req.runningRead;
@@ -1153,18 +1588,18 @@ final class Agents {
     }
   }
 
-  private void handleTransportSessionEnded(String transportSessionId) {
+  private void handleTransportSessionEnded(State s, String transportSessionId) {
     if (transportSessionId == null) {
       return;
     }
     for (var session : List.copyOf(sessions)) {
       if (transportSessionId.equals(session.transportSessionId)) {
-        removeSession(session, "Transport session ended.");
+        removeSession(s, session, "Transport session ended.");
       }
     }
   }
 
-  private void handleRequestCancelled(String transportSessionId, String requestId) {
+  private void handleRequestCancelled(State s, String transportSessionId, String requestId) {
     if (transportSessionId == null || requestId == null) {
       return;
     }
@@ -1180,30 +1615,35 @@ final class Agents {
           && requestId.equals(active.transportRequestId)) {
         waiting.remove(active);
         connecting.remove(active);
-        cancelRunningRead(active);
-        finishRequest(null, active, McpTools.ToolResult.error(REQUEST_CANCELLED));
+        stopRunning(s, active);
+        recordAction(s, active, OUTCOME_CANCELLED, -1, false, elapsed(active), null);
+        finishRequest(s, active, McpTools.ToolResult.error(REQUEST_CANCELLED));
         return;
       }
     }
   }
 
-  private void endAllSessions(String reason) {
+  private void endAllSessions(State s, String reason) {
     for (var session : List.copyOf(sessions)) {
-      removeSession(session, reason);
+      removeSession(s, session, reason);
     }
     waiting.clear();
     connecting.clear();
   }
 
-  private void removeSession(AgentSession session, String reason) {
+  private void removeSession(State s, AgentSession session, String reason) {
     sessions.remove(session);
     var active = session.activeRequest;
     if (active != null) {
       waiting.remove(active);
       connecting.remove(active);
       cancelRunningRead(active);
-      finishRequest(null, active, McpTools.ToolResult.error(reason));
+      finishRequest(s, active, McpTools.ToolResult.error(reason));
     }
+    AgentQueries.closeAll(s, session.readLanes);
+    session.actions.clear();
+    session.openedAction = null;
+    session.requests.clear(); // its timers still hold the session for a while, not its outcomes
   }
 
   private AgentSession findSession(String handle) {
@@ -1243,7 +1683,7 @@ final class Agents {
       var idleUntil = session.lastActivity.plus(IDLE_TIMEOUT);
       var now = clock.instant();
       if (session.activeRequest == null && !now.isBefore(idleUntil)) {
-        sessions.remove(session);
+        removeSession(s, session, "Session expired after 10 minutes idle.");
       } else {
         var left = Math.max(1, Duration.between(now, idleUntil).toSeconds());
         scheduleIdleExpiry(s, session, left);
@@ -1255,9 +1695,14 @@ final class Agents {
     if (s.app == null) {
       return;
     }
+    // By number, so that the timer keeps no outcome alive once the request is done or let go.
+    var session = req.session;
+    int number = req.number;
     s.app.after(REQUEST_EXPIRY.toSeconds(), () -> {
-      if (req.state == RequestState.WAITING && waiting.remove(req)) {
-        finishRequest(s, req, McpTools.ToolResult.error(REQUEST_EXPIRED));
+      var live = session.requests.get(number);
+      if (live != null && live.state == RequestState.WAITING && waiting.remove(live)) {
+        recordAction(s, live, OUTCOME_EXPIRED, -1, false, Duration.ZERO, null);
+        finishRequest(s, live, McpTools.ToolResult.error(REQUEST_EXPIRED));
       }
     });
   }
@@ -1267,9 +1712,10 @@ final class Agents {
       return;
     }
     var connName = safeConnectionName(s, req.connectionId);
+    String verb = req.kind == RequestKind.QUERY ? " wants to query " : " wants to use ";
     s.app.notify(
         "Agent approval needed",
-        req.session.client + " wants to use " + connName,
+        req.session.client + verb + connName,
         () -> AgentsTab.open(s),
         _ -> {
           // The rail badge and status line show the waiting request all the same.

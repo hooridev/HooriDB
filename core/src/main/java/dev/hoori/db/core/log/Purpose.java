@@ -43,5 +43,7 @@ public enum Purpose {
    * Writing the rows of a file into a table: emptying it first, the inserts, and the savepoints
    * around them. A failure's message is not recorded, as it may quote a row of the file.
    */
-  IMPORT
+  IMPORT,
+  /** A statement or command run for an AI agent, and its cancel. */
+  AGENT
 }

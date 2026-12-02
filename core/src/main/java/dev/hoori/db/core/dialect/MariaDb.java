@@ -292,6 +292,11 @@ public final class MariaDb extends MySqlFamily {
       return TLS.get(tls);
     }
 
+    @Override
+    public Map<String, String> noLocalFiles() {
+      return Map.of("allowLocalInfile", "false");
+    }
+
     // MariaDB Connector/J does not decode the path of the URL and MySQL Connector/J trims it, so
     // the name goes as a property, which both pass on as it is.
     @Override

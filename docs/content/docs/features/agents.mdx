@@ -23,28 +23,47 @@ claude mcp add --transport http hooridb http://127.0.0.1:<port>/mcp --header "Au
 
 The Settings page displays `<token>` as a placeholder and copies the real token to your clipboard. A JSON configuration snippet is provided right below it for other MCP clients.
 
-Use **Regenerate** to replace the token and end every open agent session. Pressing **Agents** on the left rail (or clicking the status-line item) opens the **Agents** tab, which shows the server's state, waiting approval cards, and active agent sessions (with client names marked as unverified), and lets you end any session.
+Use **Regenerate** to replace the token and end every open agent session. Pressing **Agents** on the left rail (or clicking the status-line item) opens the **Agents** tab, which shows the server's state, waiting approval cards, active agent sessions (with client names marked as unverified) and their action history, and lets you end any session.
 
-## Approvals
+## Approvals and read grants
 
 Nothing is connected or read for an agent before you approve it:
 
 - The first request of an agent session for a connection places a **Use connection** card at the top of the **Agents** tab (`<client> wants to use <connection>`), with the connection's color and an optional one-line reason field for rejecting.
+- Every SQL `query` places a **Query** card showing the statement in its dialect's colors, any warnings from HooriDB's SQL classifiers, a notice if the same statement already ran in that session (with its time and outcome), and a reminder that a function a `SELECT` calls may still act.
+- Check **Allow reads of this connection for this session** before pressing **Approve** to let subsequent `query` calls on that connection run without asking for the rest of that agent session. The grant ends with the session or when the connection is disconnected, changed, deleted, or lowered.
 - The **Agents** rail button displays a badge with the waiting count, the tab title shows the count (for example, **Agents (1)**), the status line notes waiting approvals, and while HooriDB is in the background it sends a desktop notification and requests taskbar attention. No modal dialog pops up, the tab is not brought forward on its own, and focus is not taken.
-- **Approve** (not bound to Enter) connects the connection if it is not connected yet — including any driver download or password prompt — and lets the session browse its catalog.
+- **Approve** (not bound to Enter) connects the connection if it is not connected yet — including any driver download or password prompt — and runs the approved request.
 - **Reject** returns an error to the agent with your optional reason without contacting the database.
 - Waiting requests expire automatically after **10 minutes** without approval. At most one request per agent session may wait or run at a time; if a call is still waiting after ~50 seconds, it returns `pending (request n)` so the agent can call `await_approval`.
-- Lowering a connection's **Agents** access, disconnecting it, editing its settings, or deleting it rejects waiting requests unsent and ends the connection's use in every agent session so the next request asks again.
+- Lowering a connection's **Agents** access, disconnecting it, editing its settings, or deleting it rejects waiting requests unsent, closes the session's read lanes, and ends the connection's use and read grant in every agent session so the next request asks again.
+
+## SQL read queries and limits
+
+`query` accepts a single plain-read SQL statement (`SELECT`, `SHOW`, `VALUES`, `TABLE`, or `WITH` of them without `INTO`) and refuses `USE`, `SET`, transaction control, writes, and multiple statements unsent. Each query runs on a read-only session owned by the agent session (even on a **Read and write** connection), with driver local-file loading disabled, inside a transaction that is rolled back at the end; if rollback fails, that read session is closed and a new one is opened next time. Agent statements are logged in the [statement log](/docs/features/statement-log) under the **Agent** part with passwords masked.
+
+Limits enforced on `query` results:
+
+- **Rows:** 100 by default, up to 1,000 via `max_rows`. Truncated cursors are closed and marked (`truncated: true`).
+- **Cells:** cut at 1,000 characters with a truncation marker.
+- **Response size:** at most 256 KiB per response, enforced while building the result.
+- **Timeout:** 60 seconds per statement (cancelled on the server as in a console).
+- **JSON values:** exact numbers outside IEEE 754 double precision as strings, dates/times/moments in ISO 8601, and binary values as hex (cut at 1,000 hex characters).
+
+## Action history
+
+Each session card in the **Agents** tab lists its actions (time, tool, password-masked statement or target, row count, duration, and outcome). For the last 20 row-returning actions of a session, press **View rows** to inspect the exact rows sent to the agent in a read-only grid; rows stay in memory only until the session ends.
 
 ## Available tools
 
 | Tool               | Purpose                                                                                                                                                                          |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `open_session`     | Opens an agent session and returns an opaque session handle (up to 4 sessions; expires after 10 minutes idle with no waiting request).                                           |
-| `end_session`      | Ends an open agent session and withdraws any waiting request.                                                                                                                    |
+| `end_session`      | Ends an open agent session, closes its read lanes, and withdraws any waiting request.                                                                                            |
 | `list_connections` | Lists exposed connections (`id`, `name`, `provider`, `access`, `connected`) without host, port, user, or password.                                                               |
 | `list_objects`     | Lists SQL databases, schemas (PostgreSQL), or tables and views with their kind on the tree's read-only connection after approval.                                                |
 | `describe`         | Describes a SQL table or view: columns (type, nullable, primary key position), foreign keys, and indexes.                                                                        |
+| `query`            | Runs one plain-read SQL statement on the session's read-only connection in a rolled-back transaction (asks each time unless a session read grant is active).                     |
 | `await_approval`   | Waits up to ~50 seconds for a pending request in the session and returns its outcome; retries return the same outcome without running again, for the session's last 50 requests. |
 
-SQL query execution, writes and transactions, MongoDB catalog/queries, and MCP skills follow in later updates.
+SQL writes and transactions, MongoDB catalog/queries, and MCP skills follow in later updates.

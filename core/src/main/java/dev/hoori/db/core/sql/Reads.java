@@ -79,6 +79,28 @@ public final class Reads {
     return query(tokens, 0, n, true);
   }
 
+  /**
+   * Whether the statement holds {@code :=} outside quotes and comments, by any way the server may
+   * read it: an assignment to a user variable on MariaDB and MySQL, which outlives the statement.
+   */
+  public static boolean assigns(String sql, Provider provider) {
+    for (var reading : Tokens.readings(provider)) {
+      var tokens = Tokens.of(sql, provider, reading);
+      for (int k = 0; k < tokens.size(); k++) {
+        if (assigns(tokens, k)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static boolean assigns(List<Tokens.Token> tokens, int k) {
+    var token = tokens.get(k);
+    return token.is(":=")
+        || (token.is(":") && k + 1 < tokens.size() && tokens.get(k + 1).is("="));
+  }
+
   // Whether the span [from, to) is a plain read; top allows SHOW as well as queries.
   private static boolean query(List<Tokens.Token> tokens, int from, int to, boolean top) {
     if (from >= to) {

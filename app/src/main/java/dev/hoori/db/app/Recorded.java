@@ -45,6 +45,7 @@ import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.log.Recorder;
 import dev.hoori.db.core.log.Sent;
+import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.monitor.Block;
 import dev.hoori.db.core.monitor.Counter;
 import dev.hoori.db.core.monitor.Monitor;
@@ -90,15 +91,32 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
   public Link open(
       ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
       throws ConnectionException {
+    return connect(profile, password, driver, timeout, false);
+  }
+
+  @Override
+  public Link openForAgent(
+      ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
+      throws ConnectionException {
+    return connect(profile, password, driver, timeout, true);
+  }
+
+  private Link connect(
+      ConnectionProfile profile,
+      char[] password,
+      LoadedDriver driver,
+      Duration timeout,
+      boolean forAgent)
+      throws ConnectionException {
     // What opening sends, as a read-only profile's statement, is logged as the link's calls are.
     var id = profile.id();
     var secret = new Secret(password.clone());
     try {
-      var link = log.on()
-          ? Journal.recording(
-              sent -> secret.log(log, id, sent, null),
-              () -> servers.open(profile, password, driver, timeout))
+      Journal.Call<Link, ConnectionException> call = () -> forAgent
+          ? servers.openForAgent(profile, password, driver, timeout)
           : servers.open(profile, password, driver, timeout);
+      var link =
+          log.on() ? Journal.recording(sent -> secret.log(log, id, sent, null), call) : call.call();
       return new RecordedLink(link, id, secret, log);
     } catch (ConnectionException | RuntimeException e) {
       secret.wipe();
@@ -419,8 +437,18 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     }
 
     @Override
+    public Run run(String sql, Purpose purpose) throws QueryException {
+      return recorded(link.run(sql, purpose));
+    }
+
+    @Override
     public Run run(String sql, List<String> values) throws QueryException {
       return recorded(link.run(sql, values));
+    }
+
+    @Override
+    public AgentQuery.Outcome agentQuery(String sql, int maxRows) throws QueryException {
+      return recorded(null, () -> link.agentQuery(sql, maxRows));
     }
 
     @Override

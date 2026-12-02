@@ -48,7 +48,28 @@ public final class Connector {
   public static Opened open(
       ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
       throws ConnectionException {
-    return connect(profile, password, driver, timeout, connection -> {
+    return open(profile, password, driver, timeout, false);
+  }
+
+  /**
+   * As {@link #open(ConnectionProfile, char[], LoadedDriver, Duration)}, with the driver's loading
+   * of local files turned off ({@link dev.hoori.db.core.dialect.ConnectDialect#noLocalFiles}), for
+   * AI agent sessions.
+   */
+  public static Opened openForAgent(
+      ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
+      throws ConnectionException {
+    return open(profile, password, driver, timeout, true);
+  }
+
+  private static Opened open(
+      ConnectionProfile profile,
+      char[] password,
+      LoadedDriver driver,
+      Duration timeout,
+      boolean noLocalFiles)
+      throws ConnectionException {
+    return connect(profile, password, driver, timeout, noLocalFiles, connection -> {
       // Not JDBC's setReadOnly, with which MySQL Connector/J refuses by its own reading of the
       // text, in place of the server's error.
       if (profile.readOnly()) {
@@ -76,7 +97,7 @@ public final class Connector {
   public static Server test(
       ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
       throws ConnectionException {
-    return connect(profile, password, driver, timeout, connection -> {
+    return connect(profile, password, driver, timeout, false, connection -> {
       try (connection) {
         var metadata = connection.getMetaData();
         return new Server(metadata.getDatabaseProductName(), metadata.getDatabaseProductVersion());
@@ -107,6 +128,7 @@ public final class Connector {
       char[] password,
       LoadedDriver driver,
       Duration timeout,
+      boolean noLocalFiles,
       Step<T> step)
       throws ConnectionException {
     var provider = profile.provider();
@@ -118,6 +140,9 @@ public final class Connector {
       properties.putAll(parameters.properties());
     } catch (ConnectionProfile.UnfitException e) {
       throw new ConnectionException(e.problems());
+    }
+    if (noLocalFiles) {
+      properties.putAll(provider.dialect().connecting().noLocalFiles());
     }
     if (Thread.currentThread().isInterrupted()) {
       throw cancelled();

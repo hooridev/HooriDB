@@ -814,7 +814,7 @@ final class State {
     // sessions; its tabs take it.
     boolean keepConnected = old != null
         && old.withColor(profile.color()).withAgentAccess(profile.agentAccess()).equals(profile);
-    agents.profileChanged(old, profile, keepConnected);
+    agents.profileChanged(this, old, profile, keepConnected);
     if (!keepConnected || !catalog.active(profile.id())) {
       catalog.drop(this, profile.id()); // what failed before the change is out of date
     }
@@ -1007,7 +1007,7 @@ final class State {
 
   /** Its password is out of the keyring: the connection goes, with its tabs and its history. */
   void discard(ConnectionProfile profile) {
-    agents.revoke(profile.id(), "The connection was deleted.");
+    agents.revoke(this, profile.id(), "The connection was deleted.");
     forgetPassword(profile.id());
     catalog.drop(this, profile.id());
     closeTabs(profile.id()); // its consoles, and with them their texts
@@ -1266,6 +1266,7 @@ final class State {
     finds(null).forEach(f -> f.end(this));
     types(null).forEach(x -> x.end(this));
     forEachTab(t -> t.endManaged(this));
+    agents.endSessions(this);
     int at = ++exits;
     app.after(EXIT_SECONDS, () -> {
       if (exits == at && guard.quitting() && closing > waived) {
@@ -2752,7 +2753,7 @@ final class State {
     if (dialogs.export != null) {
       dialogs.export.close(this);
     }
-    agents.stop();
+    agents.stop(this);
     catalog.closeAll(this); // nothing waits for a server
     for (Windows.Handle window : app.windows().all()) {
       window.close();

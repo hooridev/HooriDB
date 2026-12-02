@@ -504,6 +504,7 @@ final class LogPanel {
       case SEARCH -> "Find";
       case EXPORT -> "Export";
       case IMPORT -> "Import";
+      case AGENT -> "Agent";
     };
   }
 

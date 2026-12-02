@@ -350,7 +350,7 @@ final class AgentCatalog {
     };
   }
 
-  private static String safeDetail(Live live, String raw) {
+  static String safeDetail(Live live, String raw) {
     if (raw == null || raw.isBlank()) {
       return "";
     }
