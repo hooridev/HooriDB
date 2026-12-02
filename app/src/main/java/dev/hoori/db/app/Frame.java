@@ -1319,9 +1319,7 @@ final class Frame {
                     .icon(Symbol.BRACES),
                 Menu.item(
                         DiagramTab.TITLE,
-                        diagram == null
-                            ? null
-                            : () -> DiagramTab.open(s, diagram.id(), diagram.table(), group))
+                        diagram == null ? null : () -> DiagramTab.open(s, diagram, group))
                     .icon(Symbol.SHAPES),
                 Menu.item(
                         "View definition",

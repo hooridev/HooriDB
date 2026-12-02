@@ -65,6 +65,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -234,6 +235,12 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     }
 
     @Override
+    public Map<String, List<Column>> columns(Container container, List<Table> tables)
+        throws CatalogException {
+      return recorded(of(container), () -> link.columns(container, tables));
+    }
+
+    @Override
     public List<Field> paths(Table table) throws CatalogException {
       return recorded(of(table), () -> link.paths(table));
     }
@@ -261,8 +268,20 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     }
 
     @Override
+    public Map<String, List<ForeignKey>> outgoingKeys(Container container, List<Table> tables)
+        throws CatalogException {
+      return recorded(of(container), () -> link.outgoingKeys(container, tables));
+    }
+
+    @Override
     public List<Index> indexes(Table table) throws CatalogException {
       return recorded(of(table), () -> link.indexes(table));
+    }
+
+    @Override
+    public Map<String, List<Index>> indexes(Container container, List<Table> tables)
+        throws CatalogException {
+      return recorded(of(container), () -> link.indexes(container, tables));
     }
 
     @Override

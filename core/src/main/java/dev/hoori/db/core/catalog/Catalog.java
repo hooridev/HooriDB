@@ -16,8 +16,11 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
@@ -47,11 +50,18 @@ public final class Catalog {
   /** How long a cancelled query has to end before its connection is aborted. */
   public static final Duration GRACE = Query.GRACE;
 
+  /** How many table names one batched catalog query takes at most. */
+  private static final int BATCH_SIZE = 100;
+
   private Catalog() {}
 
   interface Row<T> {
     T read(ResultSet rows) throws SQLException;
   }
+
+  private record ReadKey(ForeignKey key, boolean maybePartial) {}
+
+  private record Named<T>(String table, T value) {}
 
   /** The databases of the server. */
   public static List<Database> databases(Connection connection, Provider provider)
@@ -88,10 +98,7 @@ public final class Catalog {
    */
   public static List<Table> tables(Connection connection, Provider provider, Container container)
       throws CatalogException {
-    if (hasSchemas(provider) != container instanceof Schema) {
-      throw new IllegalArgumentException(provider.displayName() + " holds no tables in a "
-          + container.getClass().getSimpleName());
-    }
+    requireContainer(provider, container);
     requireConnectedTo(connection, provider, container.database());
     Row<Table> table = rows -> new Table(
         container,
@@ -142,21 +149,69 @@ public final class Catalog {
   public static List<Column> columns(Connection connection, Provider provider, Table table)
       throws CatalogException {
     requireConnectedTo(connection, provider, table.container().database());
-    Row<Column> column = rows -> new Column(
-        table,
-        rows.getString(1),
-        rows.getString(2),
-        rows.getBoolean(3),
-        rows.getInt(4),
-        rows.getString(5));
     var schema = table.container().name();
     var catalog = provider.dialect().catalog();
-    var columns = query(connection, provider, catalog.columns(), column, schema, table.name());
+    var columns = query(
+        connection,
+        provider,
+        catalog.columns(),
+        rows -> readColumn(rows, 0, table),
+        schema,
+        table.name());
     // A PostgreSQL table may have no columns at all.
     if (columns.isEmpty()) {
       requireExists(connection, provider, catalog.tableExists(), schema, table.name());
     }
     return columns;
+  }
+
+  /**
+   * The columns of several tables of one schema or database, keyed by table name, in batches of up
+   * to {@value #BATCH_SIZE} tables per statement.
+   *
+   * @throws IllegalArgumentException if {@code container} does not fit the provider, or a table is
+   *     not in {@code container}
+   */
+  public static Map<String, List<Column>> columns(
+      Connection connection, Provider provider, Container container, List<Table> tables)
+      throws CatalogException {
+    requireContainer(provider, container);
+    var byName = indexTables(container, tables);
+    if (byName.isEmpty()) {
+      return Map.of();
+    }
+    requireConnectedTo(connection, provider, container.database());
+    var catalog = provider.dialect().catalog();
+    var grouped = new LinkedHashMap<String, List<Column>>();
+    byName.keySet().forEach(name -> grouped.put(name, new ArrayList<>()));
+    var unique = List.copyOf(byName.values());
+    for (int from = 0; from < unique.size(); from += BATCH_SIZE) {
+      var slice = unique.subList(from, Math.min(from + BATCH_SIZE, unique.size()));
+      var read = query(
+          connection,
+          provider,
+          catalog.columnsOf(slice.size()),
+          rows -> {
+            var name = rows.getString(1);
+            var table = byName.get(name);
+            return table == null ? null : new Named<>(name, readColumn(rows, 1, table));
+          },
+          batchParameters(container, slice));
+      for (var item : read) {
+        if (item != null) {
+          grouped.get(item.table()).add(item.value());
+        }
+      }
+    }
+    var result = LinkedHashMap.<String, List<Column>>newLinkedHashMap(grouped.size());
+    for (var entry : grouped.entrySet()) {
+      if (entry.getValue().isEmpty()) {
+        requireExists(
+            connection, provider, catalog.tableExists(), container.name(), entry.getKey());
+      }
+      result.put(entry.getKey(), List.copyOf(entry.getValue()));
+    }
+    return Collections.unmodifiableMap(result);
   }
 
   /**
@@ -178,28 +233,169 @@ public final class Catalog {
     var catalog = provider.dialect().catalog();
     var schemas = hasSchemas(provider);
     var database = table.container().database();
-    record ReadKey(ForeignKey key, boolean maybePartial) {}
-    Row<ReadKey> pair = rows -> new ReadKey(
-        new ForeignKey(
-            rows.getString(1),
-            tableOf(schemas, database, catalog, rows.getString(2), rows.getString(3)),
-            List.of(rows.getString(6)),
-            tableOf(schemas, database, catalog, rows.getString(4), rows.getString(5)),
-            List.of(rows.getString(7)),
-            rule(rows.getString(8)),
-            rule(rows.getString(9))),
-        rows.getBoolean(10));
     var container = table.container().name();
     var pairs = query(
         connection,
         provider,
         catalog.foreignKeys(),
-        pair,
+        rows -> readForeignKey(rows, 0, schemas, database, catalog),
         container,
         table.name(),
         container,
         table.name());
-    // A key of several columns comes as consecutive rows, one per pair of columns.
+    return mergeForeignKeys(pairs);
+  }
+
+  /**
+   * The outgoing foreign keys of several tables of one schema or database, keyed by table name, in
+   * batches of up to {@value #BATCH_SIZE} tables per statement. Views and foreign tables get an
+   * empty list without querying the server.
+   *
+   * @throws IllegalArgumentException if {@code container} does not fit the provider, or a table is
+   *     not in {@code container}
+   */
+  public static Map<String, List<ForeignKey>> outgoingKeys(
+      Connection connection, Provider provider, Container container, List<Table> tables)
+      throws CatalogException {
+    requireContainer(provider, container);
+    var byName = indexTables(container, tables);
+    if (byName.isEmpty()) {
+      return Map.of();
+    }
+    var regular =
+        byName.values().stream().filter(t -> t.kind() == Table.Kind.TABLE).toList();
+    if (regular.isEmpty()) {
+      return emptyEntries(byName.keySet());
+    }
+    requireConnectedTo(connection, provider, container.database());
+    var catalog = provider.dialect().catalog();
+    var schemas = hasSchemas(provider);
+    var database = container.database();
+    var grouped = new LinkedHashMap<String, List<ReadKey>>();
+    for (int from = 0; from < regular.size(); from += BATCH_SIZE) {
+      var slice = regular.subList(from, Math.min(from + BATCH_SIZE, regular.size()));
+      var read = query(
+          connection,
+          provider,
+          catalog.outgoingKeysOf(slice.size()),
+          rows ->
+              new Named<>(rows.getString(1), readForeignKey(rows, 1, schemas, database, catalog)),
+          batchParameters(container, slice));
+      for (var item : read) {
+        if (byName.containsKey(item.table())) {
+          grouped.computeIfAbsent(item.table(), _ -> new ArrayList<>()).add(item.value());
+        }
+      }
+    }
+    var result = LinkedHashMap.<String, List<ForeignKey>>newLinkedHashMap(byName.size());
+    for (var name : byName.keySet()) {
+      var pairs = grouped.get(name);
+      result.put(name, pairs == null ? List.of() : mergeForeignKeys(pairs));
+    }
+    return Collections.unmodifiableMap(result);
+  }
+
+  /**
+   * The indexes of {@code table}, primary key first and then by name, each with its key columns or
+   * expressions in key order, and whether it holds for only some rows. Views and foreign tables have none and return an empty list without
+   * querying the server.
+   */
+  public static List<Index> indexes(Connection connection, Provider provider, Table table)
+      throws CatalogException {
+    if (table.kind() != Table.Kind.TABLE) {
+      return List.of();
+    }
+    requireConnectedTo(connection, provider, table.container().database());
+    var catalog = provider.dialect().catalog();
+    var parts = query(
+        connection,
+        provider,
+        catalog.indexes(),
+        rows -> readIndex(rows, 0, table),
+        table.container().name(),
+        table.name());
+    return mergeIndexes(parts);
+  }
+
+  /**
+   * The indexes of several tables of one schema or database, keyed by table name, in batches of up
+   * to {@value #BATCH_SIZE} tables per statement. Views and foreign tables get an empty list
+   * without querying the server.
+   *
+   * @throws IllegalArgumentException if {@code container} does not fit the provider, or a table is
+   *     not in {@code container}
+   */
+  public static Map<String, List<Index>> indexes(
+      Connection connection, Provider provider, Container container, List<Table> tables)
+      throws CatalogException {
+    requireContainer(provider, container);
+    var byName = indexTables(container, tables);
+    if (byName.isEmpty()) {
+      return Map.of();
+    }
+    var regular =
+        byName.values().stream().filter(t -> t.kind() == Table.Kind.TABLE).toList();
+    if (regular.isEmpty()) {
+      return emptyEntries(byName.keySet());
+    }
+    requireConnectedTo(connection, provider, container.database());
+    var catalog = provider.dialect().catalog();
+    var grouped = new LinkedHashMap<String, List<Index>>();
+    for (int from = 0; from < regular.size(); from += BATCH_SIZE) {
+      var slice = regular.subList(from, Math.min(from + BATCH_SIZE, regular.size()));
+      var read = query(
+          connection,
+          provider,
+          catalog.indexesOf(slice.size()),
+          rows -> {
+            var name = rows.getString(1);
+            var table = byName.get(name);
+            return table == null ? null : new Named<>(name, readIndex(rows, 1, table));
+          },
+          batchParameters(container, slice));
+      for (var item : read) {
+        if (item != null) {
+          grouped.computeIfAbsent(item.table(), _ -> new ArrayList<>()).add(item.value());
+        }
+      }
+    }
+    var result = LinkedHashMap.<String, List<Index>>newLinkedHashMap(byName.size());
+    for (var name : byName.keySet()) {
+      var parts = grouped.get(name);
+      result.put(name, parts == null ? List.of() : mergeIndexes(parts));
+    }
+    return Collections.unmodifiableMap(result);
+  }
+
+  private static Column readColumn(ResultSet rows, int offset, Table table) throws SQLException {
+    return new Column(
+        table,
+        rows.getString(offset + 1),
+        rows.getString(offset + 2),
+        rows.getBoolean(offset + 3),
+        rows.getInt(offset + 4),
+        rows.getString(offset + 5));
+  }
+
+  private static ReadKey readForeignKey(
+      ResultSet rows, int offset, boolean schemas, Database database, CatalogDialect catalog)
+      throws SQLException {
+    return new ReadKey(
+        new ForeignKey(
+            rows.getString(offset + 1),
+            tableOf(
+                schemas, database, catalog, rows.getString(offset + 2), rows.getString(offset + 3)),
+            List.of(rows.getString(offset + 6)),
+            tableOf(
+                schemas, database, catalog, rows.getString(offset + 4), rows.getString(offset + 5)),
+            List.of(rows.getString(offset + 7)),
+            rule(rows.getString(offset + 8)),
+            rule(rows.getString(offset + 9))),
+        rows.getBoolean(offset + 10));
+  }
+
+  // A key of several columns comes as consecutive rows, one per pair of columns.
+  private static List<ForeignKey> mergeForeignKeys(List<ReadKey> pairs) {
     var merged = new ArrayList<ReadKey>();
     for (var next : pairs) {
       var last = merged.isEmpty() ? null : merged.getLast();
@@ -228,32 +424,20 @@ public final class Catalog {
         .toList();
   }
 
-  /**
-   * The indexes of {@code table}, primary key first and then by name, each with its key columns or
-   * expressions in key order, and whether it holds for only some rows. Views and foreign tables have none and return an empty list without
-   * querying the server.
-   */
-  public static List<Index> indexes(Connection connection, Provider provider, Table table)
-      throws CatalogException {
-    if (table.kind() != Table.Kind.TABLE) {
-      return List.of();
-    }
-    requireConnectedTo(connection, provider, table.container().database());
-    var catalog = provider.dialect().catalog();
-    Row<Index> part = rows -> {
-      var column = rows.getString(2);
-      return new Index(
-          rows.getString(1),
-          table,
-          column == null ? List.of() : List.of(column),
-          rows.getBoolean(3),
-          rows.getBoolean(4),
-          "",
-          rows.getBoolean(5));
-    };
-    var parts = query(
-        connection, provider, catalog.indexes(), part, table.container().name(), table.name());
-    // An index of several columns comes as consecutive rows, one per key position.
+  private static Index readIndex(ResultSet rows, int offset, Table table) throws SQLException {
+    var column = rows.getString(offset + 2);
+    return new Index(
+        rows.getString(offset + 1),
+        table,
+        column == null ? List.of() : List.of(column),
+        rows.getBoolean(offset + 3),
+        rows.getBoolean(offset + 4),
+        "",
+        rows.getBoolean(offset + 5));
+  }
+
+  // An index of several columns comes as consecutive rows, one per key position.
+  private static List<Index> mergeIndexes(List<Index> parts) {
     var merged = new ArrayList<Index>();
     for (var next : parts) {
       var last = merged.isEmpty() ? null : merged.getLast();
@@ -273,6 +457,41 @@ public final class Catalog {
       }
     }
     return List.copyOf(merged);
+  }
+
+  private static void requireContainer(Provider provider, Container container) {
+    if (hasSchemas(provider) != container instanceof Schema) {
+      throw new IllegalArgumentException(provider.displayName() + " holds no tables in a "
+          + container.getClass().getSimpleName());
+    }
+  }
+
+  private static Map<String, Table> indexTables(Container container, List<Table> tables) {
+    var byName = LinkedHashMap.<String, Table>newLinkedHashMap(tables.size());
+    for (var table : tables) {
+      if (!table.container().equals(container)) {
+        throw new IllegalArgumentException(table.name() + " is not in " + container.name());
+      }
+      byName.putIfAbsent(table.name(), table);
+    }
+    return byName;
+  }
+
+  private static String[] batchParameters(Container container, List<Table> slice) {
+    var parameters = new String[1 + slice.size()];
+    parameters[0] = container.name();
+    for (int i = 0; i < slice.size(); i++) {
+      parameters[i + 1] = slice.get(i).name();
+    }
+    return parameters;
+  }
+
+  private static <T> Map<String, List<T>> emptyEntries(Iterable<String> names) {
+    var map = new LinkedHashMap<String, List<T>>();
+    for (var name : names) {
+      map.put(name, List.of());
+    }
+    return Collections.unmodifiableMap(map);
   }
 
   /**

@@ -1201,6 +1201,124 @@ class CatalogServerTest {
     }
   }
 
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void batchedReadsMatchPerTableReadsForColumnsOutgoingKeysAndIndexes(Provider provider)
+      throws Exception {
+    var server = TestServer.of(provider);
+    var container = sample(provider);
+    var parent = new Table(container, "zz_batch_parent", Kind.TABLE);
+    var child = new Table(container, "zz_batch_child", Kind.TABLE);
+    var plain = new Table(container, "zz_batch_plain", Kind.TABLE);
+    var tables = List.of(parent, child, plain);
+    try (var connection = open(server, TestServer.DATABASE)) {
+      execute(
+          connection,
+          "CREATE TABLE " + qualified(provider, container, parent.name()) + " ("
+              + "a integer NOT NULL, "
+              + "b integer NOT NULL, "
+              + "code varchar(40) NOT NULL DEFAULT 'open', "
+              + "note text, "
+              + "PRIMARY KEY (b, a))",
+          "CREATE UNIQUE INDEX idx_zz_batch_parent_code ON "
+              + qualified(provider, container, parent.name()) + " (code)",
+          "CREATE INDEX idx_zz_batch_parent_comp ON "
+              + qualified(provider, container, parent.name()) + " (a, code)",
+          "CREATE TABLE " + qualified(provider, container, child.name()) + " ("
+              + "id integer PRIMARY KEY, "
+              + "pa integer NOT NULL, "
+              + "pb integer NOT NULL, "
+              + "score integer NOT NULL DEFAULT 7, "
+              + "label varchar(20), "
+              + "CONSTRAINT fk_zz_batch_child_parent FOREIGN KEY (pb, pa) REFERENCES "
+              + qualified(provider, container, parent.name()) + " (b, a) ON DELETE CASCADE)",
+          "CREATE INDEX idx_zz_batch_child_comp ON " + qualified(provider, container, child.name())
+              + " (score, label)",
+          "CREATE TABLE " + qualified(provider, container, plain.name()) + " (val integer)");
+      try {
+        var recorded = new CopyOnWriteArrayList<Sent>();
+        var batchedColumns = Journal.recording(
+            recorded::add, () -> Catalog.columns(connection, provider, container, tables));
+        assertEquals(1, recorded.size(), recorded.toString());
+
+        recorded.clear();
+        var batchedKeys = Journal.recording(
+            recorded::add, () -> Catalog.outgoingKeys(connection, provider, container, tables));
+        assertEquals(1, recorded.size(), recorded.toString());
+
+        recorded.clear();
+        var batchedIndexes = Journal.recording(
+            recorded::add, () -> Catalog.indexes(connection, provider, container, tables));
+        assertEquals(1, recorded.size(), recorded.toString());
+
+        for (var table : tables) {
+          assertEquals(
+              Catalog.columns(connection, provider, table),
+              batchedColumns.get(table.name()),
+              "columns of " + table.name());
+          var expectedOutgoing = Catalog.foreignKeys(connection, provider, table).stream()
+              .filter(k -> k.table().equals(table))
+              .toList();
+          assertEquals(
+              expectedOutgoing, batchedKeys.get(table.name()), "outgoing keys of " + table.name());
+          assertEquals(
+              Catalog.indexes(connection, provider, table),
+              batchedIndexes.get(table.name()),
+              "indexes of " + table.name());
+        }
+        // Confirm composite FK and composite index were actually exercised.
+        assertEquals(1, batchedKeys.get(child.name()).size());
+        assertEquals(
+            List.of("pb", "pa"), batchedKeys.get(child.name()).getFirst().columns());
+        assertEquals(List.of(), batchedKeys.get(parent.name()));
+        assertTrue(
+            batchedIndexes.get(child.name()).stream()
+                .anyMatch(i -> i.columns().equals(List.of("score", "label"))),
+            batchedIndexes.get(child.name()).toString());
+        assertEquals(List.of(), batchedIndexes.get(plain.name()));
+
+        // A missing table in a batch raises NOT_FOUND just as single-table columns does.
+        var missing = new Table(container, "zz_batch_missing", Kind.TABLE);
+        assertFailure(
+            Failure.NOT_FOUND,
+            () -> Catalog.columns(connection, provider, container, List.of(plain, missing)));
+      } finally {
+        execute(
+            connection,
+            "DROP TABLE IF EXISTS " + qualified(provider, container, child.name()),
+            "DROP TABLE IF EXISTS " + qualified(provider, container, parent.name()),
+            "DROP TABLE IF EXISTS " + qualified(provider, container, plain.name()));
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"MARIADB", "MYSQL"})
+  void batchedReadsKeepTablesDifferingOnlyInCaseApart(Provider provider) throws Exception {
+    var server = TestServer.of(provider);
+    var lower = new Table(HOORI, "zz_bcase", Kind.TABLE);
+    var upper = new Table(HOORI, "ZZ_BCASE", Kind.TABLE);
+    var both = List.of(lower, upper);
+    try (var connection = open(server, TestServer.DATABASE)) {
+      execute(
+          connection,
+          "CREATE TABLE `zz_bcase` (id integer PRIMARY KEY, a integer DEFAULT 1, KEY idx_lo (a))",
+          "CREATE TABLE `ZZ_BCASE` (id integer PRIMARY KEY, b integer DEFAULT 2, KEY idx_hi (b))");
+      try {
+        var cols = Catalog.columns(connection, provider, HOORI, both);
+        var idxs = Catalog.indexes(connection, provider, HOORI, both);
+        for (var table : both) {
+          assertEquals(Catalog.columns(connection, provider, table), cols.get(table.name()));
+          assertEquals(Catalog.indexes(connection, provider, table), idxs.get(table.name()));
+        }
+      } finally {
+        execute(connection, "DROP TABLE IF EXISTS `zz_bcase`", "DROP TABLE IF EXISTS `ZZ_BCASE`");
+      }
+    }
+  }
+
   private static Container sample(Provider provider) {
     return provider == Provider.POSTGRESQL ? new Schema(HOORI, "public", false) : HOORI;
   }

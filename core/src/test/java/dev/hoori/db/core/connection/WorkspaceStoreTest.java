@@ -273,10 +273,36 @@ class WorkspaceStoreTest {
         Map.of(),
         Workspace.Diagram.Mode.ALL,
         Map.of());
+    var schemaDiagram = new Workspace.Diagram(
+        UUID.randomUUID(),
+        "Public schema",
+        PROFILES.getFirst().id(),
+        "shop",
+        "public",
+        "",
+        2,
+        Map.of("public.orders", new Workspace.Diagram.Pin(12.0, 24.0)),
+        Workspace.Diagram.Mode.ALL,
+        Map.of("public.orders", Workspace.Diagram.Mode.KEYS));
+    var databaseDiagram = new Workspace.Diagram(
+        UUID.randomUUID(),
+        "Legacy database",
+        PROFILES.get(1).id(),
+        "legacy",
+        "",
+        "",
+        2,
+        Map.of(),
+        Workspace.Diagram.Mode.ALL,
+        Map.of());
     var ws = new Workspace(List.of(
         pgDiagram,
+        schemaDiagram,
         new Workspace.Folder(
-            UUID.randomUUID(), "Diagrams", true, List.of(PROFILES.getFirst(), mysqlDiagram))));
+            UUID.randomUUID(),
+            "Diagrams",
+            true,
+            List.of(PROFILES.getFirst(), mysqlDiagram, databaseDiagram))));
 
     store.save(ws);
     assertEquals(ws, store.load());

@@ -97,8 +97,9 @@ public record Workspace(List<Workspace.Entry> entries) {
   }
 
   /**
-   * An ER diagram kept in the workspace, bound to a connection and its start table, with its depth,
-   * pinned table positions and display modes.
+   * An ER diagram kept in the workspace, bound to a connection and either a start table or a whole
+   * schema or database (when {@code table} is empty), with its depth, pinned table positions and
+   * display modes.
    */
   public record Diagram(
       UUID id,

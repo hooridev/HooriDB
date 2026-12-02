@@ -1,9 +1,9 @@
 ---
 title: ER diagrams
-description: See a table with the tables around it, joined by their foreign keys, and keep the diagram in Workspace.
+description: See a table with the tables around it, or a whole schema or database, joined by their foreign keys, and keep the diagram in Workspace.
 ---
 
-An ER diagram shows a table, the tables it refers to and the tables that refer to it, each as a card with its columns and indexes, joined by lines for their foreign keys. HooriDB reads them from the database each time the diagram opens. You can keep a diagram in [Workspace](/docs/features/workspace) like a [query](/docs/features/saved-queries), with the tables where you put them. This works on PostgreSQL, MySQL and MariaDB.
+An ER diagram shows either a table with the tables around it, or the regular tables of a whole schema or database, each as a card with its columns and indexes, joined by lines for their foreign keys. HooriDB reads them from the database each time the diagram opens. You can keep a diagram in [Workspace](/docs/features/workspace) like a [query](/docs/features/saved-queries), with the tables where you put them. This works on PostgreSQL, MySQL and MariaDB.
 
 <Shot
   name="er-diagram"
@@ -12,19 +12,28 @@ An ER diagram shows a table, the tables it refers to and the tables that refer t
 
 ## Open a diagram
 
-- Right-click a table in Workspace and choose **ER diagram**.
-- Select a table, or have its rows tab in front, and choose **File > ER diagram**, or run **ER diagram** from the [command palette](/docs/features/command-palette).
+- Right-click a table, a schema (PostgreSQL), or a database (MySQL, MariaDB) in Workspace and choose **ER diagram**.
+- Select a table, schema or schemaless database, or have a table's rows tab in front, and choose **File > ER diagram**, or run **ER diagram** from the [command palette](/docs/features/command-palette).
 
-Views, PostgreSQL's foreign tables and MongoDB collections have no foreign keys of their own, so they have no diagram. Choosing the same table again goes to the tab that is already open.
+Views, PostgreSQL's foreign tables and MongoDB collections have no foreign keys of their own, so they have no diagram. Choosing the same table, schema or database again goes to the tab that is already open.
 
 ## Which tables it shows
+
+For a **table**, HooriDB follows its foreign keys:
 
 - **Depth 1:** the tables the start table refers to, and the tables that refer to it.
 - **Depth 2 and 3:** also the tables that those refer to, one step further each. Tables that refer to them are not added, so a table that many others point at, such as `customers`, brings them in only when you start from it.
 
-Choose the depth above the diagram; it starts at 2. A diagram holds at most 50 tables. Where there are more, the nearest come first, and the note below the diagram says how many were left out.
+Choose the depth above the diagram; it starts at 2. A table diagram holds at most 50 tables. Tables of other schemas (PostgreSQL) or other databases (MySQL, MariaDB) come along where a key leads to them, each in a frame of its own.
 
-Tables of other schemas (PostgreSQL) or other databases (MySQL, MariaDB) come along where a key leads to them, each in a frame of its own. A table HooriDB may not read is left out and named.
+For a **schema** (PostgreSQL) or a **database** (MySQL, MariaDB), HooriDB shows its regular tables in name order, up to 100 tables, with the foreign keys among them and no depth control.
+
+<Shot
+  name="er-diagram-schema"
+  alt="An ER diagram of the public schema with its tables customers, inventory, order_items, orders and products, joined by crow's-foot lines"
+/>
+
+Where a diagram reaches its limit, the notice names the first tables left out and how many more were cut, and the status bar keeps the count. A table HooriDB may not read is left out and named. While a diagram reads, its tab shows how far it is and offers **Cancel**; cancelling keeps the previous diagram if there was one.
 
 ## Read the diagram
 
@@ -32,9 +41,10 @@ Tables of other schemas (PostgreSQL) or other databases (MySQL, MariaDB) come al
 - Each table's non-primary indexes follow its columns, with `UQ` where they are unique.
 - A line runs from a foreign key's column to the column it refers to. At the referring end a crow's foot means many rows, a bar one row; at the other end `o|` means the key may be NULL.
 - Press a table to select it: its lines stand out and the tables it is not joined to fade.
+- Choose **Diagram of selected** in the bar to open the ER diagram of the selected table in its own tab (or switch to the one already open), so you can walk along keys from table to table.
 - Double-click a table, or select it and press `Space`, to open its rows in a tab.
 
-All controls sit in one bar above the canvas: filter tables, switch between **All columns**, **Keys only** and **Collapsed** (or use the arrow in a table's header for that table alone), **Arrange**, **Arrange all**, **Fit**, **Depth**, **Refresh**, **Save to workspace…** and **Export PNG…**. Drag a table to put it somewhere; it stays there. **Refresh** reads the tables again while keeping your zoom and position, and **Export PNG…** saves the whole diagram as an image. The status bar below shows the table count and the zoom percentage with **Zoom out**, **Zoom in** and **Fit** buttons.
+All controls sit in one bar above the canvas: filter tables, switch between **All columns**, **Keys only** and **Collapsed** (or use the arrow in a table's header for that table alone), **Arrange**, **Arrange all**, **Fit**, **Depth** (for table diagrams), **Diagram of selected**, **Refresh**, **Save to workspace…** and **Export PNG…**. Drag a table to put it somewhere; it stays there. **Refresh** reads the tables again while keeping your zoom and position, and **Export PNG…** saves the whole diagram as an image. The status bar below shows the table count and the zoom percentage with **Zoom out**, **Zoom in** and **Fit** buttons.
 
 The diagram reads on a connection of its own, which only reads, as Workspace's does.
 
@@ -42,9 +52,9 @@ The diagram reads on a connection of its own, which only reads, as Workspace's d
 
 Press **Save to workspace…**, enter a **Name** and press **Save**. The diagram goes into the folder of its connection.
 
-- From then on the diagram keeps its depth, where you put its tables and how much of each one shows, as you change them.
+- From then on the diagram keeps its depth (for a table diagram), where you put its tables and how much of each one shows, as you change them.
 - It stays bound to its connection. Opening it connects the connection where it is not connected yet.
-- Each time it opens, HooriDB reads the tables anew: a new foreign key brings its table in, and a dropped table is gone. If the start table is gone, the tab says so.
+- Each time it opens, HooriDB reads the tables anew: a new foreign key or table appears, and a dropped table is gone. If the start table, schema or database is gone, the tab says so.
 - Right-click it for **Open**, **Rename…**, **Duplicate**, **Move to…** and **Delete…**, or drag it into another folder. The command palette finds it by name.
 - Deleting its connection leaves the diagram in Workspace; its tab then says that the connection is gone.
 

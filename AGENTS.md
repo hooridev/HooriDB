@@ -367,24 +367,30 @@ dropping the documents: a field some documents lack is optional, several types a
 subdocument an object in its place and one of more than 100 names a `Record`, at most 10,000
 names in all; the declarations
 grow with each batch, with progress and Stop, which keeps what was read.
-"ER diagram", in a SQL table's menu in the tree, the
-File menu or the palette (never for views, foreign tables or MongoDB), opens a tab that reads the
-table's foreign-key neighborhood on a read-only session of its own (hop 1 in both directions,
-further hops outgoing only, depth 1–3 with default 2, at most 50 tables cut deterministically with
-its count, across schemas on PostgreSQL and databases on MariaDB and MySQL where the start table's
-database takes the empty frame name, unreadable neighbors left out and named) and shows it with
-`ErDiagram` in a wider `ErStyle` (300 px cards, the dialect's short column types, column defaults
-read from the catalog, non-primary indexes, unique single-column non-partial indexes marked on their
-columns, one bar holding Depth, Refresh, Save to workspace… and Export PNG… via `ErDiagram.png`,
-zoom controls in the footer, fitting only on first load and depth changes, selecting the start table
-on open and opening a table's rows on double press or Space); "Save to workspace…" keeps it as a
-`Workspace.Diagram` entry in `workspace.json` (version 2,
-while version 1 stays readable) in its connection's folder, autosaving depth, pinned positions and
-modes (preserving pins and modes of tables outside the current depth), with Open (connecting its
-connection as the tree does, one tab per diagram; open saved diagram tabs are kept in
-`consoles.json` and reopened unconnected at the next start), Rename…,
-Duplicate, Move to…, Delete…, dragging, folder delete counts and tab closing, and palette lookup,
-while a deleted connection leaves its diagrams whose tabs say the connection is gone.
+"ER diagram", in the tree's menu of a SQL table, a schema, or a database without schemas, the
+File menu or the palette (never for views, foreign tables, PostgreSQL databases or MongoDB), opens
+a tab that reads on a read-only session of its own either the table's foreign-key neighborhood (hop
+1 in both directions, further hops outgoing only, depth 1–3 with default 2, at most 50 tables cut
+deterministically, across schemas on PostgreSQL and databases on MariaDB and MySQL where the start
+table's database takes the empty frame name) or the regular tables of that schema or database sorted
+by name (at most 100 tables, no depth, foreign keys among them), reading each hop's new tables and a
+container's tables in batched catalog queries per container (falling back per table where a batch
+fails with a non-fatal error), naming the first 10 cut tables and a count of the rest and any
+unreadable ones, with progress and Cancel while reading (restoring the previous diagram if there was
+one, else an empty state with Try again), and shows it with `ErDiagram` in a wider `ErStyle` (300 px
+cards, the dialect's short column types, column defaults read from the catalog, non-primary indexes,
+unique single-column non-partial indexes marked on their columns, one bar holding Depth for table
+diagrams, Diagram of selected to open the selected table's own ER diagram tab, Refresh, Save to
+workspace… and Export PNG… via `ErDiagram.png`, zoom controls in the footer, fitting only on first
+load and depth changes, selecting the start table on open and opening a table's rows on double press
+or Space); "Save to workspace…" keeps it as a `Workspace.Diagram` entry (with an empty table for a
+schema or database diagram) in `workspace.json` (version 2, while version 1 stays readable) in its
+connection's folder, autosaving depth, pinned positions and modes (preserving pins and modes of
+tables outside the current depth), with Open (connecting its connection as the tree does, one tab
+per diagram; open saved diagram tabs are kept in `consoles.json` and reopened unconnected at the
+next start), Rename…, Duplicate, Move to…, Delete…, dragging, folder delete counts and tab closing,
+and palette lookup, while a deleted connection leaves its diagrams whose tabs say the connection is
+gone.
 An MCP server for agents, off until Settings' Agents page turns it on, listens on `127.0.0.1` at
 `/mcp` on a port it keeps, for a bearer token of 256 bits in an owner-only `mcp-token` beside the
 workspace, refusing another host or an origin, a body over 1 MiB or read over 10 s and more than 16
@@ -605,7 +611,9 @@ start, not fixed in a review round after it:
   in between would wait for the gate.
 - The catalog's tests run against `FakeServers`: made-up servers by host, each written as an outline
   of databases, schemas, tables and columns, whose calls a test holds at a gate or fails by their
-  key, such as `tables <host>/<database>.<schema>`. Each connection's calls run one at a time on its
+  key, such as `tables <host>/<database>.<schema>`, and for batched catalog reads of several tables
+  in one container `columns <host>/<path> <t1>,<t2>`, `outgoing keys <host>/<path> <t1>,<t2>` and
+  `indexes <host>/<path> <t1>,<t2>`. Each connection's calls run one at a time on its
   `Lane`, so a held call also holds the calls behind it on that connection. A held `open` fails as
   timed out once the connect timeout it was given has passed, as a driver's does.
 - A script's `type "…"` types one character at a time, as a keyboard does, so the kit's completion

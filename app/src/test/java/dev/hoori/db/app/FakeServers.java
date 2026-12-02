@@ -1010,10 +1010,22 @@ final class FakeServers implements Servers {
           Purpose.CATALOG,
           key,
           list -> Outcome.rows(list.size()),
-          () -> catalog(key, of, reader));
+          () -> catalogValue(key, of, reader::read));
     }
 
-    private <T> List<T> catalog(String key, Database of, Reader<T> reader) throws CatalogException {
+    private <T> Map<String, List<T>> readBatch(
+        String key, Database of, Journal.Call<Map<String, List<T>>, CatalogException> reader)
+        throws CatalogException {
+      return Journal.sql(
+          made.provider(),
+          Purpose.CATALOG,
+          key,
+          map -> Outcome.rows(map.values().stream().mapToInt(List::size).sum()),
+          () -> catalogValue(key, of, reader));
+    }
+
+    private <V> V catalogValue(String key, Database of, Journal.Call<V, CatalogException> reader)
+        throws CatalogException {
       if (busy.incrementAndGet() > 1) {
         overlapped = true;
       }
@@ -1022,7 +1034,7 @@ final class FakeServers implements Servers {
           throw CatalogException.of(CatalogException.Failure.WRONG_DATABASE, of.name());
         }
         // What the server holds when the call begins, as a query sees it.
-        var read = reader.read();
+        var read = reader.call();
         try {
           note(key);
           call(key, false);
@@ -1036,6 +1048,11 @@ final class FakeServers implements Servers {
       } finally {
         busy.decrementAndGet();
       }
+    }
+
+    private String batchKey(String kind, Container c, List<Table> tables) {
+      var names = String.join(",", tables.stream().map(Table::name).toList());
+      return kind + " " + host + "/" + FakeServers.path(c) + " " + names;
     }
 
     @Override
@@ -1100,6 +1117,26 @@ final class FakeServers implements Servers {
           throw CatalogException.of(CatalogException.Failure.NOT_FOUND, t.name());
         }
         return tableColumns(t, table);
+      });
+    }
+
+    @Override
+    public Map<String, List<Column>> columns(Container c, List<Table> tables)
+        throws CatalogException {
+      if (tables.isEmpty()) {
+        return Map.of();
+      }
+      return readBatch(batchKey("columns", c, tables), c.database(), () -> {
+        var holder = container(c);
+        var map = new LinkedHashMap<String, List<Column>>();
+        for (var t : tables) {
+          var table = find(holder, t.name());
+          if (table == null) {
+            throw CatalogException.of(CatalogException.Failure.NOT_FOUND, t.name());
+          }
+          map.put(t.name(), tableColumns(t, table));
+        }
+        return Collections.unmodifiableMap(map);
       });
     }
 
@@ -1239,6 +1276,37 @@ final class FakeServers implements Servers {
     }
 
     @Override
+    public Map<String, List<ForeignKey>> outgoingKeys(Container c, List<Table> tables)
+        throws CatalogException {
+      if (tables.isEmpty()) {
+        return Map.of();
+      }
+      if (made.provider().keepsDocuments()) {
+        var empty = new LinkedHashMap<String, List<ForeignKey>>();
+        tables.forEach(t -> empty.put(t.name(), List.of()));
+        return Collections.unmodifiableMap(empty);
+      }
+      return readBatch(batchKey("outgoing keys", c, tables), c.database(), () -> {
+        boolean schemas = made.provider().supports(Capability.SCHEMAS, ServerVersion.UNKNOWN);
+        var containersRoot = schemas ? find(root(), c.database().name()) : root();
+        var holder = container(c);
+        var map = new LinkedHashMap<String, List<ForeignKey>>();
+        for (var t : tables) {
+          var tableOutline = t.kind() == Table.Kind.TABLE ? find(holder, t.name()) : null;
+          if (tableOutline == null || view(tableOutline) || containersRoot == null) {
+            map.put(t.name(), List.of());
+          } else {
+            var keys =
+                new ArrayList<>(tableOutgoingKeys(t, tableOutline, containersRoot, c, schemas));
+            keys.sort(Comparator.comparing(ForeignKey::name));
+            map.put(t.name(), List.copyOf(keys));
+          }
+        }
+        return Collections.unmodifiableMap(map);
+      });
+    }
+
+    @Override
     public List<Index> indexes(Table t) throws CatalogException {
       if (t.kind() != Table.Kind.TABLE) {
         return List.of();
@@ -1246,6 +1314,23 @@ final class FakeServers implements Servers {
       return read("indexes " + path(t), t.container().database(), () -> {
         var table = find(container(t.container()), t.name());
         return table == null ? List.of() : tableIndexes(t, table);
+      });
+    }
+
+    @Override
+    public Map<String, List<Index>> indexes(Container c, List<Table> tables)
+        throws CatalogException {
+      if (tables.isEmpty()) {
+        return Map.of();
+      }
+      return readBatch(batchKey("indexes", c, tables), c.database(), () -> {
+        var holder = container(c);
+        var map = new LinkedHashMap<String, List<Index>>();
+        for (var t : tables) {
+          var table = t.kind() == Table.Kind.TABLE ? find(holder, t.name()) : null;
+          map.put(t.name(), table == null ? List.of() : tableIndexes(t, table));
+        }
+        return Collections.unmodifiableMap(map);
       });
     }
 
@@ -1809,65 +1894,78 @@ final class FakeServers implements Servers {
           continue;
         }
         var table = new Table(container, name(tableOutline), Table.Kind.TABLE);
-        var byName = new LinkedHashMap<String, PendingKey>();
-        for (var line : tableOutline.children()) {
-          if (isIndexLine(line.text())) {
-            continue;
-          }
-          var parsed = columnLine(line.text());
-          var references = parsed.references();
-          for (int r = 0; r < references.size(); r++) {
-            var ref = references.get(r);
-            int colon = ref.indexOf(':');
-            String keyName;
-            String spec;
-            if (colon >= 0) {
-              keyName = ref.substring(0, colon).strip();
-              spec = ref.substring(colon + 1).strip();
-            } else {
-              // A key of its own for each unnamed reference of the column.
-              keyName = table.name() + "_" + parsed.name() + "_fkey" + (r == 0 ? "" : r + 1);
-              spec = ref;
-            }
-            int space = spec.indexOf(' ');
-            var targetSpec = space < 0 ? spec : spec.substring(0, space);
-            var rulesSpec = space < 0 ? "" : spec.substring(space + 1).strip();
-            var parts = targetSpec.split("\\.", -1);
-            if (parts.length != 2 && parts.length != 3) {
-              throw new IllegalArgumentException("Bad foreign key reference: " + ref);
-            }
-            var refContainerName = parts.length == 3 ? parts[0] : container.name();
-            var refTableName = parts[parts.length - 2];
-            var refColumnName = parts[parts.length - 1];
-            var refContainerOutline = find(containersRoot, refContainerName);
-            boolean refSystem =
-                refContainerOutline != null && refContainerOutline.text().startsWith("~");
-            Container refContainer = schemas
-                ? new Schema(container.database(), refContainerName, refSystem)
-                : new Database(refContainerName, refSystem);
-            var referenced = new Table(refContainer, refTableName, Table.Kind.TABLE);
-            var pending = byName.computeIfAbsent(keyName, _ -> new PendingKey(table, referenced));
-            pending.columns.add(parsed.name());
-            pending.referencedColumns.add(refColumnName);
-            if (!rulesSpec.isEmpty()) {
-              applyRules(pending, rulesSpec);
-            }
-          }
-        }
-        for (var entry : byName.entrySet()) {
-          var p = entry.getValue();
-          if (p.table.equals(target) || p.referenced.equals(target)) {
-            found.add(new ForeignKey(
-                entry.getKey(),
-                p.table,
-                p.columns,
-                p.referenced,
-                p.referencedColumns,
-                p.onUpdate,
-                p.onDelete));
+        for (var fk : tableOutgoingKeys(table, tableOutline, containersRoot, container, schemas)) {
+          if (fk.table().equals(target) || fk.referenced().equals(target)) {
+            found.add(fk);
           }
         }
       }
+    }
+
+    private static List<ForeignKey> tableOutgoingKeys(
+        Table table,
+        Outline tableOutline,
+        Outline containersRoot,
+        Container container,
+        boolean schemas) {
+      var byName = new LinkedHashMap<String, PendingKey>();
+      for (var line : tableOutline.children()) {
+        if (isIndexLine(line.text())) {
+          continue;
+        }
+        var parsed = columnLine(line.text());
+        var references = parsed.references();
+        for (int r = 0; r < references.size(); r++) {
+          var ref = references.get(r);
+          int colon = ref.indexOf(':');
+          String keyName;
+          String spec;
+          if (colon >= 0) {
+            keyName = ref.substring(0, colon).strip();
+            spec = ref.substring(colon + 1).strip();
+          } else {
+            // A key of its own for each unnamed reference of the column.
+            keyName = table.name() + "_" + parsed.name() + "_fkey" + (r == 0 ? "" : r + 1);
+            spec = ref;
+          }
+          int space = spec.indexOf(' ');
+          var targetSpec = space < 0 ? spec : spec.substring(0, space);
+          var rulesSpec = space < 0 ? "" : spec.substring(space + 1).strip();
+          var parts = targetSpec.split("\\.", -1);
+          if (parts.length != 2 && parts.length != 3) {
+            throw new IllegalArgumentException("Bad foreign key reference: " + ref);
+          }
+          var refContainerName = parts.length == 3 ? parts[0] : container.name();
+          var refTableName = parts[parts.length - 2];
+          var refColumnName = parts[parts.length - 1];
+          var refContainerOutline = find(containersRoot, refContainerName);
+          boolean refSystem =
+              refContainerOutline != null && refContainerOutline.text().startsWith("~");
+          Container refContainer = schemas
+              ? new Schema(container.database(), refContainerName, refSystem)
+              : new Database(refContainerName, refSystem);
+          var referenced = new Table(refContainer, refTableName, Table.Kind.TABLE);
+          var pending = byName.computeIfAbsent(keyName, _ -> new PendingKey(table, referenced));
+          pending.columns.add(parsed.name());
+          pending.referencedColumns.add(refColumnName);
+          if (!rulesSpec.isEmpty()) {
+            applyRules(pending, rulesSpec);
+          }
+        }
+      }
+      var result = new ArrayList<ForeignKey>(byName.size());
+      for (var entry : byName.entrySet()) {
+        var p = entry.getValue();
+        result.add(new ForeignKey(
+            entry.getKey(),
+            p.table,
+            p.columns,
+            p.referenced,
+            p.referencedColumns,
+            p.onUpdate,
+            p.onDelete));
+      }
+      return result;
     }
 
     // Rows of the table as a read gives them, all of them, whole, through core's journal.

@@ -1529,14 +1529,22 @@ final class CatalogTree {
     };
   }
 
-  // A workspace diagram's muted detail: its start table, with its connection where it exists.
+  // A workspace diagram's muted detail: its target table, schema or database, with its connection.
   private static String diagramDetail(State s, UUID id) {
     var d = s.diagram(id);
     if (d == null) {
       return null;
     }
+    var target = diagramTarget(d);
     var profile = s.profile(d.connection());
-    return profile == null ? d.table() : State.name(profile) + " · " + d.table();
+    return profile == null ? target : State.name(profile) + " · " + target;
+  }
+
+  private static String diagramTarget(Workspace.Diagram d) {
+    if (!d.table().isEmpty()) {
+      return d.table();
+    }
+    return d.schema().isEmpty() ? d.database() : d.schema();
   }
 
   // What a function returns, or what the routine is where it returns nothing.
@@ -2154,6 +2162,10 @@ final class CatalogTree {
     // Of a schema, or of a database where the server has no schemas.
     if (container instanceof Schema || !s.catalog.schemas(id)) {
       items.add(typesItem(s, connected, id, container, Optional.empty()));
+      items.add(Menu.item(
+              DiagramTab.TITLE,
+              connected ? () -> DiagramTab.open(s, id, container, s.tabs.main().active()) : null)
+          .icon(Symbol.SHAPES));
     }
     items.add(Menu.item(
             "New view…", connected && !profile.readOnly() ? () -> s.newView(id, container) : null)
