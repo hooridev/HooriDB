@@ -103,7 +103,7 @@ public final class MySql extends MySqlFamily {
           + " ORDER BY 1, 2");
 
   private MySql() {
-    super(true, true);
+    super(true, true, false);
   }
 
   @Override

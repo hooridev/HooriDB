@@ -59,9 +59,41 @@ class ConsoleStoreTest {
     assertFalse(untargetedBlock.contains("\"text\""), untargetedBlock);
     assertFalse(untargetedBlock.contains("\"database\""), untargetedBlock);
     assertThrows(
-        IllegalArgumentException.class, () -> new StoredConsole(targetId, "", "SELECT 1", queryId));
+        IllegalArgumentException.class,
+        () -> new StoredConsole(targetId, "", "SELECT 1", queryId, null));
     assertThrows(
-        IllegalArgumentException.class, () -> new StoredConsole(targetId, "shop", "", queryId));
+        IllegalArgumentException.class,
+        () -> new StoredConsole(targetId, "shop", "", queryId, null));
+  }
+
+  @Test
+  void diagramTabsComeBackWithoutConnectionTextDatabaseOrQuery() throws IOException {
+    var diagramId = UUID.randomUUID();
+    var queryId = UUID.randomUUID();
+    var targetId = UUID.randomUUID();
+    var list = List.of(
+        CONSOLES.getFirst(),
+        StoredConsole.ofQuery(queryId, targetId),
+        StoredConsole.ofDiagram(diagramId));
+    var store = new ConsoleStore(folder);
+    store.save(list);
+    assertEquals(list, store.load());
+    var json = Files.readString(folder.resolve(ConsoleStore.FILE));
+    assertTrue(json.contains(diagramId.toString()), json);
+    var diagramBlock = json.substring(json.indexOf(diagramId.toString()));
+    assertFalse(diagramBlock.contains("\"connection\""), diagramBlock);
+    assertFalse(diagramBlock.contains("\"text\""), diagramBlock);
+    assertFalse(diagramBlock.contains("\"database\""), diagramBlock);
+    assertFalse(diagramBlock.contains("\"query\""), diagramBlock);
+    assertThrows(
+        IllegalArgumentException.class, () -> new StoredConsole(targetId, "", "", null, diagramId));
+    assertThrows(
+        IllegalArgumentException.class, () -> new StoredConsole(null, "shop", "", null, diagramId));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new StoredConsole(null, "", "SELECT 1", null, diagramId));
+    assertThrows(
+        IllegalArgumentException.class, () -> new StoredConsole(null, "", "", queryId, diagramId));
   }
 
   @Test
@@ -91,6 +123,10 @@ class ConsoleStoreTest {
             + " \"connection\": \"x\"}]}",
         "{\"version\": 1, \"consoles\": [{\"query\": \"0f8fad5b-d9cb-469f-a165-70867728950e\","
             + " \"connection\": null}]}",
+        "{\"version\": 1, \"consoles\": [{\"diagram\": \"x\"}]}",
+        "{\"version\": 1, \"consoles\": [{\"diagram\": null}]}",
+        "{\"version\": 1, \"consoles\": [{\"query\": \"0f8fad5b-d9cb-469f-a165-70867728950e\","
+            + " \"diagram\": \"0f8fad5b-d9cb-469f-a165-70867728950e\"}]}",
         "{\"version\": 1, \"version\": 1, \"consoles\": []}",
         "{\"version\": 2, \"consoles\": []}"
       })

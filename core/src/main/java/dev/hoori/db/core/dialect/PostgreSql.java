@@ -404,6 +404,9 @@ public final class PostgreSql implements Dialect {
 
   static final class Catalog implements CatalogDialect {
 
+    private static final String WITH_TZ = " with time zone";
+    private static final String WITHOUT_TZ = " without time zone";
+
     // PostgreSQL's operators, functions and types are named with their schema, so that what a user
     // has created under the same names, with a better match or earlier in the search path, is
     // never what runs.
@@ -490,10 +493,14 @@ public final class PostgreSql implements Dialect {
           + " (SELECT k.n FROM pg_catalog.pg_index i,"
           + " pg_catalog.unnest(i.indkey) WITH ORDINALITY k (attnum, n)"
           + " WHERE i.indrelid" + EQ + "c.oid AND i.indisprimary AND k.attnum" + EQ
-          + "a.attnum AND k.n OPERATOR(pg_catalog.<=) i.indnkeyatts)"
+          + "a.attnum AND k.n OPERATOR(pg_catalog.<=) i.indnkeyatts),"
+          + " CASE WHEN a.attgenerated" + EQ + "'' AND a.attidentity" + EQ + "''"
+          + " THEN pg_catalog.pg_get_expr(d.adbin, d.adrelid) END"
           + " FROM pg_catalog.pg_class c"
           + JOIN_SCHEMA
           + " JOIN pg_catalog.pg_attribute a ON a.attrelid" + EQ + "c.oid"
+          + " LEFT JOIN pg_catalog.pg_attrdef d"
+          + " ON d.adrelid" + EQ + "a.attrelid AND d.adnum" + EQ + "a.attnum"
           + NAMED
           + " AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped"
           + " ORDER BY a.attnum";
@@ -567,6 +574,54 @@ public final class PostgreSql implements Dialect {
     @Override
     public boolean restrictIsNoAction() {
       return false;
+    }
+
+    @Override
+    public String shortType(String type) {
+      if (type == null || type.isEmpty()) {
+        return type;
+      }
+      int end = type.length();
+      while (end >= 2 && type.charAt(end - 2) == '[' && type.charAt(end - 1) == ']') {
+        end -= 2;
+      }
+      var base = type.substring(0, end);
+      var shortened = shortenBase(base);
+      return shortened == null ? type : shortened + type.substring(end);
+    }
+
+    private static String shortenBase(String base) {
+      if (base.equals("double precision")) {
+        return "float8";
+      }
+      var prefixed = replaceType(base, "character varying", "varchar");
+      if (prefixed == null) {
+        prefixed = replaceType(base, "character", "char");
+      }
+      if (prefixed == null) {
+        prefixed = replaceType(base, "bit varying", "varbit");
+      }
+      if (prefixed != null) {
+        return prefixed;
+      }
+      if (base.endsWith(WITH_TZ)) {
+        var head = base.substring(0, base.length() - WITH_TZ.length());
+        var tz = replaceType(head, "timestamp", "timestamptz");
+        return tz != null ? tz : replaceType(head, "time", "timetz");
+      }
+      if (base.endsWith(WITHOUT_TZ)) {
+        var head = base.substring(0, base.length() - WITHOUT_TZ.length());
+        return matchesType(head, "timestamp") || matchesType(head, "time") ? head : null;
+      }
+      return null;
+    }
+
+    private static String replaceType(String type, String from, String to) {
+      return matchesType(type, from) ? to + type.substring(from.length()) : null;
+    }
+
+    private static boolean matchesType(String type, String name) {
+      return type.equals(name) || (type.startsWith(name + "(") && type.endsWith(")"));
     }
   }
 

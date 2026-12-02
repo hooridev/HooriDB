@@ -93,11 +93,15 @@ final class Keeping {
     this.uiState = uiStateStore.load();
     consolesKept = new Kept("consoles", () -> {
       var list = new ArrayList<StoredConsole>();
-      for (var x : s.consoles(null)) {
-        // A routine's call with values bound to its ? is not kept: it would run without them; nor
-        // is a definition shown read-only.
-        if (x.bound.isEmpty() && !x.definition) {
-          list.add(x.stored());
+      for (var group : s.tabs.groups()) {
+        for (var tab : group.tabs()) {
+          // A routine's call with values bound to its ? is not kept: it would run without them; nor
+          // is a definition shown read-only; unsaved diagrams are not kept either.
+          if (tab instanceof ConsoleTab x && x.bound.isEmpty() && !x.definition) {
+            list.add(x.stored());
+          } else if (tab.diagramId() != null) {
+            list.add(StoredConsole.ofDiagram(tab.diagramId()));
+          }
         }
       }
       list.addAll(unseen);
@@ -542,7 +546,9 @@ final class Keeping {
     var main = s.tabs.main().active();
     var hidden = new ArrayList<StoredConsole>();
     for (var stored : restoring) {
-      if (stored.query() != null) {
+      if (stored.diagram() != null) {
+        restoreDiagram(stored);
+      } else if (stored.query() != null) {
         restoreQuery(stored);
       } else if (s.profile(stored.connection()) != null) {
         var console = ConsoleTab.of(s, stored.connection(), stored.database());
@@ -568,6 +574,26 @@ final class Keeping {
     if (closedEarly != null) {
       closedEarly.add(query);
     }
+  }
+
+  /** A diagram's tab closed: before the kept tabs are restored, it is not reopened by them. */
+  void diagramClosed(UUID diagram) {
+    if (closedEarly != null) {
+      closedEarly.add(diagram);
+    }
+  }
+
+  // A saved diagram tab reopens unconnected where its diagram is still in the workspace and not
+  // open; what it drops is saved.
+  private void restoreDiagram(StoredConsole stored) {
+    var diagram = s.diagram(stored.diagram());
+    if (diagram == null
+        || s.diagramTab(diagram.id()) != null
+        || closedEarly.contains(diagram.id())) {
+      consolesKept.unsaved = true;
+      return;
+    }
+    DiagramTab.restoreSaved(s, diagram.id(), s.tabs.main().active());
   }
 
   // A query tab opens again where its query is still there and not open, on its last target where

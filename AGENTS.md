@@ -373,12 +373,16 @@ table's foreign-key neighborhood on a read-only session of its own (hop 1 in bot
 further hops outgoing only, depth 1–3 with default 2, at most 50 tables cut deterministically with
 its count, across schemas on PostgreSQL and databases on MariaDB and MySQL where the start table's
 database takes the empty frame name, unreadable neighbors left out and named) and shows it with
-`ErDiagram`, listing each table's indexes, marking unique single-column non-partial indexes on
-their columns, selecting the start table on open and opening a table's rows on double press or
-Space; "Save to workspace…" keeps it as a `Workspace.Diagram` entry in `workspace.json` (version 2,
+`ErDiagram` in a wider `ErStyle` (300 px cards, the dialect's short column types, column defaults
+read from the catalog, non-primary indexes, unique single-column non-partial indexes marked on their
+columns, one bar holding Depth, Refresh, Save to workspace… and Export PNG… via `ErDiagram.png`,
+zoom controls in the footer, fitting only on first load and depth changes, selecting the start table
+on open and opening a table's rows on double press or Space); "Save to workspace…" keeps it as a
+`Workspace.Diagram` entry in `workspace.json` (version 2,
 while version 1 stays readable) in its connection's folder, autosaving depth, pinned positions and
 modes (preserving pins and modes of tables outside the current depth), with Open (connecting its
-connection as the tree does, one tab per diagram, not reopened after a restart), Rename…,
+connection as the tree does, one tab per diagram; open saved diagram tabs are kept in
+`consoles.json` and reopened unconnected at the next start), Rename…,
 Duplicate, Move to…, Delete…, dragging, folder delete counts and tab closing, and palette lookup,
 while a deleted connection leaves its diagrams whose tabs say the connection is gone.
 An MCP server for agents, off until Settings' Agents page turns it on, listens on `127.0.0.1` at

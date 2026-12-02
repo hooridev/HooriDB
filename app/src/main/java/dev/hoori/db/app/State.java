@@ -177,7 +177,7 @@ final class State {
     updates.start(this);
   }
 
-  /** A tab closed, by the user or with its connection: a console's text is no longer kept. */
+  /** A tab closed, by the user or with its connection: a console's or diagram's tab is dropped. */
   private void tabClosed(Tab tab) {
     guard.drop(tab);
     tab.close();
@@ -189,6 +189,9 @@ final class State {
       if (c.queryId != null && unsaved) {
         persist();
       }
+    } else if (tab.diagramId() != null) {
+      keeping.persist(keeping.consolesKept);
+      keeping.diagramClosed(tab.diagramId());
     }
   }
 
@@ -2533,8 +2536,7 @@ final class State {
    */
   Windows.Handle openWindow(TabGroups.Frame<Tab> frame, Window.Options options) {
     var group = frame.active(); // its only group, as tab groups do not split here
-    App<State> window =
-        new App<>(this, s -> Frame.window(s, group)).provide(Theme.CURRENT, s -> s.theme);
+    App<State> window = HooriDb.provide(new App<>(this, s -> Frame.window(s, group)));
     window.textRendering(app.textRendering());
     var handle = app.windows()
         .open(
