@@ -668,9 +668,10 @@ public final class McpProtocol {
    * returns {@code null} when the value contains invalid characters or invalid Base64/UTF-8.
    */
   static String decodeHeaderValue(String raw) {
-    if (raw.length() >= BASE64_PREFIX.length() + BASE64_SUFFIX.length()
-        && raw.startsWith(BASE64_PREFIX)
-        && raw.endsWith(BASE64_SUFFIX)) {
+    if (raw.startsWith(BASE64_PREFIX) && raw.endsWith(BASE64_SUFFIX)) {
+      if (raw.length() < BASE64_PREFIX.length() + BASE64_SUFFIX.length()) {
+        return null; // the markers overlap: neither Base64 nor a plain name
+      }
       var encoded = raw.substring(BASE64_PREFIX.length(), raw.length() - BASE64_SUFFIX.length());
       byte[] decoded;
       try {

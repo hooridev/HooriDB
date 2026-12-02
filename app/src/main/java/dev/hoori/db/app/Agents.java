@@ -107,6 +107,7 @@ final class Agents {
   private String error;
   private final List<AgentSession> sessions = new ArrayList<>();
   private int sessionSeq;
+  private boolean rotationFailed; // the last Regenerate failed; Try again regenerates
   private boolean ready;
 
   Agents(Path folder, McpServer.Starter starter, String serverVersion) {
@@ -194,6 +195,10 @@ final class Agents {
   }
 
   private void startServer(State s) {
+    if (rotationFailed) {
+      regenerateToken(s); // a token asked to be replaced is not taken back into use; it starts
+      return;
+    }
     closeSocket();
     error = null;
     busy = true;
@@ -314,6 +319,7 @@ final class Agents {
             return;
           }
           busy = false;
+          rotationFailed = false;
           token.set(fresh);
           s.tell("Regenerated the MCP token");
           if (s.settings.mcpServer() && !running) {
@@ -324,7 +330,8 @@ final class Agents {
           if (gen != generation) {
             return;
           }
-          stopServer(); // its token is gone; Try again starts it with the token file's
+          stopServer(); // its token is gone; Try again regenerates before it starts again
+          rotationFailed = true;
           error = State.messageOf(failed);
           s.tell("Could not regenerate the MCP token: " + error);
         });
@@ -518,6 +525,9 @@ final class Agents {
     }
     if (!s.loaded) {
       return McpTools.ToolResult.error("HooriDB is still reading its workspace. Try again.");
+    }
+    if (s.loadError != null) {
+      return McpTools.ToolResult.error("HooriDB could not read its workspace.");
     }
     var root = McpProtocol.newObject();
     var list = root.putArray("connections");
