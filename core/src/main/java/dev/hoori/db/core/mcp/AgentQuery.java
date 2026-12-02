@@ -207,6 +207,15 @@ public final class AgentQuery {
    * Feeds one {@link Portion} into {@code builder}. Returns the first {@link Failure} if the
    * portion ended with an error, or {@code null} otherwise.
    */
+  // Rows past the budget are left out, but a failure after them in the portion still counts.
+  private static void addRows(Builder builder, List<List<Object>> rows) {
+    for (var row : rows) {
+      if (!builder.addRow(row)) {
+        return;
+      }
+    }
+  }
+
   public static Failure applyPortion(Portion portion, Builder builder) {
     for (var result : portion.results()) {
       switch (result) {
@@ -217,11 +226,7 @@ public final class AgentQuery {
           if (!builder.hasFields()) {
             builder.fields(r.fields());
           }
-          for (var row : r.rows()) {
-            if (!builder.addRow(row)) {
-              return null;
-            }
-          }
+          addRows(builder, r.rows());
         }
         case Result.Count _ -> {
           // Plain reads return rows; ignore trailing status counts if a server sends one.
@@ -328,6 +333,9 @@ public final class AgentQuery {
     }
 
     public void fields(List<Field> fields) {
+      if (!rawRows.isEmpty()) {
+        throw new IllegalStateException("The columns come before the rows.");
+      }
       this.fields = List.copyOf(fields);
       this.fieldsSet = true;
       columnsNode.removeAll();
@@ -440,9 +448,8 @@ public final class AgentQuery {
         new Binary(Arrays.copyOf(b.bytes(), MAX_CELL_CHARS / 2), b.length());
       // The string the response sends where it sends one, as 1E-15000, cut as it cuts it.
       case BigDecimal n when !sentAsNumber(n) -> cutText(decimalString(n));
-      case BigInteger n
-      when n.bitLength() > MAX_CELL_CHARS * 3 ->
-        Texts.start(n.toString(), MAX_CELL_CHARS) + TRUNCATED_MARKER;
+      // By its digits, as the response cuts it.
+      case BigInteger n when n.toString().length() > MAX_CELL_CHARS -> cutText(n.toString());
       default -> value;
     };
   }

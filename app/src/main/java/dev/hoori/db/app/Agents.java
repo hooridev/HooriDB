@@ -78,6 +78,9 @@ final class Agents {
   private static final String OUTCOME_CANCELLED = "Cancelled";
   private static final String OUTCOME_EXPIRED = "Expired";
   private static final String OUTCOME_REJECTED = "Rejected";
+  private static final String OUTCOME_REVOKED = "Revoked";
+  // Outcomes of requests whose statement never reached the server, which no repeat notice names.
+  private static final Set<String> UNSENT = Set.of(OUTCOME_REJECTED, OUTCOME_EXPIRED, "Refused");
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final HexFormat HEX = HexFormat.of();
 
@@ -222,7 +225,8 @@ final class Agents {
         if (McpProtocol.TOOL_QUERY.equals(each.tool)
             && connectionId.equals(each.connectionId)
             && Objects.equals(database, each.database)
-            && maskedStatement.equals(each.statement)) {
+            && maskedStatement.equals(each.statement)
+            && !UNSENT.contains(each.outcome)) {
           return each;
         }
       }
@@ -670,6 +674,9 @@ final class Agents {
       AgentQueries.closeForConnection(s, session.readLanes, connectionId);
       var active = session.activeRequest;
       if (active != null && connectionId.equals(active.connectionId)) {
+        if (active.state == RequestState.RUNNING) { // it was sent: the tab keeps its end
+          recordAction(s, active, OUTCOME_REVOKED, -1, false, elapsed(active), null);
+        }
         cancelRunningRead(active);
         finishRequest(s, active, McpTools.ToolResult.error(reason));
       }

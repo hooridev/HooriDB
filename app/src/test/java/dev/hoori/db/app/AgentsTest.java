@@ -1584,6 +1584,9 @@ class AgentsTest {
           json(call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, pg.id(), pingSql, null)));
       Script.run(AWAIT_FRAME, rig.app, rig.out);
       awaitCompleted(s, session, rbCall);
+      assertTrue(
+          s.notices.stream().anyMatch(n -> n.what().contains("could not roll back")),
+          "a failed rollback is told in the notices: " + s.notices);
 
       var afterRb =
           json(call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, pg.id(), pingSql, null)));
@@ -1612,7 +1615,15 @@ class AgentsTest {
       var slowCall =
           json(call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, pg.id(), slowSql, null)));
       int slowReq = slowCall.at(POINTER_REQUEST).intValue();
+      var slowKey = "run " + PG_HOST + " " + slowSql;
+      assertTrue(rig.servers.awaitCall(slowKey, Duration.ofSeconds(5)), "the query started");
       Script.run("frame\nadvance 3\nframe\n", rig.app, rig.out);
+      // The query ends while its gate is still closed: the timeout stops it, not only its outcome.
+      long until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+      while (!rig.servers.interrupted.contains(slowKey) && System.nanoTime() < until) {
+        Thread.onSpinWait();
+      }
+      assertTrue(rig.servers.interrupted.contains(slowKey), "the timeout interrupts the query");
       rig.servers.openAll();
       Script.run(AWAIT_FRAME, rig.app, rig.out);
       var slowOut = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, slowReq)));
