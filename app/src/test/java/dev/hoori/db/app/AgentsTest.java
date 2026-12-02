@@ -352,6 +352,33 @@ class AgentsTest {
   }
 
   @Test
+  void anEmptyWorkspaceListsNothingAndAnUnreadOneFails(@TempDir Path dir) throws IOException {
+    var empty = Files.createDirectories(dir.resolve("empty"));
+    new SettingsStore(empty).save(Settings.DEFAULT.withMcpServer(true));
+    var broken = Files.createDirectories(dir.resolve("broken"));
+    new SettingsStore(broken).save(Settings.DEFAULT.withMcpServer(true));
+    Files.writeString(broken.resolve("workspace.json"), "{");
+
+    var listed = started(empty, dir);
+    var result = json(call2026(listed.state(), "list_connections", "{}")).at("/result");
+    assertFalse(result.at("/isError").asBoolean(), result.toString());
+    assertTrue(result.at("/structuredContent/connections").isEmpty(), result.toString());
+
+    var unread = started(broken, dir);
+    assertTrue(unread.state().loadError != null);
+    result = json(call2026(unread.state(), "list_connections", "{}")).at("/result");
+    assertTrue(result.at("/isError").asBoolean(), result.toString());
+  }
+
+  private static App<State> started(Path config, Path dir) throws IOException {
+    var app = app(config);
+    // The settings, then the server's start, each read in the background.
+    Script.run("size 800 600\nframe\nawait\nframe\nawait\nframe\n", app, dir.resolve("out"));
+    assertTrue(app.state().agents.running());
+    return app;
+  }
+
+  @Test
   void duplicateIsHiddenFromAgents(@TempDir Path dir) throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
     var exposed = ConnectionProfile.of(Provider.POSTGRESQL)
