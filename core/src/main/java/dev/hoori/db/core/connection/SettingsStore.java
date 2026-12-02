@@ -52,6 +52,8 @@ public final class SettingsStore {
   private static final String DOCUMENT_VIEW = "documentView";
   private static final String KEEP_HISTORY = "keepHistory";
   private static final String MONITOR_INTERVAL_SECONDS = "monitorIntervalSeconds";
+  private static final String MCP_SERVER = "mcpServer";
+  private static final String MCP_PORT = "mcpPort";
 
   private final JsonFile json;
 
@@ -149,7 +151,9 @@ public final class SettingsStore {
             Settings.DEFAULT.documentView(),
             fellBack),
         bool(root, KEEP_HISTORY, Settings.DEFAULT.keepHistory(), fellBack),
-        monitorInterval(root, fellBack));
+        monitorInterval(root, fellBack),
+        bool(root, MCP_SERVER, Settings.DEFAULT.mcpServer(), fellBack),
+        mcpPort(root, fellBack));
     return new Loaded(settings, fellBack);
   }
 
@@ -232,6 +236,18 @@ public final class SettingsStore {
     return Settings.DEFAULT.monitorInterval();
   }
 
+  private static Integer mcpPort(JsonNode root, List<String> fellBack) {
+    var node = root.get(MCP_PORT);
+    if (node == null) {
+      return Settings.DEFAULT.mcpPort();
+    }
+    if (node.isInt() && Settings.validMcpPort(node.intValue())) {
+      return node.intValue();
+    }
+    fellBack.add(MCP_PORT);
+    return Settings.DEFAULT.mcpPort();
+  }
+
   /**
    * Replaces the file with the settings that differ from {@link Settings#DEFAULT}, as {@link
    * WorkspaceStore#save} replaces its own.
@@ -285,6 +301,12 @@ public final class SettingsStore {
     }
     if (settings.monitorInterval() != Settings.DEFAULT.monitorInterval()) {
       root.put(MONITOR_INTERVAL_SECONDS, settings.monitorInterval());
+    }
+    if (settings.mcpServer() != Settings.DEFAULT.mcpServer()) {
+      root.put(MCP_SERVER, settings.mcpServer());
+    }
+    if (settings.mcpPort() != null) {
+      root.put(MCP_PORT, settings.mcpPort());
     }
     json.save(JsonFile.bytes(root), this::parse);
   }

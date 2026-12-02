@@ -49,7 +49,9 @@ class SettingsStoreTest {
         .withCopyNull(Settings.CopyNull.BACKSLASH_N)
         .withDocumentView(Settings.DocumentView.JSON)
         .withKeepHistory(false)
-        .withMonitorInterval(30);
+        .withMonitorInterval(30)
+        .withMcpServer(true)
+        .withMcpPort(41234);
     store.save(changed);
     assertEquals(new SettingsStore.Loaded(changed, List.of()), new SettingsStore(folder).load());
     assertEquals("""
@@ -69,7 +71,9 @@ class SettingsStoreTest {
           "copyNull" : "backslashN",
           "documentView" : "json",
           "keepHistory" : false,
-          "monitorIntervalSeconds" : 30
+          "monitorIntervalSeconds" : 30,
+          "mcpServer" : true,
+          "mcpPort" : 41234
         }""", readNormalized());
 
     var partial = Settings.DEFAULT
@@ -128,7 +132,9 @@ class SettingsStoreTest {
           "copyNull": "backslashn",
           "documentView": ["grid"],
           "keepHistory": false,
-          "monitorIntervalSeconds": 15
+          "monitorIntervalSeconds": 15,
+          "mcpServer": "on",
+          "mcpPort": 70000
         }
         """);
     var loaded = new SettingsStore(folder).load();
@@ -148,7 +154,9 @@ class SettingsStoreTest {
             "timeZone",
             "copyNull",
             "documentView",
-            "monitorIntervalSeconds"),
+            "monitorIntervalSeconds",
+            "mcpServer",
+            "mcpPort"),
         loaded.fellBack());
     for (var key : loaded.fellBack()) {
       assertFalse(key.contains("sepia") || key.contains("Mars") || key.contains("301"), key);
@@ -224,6 +232,8 @@ class SettingsStoreTest {
           IllegalArgumentException.class, () -> Settings.DEFAULT.withConnectTimeout(timeout));
     }
     assertThrows(IllegalArgumentException.class, () -> Settings.DEFAULT.withMonitorInterval(3));
+    assertThrows(IllegalArgumentException.class, () -> Settings.DEFAULT.withMcpPort(0));
+    assertThrows(IllegalArgumentException.class, () -> Settings.DEFAULT.withMcpPort(65536));
     assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withLook(null));
     assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withAccent(null));
     assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withOpenInConsole(null));

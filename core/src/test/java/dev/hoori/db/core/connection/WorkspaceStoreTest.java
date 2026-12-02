@@ -113,7 +113,8 @@ class WorkspaceStoreTest {
           null,
           false,
           false,
-          ""),
+          "",
+          AgentAccess.OFF),
       new ConnectionProfile(
           UUID.randomUUID(),
           "",
@@ -127,7 +128,8 @@ class WorkspaceStoreTest {
           "8.4.0",
           false,
           false,
-          ""),
+          "",
+          AgentAccess.OFF),
       new ConnectionProfile(
           UUID.randomUUID(),
           "{\"x\": 1}",
@@ -141,7 +143,8 @@ class WorkspaceStoreTest {
           "3.5.1",
           false,
           false,
-          ""),
+          "",
+          AgentAccess.OFF),
       new ConnectionProfile(
           UUID.randomUUID(),
           "docs",
@@ -155,7 +158,8 @@ class WorkspaceStoreTest {
           null,
           true,
           false,
-          "shop"),
+          "shop",
+          AgentAccess.READ_ONLY),
       new ConnectionProfile(
           UUID.randomUUID(),
           "atlas",
@@ -169,7 +173,8 @@ class WorkspaceStoreTest {
           null,
           false,
           true,
-          ""));
+          "",
+          AgentAccess.OFF));
 
   /** Folders in folders, open and closed, one empty, with connections at each level. */
   private static final Workspace WORKSPACE = new Workspace(List.of(
@@ -682,7 +687,8 @@ class WorkspaceStoreTest {
             "3.5.1",
             false,
             false,
-            ""),
+            "",
+            AgentAccess.OFF),
         taken.connections().get(1));
     var changed = taken.remove(first.id());
     store.save(changed);
@@ -769,6 +775,41 @@ class WorkspaceStoreTest {
     assertTrue(failure.getMessage().contains(says), failure.getMessage());
     assertTrue(failure.getCause() instanceof IOException, failure.getMessage());
     return failure;
+  }
+
+  @Test
+  void agentAccessRoundTripsAndReadOnlyClampsReadWriteOnLoad() throws IOException {
+    var writable = PROFILES.get(0).withAgentAccess(AgentAccess.READ_WRITE);
+    var readOnly = PROFILES.get(2).withAgentAccess(AgentAccess.READ_ONLY);
+    var off = PROFILES.get(1).withAgentAccess(AgentAccess.OFF);
+    var store = new WorkspaceStore(folder);
+    store.save(flat(List.of(writable, readOnly, off)));
+    var reloaded = store.load().connections();
+    assertEquals(AgentAccess.READ_WRITE, reloaded.get(0).agentAccess());
+    assertEquals(AgentAccess.READ_ONLY, reloaded.get(1).agentAccess());
+    assertEquals(AgentAccess.OFF, reloaded.get(2).agentAccess());
+    assertFalse(entries().get(2).has("agents"), "off is omitted");
+
+    write("""
+        {
+          "version": 2,
+          "entries": [{
+            "kind": "connection",
+            "id": "%s",
+            "name": "ro",
+            "provider": "postgresql",
+            "host": "localhost",
+            "port": 5432,
+            "database": "shop",
+            "user": "reader",
+            "tls": "off",
+            "readOnly": true,
+            "agents": "readWrite"
+          }]
+        }""".formatted(UUID.randomUUID()).getBytes(UTF_8));
+    var clamped = store.load().connections();
+    assertEquals(1, clamped.size());
+    assertEquals(AgentAccess.READ_ONLY, clamped.getFirst().agentAccess());
   }
 
   @Test

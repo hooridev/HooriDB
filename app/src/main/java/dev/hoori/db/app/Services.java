@@ -1,5 +1,6 @@
 package dev.hoori.db.app;
 
+import dev.hoori.db.core.mcp.McpServer;
 import dev.hoori.db.core.secret.Keyring;
 import java.util.concurrent.Callable;
 
@@ -12,6 +13,18 @@ import java.util.concurrent.Callable;
  * @param tester tests a connection
  * @param servers opens connections and reads their catalog
  * @param updater updates HooriDB, or null for none
+ * @param mcp starts the local MCP HTTP server, or null for no socket (as in {@code --script} runs)
  */
 record Services(
-    Callable<Keyring> keyring, Drivers drivers, Tester tester, Servers servers, Updater updater) {}
+    Callable<Keyring> keyring,
+    Drivers drivers,
+    Tester tester,
+    Servers servers,
+    Updater updater,
+    McpServer.Starter mcp) {
+
+  Services(
+      Callable<Keyring> keyring, Drivers drivers, Tester tester, Servers servers, Updater updater) {
+    this(keyring, drivers, tester, servers, updater, null);
+  }
+}

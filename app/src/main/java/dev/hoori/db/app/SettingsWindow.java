@@ -23,6 +23,7 @@ import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.kit.AppIcon;
 import com.rethinkj.ui.kit.Button;
+import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.ComboBox;
 import com.rethinkj.ui.kit.Form;
@@ -94,7 +95,8 @@ final class SettingsWindow {
     APPEARANCE(Symbol.WINDOW, "Appearance"),
     EDITOR(Symbol.CODE, "Editor"),
     DATABASES(Symbol.DATABASE, "Databases"),
-    HISTORY_AND_LOG(Symbol.HISTORY, "History & log");
+    HISTORY_AND_LOG(Symbol.HISTORY, "History & log"),
+    AGENTS(Symbol.PLUG_CONNECTED, "Agents");
 
     final Symbol icon;
     final String title;
@@ -335,7 +337,26 @@ final class SettingsWindow {
           List.of("monitor", "server", "interval", "refresh", "seconds"),
           Settings::monitorInterval,
           Settings::withMonitorInterval,
-          segmentedRow(Settings.MONITOR_INTERVALS, seconds -> seconds + " s")));
+          segmentedRow(Settings.MONITOR_INTERVALS, seconds -> seconds + " s")),
+      // Agents
+      setting(
+          Page.AGENTS,
+          "Server",
+          "MCP server",
+          "Accept local MCP connections on 127.0.0.1 for exposed databases",
+          List.of("agents", "mcp", "server", "claude", "ai", "http"),
+          Settings::mcpServer,
+          Settings::withMcpServer,
+          SettingsWindow::toggleRow),
+      setting(
+          Page.AGENTS,
+          "Server",
+          "Port",
+          "Chosen free when the server first starts, then kept; Reset chooses another",
+          List.of("agents", "mcp", "port", "localhost", "127.0.0.1"),
+          Settings::mcpPort,
+          Settings::withMcpPort,
+          SettingsWindow::portRow));
 
   private Windows.Handle handle;
   private Page page = Page.GENERAL;
@@ -348,12 +369,23 @@ final class SettingsWindow {
 
   /** Opens the settings window, or raises the open one. */
   static void open(State s) {
+    open(s, null);
+  }
+
+  /** Opens the settings window (switching to {@code initial} if given), or raises the open one. */
+  static void open(State s, Page initial) {
     var open = s.dialogs.settings;
     if (open != null && open.handle != null && open.handle.isOpen()) {
+      if (initial != null) {
+        open.select(initial);
+      }
       open.handle.raise();
       return;
     }
     var window = new SettingsWindow();
+    if (initial != null) {
+      window.page = initial;
+    }
     s.dialogs.settings = window;
     window.launch(s);
   }
@@ -382,22 +414,22 @@ final class SettingsWindow {
       return;
     }
     zoneBox.close();
-    clearTimeoutInput();
+    clearDraftInputs();
     page = next;
   }
 
-  private void clearTimeoutInput() {
+  private void clearDraftInputs() {
     timeoutTyped = null;
     timeoutDraft.clear();
   }
 
   private void resetRow(State s, Row<?> row) {
-    clearTimeoutInput();
+    clearDraftInputs();
     row.reset().accept(s);
   }
 
   private void restorePage(State s) {
-    clearTimeoutInput();
+    clearDraftInputs();
     for (var row : rowsOf(page)) {
       if (!row.isDefault().test(s)) {
         row.reset().accept(s);
@@ -444,10 +476,23 @@ final class SettingsWindow {
       bySection.computeIfAbsent(row.section(), k -> new ArrayList<>()).add(row);
       changed |= !row.isDefault().test(s);
     }
-    var parts = new ArrayList<El>(bySection.size() + 1);
+    var parts = new ArrayList<El>(bySection.size() + 4);
+    if (page == Page.AGENTS && s.agents.error() != null) {
+      parts.add(Callout.callout(
+          Callout.Kind.DANGER,
+          "MCP server could not start",
+          s.agents.error(),
+          button(
+              SECONDARY,
+              "Try again",
+              !locked && !s.agents.busy() ? () -> s.agents.retry(s) : null)));
+    }
     for (var entry : bySection.entrySet()) {
       El[] built = entry.getValue().stream().map(r -> r.view(this, s, locked)).toArray(El[]::new);
       parts.add(section(entry.getKey(), null, group(built)));
+    }
+    if (page == Page.AGENTS) {
+      addAgentsSections(s, locked, parts);
     }
     parts.add(Form.buttons(button(
             SECONDARY,
@@ -456,6 +501,69 @@ final class SettingsWindow {
             !locked && changed ? () -> restorePage(s) : null)
         .key("restore-defaults")));
     return page(page.title, parts.toArray(El[]::new));
+  }
+
+  private static void addAgentsSections(State s, boolean locked, List<El> parts) {
+    Theme t = Theme.CURRENT.get();
+    El tokenControls = row()
+        .gap(t.space().s())
+        .align(Style.Align.CENTER)
+        .child(label(Label.Variant.MONO, s.agents.maskedToken()).key("token-masked"))
+        .child(button(
+                SECONDARY,
+                Symbol.COPY,
+                "Copy",
+                !locked && s.agents.hasToken() ? () -> s.agents.copyToken(s) : null)
+            .key("copy-token"))
+        .child(button(
+                SECONDARY,
+                Symbol.ARROW_CLOCKWISE,
+                "Regenerate",
+                !locked && !s.agents.busy() ? () -> s.agents.regenerateToken(s) : null)
+            .key("regenerate-token"));
+    parts.add(section(
+        "Authentication",
+        null,
+        group(Group.row(
+            "Bearer token", "Kept in an owner-only file beside the workspace", tokenControls))));
+    boolean canCopy = !locked && s.agents.canCopySnippets(s);
+    parts.add(section(
+        "Connect an agent",
+        "Snippets show <token> on screen and copy with the real token.",
+        group(
+            snippetRow(
+                "Claude Code",
+                s.agents.claudeCommandDisplay(s),
+                "Copy command",
+                "copy-claude-command",
+                canCopy ? () -> s.agents.copyClaudeCommand(s) : null),
+            snippetRow(
+                "JSON configuration",
+                s.agents.jsonConfigDisplay(s),
+                "Copy JSON",
+                "copy-json-config",
+                canCopy ? () -> s.agents.copyJsonConfig(s) : null))));
+  }
+
+  private static El snippetRow(
+      String title, String displayed, String copyLabel, String copyKey, Runnable onCopy) {
+    Theme t = Theme.CURRENT.get();
+    return col()
+        .wFull()
+        .padding(t.space().m())
+        .gap(t.space().s())
+        .child(row()
+            .wFull()
+            .align(Style.Align.CENTER)
+            .child(label(Label.Variant.STRONG, title).grow(1))
+            .child(button(SECONDARY, Symbol.COPY, copyLabel, onCopy).key(copyKey)))
+        .child(col()
+            .wFull()
+            .padding(t.space().s())
+            .radius(t.radius().small())
+            .fill(t.surface().band())
+            .border(t.size().stroke(), t.border().subtle())
+            .child(label(Label.Variant.MONO, displayed).wrapText()));
   }
 
   private static List<Row<?>> rowsOf(Page page) {
@@ -553,6 +661,18 @@ final class SettingsWindow {
               }
             });
     return Group.row(row.title(), row.description(), withReset(reset, control));
+  }
+
+  // Shown, not typed: the server keeps the port it chose; Reset lets it choose a free one anew.
+  private static El portRow(
+      SettingsWindow window,
+      State s,
+      Row<Integer> row,
+      Integer value,
+      Consumer<Integer> write,
+      El reset) {
+    El shown = label(Label.Variant.MONO, value == null ? "Automatic" : String.valueOf(value));
+    return Group.row(row.title(), row.description(), withReset(reset, shown));
   }
 
   private static El timeZoneRow(

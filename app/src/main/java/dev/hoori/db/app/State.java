@@ -16,6 +16,7 @@ import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
+import dev.hoori.db.core.connection.AgentAccess;
 import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
@@ -134,12 +135,12 @@ final class State {
 
   // What HooriDB sent to servers, and the panel that shows it.
   final StatementLog statements;
-  final LogPanel logPanel = new LogPanel();
 
   final Keeping keeping; // the consoles, the history and the saved queries
 
   final String version; // the version that runs, as About shows it
   final Updates updates;
+  final Agents agents;
 
   /**
    * @param folder where the workspace is kept
@@ -148,14 +149,15 @@ final class State {
    */
   State(Path folder, Services services, String version) {
     this.store = new WorkspaceStore(folder);
+    this.statements = new StatementLog(folder); // before the layout, which opens its panel
     this.keeping = new Keeping(folder, this);
     this.keeping.restoreLayout();
     this.updates = new Updates(folder, services.updater(), version);
+    this.agents = new Agents(folder, services.mcp(), version);
     this.version = version;
     this.findKeyring = services.keyring();
     this.drivers = services.drivers();
     this.tester = services.tester();
-    this.statements = new StatementLog(folder);
     this.catalog = new CatalogTree(new Recorded(services.servers(), statements));
   }
 
@@ -763,7 +765,8 @@ final class State {
         profile.driverVersion(),
         profile.readOnly(),
         profile.srv(),
-        profile.authDatabase());
+        profile.authDatabase(),
+        AgentAccess.OFF); // a copy is shown to agents only when the user says so
     change(workspace.after(profile.id(), copy));
     selected = new Node.Connection(copy.id());
     persist();
@@ -804,12 +807,14 @@ final class State {
       change(workspace.put(profile));
     }
     selected = new Node.Connection(profile.id());
-    // A color alone leaves a connection connected, and its consoles' sessions; its tabs take it.
-    boolean color = old != null && old.withColor(profile.color()).equals(profile);
-    if (!color || !catalog.active(profile.id())) {
+    // A color or agent exposure change alone leaves a connection connected, and its consoles'
+    // sessions; its tabs take it.
+    boolean keepConnected = old != null
+        && old.withColor(profile.color()).withAgentAccess(profile.agentAccess()).equals(profile);
+    if (!keepConnected || !catalog.active(profile.id())) {
       catalog.drop(this, profile.id()); // what failed before the change is out of date
     }
-    if (!color) {
+    if (!keepConnected) {
       changed(profile);
     }
     persist();
@@ -2672,6 +2677,9 @@ final class State {
     if (!was.checkForUpdates() && next.checkForUpdates()) {
       updates.turnedOn(this);
     }
+    if (next.mcpServer() != was.mcpServer() || !Objects.equals(next.mcpPort(), was.mcpPort())) {
+      agents.settingsChanged(this, was, next);
+    }
     return true;
   }
 
@@ -2738,6 +2746,7 @@ final class State {
     if (dialogs.export != null) {
       dialogs.export.close(this);
     }
+    agents.stop();
     catalog.closeAll(this); // nothing waits for a server
     for (Windows.Handle window : app.windows().all()) {
       window.close();

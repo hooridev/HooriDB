@@ -381,6 +381,15 @@ modes (preserving pins and modes of tables outside the current depth), with Open
 connection as the tree does, one tab per diagram, not reopened after a restart), Rename…,
 Duplicate, Move to…, Delete…, dragging, folder delete counts and tab closing, and palette lookup,
 while a deleted connection leaves its diagrams whose tabs say the connection is gone.
+An MCP server for agents, off until Settings' Agents page turns it on, listens on `127.0.0.1` at
+`/mcp` on a port it keeps, for a bearer token of 256 bits in an owner-only `mcp-token` beside the
+workspace, refusing another host or an origin, a body over 1 MiB or read over 10 s and more than 16
+requests at once; it speaks MCP 2025-11-25 and the stateless 2026-07-28, and its tools, so far
+`open_session`, `end_session` and `list_connections`, see only the connections whose profile sets
+Agents to Read only or Read and write (at most Read only for a read-only one), never their host,
+port, user or password. The rail's Agents panel and the status line show the server and its agent
+sessions, which end by `end_session`, by a 2025-11-25 `DELETE`, by End, after 10 minutes idle, and
+when the server is turned off or the token regenerated.
 
 - Later home: https://db.hoori.dev
 - License: MIT, as rethinkj UI's and rethinkj Updater's ([LICENSE](LICENSE)). The bundle carries it
@@ -750,6 +759,10 @@ start, not fixed in a review round after it:
   downloads and restarts recorded, each failable and the download held at its gate `downloading`.
   `State.shown()`, which `main` hands the window's `onShown`, stands for the first frame shown,
   which confirms an update.
+- The MCP server is tested in core over a socket on a free port with `java.net.http`
+  (`McpServerTest`, both revisions, the HTTP checks and the tools; `TokenStoreTest`), and in the app
+  without a socket, by handing requests to `Agents`'s dispatcher with a clock of the test's
+  (`AgentsTest`).
 - MongoDB has no made-up server that runs statements: core's `TestServer` of MongoDB, in Docker with
   the sample of `sample-schema/mongodb.js`, serves core's `DocumentConnectorServerTest`,
   `DocumentSessionServerTest` and `DocumentRunServerTest`, and the app's `DocumentsServerTest`,

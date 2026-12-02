@@ -320,7 +320,7 @@ final class Keeping {
     if (uiState.sidebar() != null) {
       s.sidebar = Split.Position.first(uiState.sidebar());
     }
-    s.logPanel.restore(uiState);
+    s.statements.panel.restore(uiState);
   }
 
   /** The main window's remembered placement, or null where none is stored or it cannot be read. */
@@ -504,6 +504,7 @@ final class Keeping {
     }
     settingsKept.canSave = true;
     s.updates.settingsReady(s);
+    s.agents.settingsReady(s);
     restore();
   }
 
@@ -513,6 +514,7 @@ final class Keeping {
     // A file not understood is set aside by the next save; one not read at all stays as it is.
     settingsKept.canSave = error instanceof WorkspaceStore.UnreadableException;
     s.updates.settingsReady(s);
+    s.agents.settingsReady(s);
     restore();
   }
 

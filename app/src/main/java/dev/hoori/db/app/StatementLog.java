@@ -37,6 +37,7 @@ final class StatementLog {
   static final int WAITING = 10_000;
 
   private final StatementLogStore store;
+  final LogPanel panel = new LogPanel(); // the panel that shows the log
   private final BlockingQueue<Logged> arriving = new ArrayBlockingQueue<>(WAITING);
   private final AtomicBoolean posted = new AtomicBoolean(); // a task will take what has come
   private volatile boolean on = true;

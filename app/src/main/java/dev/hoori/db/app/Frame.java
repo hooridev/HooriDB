@@ -107,19 +107,21 @@ final class Frame {
             .grow(1)
             .minSize(0, 0)
             .child(rail(s, modal))
-            .child(s.logPanel
-                .around(s, sidebar(s, catalog, tabs))
+            .child(s.statements
+                .panel
+                .around(s, sidebar(s, catalog, tabs, modal))
                 .grow(1)
                 .padding(0, t.space().m(), t.space().m(), 0)))
         .child(StatusBar.statusBar(
             Arrays.asList(
                 connections(s),
+                s.agents.statusItem(s, modal),
                 uncommitted(s, modal),
                 downloading(s),
                 FileRunDialog.statusItem(s, modal)),
             s.message == null ? null : StatusBar.text(s.message).key("message"),
             List.of(
-                s.logPanel.toggle(s, modal),
+                s.statements.panel.toggle(s, modal),
                 StatusBar.item(null, s.version, modal ? null : () -> s.dialogs.about = true)
                     .key("version"))));
     closeOnRequest(s);
@@ -780,13 +782,15 @@ final class Frame {
 
   static final int NOTICES_PANEL = 1;
 
+  static final int AGENTS_PANEL = 2;
+
   /** The notices' panel, its title and the rail's item that opens it. */
   private static final String NOTICES = "Notices";
 
   /**
-   * The rail along the main window's left edge: Workspace and Notices, which open in the sidebar,
-   * and the settings at its bottom. The statement log stays in the status line, which shows whether
-   * it is open.
+   * The rail along the main window's left edge: Workspace, Notices and Agents, which open in the
+   * sidebar, and the settings at its bottom. The statement log stays in the status line, which
+   * shows whether it is open.
    */
   private static El rail(State s, boolean modal) {
     var notices = Rail.item(Symbol.ALERT, NOTICES);
@@ -799,7 +803,7 @@ final class Frame {
             s.rail,
             "Tool windows",
             Side.LEFT,
-            List.of(Rail.item(Symbol.DATABASE, WORKSPACE), notices),
+            List.of(Rail.item(Symbol.DATABASE, WORKSPACE), notices, s.agents.railItem()),
             List.of(Rail.action(
                 Symbol.SETTINGS,
                 "Settings",
@@ -811,10 +815,11 @@ final class Frame {
   }
 
   /** The tabs, beside the sidebar's open panel, if one is. */
-  private static El sidebar(State s, El catalog, El tabs) {
+  private static El sidebar(State s, El catalog, El tabs, boolean modal) {
     El panel = switch (s.panel) {
       case WORKSPACE_PANEL -> catalog;
       case NOTICES_PANEL -> noticesPanel(s);
+      case AGENTS_PANEL -> s.agents.panel(s, modal);
       default -> null;
     };
     if (panel == null) {
@@ -1343,9 +1348,9 @@ final class Frame {
                 Menu.item("Command palette…", modal ? null : palette::open)
                     .icon(Symbol.SEARCH)
                     .shortcut(Key.CONTROL | Key.SHIFT, "P"),
-                Menu.item("Statement log", inMain(s, () -> s.logPanel.toggle(s)))
+                Menu.item("Statement log", inMain(s, () -> s.statements.panel.toggle(s)))
                     .icon(Symbol.TEXT_BULLET_LIST_LTR)
-                    .checked(s.logPanel.open))),
+                    .checked(s.statements.panel.open))),
         Menu.submenu(
             "Go",
             List.of(

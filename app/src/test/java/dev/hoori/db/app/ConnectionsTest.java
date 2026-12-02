@@ -807,7 +807,8 @@ class ConnectionsTest {
             copy.driverVersion(),
             copy.readOnly(),
             copy.srv(),
-            copy.authDatabase()));
+            copy.authDatabase(),
+            copy.agentAccess()));
   }
 
   @Test
