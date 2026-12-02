@@ -680,6 +680,21 @@ final class Agents {
         cancelRunningRead(active);
         finishRequest(s, active, McpTools.ToolResult.error(reason));
       }
+      // What it read and the agent has not fetched yet is no more to be had; why it failed still
+      // is.
+      session
+          .requests
+          .values()
+          .removeIf(r -> connectionId.equals(r.connectionId)
+              && r.outcome.isDone()
+              && !r.outcome.join().isError());
+    }
+  }
+
+  /** The connection's Live was replaced, as by Try again: its agents' read sessions close. */
+  void closeLanes(State s, UUID connectionId) {
+    for (var session : sessions) {
+      AgentQueries.closeForConnection(s, session.readLanes, connectionId);
     }
   }
 

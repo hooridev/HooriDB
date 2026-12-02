@@ -178,6 +178,7 @@ final class CatalogTree {
     }
     end(s, lives.remove(id));
     s.ended(id);
+    s.agents.closeLanes(s, id);
     forgetBelow(s, new Node.Connection(id));
     open.add(new Node.Connection(id));
     var live = new Live(profile);
