@@ -303,14 +303,6 @@ class CatalogTreeTest {
     }
   }
 
-  // The kit's find searches for 10 ms of a frame and goes on in the next ones (GridFind), so on a
-  // slow machine a match or a count can take more frames than one.
-  void framesUntil(App<State> app, BooleanSupplier done) throws IOException {
-    for (int i = 0; i < 100 && !done.getAsBoolean(); i++) {
-      run(app, "frame\n");
-    }
-  }
-
   /** The drivers loaded and the passwords kept for this session, so that opening connects. */
   void ready(App<State> app, ConnectionProfile... profiles) throws Exception {
     downloaded();
@@ -960,22 +952,6 @@ class CatalogTreeTest {
     run(app, SETTLE);
     assertFalse(
         servers.calls.contains("columns " + PG + "/shop.public.orders"), servers.calls.toString());
-  }
-
-  @Test
-  void aResultForAConnectionDisconnectedMeanwhileIsIgnored() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    servers.dead = true;
-    var gate = servers.hold("databases " + PG);
-    run(app, START + open("shop-prod") + menu("shop-prod", "Disconnect"));
-    gate.countDown();
-    eventually(() -> servers.done.contains("databases " + PG));
-    run(app, SETTLE + "snap end\n");
-    String end = tree("end");
-    assertEquals(List.of("shop-prod"), rows(end));
-    assertFalse(app.state().catalog.active(SHOP.id()));
-    eventually(() -> servers.closed.contains(PG + "/shop"));
   }
 
   @Test

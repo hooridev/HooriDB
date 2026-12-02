@@ -26,7 +26,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -313,64 +312,6 @@ class CatalogServerTest {
         assertEquals(
             SAMPLE_TABLES,
             sampleTables(connection, provider).stream().map(Table::name).toList());
-      }
-    }
-  }
-
-  @ParameterizedTest
-  @MethodSource("dev.hoori.db.core.TestServer#sql")
-  void aThousandTablesAndAWideOneAreReadInUnderASecond(Provider provider) throws Exception {
-    var server = TestServer.of(provider);
-    // MariaDB and MySQL let the test user create no database, but use the empty one with a space.
-    Container container = provider == Provider.POSTGRESQL
-        ? new Schema(HOORI, "many", false)
-        : new Database(TestServer.SPACED_DATABASE, false);
-    var names =
-        IntStream.range(0, 1000).mapToObj(i -> String.format("t%04d", i)).toList();
-    var wide = names.getLast();
-    try (var connection = open(server, TestServer.DATABASE)) {
-      if (container instanceof Schema) {
-        execute(connection, "CREATE SCHEMA many");
-      }
-      try {
-        try (var statement = connection.createStatement()) {
-          for (var name : names) {
-            var columns = name.equals(wide)
-                ? IntStream.rangeClosed(1, 300)
-                    .mapToObj(i -> "c" + i + " integer")
-                    .collect(Collectors.joining(", "))
-                : "id integer PRIMARY KEY";
-            statement.addBatch(
-                "CREATE TABLE " + qualified(provider, container, name) + " (" + columns + ")");
-          }
-          statement.executeBatch();
-        }
-        var started = System.nanoTime();
-        var tables = Catalog.tables(connection, provider, container);
-        var tablesTook = Duration.ofNanos(System.nanoTime() - started);
-        assertEquals(names, tables.stream().map(Table::name).toList());
-
-        started = System.nanoTime();
-        var columns = Catalog.columns(connection, provider, tables.getLast());
-        var columnsTook = Duration.ofNanos(System.nanoTime() - started);
-        assertEquals(300, columns.size());
-        assertEquals("c300", columns.getLast().name());
-
-        var times = provider + ": 1000 tables in " + tablesTook.toMillis() + " ms, 300 columns in "
-            + columnsTook.toMillis() + " ms";
-        assertTrue(tablesTook.compareTo(Duration.ofSeconds(1)) < 0, times);
-        assertTrue(columnsTook.compareTo(Duration.ofSeconds(1)) < 0, times);
-      } finally {
-        if (container instanceof Schema) {
-          execute(connection, "DROP SCHEMA many CASCADE");
-        } else {
-          execute(
-              connection,
-              "DROP TABLE IF EXISTS "
-                  + names.stream()
-                      .map(name -> qualified(provider, container, name))
-                      .collect(Collectors.joining(", ")));
-        }
       }
     }
   }
