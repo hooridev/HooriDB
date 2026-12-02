@@ -3,6 +3,7 @@ package dev.hoori.db.app;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.mcp.McpTools;
@@ -55,14 +56,32 @@ final class AgentQueries {
     }
   }
 
-  /** Masks SQL passwords and any occurrence of the connection's password before UI or history. */
+  /**
+   * Masks SQL passwords, MongoDB {@code secretFields}, and any occurrence of the connection's
+   * password before UI or history.
+   */
   static String maskStatement(State s, UUID connectionId, Provider provider, String statement) {
-    String masked = Secrets.masked(statement, provider);
+    String masked = provider.keepsDocuments()
+        ? maskDocumentStatement(statement, provider)
+        : Secrets.masked(statement, provider);
     var live = s.catalog.live(connectionId);
     if (live != null && live.password != null && Probe.contains(masked, live.password)) {
       return Recorded.WITHHELD;
     }
     return masked;
+  }
+
+  private static String maskDocumentStatement(String statement, Provider provider) {
+    var parsed = Script.Parsed.of(statement);
+    if (parsed.request() != null && parsed.request().command() != null) {
+      var cmd = parsed.request().command();
+      var dialect = provider.documents();
+      var secrets = dialect.secretFields();
+      if (!cmd.masked(secrets, "a").equals(cmd.masked(secrets, "b"))) {
+        return dialect.shown(cmd);
+      }
+    }
+    return statement;
   }
 
   /** Warnings produced by core's SQL classifiers for an approval card. */
@@ -190,13 +209,12 @@ final class AgentQueries {
       Consumer<QueryRun> onDone) {
     if (outcome.connectionLost()) {
       closeLane(s, readLanes, key);
-      if (outcome instanceof AgentQuery.Outcome.Rows) { // the read went well, its rollback not
-        s.notice(
-            live.profile.name(),
-            null,
-            "An agent's read session could not roll back after its query and was closed.",
-            true,
-            null);
+      if (outcome instanceof AgentQuery.Outcome.Rows) {
+        String note = live.profile.provider().keepsDocuments()
+            ? "An agent's read session lost its connection while closing its cursor and was"
+                + " closed."
+            : "An agent's read session could not roll back after its query and was closed.";
+        s.notice(live.profile.name(), null, note, true, null);
       }
     }
     switch (outcome) {

@@ -18,6 +18,9 @@ import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
+import dev.hoori.db.core.document.Bson;
+import dev.hoori.db.core.document.Document;
+import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.driver.DriverStore;
 import dev.hoori.db.core.execution.Failure;
@@ -671,10 +674,14 @@ class AgentsTest {
       var session1 = openSession2026(s, "Claude Code");
       var session2 = openSession2026(s, "Codex");
 
-      // MongoDB, hidden connection, and invalid args fail before any approval card is created.
-      var mongoRes = json(call2026(s, TOOL_LIST_OBJECTS, connArgs(session1, mongo.id())));
-      assertTrue(mongoRes.at(POINTER_IS_ERROR).asBoolean());
-      assertTrue(mongoRes.at(POINTER_TEXT).stringValue().contains("not supported yet"));
+      // Invalid args and hidden connection fail before any approval card is created.
+      var mongoSchemaRes = json(call2026(
+          s,
+          TOOL_LIST_OBJECTS,
+          "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"shop\",\"schema\":\"public\"}"
+              .formatted(session1, mongo.id())));
+      assertTrue(mongoSchemaRes.at(POINTER_IS_ERROR).asBoolean());
+      assertTrue(mongoSchemaRes.at(POINTER_TEXT).stringValue().contains("does not use schemas"));
 
       var hiddenRes = json(call2026(s, TOOL_LIST_OBJECTS, connArgs(session1, hidden.id())));
       assertTrue(hiddenRes.at(POINTER_IS_ERROR).asBoolean());
@@ -2998,6 +3005,253 @@ class AgentsTest {
       assertTrue(condition.getAsBoolean(), "timed out waiting for MCP socket operation");
     } finally {
       app.onPost(null);
+    }
+  }
+
+  @Test
+  void mongoDbCatalogQueryExecuteCardsWarningsMaskingAndNoTransactions(@TempDir Path dir)
+      throws Exception {
+    var mongoRw = ConnectionProfile.of(Provider.MONGODB)
+        .withName("docs-rw")
+        .withHost(MONGO_HOST)
+        .withDatabase("shop")
+        .withUser("secret_mongo_user")
+        .withColor(Color.GREEN)
+        .withAgentAccess(AgentAccess.READ_WRITE);
+    var mongoRo = ConnectionProfile.of(Provider.MONGODB)
+        .withName("docs-ro")
+        .withHost(MONGO_HOST)
+        .withDatabase("shop")
+        .withAgentAccess(AgentAccess.READ_ONLY);
+
+    var rig =
+        rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41251), mongoRw, mongoRo);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(mongoRw.id(), "mongo-secret".toCharArray());
+      rig.secrets.store(mongoRo.id(), "mongo-secret".toCharArray());
+
+      var doc1 = Document.of(
+          "_id",
+          Bson.ObjectId.of("5f1d7a3b9c1e4b2a8d6f0e12"),
+          "name",
+          "Ada",
+          "total",
+          new Bson.Decimal128("42.50"));
+      var doc2 = Document.of(
+          "_id",
+          Bson.ObjectId.of("5f1d7a3b9c1e4b2a8d6f0e13"),
+          "name",
+          "Grace",
+          "total",
+          new Bson.Decimal128("19.00"));
+      var docs = List.of(doc1, doc2);
+      var fields = Values.found(docs);
+      var gridRows = docs.stream().map(d -> Values.row(fields, d)).toList();
+
+      String findStmt = "db.users.find({})";
+      String countStmt = "db.users.countDocuments({})";
+      String updateAllStmt = "db.users.updateMany({}, { $set: { active: true } })";
+      String secretCmd = "db.runCommand({ createUser: 'app', pwd: 'top-secret-pw', roles: [] })";
+
+      rig.servers.statement(findStmt, List.of(new Result.Rows(fields, 0, gridRows, docs)));
+      rig.servers.statement(
+          countStmt,
+          List.of(new Result.Rows(
+              List.of(new Field("count", "long", Kind.INTEGER)),
+              0,
+              List.of(List.of(2L)),
+              List.of(Document.of("count", 2L)))));
+      rig.servers.statement(updateAllStmt, List.of(new Result.Count(2)));
+      rig.servers.statement(
+          secretCmd,
+          List.of(new Result.Rows(
+              List.of(new Field("ok", "double", Kind.DECIMAL)),
+              0,
+              List.of(List.of(1.0)),
+              List.of(Document.of("ok", 1.0)))));
+
+      var session = openSession2026(s, "Claude Code");
+
+      // 1. Validation: schema refused on MongoDB, writes/use refused by query, execute refused on
+      // read-only, commit/rollback answer no transaction — all before creating any approval card.
+      var withSchema = json(call2026(
+          s,
+          TOOL_DESCRIBE,
+          "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"shop\",\"schema\":\"public\",\"table\":\"users\"}"
+              .formatted(session, mongoRw.id())));
+      assertTrue(withSchema.at(POINTER_IS_ERROR).asBoolean());
+
+      for (var badQuery : List.of(
+          "use admin",
+          "db.users.insertOne({ a: 1 })",
+          "db.users.find(); db.users.countDocuments({})")) {
+        var refused = json(
+            call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, mongoRw.id(), badQuery, null)));
+        assertTrue(refused.at(POINTER_IS_ERROR).asBoolean(), "query must refuse: " + badQuery);
+      }
+
+      var roExec = json(call2026(
+          s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongoRo.id(), "shop", updateAllStmt)));
+      assertTrue(roExec.at(POINTER_IS_ERROR).asBoolean());
+
+      var commitRes = json(call2026(s, McpProtocol.TOOL_COMMIT, connArgs(session, mongoRw.id())));
+      assertTrue(commitRes.at(POINTER_IS_ERROR).asBoolean());
+      assertTrue(
+          commitRes.at(POINTER_TEXT).stringValue().contains("no transactions"),
+          commitRes.toString());
+
+      var rollbackRes =
+          json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, mongoRw.id())));
+      assertTrue(rollbackRes.at(POINTER_IS_ERROR).asBoolean());
+      assertTrue(
+          rollbackRes.at(POINTER_TEXT).stringValue().contains("no transactions"),
+          rollbackRes.toString());
+
+      assertTrue(rig.servers.calls.isEmpty(), "nothing sent before approval");
+      assertTrue(s.agents.waitingRequests().isEmpty());
+
+      // 2. list_objects (databases) -> waits for approval, nothing sent before Approve.
+      var listDbsPending = json(call2026(s, TOOL_LIST_OBJECTS, connArgs(session, mongoRw.id())));
+      int listDbsReq = listDbsPending.at(POINTER_REQUEST).intValue();
+      assertTrue(rig.servers.calls.isEmpty(), "nothing connected or sent before approval");
+
+      Script.run(
+          "press role=button label=\"Agents\"\n" + OPENED + "press #approve-request-" + listDbsReq
+              + "\nframe\n" + SETTLE_CONNECT,
+          rig.app,
+          rig.out);
+      var listDbs = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, listDbsReq)));
+      assertFalse(listDbs.at(POINTER_IS_ERROR).asBoolean(), listDbs.toString());
+      assertEquals(
+          "shop", listDbs.at("/result/structuredContent/databases/0/name").stringValue());
+
+      // 3. list_objects (collections) and describe (sampled fields + indexes, no foreignKeys).
+      var listColls = json(call2026(
+          s,
+          TOOL_LIST_OBJECTS,
+          "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"shop\"}"
+              .formatted(session, mongoRw.id())));
+      int listCollsReq = listColls.at(POINTER_REQUEST).intValue();
+      Script.run(AWAIT_FRAME, rig.app, rig.out);
+      var collsOut = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, listCollsReq)));
+      assertEquals(
+          "users", collsOut.at("/result/structuredContent/objects/0/name").stringValue());
+      assertEquals(
+          "collection", collsOut.at("/result/structuredContent/objects/0/kind").stringValue());
+
+      var descCall = json(call2026(
+          s,
+          TOOL_DESCRIBE,
+          "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"shop\",\"table\":\"users\"}"
+              .formatted(session, mongoRw.id())));
+      int descReq = descCall.at(POINTER_REQUEST).intValue();
+      Script.run(AWAIT_FRAME, rig.app, rig.out);
+      var descOut = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, descReq)));
+      var descStructured = descOut.at("/result/structuredContent");
+      assertEquals("users", descStructured.get("collection").stringValue());
+      assertEquals("collection", descStructured.get("kind").stringValue());
+      assertTrue(descStructured.get("sampled").asBoolean());
+      assertEquals("_id", descStructured.at("/fields/0/name").stringValue());
+      assertTrue(descStructured.has("indexes"));
+      assertFalse(descStructured.has("foreignKeys"));
+
+      // 4. query: shows read-only session card with read grant checkbox; approves and runs on
+      // read-only lane, returning Relaxed Extended JSON and populating the action grid.
+      var queryCall =
+          json(call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, mongoRw.id(), findStmt, 10)));
+      int queryReq = queryCall.at(POINTER_REQUEST).intValue();
+      Script.run(OPENED + "snap mongo-query-card\n", rig.app, rig.out);
+      var queryTree = Files.readString(rig.out.resolve("mongo-query-card.tree.txt"));
+      assertTrue(queryTree.contains("read-only session"), queryTree);
+      assertTrue(queryTree.contains("Allow reads of this connection for this session"), queryTree);
+      assertFalse(queryTree.contains("rolled back"), queryTree);
+
+      Script.run(
+          "press #grant-reads-" + queryReq + "\nframe\npress #approve-request-" + queryReq
+              + "\nframe\n" + AWAIT_FRAME + AWAIT_FRAME,
+          rig.app,
+          rig.out);
+      var queryOut = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, queryReq)));
+      assertFalse(queryOut.at(POINTER_IS_ERROR).asBoolean(), queryOut.toString());
+      var qStructured = queryOut.at("/result/structuredContent");
+      assertEquals(2, qStructured.get("rowCount").intValue());
+      assertEquals(
+          "5f1d7a3b9c1e4b2a8d6f0e12", qStructured.at("/documents/0/_id/$oid").stringValue());
+      assertEquals("42.50", qStructured.at("/documents/0/total/$numberDecimal").stringValue());
+
+      // Second query runs immediately under the session read grant without an approval card.
+      var grantedCall = json(
+          call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, mongoRw.id(), countStmt, 10)));
+      int grantedReq = grantedCall.at(POINTER_REQUEST).intValue();
+      assertTrue(s.agents.waitingRequests().isEmpty(), "read grant skips approval");
+      Script.run(AWAIT_FRAME, rig.app, rig.out);
+      var grantedOut = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, grantedReq)));
+      assertEquals(
+          2, grantedOut.at("/result/structuredContent/documents/0/count").intValue());
+
+      // Verify the Agents tab's action history kept the query's rows for grid inspection.
+      var agentSession = s.agents.sessions().getFirst();
+      var findAction = agentSession.actions.stream()
+          .filter(a -> findStmt.equals(a.statement))
+          .findFirst()
+          .orElseThrow();
+      assertTrue(findAction.rowsData != null && findAction.rowsData.rows.size() == 2);
+      Script.run(
+          OPENED
+              + "press #action-rows-%d-%d\nframe\nsnap mongo-grid\n"
+                  .formatted(agentSession.number, findAction.number),
+          rig.app,
+          rig.out);
+      var gridTree = Files.readString(rig.out.resolve("mongo-grid.tree.txt"));
+      assertTrue(gridTree.contains("Ada"), gridTree);
+
+      // 5. execute with empty filter: card marks Commands.every warning and cannot be rolled back;
+      // nothing is sent until Approve, and after execute there is still no open transaction.
+      var execCall = json(call2026(
+          s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongoRw.id(), "shop", updateAllStmt)));
+      int execReq = execCall.at(POINTER_REQUEST).intValue();
+      assertFalse(
+          rig.servers.calls.stream().anyMatch(c -> c.contains(updateAllStmt)),
+          "write must not be sent before approval");
+      Script.run(OPENED + "snap mongo-exec-card\n", rig.app, rig.out);
+      var execTree = Files.readString(rig.out.resolve("mongo-exec-card.tree.txt"));
+      assertTrue(execTree.contains("cannot be rolled back"), execTree);
+      assertTrue(execTree.contains("empty filter may affect every document"), execTree);
+
+      Script.run(
+          "press #approve-request-" + execReq + "\nframe\n" + AWAIT_FRAME + AWAIT_FRAME,
+          rig.app,
+          rig.out);
+      var execOut = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, execReq)));
+      assertFalse(execOut.at(POINTER_IS_ERROR).asBoolean(), execOut.toString());
+      assertEquals(2, execOut.at("/result/structuredContent/affectedRows").intValue());
+      assertFalse(execOut.at("/result/structuredContent").has("transaction"));
+      assertEquals(0, s.agents.openTransactionCount(), "MongoDB holds no open transactions");
+      assertFalse(s.agents.hasTransactionAtStake());
+
+      // 6. execute with pwd field: password is masked on the card, in action history, and in log.
+      var secretCall = json(call2026(
+          s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongoRw.id(), "shop", secretCmd)));
+      int secretReq = secretCall.at(POINTER_REQUEST).intValue();
+      Script.run(OPENED + "snap mongo-secret-card\n", rig.app, rig.out);
+      var secretTree = Files.readString(rig.out.resolve("mongo-secret-card.tree.txt"));
+      assertFalse(secretTree.contains("top-secret-pw"), "pwd must be masked on approval card");
+      assertTrue(secretTree.contains("***"), secretTree);
+      Script.run(
+          "press #approve-request-" + secretReq + "\nframe\n" + AWAIT_FRAME + AWAIT_FRAME,
+          rig.app,
+          rig.out);
+      assertTrue(
+          agentSession.actions.stream().noneMatch(a -> a.statement.contains("top-secret-pw")),
+          "pwd must be masked in action history");
+      assertTrue(
+          s.statements.entries().stream()
+              .filter(e -> e.sent().purpose() == Purpose.AGENT)
+              .noneMatch(e -> e.sent().text().contains("top-secret-pw")),
+          "pwd must be masked in statement log");
+    } finally {
+      closeRig(rig);
     }
   }
 

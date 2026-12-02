@@ -45,6 +45,7 @@ import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.log.Recorder;
 import dev.hoori.db.core.log.Sent;
+import dev.hoori.db.core.mcp.AgentExecute;
 import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.monitor.Block;
 import dev.hoori.db.core.monitor.Counter;
@@ -449,6 +450,11 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     @Override
     public AgentQuery.Outcome agentQuery(String sql, int maxRows) throws QueryException {
       return recorded(null, () -> link.agentQuery(sql, maxRows));
+    }
+
+    @Override
+    public AgentExecute.Outcome agentExecute(String statement) throws QueryException {
+      return recorded(null, () -> link.agentExecute(statement));
     }
 
     @Override

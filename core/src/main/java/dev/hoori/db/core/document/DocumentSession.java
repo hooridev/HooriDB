@@ -806,7 +806,15 @@ public final class DocumentSession implements AutoCloseable {
    * the user ran sent.
    */
   public Cursor cursor(String database, Document reply) throws DocumentException {
-    return new Cursor(Purpose.STATEMENT, database, reply);
+    return cursor(Purpose.STATEMENT, database, reply);
+  }
+
+  /**
+   * As {@link #cursor(String, Document)}, with its {@code getMore} and {@code killCursors} recorded
+   * for {@code purpose}.
+   */
+  public Cursor cursor(Purpose purpose, String database, Document reply) throws DocumentException {
+    return new Cursor(purpose, database, reply);
   }
 
   /**

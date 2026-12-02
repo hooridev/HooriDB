@@ -107,25 +107,29 @@ public final class McpProtocol {
   private static final String SERVER_NAME = "HooriDB";
   private static final String INSTRUCTIONS =
       "Call open_session to obtain a session handle before calling session-scoped tools, and"
-          + " end_session when finished (ending a session rolls back any open transaction, never"
-          + " commits). Sessions expire after 10 minutes with no call, no waiting request, and no"
-          + " open or possibly open transaction, and up to 4 sessions may be open at once. Call"
-          + " list_connections to see exposed connections, list_objects and describe to browse SQL"
-          + " catalogs, query to run a single plain-read SQL statement on a read-only session in a"
-          + " rolled-back transaction (does not see uncommitted writes from execute; 100 rows"
-          + " default, up to 1,000; 1,000 chars per cell; 256 KiB per response; 60 s timeout), and"
-          + " execute on Read and write connections to run one SQL statement inside an open"
-          + " transaction HooriDB holds (never auto-commit, pinned to the database of its first"
-          + " statement; run SELECT through execute to see your uncommitted writes; an"
-          + " implicit-commit statement such as DDL on MariaDB/MySQL, run alone, and a write to a"
-          + " table without transactions such as MyISAM take effect once execute is approved,"
-          + " without commit). Every"
-          + " execute and commit asks for approval in HooriDB (commit lists every statement in the"
-          + " transaction); rollback needs no approval. At most one request per session waits or"
-          + " runs at a time (commit and rollback first withdraw any waiting request of that"
-          + " connection). A call answers within ~50 seconds with its outcome or 'pending (request"
-          + " n)'; call await_approval with that request number to wait for or retrieve the outcome"
-          + " (waiting requests expire after 10 minutes).";
+          + " end_session when finished (ending a session rolls back any open SQL transaction,"
+          + " never commits). Sessions expire after 10 minutes with no call, no waiting request,"
+          + " and no open or possibly open transaction, and up to 4 sessions may be open at once."
+          + " Call list_connections to see exposed connections, list_objects and describe to browse"
+          + " SQL catalogs and MongoDB databases/collections (sampled fields and indexes), query to"
+          + " run a single plain-read SQL statement (on a read-only session in a rolled-back"
+          + " transaction; does not see uncommitted writes from execute) or a single read-only"
+          + " MongoDB shell statement without JavaScript (on a read-only session; use is refused;"
+          + " results as Relaxed Extended JSON; 100 rows default, up to 1,000; 1,000 chars per"
+          + " cell; 256 KiB per response; 60 s timeout), and execute on Read and write connections"
+          + " to run one SQL statement inside an open transaction HooriDB holds (never auto-commit,"
+          + " pinned to the database of its first statement; run SELECT through execute to see your"
+          + " uncommitted writes; an implicit-commit statement such as DDL on MariaDB/MySQL, run"
+          + " alone, and a write to a table without transactions such as MyISAM take effect once"
+          + " execute is approved, without commit) or one MongoDB shell statement without"
+          + " JavaScript (each approved execute takes effect immediately and cannot be rolled back;"
+          + " MongoDB has no shell sessions or transactions). Every execute and commit asks for"
+          + " approval in HooriDB (commit lists every statement in the SQL transaction); rollback"
+          + " needs no approval (MongoDB has no transactions for commit or rollback). At most one"
+          + " request per session waits or runs at a time (commit and rollback first withdraw any"
+          + " waiting request of that connection). A call answers within ~50 seconds with its"
+          + " outcome or 'pending (request n)'; call await_approval with that request number to"
+          + " wait for or retrieve the outcome (waiting requests expire after 10 minutes).";
 
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final HexFormat HEX = HexFormat.of();
@@ -713,13 +717,13 @@ public final class McpProtocol {
     tool.put(FIELD_NAME, TOOL_LIST_OBJECTS);
     tool.put(
         FIELD_DESCRIPTION,
-        "Lists SQL catalog objects one level at a time: omit database to list databases; pass"
-            + " database to list schemas (PostgreSQL) or tables and views (MariaDB/MySQL); pass"
-            + " database and schema to list tables and views with their kind on PostgreSQL. The"
-            + " first request for a connection in a session asks the user in HooriDB to approve"
-            + " using it (connecting it if needed). At most one request per session may wait or"
-            + " run at a time; if still waiting after ~50 s, returns 'pending (request n)' so you"
-            + " can call await_approval.");
+        "Lists database catalog objects one level at a time: omit database to list databases; pass"
+            + " database to list schemas (PostgreSQL), tables and views (MariaDB/MySQL), or"
+            + " collections and views (MongoDB); pass database and schema to list tables and views"
+            + " with their kind on PostgreSQL. The first request for a connection in a session asks"
+            + " the user in HooriDB to approve using it (connecting it if needed). At most one"
+            + " request per session may wait or run at a time; if still waiting after ~50 s,"
+            + " returns 'pending (request n)' so you can call await_approval.");
     var schema = tool.putObject(FIELD_INPUT_SCHEMA);
     schema.put(FIELD_TYPE, TYPE_OBJECT);
     var props = schema.putObject(FIELD_PROPERTIES);
@@ -740,7 +744,8 @@ public final class McpProtocol {
         .put(FIELD_TYPE, TYPE_STRING)
         .put(
             FIELD_DESCRIPTION,
-            "Optional schema name (for providers with schemas, e.g. PostgreSQL).");
+            "Optional schema name (for providers with schemas, e.g. PostgreSQL; omit on MariaDB,"
+                + " MySQL, and MongoDB).");
     schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION).add(FIELD_CONNECTION);
     schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
     return tool;
@@ -751,11 +756,12 @@ public final class McpProtocol {
     tool.put(FIELD_NAME, TOOL_DESCRIBE);
     tool.put(
         FIELD_DESCRIPTION,
-        "Describes a SQL table or view: columns (name, type, nullable, primary key position),"
-            + " foreign keys, and indexes. The first request for a connection in a session asks"
-            + " the user in HooriDB to approve using it (connecting it if needed). At most one"
-            + " request per session may wait or run at a time; if still waiting after ~50 s,"
-            + " returns 'pending (request n)' so you can call await_approval.");
+        "Describes a SQL table or view (columns with type, nullable, primary key position; foreign"
+            + " keys; indexes) or a MongoDB collection or view (sampled fields from up to 100"
+            + " documents and indexes). The first request for a connection in a session asks the"
+            + " user in HooriDB to approve using it (connecting it if needed). At most one request"
+            + " per session may wait or run at a time; if still waiting after ~50 s, returns"
+            + " 'pending (request n)' so you can call await_approval.");
     var schema = tool.putObject(FIELD_INPUT_SCHEMA);
     schema.put(FIELD_TYPE, TYPE_OBJECT);
     var props = schema.putObject(FIELD_PROPERTIES);
@@ -770,18 +776,18 @@ public final class McpProtocol {
     props
         .putObject(FIELD_DATABASE)
         .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, "The database containing the table or view.");
+        .put(FIELD_DESCRIPTION, "The database containing the table, view, or collection.");
     props
         .putObject(FIELD_SCHEMA)
         .put(FIELD_TYPE, TYPE_STRING)
         .put(
             FIELD_DESCRIPTION,
-            "The schema containing the table or view (required on PostgreSQL; omit on"
-                + " MariaDB/MySQL).");
+            "The schema containing the table or view (required on PostgreSQL; omit on MariaDB,"
+                + " MySQL, and MongoDB).");
     props
         .putObject(FIELD_TABLE)
         .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, "The table or view name to describe.");
+        .put(FIELD_DESCRIPTION, "The table, view, or MongoDB collection name to describe.");
     schema
         .putArray(FIELD_REQUIRED)
         .add(FIELD_SESSION)
@@ -797,18 +803,22 @@ public final class McpProtocol {
     tool.put(FIELD_NAME, TOOL_QUERY);
     tool.put(
         FIELD_DESCRIPTION,
-        "Runs a single plain-read SQL statement (SELECT, SHOW, VALUES, TABLE, or WITH of them"
-            + " without INTO) on a read-only session of this agent session, inside a transaction"
-            + " rolled back when it ends. query does not see uncommitted writes from execute; run"
-            + " a SELECT through execute to inspect uncommitted changes. USE, SET, transaction"
-            + " control, writes, and multiple statements are refused unsent. Every query asks the"
-            + " user in HooriDB for approval unless the user grants reads of this connection for"
-            + " the session. Returns columns, rows, rowCount, and truncated (default 100 rows, max"
-            + " 1,000; cells cut at 1,000 chars; 256 KiB response limit; 60 s timeout; exact"
-            + " numbers outside IEEE 754 double precision as strings, moments as ISO 8601, binary"
-            + " as hex). At most one request per session may wait or run at a time; if still"
-            + " waiting after ~50 s, returns 'pending (request n)' so you can call"
-            + " await_approval.");
+        "Runs a single read-only statement on a read-only session of this agent session: on SQL,"
+            + " one plain-read statement (SELECT, SHOW, VALUES, TABLE, or WITH of them without"
+            + " INTO) inside a transaction rolled back when it ends (does not see uncommitted"
+            + " writes from execute; run SELECT through execute to inspect uncommitted changes;"
+            + " USE, SET, transaction control, writes, and multiple statements are refused"
+            + " unsent); on MongoDB, one read-only shell statement without JavaScript (find,"
+            + " findOne, aggregate without $out or $merge, counts, distinct, show, or read"
+            + " runCommand; use, writes, and multiple statements are refused unsent). Every query"
+            + " asks the user in HooriDB for approval unless the user grants reads of this"
+            + " connection for the session. Returns columns, rows, rowCount, and truncated on SQL,"
+            + " or documents (as Relaxed Extended JSON), rowCount, and truncated on MongoDB"
+            + " (default 100 rows, max 1,000; cells cut at 1,000 chars; 256 KiB response limit;"
+            + " 60 s timeout; SQL exact numbers outside IEEE 754 double precision as strings,"
+            + " moments as ISO 8601, binary as hex). At most one request per session may wait or"
+            + " run at a time; if still waiting after ~50 s, returns 'pending (request n)' so you"
+            + " can call await_approval.");
     var schema = tool.putObject(FIELD_INPUT_SCHEMA);
     schema.put(FIELD_TYPE, TYPE_OBJECT);
     var props = schema.putObject(FIELD_PROPERTIES);
@@ -830,7 +840,9 @@ public final class McpProtocol {
     props
         .putObject(FIELD_STATEMENT)
         .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, "A single plain-read SQL statement to run.");
+        .put(
+            FIELD_DESCRIPTION,
+            "A single plain-read SQL statement or read-only MongoDB shell statement to run.");
     props
         .putObject(FIELD_MAX_ROWS)
         .put(FIELD_TYPE, TYPE_INTEGER)
@@ -853,22 +865,25 @@ public final class McpProtocol {
     tool.put(FIELD_NAME, TOOL_EXECUTE);
     tool.put(
         FIELD_DESCRIPTION,
-        "Runs a single SQL statement on a Read and write connection inside a transaction HooriDB"
-            + " holds open (never auto-commit), pinned to the database of its first statement"
-            + " until commit or rollback, except that an implicit-commit statement run alone and a"
-            + " write to a table without transactions take effect once execute is approved (see"
-            + " below). Every execute call asks the user in HooriDB for"
-            + " approval. A SELECT through execute sees this session's uncommitted writes (unlike"
-            + " query). Refused unsent: multiple statements, SQL USE, transaction control (BEGIN,"
-            + " COMMIT, ROLLBACK, SET autocommit, XA), statements that may end a transaction"
-            + " unseen (CALL, EXECUTE on MariaDB/MySQL), LOCK/UNLOCK TABLES, and implicit-commit"
-            + " statements (such as DDL on MariaDB/MySQL) while the transaction holds uncommitted"
-            + " statements (alone, an implicit-commit statement commits immediately). On MariaDB"
-            + " and MySQL, a table whose storage engine keeps no transactions (such as MyISAM)"
-            + " takes a write immediately and cannot be rolled back. Returns affectedRows or"
-            + " bounded rows (100 rows, 1,000 chars per cell, 256 KiB response, 60 s timeout) and"
-            + " transaction state. If still waiting after ~50 s, returns 'pending (request n)' for"
-            + " await_approval.");
+        "Runs a single statement on a Read and write connection. On SQL, runs inside a transaction"
+            + " HooriDB holds open (never auto-commit), pinned to the database of its first"
+            + " statement until commit or rollback, except that an implicit-commit statement run"
+            + " alone and a write to a table without transactions take effect once execute is"
+            + " approved (see below); a SELECT through execute sees this session's uncommitted"
+            + " writes (unlike query). Refused unsent on SQL: multiple statements, SQL USE,"
+            + " transaction control (BEGIN, COMMIT, ROLLBACK, SET autocommit, XA), statements that"
+            + " may end a transaction unseen (CALL, EXECUTE on MariaDB/MySQL), LOCK/UNLOCK TABLES,"
+            + " and implicit-commit statements (such as DDL on MariaDB/MySQL) while the transaction"
+            + " holds uncommitted statements (alone, an implicit-commit statement commits"
+            + " immediately). On MariaDB and MySQL, a table whose storage engine keeps no"
+            + " transactions (such as MyISAM) takes a write immediately and cannot be rolled back."
+            + " On MongoDB, runs one MongoDB shell statement without JavaScript (multiple"
+            + " statements and the shell's use are refused unsent); each approved execute takes"
+            + " effect immediately and cannot be rolled back (no shell sessions or transactions)."
+            + " Every execute call asks the user in HooriDB for approval. Returns affectedRows or"
+            + " bounded rows on SQL / Relaxed Extended JSON documents on MongoDB (100 rows, 1,000"
+            + " chars per cell, 256 KiB response, 60 s timeout) and, on SQL, transaction state. If"
+            + " still waiting after ~50 s, returns 'pending (request n)' for await_approval.");
     var schema = tool.putObject(FIELD_INPUT_SCHEMA);
     schema.put(FIELD_TYPE, TYPE_OBJECT);
     var props = schema.putObject(FIELD_PROPERTIES);
@@ -885,13 +900,13 @@ public final class McpProtocol {
         .put(FIELD_TYPE, TYPE_STRING)
         .put(
             FIELD_DESCRIPTION,
-            "Optional database name. Pins the open transaction on its first statement; subsequent"
-                + " execute calls in the same transaction must omit it or match the pinned"
-                + " database.");
+            "Optional database name. On SQL, pins the open transaction on its first statement;"
+                + " subsequent execute calls in the same transaction must omit it or match the"
+                + " pinned database.");
     props
         .putObject(FIELD_STATEMENT)
         .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, "A single SQL statement to run.");
+        .put(FIELD_DESCRIPTION, "A single SQL statement or MongoDB shell statement to run.");
     schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION).add(FIELD_CONNECTION).add(FIELD_STATEMENT);
     schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
     return tool;
@@ -903,11 +918,12 @@ public final class McpProtocol {
     tool.put(
         FIELD_DESCRIPTION,
         "Asks the user in HooriDB to approve committing the open SQL transaction for the"
-            + " connection, listing every statement run in it. Withdraws any waiting approval"
-            + " request for that connection first. Before sending COMMIT, HooriDB checks the"
-            + " server's transaction status; an uncertain commit outcome is reported and never"
-            + " repeated automatically. If still waiting after ~50 s, returns 'pending (request"
-            + " n)' for await_approval.");
+            + " connection, listing every statement run in it (MongoDB has no transactions; each"
+            + " approved execute takes effect immediately). Withdraws any waiting approval request"
+            + " for that connection first. Before sending COMMIT, HooriDB checks the server's"
+            + " transaction status; an uncertain commit outcome is reported and never repeated"
+            + " automatically. If still waiting after ~50 s, returns 'pending (request n)' for"
+            + " await_approval.");
     var schema = tool.putObject(FIELD_INPUT_SCHEMA);
     schema.put(FIELD_TYPE, TYPE_OBJECT);
     var props = schema.putObject(FIELD_PROPERTIES);
@@ -929,7 +945,8 @@ public final class McpProtocol {
     tool.put(FIELD_NAME, TOOL_ROLLBACK);
     tool.put(
         FIELD_DESCRIPTION,
-        "Rolls back the open SQL transaction for the connection without asking for approval."
+        "Rolls back the open SQL transaction for the connection without asking for approval"
+            + " (MongoDB has no transactions; each approved execute takes effect immediately)."
             + " Withdraws any waiting approval request for that connection first, waits for any"
             + " running execute on that connection to settle, and is refused while a commit is"
             + " running.");

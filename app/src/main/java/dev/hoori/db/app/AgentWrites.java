@@ -3,6 +3,7 @@ package dev.hoori.db.app;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Portion;
@@ -59,9 +60,10 @@ final class AgentWrites {
     POSSIBLY_OPEN
   }
 
-  /** One writable SQL session and transaction held by an agent session for one connection. */
+  /** One writable session held by an agent session for one connection (with transaction on SQL). */
   static final class WriteSession {
     final UUID connectionId;
+    final boolean documents;
     CatalogTree.Session laneSession;
     String laneOpenDb = "";
     String laneUsedDb; // the database a USE selected, LANE_DB_UNKNOWN after a switch that failed
@@ -76,8 +78,9 @@ final class AgentWrites {
     // Rollbacks waiting for the running execute: given null to run, or what a teardown came to.
     final List<Consumer<EndRun>> afterExecute = new ArrayList<>();
 
-    WriteSession(UUID connectionId) {
+    WriteSession(UUID connectionId, boolean documents) {
       this.connectionId = connectionId;
+      this.documents = documents;
     }
 
     boolean busy() {
@@ -85,10 +88,13 @@ final class AgentWrites {
     }
 
     boolean failed() {
-      return serverTx == Transaction.FAILED;
+      return !documents && serverTx == Transaction.FAILED;
     }
 
     boolean atStake() {
+      if (documents) {
+        return false;
+      }
       if (busy()) {
         return true;
       }
@@ -103,6 +109,9 @@ final class AgentWrites {
     }
 
     TxState txState() {
+      if (documents) {
+        return TxState.NONE;
+      }
       if (busy()) {
         return serverTx == Transaction.OPEN && !empty ? TxState.OPEN : TxState.POSSIBLY_OPEN;
       }
@@ -113,15 +122,15 @@ final class AgentWrites {
     }
 
     boolean hasUncommitted() {
-      return atStake() || !statements.isEmpty();
+      return !documents && (atStake() || !statements.isEmpty());
     }
 
     boolean canCommit() {
-      return !busy() && laneSession != null && serverTx == Transaction.OPEN && !empty;
+      return !documents && !busy() && laneSession != null && serverTx == Transaction.OPEN && !empty;
     }
 
     boolean canRollback() {
-      return !busy() && laneSession != null && atStake();
+      return !documents && !busy() && laneSession != null && atStake();
     }
 
     void addStatement(String maskedSql) {
@@ -178,7 +187,10 @@ final class AgentWrites {
   /** Classifier warnings shown on an {@code execute} approval card. */
   static List<String> warnings(String statement, Provider provider) {
     if (provider.keepsDocuments()) {
-      return List.of();
+      var every = Script.Parsed.of(statement).every();
+      return every.isPresent()
+          ? List.of(every.get().verb() + " with an empty filter may affect every document.")
+          : List.of();
     }
     var list = new ArrayList<String>();
     var every = EveryRow.of(statement, provider);
@@ -281,19 +293,22 @@ final class AgentWrites {
       onDone.accept(ExecuteRun.failed(NOT_CONNECTED, OUTCOME_FAILED, Duration.ZERO));
       return null;
     }
-    if (ws.pinnedDatabase == null) {
+    if (!ws.documents && ws.pinnedDatabase == null) {
       ws.pinnedDatabase = targetDb;
     }
     String prevUsed = ws.laneUsedDb;
     boolean switches = useDb != null && !useDb.equals(prevUsed);
     var laneSession = ws.laneSession;
+    Lane.Call<Executed> call = ws.documents
+        ? link -> runDocumentExecuteOnLink(link, useDb, prevUsed, statement)
+        : link -> runExecuteOnLink(link, useDb, prevUsed, statement);
     var stoppable = laneSession
         .lane()
         .askStoppable(
             s.app,
             "agent execute",
             Lane.Priority.VIEW,
-            link -> runExecuteOnLink(link, useDb, prevUsed, statement),
+            call,
             executed -> onExecuteDone(s, ws, laneSession, live, maskedStatement, executed, onDone),
             error -> {
               if (switches && ws.laneSession == laneSession) {
@@ -326,6 +341,16 @@ final class AgentWrites {
     ws.laneOpenDb = openDb;
     ws.laneUsedDb = null;
     return true;
+  }
+
+  private static Executed runDocumentExecuteOnLink(
+      Servers.Link link, String useDb, String prevUsed, String statement) throws QueryException {
+    String currentUsed = prevUsed;
+    if (useDb != null && !useDb.equals(prevUsed)) {
+      link.use(useDb);
+      currentUsed = useDb;
+    }
+    return new Executed(link.agentExecute(statement), currentUsed);
   }
 
   private static Executed runExecuteOnLink(
@@ -464,6 +489,9 @@ final class AgentWrites {
       dropWriteLane(s, ws);
       return;
     }
+    if (ws.documents) {
+      return;
+    }
     ws.serverTx = outcome.transaction();
     switch (outcome) {
       case AgentExecute.Outcome.Rows _, AgentExecute.Outcome.Count _ -> {
@@ -574,13 +602,7 @@ final class AgentWrites {
     }
     if (error instanceof QueryException qe) {
       if (sameLane) {
-        if (qe.failure() == QueryException.Failure.CONNECTION_LOST
-            || qe.failure() == QueryException.Failure.ABORTED) {
-          dropWriteLane(s, ws);
-        } else {
-          ws.serverTx = Transaction.UNKNOWN;
-          ws.addStatement(maskedStatement);
-        }
+        markExecuteQueryError(s, ws, maskedStatement, qe);
       }
       String label =
           qe.failure() == QueryException.Failure.CANCELLED ? OUTCOME_CANCELLED : OUTCOME_FAILED;
@@ -589,12 +611,23 @@ final class AgentWrites {
       drainIfSameLane(ws, sameLane);
       return;
     }
-    if (sameLane) {
+    if (sameLane && !ws.documents) {
       ws.serverTx = Transaction.UNKNOWN;
       ws.addStatement(maskedStatement);
     }
     onDone.accept(ExecuteRun.failed("Execution failed.", OUTCOME_FAILED, Duration.ZERO));
     drainIfSameLane(ws, sameLane);
+  }
+
+  private static void markExecuteQueryError(
+      State s, WriteSession ws, String maskedStatement, QueryException qe) {
+    if (qe.failure() == QueryException.Failure.CONNECTION_LOST
+        || qe.failure() == QueryException.Failure.ABORTED) {
+      dropWriteLane(s, ws);
+    } else if (!ws.documents) {
+      ws.serverTx = Transaction.UNKNOWN;
+      ws.addStatement(maskedStatement);
+    }
   }
 
   /**
@@ -1275,7 +1308,7 @@ final class AgentWrites {
       case CANCELLED -> "The statement was cancelled.";
       case TIMEOUT -> detail.isEmpty() ? "The statement timed out." : detail;
       case ACCESS_DENIED -> detail.isEmpty() ? "Access denied." : detail;
-      case INVALID -> detail.isEmpty() ? "Invalid SQL statement." : detail;
+      case INVALID -> detail.isEmpty() ? "Invalid statement." : detail;
       case CONSTRAINT, OTHER -> detail.isEmpty() ? "Execution failed." : detail;
     };
   }

@@ -3,6 +3,10 @@ package dev.hoori.db.core.mcp;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.dialect.ClientDialect;
+import dev.hoori.db.core.document.Document;
+import dev.hoori.db.core.document.DocumentRun;
+import dev.hoori.db.core.document.DocumentSession;
+import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
@@ -41,6 +45,7 @@ public final class AgentExecute {
           + " manual transaction.";
 
   private static final int PORTION_SIZE = 100;
+  private static final String EMPTY_STATEMENT = "Statement must not be empty.";
   private static final String FIELD_TRANSACTION = "transaction";
   private static final String FIELD_AFFECTED_ROWS = "affectedRows";
 
@@ -130,10 +135,10 @@ public final class AgentExecute {
    */
   public static String validate(String sql, Provider provider, boolean hasStatements) {
     if (provider.keepsDocuments()) {
-      return provider.displayName() + " is not supported yet.";
+      return validateDocument(sql);
     }
     if (sql == null || sql.isBlank() || Reads.empty(sql, provider)) {
-      return "Statement must not be empty.";
+      return EMPTY_STATEMENT;
     }
     if (!Reads.single(sql, provider)) {
       return "Only a single SQL statement is allowed per execute call.";
@@ -158,6 +163,90 @@ public final class AgentExecute {
           + " uncommitted statements. Call commit or rollback first.";
     }
     return null;
+  }
+
+  private static String validateDocument(String statement) {
+    if (statement == null || statement.isBlank()) {
+      return EMPTY_STATEMENT;
+    }
+    var pieces = Script.split(statement);
+    if (pieces.isEmpty()) {
+      return EMPTY_STATEMENT;
+    }
+    if (pieces.size() != 1) {
+      return "Only a single MongoDB shell statement is allowed per execute call.";
+    }
+    var parsed = Script.Parsed.of(statement);
+    if (parsed.error() != null) {
+      return parsed.error().getMessage();
+    }
+    if (parsed.use() != null) {
+      return "The shell's use is refused unsent. Pass the database argument instead.";
+    }
+    return null;
+  }
+
+  /**
+   * Runs one validated MongoDB shell statement on a writable {@link DocumentSession}, logged under
+   * {@link Purpose#AGENT}. Every command takes effect immediately; there are no shell transactions.
+   */
+  public static Outcome run(DocumentSession session, String database, String statement) {
+    var invalid = validate(statement, Provider.MONGODB, false);
+    if (invalid != null) {
+      return new Outcome.Refused(invalid);
+    }
+    long started = System.nanoTime();
+    var collector = new DocumentCollector();
+    Failure failure = null;
+    boolean connectionLost = false;
+    var run =
+        new DocumentRun(session, database, Script.Parsed.of(statement), _ -> {}, Purpose.AGENT);
+    try {
+      var step = readAllDocuments(run::next, collector);
+      failure = step.failure();
+      connectionLost = step.connectionLost();
+    } finally {
+      var abandoned = run.close();
+      if (abandoned.failure().isPresent()
+          && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+        connectionLost = true;
+      }
+    }
+    var took = elapsed(started);
+    if (failure != null) {
+      return new Outcome.Failed(
+          failure,
+          Transaction.NONE,
+          took,
+          connectionLost || failure.kind() == Failure.Kind.CONNECTION_LOST);
+    }
+    return collector.finish(took, connectionLost);
+  }
+
+  /** Reads portions of a document execute until finished or bounded; returns the first failure. */
+  public static ReadStep readAllDocuments(IntFunction<Portion> next, DocumentCollector collector) {
+    boolean more = true;
+    while (more) {
+      int want = Math.min(AgentQuery.DEFAULT_MAX_ROWS - collector.rowCount(), PORTION_SIZE);
+      if (want < 1) {
+        collector.markMoreRows();
+        return new ReadStep(null, Transaction.NONE, false);
+      }
+      var portion = next.apply(want);
+      var failure = collector.apply(portion);
+      if (failure != null) {
+        return new ReadStep(failure, Transaction.NONE, lost(portion));
+      }
+      more = portion.more();
+      if (collector.truncated()) {
+        return new ReadStep(null, Transaction.NONE, false);
+      }
+      if (more && collector.rowCount() >= AgentQuery.DEFAULT_MAX_ROWS) {
+        collector.markMoreRows();
+        return new ReadStep(null, Transaction.NONE, false);
+      }
+    }
+    return new ReadStep(null, Transaction.NONE, false);
   }
 
   /** JSON label for a {@link Transaction} state in agent tool results. */
@@ -496,6 +585,73 @@ public final class AgentExecute {
           .put(FIELD_AFFECTED_ROWS, affectedRows)
           .put(FIELD_TRANSACTION, txLabel);
       return new Outcome.Count(affectedRows, json, transaction, took, connectionLost);
+    }
+  }
+
+  /**
+   * Accumulates Relaxed Extended JSON documents (reusing {@link AgentQuery.DocumentBuilder}) or
+   * affected document counts across portions of a MongoDB {@code execute} call.
+   */
+  public static final class DocumentCollector {
+    private final AgentQuery.DocumentBuilder docs =
+        new AgentQuery.DocumentBuilder(AgentQuery.DEFAULT_MAX_ROWS);
+    private boolean sawRows;
+    private long affectedRows;
+
+    public int rowCount() {
+      return docs.rowCount();
+    }
+
+    public boolean truncated() {
+      return docs.truncated();
+    }
+
+    public void markMoreRows() {
+      docs.markMoreRows();
+    }
+
+    /** Feeds one {@link Portion}; returns the first {@link Failure} if present, else {@code null}. */
+    public Failure apply(Portion portion) {
+      for (var result : portion.results()) {
+        switch (result) {
+          case Failure f -> {
+            return f;
+          }
+          case Result.Rows r -> {
+            sawRows = true;
+            addDocuments(r.documents());
+          }
+          case Result.Count(var count) -> affectedRows += Math.max(0L, count);
+        }
+      }
+      return null;
+    }
+
+    private void addDocuments(List<Document> list) {
+      for (var doc : list) {
+        if (!docs.addDocument(doc)) {
+          return;
+        }
+      }
+    }
+
+    /** Finalizes the result into either {@link Outcome.Rows} or {@link Outcome.Count}. */
+    public Outcome finish(Duration took, boolean connectionLost) {
+      if (sawRows) {
+        var r = docs.finish(took, connectionLost);
+        return new Outcome.Rows(
+            r.fields(),
+            r.rows(),
+            r.json(),
+            r.truncated(),
+            r.truncatedReason(),
+            r.cellsTruncated(),
+            Transaction.NONE,
+            took,
+            connectionLost);
+      }
+      var json = McpProtocol.newObject().put(FIELD_AFFECTED_ROWS, affectedRows);
+      return new Outcome.Count(affectedRows, json, Transaction.NONE, took, connectionLost);
     }
   }
 }

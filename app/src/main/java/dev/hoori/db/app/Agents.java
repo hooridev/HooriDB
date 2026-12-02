@@ -227,8 +227,9 @@ final class Agents implements Guard.Guarded {
       return writes.get(connectionId);
     }
 
-    AgentWrites.WriteSession writeSessionOrCreate(UUID connectionId) {
-      return writes.computeIfAbsent(connectionId, AgentWrites.WriteSession::new);
+    AgentWrites.WriteSession writeSessionOrCreate(UUID connectionId, boolean documents) {
+      return writes.computeIfAbsent(
+          connectionId, id -> new AgentWrites.WriteSession(id, documents));
     }
 
     boolean hasTransactionAtStake() {
@@ -752,11 +753,11 @@ final class Agents implements Guard.Guarded {
     return count;
   }
 
-  /** Whether any write, commit, or rollback is currently running within {@code scope}. */
+  /** Whether any SQL write, commit, or rollback is currently running within {@code scope}. */
   boolean hasRunningWrite(Set<UUID> scope) {
     for (var session : sessions) {
       for (var ws : session.writes.values()) {
-        if (ws.busy() && (scope == null || scope.contains(ws.connectionId))) {
+        if (!ws.documents && ws.busy() && (scope == null || scope.contains(ws.connectionId))) {
           return true;
         }
       }
@@ -1699,12 +1700,12 @@ final class Agents implements Guard.Guarded {
       return Submitted.of(checked.error());
     }
     var profile = checked.profile();
+    if (profile.provider().keepsDocuments()) {
+      return Submitted.of(McpTools.ToolResult.error(profile.provider().displayName()
+          + " has no transactions to commit; each approved execute takes effect immediately."));
+    }
     if (!allowsWrites(profile)) {
       return Submitted.of(McpTools.ToolResult.error(READ_ONLY_CONNECTION));
-    }
-    if (profile.provider().keepsDocuments()) {
-      return Submitted.of(
-          McpTools.ToolResult.error(profile.provider().displayName() + " is not supported yet."));
     }
     if (isPaused(s, profile.id())) {
       return Submitted.of(McpTools.ToolResult.error(CONNECTION_BUSY));
@@ -1776,12 +1777,13 @@ final class Agents implements Guard.Guarded {
       return Submitted.of(checked.error());
     }
     var profile = checked.profile();
+    if (profile.provider().keepsDocuments()) {
+      return Submitted.of(McpTools.ToolResult.error(profile.provider().displayName()
+          + " has no transactions to roll back; each approved execute takes effect"
+          + " immediately."));
+    }
     if (!allowsWrites(profile)) {
       return Submitted.of(McpTools.ToolResult.error(READ_ONLY_CONNECTION));
-    }
-    if (profile.provider().keepsDocuments()) {
-      return Submitted.of(
-          McpTools.ToolResult.error(profile.provider().displayName() + " is not supported yet."));
     }
     if (isPaused(s, profile.id())) {
       return Submitted.of(McpTools.ToolResult.error(CONNECTION_BUSY));
@@ -2319,7 +2321,8 @@ final class Agents implements Guard.Guarded {
     String masked = profile == null
         ? req.maskedStatement
         : AgentQueries.maskStatement(s, req.connectionId, profile.provider(), req.statement);
-    var ws = req.session.writeSessionOrCreate(req.connectionId);
+    boolean documents = profile != null && profile.provider().keepsDocuments();
+    var ws = req.session.writeSessionOrCreate(req.connectionId, documents);
     req.runningWrite = AgentWrites.execute(s, ws, req.database, req.statement, masked, run -> {
       req.runningWrite = null;
       if (req.state == RequestState.RUNNING) {

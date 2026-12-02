@@ -7,13 +7,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
+import dev.hoori.db.core.connect.DocumentConnector;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.document.DocumentSession;
 import dev.hoori.db.core.execution.Transaction;
+import dev.hoori.db.core.log.Journal;
+import dev.hoori.db.core.log.Purpose;
+import dev.hoori.db.core.log.Sent;
 import dev.hoori.db.core.sql.TransactionControl;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -228,6 +235,82 @@ class AgentExecuteServerTest {
       } finally {
         execute(admin, "DROP FUNCTION IF EXISTS agent_write_one(integer)");
         execute(admin, "DROP TABLE IF EXISTS agent_streamed");
+      }
+    }
+  }
+
+  @Test
+  void mongoDbExecuteWritesImmediatelyReturnsDocumentsAndLogsMaskedAgent() throws Exception {
+    var server = TestServer.of(Provider.MONGODB);
+    var rwOpened =
+        DocumentConnector.open(server.profile(), TestServer.password(), server.driver(), TIMEOUT);
+    var roOpened = DocumentConnector.open(
+        server.profile().withReadOnly(true), TestServer.password(), server.driver(), TIMEOUT);
+    try (var writable =
+            new DocumentSession(rwOpened.client(), Provider.MONGODB.documents(), false);
+        var reader = new DocumentSession(roOpened.client(), Provider.MONGODB.documents(), true)) {
+      AgentExecute.run(writable, "hoori", "db.agent_exec_test.drop()");
+      try {
+        var logged = new ArrayList<Sent>();
+        var inserted = Journal.recording(
+            logged::add,
+            () -> assertInstanceOf(
+                AgentExecute.Outcome.Count.class,
+                AgentExecute.run(
+                    writable,
+                    "hoori",
+                    "db.agent_exec_test.insertMany([{ _id: 1, n: 10 }, { _id: 2, n: 20 }])")));
+        assertEquals(2L, inserted.affectedRows());
+        assertEquals(Transaction.NONE, inserted.transaction());
+        assertFalse(inserted.json().has("transaction"));
+        assertTrue(logged.stream().anyMatch(s -> s.purpose() == Purpose.AGENT));
+
+        // Immediately visible to another read-only session (no commit step on MongoDB).
+        var seen = assertInstanceOf(
+            AgentQuery.Outcome.Rows.class,
+            AgentQuery.run(reader, "hoori", "db.agent_exec_test.find().sort({ _id: 1 })", 10));
+        assertEquals(2, seen.rows().size());
+        assertEquals(10, seen.json().at("/documents/0/n").intValue());
+
+        var updated = assertInstanceOf(
+            AgentExecute.Outcome.Count.class,
+            AgentExecute.run(
+                writable, "hoori", "db.agent_exec_test.updateMany({}, { $inc: { n: 5 } })"));
+        assertEquals(2L, updated.affectedRows());
+
+        var modified = assertInstanceOf(
+            AgentExecute.Outcome.Rows.class,
+            AgentExecute.run(
+                writable,
+                "hoori",
+                "db.agent_exec_test.findOneAndUpdate({ _id: 1 }, { $set: { tag: 'ok' } },"
+                    + " { returnDocument: 'after' })"));
+        assertEquals(1, modified.rows().size());
+        assertEquals("ok", modified.json().at("/documents/0/value/tag").stringValue());
+        assertEquals(15, modified.json().at("/documents/0/value/n").intValue());
+        assertFalse(modified.json().has("transaction"));
+
+        var deleted = assertInstanceOf(
+            AgentExecute.Outcome.Count.class,
+            AgentExecute.run(writable, "hoori", "db.agent_exec_test.deleteOne({ _id: 2 })"));
+        assertEquals(1L, deleted.affectedRows());
+
+        // Passwords in MongoDB commands are masked in the statement log via secretFields.
+        var secretLog = new ArrayList<Sent>();
+        Journal.recording(
+            secretLog::add,
+            () -> AgentExecute.run(
+                writable,
+                "hoori",
+                "db.runCommand({ updateUser: 'no_such_user', pwd: 'mongo-secret-value' })"));
+        assertFalse(secretLog.isEmpty());
+        assertEquals(Purpose.AGENT, secretLog.getFirst().purpose());
+        assertFalse(
+            secretLog.getFirst().text().contains("mongo-secret-value"),
+            secretLog.getFirst().text());
+        assertTrue(secretLog.getFirst().text().contains("***"));
+      } finally {
+        AgentExecute.run(writable, "hoori", "db.agent_exec_test.drop()");
       }
     }
   }

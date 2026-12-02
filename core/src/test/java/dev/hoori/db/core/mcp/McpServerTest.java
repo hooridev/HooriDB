@@ -323,6 +323,11 @@ class McpServerTest {
               "rollback",
               "await_approval"),
           toolNames(json(list).at("/result/tools")));
+      var listText = list.body();
+      assertTrue(listText.contains("MongoDB"), "tool descriptions must mention MongoDB");
+      assertTrue(
+          listText.contains("Relaxed Extended JSON"),
+          "tool descriptions must mention Relaxed Extended JSON");
 
       // 6. open_session uses fallback clientInfo name when client arg omitted.
       var opened = post(uri, headers, """

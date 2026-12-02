@@ -11,10 +11,14 @@ import dev.hoori.db.core.data.Binary;
 import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
+import dev.hoori.db.core.data.Missing;
+import dev.hoori.db.core.document.Bson;
+import dev.hoori.db.core.document.Document;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -66,8 +70,103 @@ class AgentQueryTest {
   }
 
   @Test
-  void mongodbRefusedUntilPart5() {
-    assertNotNull(AgentQuery.validate("SELECT 1", Provider.MONGODB));
+  void validatesMongoDbReadOnlyShellStatementsAndRefusesWritesUseAndMulti() {
+    var mongo = Provider.MONGODB;
+    assertNull(AgentQuery.validate("db.orders.find({ paid: true }).limit(5)", mongo));
+    assertNull(AgentQuery.validate("db.orders.findOne({ _id: 1 });", mongo));
+    assertNull(AgentQuery.validate(
+        "db.orders.aggregate([{ $match: { paid: true } }, { $count: 'n' }])", mongo));
+    assertNull(AgentQuery.validate("db.orders.countDocuments({})", mongo));
+    assertNull(AgentQuery.validate("db.orders.estimatedDocumentCount()", mongo));
+    assertNull(AgentQuery.validate("db.orders.distinct('customer')", mongo));
+    assertNull(AgentQuery.validate("show dbs", mongo));
+    assertNull(AgentQuery.validate("show collections", mongo));
+    assertNull(AgentQuery.validate("db.getName()", mongo));
+    assertNull(AgentQuery.validate("db.runCommand({ ping: 1 })", mongo));
+    assertNull(AgentQuery.validate("db.runCommand({ explain: { find: 'orders' } })", mongo));
+
+    assertNotNull(AgentQuery.validate("", mongo));
+    assertNotNull(AgentQuery.validate("   // comment only", mongo));
+    assertNotNull(AgentQuery.validate("use admin", mongo));
+    assertNotNull(AgentQuery.validate("db.a.find(); db.b.find()", mongo));
+    assertNotNull(AgentQuery.validate("db.a.find()\ndb.b.find()", mongo));
+    assertNotNull(AgentQuery.validate("db.orders.find({ bad: })", mongo));
+    assertNotNull(AgentQuery.validate("db.orders.insertOne({ a: 1 })", mongo));
+    assertNotNull(AgentQuery.validate("db.orders.updateMany({}, { $set: { a: 1 } })", mongo));
+    assertNotNull(AgentQuery.validate("db.orders.deleteOne({ _id: 1 })", mongo));
+    assertNotNull(AgentQuery.validate("db.orders.drop()", mongo));
+    assertNotNull(AgentQuery.validate("db.orders.aggregate([{ $out: 'copy' }])", mongo));
+    assertNotNull(
+        AgentQuery.validate("db.orders.aggregate([{ $merge: { into: 'copy' } }])", mongo));
+    assertNotNull(
+        AgentQuery.validate("db.runCommand({ createUser: 'a', pwd: 'x', roles: [] })", mongo));
+    assertNotNull(AgentQuery.validate(
+        "db.runCommand({ explain: { delete: 'orders', deletes: [] } })", mongo));
+    assertNotNull(AgentQuery.validate("db.runCommand({ unknownCommand: 1 })", mongo));
+  }
+
+  @Test
+  void documentBuilderFormatsRelaxedExtendedJsonCutsCellsAndEnforcesLimits() {
+    byte[] bigBin = new byte[800];
+    Arrays.fill(bigBin, (byte) 0x5a);
+    String longText = "m".repeat(1_200);
+    var doc = Document.of(
+        "_id",
+        Bson.ObjectId.of("5f1d7a3b9c1e4b2a8d6f0e12"),
+        "dec",
+        new Bson.Decimal128("19.90"),
+        "when",
+        Instant.parse("2026-06-15T14:30:05Z"),
+        "nan",
+        Double.NaN,
+        "text",
+        longText,
+        "bin",
+        new Bson.Binary(0, bigBin),
+        "nullable",
+        null);
+    var second = Document.of("_id", Bson.ObjectId.of("5f1d7a3b9c1e4b2a8d6f0e13"), "extra", 42);
+
+    var builder = new AgentQuery.DocumentBuilder(10);
+    assertTrue(builder.addDocument(doc));
+    assertTrue(builder.addDocument(second));
+    var outcome = builder.finish(Duration.ofMillis(7), false);
+
+    assertFalse(outcome.truncated());
+    assertTrue(outcome.cellsTruncated());
+    assertEquals(2, outcome.json().get("rowCount").intValue());
+    var first = outcome.json().at("/documents/0");
+    assertEquals("5f1d7a3b9c1e4b2a8d6f0e12", first.at("/_id/$oid").stringValue());
+    assertEquals("19.90", first.at("/dec/$numberDecimal").stringValue());
+    assertEquals("2026-06-15T14:30:05.000Z", first.at("/when/$date").stringValue());
+    assertEquals("NaN", first.at("/nan/$numberDouble").stringValue());
+    assertEquals(
+        "m".repeat(1_000) + AgentQuery.TRUNCATED_MARKER, first.get("text").stringValue());
+    assertEquals(1_000, first.at("/bin/$binary/base64").stringValue().length());
+    assertTrue(first.get("nullable").isNull());
+    // Second document lacks 'nullable' (absent in JSON, Missing.FIELD in grid row).
+    var secondJson = outcome.json().at("/documents/1");
+    assertFalse(secondJson.has("nullable"));
+    assertEquals(42, secondJson.get("extra").intValue());
+    int nullableIdx = outcome.fields().stream().map(Field::name).toList().indexOf("nullable");
+    assertNull(outcome.rows().get(0).get(nullableIdx));
+    assertEquals(Missing.FIELD, outcome.rows().get(1).get(nullableIdx));
+
+    // 256 KiB response size limit enforced while building.
+    var sized = new AgentQuery.DocumentBuilder(AgentQuery.MAX_ROWS_LIMIT);
+    String pad = "z".repeat(1_000);
+    int added = 0;
+    while (added < 1_000 && sized.addDocument(Document.of("_id", added, "pad", pad))) {
+      added++;
+    }
+    assertTrue(added > 50 && added < 100, "expected truncation around ~80 docs, got " + added);
+    var sizedOut = sized.finish(Duration.ofMillis(5), false);
+    assertTrue(sizedOut.truncated());
+    assertEquals(AgentQuery.REASON_RESPONSE_SIZE, sizedOut.truncatedReason());
+    var json = MAPPER.writeValueAsString(sizedOut.json());
+    var text = MAPPER.writeValueAsString(json);
+    int bytes = (json + text).getBytes(StandardCharsets.UTF_8).length;
+    assertTrue(bytes <= AgentQuery.MAX_RESPONSE_BYTES, "response exceeded 256 KiB: " + bytes);
   }
 
   @Test

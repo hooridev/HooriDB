@@ -402,31 +402,41 @@ password. An agent session's first request for a connection places a card at the
 tab (with the waiting count in its title, a rail badge, a status-line count, and while HooriDB is in
 the background a desktop notification and taskbar attention, without bringing the tab forward or
 taking focus, and with Approve not bound to Enter) asking to use it; Approve connects it as the tree
-does (driver download and password dialog included) and lets the session browse its SQL catalog on
-the tree's read-only lanes (`list_objects` for databases, schemas, tables and views; `describe` for
-columns, foreign keys and indexes), or, where that first request is an `execute`, connects it and
-runs the statement the card shows, while Reject returns an error with an optional one-line reason
-unsent. `query` accepts one plain-read SQL statement (`Reads.single`, `Reads.plain`; `USE`, `SET`,
-transaction control and writes refused unsent) and runs it on a read-only lane of the agent
-session's own (per database where the server needs one, opened with local-file loading off, as
-MariaDB Connector/J's `allowLocalInfile=false`, and closed bounded with failures to the notices on
-session end, revocation, server off and Exit) through `Execution` with `readOnly` and
+does (driver download and password dialog included) and lets the session browse its catalog on the
+tree's read-only lanes (`list_objects` for databases, schemas, tables, views and MongoDB
+collections; `describe` for SQL columns, foreign keys and indexes, or MongoDB sampled fields and
+indexes), or, where that first request is an `execute`, connects it and runs the statement the card
+shows, while Reject returns an error with an optional one-line reason unsent. `query` accepts one
+plain-read SQL statement (`Reads.single`, `Reads.plain`; `USE`, `SET`, transaction control and
+writes refused unsent) or one read-only MongoDB shell statement (`Script.split`; `use` and writes
+refused unsent) and runs it on a read-only lane of the agent session's own (per database where the
+server needs one, opened with local-file loading off on SQL, as MariaDB Connector/J's
+`allowLocalInfile=false`, and with `profile.withReadOnly(true)` on MongoDB so `Commands.reads` gates
+it also on Read and write connections, and closed bounded with failures to the notices on session
+end, revocation, server off and Exit): on SQL through `Execution` with `readOnly` and
 `Purpose.AGENT` in a transaction rolled back at its end (closing and replacing the lane where
-rollback fails), bounded to 100 rows by default (at most 1,000), 1,000 characters per cell, 256 KiB
-per response enforced while building and 60 s per statement, with truncated cursors closed and
-marked, exact numbers beyond a double as strings, moments in ISO 8601 and binary as hex; every read
-asks on a card showing its colored SQL, classifier warnings, repeat notice where the same statement
-ran earlier in the session, a reminder that a function a `SELECT` calls may still act and "Allow
-reads of this connection for this session", which ends with the session or revocation. On SQL
-connections with Agents set to Read and write (and not read-only), `execute` runs one statement on
-the agent session's one writable lane per connection (local-file loading off, auto-commit off and
-never Auto-commit, pinned to the database of its first statement, `Purpose.AGENT` for statements and
-`Purpose.TRANSACTION` for commit and rollback), refusing transaction control, statements that may
-end a transaction unseen, `LOCK`/`UNLOCK TABLES`, SQL `USE`, multiple statements and implicit-commit
-statements while the transaction holds statements unsent (covering the full MariaDB and MySQL
-implicit-commit list, shared with `FileRun`); every `execute` asks on a card with colored SQL,
-classifier warnings (`EveryRow`, commits implicitly), the transaction's state, and on MariaDB and
-MySQL a note that a non-transactional storage engine takes a write at once. `commit` asks on a card
+rollback fails), on MongoDB through `DocumentRun` with `Purpose.AGENT` returning Relaxed Extended
+JSON (`ExtendedJson`), both bounded to 100 rows by default (at most 1,000), 1,000 characters per
+cell, 256 KiB per response enforced while building and 60 s per statement, with truncated cursors
+closed and marked, SQL exact numbers beyond a double as strings, moments in ISO 8601 and binary as
+hex; every read asks on a card showing its colored SQL or MongoDB shell statement, classifier
+warnings, repeat notice where the same statement ran earlier in the session, on SQL a reminder that
+a function a `SELECT` calls may still act, and "Allow reads of this connection for this session"
+(which on MongoDB covers what `Commands.reads` lets through), ending with the session or revocation.
+On connections with Agents set to Read and write (and not read-only), `execute` runs one statement
+on the agent session's one writable lane per connection: on SQL (local-file loading off, auto-commit
+off and never Auto-commit, pinned to the database of its first statement, `Purpose.AGENT` for
+statements and `Purpose.TRANSACTION` for commit and rollback), refusing transaction control,
+statements that may end a transaction unseen, `LOCK`/`UNLOCK TABLES`, SQL `USE`, multiple statements
+and implicit-commit statements while the transaction holds statements unsent (covering the full
+MariaDB and MySQL implicit-commit list, shared with `FileRun`); every SQL `execute` asks on a card
+with colored SQL, classifier warnings (`EveryRow`, commits implicitly), the transaction's state, and
+on MariaDB and MySQL a note that a non-transactional storage engine takes a write at once; on
+MongoDB, `execute` runs one non-`use` shell statement (`Script.split`) through `DocumentRun` under
+`Purpose.AGENT` (passwords masked via `DocumentDialect.secretFields`) taking effect at once with no
+shell sessions or transactions, each asking on a card with colored shell syntax saying it cannot be
+rolled back and marking changes of every document (`Commands.every`), while `commit` and `rollback`
+on MongoDB answer that there is no transaction. On SQL, `commit` asks on a card
 listing every statement of the transaction (re-asking if a statement was added meanwhile), checks
 server transaction status before sending `COMMIT`, and reports an uncertain outcome once without
 repeating it, also in the notices; `rollback` needs no approval, waits for a running `execute` to
@@ -822,20 +832,25 @@ start, not fixed in a review round after it:
   which confirms an update.
 - The MCP server is tested in core over a socket on a free port with `java.net.http`
   (`McpServerTest`, both revisions, the HTTP checks and the tools; `TokenStoreTest`;
-  `AgentQueryTest`, validation, JSON value rendering and limits; `AgentQueryServerTest` against
-  each SQL `TestServer`, refusing writes, rolling back session settings and blocking
-  `LOAD DATA LOCAL` at the driver; `AgentExecuteTest`, write validation and result collection;
-  `AgentExecuteServerTest` against each SQL `TestServer`, verifying manual transactions, commit,
-  rollback and the completed MariaDB/MySQL implicit-commit list), and in the app against
-  `FakeServers` and `FakeDrivers` (`AgentsTest`): both without a socket by handing requests to
-  `Agents`'s dispatcher with a clock of the test's (approvals, SQL catalog reads, SQL `query` on
-  read-only lanes of its own with read grants, refusals, limits, `Purpose.AGENT` logging, action
-  history and read-only grid, rollback failures, timeouts, SQL `execute`/`commit`/`rollback` on
-  writable lanes with database pinning, commit statement list re-ask, uncertain commit notices,
-  Agents tab Commit/Rollback buttons, Guard questions pausing/resuming/rolling back on Exit, server
-  off, Regenerate, Disconnect, delete and lowering Agents, rejection, expiry, cancellation and
+  `AgentQueryTest`, SQL and MongoDB validation, JSON / Relaxed Extended JSON rendering and limits;
+  `AgentQueryServerTest` against each SQL `TestServer` and MongoDB's `TestServer`, refusing writes,
+  rolling back SQL session settings, blocking `LOAD DATA LOCAL` at the driver and verifying MongoDB
+  read-only `DocumentSession` reads and `Purpose.AGENT` logging; `AgentExecuteTest`, SQL and MongoDB
+  write validation and result collection; `AgentExecuteServerTest` against each SQL `TestServer` and
+  MongoDB's `TestServer`, verifying SQL manual transactions, commit, rollback, the completed
+  MariaDB/MySQL implicit-commit list, and MongoDB immediate writes and `pwd` masking), and in the
+  app against `FakeServers` and `FakeDrivers` (`AgentsTest`): both without a socket by handing
+  requests to `Agents`'s dispatcher with a clock of the test's (approvals, SQL and MongoDB catalog
+  reads, SQL and MongoDB `query` on read-only lanes of its own with read grants, refusals, limits,
+  `Purpose.AGENT` logging, action history and read-only grid, rollback failures, timeouts, SQL
+  `execute`/`commit`/`rollback` on writable lanes with database pinning, commit statement list
+  re-ask, uncertain commit notices, Agents tab Commit/Rollback buttons, Guard questions
+  pausing/resuming/rolling back on Exit, server off, Regenerate, Disconnect, delete and lowering
+  Agents, MongoDB `execute` cards with `Commands.every` warnings, immediate-effect notes, `pwd`
+  masking and `commit`/`rollback` no-transaction errors, rejection, expiry, cancellation and
   revocation) and over a real `McpServer` socket on a free port exercising the posted path and wait
-  bound.
+  bound, plus `AgentsMongoServerTest` driving the full app approval flow against MongoDB's real
+  `TestServer` in Docker through `Servers.SERVER`.
 - MongoDB has no made-up server that runs statements: core's `TestServer` of MongoDB, in Docker with
   the sample of `sample-schema/mongodb.js`, serves core's `DocumentConnectorServerTest`,
   `DocumentSessionServerTest` and `DocumentRunServerTest`, and the app's `DocumentsServerTest`,

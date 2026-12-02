@@ -946,7 +946,8 @@ final class CatalogTree {
     var lane = new Lane(e -> {});
     var profile = database.isEmpty() ? live.profile : live.profile.withDatabase(database);
     if (readOnly) {
-      profile = browsing(profile);
+      // Agent read lanes are read-only on document servers too, so Commands.reads gates them.
+      profile = forAgent ? profile.withReadOnly(true) : browsing(profile);
     }
     if (forAgent) {
       lane.openForAgent(servers, profile, live.password, live.driver, s.settings.connectTimeout());

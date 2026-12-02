@@ -51,6 +51,7 @@ import dev.hoori.db.core.find.Hits;
 import dev.hoori.db.core.find.Search;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
+import dev.hoori.db.core.mcp.AgentExecute;
 import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.monitor.DocumentMonitor;
 import dev.hoori.db.core.monitor.Monitor;
@@ -348,12 +349,21 @@ interface Servers {
     }
 
     /**
-     * Runs one plain-read SQL statement for an AI agent, inside a transaction rolled back at its
-     * end, as {@link AgentQuery#run} does.
+     * Runs one plain-read SQL statement or read-only MongoDB shell statement for an AI agent, as
+     * {@link AgentQuery#run} does.
      */
     default AgentQuery.Outcome agentQuery(String sql, int maxRows) throws QueryException {
       throw QueryException.of(
-          QueryException.Failure.OTHER, "This server does not take SQL agent queries");
+          QueryException.Failure.OTHER, "This server does not take agent queries");
+    }
+
+    /**
+     * Runs one MongoDB shell statement for an AI agent {@code execute} call on a writable document
+     * session, logged under {@link Purpose#AGENT}, as {@link AgentExecute#run} does.
+     */
+    default AgentExecute.Outcome agentExecute(String statement) throws QueryException {
+      throw QueryException.of(
+          QueryException.Failure.OTHER, "This server does not take document agent writes");
     }
 
     /**
@@ -807,13 +817,22 @@ interface Servers {
     /** A statement of the MongoDB shell, on the database the link is on now. */
     @Override
     public Run run(String sql) throws QueryException {
-      return run(Script.Parsed.of(sql));
+      return run(Script.Parsed.of(sql), Purpose.STATEMENT);
+    }
+
+    @Override
+    public Run run(String sql, Purpose purpose) throws QueryException {
+      return run(Script.Parsed.of(sql), purpose);
     }
 
     @Override
     public Run run(Script.Parsed statement) throws QueryException {
+      return run(statement, Purpose.STATEMENT);
+    }
+
+    private Run run(Script.Parsed statement, Purpose purpose) throws QueryException {
       usable();
-      var running = new DocumentRun(session, current.get(), statement, current::set);
+      var running = new DocumentRun(session, current.get(), statement, current::set, purpose);
       open.set(running);
       return new Run() {
         @Override
@@ -833,6 +852,26 @@ interface Servers {
           return ended(running.close());
         }
       };
+    }
+
+    @Override
+    public AgentQuery.Outcome agentQuery(String sql, int maxRows) throws QueryException {
+      usable();
+      var outcome = AgentQuery.run(session, current.get(), sql, maxRows);
+      if (outcome.connectionLost()) {
+        gone.set(true);
+      }
+      return outcome;
+    }
+
+    @Override
+    public AgentExecute.Outcome agentExecute(String statement) throws QueryException {
+      usable();
+      var outcome = AgentExecute.run(session, current.get(), statement);
+      if (outcome.connectionLost()) {
+        gone.set(true);
+      }
+      return outcome;
     }
 
     // Freeing a cursor that found the connection lost leaves the link gone, as a call does.
