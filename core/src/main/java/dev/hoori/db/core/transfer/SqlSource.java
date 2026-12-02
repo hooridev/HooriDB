@@ -6,6 +6,10 @@ import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Rows;
+import dev.hoori.db.core.definition.Definition;
+import dev.hoori.db.core.definition.Item;
+import dev.hoori.db.core.definition.Placement;
+import dev.hoori.db.core.definition.Sql;
 import dev.hoori.db.core.dialect.TransferDialect.Carry;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.log.Journal;
@@ -76,6 +80,29 @@ public record SqlSource(Connection connection, Provider provider) implements Sou
   @Override
   public List<Column> columns(Table table) throws CatalogException {
     return Catalog.columns(connection, provider, table);
+  }
+
+  @Override
+  public Definition definition(Table table, Placement placement) throws QueryException {
+    var sql = new Sql(connection, provider, Purpose.TRANSFER);
+    var definitions = provider.dialect().definitions();
+    definitions.begin(sql);
+    Definition definition;
+    try {
+      definition = definitions.copy(
+          sql, Item.of(table.container(), Item.Kind.TABLE, table.name()), placement);
+    } catch (QueryException e) {
+      throw Sql.undone(e, () -> definitions.end(sql));
+    } catch (RuntimeException e) {
+      try {
+        definitions.end(sql);
+      } catch (QueryException ended) {
+        e.addSuppressed(ended);
+      }
+      throw e;
+    }
+    definitions.end(sql);
+    return definition;
   }
 
   @Override

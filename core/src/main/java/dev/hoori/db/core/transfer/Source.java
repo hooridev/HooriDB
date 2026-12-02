@@ -4,6 +4,8 @@ import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.definition.Definition;
+import dev.hoori.db.core.definition.Placement;
 import dev.hoori.db.core.query.QueryException;
 import java.util.List;
 
@@ -28,6 +30,14 @@ public interface Source {
 
   /** The table's columns, in their order, with their places in the primary key. */
   List<Column> columns(Table table) throws QueryException, CatalogException, InterruptedException;
+
+  /**
+   * The table's definition as a copy of it creates it, written for the placement's table, as
+   * {@link dev.hoori.db.core.definition.DefinitionDialect#copy} gives it, read in a snapshot of
+   * its own.
+   */
+  Definition definition(Table table, Placement placement)
+      throws QueryException, CatalogException, InterruptedException;
 
   /** How many rows the table has. */
   long count(Table table) throws QueryException, CatalogException, InterruptedException;

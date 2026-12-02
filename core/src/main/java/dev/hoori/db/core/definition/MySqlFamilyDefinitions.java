@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * How MariaDB's and MySQL's objects are defined: as {@code SHOW CREATE} gives them, on a session on
@@ -201,6 +202,93 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
         references.computeIfAbsent(reference.get(0), k -> new HashSet<>()).add(reference.get(1));
       }
     }
+  }
+
+  @Override
+  public Definition copy(Sql sql, Item table, Placement placement) throws QueryException {
+    if (!exists(sql, table)) {
+      throw QueryException.of(
+          QueryException.Failure.NOT_FOUND, table.shown() + " no longer exists");
+    }
+    var provider = sql.provider();
+    var into = provider.quote(placement.into().container().database().name()) + "."
+        + provider.quote(placement.into().name());
+    var shown = shown(
+        sql,
+        table,
+        "SHOW CREATE TABLE " + provider.quote(table.container().name()) + "."
+            + provider.quote(table.name()));
+    // Under another name, its constraints would clash with the source's own in the same database,
+    // where MySQL keeps the names of foreign keys and checks once; under its own, with those of
+    // the target's other tables.
+    var renamed = !placement.into().name().equals(table.name());
+    var made = Created.of(
+        provider,
+        placed(provider, shown, table, placement, into),
+        into,
+        name -> renamed || placement.taken(name));
+    return new Definition(
+        table,
+        List.of(made.create()),
+        false,
+        made.indexes(),
+        made.keys(),
+        List.of(),
+        "DROP TABLE IF EXISTS " + into,
+        List.of(),
+        List.of(),
+        Set.of(),
+        Set.of());
+  }
+
+  /**
+   * The table's {@code CREATE TABLE}, as {@code SHOW CREATE TABLE} writes it, for a copy: of the
+   * placement's table, named with its database, and with each foreign key to a table of its own
+   * database, which these servers write without it, referring to the table of the target's that
+   * the placement says; a key to another database's stays as it is.
+   *
+   * @param into the placement's table, quoted with its database
+   * @throws QueryException where it does not begin as these servers write it
+   */
+  static String placed(
+      Provider provider, String created, Item table, Placement placement, String into)
+      throws QueryException {
+    var head = "CREATE TABLE " + provider.quote(table.name());
+    if (!created.startsWith(head)) {
+      throw QueryException.of(
+          QueryException.Failure.OTHER,
+          table.name() + " is written in a way that a copy does not know.");
+    }
+    var text = "CREATE TABLE " + into + created.substring(head.length());
+    var database = provider.quote(placement.into().container().database().name()) + ".";
+    var placed = new StringBuilder();
+    var pieces = Statements.pieces(text, provider);
+    var from = 0;
+    for (var k = 0; k < pieces.size(); k++) {
+      var piece = pieces.get(k);
+      if (piece.kind() == Statements.Piece.Kind.QUOTED
+          && !(k + 1 < pieces.size() && code(text, pieces.get(k + 1), '.'))
+          && afterReferences(text, piece.start())) {
+        var name = unquoted(text.substring(piece.start(), piece.end()));
+        var to = name.equals(table.name()) ? placement.into().name() : placement.name(name);
+        placed.append(text, from, piece.start()).append(database).append(provider.quote(to));
+        from = piece.end();
+      }
+    }
+    return placed.append(text, from, text.length()).toString();
+  }
+
+  // Whether the code right before the offset ends in the word REFERENCES.
+  private static boolean afterReferences(String text, int at) {
+    var end = at;
+    while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
+      end--;
+    }
+    var word = "REFERENCES";
+    var start = end - word.length();
+    return start >= 0
+        && text.regionMatches(true, start, word, 0, word.length())
+        && (start == 0 || Character.isWhitespace(text.charAt(start - 1)));
   }
 
   // Whether the object is there, as one of its kind; asked of it alone.
@@ -497,6 +585,15 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
   record Created(String create, List<String> indexes, List<String> keys) {
 
     static Created of(Provider provider, String created, String name) {
+      return of(provider, created, name, constraint -> false);
+    }
+
+    /**
+     * As {@link #of(Provider, String, String)}, with its constraints that the server names apart
+     * from the table, its foreign keys and checks, without their names where {@code unnamed} holds
+     * for their names.
+     */
+    static Created of(Provider provider, String created, String name, Predicate<String> unnamed) {
       var outline = Outline.of(created, Statements.pieces(created, provider));
       if (outline.isEmpty()) {
         return new Created(created, List.of(), List.of());
@@ -516,13 +613,13 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
       var keys = new ArrayList<String>();
       for (var part : parts) {
         if (foreignKey(part)) {
-          keys.add("ALTER TABLE " + name + " ADD " + part);
+          keys.add("ALTER TABLE " + name + " ADD " + withoutName(part, unnamed));
         } else if (index(part)
             .filter(first -> counted.isEmpty() || !first.equals(counted))
             .isPresent()) {
           indexes.add("ALTER TABLE " + name + " ADD " + part);
         } else {
-          kept.add(part);
+          kept.add(withoutName(part, unnamed));
         }
       }
       return new Created(
@@ -576,6 +673,20 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
         }
       }
       return "";
+    }
+
+    // The part without the CONSTRAINT `name` it begins with, where it does and the name is to go.
+    private static String withoutName(String part, Predicate<String> unnamed) {
+      if (!part.startsWith("CONSTRAINT `")) {
+        return part;
+      }
+      var start = "CONSTRAINT ".length();
+      var end = quotedEnd(part, start);
+      return end > 0
+              && part.startsWith(" ", end)
+              && unnamed.test(unquoted(part.substring(start, end)))
+          ? part.substring(end + 1)
+          : part;
     }
 
     private static boolean foreignKey(String part) {

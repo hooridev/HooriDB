@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * auto-commit on, and how they end: within {@link Execution#ENDING}, an interrupt or not, with the
  * connection given up where they do not, so that it is left as it was found or not used again.
  */
-final class Transactions {
+public final class Transactions {
 
   private Transactions() {}
 
@@ -49,7 +49,7 @@ final class Transactions {
   }
 
   /** A savepoint, to which a statement that fails is rolled back, as the transaction goes on. */
-  static Savepoint savepoint(Connection connection, Provider provider, Purpose purpose)
+  public static Savepoint savepoint(Connection connection, Provider provider, Purpose purpose)
       throws QueryException {
     return Query.run(
         connection,
@@ -58,7 +58,7 @@ final class Transactions {
   }
 
   /** Lets go of the savepoint, once what it guarded went well. */
-  static void release(
+  public static void release(
       Connection connection, Provider provider, Purpose purpose, Savepoint savepoint)
       throws QueryException {
     Query.run(
@@ -74,7 +74,7 @@ final class Transactions {
    * Takes back what was done since the savepoint and lets go of it, an interrupt or not, within
    * the bound: a rollback keeps the savepoint, under which PostgreSQL would nest the next one.
    */
-  static void rollBack(
+  public static void rollBack(
       Connection connection, Provider provider, Purpose purpose, Savepoint savepoint)
       throws QueryException {
     Query.within(connection, provider, Execution.ENDING, () -> {

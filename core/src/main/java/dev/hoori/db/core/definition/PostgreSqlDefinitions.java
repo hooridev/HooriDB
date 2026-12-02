@@ -47,6 +47,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
   private static final String ALTER = "ALTER TABLE ";
   private static final String ALTER_ONLY = "ALTER TABLE ONLY ";
   private static final String ALTER_COLUMN = " ALTER COLUMN ";
+  private static final String USING = " USING ";
 
   public PostgreSqlDefinitions() {
     // Nothing to set up.
@@ -291,7 +292,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         throw QueryException.of(
             QueryException.Failure.NOT_FOUND, item.shown() + " no longer exists");
       }
-      var object = new Defining(sql, mode, known, chosen, found);
+      var object = new Defining(sql, mode, known, chosen, found, null);
       definitions.add(
           switch (item.kind()) {
             case TABLE -> object.table();
@@ -302,6 +303,16 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           });
     }
     return definitions;
+  }
+
+  @Override
+  public Definition copy(Sql sql, Item table, Placement placement) throws QueryException {
+    var found = found(sql, table)
+        .orElseThrow(() -> QueryException.of(
+            QueryException.Failure.NOT_FOUND, table.shown() + " no longer exists"));
+    var known = new Known();
+    known.add(found);
+    return new Defining(sql, Mode.EDIT, known, Set.of(table), found, placement).table();
   }
 
   // The definition of one object.
@@ -319,8 +330,10 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     private final Item item;
     private final String oid;
     private final String name;
+    private final Placement placement; // where a copy of the table goes, or null
+    private final boolean renamed; // whether it goes under another name than its own
 
-    Defining(Sql sql, Mode mode, Known known, Set<Item> chosen, Found found) {
+    Defining(Sql sql, Mode mode, Known known, Set<Item> chosen, Found found, Placement placement) {
       this.sql = sql;
       this.provider = sql.provider();
       this.mode = mode;
@@ -328,7 +341,10 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       this.chosen = chosen;
       this.item = found.listed().item();
       this.oid = "'" + found.oid() + "'::pg_catalog.oid";
-      this.name = Rows.qualified(provider, item.container(), item.name());
+      this.placement = placement;
+      var as = placement == null ? item : placement.into();
+      this.name = Rows.qualified(provider, as.container(), as.name());
+      this.renamed = placement != null && !placement.into().name().equals(item.name());
     }
 
     private String literal(String text) {
@@ -359,8 +375,17 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
 
     private record Parent(long oid, String name) {}
 
+    // Of a foreign key, also the schema and name of the table it refers to, and that table as its
+    // definition writes it.
     private record Constraint(
-        String name, String type, String definition, long refers, boolean valid) {}
+        String name,
+        String type,
+        String definition,
+        long refers,
+        boolean valid,
+        String referredSchema,
+        String referredName,
+        String referredAs) {}
 
     // A table's constraints: those that go into its CREATE TABLE, its foreign keys apart, and
     // those that are not valid, which follow its rows.
@@ -394,14 +419,12 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           rows("""
           SELECT i.inhparent, i.inhparent::pg_catalog.regclass::pg_catalog.text
           FROM pg_catalog.pg_inherits i WHERE i.inhrelid = %s ORDER BY i.inhseqno""".formatted(oid), rows -> new Parent(rows.getLong(1), rows.getString(2)));
-      var needs = new HashSet<>(needs(CLASS, true));
-      for (var parent : parents) {
-        var of = known.relations.get(parent.oid());
-        if (of != null) {
-          needs.add(of);
-        }
+      if (placement != null) {
+        copyable(relation, parents);
       }
+      var needs = needs(parents);
       var lines = new ArrayList<String>();
+      var serials = new ArrayList<String>();
       var overrides = new ArrayList<String>();
       var comments = new ArrayList<String>();
       var restore = new ArrayList<String>();
@@ -412,6 +435,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         }
         if (column.local()) {
           lines.add(column(column, restore));
+          serials.addAll(serialOptions(column));
         } else {
           overrides.addAll(overridden(column));
         }
@@ -419,6 +443,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       var constraints = constraints(relation.kind().equals("p") ? "" : "ONLY ");
       var statements = new ArrayList<String>();
       statements.add(created(relation, parents, lines, constraints.inline()));
+      statements.addAll(serials);
       statements.addAll(overrides);
       if (relation.comment() != null) {
         statements.add("COMMENT ON TABLE " + name + " IS " + literal(relation.comment()));
@@ -426,7 +451,13 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       statements.addAll(comments);
       statements.addAll(owned());
       var afterRows = new ArrayList<>(constraints.notValid());
-      afterRows.addAll(security(relation));
+      var copied = placement != null;
+      if (copied && relation.rowSecurity()) {
+        // On before any row goes in, which without a policy yet lets no other role read the rows;
+        // the policies follow them, and FORCE, which would hold the copy's own writes to them.
+        statements.add(ALTER_ONLY + name + " ENABLE ROW LEVEL SECURITY");
+      }
+      afterRows.addAll(security(relation, !copied));
       return new Definition(
           item,
           statements,
@@ -437,8 +468,37 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           "DROP TABLE IF EXISTS " + name,
           restore,
           afterRows,
-          needs,
-          constraints.refers());
+          copied ? Set.of() : needs,
+          copied ? Set.of() : constraints.refers());
+    }
+
+    // What the table needs before it: what its definition names, and the tables it inherits from.
+    private Set<Item> needs(List<Parent> parents) throws QueryException {
+      var needs = new HashSet<>(needs(CLASS, true));
+      for (var parent : parents) {
+        var of = known.relations.get(parent.oid());
+        if (of != null) {
+          needs.add(of);
+        }
+      }
+      return needs;
+    }
+
+    // A copy creates a table alone: not one of partitions or of tables it inherits from.
+    private void copyable(Relation relation, List<Parent> parents) throws QueryException {
+      String why = null;
+      if (relation.kind().equals("p")) {
+        why = " is partitioned";
+      } else if (relation.bound() != null) {
+        why = " is a partition";
+      } else if (!parents.isEmpty()) {
+        why = " inherits from another table";
+      }
+      if (why != null) {
+        throw QueryException.of(
+            QueryException.Failure.OTHER,
+            item.name() + why + ", which a copy does not create: create it in the target first.");
+      }
     }
 
     private record Policy(
@@ -449,10 +509,11 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         String using,
         String check) {}
 
-    // Row security as the table has it, and its policies.
-    private List<String> security(Relation relation) throws QueryException {
+    // Row security as the table has it, and its policies; without turning it on where it is on
+    // already.
+    private List<String> security(Relation relation, boolean enable) throws QueryException {
       var statements = new ArrayList<String>();
-      if (relation.rowSecurity()) {
+      if (enable && relation.rowSecurity()) {
         statements.add(ALTER_ONLY + name + " ENABLE ROW LEVEL SECURITY");
       }
       if (relation.forceRowSecurity()) {
@@ -508,8 +569,12 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       var constraints = rows(
           """
           SELECT co.conname, co.contype, pg_catalog.pg_get_constraintdef(co.oid), co.confrelid,
-            co.convalidated
-          FROM pg_catalog.pg_constraint co WHERE co.conrelid = %s
+            co.convalidated, rn.nspname, rc.relname,
+            pg_catalog.quote_ident(rn.nspname) || '.' || pg_catalog.quote_ident(rc.relname)
+          FROM pg_catalog.pg_constraint co
+          LEFT JOIN pg_catalog.pg_class rc ON rc.oid = co.confrelid
+          LEFT JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace
+          WHERE co.conrelid = %s
           AND co.contype IN ('p', 'u', 'c', 'x', 'f') AND co.conislocal
           ORDER BY co.contype = 'f', co.contype = 'c', co.conname""".formatted(oid),
           rows -> new Constraint(
@@ -517,14 +582,20 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
               rows.getString(2),
               rows.getString(3),
               rows.getLong(4),
-              rows.getBoolean(5)));
+              rows.getBoolean(5),
+              rows.getString(6),
+              rows.getString(7),
+              rows.getString(8)));
       var inline = new ArrayList<String>();
       var keys = new ArrayList<String>();
       var dropKeys = new ArrayList<String>();
       var notValid = new ArrayList<String>();
       var refers = new HashSet<Item>();
       for (var constraint : constraints) {
-        var named = "CONSTRAINT " + quote(constraint.name()) + " " + constraint.definition();
+        var definition = placement == null ? constraint.definition() : copied(constraint);
+        var named = unnamed(constraint)
+            ? definition
+            : "CONSTRAINT " + quote(constraint.name()) + " " + definition;
         // Added NOT VALID, as its definition says, to the table and what inherits it.
         if (!constraint.valid()) {
           notValid.add(ALTER + name + " ADD " + named);
@@ -544,6 +615,61 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         }
       }
       return new Constraints(inline, keys, dropKeys, notValid, refers);
+    }
+
+    // Whether the copy's constraint goes without its name: where the table goes under another,
+    // or where the constraint makes an index whose name another relation of the target's schema
+    // has.
+    private boolean unnamed(Constraint constraint) {
+      return renamed
+          || placement != null
+              && "pux".contains(constraint.type())
+              && placement.taken(constraint.name());
+    }
+
+    // A foreign key's definition for the copy, which refers to the table of the target that the
+    // placement says, where the table it refers to is of the copied table's schema.
+    private String copied(Constraint constraint) throws QueryException {
+      var definition = constraint.definition();
+      if (!constraint.type().equals("f")) {
+        return definition;
+      }
+      var written = ") REFERENCES " + constraint.referredAs() + "(";
+      var at = columnsEnd(definition);
+      if (at < 0 || !definition.startsWith(written, at)) {
+        throw QueryException.of(
+            QueryException.Failure.OTHER,
+            "The foreign key " + constraint.name() + " of " + item.name()
+                + " is written in a way that a copy does not know.");
+      }
+      var to = constraint.referredAs();
+      if (constraint.referredSchema().equals(item.container().name())) {
+        var named = constraint.referredName().equals(item.name())
+            ? placement.into().name()
+            : placement.name(constraint.referredName());
+        to = Rows.qualified(provider, placement.into().container(), named);
+      }
+      return definition.substring(0, at) + ") REFERENCES " + to + "("
+          + definition.substring(at + written.length());
+    }
+
+    // Where the column list of a foreign key's definition ends, at its parenthesis, past quoted
+    // names that may hold any text; -1 where it is not written so.
+    static int columnsEnd(String definition) {
+      var head = "FOREIGN KEY (";
+      if (!definition.startsWith(head)) {
+        return -1;
+      }
+      var quoted = false;
+      for (var i = head.length(); i < definition.length(); i++) {
+        var c = definition.charAt(i);
+        if (c == '"') {
+          quoted = !quoted; // a doubled quote within a name turns it off and on again
+        } else if (c == ')' && !quoted) {
+          return i;
+        }
+      }
+      return -1;
     }
 
     // The CREATE TABLE itself.
@@ -587,6 +713,11 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
 
     // A column as CREATE TABLE writes it; an identity column's value goes into what restores.
     private String column(Column column, List<String> restore) throws QueryException {
+      var serial = placement == null ? null : serial(column);
+      if (serial != null) {
+        // NOT NULL, which serial adds, is dropped after where the column has none.
+        return quote(column.name()) + " " + serial + (column.notNull() ? " NOT NULL" : "");
+      }
       var line = new StringBuilder(quote(column.name())).append(' ').append(column.type());
       if (column.collation() != null) {
         line.append(" COLLATE ").append(column.collation());
@@ -596,20 +727,30 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
             .append(column.expression())
             .append(column.generated().equals("v") ? ") VIRTUAL" : ") STORED");
       } else if (!column.identity().isEmpty()) {
-        line.append(column.identity().equals("a") ? " GENERATED ALWAYS" : " GENERATED BY DEFAULT")
-            .append(" AS IDENTITY");
-        if (column.sequence() != null) {
-          line.append(" (SEQUENCE NAME ")
-              .append(column.sequence())
-              .append(identityOptions(column.sequence()))
-              .append(')');
-          restore.add(value(column.sequence()));
-        }
+        line.append(identity(column, restore));
       } else if (column.expression() != null) {
         line.append(" DEFAULT ").append(column.expression());
       }
       if (column.notNull()) {
         line.append(" NOT NULL");
+      }
+      return line.toString();
+    }
+
+    // An identity column's GENERATED … AS IDENTITY, with its sequence's options; its sequence's
+    // value goes into what restores, but of a copy, whose own sequence the server names.
+    private String identity(Column column, List<String> restore) throws QueryException {
+      var line = new StringBuilder(
+              column.identity().equals("a") ? " GENERATED ALWAYS" : " GENERATED BY DEFAULT")
+          .append(" AS IDENTITY");
+      if (column.sequence() != null && placement != null) {
+        line.append(" (").append(identityOptions(column.sequence()).strip()).append(')');
+      } else if (column.sequence() != null) {
+        line.append(" (SEQUENCE NAME ")
+            .append(column.sequence())
+            .append(identityOptions(column.sequence()))
+            .append(')');
+        restore.add(value(column.sequence()));
       }
       return line.toString();
     }
@@ -636,6 +777,52 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       }
       if (column.notNull() && !column.inheritedNotNull()) {
         statements.add(alter + " SET NOT NULL");
+      }
+      return statements;
+    }
+
+    // Of a column that counts by a sequence of its own, as serial makes it, the type that makes
+    // the copy's so, a sequence in its own schema; null for any other.
+    private String serial(Column column) {
+      if (column.serial() == null
+          || !column.identity().isEmpty()
+          || !column.generated().isEmpty()
+          || column.collation() != null
+          || !("nextval(" + literal(column.serial()) + "::regclass)").equals(column.expression())) {
+        return null;
+      }
+      return switch (column.type()) {
+        case "smallint" -> "smallserial";
+        case "integer" -> "serial";
+        case "bigint" -> "bigserial";
+        default -> null;
+      };
+    }
+
+    // What follows the CREATE TABLE of a column made serial for the copy: its NOT NULL dropped
+    // where the source's column has none, and its sequence's options as the source's has them,
+    // where they are not those serial gives it, set on the sequence the server named.
+    private List<String> serialOptions(Column column) throws QueryException {
+      var serial = placement == null ? null : serial(column);
+      if (serial == null) {
+        return List.of();
+      }
+      var statements = new ArrayList<String>();
+      if (!column.notNull()) {
+        statements.add(ALTER_ONLY + name + ALTER_COLUMN + quote(column.name()) + " DROP NOT NULL");
+      }
+      var options = identityOptions(column.serial());
+      var most = switch (serial) {
+        case "smallserial" -> Short.MAX_VALUE;
+        case "serial" -> Integer.MAX_VALUE;
+        default -> Long.MAX_VALUE;
+      };
+      var given = " START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE " + most + " CACHE 1 NO CYCLE";
+      if (options != null && !options.equals(given)) {
+        statements.add(
+            "DO $copy$ BEGIN EXECUTE 'ALTER SEQUENCE ' || pg_catalog.pg_get_serial_sequence("
+                + literal(name) + ", " + literal(column.name()) + ") || "
+                + literal(options + " RESTART") + "; END $copy$");
       }
       return statements;
     }
@@ -676,7 +863,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         boolean local,
         String sequence,
         boolean inheritedNotNull,
-        String inheritedDefault) {}
+        String inheritedDefault,
+        String serial) {}
 
     // Of a column the table inherits, also whether a table it inherits it from has it NOT NULL,
     // and the default it has there, one that has one first.
@@ -705,7 +893,10 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
               LEFT JOIN pg_catalog.pg_attrdef pd
                 ON pd.adrelid = pa.attrelid AND pd.adnum = pa.attnum
               WHERE h.inhrelid = a.attrelid
-              ORDER BY pd.adbin IS NULL, h.inhseqno LIMIT 1) END
+              ORDER BY pd.adbin IS NULL, h.inhseqno LIMIT 1) END,
+            CASE WHEN a.attidentity = '' AND d.adbin IS NOT NULL THEN
+              pg_catalog.pg_get_serial_sequence(
+                a.attrelid::pg_catalog.regclass::pg_catalog.text, a.attname) END
           FROM pg_catalog.pg_attribute a
           JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
           LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
@@ -723,13 +914,20 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
               rows.getBoolean(9),
               rows.getString(10),
               rows.getBoolean(11),
-              rows.getString(12)));
+              rows.getString(12),
+              rows.getString(13)));
     }
 
     // An index as its table has it; of a partition, the index of its table's it is a partition
     // of, and that table, or null and 0; its tablespace where it is not the database's default.
     private record Index(
-        String definition, String name, String parent, long parentTable, String tablespace) {}
+        String definition,
+        String name,
+        String parent,
+        long parentTable,
+        String tablespace,
+        String own,
+        String tableAs) {}
 
     // The indexes that no constraint makes. A partitioned table's is created on it alone, and is
     // valid once each partition's is attached to it, as pg_dump does: a partition's that is one of
@@ -748,7 +946,12 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
             (SELECT pi.indrelid FROM pg_catalog.pg_inherits h
               JOIN pg_catalog.pg_index pi ON pi.indexrelid = h.inhparent
               WHERE h.inhrelid = i.indexrelid),
-            (SELECT t.spcname FROM pg_catalog.pg_tablespace t WHERE t.oid = ic.reltablespace)
+            (SELECT t.spcname FROM pg_catalog.pg_tablespace t WHERE t.oid = ic.reltablespace),
+            pg_catalog.quote_ident(ic.relname),
+            (SELECT pg_catalog.quote_ident(tn.nspname) || '.' || pg_catalog.quote_ident(tc.relname)
+              FROM pg_catalog.pg_class tc
+              JOIN pg_catalog.pg_namespace tn ON tn.oid = tc.relnamespace
+              WHERE tc.oid = i.indrelid)
           FROM pg_catalog.pg_index i
           JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
           JOIN pg_catalog.pg_namespace n ON n.oid = ic.relnamespace
@@ -762,10 +965,14 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
               rows.getString(2),
               rows.getString(3),
               rows.getLong(4),
-              rows.getString(5)));
+              rows.getString(5),
+              rows.getString(6),
+              rows.getString(7)));
       var statements = new ArrayList<String>();
       for (var index : indexes) {
-        if (index.parent() == null) {
+        if (placement != null) {
+          statements.add(copied(index));
+        } else if (index.parent() == null) {
           statements.add(index.definition());
           // Its definition leaves out its tablespace, which a change on this server keeps, as it
           // does the view's own; an export leaves it to the server that reads it.
@@ -780,6 +987,31 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         }
       }
       return statements;
+    }
+
+    // An index's definition for the copy, on the copy's table: without its name where the table
+    // goes under another, which the server then names.
+    private String copied(Index index) throws QueryException {
+      var definition = index.definition();
+      for (var head : List.of("CREATE UNIQUE INDEX ", "CREATE INDEX ")) {
+        var written = head + index.own() + " ON " + index.tableAs() + USING;
+        if (definition.startsWith(written)) {
+          var unnamed = renamed || placement.taken(unquoted(index.own()));
+          return head + (unnamed ? "" : index.own() + " ") + "ON " + name + USING
+              + definition.substring(written.length());
+        }
+      }
+      throw QueryException.of(
+          QueryException.Failure.OTHER,
+          "The index " + index.own() + " of " + item.name()
+              + " is written in a way that a copy does not know.");
+    }
+
+    // A name as quote_ident wrote it, without its quotes.
+    private static String unquoted(String name) {
+      return name.startsWith("\"") && name.endsWith("\"") && name.length() > 1
+          ? name.substring(1, name.length() - 1).replace("\"\"", "\"")
+          : name;
     }
 
     private record View(
@@ -843,7 +1075,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       var create = new StringBuilder(materialized ? "CREATE MATERIALIZED VIEW " : "CREATE VIEW ")
           .append(name);
       if (materialized && edit) {
-        method().ifPresent(method -> create.append(" USING ").append(quote(method)));
+        method().ifPresent(method -> create.append(USING).append(quote(method)));
       }
       if (view.options() != null && !view.options().isEmpty()) {
         create.append(" WITH (").append(view.options()).append(')');

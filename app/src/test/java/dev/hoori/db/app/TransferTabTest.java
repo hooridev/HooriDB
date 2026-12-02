@@ -10,12 +10,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
 import dev.hoori.db.core.catalog.CatalogException;
+import dev.hoori.db.core.catalog.Database;
+import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.transfer.Report;
 import dev.hoori.db.core.transfer.Transfer.Existing;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.concurrent.CountDownLatch;
@@ -47,6 +50,7 @@ class TransferTabTest {
       ConnectionProfile.of(Provider.MARIADB).withName("maria").withHost(HOST).withUser("app");
   static final String TAB = "maria: Copy tables";
   static final String ITEMS = HOST + "/archive.items";
+  static final String STOCK = HOST + "/archive.stock";
 
   @TempDir
   Path dir;
@@ -104,28 +108,165 @@ class TransferTabTest {
   }
 
   @Test
-  void aCopySkipsATableTheTargetLacksAndSaysWhy() throws Exception {
+  void aCopyCreatesATableTheTargetLacksAndAddsItsKeysAfterTheRows() throws Exception {
     var app = opened(MARIA);
-    c.run(
-        app,
-        choose("Target database", "archive")
-            + SETTLE
-            + "press role=radio label=\"Skip the table\"\nframe\n"
-            + COPY
-            + SETTLE
-            + "snap copied\n");
+    c.run(app, choose("Target database", "archive") + SETTLE + "snap chosen\n");
+    assertTrue(c.tree("chosen").contains("Not in the target: created first"), c.tree("chosen"));
+
+    c.run(app, COPY + SETTLE + "snap copied\n");
     var tree = c.tree("copied");
-    assertTrue(tree.contains("Copied 1 of 2 tables"), tree);
-    assertTrue(tree.contains("stock: The target has no table stock"), tree);
+    assertTrue(tree.contains("Copied"), tree);
     assertTrue(tree.contains("5 rows copied"), tree);
+    assertTrue(tree.contains("3 rows copied, created"), tree);
     var rows = c.servers.rowsOf(ITEMS);
     assertEquals(5, rows.size());
     // By name: the target's column the source lacks gets nothing.
     assertEquals(3, rows.getFirst().size());
     assertEquals(null, rows.getFirst().get(2));
+    assertEquals(3, c.servers.rowsOf(STOCK).size());
+    var calls = c.servers.calls;
+    assertTrue(calls.contains("copy read " + HOST + "/shop.items"), calls.toString());
+    assertTrue(calls.contains("copy commit " + HOST));
+    var created = calls.indexOf(
+        "copy ddl " + HOST + " CREATE TABLE archive.stock (*item_id: int(11); quantity: int(11))");
+    var written = calls.indexOf("copy write " + STOCK);
+    var keyed = calls.indexOf("copy ddl " + HOST + " ALTER TABLE archive.stock ADD FOREIGN KEY");
+    assertTrue(created >= 0 && created < written && written < keyed, calls.toString());
+  }
+
+  @Test
+  void dropAndCreateMakesTheTargetsTableAnewAsTheSourcesIs() throws Exception {
+    c.servers.values(ITEMS, List.of(List.of(7, "old", "x")));
+    var app = opened(MARIA);
+    c.run(
+        app,
+        choose("Target database", "archive")
+            + SETTLE
+            + "press role=checkbox label=\"stock\"\nframe\n"
+            + "press role=radio label=\"Drop and create\"\nframe\nadvance 1\nframe\n"
+            + "snap chosen\n");
+    var chosen = c.tree("chosen");
+    assertTrue(chosen.contains("In the target: dropped and created"), chosen);
+    // What is done where it has rows does not matter for a table created anew.
+    assertFalse(chosen.contains("label=\"Where items has rows\""), chosen);
+
+    // It asks first, naming the table it drops, and that MariaDB keeps a drop it commits.
+    c.run(app, COPY + "advance 1\nframe\nsnap asked\n");
+    var asked = c.tree("asked");
+    assertTrue(asked.contains("Drop a table?"), asked);
+    assertTrue(asked.contains("The target's table items is dropped with all its rows"), asked);
+    assertTrue(asked.contains("where a table cannot be created after it, it stays dropped"), asked);
+    c.run(app, "press #drop-cancel\nframe\nadvance 1\nframe\n" + SETTLE + "snap kept\n");
+    assertFalse(c.tree("kept").contains("Drop a table?"), c.tree("kept"));
     assertTrue(
-        c.servers.calls.contains("copy read " + HOST + "/shop.items"), c.servers.calls.toString());
-    assertTrue(c.servers.calls.contains("copy commit " + HOST));
+        c.servers.calls.stream().noneMatch(call -> call.startsWith("copy ")),
+        c.servers.calls.toString());
+    assertEquals(List.of(List.of(7, "old", "x")), c.servers.rowsOf(ITEMS));
+
+    c.run(
+        app,
+        COPY + "advance 1\nframe\npress #drop-go\nframe\nadvance 1\nframe\n" + SETTLE
+            + "snap copied\n");
+    assertTrue(c.tree("copied").contains("5 rows copied, created"), c.tree("copied"));
+    var rows = c.servers.rowsOf(ITEMS);
+    assertEquals(5, rows.size());
+    assertEquals(2, rows.getFirst().size()); // the source's columns, without note
+    var calls = c.servers.calls;
+    var dropped = calls.indexOf("copy ddl " + HOST + " DROP TABLE IF EXISTS archive.items");
+    assertTrue(dropped >= 0, calls.toString());
+    assertTrue(
+        dropped
+            < calls.indexOf("copy ddl " + HOST
+                + " CREATE TABLE archive.items (*id: int(11); name: varchar(200))"),
+        calls.toString());
+  }
+
+  @Test
+  void dropAndCreateAsksNamingAFewTablesAndCountingTheOthers() throws Exception {
+    var app = opened(MARIA);
+    c.run(app, choose("Target database", "archive") + SETTLE);
+    var tab = app.state().transfers(null).getFirst();
+    var many = new ArrayList<Table>();
+    for (var i = 1; i <= 8; i++) {
+      many.add(new Table(new Database("shop", false), "t" + i, Table.Kind.TABLE));
+    }
+    tab.source.tables = many;
+    tab.target.tables = many.stream()
+        .map(t -> new Table(new Database("archive", false), t.name(), t.kind()))
+        .toList();
+    c.run(
+        app,
+        "frame\npress role=radio label=\"Drop and create\"\nframe\nadvance 1\nframe\n" + COPY
+            + "advance 1\nframe\nsnap asked\n");
+    var asked = c.tree("asked");
+    assertTrue(asked.contains("Drop 8 tables?"), asked);
+    assertTrue(asked.contains("t1, t2, t3, t4, t5 and 3 more are dropped"), asked);
+    assertTrue(asked.contains("label=\"Drop 8 and copy\""), asked);
+  }
+
+  @Test
+  void aTableGoesUnderAnotherNameAlsoBesideItself() throws Exception {
+    var app = opened(MARIA);
+    c.run(app, """
+        press role=checkbox label="stock"
+        frame
+        snap same
+        press role=textbox label="items in the target"
+        frame
+        key A control
+        type "items_copy"
+        frame
+        snap named
+        """);
+    assertTrue(c.tree("same").contains("The source and the target are the same"), c.tree("same"));
+    var named = c.tree("named");
+    assertFalse(named.contains("The source and the target are the same"), named);
+    assertTrue(named.contains("Not in the target: created first"), named);
+
+    c.run(app, COPY + SETTLE + "snap copied\n");
+    assertTrue(c.tree("copied").contains("5 rows copied, created"), c.tree("copied"));
+    assertEquals(5, c.servers.rowsOf(HOST + "/shop.items_copy").size());
+    assertTrue(
+        c.servers.calls.contains("copy ddl " + HOST + " CREATE TABLE shop.items_copy (*id: int(11);"
+            + " name: varchar(200))"),
+        c.servers.calls.toString());
+  }
+
+  @Test
+  void twoTablesIntoOneNameBlockTheCopy() throws Exception {
+    var app = opened(MARIA);
+    c.run(
+        app,
+        choose("Target database", "archive")
+            + SETTLE
+            + "press role=textbox label=\"stock in the target\"\nframe\n"
+            + "key A control\ntype \"items\"\nframe\nsnap blocked\n");
+    var tree = c.tree("blocked");
+    assertTrue(tree.contains("Two tables go into items in the target"), tree);
+    assertTrue(
+        tree.lines().anyMatch(l -> l.contains("label=\"Copy\"") && l.contains("disabled")), tree);
+  }
+
+  @Test
+  void skippingRowsLeavesOutThoseTheTargetRefusesAndListsThem() throws Exception {
+    c.servers.refusesImported(ITEMS, "3");
+    var app = opened(MARIA);
+    c.run(
+        app,
+        choose("Target database", "archive")
+            + SETTLE
+            + "press role=checkbox label=\"stock\"\nframe\n"
+            + "press role=radio label=\"Skip the row\"\nframe\n"
+            + COPY
+            + SETTLE
+            + "advance 1\nframe\nsnap copied\n");
+    var tree = c.tree("copied");
+    assertTrue(tree.contains("1 row skipped, which the target refused"), tree);
+    assertTrue(tree.contains("4 rows copied, 1 row skipped"), tree);
+    assertTrue(tree.contains("label=\"Rows skipped\""), tree);
+    assertTrue(tree.contains("Duplicate entry '3' for key 'PRIMARY'"), tree);
+    assertEquals(4, c.servers.rowsOf(ITEMS).size());
+    assertTrue(c.servers.calls.contains("copy write each " + ITEMS), c.servers.calls.toString());
   }
 
   @Test

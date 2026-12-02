@@ -54,6 +54,23 @@ public interface TransferDialect {
   String generated();
 
   /**
+   * The query of the names that other objects hold where a new table's constraints and indexes
+   * would take theirs, with the name of the table's schema, or database where it has none, and the
+   * table's name as its parameters: on PostgreSQL the names of the schema's relations but the
+   * table's own indexes, which its indexes and the constraints that make one share; on MySQL and
+   * MariaDB the names of the foreign keys and checks of the database's other tables, which MySQL
+   * keeps once a database.
+   */
+  String taken();
+
+  /**
+   * The query whose one value, 1 or 0, says whether a table's changes are undone with its
+   * transaction, with the name of the table's database and its name as its parameters: not of a
+   * table of MyISAM, whose rows stay as they are written; empty where every table's are.
+   */
+  Optional<String> transactional();
+
+  /**
    * The query of the names of a table's identity columns that the server always generates, which
    * take a value only as the dialect's {@code INSERT} overrides it and no new value in an {@code
    * UPDATE}, with the parameters of {@link #generated}; empty where the server has none such, as
@@ -83,6 +100,14 @@ public interface TransferDialect {
    *     given, as {@link dev.hoori.db.core.connection.Capability#IDENTITY_OVERRIDE} says
    */
   String insertInto(String table, List<String> columns, boolean overriding);
+
+  /**
+   * The statements that turn the session's checks of foreign keys off, or on again, so that rows of
+   * tables that refer to each other in a circle, or to later rows of their own table, go in; empty
+   * where the server has no such switch, as PostgreSQL, whose keys only their own {@code
+   * DEFERRABLE} puts off. A row written while they are off is not checked later.
+   */
+  List<String> keyChecks(boolean on);
 
   /**
    * What the table needs once rows were copied into the columns: on PostgreSQL its sequences, of
