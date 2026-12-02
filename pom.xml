@@ -43,6 +43,7 @@
     <rethinkj-ui-sql.version>0.1.0-SNAPSHOT</rethinkj-ui-sql.version>
     <rethinkj-ui-json.version>0.1.0-SNAPSHOT</rethinkj-ui-json.version>
     <rethinkj-ui-javascript.version>0.1.0-SNAPSHOT</rethinkj-ui-javascript.version>
+    <rethinkj-ui-diagram.version>0.1.0-SNAPSHOT</rethinkj-ui-diagram.version>
     <rethinkj-ui-svg.version>0.1.0-SNAPSHOT</rethinkj-ui-svg.version>
     <rethinkj-ui-natives-linux-x64.version>0.1.0-SNAPSHOT</rethinkj-ui-natives-linux-x64.version>
     <rethinkj-ui-natives-windows-x64.version>0.1.0-SNAPSHOT</rethinkj-ui-natives-windows-x64.version>
@@ -124,6 +125,11 @@
         <groupId>com.rethinkj.ui</groupId>
         <artifactId>rethinkj-ui-javascript</artifactId>
         <version>${rethinkj-ui-javascript.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.rethinkj.ui</groupId>
+        <artifactId>rethinkj-ui-diagram</artifactId>
+        <version>${rethinkj-ui-diagram.version}</version>
       </dependency>
       <dependency>
         <groupId>com.rethinkj.ui</groupId>

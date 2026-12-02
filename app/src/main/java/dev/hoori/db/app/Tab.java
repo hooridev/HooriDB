@@ -1,9 +1,11 @@
 package dev.hoori.db.app;
 
+import java.util.UUID;
+
 /**
  * What a tab holds: the rows of a table, a console's statements and their results, a server's
  * monitor, a comparison of two tables' rows, a routine's source, a view's definition, a search of
- * a database or schema, a copy of tables, or the TypeScript types of tables.
+ * a database or schema, a copy of tables, the TypeScript types of tables, or an ER diagram.
  */
 sealed interface Tab
     permits TableTab,
@@ -14,8 +16,32 @@ sealed interface Tab
         ViewTab,
         FindTab,
         TransferTab,
-        TypesTab {
+        TypesTab,
+        DiagramTab {
 
   /** The tab was closed: what it has under way ends, and nothing of it arrives any more. */
   void close();
+
+  /** The workspace diagram id this tab is bound to, or null if not a saved diagram tab. */
+  default UUID diagramId() {
+    return null;
+  }
+
+  /**
+   * The connection id of a self-managed browsing tab (such as a diagram) for lifecycle hooks in
+   * {@link State}, or null for tabs that {@link State} manages directly.
+   */
+  default UUID managedConnection() {
+    return null;
+  }
+
+  /** Ends any session held by a self-managed tab, on disconnect or exit. */
+  default void endManaged(State s) {
+    // Only self-managed tabs hold sessions ended through this hook.
+  }
+
+  /** Notifies a self-managed tab that its connection connected anew. */
+  default void connectedManaged(State s, UUID id) {
+    // Only self-managed tabs react through this hook.
+  }
 }
