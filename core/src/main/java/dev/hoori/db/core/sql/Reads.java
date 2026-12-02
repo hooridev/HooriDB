@@ -55,6 +55,33 @@ public final class Reads {
     return true;
   }
 
+  /**
+   * Whether the statement starts with an unquoted {@code USE} keyword, by any way the server may
+   * read its text.
+   */
+  public static boolean uses(String sql, Provider provider) {
+    for (var reading : Tokens.readings(provider)) {
+      var tokens = Tokens.of(sql, provider, reading);
+      if (!tokens.isEmpty()) {
+        var first = tokens.getFirst();
+        if (!first.ident() && "USE".equals(Tokens.keyword(first.text()))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Whether the text holds no SQL tokens under any reading (only whitespace or comments). */
+  public static boolean empty(String sql, Provider provider) {
+    for (var reading : Tokens.readings(provider)) {
+      if (!Tokens.of(sql, provider, reading).isEmpty()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private static boolean plain(List<Tokens.Token> tokens) {
     int n = tokens.size();
     if (n == 0) {

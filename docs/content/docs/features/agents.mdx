@@ -50,20 +50,35 @@ Limits enforced on `query` results:
 - **Timeout:** 60 seconds per statement (cancelled on the server as in a console).
 - **JSON values:** exact numbers outside IEEE 754 double precision as strings, dates/times/moments in ISO 8601, and binary values as hex (cut at 1,000 hex characters).
 
+## SQL writes and transactions
+
+On SQL connections whose **Agents** access is **Read and write** (and not marked read-only), agents can write data inside an explicit transaction that HooriDB holds open:
+
+- Each connection in an agent session gets at most one write session with auto-commit turned off (never Auto-commit), pinned to the database of its first statement until committed or rolled back.
+- Every `execute` statement requires your approval on an **Execute** card showing the SQL in dialect colors, classifier warnings (`UPDATE`/`DELETE` without `WHERE`, or a statement that commits implicitly), and the transaction's state. On MariaDB and MySQL, every **Execute** card also notes that a table whose storage engine keeps no transactions takes a write at once and cannot be rolled back.
+- HooriDB refuses transaction control (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `SET autocommit`, …), statements that may end a transaction unseen (such as `CALL` or `EXECUTE` on MariaDB/MySQL), `LOCK`/`UNLOCK TABLES`, SQL `USE`, multiple statements, and implicit-commit statements (`CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `FLUSH`, `RESET`, `PURGE BINARY LOGS`, replication statements, …) while the transaction already holds statements — all unsent. Alone, an implicit-commit statement is allowed and its card warns that it commits immediately.
+- `commit` places a **Commit** card listing every statement in the transaction. Your approval holds for that exact list; if another statement is added meanwhile, HooriDB updates the card and asks again. Before sending `COMMIT`, HooriDB reads the server's transaction status; an uncertain commit outcome (for example, a lost connection) is reported once, never repeated, and recorded in **Notices**.
+- `rollback` needs no approval, withdraws any waiting request on that connection, waits for a running `execute` to settle before sending `ROLLBACK`, and is refused while a `commit` runs.
+- The **Agents** tab shows each session's transaction state (**None**, **Open**, **Open (failed)**, or **Possibly open**) with **Commit** and **Rollback** buttons (disabled while a write or commit runs; pressing either withdraws any waiting request on that connection). Open or possibly open agent transactions also count in the status bar's uncommitted work indicator.
+- Open or possibly open transactions are never committed automatically. Ending a session rolls them back, idle expiry skips sessions with an open or possibly open transaction, and closing HooriDB, turning the MCP server off, regenerating the token, disconnecting, editing, deleting, or lowering a connection's **Agents** access first pauses new agent requests for what it affects and asks via the guard dialog before rolling back and closing affected write sessions.
+
 ## Action history
 
-Each session card in the **Agents** tab lists its actions (time, tool, password-masked statement or target, row count, duration, and outcome). For the last 20 row-returning actions of a session, press **View rows** to inspect the exact rows sent to the agent in a read-only grid; rows stay in memory only until the session ends.
+Each session card in the **Agents** tab lists its actions (time, tool, password-masked statement or target, row or affected-row count, duration, and outcome). For the last 20 row-returning actions of a session, press **View rows** to inspect the exact rows sent to the agent in a read-only grid; rows stay in memory only until the session ends.
 
 ## Available tools
 
 | Tool               | Purpose                                                                                                                                                                          |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `open_session`     | Opens an agent session and returns an opaque session handle (up to 4 sessions; expires after 10 minutes idle with no waiting request).                                           |
-| `end_session`      | Ends an open agent session, closes its read lanes, and withdraws any waiting request.                                                                                            |
+| `open_session`     | Opens an agent session and returns an opaque session handle (up to 4 sessions; expires after 10 minutes idle with no waiting request or open transaction).                       |
+| `end_session`      | Ends an open agent session, rolls back any open transaction, closes its read and write lanes, and withdraws any waiting request.                                                 |
 | `list_connections` | Lists exposed connections (`id`, `name`, `provider`, `access`, `connected`) without host, port, user, or password.                                                               |
 | `list_objects`     | Lists SQL databases, schemas (PostgreSQL), or tables and views with their kind on the tree's read-only connection after approval.                                                |
 | `describe`         | Describes a SQL table or view: columns (type, nullable, primary key position), foreign keys, and indexes.                                                                        |
 | `query`            | Runs one plain-read SQL statement on the session's read-only connection in a rolled-back transaction (asks each time unless a session read grant is active).                     |
+| `execute`          | Runs one SQL statement on a **Read and write** SQL connection in an open manual transaction pinned to its first database (always asks for approval).                             |
+| `commit`           | Commits the open SQL transaction on a connection after you approve the full list of statements in the transaction.                                                               |
+| `rollback`         | Rolls back the open SQL transaction on a connection without asking for approval, waiting for any running `execute` to settle first.                                              |
 | `await_approval`   | Waits up to ~50 seconds for a pending request in the session and returns its outcome; retries return the same outcome without running again, for the session's last 50 requests. |
 
-SQL writes and transactions, MongoDB catalog/queries, and MCP skills follow in later updates.
+MongoDB catalog/queries and MCP skills follow in later updates.

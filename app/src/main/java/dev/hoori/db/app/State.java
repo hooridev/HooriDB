@@ -973,7 +973,11 @@ final class State {
     var held = folder.connections();
     var asking = new ArrayList<Guard.Guarded>();
     for (var p : held) {
-      asking.addAll(guarded(p.id()));
+      for (var g : guarded(p.id())) {
+        if (!asking.contains(g)) {
+          asking.add(g);
+        }
+      }
     }
     for (var q : folder.queries()) {
       var tab = queryTab(q.id());
@@ -2321,6 +2325,9 @@ final class State {
     if (run != null && (id == null || id.equals(run.connectionId()))) {
       all.add(run);
     }
+    if (id == null || agents.on(id)) {
+      all.add(agents);
+    }
     return all;
   }
 
@@ -2658,6 +2665,9 @@ final class State {
    * later; an equal value does nothing.
    */
   void choose(Settings next) {
+    if (agents.guardSettings(this, settings, next)) {
+      return;
+    }
     if (applySettings(next)) {
       keeping.settingsChanged();
     }

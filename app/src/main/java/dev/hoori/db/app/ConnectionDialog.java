@@ -368,6 +368,11 @@ final class ConnectionDialog {
     return editing.at(PORT).draft().error() != null;
   }
 
+  /** The connection id this dialog creates or edits. */
+  UUID connectionId() {
+    return editing.value().id();
+  }
+
   /**
    * Saves the password where the user wants it, then the profile, and closes; a failure keeps it
    * open. A password already kept moves when the user changes where: into the keyring from this
@@ -380,11 +385,9 @@ final class ConnectionDialog {
     }
     var profile = editing.value();
     var id = profile.id();
-    // The consoles ask first, before anything is written, so that Cancel leaves it all as it was;
-    // then they start nothing until the save is done.
-    if (ends(s, profile)
-        && (s.guard.asks(s, act, SAVED, s.sessions(id), () -> save(s))
-            || !s.guard.lock(s, act, State.name(profile) + " is being saved", Set.of(id)))) {
+    // The consoles and agents ask first, before anything is written, so that Cancel leaves it all
+    // as it was; then they start nothing until the save is done.
+    if (guardBeforeSave(s, profile, id)) {
       return;
     }
     var secrets = s.secrets();
@@ -537,6 +540,30 @@ final class ConnectionDialog {
     versions.close();
     s.dialogs.dialog = null;
     s.put(profile);
+  }
+
+  private boolean guardBeforeSave(State s, ConnectionProfile profile, UUID id) {
+    if (ends(s, profile)) {
+      return s.guard.asks(s, act, SAVED, s.sessions(id), () -> save(s))
+          || !s.guard.lock(s, act, State.name(profile) + " is being saved", Set.of(id));
+    }
+    if (lowersAgents(s, profile) && s.agents.on(id)) {
+      return s.guard.asks(
+              s,
+              act,
+              State.name(profile) + "'s agent access is lowered",
+              List.of(s.agents),
+              () -> save(s))
+          || !s.guard.lock(s, act, State.name(profile) + " is being saved", Set.of(id));
+    }
+    return false;
+  }
+
+  /** Whether saving the profile lowers its Agents exposure (e.g. Read and write to Read only). */
+  private static boolean lowersAgents(State s, ConnectionProfile profile) {
+    var before = s.profile(profile.id());
+    return before != null
+        && profile.agentAccess().ordinal() < before.agentAccess().ordinal();
   }
 
   /** Whether saving the profile ends its consoles' sessions: a change other than color or agents. */

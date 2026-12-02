@@ -2948,7 +2948,8 @@ final class FakeServers implements Servers {
             return transaction; // to a savepoint: what came before it stays
           }
           if (!fails) {
-            return chain ? Transaction.OPEN : Transaction.NONE;
+            boolean chains = chain && !sql.toUpperCase(Locale.ROOT).contains("NO CHAIN");
+            return chains ? Transaction.OPEN : Transaction.NONE;
           }
           return pg && word.equals("COMMIT") || rolledBack(failure)
               ? Transaction.NONE

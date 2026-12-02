@@ -175,6 +175,45 @@ class McpServerTest {
     }
 
     @Override
+    public ToolResult execute(
+        String session,
+        String connection,
+        String database,
+        String statement,
+        String transportSessionId,
+        String transportRequestId) {
+      var obj = McpProtocol.newObject()
+          .put("session", session)
+          .put("connection", connection)
+          .put("statement", statement)
+          .put("requestId", transportRequestId);
+      if (database != null) {
+        obj.put("database", database);
+      }
+      return ToolResult.ok(obj);
+    }
+
+    @Override
+    public ToolResult commit(
+        String session, String connection, String transportSessionId, String transportRequestId) {
+      return ToolResult.ok(McpProtocol.newObject()
+          .put("session", session)
+          .put("connection", connection)
+          .put("action", "commit")
+          .put("requestId", transportRequestId));
+    }
+
+    @Override
+    public ToolResult rollback(
+        String session, String connection, String transportSessionId, String transportRequestId) {
+      return ToolResult.ok(McpProtocol.newObject()
+          .put("session", session)
+          .put("connection", connection)
+          .put("action", "rollback")
+          .put("requestId", transportRequestId));
+    }
+
+    @Override
     public ToolResult awaitApproval(
         String session, int request, String transportSessionId, String transportRequestId) {
       return ToolResult.ok(McpProtocol.newObject()
@@ -279,6 +318,9 @@ class McpServerTest {
               "list_objects",
               "describe",
               "query",
+              "execute",
+              "commit",
+              "rollback",
               "await_approval"),
           toolNames(json(list).at("/result/tools")));
 
@@ -356,6 +398,8 @@ class McpServerTest {
       var afterExpiry = post(uri, Map.of(McpProtocol.HEADER_SESSION_ID, secondTransportId), """
           { "jsonrpc": "2.0", "id": 10, "method": "ping" }""");
       assertEquals(404, afterExpiry.statusCode());
+      // Expiry forgets the transport alone; its agent sessions expire by the app's idle check.
+      assertFalse(tools.endedTransports.contains(secondTransportId));
     }
   }
 
@@ -416,6 +460,9 @@ class McpServerTest {
               "list_objects",
               "describe",
               "query",
+              "execute",
+              "commit",
+              "rollback",
               "await_approval"),
           toolNames(lJson.at("/result/tools")));
 
@@ -535,6 +582,66 @@ class McpServerTest {
         assertEquals(
             McpProtocol.INVALID_PARAMS, json(badQuery).at("/error/code").intValue());
       }
+
+      var executed = post(uri, modernHeaders("tools/call", "execute"), """
+          {
+            "jsonrpc": "2.0",
+            "id": "e-1",
+            "method": "tools/call",
+            "params": {
+              "name": "execute",
+              "arguments": {
+                "session": "s1",
+                "connection": "c1",
+                "database": "shop",
+                "statement": "INSERT INTO orders VALUES (1)"
+              },
+              "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}
+              }
+            }
+          }""");
+      assertEquals(200, executed.statusCode());
+      assertEquals(
+          "INSERT INTO orders VALUES (1)",
+          json(executed).at("/result/structuredContent/statement").stringValue());
+
+      var committed = post(uri, modernHeaders("tools/call", "commit"), """
+          {
+            "jsonrpc": "2.0",
+            "id": "c-1",
+            "method": "tools/call",
+            "params": {
+              "name": "commit",
+              "arguments": { "session": "s1", "connection": "c1" },
+              "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}
+              }
+            }
+          }""");
+      assertEquals(200, committed.statusCode());
+      assertEquals(
+          "commit", json(committed).at("/result/structuredContent/action").stringValue());
+
+      var rolledBack = post(uri, modernHeaders("tools/call", "rollback"), """
+          {
+            "jsonrpc": "2.0",
+            "id": "r-1",
+            "method": "tools/call",
+            "params": {
+              "name": "rollback",
+              "arguments": { "session": "s1", "connection": "c1" },
+              "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}
+              }
+            }
+          }""");
+      assertEquals(200, rolledBack.statusCode());
+      assertEquals(
+          "rollback", json(rolledBack).at("/result/structuredContent/action").stringValue());
 
       var awaited = post(uri, modernHeaders("tools/call", "await_approval"), """
           {
@@ -929,6 +1036,29 @@ class McpServerTest {
           int maxRows,
           String transportSessionId,
           String transportRequestId) {
+        return ToolResult.error("unused");
+      }
+
+      @Override
+      public ToolResult execute(
+          String session,
+          String connection,
+          String database,
+          String statement,
+          String transportSessionId,
+          String transportRequestId) {
+        return ToolResult.error("unused");
+      }
+
+      @Override
+      public ToolResult commit(
+          String session, String connection, String transportSessionId, String transportRequestId) {
+        return ToolResult.error("unused");
+      }
+
+      @Override
+      public ToolResult rollback(
+          String session, String connection, String transportSessionId, String transportRequestId) {
         return ToolResult.error("unused");
       }
 

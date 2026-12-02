@@ -151,7 +151,41 @@ class TransactionControlTest {
           "CHECK TABLE t",
           "FLUSH PRIVILEGES",
           "CACHE INDEX t IN c",
-          "LOAD INDEX INTO CACHE t")) {
+          "LOAD INDEX INTO CACHE t",
+          "INSTALL PLUGIN p SONAME 'p.so'",
+          "INSTALL COMPONENT 'file://component_validate_password'",
+          "INSTALL SONAME 'ha_example'",
+          "UNINSTALL PLUGIN p",
+          "UNINSTALL COMPONENT 'file://component_validate_password'",
+          "UNINSTALL SONAME 'ha_example'",
+          "RESET MASTER",
+          "RESET BINARY LOGS AND GTIDS",
+          "RESET REPLICA",
+          "RESET SLAVE ALL",
+          "RESET QUERY CACHE",
+          "PURGE BINARY LOGS BEFORE '2026-01-01 00:00:00'",
+          "PURGE MASTER LOGS TO 'bin.000002'",
+          "CHANGE MASTER TO MASTER_HOST = 'h'",
+          "CHANGE REPLICATION SOURCE TO SOURCE_HOST = 'h'",
+          "CHANGE REPLICATION FILTER REPLICATE_DO_DB = (d)",
+          "START REPLICA",
+          "START SLAVE",
+          "START GROUP_REPLICATION",
+          "START ALL SLAVES",
+          "STOP REPLICA",
+          "STOP SLAVE",
+          "STOP GROUP_REPLICATION",
+          "STOP ALL REPLICAS",
+          "SHUTDOWN",
+          "RESTART",
+          "CLONE LOCAL DATA DIRECTORY = '/tmp/clone'",
+          "IMPORT TABLE FROM '/tmp/t.sdi'",
+          "BEGIN NOT ATOMIC CREATE TABLE t (id int); END",
+          "IF TRUE THEN TRUNCATE TABLE t; END IF",
+          "l: BEGIN NOT ATOMIC FLUSH TABLES; END l",
+          // Into an NDB table it commits; the engine is not known from the text.
+          "LOAD DATA INFILE 'x' INTO TABLE t",
+          "LOAD XML INFILE 'x' INTO TABLE t")) {
         assertTrue(TransactionControl.commits(sql, provider), provider + ": " + sql);
       }
       for (var sql : List.of(
@@ -164,7 +198,9 @@ class TransactionControlTest {
           "CREATE OR REPLACE TEMPORARY TABLE t (id int)",
           "DROP TEMPORARY TABLE IF EXISTS t",
           "SET ROLE r",
-          "LOAD DATA INFILE 'x' INTO TABLE t")) {
+          "RESET PERSIST",
+          "RESET PERSIST IF EXISTS max_connections",
+          "BEGIN NOT ATOMIC INSERT INTO t VALUES (1); END")) {
         assertFalse(TransactionControl.commits(sql, provider), provider + ": " + sql);
       }
     }
@@ -172,6 +208,38 @@ class TransactionControlTest {
     assertFalse(TransactionControl.commits("LOCK TABLE t", POSTGRESQL));
     assertFalse(TransactionControl.commits("GRANT SELECT ON t TO u", POSTGRESQL));
     assertFalse(TransactionControl.commits("CREATE TABLE t (id int)", POSTGRESQL));
+  }
+
+  @Test
+  void mariaDbsSetStatementForIsCheckedByWhatItRuns() {
+    var prefix = "SET STATEMENT max_statement_time = 1, sql_mode = 'ANSI' FOR ";
+    assertTrue(TransactionControl.in(prefix + "COMMIT", MARIADB));
+    assertTrue(TransactionControl.in(prefix + "SET autocommit = 1", MARIADB));
+    assertTrue(TransactionControl.commits(prefix + "CREATE TABLE t (id int)", MARIADB));
+    assertTrue(TransactionControl.mayEndUnseen(prefix + "CALL p()", MARIADB));
+    assertEquals(
+        TableLocks.LOCKS, TransactionControl.tableLocks(prefix + "LOCK TABLES t WRITE", MARIADB));
+    assertFalse(TransactionControl.in(prefix + "INSERT INTO t VALUES (1)", MARIADB));
+    assertFalse(TransactionControl.commits(prefix + "INSERT INTO t VALUES (1)", MARIADB));
+    assertFalse(TransactionControl.mayEndUnseen(prefix + "SELECT 1", MARIADB));
+  }
+
+  @Test
+  void setStatementsForIsTheFirstOutsideParentheses() {
+    var prefix = "SET STATEMENT max_statement_time = (SELECT 1 FOR UPDATE) FOR ";
+    assertTrue(TransactionControl.in(prefix + "COMMIT", MARIADB));
+    assertTrue(TransactionControl.commits(prefix + "CREATE TABLE t (id int)", MARIADB));
+    assertFalse(TransactionControl.in(prefix + "INSERT INTO t VALUES (1)", MARIADB));
+  }
+
+  @Test
+  void autocommitInDoubleQuotesIsANameUnderAnsiQuotes() {
+    for (var provider : List.of(MYSQL, MARIADB)) {
+      assertTrue(TransactionControl.in("SET \"autocommit\" = 1", provider), provider.name());
+      assertTrue(
+          TransactionControl.in("SET SESSION \"AutoCommit\" := 0", provider), provider.name());
+      assertFalse(TransactionControl.in("SELECT \"COMMIT\"", provider), provider.name());
+    }
   }
 
   @Test

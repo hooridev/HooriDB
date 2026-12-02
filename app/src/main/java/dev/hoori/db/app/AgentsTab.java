@@ -18,6 +18,7 @@ import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.Checkbox;
 import com.rethinkj.ui.kit.DataGrid;
+import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Label;
@@ -28,29 +29,59 @@ import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.mcp.AgentQuery;
+import dev.hoori.db.core.mcp.McpProtocol;
+import dev.hoori.db.core.sql.TransactionControl;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * The full-width Agents tab in the main tab area: shows the MCP server's state, waiting approval
- * cards (use-connection and SQL query), active agent sessions with read grants, per-session action
- * history, and a read-only grid for the last 20 row-returning actions. Holds no session of its own
- * and is not kept across restarts; closing it leaves all waiting requests and sessions in {@link
- * Agents}.
+ * cards (use-connection, SQL query, SQL execute, and SQL commit), active agent sessions with read
+ * grants, transaction state, Commit/Rollback controls, per-session action history, and a read-only
+ * grid for the last 20 row-returning actions. Holds no session of its own and is not kept across
+ * restarts; closing it leaves all waiting requests and sessions in {@link Agents}.
  */
 final class AgentsTab implements Tab {
 
   private static final String OPEN_SETTINGS = "Open settings";
   private static final String SERVER_OFF = "MCP server is off";
+  private static final String CONNECTION_FALLBACK = "Connection";
   private static final Format<LocalTime> TIME = Format.time(0);
+
+  /** The tab group currently holding the Agents tab, or the main window's active group. */
+  static TabGroups.Group<Tab> group(State s) {
+    for (var each : s.tabs.groups()) {
+      for (var tab : each.tabs()) {
+        if (tab instanceof AgentsTab) {
+          return each;
+        }
+      }
+    }
+    return s.tabs.main().active();
+  }
 
   /** Opens the Agents tab in the main window, or brings it forward if already open anywhere. */
   static TabGroups.Group<Tab> open(State s) {
+    return open(s, false);
+  }
+
+  /** Opens or selects the Agents tab unconditionally, as when {@link Guard} asks its question. */
+  static TabGroups.Group<Tab> show(State s) {
+    var group = open(s, true);
+    var app = group.window() != null ? group.window().app() : s.app;
+    if (app != null) {
+      app.invalidate();
+    }
+    return group;
+  }
+
+  private static TabGroups.Group<Tab> open(State s, boolean force) {
     for (var each : s.tabs.groups()) {
       for (int i = 0; i < each.tabs().size(); i++) {
         if (each.tabs().get(i) instanceof AgentsTab) {
-          if (!Frame.waits(s, each)) { // a question of its window stays in front
+          if (force || !Frame.waits(s, each)) { // a question of its window stays in front
             s.tabs.select(each, i);
           }
           s.raise(each);
@@ -59,13 +90,46 @@ final class AgentsTab implements Tab {
       }
     }
     var main = s.tabs.main().active();
-    if (Frame.waits(s, main)) { // its question first; the tab opens on the next press
+    if (!force && Frame.waits(s, main)) { // its question first; the tab opens on the next press
       s.raise(main);
       return main;
     }
     s.tabs.add(main, main.tabs().size(), new AgentsTab());
     s.raise(main);
     return main;
+  }
+
+  /** The {@link Guard} question dialog shown while an agent transaction is open or possibly open. */
+  static El question(State s, Agents agents) {
+    if (!(s.guard.pending instanceof Guard.Pending.Question asked) || asked.tab() != agents) {
+      return null;
+    }
+    var scope = Agents.scopeOf(s, asked.owner());
+    int count = Math.max(1, agents.openTransactionCount(scope));
+    boolean busy = agents.hasRunningWrite(scope);
+    String title = count == 1 ? "Roll back agent transaction?" : "Roll back agent transactions?";
+    String intro = count == 1
+        ? "An AI agent session holds an open or possibly open transaction."
+        : count + " AI agent transactions are open or possibly open.";
+    String runningNote = busy ? " Any running write will settle before rolling back." : "";
+    String prompt = intro + runningNote + " Roll back " + (count == 1 ? "it" : "them") + " before "
+        + asked.what() + "?";
+    Runnable cancel = () -> s.guard.pending = null;
+    El keep = button(SECONDARY, "Cancel", cancel).key("answer-cancel");
+    El rollback = button(
+            SECONDARY,
+            "Roll back",
+            () -> agents.confirmGuard(s, asked),
+            Button.options().tone(Button.Tone.DANGER))
+        .key("answer-rollback");
+    // Enter cancels (keeps the transaction), as a rollback cannot be taken back.
+    return Dialog.dialog(
+            title,
+            col().w(ConnectionDialog.width()).child(label(prompt).wrapText()),
+            List.of(keep, rollback),
+            keep,
+            cancel)
+        .key("agents-guard-question");
   }
 
   // The call that asked, with its target, so that two requests of one connection tell apart.
@@ -201,8 +265,7 @@ final class AgentsTab implements Tab {
 
   private static El requestCard(State s, Agents.AgentRequest req, Theme t, boolean modal) {
     var profile = s.profile(req.connectionId);
-    String connName = profile == null ? "Connection" : Agents.safeConnectionName(profile);
-    boolean isQuery = req.kind == Agents.RequestKind.QUERY;
+    String connName = profile == null ? CONNECTION_FALLBACK : Agents.safeConnectionName(profile);
     boolean connected = s.catalog.connected(req.connectionId);
     boolean disabled = modal || s.guard.exiting();
     boolean blocked = disabled || s.agents.isPaused(s, req.connectionId);
@@ -211,25 +274,43 @@ final class AgentsTab implements Tab {
         .wFull()
         .gap(t.space().s())
         .align(Style.Align.CENTER)
-        .child(Badge.badge(Badge.Kind.WARNING, isQuery ? "Query" : "Use connection"))
+        .child(Badge.badge(Badge.Kind.WARNING, requestBadge(req.kind)))
         // The client names itself; nothing proves it, which the badge says beside the request.
         .child(Badge.badge(Badge.Kind.NEUTRAL, "Client unverified"))
         .child(Card.spacer())
         .child(label(Label.Variant.SMALL, "#" + req.number));
 
-    String verb = isQuery ? " wants to query " : " wants to use ";
-    El headline =
-        label(Label.Variant.STRONG, req.session.client + verb + connName).wrapText();
+    El headline = label(Label.Variant.STRONG, req.session.client + requestVerb(req.kind) + connName)
+        .wrapText();
 
     El meta = requestMeta(s, req, profile, connName, t);
     var body = col().wFull().gap(t.space().s()).child(top).child(headline).child(meta);
-    if (isQuery) {
-      addQueryDetails(body, s, req, profile, connected, blocked, t);
-    } else {
-      addCatalogDetails(body, req, connected);
+    switch (req.kind) {
+      case QUERY -> addQueryDetails(body, s, req, profile, connected, blocked, t);
+      case EXECUTE -> addExecuteDetails(body, s, req, profile, connected, t);
+      case COMMIT -> addCommitDetails(body, s, req, profile, t);
+      case USE_CONNECTION, CATALOG -> addCatalogDetails(body, req, connected);
     }
     body.child(requestActions(s, req, disabled, blocked, t));
     return Card.card(Card.Variant.OUTLINED, body).wFull().key("agent-request-" + req.number);
+  }
+
+  private static String requestBadge(Agents.RequestKind kind) {
+    return switch (kind) {
+      case QUERY -> "Query";
+      case EXECUTE -> "Execute";
+      case COMMIT -> "Commit";
+      case USE_CONNECTION, CATALOG -> "Use connection";
+    };
+  }
+
+  private static String requestVerb(Agents.RequestKind kind) {
+    return switch (kind) {
+      case QUERY -> " wants to query ";
+      case EXECUTE -> " wants to execute on ";
+      case COMMIT -> " wants to commit on ";
+      case USE_CONNECTION, CATALOG -> " wants to use ";
+    };
   }
 
   private static El requestMeta(
@@ -257,8 +338,16 @@ final class AgentsTab implements Tab {
     if (req.database != null && !req.database.isEmpty()) {
       return req.database;
     }
-    if (req.kind != Agents.RequestKind.QUERY) {
+    if (req.kind != Agents.RequestKind.QUERY
+        && req.kind != Agents.RequestKind.EXECUTE
+        && req.kind != Agents.RequestKind.COMMIT) {
       return null;
+    }
+    if (req.kind == Agents.RequestKind.EXECUTE || req.kind == Agents.RequestKind.COMMIT) {
+      var ws = req.session.writeSession(req.connectionId);
+      if (ws != null && ws.pinnedDatabase != null && !ws.pinnedDatabase.isEmpty()) {
+        return ws.pinnedDatabase;
+      }
     }
     var live = s.catalog.live(req.connectionId);
     if (live != null
@@ -291,29 +380,8 @@ final class AgentsTab implements Tab {
         : "Asks for: query (max " + req.maxRows + " rows)";
     body.child(label(Label.Variant.SMALL, asks).ellipsis());
 
-    var prior = req.session.lastMatchingQuery(req.connectionId, req.database, req.maskedStatement);
-    if (prior != null) {
-      String at = TIME.text(LocalTime.ofInstant(prior.at, s.zone));
-      body.child(Callout.callout(
-              Callout.Kind.INFO,
-              "Repeated statement",
-              "Same statement ran at " + at + " (" + outcomeSummary(prior) + ").")
-          .key("repeat-notice-" + req.number));
-    }
-
-    String sqlText = req.maskedStatement == null ? "" : req.maskedStatement;
-    long lines = Math.max(1L, sqlText.lines().count());
-    El code = CodeEditor.embedded(CodeEditor.codeEditor(
-                s.app,
-                sqlText,
-                req.editor,
-                profile == null ? null : Syntax.of(profile.provider()),
-                null)
-            .key("query-statement-" + req.number)
-            .label("Statement for request " + req.number))
-        .h(Math.clamp(lines + 1L, 3, 10) * t.size().control())
-        .wFull();
-    body.child(code);
+    addRepeatNotice(body, s, req, McpProtocol.TOOL_QUERY);
+    body.child(statementEditor(s, req, profile, req.maskedStatement, "query-statement-", t));
 
     if (profile != null) {
       var warnings = AgentQueries.warnings(req.statement, profile.provider());
@@ -333,6 +401,146 @@ final class AgentsTab implements Tab {
             "Allow reads of this connection for this session",
             blocked ? null : () -> req.grantReads = !req.grantReads)
         .key("grant-reads-" + req.number));
+  }
+
+  private static void addExecuteDetails(
+      El body,
+      State s,
+      Agents.AgentRequest req,
+      ConnectionProfile profile,
+      boolean connected,
+      Theme t) {
+    var ws = req.session.writeSession(req.connectionId);
+    boolean commitsImplicitly =
+        profile != null && TransactionControl.commits(req.statement, profile.provider());
+    body.child(label(Label.Variant.SMALL, executeTransactionLine(ws, commitsImplicitly))
+        .wrapText());
+
+    addRepeatNotice(body, s, req, McpProtocol.TOOL_EXECUTE);
+    body.child(statementEditor(s, req, profile, req.maskedStatement, "execute-statement-", t));
+
+    if (profile != null) {
+      var warnings = AgentWrites.warnings(req.statement, profile.provider());
+      if (!warnings.isEmpty()) {
+        body.child(Callout.callout(Callout.Kind.WARNING, "Caution", String.join(" ", warnings))
+            .key("execute-warnings-" + req.number));
+      }
+    }
+
+    var noteParts = new ArrayList<String>(3);
+    if (!connected) {
+      noteParts.add("Connects the database.");
+    }
+    noteParts.add(
+        commitsImplicitly
+            ? "Runs immediately and commits implicitly."
+            : "Runs in an open transaction until committed or rolled back.");
+    if (profile != null) {
+      String storageNote = AgentWrites.nonTransactionalNote(profile.provider());
+      if (storageNote != null) {
+        noteParts.add(storageNote);
+      }
+    }
+    body.child(label(Label.Variant.SMALL, String.join(" ", noteParts)).wrapText());
+  }
+
+  private static String executeTransactionLine(
+      AgentWrites.WriteSession ws, boolean commitsImplicitly) {
+    if (ws == null || ws.txState() == AgentWrites.TxState.NONE) {
+      return commitsImplicitly
+          ? "Transaction: none (commits immediately)"
+          : "Transaction: none (starts a new transaction)";
+    }
+    if (ws.failed()) {
+      return "Transaction: open (failed — roll back required)";
+    }
+    if (ws.txState() == AgentWrites.TxState.POSSIBLY_OPEN) {
+      return "Transaction: possibly open";
+    }
+    return "Transaction: open (" + statementCount(ws.statements.size()) + " so far)";
+  }
+
+  private static void addCommitDetails(
+      El body, State s, Agents.AgentRequest req, ConnectionProfile profile, Theme t) {
+    var ws = req.session.writeSession(req.connectionId);
+    String stateText =
+        ws != null && ws.txState() == AgentWrites.TxState.POSSIBLY_OPEN ? "possibly open" : "open";
+    int count = req.commitStatements.size();
+    body.child(
+        label(Label.Variant.SMALL, "Transaction: " + stateText + " · " + statementCount(count))
+            .ellipsis());
+    if (req.commitChanged) {
+      body.child(Callout.callout(
+              Callout.Kind.WARNING,
+              "Transaction changed",
+              "A statement was added since this commit was shown. Review the updated list before"
+                  + " approving.")
+          .key("commit-changed-" + req.number));
+    }
+    body.child(label(Label.Variant.SMALL, "Statements in this transaction (" + count + ")"));
+    body.child(statementEditor(
+        s, req, profile, formatCommitStatements(req.commitStatements), "commit-statements-", t));
+    body.child(label(
+            Label.Variant.SMALL,
+            "Approving sends COMMIT for these statements. HooriDB checks the transaction status"
+                + " before committing.")
+        .wrapText());
+  }
+
+  private static String formatCommitStatements(List<String> statements) {
+    if (statements.isEmpty()) {
+      return "-- (no statements recorded)";
+    }
+    var sb = new StringBuilder();
+    for (int i = 0; i < statements.size(); i++) {
+      if (i > 0) {
+        sb.append("\n\n");
+      }
+      String stmt = statements.get(i).strip();
+      sb.append("-- ").append(i + 1).append('\n').append(stmt);
+      if (!stmt.endsWith(";")) {
+        sb.append(';');
+      }
+    }
+    return sb.toString();
+  }
+
+  private static void addRepeatNotice(El body, State s, Agents.AgentRequest req, String tool) {
+    var prior =
+        req.session.lastMatchingAction(tool, req.connectionId, req.database, req.maskedStatement);
+    if (prior != null) {
+      String at = TIME.text(LocalTime.ofInstant(prior.at, s.zone));
+      body.child(Callout.callout(
+              Callout.Kind.INFO,
+              "Repeated statement",
+              "Same statement ran at " + at + " (" + outcomeSummary(prior) + ").")
+          .key("repeat-notice-" + req.number));
+    }
+  }
+
+  private static El statementEditor(
+      State s,
+      Agents.AgentRequest req,
+      ConnectionProfile profile,
+      String text,
+      String keyPrefix,
+      Theme t) {
+    String sqlText = text == null ? "" : text;
+    long lines = Math.max(1L, sqlText.lines().count());
+    return CodeEditor.embedded(CodeEditor.codeEditor(
+                s.app,
+                sqlText,
+                req.editor,
+                profile == null ? null : Syntax.of(profile.provider()),
+                null)
+            .key(keyPrefix + req.number)
+            .label("Statement for request " + req.number))
+        .h(Math.clamp(lines + 1L, 3, 10) * t.size().control())
+        .wFull();
+  }
+
+  private static String statementCount(int count) {
+    return count == 1 ? "1 statement" : count + " statements";
   }
 
   private static El requestActions(
@@ -377,12 +585,98 @@ final class AgentsTab implements Tab {
                     : () -> s.agents.endSessionByUser(s, session.handle))
             .key("end-session-" + session.number));
 
-    var body =
-        col().wFull().gap(t.space().s()).child(header).child(sessionConnections(s, session, t));
+    var body = col()
+        .wFull()
+        .gap(t.space().s())
+        .child(header)
+        .child(sessionConnections(s, session, t))
+        .child(sessionTransactions(s, session, t, modal));
     if (!session.actions.isEmpty()) {
       body.child(Divider.divider()).child(sessionActions(s, session, t, modal));
     }
     return Card.card(Card.Variant.OUTLINED, body).wFull().key("agent-session-" + session.number);
+  }
+
+  private static El sessionTransactions(
+      State s, Agents.AgentSession session, Theme t, boolean modal) {
+    var active = new ArrayList<AgentWrites.WriteSession>();
+    for (var ws : session.writes.values()) {
+      if (ws.atStake()) {
+        active.add(ws);
+      }
+    }
+    if (active.isEmpty()) {
+      return row()
+          .wFull()
+          .gap(t.space().s())
+          .align(Style.Align.CENTER)
+          .child(label(Label.Variant.SMALL, "Transaction:"))
+          .child(Badge.badge(Badge.Kind.NEUTRAL, "None"));
+    }
+    var list = col().wFull().gap(t.space().xs());
+    for (var ws : active) {
+      list.child(transactionRow(s, session, ws, t, modal));
+    }
+    return list;
+  }
+
+  private static El transactionRow(
+      State s, Agents.AgentSession session, AgentWrites.WriteSession ws, Theme t, boolean modal) {
+    var profile = s.profile(ws.connectionId);
+    String connName = profile == null ? CONNECTION_FALLBACK : Agents.safeConnectionName(profile);
+    String db =
+        ws.pinnedDatabase != null && !ws.pinnedDatabase.isEmpty() ? ws.pinnedDatabase : null;
+    boolean blocked = modal || s.guard.exiting() || s.agents.isPaused(s, ws.connectionId);
+    Runnable doCommit = blocked || !ws.canCommit()
+        ? null
+        : () -> s.agents.commitByUser(s, session, ws.connectionId);
+    Runnable doRollback = blocked || !ws.canRollback()
+        ? null
+        : () -> s.agents.rollbackByUser(s, session, ws.connectionId);
+
+    return row()
+        .wFull()
+        .wrap()
+        .gap(t.space().s())
+        .align(Style.Align.CENTER)
+        .key("agent-tx-" + session.number + "-" + ws.connectionId)
+        .child(label(Label.Variant.SMALL, "Transaction:"))
+        .child(
+            profile == null || profile.color() == null
+                ? null
+                : ConnectionColors.mark(profile.color()))
+        .child(label(Label.Variant.SMALL, connName).ellipsis())
+        .child(db == null ? null : label(Label.Variant.SMALL, "· " + db).ellipsis())
+        .child(transactionBadge(ws))
+        .child(label(Label.Variant.SMALL, transactionDetail(ws)))
+        .child(Card.spacer())
+        .child(button(SECONDARY, "Commit", doCommit)
+            .key("commit-tx-" + session.number + "-" + ws.connectionId))
+        .child(button(SECONDARY, "Rollback", doRollback, Button.options().tone(Button.Tone.DANGER))
+            .key("rollback-tx-" + session.number + "-" + ws.connectionId));
+  }
+
+  private static El transactionBadge(AgentWrites.WriteSession ws) {
+    if (ws.txState() == AgentWrites.TxState.POSSIBLY_OPEN) {
+      return Badge.badge(Badge.Kind.DANGER, "Possibly open");
+    }
+    if (ws.failed()) {
+      return Badge.badge(Badge.Kind.DANGER, "Open (failed)");
+    }
+    return Badge.badge(Badge.Kind.WARNING, "Open");
+  }
+
+  private static String transactionDetail(AgentWrites.WriteSession ws) {
+    if (ws.runningCommit) {
+      return "Committing…";
+    }
+    if (ws.runningRollbacks > 0) {
+      return "Rolling back…";
+    }
+    if (ws.runningExecute != null) {
+      return "Running…";
+    }
+    return statementCount(ws.statements.size());
   }
 
   private static El sessionConnections(State s, Agents.AgentSession session, Theme t) {
@@ -444,6 +738,8 @@ final class AgentsTab implements Tab {
     if (action.rowCount >= 0) {
       String cut = action.truncated ? " (truncated)" : "";
       rowsText = ConsoleTab.rows(action.rowCount) + cut + " ·";
+    } else if (action.affectedRows >= 0) {
+      rowsText = ConsoleTab.rows(action.affectedRows) + " changed ·";
     }
     String took = Format.DURATION.text(action.duration);
     El toggle = null;
@@ -529,8 +825,9 @@ final class AgentsTab implements Tab {
 
   private static Badge.Kind outcomeBadgeKind(String outcome) {
     return switch (outcome) {
-      case "OK" -> Badge.Kind.SUCCESS;
-      case "Truncated", "Rejected", "Cancelled", "Expired", "Timed out" -> Badge.Kind.WARNING;
+      case "OK", "Committed", "Rolled back" -> Badge.Kind.SUCCESS;
+      case "Truncated", "Rejected", "Cancelled", "Expired", "Timed out", "Withdrawn" ->
+        Badge.Kind.WARNING;
       default -> Badge.Kind.DANGER;
     };
   }
@@ -538,6 +835,9 @@ final class AgentsTab implements Tab {
   private static String outcomeSummary(Agents.Action action) {
     if (action.rowCount >= 0) {
       return action.outcome + ", " + ConsoleTab.rows(action.rowCount);
+    }
+    if (action.affectedRows >= 0) {
+      return action.outcome + ", " + ConsoleTab.rows(action.affectedRows) + " changed";
     }
     return action.outcome;
   }
@@ -551,9 +851,13 @@ final class AgentsTab implements Tab {
     }
     int waiting = s.agents.waitingRequests().size();
     int sessions = s.agents.sessions().size();
-    var parts = new ArrayList<String>(2);
+    int openTx = s.agents.openTransactionCount();
+    var parts = new ArrayList<String>(3);
     if (waiting > 0) {
       parts.add(waiting + " waiting approval");
+    }
+    if (openTx > 0) {
+      parts.add(openTx == 1 ? "1 open transaction" : openTx + " open transactions");
     }
     if (sessions > 0) {
       parts.add(sessions == 1 ? "1 session" : sessions + " sessions");

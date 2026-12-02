@@ -656,7 +656,13 @@ final class Frame {
 
   // The tabs of the window where what is guarded asks.
   private static TabGroups.Group<Tab> group(State s, Guard.Guarded guarded) {
-    return guarded instanceof Tab tab ? s.tabs.groupOf(tab) : s.tabs.main().active();
+    if (guarded instanceof Tab tab) {
+      return s.tabs.groupOf(tab);
+    }
+    if (guarded instanceof Agents) {
+      return AgentsTab.group(s);
+    }
+    return s.tabs.main().active();
   }
 
   /**
@@ -1124,6 +1130,7 @@ final class Frame {
     int views = 0;
     int copies = 0;
     boolean run = false;
+    int agentTx = 0;
     for (var tab : tabs) {
       switch (tab) {
         case ConsoleTab _ -> consoles++;
@@ -1132,6 +1139,7 @@ final class Frame {
         case ViewTab _ -> views++;
         case TransferTab _ -> copies++;
         case FileRunDialog _ -> run = true;
+        case Agents a -> agentTx = a.openTransactionCount();
       }
     }
     var first = tabs.getFirst();
@@ -1139,27 +1147,41 @@ final class Frame {
     return StatusBar.item(
             Badge.Kind.WARNING,
             Symbol.LOCK_OPEN,
-            uncommitted(consoles, tables, routines, views, copies, run),
+            uncommitted(consoles, tables, routines, views, copies, run, agentTx),
             asking ? null : () -> first.show(s))
         .key("uncommitted");
   }
 
   /**
-   * What the consoles, tables, routines, views, copies of tables and a file's run that may hold
-   * uncommitted work, or run, say.
+   * What the consoles, tables, routines, views, copies of tables, a file's run and agent
+   * transactions that may hold uncommitted work, or run, say.
    */
   private static String uncommitted(
-      int consoles, int tables, int routines, int views, int copies, boolean run) {
+      int consoles, int tables, int routines, int views, int copies, boolean run, int agentTx) {
     int n = consoles + tables + routines + views + copies;
-    if (n == 0) {
+    if (n == 0 && !run && agentTx > 0) {
+      return agentTx == 1
+          ? "1 agent transaction may hold uncommitted work"
+          : agentTx + " agent transactions may hold uncommitted work";
+    }
+    if (n == 0 && agentTx == 0) {
       return "A file that runs in one transaction holds uncommitted work";
     }
-    var alike = run ? null : alike(n, consoles, tables, routines, views, copies);
+    var alike = run || agentTx > 0 ? null : alike(n, consoles, tables, routines, views, copies);
     if (alike != null) {
       return alike;
     }
-    return n + (n == 1 ? " tab" : " tabs") + (run ? " and a file's run" : "")
-        + " may hold uncommitted work";
+    var parts = new ArrayList<String>(3);
+    if (n > 0) {
+      parts.add(n + (n == 1 ? " tab" : " tabs"));
+    }
+    if (run) {
+      parts.add("a file's run");
+    }
+    if (agentTx > 0) {
+      parts.add(agentTx == 1 ? "1 agent transaction" : agentTx + " agent transactions");
+    }
+    return String.join(" and ", parts) + " may hold uncommitted work";
   }
 
   // What the n tabs at stake say where all of them are of one kind; null where they are not.

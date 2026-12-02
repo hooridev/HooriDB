@@ -395,15 +395,15 @@ An MCP server for agents, off until Settings' Agents page turns it on, listens o
 `/mcp` on a port it keeps, for a bearer token of 256 bits in an owner-only `mcp-token` beside the
 workspace, refusing another host or an origin, a body over 1 MiB or read over 10 s and more than 16
 requests at once; it speaks MCP 2025-11-25 and the stateless 2026-07-28, and its tools, so far
-`open_session`, `end_session`, `list_connections`, `list_objects`, `describe`, `query` and
-`await_approval`, see only the connections whose profile sets Agents to Read only or Read and write
-(at most Read only for a read-only one), never their host, port, user or password. An agent
-session's first request for a connection places a card at the top of the Agents tab (with the
-waiting count in its title, a rail badge, a status-line count, and while HooriDB is in the
-background a desktop notification and taskbar attention, without bringing the tab forward or taking
-focus, and with Approve not bound to Enter) asking to use it; Approve connects it as the tree does
-(driver download and password dialog included) and lets the session browse its SQL catalog on the
-tree's read-only lanes (`list_objects` for databases, schemas, tables and views; `describe` for
+`open_session`, `end_session`, `list_connections`, `list_objects`, `describe`, `query`, `execute`,
+`commit`, `rollback` and `await_approval`, see only the connections whose profile sets Agents to
+Read only or Read and write (at most Read only for a read-only one), never their host, port, user or
+password. An agent session's first request for a connection places a card at the top of the Agents
+tab (with the waiting count in its title, a rail badge, a status-line count, and while HooriDB is in
+the background a desktop notification and taskbar attention, without bringing the tab forward or
+taking focus, and with Approve not bound to Enter) asking to use it; Approve connects it as the tree
+does (driver download and password dialog included) and lets the session browse its SQL catalog on
+the tree's read-only lanes (`list_objects` for databases, schemas, tables and views; `describe` for
 columns, foreign keys and indexes), while Reject returns an error with an optional one-line reason
 unsent. `query` accepts one plain-read SQL statement (`Reads.single`, `Reads.plain`; `USE`, `SET`,
 transaction control and writes refused unsent) and runs it on a read-only lane of the agent
@@ -416,19 +416,38 @@ per response enforced while building and 60 s per statement, with truncated curs
 marked, exact numbers beyond a double as strings, moments in ISO 8601 and binary as hex; every read
 asks on a card showing its colored SQL, classifier warnings, repeat notice where the same statement
 ran earlier in the session, a reminder that a function a `SELECT` calls may still act and "Allow
-reads of this connection for this session", which ends with the session or revocation. At most one
-request per session waits or runs, a waiting approval holds no lane, connection or background task
-and expires after 10 minutes, calls answer within ~50 s with their outcome or `pending (request n)`
-for `await_approval` (whose retries return the same outcome once), 2025-11-25
-`notifications/cancelled` withdraws a waiting request or cancels a running read, and lowering a
-connection's Agents, Disconnect, a change of where it connects (anything but its color or a raised
-Agents) or deletion pauses and revokes it across all sessions, rejecting waiting requests unsent.
-The Agents tab (at most one, opened or raised by the rail's Agents button, the status line and the
-desktop notification, and not kept across restarts) and the status line show the server, waiting
-cards and agent sessions, each with its read grants, its password-masked action history and a
-read-only grid of the rows sent to the agent for its last 20 row-returning actions kept in memory
-until the session ends, which ends by `end_session`, by a 2025-11-25 `DELETE`, by End, after 10
-minutes idle with no waiting request, and when the server is turned off or the token regenerated.
+reads of this connection for this session", which ends with the session or revocation. On SQL
+connections with Agents set to Read and write (and not read-only), `execute` runs one statement on
+the agent session's one writable lane per connection (local-file loading off, auto-commit off and
+never Auto-commit, pinned to the database of its first statement, `Purpose.AGENT` for statements and
+`Purpose.TRANSACTION` for commit and rollback), refusing transaction control, statements that may
+end a transaction unseen, `LOCK`/`UNLOCK TABLES`, SQL `USE`, multiple statements and implicit-commit
+statements while the transaction holds statements unsent (covering the full MariaDB and MySQL
+implicit-commit list, shared with `FileRun`); every `execute` asks on a card with colored SQL,
+classifier warnings (`EveryRow`, commits implicitly), the transaction's state, and on MariaDB and
+MySQL a note that a non-transactional storage engine takes a write at once. `commit` asks on a card
+listing every statement of the transaction (re-asking if a statement was added meanwhile), checks
+server transaction status before sending `COMMIT`, and reports an uncertain outcome once without
+repeating it, also in the notices; `rollback` needs no approval, waits for a running `execute` to
+settle, is refused while a `commit` runs, and both `commit` and `rollback` (and the Agents tab's
+Commit and Rollback buttons, disabled while busy) withdraw any waiting request of that connection.
+At most one request per session waits or runs (except `commit` and `rollback`), a waiting approval
+holds no lane, connection or background task and expires after 10 minutes, calls answer within ~50 s
+with their outcome or `pending (request n)` for `await_approval` (whose retries return the same
+outcome once), 2025-11-25 `notifications/cancelled` withdraws a waiting request or cancels a running
+read without interrupting a running write or commit, and open or possibly open agent transactions
+count in the status line's uncommitted work and make `Agents` a `Guard.Guarded` (opening the Agents
+tab): Exit, turning the server off, Regenerate, Disconnect, a change or deletion of the connection,
+and lowering its Agents first pause taking and dispatching requests for what they affect, then ask;
+cancelled they resume, and confirmed they reject undispatched requests, let running writes settle,
+roll back and close (Exit within its bound, failures to the notices). The Agents tab (at most one,
+opened or raised by the rail's Agents button, the status line and the desktop notification, and not
+kept across restarts) and the status line show the server, waiting cards and agent sessions, each
+with its read grants, its transaction state and Commit/Rollback controls, its password-masked action
+history and a read-only grid of the rows sent to the agent for its last 20 row-returning actions
+kept in memory until the session ends, which rolls back any open transaction (never committing) on
+`end_session`, 2025-11-25 `DELETE`, End, server off, Regenerate or Exit, while idle expiry skips
+sessions with an open or possibly open transaction.
 
 - Later home: https://db.hoori.dev
 - License: MIT, as rethinkj UI's and rethinkj Updater's ([LICENSE](LICENSE)). The bundle carries it
@@ -804,12 +823,18 @@ start, not fixed in a review round after it:
   (`McpServerTest`, both revisions, the HTTP checks and the tools; `TokenStoreTest`;
   `AgentQueryTest`, validation, JSON value rendering and limits; `AgentQueryServerTest` against
   each SQL `TestServer`, refusing writes, rolling back session settings and blocking
-  `LOAD DATA LOCAL` at the driver), and in the app against `FakeServers` and `FakeDrivers`
-  (`AgentsTest`): both without a socket by handing requests to `Agents`'s dispatcher with a clock
-  of the test's (approvals, SQL catalog reads, SQL `query` on read-only lanes of its own with read
-  grants, refusals, limits, `Purpose.AGENT` logging, action history and read-only grid, rollback
-  failures, timeouts, rejection, expiry, cancellation and revocation) and over a real `McpServer`
-  socket on a free port exercising the posted path and wait bound.
+  `LOAD DATA LOCAL` at the driver; `AgentExecuteTest`, write validation and result collection;
+  `AgentExecuteServerTest` against each SQL `TestServer`, verifying manual transactions, commit,
+  rollback and the completed MariaDB/MySQL implicit-commit list), and in the app against
+  `FakeServers` and `FakeDrivers` (`AgentsTest`): both without a socket by handing requests to
+  `Agents`'s dispatcher with a clock of the test's (approvals, SQL catalog reads, SQL `query` on
+  read-only lanes of its own with read grants, refusals, limits, `Purpose.AGENT` logging, action
+  history and read-only grid, rollback failures, timeouts, SQL `execute`/`commit`/`rollback` on
+  writable lanes with database pinning, commit statement list re-ask, uncertain commit notices,
+  Agents tab Commit/Rollback buttons, Guard questions pausing/resuming/rolling back on Exit, server
+  off, Regenerate, Disconnect, delete and lowering Agents, rejection, expiry, cancellation and
+  revocation) and over a real `McpServer` socket on a free port exercising the posted path and wait
+  bound.
 - MongoDB has no made-up server that runs statements: core's `TestServer` of MongoDB, in Docker with
   the sample of `sample-schema/mongodb.js`, serves core's `DocumentConnectorServerTest`,
   `DocumentSessionServerTest` and `DocumentRunServerTest`, and the app's `DocumentsServerTest`,
