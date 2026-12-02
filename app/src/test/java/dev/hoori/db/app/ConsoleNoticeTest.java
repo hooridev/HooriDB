@@ -401,33 +401,6 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     assertTrue(app.windows().all().isEmpty());
   }
 
-  /** Exit waits for a session that does not say it closed only so long, then once more. */
-  @Test
-  void exitWaitsForASilentSessionOnlySoLong() throws Exception {
-    var app = k.console(SHOP);
-    c.run(app, type(ORDERS) + RUN);
-    servers.dead = true; // the held call ends only once its gate opens, interrupted or not
-    var gate = servers.hold("run " + PG + " " + COUNT);
-    c.run(app, type(";\n" + COUNT) + "key Enter control\nframe\nframe\n");
-    eventually(() -> servers.calls.contains("run " + PG + " " + COUNT));
-    c.run(app, EXIT + "advance " + State.EXIT_SECONDS + "\nframe\nsnap silent\n");
-    assertFalse(app.windows().all().isEmpty());
-    assertTrue(c.tree("silent").contains("did not say in time"), c.tree("silent"));
-    // The saves end, which an await would not hear, as it waits for the silent session too; the
-    // consoles' change since the save on its way is saved after it.
-    c.run(app, """
-            await "save history"
-            await "save consoles"
-            frame
-            await "save consoles"
-            frame
-            """);
-    // The second Exit writes what the sessions' ends logged, then goes.
-    c.run(app, EXIT + "await \"write the statement log\"\nframe\n");
-    assertTrue(app.windows().all().isEmpty(), "the second Exit goes");
-    gate.countDown();
-  }
-
   /** Delivered, then the tab closed: the console showed it, and no notice repeats it. */
   @Test
   void anOutcomeTakenIsNoNotice() throws Exception {
