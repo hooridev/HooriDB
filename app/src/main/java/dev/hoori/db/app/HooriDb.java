@@ -107,22 +107,13 @@ public final class HooriDb {
       Servers servers,
       Updater updater,
       String version) {
-    var app = create(folder, keyring, drivers, tester, servers, updater, null, version);
+    var app = create(folder, new Services(keyring, drivers, tester, servers, updater), version);
     app.state().start();
     return app;
   }
 
-  static App<State> create(
-      Path folder,
-      Callable<Keyring> keyring,
-      Drivers drivers,
-      Tester tester,
-      Servers servers,
-      Updater updater,
-      McpServer.Starter mcp,
-      String version) {
-    var state =
-        new State(folder, new Services(keyring, drivers, tester, servers, updater, mcp), version);
+  static App<State> create(Path folder, Services services, String version) {
+    var state = new State(folder, services, version);
     App<State> app = new App<>(state, Frame::view).provide(Theme.CURRENT, s -> s.theme);
     app.state().app = app;
     // A script's images must not depend on the platform they were made on.
@@ -167,12 +158,8 @@ public final class HooriDb {
         .orElse(null);
     App<State> app = create(
         folders.config(),
-        Keyring::find,
-        drivers,
-        Tester.SERVER,
-        Servers.SERVER,
-        updater,
-        McpServer::start,
+        new Services(
+            Keyring::find, drivers, Tester.SERVER, Servers.SERVER, updater, McpServer::start),
         version());
     app.textRendering(TextRendering.platform());
     app.state().keeping.takeStart(initial);

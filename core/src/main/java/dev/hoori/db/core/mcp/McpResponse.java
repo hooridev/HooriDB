@@ -7,19 +7,19 @@ import java.util.Objects;
 /** An immutable HTTP response produced by {@link McpProtocol} for the HTTP transport or a test. */
 public record McpResponse(int status, Map<String, String> headers, byte[] body) {
 
-  public static final byte[] EMPTY = new byte[0];
+  public static final byte[] NO_BODY = new byte[0];
 
   public McpResponse {
     headers = Map.copyOf(Objects.requireNonNull(headers, "headers"));
-    body = body == null ? EMPTY : Arrays.copyOf(body, body.length);
+    body = body == null ? NO_BODY : Arrays.copyOf(body, body.length);
   }
 
   public static McpResponse empty(int status) {
-    return new McpResponse(status, Map.of(), EMPTY);
+    return new McpResponse(status, Map.of(), NO_BODY);
   }
 
   public static McpResponse empty(int status, Map<String, String> headers) {
-    return new McpResponse(status, headers, EMPTY);
+    return new McpResponse(status, headers, NO_BODY);
   }
 
   public static McpResponse json(int status, byte[] body) {

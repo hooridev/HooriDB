@@ -81,12 +81,13 @@ class AgentsTest {
   private static App<State> appWithStarter(Path config, McpServer.Starter starter) {
     var app = HooriDb.create(
         config,
-        () -> new Keyring.Unavailable(Keyring.Reason.UNSUPPORTED_PLATFORM, "a test"),
-        null,
-        Tester.SERVER,
-        Servers.SERVER,
-        null,
-        starter,
+        new Services(
+            () -> new Keyring.Unavailable(Keyring.Reason.UNSUPPORTED_PLATFORM, "a test"),
+            null,
+            Tester.SERVER,
+            Servers.SERVER,
+            null,
+            starter),
         HooriDb.version());
     app.state().start();
     return app;
@@ -205,8 +206,8 @@ class AgentsTest {
     // Open sessions up to the 4-session cap; 5th fails with isError: true.
     var s1 = openSession2026(app.state(), "Claude Code");
     var s2 = openSession2026(app.state(), "Codex");
-    var s3 = openSession2026(app.state(), "Cursor");
-    var s4 = openSession2026(app.state(), "VS Code");
+    openSession2026(app.state(), "Cursor");
+    openSession2026(app.state(), "VS Code");
     assertEquals(4, app.state().agents.sessions().size());
     assertEquals(64, s1.length());
     assertNotEquals(s1, s2);

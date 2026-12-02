@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The user's settings, kept in {@value #FILE} in a folder, beside the workspace. Every call blocks
@@ -302,13 +303,17 @@ public final class SettingsStore {
     if (settings.monitorInterval() != Settings.DEFAULT.monitorInterval()) {
       root.put(MONITOR_INTERVAL_SECONDS, settings.monitorInterval());
     }
+    putAgents(root, settings);
+    json.save(JsonFile.bytes(root), this::parse);
+  }
+
+  private static void putAgents(ObjectNode root, Settings settings) {
     if (settings.mcpServer() != Settings.DEFAULT.mcpServer()) {
       root.put(MCP_SERVER, settings.mcpServer());
     }
     if (settings.mcpPort() != null) {
       root.put(MCP_PORT, settings.mcpPort());
     }
-    json.save(JsonFile.bytes(root), this::parse);
   }
 
   // The names in the file, spelled out so that renaming a constant cannot change it.

@@ -655,8 +655,7 @@ final class Agents {
     if (!running && error == null && sessions.isEmpty()) {
       return null;
     }
-    Runnable toggle =
-        modal ? null : () -> s.panel = s.panel == Frame.AGENTS_PANEL ? -1 : Frame.AGENTS_PANEL;
+    Runnable toggle = modal ? null : () -> togglePanel(s);
     if (error != null) {
       return StatusBar.status(StatusBar.State.ERROR, "Agents: off", toggle).key("agents");
     }
@@ -667,6 +666,10 @@ final class Agents {
       text = sessions.size() == 1 ? "1 agent session" : sessions.size() + " agent sessions";
     }
     return StatusBar.status(StatusBar.State.OK, text, toggle).key("agents");
+  }
+
+  private static void togglePanel(State s) {
+    s.panel = s.panel == Frame.AGENTS_PANEL ? -1 : Frame.AGENTS_PANEL;
   }
 
   /** The Agents sidebar panel opened by the rail item or the status bar item. */

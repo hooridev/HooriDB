@@ -22,13 +22,13 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * The MCP server's 256-bit bearer token, kept in {@value #FILE} beside the workspace with
+ * The MCP server's 256-bit bearer token, kept in {@value #FILE_NAME} beside the workspace with
  * owner-only permissions. Every call that touches the disk blocks, so none of them belongs on the
  * app's thread.
  */
 public final class TokenStore {
 
-  public static final String FILE = "mcp-token";
+  public static final String FILE_NAME = "mcp-token";
 
   private static final int TOKEN_BYTES = 32; // 256 bits
   private static final int MIN_TOKEN_CHARS = 32;
@@ -43,7 +43,7 @@ public final class TokenStore {
 
   public TokenStore(Path folder) {
     this.folder = Objects.requireNonNull(folder, "folder");
-    this.file = folder.resolve(FILE);
+    this.file = folder.resolve(FILE_NAME);
   }
 
   /** Where the token file lives. */
@@ -153,7 +153,7 @@ public final class TokenStore {
 
   private void writeAtomically(String token) throws IOException {
     Files.createDirectories(folder);
-    var temporary = Files.createTempFile(folder, FILE + ".", ".tmp", ownerOnly(folder));
+    var temporary = Files.createTempFile(folder, FILE_NAME + ".", ".tmp", ownerOnly(folder));
     try {
       try (var channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
         var data = ByteBuffer.wrap((token + "\n").getBytes(StandardCharsets.UTF_8));

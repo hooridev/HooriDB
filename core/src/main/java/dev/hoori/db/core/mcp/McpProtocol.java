@@ -128,7 +128,7 @@ public final class McpProtocol {
 
   public McpProtocol(String serverVersion, McpTools tools, Clock clock, Duration transportTimeout) {
     this.serverVersion = Objects.requireNonNull(serverVersion, "serverVersion");
-    this.tools = Objects.requireNonNull(tools, "tools");
+    this.tools = Objects.requireNonNull(tools);
     this.clock = Objects.requireNonNull(clock, "clock");
     this.transportTimeout = Objects.requireNonNull(transportTimeout, "transportTimeout");
   }

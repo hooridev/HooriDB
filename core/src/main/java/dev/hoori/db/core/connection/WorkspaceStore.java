@@ -53,6 +53,8 @@ public final class WorkspaceStore {
 
   // The names of the file's fields that more than one place reads or writes.
   private static final String KIND = "kind";
+  private static final String READ_ONLY_FIELD = "readOnly";
+  private static final String AGENTS_READ_ONLY = "readOnly"; // Agents: Read only
   private static final String ID = "id";
   private static final String NAME = "name";
   private static final String ENTRIES = "entries";
@@ -213,7 +215,7 @@ public final class WorkspaceStore {
         tls(in, node, where),
         color(in, node, where),
         driverVersion(in, node, where),
-        optionalBool(in, node, where, "readOnly"),
+        optionalBool(in, node, where, READ_ONLY_FIELD),
         optionalBool(in, node, where, "srv"),
         optionalText(in, node, where, "authDatabase"),
         agentAccess(in, node, where));
@@ -397,7 +399,7 @@ public final class WorkspaceStore {
     }
     // Left out where it may write, as in a file from before there was the choice.
     if (profile.readOnly()) {
-      object.put("readOnly", true);
+      object.put(READ_ONLY_FIELD, true);
     }
     if (profile.srv()) {
       object.put("srv", true);
@@ -506,7 +508,7 @@ public final class WorkspaceStore {
   private static String stored(AgentAccess access) {
     return switch (access) {
       case OFF -> "off";
-      case READ_ONLY -> "readOnly";
+      case READ_ONLY -> AGENTS_READ_ONLY;
       case READ_WRITE -> "readWrite";
     };
   }

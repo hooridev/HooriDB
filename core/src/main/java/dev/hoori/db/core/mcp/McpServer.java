@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -64,7 +65,7 @@ public final class McpServer {
   }
 
   private sealed interface BodyRead {
-    record Ok(byte[] bytes) implements BodyRead {}
+    record Ok(ByteBuffer bytes) implements BodyRead {}
 
     record TooLarge() implements BodyRead {}
 
@@ -74,8 +75,7 @@ public final class McpServer {
   }
 
   private final HttpServer server;
-  private final ExecutorService executor;
-  private final ExecutorService readers;
+  private final ExecutorService executor; // handlers and body readers, each a virtual thread
   private final Semaphore concurrency;
   private final int boundPort;
   private final Supplier<String> token;
@@ -85,7 +85,6 @@ public final class McpServer {
   private McpServer(
       HttpServer server,
       ExecutorService executor,
-      ExecutorService readers,
       int maxConcurrent,
       int boundPort,
       Supplier<String> token,
@@ -93,7 +92,6 @@ public final class McpServer {
       long bodyReadTimeoutMillis) {
     this.server = server;
     this.executor = executor;
-    this.readers = readers;
     this.concurrency = new Semaphore(maxConcurrent);
     this.boundPort = boundPort;
     this.token = token;
@@ -121,9 +119,8 @@ public final class McpServer {
     var http = HttpServer.create(new InetSocketAddress(loopback, port), 0);
     int bound = http.getAddress().getPort();
     var executor = Executors.newVirtualThreadPerTaskExecutor();
-    var readers = Executors.newVirtualThreadPerTaskExecutor();
-    var mcp = new McpServer(
-        http, executor, readers, maxConcurrent, bound, token, protocol, bodyReadTimeoutMillis);
+    var mcp =
+        new McpServer(http, executor, maxConcurrent, bound, token, protocol, bodyReadTimeoutMillis);
     http.setExecutor(executor);
     http.createContext("/", mcp::handle);
     http.start();
@@ -142,7 +139,6 @@ public final class McpServer {
 
   private void stop() {
     server.stop(0);
-    readers.shutdownNow();
     executor.shutdownNow();
   }
 
@@ -201,7 +197,7 @@ public final class McpServer {
     }
     return switch (readBodyBounded(exchange)) {
       // The token again: it may have been regenerated while the body was read.
-      case BodyRead.Ok(var bytes) -> dispatch(headers, bytes);
+      case BodyRead.Ok(var bytes) -> dispatch(headers, bytes.array());
       case BodyRead.TooLarge _ ->
         McpResponse.empty(413, Map.of(HEADER_CONNECTION, CONNECTION_CLOSE));
       case BodyRead.TimedOut _ ->
@@ -291,7 +287,7 @@ public final class McpServer {
   }
 
   private BodyRead readBodyBounded(HttpExchange exchange) {
-    Future<BodyRead> task = readers.submit(() -> readUpToLimit(exchange.getRequestBody()));
+    Future<BodyRead> task = executor.submit(() -> readUpToLimit(exchange.getRequestBody()));
     try {
       return task.get(bodyReadTimeoutMillis, TimeUnit.MILLISECONDS);
     } catch (TimeoutException _) {
@@ -319,19 +315,17 @@ public final class McpServer {
         }
         out.write(buffer, 0, n);
       }
-      return new BodyRead.Ok(out.toByteArray());
+      return new BodyRead.Ok(ByteBuffer.wrap(out.toByteArray()));
     } catch (IOException _) {
       return new BodyRead.Failed();
     }
   }
 
   private static boolean hasHeader(Map<String, List<String>> headers, String name) {
-    for (var key : headers.keySet()) {
-      if (key != null && key.equalsIgnoreCase(name)) {
-        var values = headers.get(key);
-        if (values != null && !values.isEmpty()) {
-          return true;
-        }
+    for (var entry : headers.entrySet()) {
+      var values = entry.getValue();
+      if (name.equalsIgnoreCase(entry.getKey()) && values != null && !values.isEmpty()) {
+        return true;
       }
     }
     return false;
