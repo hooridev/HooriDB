@@ -24,7 +24,6 @@ import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Objects;
 
 /**
  * The full-width Agents tab in the main tab area: shows the MCP server's state, waiting approval
@@ -41,7 +40,7 @@ final class AgentsTab implements Tab {
     for (var each : s.tabs.groups()) {
       for (int i = 0; i < each.tabs().size(); i++) {
         if (each.tabs().get(i) instanceof AgentsTab) {
-          if (!Frame.asks(s, each)) { // a question of its window stays in front
+          if (!Frame.waits(s, each)) { // a question of its window stays in front
             s.tabs.select(each, i);
           }
           s.raise(each);
@@ -50,7 +49,7 @@ final class AgentsTab implements Tab {
       }
     }
     var main = s.tabs.main().active();
-    if (Frame.asks(s, main)) { // its question first; the tab opens on the next press
+    if (Frame.waits(s, main)) { // its question first; the tab opens on the next press
       s.raise(main);
       return main;
     }
@@ -69,8 +68,12 @@ final class AgentsTab implements Tab {
     };
   }
 
+  // Each name quoted on its own, so that a dot in a name cannot pass for a level.
   private static String target(String... parts) {
-    var named = Arrays.stream(parts).filter(Objects::nonNull).toList();
+    var named = Arrays.stream(parts)
+        .filter(part -> part != null && !part.isEmpty())
+        .map(part -> '"' + part.replace("\"", "\"\"") + '"')
+        .toList();
     return named.isEmpty() ? "(databases)" : String.join(".", named);
   }
 

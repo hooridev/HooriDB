@@ -474,6 +474,30 @@ class McpServerTest {
       assertEquals(200, badAwait.statusCode());
       assertEquals(McpProtocol.INVALID_PARAMS, json(badAwait).at("/error/code").intValue());
 
+      // A request number is read as written: 7.0 is 7; what is not exactly an int is refused.
+      for (var number : List.of("7.0", "6.9999999999999999", "7.5", "1e309", "2147483648")) {
+        var answer =
+            json(post(uri, modernHeaders("tools/call", "await_approval"), """
+            {
+              "jsonrpc": "2.0",
+              "id": "aw-n",
+              "method": "tools/call",
+              "params": {
+                "name": "await_approval",
+                "arguments": { "session": "s1", "request": %s },
+                "_meta": {
+                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {}
+                }
+              }
+            }""".formatted(number)));
+        if (number.equals("7.0")) {
+          assertEquals(7, answer.at("/result/structuredContent/request").intValue(), number);
+        } else {
+          assertEquals(McpProtocol.INVALID_PARAMS, answer.at("/error/code").intValue(), number);
+        }
+      }
+
       // 3. tools/call with Base64-encoded Mcp-Name sentinel works.
       var encodedName = "=?base64?"
           + Base64.getEncoder().encodeToString("open_session".getBytes(StandardCharsets.UTF_8))

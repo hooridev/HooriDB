@@ -74,7 +74,8 @@ public interface McpTools {
 
   /**
    * Waits for or retrieves the outcome of a pending or completed request in the given session. A
-   * completed request always returns the same outcome and is never run a second time.
+   * completed request, among those the session still keeps, returns the same outcome and is never
+   * run a second time.
    */
   ToolResult awaitApproval(
       String session, int request, String transportSessionId, String transportRequestId);

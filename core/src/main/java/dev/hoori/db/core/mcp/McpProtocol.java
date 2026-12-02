@@ -116,6 +116,8 @@ public final class McpProtocol {
   private static final JsonMapper MAPPER = JsonMapper.builder()
       .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
       .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+      // Numbers as written: 6.9999999999999999 is no request number, nor is 1e309.
+      .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
       .build();
 
   private static final class TransportSession {
@@ -722,9 +724,10 @@ public final class McpProtocol {
     tool.put(
         FIELD_DESCRIPTION,
         "Waits up to ~50 s for a pending request in the session to finish and returns its outcome,"
-            + " or 'pending (request n)' if still waiting. Calling await_approval again for a"
-            + " completed request returns the same outcome without running it again. Waiting"
-            + " requests expire after 10 minutes without approval.");
+            + " or 'pending (request n)' if still waiting. Calling await_approval again for one"
+            + " of the session's last 50 requests returns the same outcome without running it"
+            + " again; an older one is unknown. Waiting requests expire after 10 minutes without"
+            + " approval.");
     var schema = tool.putObject(FIELD_INPUT_SCHEMA);
     schema.put(FIELD_TYPE, TYPE_OBJECT);
     var props = schema.putObject(FIELD_PROPERTIES);
@@ -736,6 +739,7 @@ public final class McpProtocol {
         .putObject(FIELD_REQUEST)
         .put(FIELD_TYPE, TYPE_INTEGER)
         .put("minimum", 1)
+        .put("maximum", Integer.MAX_VALUE)
         .put(FIELD_DESCRIPTION, "The positive request number from a 'pending (request n)' result.");
     schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION).add(FIELD_REQUEST);
     schema.put(FIELD_ADDITIONAL_PROPERTIES, false);

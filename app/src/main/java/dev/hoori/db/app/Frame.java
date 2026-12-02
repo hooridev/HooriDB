@@ -679,6 +679,21 @@ final class Frame {
   }
 
   /**
+   * Whether the window of the group shows a question or dialog that its active tab must not leave:
+   * its tab's and, for the main window, those the main window shows over all its tabs.
+   */
+  static boolean waits(State s, TabGroups.Group<Tab> group) {
+    if (asks(s, group)) {
+      return true;
+    }
+    return group == s.tabs.main().active()
+        && (ownDialog(s)
+            || s.dialogs.driverList != null
+            || s.dialogs.export != null
+            || s.catalog.dialog(s, group) != null);
+  }
+
+  /**
    * What the window's tab in front asks, or null; that of a tab behind another waits until its tab
    * is shown.
    */
