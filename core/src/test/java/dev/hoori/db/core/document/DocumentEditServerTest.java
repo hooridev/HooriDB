@@ -137,6 +137,9 @@ class DocumentEditServerTest {
         "digits");
 
     try (var session = DocumentSessionServerTest.session(false)) {
+      var tag = TestServer.of(Provider.MONGODB).storesDollarNames() ? "$tag" : "tag";
+      original =
+          original.with("nested", Document.of(tag, "keep", "a.b", 1, "deep", Document.of("v", 2L)));
       try {
         assertInstanceOf(
             DocumentEdit.Outcome.Written.class,
@@ -179,7 +182,7 @@ class DocumentEditServerTest {
         assertEquals(new Bson.Symbol("legacy"), after.get("symbol"));
         assertEquals(Bson.Special.MIN_KEY, after.get("minKey"));
         assertEquals(Bson.Special.MAX_KEY, after.get("maxKey"));
-        assertEquals("keep", ((Document) after.get("nested")).get("$tag"));
+        assertEquals("keep", ((Document) after.get("nested")).get(tag));
         assertEquals("quoted", after.get("weird key"));
       } finally {
         drop(session, collection);

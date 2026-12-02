@@ -11,7 +11,7 @@ import java.util.Optional;
  * Layout}.
  *
  * <p>{@link Replace} and {@link Delete} filter on both {@code _id} and an exact {@code $expr}
- * match of {@code $$ROOT} against the document as it was read, so a document changed, reordered,
+ * comparison of {@code $$ROOT} with the document as it was read, so a document changed, reordered,
  * or deleted on the server since it was read matches nothing instead of being overwritten.
  */
 public sealed interface DocumentEdit {
@@ -61,8 +61,13 @@ public sealed interface DocumentEdit {
   }
 
   /**
-   * Exact filter matching the document as read: aggregation {@code $eq} compares documents field
+   * Exact filter matching the document as read: aggregation {@code $cmp} compares documents field
    * by field in order, so a changed, added, removed, or reordered field matches nothing.
+   *
+   * <p>It is {@code $cmp} equal to 0 and not {@code $eq} of {@code $$ROOT}, which MongoDB 4.4
+   * refuses: it rewrites {@code $eq} of a field path and a constant into a match on that path and
+   * fails on {@code $$ROOT} ("FieldPath::tail() called on single element path"). Both compare
+   * alike.
    *
    * <p>Known limit: a value whose BSON type alone changed while it compares equal, a number of
    * another type at the same value (Int32 {@code 1} to Int64 {@code 1}) or a string turned into a
@@ -74,7 +79,11 @@ public sealed interface DocumentEdit {
         "_id",
         original.get("_id"),
         "$expr",
-        Document.of("$eq", Document.array("$$ROOT", Document.of("$literal", original))));
+        Document.of(
+            "$eq",
+            Document.array(
+                Document.of("$cmp", Document.array("$$ROOT", Document.of("$literal", original))),
+                0)));
   }
 
   private static void requireId(Document original) {
