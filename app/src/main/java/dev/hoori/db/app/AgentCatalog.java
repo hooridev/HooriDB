@@ -188,11 +188,6 @@ final class AgentCatalog {
     return null;
   }
 
-  private static boolean abortedOrLost(CatalogException e) {
-    return e.failure() == CatalogException.Failure.CONNECTION_LOST
-        || e.failure() == CatalogException.Failure.ABORTED;
-  }
-
   private static McpTools.ToolResult formatDatabases(List<Database> databases) {
     var root = McpProtocol.newObject();
     root.put(FIELD_LEVEL, "databases");
@@ -325,8 +320,7 @@ final class AgentCatalog {
 
   private static String kindName(Table.Kind kind) {
     return switch (kind) {
-      case TABLE -> "table";
-      case VIEW -> "view";
+      case TABLE, VIEW -> kind.name().toLowerCase(Locale.ROOT);
       case MATERIALIZED -> "materialized_view";
       case FOREIGN -> "foreign_table";
     };

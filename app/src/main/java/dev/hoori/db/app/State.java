@@ -811,12 +811,7 @@ final class State {
     // sessions; its tabs take it.
     boolean keepConnected = old != null
         && old.withColor(profile.color()).withAgentAccess(profile.agentAccess()).equals(profile);
-    if (old != null && !keepConnected) {
-      agents.revoke(profile.id(), "The connection was changed.");
-    } else if (old != null
-        && profile.agentAccess().ordinal() < old.agentAccess().ordinal()) {
-      agents.revoke(profile.id(), "The connection's agent access was lowered.");
-    }
+    agents.profileChanged(old, profile, keepConnected);
     if (!keepConnected || !catalog.active(profile.id())) {
       catalog.drop(this, profile.id()); // what failed before the change is out of date
     }

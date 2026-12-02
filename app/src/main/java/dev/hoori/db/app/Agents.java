@@ -59,6 +59,7 @@ final class Agents {
   private static final String UNKNOWN_CLIENT = "Unknown client";
   private static final String SERVER_OFF_ERROR = "The MCP server is off.";
   private static final String UNKNOWN_SESSION = "Unknown or expired session.";
+  private static final String STATUS_KEY = "agents"; // the status line item's key
   private static final String UNKNOWN_CONNECTION = "Unknown or unexposed connection.";
   private static final String CONNECTION_BUSY =
       "The connection is being changed or ended in HooriDB. Try again.";
@@ -522,6 +523,21 @@ final class Agents {
         cancelRunningRead(active);
         finishRequest(null, active, McpTools.ToolResult.error(reason));
       }
+    }
+  }
+
+  /**
+   * Called by {@link State#put} with a profile's old and new forms: a change that reaches another
+   * server or database ends its use by agents, and so does lowering its Agents.
+   */
+  void profileChanged(ConnectionProfile old, ConnectionProfile now, boolean keepConnected) {
+    if (old == null) {
+      return;
+    }
+    if (!keepConnected) {
+      revoke(now.id(), "The connection was changed.");
+    } else if (now.agentAccess().ordinal() < old.agentAccess().ordinal()) {
+      revoke(now.id(), "The connection's agent access was lowered.");
     }
   }
 
@@ -1438,13 +1454,13 @@ final class Agents {
     }
     Runnable open = modal ? null : () -> AgentsTab.open(s);
     if (error != null) {
-      return StatusBar.status(StatusBar.State.ERROR, "Agents: off", open).key("agents");
+      return StatusBar.status(StatusBar.State.ERROR, "Agents: off", open).key(STATUS_KEY);
     }
     if (!waiting.isEmpty()) {
       String text = waiting.size() == 1
           ? "1 agent approval waiting"
           : waiting.size() + " agent approvals waiting";
-      return StatusBar.status(StatusBar.State.WARNING, text, open).key("agents");
+      return StatusBar.status(StatusBar.State.WARNING, text, open).key(STATUS_KEY);
     }
     String text;
     if (sessions.isEmpty()) {
@@ -1452,6 +1468,6 @@ final class Agents {
     } else {
       text = sessions.size() == 1 ? "1 agent session" : sessions.size() + " agent sessions";
     }
-    return StatusBar.status(StatusBar.State.OK, text, open).key("agents");
+    return StatusBar.status(StatusBar.State.OK, text, open).key(STATUS_KEY);
   }
 }

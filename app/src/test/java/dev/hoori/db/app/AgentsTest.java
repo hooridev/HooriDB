@@ -897,7 +897,8 @@ class AgentsTest {
           """.formatted(id2), rig.app, rig.out);
       assertTrue(
           Files.readString(rig.out.resolve("approve-focused.tree.txt"))
-              .matches("(?s).*Approve[^\\n]*focused.*"),
+              .lines()
+              .anyMatch(line -> line.contains("Approve") && line.contains("focused")),
           "Tab reaches Approve");
       assertEquals(1, s.agents.waitingRequests().size(), "Enter must not approve");
       assertEquals(callsBefore, rig.servers.calls.size(), "Enter must send nothing");
