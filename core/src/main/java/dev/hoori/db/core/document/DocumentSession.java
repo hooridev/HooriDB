@@ -48,6 +48,9 @@ public final class DocumentSession implements AutoCloseable {
   public static final int MAX_PATHS = 200;
 
   private static final String CURSOR = "cursor";
+  private static final String AGGREGATE = "aggregate";
+  private static final String PIPELINE = "pipeline";
+  private static final String LIMIT = "limit";
   private static final String BATCH_SIZE = "batchSize";
 
   private final DocumentClient client;
@@ -245,9 +248,9 @@ public final class DocumentSession implements AutoCloseable {
         purpose,
         database(collection),
         Document.of(
-            "aggregate",
+            AGGREGATE,
             collection.name(),
-            "pipeline",
+            PIPELINE,
             pipeline,
             CURSOR,
             Document.of(BATCH_SIZE, SAMPLE)));
@@ -259,7 +262,8 @@ public final class DocumentSession implements AutoCloseable {
    * says so and the server can, else the first ones in their natural order; {@code limit} 0 for
    * all of them. Close it where it is not read to its end.
    */
-  public Cursor sample(Purpose purpose, Table collection, long limit, boolean random, int batch)
+  public Cursor sampleCursor(
+      Purpose purpose, Table collection, long limit, boolean random, int batch)
       throws DocumentException {
     if (limit < 0 || batch <= 0) {
       throw new IllegalArgumentException("A sample of " + limit + " in batches of " + batch);
@@ -267,9 +271,9 @@ public final class DocumentSession implements AutoCloseable {
     var database = database(collection);
     if (random && limit > 0) {
       var command = Document.of(
-          "aggregate",
+          AGGREGATE,
           collection.name(),
-          "pipeline",
+          PIPELINE,
           Document.array(Document.of("$sample", Document.of("size", limit))),
           CURSOR,
           Document.of(BATCH_SIZE, batch));
@@ -284,7 +288,7 @@ public final class DocumentSession implements AutoCloseable {
     }
     var command = Document.of("find", collection.name());
     if (limit > 0) {
-      command = command.with("limit", limit);
+      command = command.with(LIMIT, limit);
     }
     command = command.with(BATCH_SIZE, limit > 0 ? (int) Math.min(batch, limit) : batch);
     return new Cursor(purpose, database, command(purpose, database, command));
@@ -540,8 +544,7 @@ public final class DocumentSession implements AutoCloseable {
       var documents = all(
           Purpose.ROWS,
           database(collection),
-          Document.of(
-              "aggregate", collection.name(), "pipeline", pipeline, CURSOR, Document.EMPTY));
+          Document.of(AGGREGATE, collection.name(), PIPELINE, pipeline, CURSOR, Document.EMPTY));
       return documents.isEmpty() || !(documents.getFirst().get("n") instanceof Number n)
           ? 0
           : n.longValue();
@@ -578,7 +581,7 @@ public final class DocumentSession implements AutoCloseable {
     if (from > 0) {
       command = command.with("skip", from);
     }
-    command = command.with("limit", to - from).with(BATCH_SIZE, (int)
+    command = command.with(LIMIT, to - from).with(BATCH_SIZE, (int)
         Math.min(to - from, Integer.MAX_VALUE));
     try {
       var documents = all(Purpose.ROWS, database(collection), command);
@@ -627,7 +630,7 @@ public final class DocumentSession implements AutoCloseable {
     if (name.indexOf('.') < 0 && !name.startsWith("$")) {
       command = command.with("projection", Document.of(name, 1));
     }
-    command = command.with("limit", 2).with("singleBatch", true);
+    command = command.with(LIMIT, 2).with("singleBatch", true);
     try {
       var documents = all(Purpose.ROWS, database(collection), command);
       if (documents.size() != 1) {

@@ -63,15 +63,31 @@ public final class CollectionSample {
     if (size.isPresent() && size.getAsLong() <= 0) {
       throw new IllegalArgumentException("A sample of " + size.getAsLong() + " documents");
     }
-    var estimated = session.estimate(Purpose.CATALOG, collection);
+    var estimated = estimate(session, collection);
     boolean random =
         size.isPresent() && (estimated.isEmpty() || size.getAsLong() < estimated.getAsLong());
     var reads = total(size, estimated);
     try {
-      var opened = session.sample(Purpose.CATALOG, collection, size.orElse(0), random, batch);
+      var opened = session.sampleCursor(Purpose.CATALOG, collection, size.orElse(0), random, batch);
       return new CollectionSample(new DocumentTypes(collection), estimated, reads, opened);
     } catch (DocumentException e) {
       throw DocumentSession.query(e);
+    }
+  }
+
+  // The server's estimate of the collection's documents, or none where it gives none: a sample
+  // does not need it, only to choose at random and to say how far it is. A cancel or a lost
+  // connection still ends the sample.
+  private static OptionalLong estimate(DocumentSession session, Table collection)
+      throws QueryException {
+    try {
+      return session.estimate(Purpose.CATALOG, collection);
+    } catch (QueryException e) {
+      if (e.failure() == QueryException.Failure.CANCELLED
+          || e.failure() == QueryException.Failure.CONNECTION_LOST) {
+        throw e;
+      }
+      return OptionalLong.empty();
     }
   }
 
@@ -162,9 +178,11 @@ public final class CollectionSample {
     }
     text.append('.');
     if (types.cut()) {
-      text.append(" Fields after the first ")
+      text.append(" Fields past the first ")
           .append(format.format(DocumentTypes.MAX_FIELDS))
-          .append(" names are left out.");
+          .append(", or past ")
+          .append(format.format(DocumentTypes.MAX_NAMES))
+          .append(" names in all, are left out.");
     }
     return text.toString();
   }

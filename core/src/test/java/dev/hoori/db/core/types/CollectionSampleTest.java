@@ -42,7 +42,12 @@ class CollectionSampleTest {
     public Document command(String database, Document command) throws DocumentException {
       sent.add(command);
       return switch (command.first()) {
-        case "count" -> Document.of("n", count, "ok", 1);
+        case "count" -> {
+          if (count < 0) {
+            throw DocumentException.server(13, "Unauthorized", "not authorized to count");
+          }
+          yield Document.of("n", count, "ok", 1);
+        }
         case "aggregate" -> {
           if (!samples) {
             throw DocumentException.server(40602, "Location40602", "no $sample here");
@@ -157,6 +162,16 @@ class CollectionSampleTest {
     var step = sample.next(2);
     assertEquals(OptionalLong.of(4), step.of());
     assertEquals("From 2 documents.", step.type().comment());
+  }
+
+  @Test
+  void aCountTheServerRefusesLeavesTheSampleWithoutAnEstimate() throws Exception {
+    var server = new Server(-1, true, documents(4)); // which $sample gives whole here
+    var sample = CollectionSample.open(session(server), ORDERS, OptionalLong.of(4), 10);
+    assertEquals("aggregate", server.sent.get(1).first());
+    var step = sample.next(10);
+    assertEquals(4, step.read());
+    assertEquals("From 4 documents.", step.type().comment());
   }
 
   @Test

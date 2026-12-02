@@ -92,7 +92,7 @@ How the types are inferred:
 - A field that some documents lack is optional (`note?: string`). A field that holds `null` is nullable, as **NULL as** says.
 - A field with values of several types is a union of them: `price: string | number`. An `int` and a `double` are both `number`.
 - A subdocument is an object type in its place, with the fields of all subdocuments of that field. An array is an array of its elements' types: `tags: string[]`, `variants: { size: string }[]`. An array that was always empty is `unknown[]`.
-- A subdocument with more than 100 different field names, such as a map keyed by ids, is `Record<string, T>`. Subdocuments nested deeper than 12 levels are `unknown`.
+- A subdocument with more than 100 different field names, such as a map keyed by ids, is `Record<string, T>`. Subdocuments nested deeper than 12 levels are `unknown`. A collection is declared with at most 1,000 fields of its own and 10,000 names in all, at any depth; its JSDoc says where fields were left out.
 
 | BSON type                                                       | TypeScript                         |
 | --------------------------------------------------------------- | ---------------------------------- |
@@ -107,7 +107,7 @@ How the types are inferred:
 | `null` alone                                                    | `null`                             |
 | Others, such as `regex`, `timestamp`, `minKey` and `javascript` | `unknown`                          |
 
-With **ObjectId as** set to `ObjectId`, the file begins with `import type { ObjectId } from "mongodb";`, the type of MongoDB's Node.js driver.
+With **ObjectId as** set to `ObjectId`, the file begins with `import type { ObjectId } from "mongodb";`, the type of MongoDB's Node.js driver. Without **export**, the declarations stay global, so the file imports nothing and writes `import("mongodb").ObjectId` in place.
 
 The sample is read on a connection of the tab's own, with `aggregate` (`$sample`) or `find`, which a read-only connection lets through.
 

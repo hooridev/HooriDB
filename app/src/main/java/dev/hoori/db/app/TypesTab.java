@@ -49,6 +49,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The TypeScript declarations of a schema's tables and views, or of a database's where the server
@@ -127,6 +128,9 @@ final class TypesTab implements Tab {
   private List<Table> queue; // null while none are read
   private int sampled;
   private Servers.Sampling sampling; // null while no sample is open
+  // The sample of this read whose cursor may be open on the server, set on the lane as it opens,
+  // so that Stop frees it also where the tab has not taken it yet; a new one for each read.
+  private AtomicReference<Servers.Sampling> opened = new AtomicReference<>();
   private final List<TableType> declared = new ArrayList<>();
   CollectionSample.Step step; // of the collection read now, or last; null before one
   boolean stopped; // whether Stop ended the last read before its end
@@ -226,6 +230,7 @@ final class TypesTab implements Tab {
     stopped = false;
     step = null;
     sampling = null;
+    opened = new AtomicReference<>();
     declared.clear();
     if (table.isPresent()) {
       begin(s, session, List.of(table.get()));
@@ -260,11 +265,16 @@ final class TypesTab implements Tab {
   private void open(State s, Lane session) {
     var collection = queue.get(sampled);
     var size = sample.size();
+    var holder = opened;
     asked = session.ask(
         s.app,
         "sample the documents of " + collection.name(),
         Lane.Priority.VIEW,
-        link -> link.sample(collection, size),
+        link -> {
+          var got = link.sample(collection, size);
+          holder.set(got);
+          return got;
+        },
         got -> {
           asked = null;
           sampling = got;
@@ -303,6 +313,7 @@ final class TypesTab implements Tab {
       return;
     }
     sampling = null;
+    opened.set(null); // read to its end, which freed its cursor
     if (++sampled < queue.size()) {
       open(s, session);
     } else {
@@ -317,19 +328,25 @@ final class TypesTab implements Tab {
     }
     asked.cancel();
     asked = null;
-    var open = sampling;
     sampling = null;
     queue = null;
     stopped = true;
     found = List.copyOf(declared);
     written = null;
-    if (open != null && lane != null) {
+    // On the lane, after the call that was cancelled, whose sample it may have opened all the
+    // same, and before what is asked next at the same priority, as a read anew.
+    var holder = opened;
+    opened = new AtomicReference<>();
+    if (lane != null) {
       lane.ask(
           s.app,
           "free the sample's cursor",
-          Lane.Priority.COUNT,
+          Lane.Priority.VIEW,
           link -> {
-            open.close();
+            var left = holder.getAndSet(null);
+            if (left != null) {
+              left.close();
+            }
             return true;
           },
           done -> {
@@ -499,6 +516,7 @@ final class TypesTab implements Tab {
     }
     queue = null;
     sampling = null; // its cursor goes with the session
+    opened = new AtomicReference<>();
     closeSession(s);
   }
 
@@ -529,15 +547,15 @@ final class TypesTab implements Tab {
     var profile = s.profile(id);
     String where = profile == null ? place() : State.name(profile) + ": " + place();
     boolean ready = found != null && !found.isEmpty();
-    El refresh = asked != null && documents(s)
-        ? button(SECONDARY, "Stop", () -> stop(s), Button.options().icon(Symbol.STOP))
-            .key("types-stop")
-        : button(
-                SECONDARY,
-                "Refresh",
-                asked == null && s.catalog.connected(id) ? () -> read(s) : null,
-                Button.options().icon(Symbol.ARROW_CLOCKWISE))
-            .key("types-refresh");
+    El refresh;
+    if (asked != null && documents(s)) {
+      refresh = button(SECONDARY, "Stop", () -> stop(s), Button.options().icon(Symbol.STOP))
+          .key("types-stop");
+    } else {
+      Runnable reads = asked == null && s.catalog.connected(id) ? () -> read(s) : null;
+      refresh = button(SECONDARY, "Refresh", reads, Button.options().icon(Symbol.ARROW_CLOCKWISE))
+          .key("types-refresh");
+    }
     El top = Card.toolbar(
         where,
         null,

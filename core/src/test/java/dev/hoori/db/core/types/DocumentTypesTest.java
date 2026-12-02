@@ -210,6 +210,44 @@ class DocumentTypesTest {
   }
 
   @Test
+  void unexportedDeclarationsStayGlobalAndNameTheIdByItsModuleInPlace() {
+    var options = Options.DEFAULT.withExport(false).withObjectIds(ObjectIds.OBJECT_ID);
+    assertEquals("""
+        interface Orders {
+          _id: import("mongodb").ObjectId;
+        }
+        """, declare(options, Document.of("_id", ID)));
+  }
+
+  @Test
+  void theNamesDeclaredInAllAreBoundedAtAnyDepthAndTheCutIsSaid() {
+    var fields = new ArrayList<Object>();
+    for (int f = 0; f < 200; f++) {
+      var members = new ArrayList<Object>();
+      for (int m = 0; m < DocumentTypes.MAX_MEMBERS - 1; m++) {
+        members.add("m" + m);
+        members.add(m);
+      }
+      fields.add("f" + f);
+      fields.add(Document.of(members.toArray()));
+    }
+    var types = new DocumentTypes(ORDERS);
+    types.add(Document.of(fields.toArray()));
+    assertTrue(types.cut());
+    long names = 0;
+    for (var field : types.type("").columns()) {
+      names += 1 + names(field.type());
+    }
+    assertEquals(DocumentTypes.MAX_NAMES, names);
+  }
+
+  private static long names(ValueType type) {
+    return type instanceof ValueType.Shape(var members)
+        ? members.stream().mapToLong(m -> 1 + names(m.type())).sum()
+        : 0;
+  }
+
+  @Test
   void idsAsTextImportNothing() {
     assertEquals("""
         export interface Orders {

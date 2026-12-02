@@ -364,7 +364,8 @@ collection's menu, the types of each collection are inferred by core's `types.Do
 a sample of its documents (100 to 100,000 at random by `$sample`, or all), which
 `types.CollectionSample` reads in batches of 500 on the tab's own session, keeping the types and
 dropping the documents: a field some documents lack is optional, several types a union, a
-subdocument an object in its place and one of more than 100 names a `Record`; the declarations
+subdocument an object in its place and one of more than 100 names a `Record`, at most 10,000
+names in all; the declarations
 grow with each batch, with progress and Stop, which keeps what was read.
 
 - Later home: https://db.hoori.dev

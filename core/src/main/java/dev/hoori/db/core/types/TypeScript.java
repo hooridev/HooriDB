@@ -22,7 +22,8 @@ import java.util.Set;
  * <p>A collection of documents is declared as a table, a field that some documents lack optional,
  * a subdocument as an object of its members in its place, a field of several types as their union
  * and a map as a {@code Record}; where the ids of documents are written as the driver's {@code
- * ObjectId}, the file imports it as a type.
+ * ObjectId}, the file imports it as a type, or names it by its module in place where the
+ * declarations are not exported and so global.
  */
 public record TypeScript(TypeScript.Options options) implements Generator {
 
@@ -272,7 +273,10 @@ public record TypeScript(TypeScript.Options options) implements Generator {
         named(field.type(), enumerations, taken);
       }
     }
-    boolean imports = options.objectIds() == ObjectIds.OBJECT_ID && usesObjectIds(tables);
+    // Imported where the declarations are exported: an import would make a file of global
+    // declarations a module, which they write in place instead.
+    boolean imports =
+        options.export() && options.objectIds() == ObjectIds.OBJECT_ID && usesObjectIds(tables);
     if (imports) {
       taken.add(OBJECT_ID);
     }
@@ -464,9 +468,17 @@ public record TypeScript(TypeScript.Options options) implements Generator {
       case DATE, TIMESTAMP -> options.moments() == Moments.DATE ? "Date" : STRING_TYPE;
       case JSON -> "unknown";
       case BINARY -> "Uint8Array";
-      case OBJECT_ID -> options.objectIds() == ObjectIds.OBJECT_ID ? OBJECT_ID : STRING_TYPE;
+      case OBJECT_ID -> objectId();
       case NULL -> "null";
     };
+  }
+
+  // The id of a document: text, or the driver's class, imported or named by its module in place.
+  private String objectId() {
+    if (options.objectIds() == ObjectIds.STRING) {
+      return STRING_TYPE;
+    }
+    return options.export() ? OBJECT_ID : "import(\"mongodb\")." + OBJECT_ID;
   }
 
   // The values as a union of their literals, never where there are none.

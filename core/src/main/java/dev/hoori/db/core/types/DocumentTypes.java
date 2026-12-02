@@ -15,7 +15,7 @@ import java.util.Objects;
 /**
  * The types of a collection's documents, inferred from those it is given, one at a time, so that a
  * sample of any size is read in batches and each batch dropped once it is added: what it keeps is
- * bounded by the types, never by the documents.
+ * bounded by the types, never by the documents, and the types by {@link #MAX_NAMES}.
  *
  * <ul>
  *   <li>A field that some documents lack is optional, one that holds null nullable.
@@ -27,7 +27,8 @@ import java.util.Objects;
  *   <li>A subdocument of more than {@link #MAX_MEMBERS} names, as a map keyed by ids, becomes
  *       {@link ValueType.MapOf} the types of all its values; one deeper than {@link #MAX_DEPTH}
  *       is {@link ValueType.Unknown}.
- *   <li>The documents' own fields after the first {@link #MAX_FIELDS} names are left out.
+ *   <li>The documents' own fields after the first {@link #MAX_FIELDS} names, and any name after
+ *       the first {@link #MAX_NAMES} in all, at any depth, are left out, which {@link #cut} says.
  * </ul>
  *
  * <p>One thread at a time.
@@ -40,6 +41,9 @@ public final class DocumentTypes {
   /** The names of the documents' own fields that are declared; more are left out. */
   public static final int MAX_FIELDS = 1_000;
 
+  /** The names declared in all, at any depth, which bounds the types and their text. */
+  public static final int MAX_NAMES = 10_000;
+
   /** How deep subdocuments and arrays are followed; deeper ones are of unknown type. */
   public static final int MAX_DEPTH = 12;
 
@@ -48,7 +52,8 @@ public final class DocumentTypes {
   private static final String KEY = "_id";
 
   private final Table collection;
-  private final Members root = new Members(1, MAX_FIELDS, false);
+  private final Budget budget = new Budget();
+  private final Members root = new Members(1, MAX_FIELDS, false, budget);
 
   public DocumentTypes(Table collection) {
     this.collection = Objects.requireNonNull(collection, "collection");
@@ -69,9 +74,9 @@ public final class DocumentTypes {
     return root.objects;
   }
 
-  /** Whether fields were left out, as the documents had more than {@link #MAX_FIELDS} names. */
+  /** Whether names were left out, past {@link #MAX_FIELDS} or {@link #MAX_NAMES}. */
   public boolean cut() {
-    return root.left;
+    return budget.cut;
   }
 
   /**
@@ -79,7 +84,7 @@ public final class DocumentTypes {
    * comment given; {@code _id} is its key.
    */
   public TableType type(String comment) {
-    var fields = new ArrayList<TableType.Field>(root.members.size());
+    var fields = new ArrayList<TableType.Field>(root.byName.size());
     for (var member : root.members()) {
       var name = member.name();
       var column = new Column(
@@ -91,12 +96,29 @@ public final class DocumentTypes {
 
   // The BSON types a field held, as the tree names them, such as "string | null".
   private String described(ValueType.Member member) {
-    var slot = root.members.get(member.name());
+    var slot = root.byName.get(member.name());
     var names = new ArrayList<>(slot.values.kinds.keySet());
     if (slot.values.nulls) {
       names.add("null");
     }
     return String.join(" | ", names);
+  }
+
+  // The names still to be declared, and whether any was left out.
+  private static final class Budget {
+
+    int left = MAX_NAMES;
+    boolean cut;
+
+    // Takes a name, where one is left.
+    boolean take() {
+      if (left == 0) {
+        cut = true;
+        return false;
+      }
+      left--;
+      return true;
+    }
   }
 
   // The values seen at one place: a field of objects, or the elements of arrays. Each kind of
@@ -105,11 +127,13 @@ public final class DocumentTypes {
   private static final class Values {
 
     final int depth;
+    final Budget budget;
     final Map<String, Object> kinds = new LinkedHashMap<>();
     boolean nulls;
 
-    Values(int depth) {
+    Values(int depth, Budget budget) {
       this.depth = depth;
+      this.budget = budget;
     }
 
     void add(Object value) {
@@ -117,11 +141,12 @@ public final class DocumentTypes {
         case null -> nulls = true;
         case Document d
         when depth <= MAX_DEPTH ->
-          ((Members) kinds.computeIfAbsent(OBJECT, x -> new Members(depth + 1, MAX_MEMBERS, true)))
+          ((Members) kinds.computeIfAbsent(
+                  OBJECT, x -> new Members(depth + 1, MAX_MEMBERS, true, budget)))
               .add(d);
         case List<?> list
         when depth <= MAX_DEPTH -> {
-          var elements = (Values) kinds.computeIfAbsent(ARRAY, x -> new Values(depth + 1));
+          var elements = (Values) kinds.computeIfAbsent(ARRAY, x -> new Values(depth + 1, budget));
           list.forEach(elements::add);
         }
         default -> kinds.putIfAbsent(Bson.type(value), null);
@@ -155,7 +180,14 @@ public final class DocumentTypes {
       if (!any()) {
         return nulls ? ValueType.Basic.NULL : new ValueType.Unknown("");
       }
-      return nulls ? or(type(), ValueType.Basic.NULL) : type();
+      return nulls ? orNull(type()) : type();
+    }
+
+    private static ValueType orNull(ValueType type) {
+      var types = new LinkedHashSet<ValueType>();
+      types.add(type);
+      types.add(ValueType.Basic.NULL);
+      return flat(types);
     }
   }
 
@@ -166,15 +198,16 @@ public final class DocumentTypes {
     final int depth;
     final int bound;
     final boolean mapped; // whether more names than the bound make it a map, or are left out
-    final Map<String, Slot> members = new LinkedHashMap<>();
+    final Budget budget;
+    final Map<String, Slot> byName = new LinkedHashMap<>();
     long objects;
     Values map; // all values, once it is a map
-    boolean left; // whether names were left out
 
-    Members(int depth, int bound, boolean mapped) {
+    Members(int depth, int bound, boolean mapped, Budget budget) {
       this.depth = depth;
       this.bound = bound;
       this.mapped = mapped;
+      this.budget = budget;
     }
 
     void add(Document document) {
@@ -192,28 +225,37 @@ public final class DocumentTypes {
         map.add(value);
         return;
       }
-      var slot = members.get(name);
+      var slot = byName.get(name);
       if (slot == null) {
-        if (members.size() >= bound) {
-          if (!mapped) {
-            left = true;
-            return;
-          }
-          map = new Values(depth);
-          map.add(value);
+        slot = slot(value);
+        if (slot == null) {
           return;
         }
-        slot = new Slot(new Values(depth));
-        members.put(name, slot);
+        byName.put(name, slot);
       }
       slot.present++;
       slot.values.add(value);
     }
 
+    // A slot for a name not seen before; none where it is left out, or the members became a map,
+    // which took the value.
+    private Slot slot(Object value) {
+      if (byName.size() >= bound) {
+        if (!mapped) {
+          budget.cut = true;
+          return null;
+        }
+        map = new Values(depth, budget);
+        map.add(value);
+        return null;
+      }
+      return budget.take() ? new Slot(new Values(depth, budget)) : null;
+    }
+
     /** The members as they came, each optional where objects lacked it. */
     List<ValueType.Member> members() {
-      var list = new ArrayList<ValueType.Member>(members.size());
-      for (var entry : members.entrySet()) {
+      var list = new ArrayList<ValueType.Member>(byName.size());
+      for (var entry : byName.entrySet()) {
         var values = entry.getValue().values;
         list.add(new ValueType.Member(
             entry.getKey(),
@@ -231,7 +273,7 @@ public final class DocumentTypes {
       // The values of the names that came before it was taken for a map, and those after.
       var types = new LinkedHashSet<ValueType>();
       boolean nulls = map.nulls;
-      for (var slot : members.values()) {
+      for (var slot : byName.values()) {
         if (slot.values.any()) {
           types.add(slot.values.type());
         }
@@ -271,13 +313,6 @@ public final class DocumentTypes {
       return new ValueType.Unknown("");
     }
     return flat.size() == 1 ? flat.getFirst() : new ValueType.AnyOf(List.copyOf(flat));
-  }
-
-  private static ValueType or(ValueType type, ValueType other) {
-    var types = new LinkedHashSet<ValueType>();
-    types.add(type);
-    types.add(other);
-    return flat(types);
   }
 
   /** What a value of the BSON type, as {@link Bson#type} names it, is, whatever the language. */

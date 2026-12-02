@@ -3307,10 +3307,10 @@ final class FakeServers implements Servers {
         throw queryFailure(QueryException.Failure.OTHER);
       }
       var path = path(t);
-      var database = t.container().database();
+      var collectionDatabase = t.container().database();
       var all = reading(
           "sample " + path,
-          database,
+          collectionDatabase,
           Purpose.CATALOG,
           () -> documents.getOrDefault(path, List.of()));
       var docs = all.subList(0, (int) Math.min(size.orElse(Long.MAX_VALUE), all.size()));
@@ -3324,7 +3324,7 @@ final class FakeServers implements Servers {
           if (open && at < docs.size()) {
             int from = at;
             int to = Math.min(docs.size(), from + count);
-            reading("sample " + path + " " + from, database, Purpose.CATALOG, () -> {
+            reading("sample " + path + " " + from, collectionDatabase, Purpose.CATALOG, () -> {
               types.addAll(docs.subList(from, to));
               return to;
             });
@@ -3343,7 +3343,7 @@ final class FakeServers implements Servers {
         public void close() throws QueryException {
           if (open) {
             open = false;
-            reading("sample " + path + " close", database, Purpose.CATALOG, () -> true);
+            reading("sample " + path + " close", collectionDatabase, Purpose.CATALOG, () -> true);
           }
         }
       };

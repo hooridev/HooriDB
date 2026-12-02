@@ -145,6 +145,8 @@ class DocumentTypesTabTest {
     assertTrue(stopped.contains("role=button label=\"Refresh\""), stopped);
     assertFalse(text(app).contains("note"), text(app));
     assertFalse(tab(app).busy());
+    // The cursor of the sample it stopped is freed on its session.
+    assertTrue(c.servers.calls.contains("sample " + ORDERS + " close"), c.servers.calls.toString());
 
     // Read anew, to its end: the later documents' field comes in.
     c.run(app, "press role=button label=\"Refresh\"\nframe\n" + SETTLE + SETTLE);
