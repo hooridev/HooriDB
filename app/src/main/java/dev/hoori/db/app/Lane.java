@@ -87,6 +87,26 @@ final class Lane {
       char[] password,
       LoadedDriver driver,
       Duration timeout) {
+    open(servers, profile, password, driver, timeout, false);
+  }
+
+  /** As {@link #open}, with driver local-file loading turned off for AI agent sessions. */
+  void openForAgent(
+      Servers servers,
+      ConnectionProfile profile,
+      char[] password,
+      LoadedDriver driver,
+      Duration timeout) {
+    open(servers, profile, password, driver, timeout, true);
+  }
+
+  private void open(
+      Servers servers,
+      ConnectionProfile profile,
+      char[] password,
+      LoadedDriver driver,
+      Duration timeout,
+      boolean forAgent) {
     if (driver != null) {
       release = driver.hold();
     }
@@ -94,7 +114,9 @@ final class Lane {
     copy = given;
     opening = run(Priority.VIEW, () -> {
       try {
-        link = servers.open(profile, given, driver, timeout);
+        link = forAgent
+            ? servers.openForAgent(profile, given, driver, timeout)
+            : servers.open(profile, given, driver, timeout);
         return link;
       } catch (ConnectionException | RuntimeException e) {
         fail(e); // the calls behind it fail as it did

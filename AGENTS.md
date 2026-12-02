@@ -389,28 +389,40 @@ An MCP server for agents, off until Settings' Agents page turns it on, listens o
 `/mcp` on a port it keeps, for a bearer token of 256 bits in an owner-only `mcp-token` beside the
 workspace, refusing another host or an origin, a body over 1 MiB or read over 10 s and more than 16
 requests at once; it speaks MCP 2025-11-25 and the stateless 2026-07-28, and its tools, so far
-`open_session`, `end_session`, `list_connections`, `list_objects`, `describe` and `await_approval`,
-see only the connections whose profile sets Agents to Read only or Read and write (at most Read
-only for a read-only one), never their host, port, user or password. An agent session's first
-request for a connection places a card at the top of the Agents tab (with the waiting count in its
-title, a rail badge, a status-line count, and while HooriDB is in the background a desktop
-notification and taskbar attention, without bringing the tab forward or taking focus, and with
-Approve not bound to Enter) asking to use it; Approve connects
-it as the tree does (driver download and password dialog included) and lets the session browse its
-SQL catalog on the tree's read-only lanes (`list_objects` for databases, schemas, tables and views;
-`describe` for columns, foreign keys and indexes), while Reject returns an error with an optional
-one-line reason unsent. At most one request per session waits or runs, a waiting approval holds no
-lane, connection or background task and expires after 10 minutes, calls answer within ~50 s with
-their outcome or `pending (request n)` for `await_approval` (whose retries return the same outcome
-once), 2025-11-25 `notifications/cancelled` withdraws a waiting request or cancels a running read,
-and lowering a connection's Agents, Disconnect, a change of where it connects (anything but
-its color or a raised Agents) or deletion pauses and revokes it
-across all sessions, rejecting waiting requests unsent. The Agents tab (at most one, opened or
-raised by the rail's Agents button, the status line and the desktop notification, and not kept across
-restarts) and the status line show
-the server, waiting cards and agent sessions, which end by `end_session`, by a 2025-11-25 `DELETE`,
-by End, after 10 minutes idle with no waiting request, and when the server is turned off or the token
-regenerated.
+`open_session`, `end_session`, `list_connections`, `list_objects`, `describe`, `query` and
+`await_approval`, see only the connections whose profile sets Agents to Read only or Read and write
+(at most Read only for a read-only one), never their host, port, user or password. An agent
+session's first request for a connection places a card at the top of the Agents tab (with the
+waiting count in its title, a rail badge, a status-line count, and while HooriDB is in the
+background a desktop notification and taskbar attention, without bringing the tab forward or taking
+focus, and with Approve not bound to Enter) asking to use it; Approve connects it as the tree does
+(driver download and password dialog included) and lets the session browse its SQL catalog on the
+tree's read-only lanes (`list_objects` for databases, schemas, tables and views; `describe` for
+columns, foreign keys and indexes), while Reject returns an error with an optional one-line reason
+unsent. `query` accepts one plain-read SQL statement (`Reads.single`, `Reads.plain`; `USE`, `SET`,
+transaction control and writes refused unsent) and runs it on a read-only lane of the agent
+session's own (per database where the server needs one, opened with local-file loading off, as
+MariaDB Connector/J's `allowLocalInfile=false`, and closed bounded with failures to the notices on
+session end, revocation, server off and Exit) through `Execution` with `readOnly` and
+`Purpose.AGENT` in a transaction rolled back at its end (closing and replacing the lane where
+rollback fails), bounded to 100 rows by default (at most 1,000), 1,000 characters per cell, 256 KiB
+per response enforced while building and 60 s per statement, with truncated cursors closed and
+marked, exact numbers beyond a double as strings, moments in ISO 8601 and binary as hex; every read
+asks on a card showing its colored SQL, classifier warnings, repeat notice where the same statement
+ran earlier in the session, a reminder that a function a `SELECT` calls may still act and "Allow
+reads of this connection for this session", which ends with the session or revocation. At most one
+request per session waits or runs, a waiting approval holds no lane, connection or background task
+and expires after 10 minutes, calls answer within ~50 s with their outcome or `pending (request n)`
+for `await_approval` (whose retries return the same outcome once), 2025-11-25
+`notifications/cancelled` withdraws a waiting request or cancels a running read, and lowering a
+connection's Agents, Disconnect, a change of where it connects (anything but its color or a raised
+Agents) or deletion pauses and revokes it across all sessions, rejecting waiting requests unsent.
+The Agents tab (at most one, opened or raised by the rail's Agents button, the status line and the
+desktop notification, and not kept across restarts) and the status line show the server, waiting
+cards and agent sessions, each with its read grants, its password-masked action history and a
+read-only grid of the rows sent to the agent for its last 20 row-returning actions kept in memory
+until the session ends, which ends by `end_session`, by a 2025-11-25 `DELETE`, by End, after 10
+minutes idle with no waiting request, and when the server is turned off or the token regenerated.
 
 - Later home: https://db.hoori.dev
 - License: MIT, as rethinkj UI's and rethinkj Updater's ([LICENSE](LICENSE)). The bundle carries it
@@ -781,11 +793,15 @@ start, not fixed in a review round after it:
   `State.shown()`, which `main` hands the window's `onShown`, stands for the first frame shown,
   which confirms an update.
 - The MCP server is tested in core over a socket on a free port with `java.net.http`
-  (`McpServerTest`, both revisions, the HTTP checks and the tools; `TokenStoreTest`), and in the app
-  against `FakeServers` and `FakeDrivers` (`AgentsTest`): both without a socket by handing requests
-  to `Agents`'s dispatcher with a clock of the test's (approvals, SQL catalog reads, rejection,
-  expiry, cancellation and revocation) and over a real `McpServer` socket on a free port exercising
-  the posted path and wait bound.
+  (`McpServerTest`, both revisions, the HTTP checks and the tools; `TokenStoreTest`;
+  `AgentQueryTest`, validation, JSON value rendering and limits; `AgentQueryServerTest` against
+  each SQL `TestServer`, refusing writes, rolling back session settings and blocking
+  `LOAD DATA LOCAL` at the driver), and in the app against `FakeServers` and `FakeDrivers`
+  (`AgentsTest`): both without a socket by handing requests to `Agents`'s dispatcher with a clock
+  of the test's (approvals, SQL catalog reads, SQL `query` on read-only lanes of its own with read
+  grants, refusals, limits, `Purpose.AGENT` logging, action history and read-only grid, rollback
+  failures, timeouts, rejection, expiry, cancellation and revocation) and over a real `McpServer`
+  socket on a free port exercising the posted path and wait bound.
 - MongoDB has no made-up server that runs statements: core's `TestServer` of MongoDB, in Docker with
   the sample of `sample-schema/mongodb.js`, serves core's `DocumentConnectorServerTest`,
   `DocumentSessionServerTest` and `DocumentRunServerTest`, and the app's `DocumentsServerTest`,

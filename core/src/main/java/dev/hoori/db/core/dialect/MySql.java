@@ -252,6 +252,11 @@ public final class MySql extends MySqlFamily {
     }
 
     @Override
+    public Map<String, String> noLocalFiles() {
+      return Map.of("allowLoadLocalInfile", "false");
+    }
+
+    @Override
     public Map<String, String> timeouts(Duration timeout) {
       var millis = String.valueOf(Math.max(1, timeout.toMillis()));
       return Map.of("connectTimeout", millis, "socketTimeout", millis);

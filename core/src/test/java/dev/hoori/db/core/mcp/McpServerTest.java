@@ -154,6 +154,27 @@ class McpServerTest {
     }
 
     @Override
+    public ToolResult query(
+        String session,
+        String connection,
+        String database,
+        String statement,
+        int maxRows,
+        String transportSessionId,
+        String transportRequestId) {
+      var obj = McpProtocol.newObject()
+          .put("session", session)
+          .put("connection", connection)
+          .put("statement", statement)
+          .put("maxRows", maxRows)
+          .put("requestId", transportRequestId);
+      if (database != null) {
+        obj.put("database", database);
+      }
+      return ToolResult.ok(obj);
+    }
+
+    @Override
     public ToolResult awaitApproval(
         String session, int request, String transportSessionId, String transportRequestId) {
       return ToolResult.ok(McpProtocol.newObject()
@@ -257,6 +278,7 @@ class McpServerTest {
               "list_connections",
               "list_objects",
               "describe",
+              "query",
               "await_approval"),
           toolNames(json(list).at("/result/tools")));
 
@@ -393,6 +415,7 @@ class McpServerTest {
               "list_connections",
               "list_objects",
               "describe",
+              "query",
               "await_approval"),
           toolNames(lJson.at("/result/tools")));
 
@@ -439,6 +462,79 @@ class McpServerTest {
       assertEquals(200, described.statusCode());
       assertEquals(
           "orders", json(described).at("/result/structuredContent/table").stringValue());
+
+      var queriedDefault = post(uri, modernHeaders("tools/call", "query"), """
+          {
+            "jsonrpc": "2.0",
+            "id": "q-1",
+            "method": "tools/call",
+            "params": {
+              "name": "query",
+              "arguments": {
+                "session": "s1",
+                "connection": "c1",
+                "database": "shop",
+                "statement": "SELECT 1"
+              },
+              "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}
+              }
+            }
+          }""");
+      assertEquals(200, queriedDefault.statusCode());
+      assertEquals(
+          100, json(queriedDefault).at("/result/structuredContent/maxRows").intValue());
+      assertEquals(
+          "SELECT 1",
+          json(queriedDefault).at("/result/structuredContent/statement").stringValue());
+
+      var queriedBounded = post(uri, modernHeaders("tools/call", "query"), """
+          {
+            "jsonrpc": "2.0",
+            "id": "q-2",
+            "method": "tools/call",
+            "params": {
+              "name": "query",
+              "arguments": {
+                "session": "s1",
+                "connection": "c1",
+                "statement": "SELECT 1",
+                "max_rows": 500
+              },
+              "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}
+              }
+            }
+          }""");
+      assertEquals(200, queriedBounded.statusCode());
+      assertEquals(
+          500, json(queriedBounded).at("/result/structuredContent/maxRows").intValue());
+
+      for (var badMax : List.of("0", "1001", "10.5", "\"50\"")) {
+        var badQuery = post(uri, modernHeaders("tools/call", "query"), """
+            {
+              "jsonrpc": "2.0",
+              "id": "q-bad",
+              "method": "tools/call",
+              "params": {
+                "name": "query",
+                "arguments": {
+                  "session": "s1",
+                  "connection": "c1",
+                  "statement": "SELECT 1",
+                  "max_rows": %s
+                },
+                "_meta": {
+                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {}
+                }
+              }
+            }""".formatted(badMax));
+        assertEquals(
+            McpProtocol.INVALID_PARAMS, json(badQuery).at("/error/code").intValue());
+      }
 
       var awaited = post(uri, modernHeaders("tools/call", "await_approval"), """
           {
@@ -819,6 +915,18 @@ class McpServerTest {
           String database,
           String schema,
           String table,
+          String transportSessionId,
+          String transportRequestId) {
+        return ToolResult.error("unused");
+      }
+
+      @Override
+      public ToolResult query(
+          String session,
+          String connection,
+          String database,
+          String statement,
+          int maxRows,
           String transportSessionId,
           String transportRequestId) {
         return ToolResult.error("unused");

@@ -40,6 +40,7 @@ public final class McpProtocol {
   public static final String TOOL_LIST_CONNECTIONS = "list_connections";
   public static final String TOOL_LIST_OBJECTS = "list_objects";
   public static final String TOOL_DESCRIBE = "describe";
+  public static final String TOOL_QUERY = "query";
   public static final String TOOL_AWAIT_APPROVAL = "await_approval";
 
   public static final int PARSE_ERROR = -32700;
@@ -82,6 +83,8 @@ public final class McpProtocol {
   private static final String FIELD_DATABASE = "database";
   private static final String FIELD_SCHEMA = "schema";
   private static final String FIELD_TABLE = "table";
+  private static final String FIELD_STATEMENT = "statement";
+  private static final String FIELD_MAX_ROWS = "max_rows";
   private static final String FIELD_REQUEST = "request";
   private static final String FIELD_REQUIRED = "required";
   private static final String TYPE_OBJECT = "object";
@@ -103,12 +106,15 @@ public final class McpProtocol {
       "Call open_session to obtain a session handle before calling session-scoped tools, and"
           + " end_session when finished. Sessions expire after 10 minutes with no call and no"
           + " waiting request, and up to 4 sessions may be open at once. Call list_connections to"
-          + " see exposed connections, then list_objects and describe to browse SQL catalogs. The"
-          + " first request for a connection in a session asks the user to approve using it in"
-          + " HooriDB; at most one request per session waits or runs at a time. A call answers"
-          + " within ~50 seconds with its outcome or 'pending (request n)'; call await_approval"
-          + " with that request number to wait for or retrieve the outcome (waiting requests"
-          + " expire after 10 minutes).";
+          + " see exposed connections, list_objects and describe to browse SQL catalogs, and query"
+          + " to run a single plain-read SQL statement on a read-only session in a rolled-back"
+          + " transaction (100 rows default, up to 1,000; 1,000 chars per cell; 256 KiB per"
+          + " response; 60 s timeout). The first request for a connection, and each query unless"
+          + " the user grants session reads for that connection, asks for approval in HooriDB; at"
+          + " most one request per session waits or runs at a time. A call answers within ~50"
+          + " seconds with its outcome or 'pending (request n)'; call await_approval with that"
+          + " request number to wait for or retrieve the outcome (waiting requests expire after 10"
+          + " minutes).";
 
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final HexFormat HEX = HexFormat.of();
@@ -477,6 +483,16 @@ public final class McpProtocol {
             requiredString(args, FIELD_TABLE),
             transportSessionId,
             transportRequestId);
+      case TOOL_QUERY ->
+        tools.query(
+            requiredString(args, FIELD_SESSION),
+            requiredString(args, FIELD_CONNECTION),
+            optionalString(args, FIELD_DATABASE),
+            requiredString(args, FIELD_STATEMENT),
+            optionalBoundedInt(
+                args, FIELD_MAX_ROWS, AgentQuery.DEFAULT_MAX_ROWS, 1, AgentQuery.MAX_ROWS_LIMIT),
+            transportSessionId,
+            transportRequestId);
       case TOOL_AWAIT_APPROVAL ->
         tools.awaitApproval(
             requiredString(args, FIELD_SESSION),
@@ -511,14 +527,32 @@ public final class McpProtocol {
     if (node == null || node.isNull()) {
       throw new IllegalArgumentException("Missing required argument '" + field + "'");
     }
-    // 7.0 is the integer 7 to JSON Schema; 7.5 is not.
+    return exactIntInRange(node, field, 1, Integer.MAX_VALUE);
+  }
+
+  private static int optionalBoundedInt(
+      ObjectNode args, String field, int fallback, int min, int max) {
+    var node = args.get(field);
+    if (node == null || node.isNull()) {
+      return fallback;
+    }
+    return exactIntInRange(node, field, min, max);
+  }
+
+  // 7.0 is the integer 7 to JSON Schema; 7.5 is not.
+  private static int exactIntInRange(JsonNode node, String field, int min, int max) {
     if (!node.isNumber()
         || node.decimalValue().stripTrailingZeros().scale() > 0
-        || !node.canConvertToInt()
-        || node.intValue() < 1) {
-      throw new IllegalArgumentException("Argument '" + field + "' must be a positive integer");
+        || !node.canConvertToInt()) {
+      throw new IllegalArgumentException(
+          "Argument '" + field + "' must be an integer between " + min + " and " + max);
     }
-    return node.intValue();
+    int value = node.intValue();
+    if (value < min || value > max) {
+      throw new IllegalArgumentException(
+          "Argument '" + field + "' must be between " + min + " and " + max);
+    }
+    return value;
   }
 
   // What server/discover and tools/list give changes with HooriDB's version alone; a client keeps
@@ -553,6 +587,7 @@ public final class McpProtocol {
     list.add(listConnectionsTool());
     list.add(listObjectsTool());
     list.add(describeTool());
+    list.add(queryTool());
     list.add(awaitApprovalTool());
     if (modern) {
       result.putObject(FIELD_META).set(META_SERVER_INFO, serverInfo());
@@ -714,6 +749,60 @@ public final class McpProtocol {
         .add(FIELD_CONNECTION)
         .add(FIELD_DATABASE)
         .add(FIELD_TABLE);
+    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
+    return tool;
+  }
+
+  private static ObjectNode queryTool() {
+    var tool = MAPPER.createObjectNode();
+    tool.put(FIELD_NAME, TOOL_QUERY);
+    tool.put(
+        FIELD_DESCRIPTION,
+        "Runs a single plain-read SQL statement (SELECT, SHOW, VALUES, TABLE, or WITH of them"
+            + " without INTO) on a read-only session of this agent session, inside a transaction"
+            + " rolled back when it ends. USE, SET, transaction control, writes, and multiple"
+            + " statements are refused unsent. Every query asks the user in HooriDB for approval"
+            + " unless the user grants reads of this connection for the session. Returns columns,"
+            + " rows, rowCount, and truncated (default 100 rows, max 1,000; cells cut at 1,000"
+            + " chars; 256 KiB response limit; 60 s timeout; exact numbers outside IEEE 754 double"
+            + " precision as strings, moments as ISO 8601, binary as hex). At most one request per"
+            + " session may wait or run at a time; if still waiting after ~50 s, returns 'pending"
+            + " (request n)' so you can call await_approval.");
+    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
+    schema.put(FIELD_TYPE, TYPE_OBJECT);
+    var props = schema.putObject(FIELD_PROPERTIES);
+    props
+        .putObject(FIELD_SESSION)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(FIELD_DESCRIPTION, DESC_SESSION);
+    props
+        .putObject(FIELD_CONNECTION)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(FIELD_DESCRIPTION, DESC_CONNECTION);
+    props
+        .putObject(FIELD_DATABASE)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(
+            FIELD_DESCRIPTION,
+            "Optional database name to run the query against. Defaults to the connection's"
+                + " database.");
+    props
+        .putObject(FIELD_STATEMENT)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(FIELD_DESCRIPTION, "A single plain-read SQL statement to run.");
+    props
+        .putObject(FIELD_MAX_ROWS)
+        .put(FIELD_TYPE, TYPE_INTEGER)
+        .put("minimum", 1)
+        .put("maximum", AgentQuery.MAX_ROWS_LIMIT)
+        .put(
+            FIELD_DESCRIPTION,
+            "Optional maximum number of rows to return (default "
+                + AgentQuery.DEFAULT_MAX_ROWS
+                + ", maximum "
+                + AgentQuery.MAX_ROWS_LIMIT
+                + ").");
+    schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION).add(FIELD_CONNECTION).add(FIELD_STATEMENT);
     schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
     return tool;
   }

@@ -75,17 +75,17 @@ public record Failure(
     return of(Kind.CANCELLED, "");
   }
 
-  static Failure connectionLost() {
+  public static Failure connectionLost() {
     return of(Kind.CONNECTION_LOST, "");
   }
 
   // A failure of HooriDB's own words, without any of the server's parts.
-  static Failure of(Kind kind, String message) {
+  public static Failure of(Kind kind, String message) {
     return new Failure(kind, message, "", 0, 0, "", 0, 0, "", "", "", "");
   }
 
   /** The failure that the driver's exception means, from a statement that was not cancelled. */
-  static Failure of(Connection connection, Provider provider, Throwable thrown) {
+  public static Failure of(Connection connection, Provider provider, Throwable thrown) {
     var message = thrown.getMessage() == null ? thrown.getClass().getName() : thrown.getMessage();
     if (!(thrown instanceof SQLException e)) {
       return of(Kind.OTHER, message);

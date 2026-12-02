@@ -51,6 +51,7 @@ import dev.hoori.db.core.find.Hits;
 import dev.hoori.db.core.find.Search;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
+import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.monitor.DocumentMonitor;
 import dev.hoori.db.core.monitor.Monitor;
 import dev.hoori.db.core.monitor.SqlMonitor;
@@ -87,24 +88,48 @@ interface Servers {
    * Through the driver to the real server: with {@link Connector} and {@link Catalog} to one of
    * SQL, with {@link DocumentConnector} and a {@link DocumentSession} to one of documents.
    */
-  Servers SERVER = (profile, password, driver, timeout) -> {
-    if (driver.documents()) {
-      var opened = DocumentConnector.open(profile, password, driver, timeout);
-      var session =
-          new DocumentSession(opened.client(), profile.provider().documents(), profile.readOnly());
-      return Documents.of(
-          session,
+  Servers SERVER = new Servers() {
+    @Override
+    public Link open(
+        ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
+        throws ConnectionException {
+      return connect(profile, password, driver, timeout, false);
+    }
+
+    @Override
+    public Link openForAgent(
+        ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
+        throws ConnectionException {
+      return connect(profile, password, driver, timeout, true);
+    }
+
+    private Link connect(
+        ConnectionProfile profile,
+        char[] password,
+        LoadedDriver driver,
+        Duration timeout,
+        boolean forAgent)
+        throws ConnectionException {
+      if (driver.documents()) {
+        var opened = DocumentConnector.open(profile, password, driver, timeout);
+        var session = new DocumentSession(
+            opened.client(), profile.provider().documents(), profile.readOnly());
+        return Documents.of(
+            session,
+            opened.server().parsed(),
+            opened.database(),
+            profile.provider().documents().defaultDatabase());
+      }
+      var opened = forAgent
+          ? Connector.openForAgent(profile, password, driver, timeout)
+          : Connector.open(profile, password, driver, timeout);
+      return Real.of(
+          opened.connection(),
+          profile.provider(),
           opened.server().parsed(),
           opened.database(),
-          profile.provider().documents().defaultDatabase());
+          profile.readOnly());
     }
-    var opened = Connector.open(profile, password, driver, timeout);
-    return Real.of(
-        opened.connection(),
-        profile.provider(),
-        opened.server().parsed(),
-        opened.database(),
-        profile.readOnly());
   };
 
   String GONE = "The connection was lost or given up: nothing more is sent on it.";
@@ -112,6 +137,16 @@ interface Servers {
   /** Opens a connection to the profile's server and database. */
   Link open(ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
       throws ConnectionException;
+
+  /**
+   * Opens a connection for an AI agent session, with the driver's loading of local files disabled
+   * where the provider supports it.
+   */
+  default Link openForAgent(
+      ConnectionProfile profile, char[] password, LoadedDriver driver, Duration timeout)
+      throws ConnectionException {
+    return open(profile, password, driver, timeout);
+  }
 
   /** An open connection. It serves one call at a time. */
   interface Link {
@@ -286,6 +321,25 @@ interface Servers {
      *     reported lost
      */
     Run run(String sql) throws QueryException;
+
+    /**
+     * As {@link #run(String)}, logged under {@code purpose}.
+     *
+     * @throws QueryException {@link QueryException.Failure#CONNECTION_LOST} on a link that core
+     *     reported lost
+     */
+    default Run run(String sql, Purpose purpose) throws QueryException {
+      return run(sql);
+    }
+
+    /**
+     * Runs one plain-read SQL statement for an AI agent, inside a transaction rolled back at its
+     * end, as {@link AgentQuery#run} does.
+     */
+    default AgentQuery.Outcome agentQuery(String sql, int maxRows) throws QueryException {
+      throw QueryException.of(
+          QueryException.Failure.OTHER, "This server does not take SQL agent queries");
+    }
 
     /**
      * A statement to run with the values bound to its {@code ?} in order, null for NULL, as {@link
@@ -1145,9 +1199,25 @@ interface Servers {
     }
 
     @Override
+    public Run run(String sql, Purpose purpose) throws QueryException {
+      usable();
+      return running(new Execution(connection, provider, sql, List.of(), readOnly, purpose));
+    }
+
+    @Override
     public Run run(String sql, List<String> values) throws QueryException {
       usable();
       return running(new Execution(connection, provider, sql, values, readOnly, Purpose.STATEMENT));
+    }
+
+    @Override
+    public AgentQuery.Outcome agentQuery(String sql, int maxRows) throws QueryException {
+      usable();
+      var outcome = AgentQuery.run(connection, provider, sql, maxRows);
+      if (outcome.connectionLost()) {
+        gone.set(true);
+      }
+      return outcome;
     }
 
     // The execution as the statement open on the link until it is over.
