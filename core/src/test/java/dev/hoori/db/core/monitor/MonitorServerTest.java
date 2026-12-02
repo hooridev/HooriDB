@@ -104,22 +104,6 @@ class MonitorServerTest {
     }
   }
 
-  private static ServerSession with(ServerSession s, String started, String operation) {
-    return new ServerSession(
-        s.id(),
-        operation,
-        started,
-        s.own(),
-        s.endable(),
-        s.user(),
-        s.client(),
-        s.database(),
-        s.state(),
-        s.statement(),
-        s.elapsed(),
-        s.waiting());
-  }
-
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void theOwnSessionIsNeitherCancelledNorEnded(Provider provider) throws Exception {
