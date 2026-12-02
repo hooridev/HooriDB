@@ -5,7 +5,8 @@ import java.util.UUID;
 /**
  * What a tab holds: the rows of a table, a console's statements and their results, a server's
  * monitor, a comparison of two tables' rows, a routine's source, a view's definition, a search of
- * a database or schema, a copy of tables, the TypeScript types of tables, or an ER diagram.
+ * a database or schema, a copy of tables, the TypeScript types of tables, an ER diagram, or MCP
+ * agents.
  */
 sealed interface Tab
     permits TableTab,
@@ -17,7 +18,8 @@ sealed interface Tab
         FindTab,
         TransferTab,
         TypesTab,
-        DiagramTab {
+        DiagramTab,
+        AgentsTab {
 
   /** The tab was closed: what it has under way ends, and nothing of it arrives any more. */
   void close();

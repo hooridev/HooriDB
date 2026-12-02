@@ -814,6 +814,7 @@ final class State {
     // sessions; its tabs take it.
     boolean keepConnected = old != null
         && old.withColor(profile.color()).withAgentAccess(profile.agentAccess()).equals(profile);
+    agents.profileChanged(old, profile, keepConnected);
     if (!keepConnected || !catalog.active(profile.id())) {
       catalog.drop(this, profile.id()); // what failed before the change is out of date
     }
@@ -1006,6 +1007,7 @@ final class State {
 
   /** Its password is out of the keyring: the connection goes, with its tabs and its history. */
   void discard(ConnectionProfile profile) {
+    agents.revoke(profile.id(), "The connection was deleted.");
     forgetPassword(profile.id());
     catalog.drop(this, profile.id());
     closeTabs(profile.id()); // its consoles, and with them their texts
@@ -2423,10 +2425,12 @@ final class State {
   /** The connection could not be connected: its consoles that waited for it say so. */
   void unconnected(UUID id) {
     consoles(id).forEach(ConsoleTab::unconnected);
+    agents.unconnected(this, id);
   }
 
   /** The connection connected anew: its tabs read again what they showed, its consoles run. */
   void connected(UUID id) {
+    agents.connected(this, id);
     for (var tab : tables(id)) {
       if (tab.atStake()) {
         tab.reconnected(this);

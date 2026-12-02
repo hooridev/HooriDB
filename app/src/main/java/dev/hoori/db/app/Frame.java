@@ -89,7 +89,7 @@ final class Frame {
     closePalette(s, main, modal);
     List<Menu.Item> menus = menus(s, main, modal);
     El catalog = catalog(s, modal).key("catalog").label("Catalog");
-    El tabs = tabs(s, main, s.app).key("tabs");
+    El tabs = tabs(s, main, s.app, modal).key("tabs");
     El root = col()
         .wFull()
         .hFull()
@@ -109,7 +109,7 @@ final class Frame {
             .child(rail(s, modal))
             .child(s.statements
                 .panel
-                .around(s, sidebar(s, catalog, tabs, modal))
+                .around(s, sidebar(s, catalog, tabs))
                 .grow(1)
                 .padding(0, t.space().m(), t.space().m(), 0)))
         .child(StatusBar.statusBar(
@@ -218,7 +218,7 @@ final class Frame {
   }
 
   /** The tabs of a window, each with its content; the main window's empty one says what goes in. */
-  private static El tabs(State s, TabGroups.Group<Tab> group, App<State> app) {
+  private static El tabs(State s, TabGroups.Group<Tab> group, App<State> app, boolean modal) {
     return s.tabs.tabs(
         group.frame(),
         tab -> switch (tab) {
@@ -289,6 +289,7 @@ final class Frame {
                 .icon(Symbol.SHAPES)
                 .hue(ConnectionColors.hue(s.color(x.id)))
                 .busy(x.busy());
+          case AgentsTab x -> new Tabs.Tab(x.tabTitle(s)).icon(Symbol.PLUG_CONNECTED);
         },
         tab -> switch (tab) {
           case null -> group == s.tabs.main().active() ? welcome(s, group) : null;
@@ -302,6 +303,7 @@ final class Frame {
           case FindTab x -> x.view(s, app);
           case TypesTab x -> x.view(s, app);
           case DiagramTab x -> x.view(s);
+          case AgentsTab x -> x.view(s, modal);
         });
   }
 
@@ -466,6 +468,7 @@ final class Frame {
       case FindTab x -> s.title(x);
       case TypesTab x -> s.title(x);
       case DiagramTab x -> x.tabTitle(s);
+      case AgentsTab x -> x.tabTitle(s);
     };
   }
 
@@ -473,7 +476,6 @@ final class Frame {
   static El window(State s, TabGroups.Group<Tab> group) {
     Theme t = Theme.CURRENT.get();
     App<State> app = app(s, group);
-    El tabs = tabs(s, group, app).key("tabs");
     // What a console of this window asked for, such as a password.
     El asked = s.catalog.dialog(s, group);
     // What its console asks about what may be open in it.
@@ -481,6 +483,7 @@ final class Frame {
     El confirmation = asked == null && question == null ? confirmation(s, group) : null;
     // The menus' commands without the bar, acting on this window's tabs.
     boolean modal = asks(s, group);
+    El tabs = tabs(s, group, app, modal).key("tabs");
     List<Menu.Item> menus = menus(s, group, modal);
     closePalette(s, group, modal);
     return col()
@@ -522,6 +525,7 @@ final class Frame {
       case FindTab x -> x.id;
       case TypesTab x -> x.id;
       case DiagramTab x -> x.id;
+      case AgentsTab _ -> null;
     };
   }
 
@@ -660,7 +664,7 @@ final class Frame {
    * question, a DML preview, what its console in front asks before a statement or its History, or
    * what the catalog asks there.
    */
-  private static boolean asks(State s, TabGroups.Group<Tab> group) {
+  static boolean asks(State s, TabGroups.Group<Tab> group) {
     return questioned(s, group) != null
         || group.activeTab() instanceof TableTab table
             && (table.preview != null || table.documentDialog != null || table.conditions.open)
@@ -672,6 +676,21 @@ final class Frame {
         || group.activeTab() instanceof TransferTab transfer && transfer.dropping != null
         || group.activeTab() instanceof RoutineTab routine && routine.asked != null
         || s.catalog.asks(s, group);
+  }
+
+  /**
+   * Whether the window of the group shows a question or dialog that its active tab must not leave:
+   * its tab's and, for the main window, those the main window shows over all its tabs.
+   */
+  static boolean waits(State s, TabGroups.Group<Tab> group) {
+    if (asks(s, group)) {
+      return true;
+    }
+    return group == s.tabs.main().active()
+        && (ownDialog(s)
+            || s.dialogs.driverList != null
+            || s.dialogs.export != null
+            || s.catalog.dialog(s, group) != null);
   }
 
   /**
@@ -782,15 +801,13 @@ final class Frame {
 
   static final int NOTICES_PANEL = 1;
 
-  static final int AGENTS_PANEL = 2;
-
   /** The notices' panel, its title and the rail's item that opens it. */
   private static final String NOTICES = "Notices";
 
   /**
-   * The rail along the main window's left edge: Workspace, Notices and Agents, which open in the
-   * sidebar, and the settings at its bottom. The statement log stays in the status line, which
-   * shows whether it is open.
+   * The rail along the main window's left edge: Workspace and Notices, which open in the sidebar,
+   * Agents, which opens or raises the Agents tab, and the settings at its bottom. The statement
+   * log stays in the status line, which shows whether it is open.
    */
   private static El rail(State s, boolean modal) {
     var notices = Rail.item(Symbol.ALERT, NOTICES);
@@ -803,7 +820,11 @@ final class Frame {
             s.rail,
             "Tool windows",
             Side.LEFT,
-            List.of(Rail.item(Symbol.DATABASE, WORKSPACE), notices, s.agents.railItem()),
+            List.of(
+                Rail.item(Symbol.DATABASE, WORKSPACE),
+                notices,
+                Rail.separator(),
+                s.agents.railAction(s, modal)),
             List.of(Rail.action(
                 Symbol.SETTINGS,
                 "Settings",
@@ -815,11 +836,10 @@ final class Frame {
   }
 
   /** The tabs, beside the sidebar's open panel, if one is. */
-  private static El sidebar(State s, El catalog, El tabs, boolean modal) {
+  private static El sidebar(State s, El catalog, El tabs) {
     El panel = switch (s.panel) {
       case WORKSPACE_PANEL -> catalog;
       case NOTICES_PANEL -> noticesPanel(s);
-      case AGENTS_PANEL -> s.agents.panel(s, modal);
       default -> null;
     };
     if (panel == null) {
