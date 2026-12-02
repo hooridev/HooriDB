@@ -14,6 +14,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # Google's mirror of Central first, and more retries where Central answers 429 (see the file).
+  MAVEN_ARGS: --global-settings .github/maven-settings.xml -Daether.connector.http.retryHandler.count=8
+
 jobs:
   verify:
     runs-on: ubuntu-24.04
