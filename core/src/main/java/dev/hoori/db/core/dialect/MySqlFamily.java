@@ -8,6 +8,8 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.monitor.ServerSession;
+import dev.hoori.db.core.types.MySqlFamilyTypes;
+import dev.hoori.db.core.types.TypesDialect;
 import java.io.Reader;
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -33,6 +35,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
   private final CatalogDialect catalog;
   private final ErrorDialect errors = new Errors();
   private final TransferDialect transfer = new Transfer();
+  private final TypesDialect types = new MySqlFamilyTypes();
   private final ClientDialect client = new Client();
   private final FindDialect find = new Find();
 
@@ -225,6 +228,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
   @Override
   public FindDialect find() {
     return find;
+  }
+
+  @Override
+  public TypesDialect types() {
+    return types;
   }
 
   static final class Errors implements ErrorDialect {

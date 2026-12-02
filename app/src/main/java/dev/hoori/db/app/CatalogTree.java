@@ -37,6 +37,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -1839,6 +1840,7 @@ final class CatalogTree {
     items.add(copy);
     items.add(Menu.separator());
     items.add(exportItem(s, connected, n.id(), table.container(), table));
+    items.add(typesItem(s, connected, n.id(), table.container(), Optional.of(table)));
     items.add(Menu.item(
             IMPORT,
             connected && table.kind() == Table.Kind.TABLE
@@ -1879,6 +1881,15 @@ final class CatalogTree {
       State s, boolean connected, UUID id, Container container, Table table) {
     return Menu.item(EXPORT, connected ? () -> s.openDataExport(id, container, table) : null)
         .icon(Symbol.ARROW_EXPORT_LTR);
+  }
+
+  /** TypeScript types of the container's tables and views, or of the one given, in the main window. */
+  private static Menu.Item typesItem(
+      State s, boolean connected, UUID id, Container container, Optional<Table> table) {
+    return Menu.item(
+            TypesTab.TITLE,
+            connected ? () -> s.openTypes(id, container, table, s.tabs.main().active()) : null)
+        .icon(Symbol.BRACES);
   }
 
   /** Whether the connection's tables are written to files and read from them: those of SQL. */
@@ -2064,6 +2075,10 @@ final class CatalogTree {
       items.add(data);
     }
     items.add(copyTables(s, id, container));
+    // Of a schema, or of a database where the server has no schemas.
+    if (container instanceof Schema || !s.catalog.schemas(id)) {
+      items.add(typesItem(s, connected, id, container, Optional.empty()));
+    }
     items.add(Menu.item(
             "New view…", connected && !profile.readOnly() ? () -> s.newView(id, container) : null)
         .icon(Symbol.EYE));

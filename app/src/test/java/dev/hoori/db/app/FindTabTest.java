@@ -504,6 +504,13 @@ class FindTabTest {
     // The source's database, and the schema it took.
     var schema = new Schema(new Database("shop", false), copy.source.schema, false);
     assertEquals(new State.FindScope(SHOP.id(), schema), scope(app));
+    c.run(app, menu("public", TypesTabTest.TYPES) + SETTLE + INVENTORY_ROW);
+    assertTrue(main.active().activeTab() instanceof TypesTab);
+    assertEquals(new State.FindScope(SHOP.id(), PUBLIC), scope(app));
+    // A connection that is not connected has none.
+    c.run(app, menu("shop-prod", "Disconnect") + SETTLE + INVENTORY_ROW);
+    assertTrue(main.active().activeTab() instanceof TypesTab);
+    assertNull(scope(app));
   }
 
   @Test

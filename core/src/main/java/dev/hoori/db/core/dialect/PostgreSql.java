@@ -39,6 +39,8 @@ import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.monitor.ServerSession;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
+import dev.hoori.db.core.types.PostgreSqlTypes;
+import dev.hoori.db.core.types.TypesDialect;
 import java.io.IOException;
 import java.io.Reader;
 import java.lang.reflect.InvocationTargetException;
@@ -88,6 +90,7 @@ public final class PostgreSql implements Dialect {
   private final MonitorDialect monitor = new Monitor();
   private final TransferDialect transfer = new Transfer();
   private final FindDialect find = new Find();
+  private final TypesDialect types = new PostgreSqlTypes();
 
   private PostgreSql() {}
 
@@ -284,6 +287,11 @@ public final class PostgreSql implements Dialect {
   @Override
   public DumpDialect dump() {
     return dump;
+  }
+
+  @Override
+  public TypesDialect types() {
+    return types;
   }
 
   // pgjdbc.

@@ -57,6 +57,7 @@ import dev.hoori.db.core.transfer.Batch;
 import dev.hoori.db.core.transfer.Selection;
 import dev.hoori.db.core.transfer.Source;
 import dev.hoori.db.core.transfer.Target;
+import dev.hoori.db.core.types.TableType;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
@@ -777,6 +778,12 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     @Override
     public List<Candidate> candidates(Container scope) throws QueryException {
       return recorded(of(scope), () -> link.candidates(scope));
+    }
+
+    @Override
+    public List<TableType> types(Container container, Optional<String> table)
+        throws QueryException {
+      return recorded(of(container), () -> link.types(container, table));
     }
 
     @Override

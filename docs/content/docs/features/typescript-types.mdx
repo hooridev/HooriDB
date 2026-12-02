@@ -1,0 +1,102 @@
+---
+title: TypeScript types
+description: Generate TypeScript declarations from the tables and views of a schema, a database, or one table.
+---
+
+HooriDB writes a TypeScript declaration for each table and view, with a property for each column, typed from the column's type, and `| null` where the column may be NULL. You can copy the declarations or save them as a `.ts` file. This works on PostgreSQL, MySQL and MariaDB. MongoDB collections have no fixed columns, so they have no types.
+
+<Shot
+  name="typescript-types"
+  alt="A tab with the TypeScript interfaces of the shop database's public schema, its options above the declarations, and the schema selected in Workspace"
+/>
+
+```ts
+/** Everyone who has ordered or signed up. */
+export interface Customers {
+  id: number;
+  email: string | null;
+  created_at: string | null;
+}
+```
+
+## Generate types
+
+Open the types in any of these ways:
+
+- Right-click a schema (PostgreSQL), a database (MySQL, MariaDB), a table or a view in Workspace and choose **TypeScript types**.
+- Select one of them, or have a table's rows tab in front, and choose **File > TypeScript types**, or run **TypeScript types** from the [command palette](/docs/features/command-palette).
+
+A schema or database gives every table and view in it, ordered by name; on PostgreSQL a partitioned table is declared once, without its partitions, which have its columns. A table or view gives that one alone. Choosing the same entry again goes to the tab that is already open.
+
+The tab reads the columns on a connection of its own, which only reads, as Workspace's does. The declarations show in TypeScript's colors and cannot be edited. Press **Refresh** to read the columns again, for example after a table changed.
+
+- Press **Copy** to put the declarations on the clipboard. Where there is nothing to declare, **Copy** and **Save as…** are disabled.
+- Press **Save as…** to save them as a file. If the name you type has no extension, HooriDB adds `.ts`. If a file of that name exists already, HooriDB asks before replacing it.
+
+## Names
+
+- Each table or view becomes one declaration, named from it in PascalCase: `order_items` becomes `OrderItems`. A name that starts with a digit gets an underscore first, such as `_2024Sales`.
+- If two tables come to the same name (`customer_orders` and `Customer-Orders`), or a name would hide one of TypeScript's own types (such as `Date`), the later one gets a number: `CustomerOrders2`, `Date2`. Without **export** the declarations are global, so a name of the browser's or the standard library's types, such as `Event`, `Node` or `ReadonlyArray`, gets a number too.
+- Each property keeps its column's name. A name that is not a valid identifier, such as `first name` or `1st`, is quoted: `"first name": string`.
+- Comments on tables, views and columns become JSDoc comments (`/** … */`) above them.
+
+## Column types
+
+| Column type                                                                  | TypeScript                                         |
+| ---------------------------------------------------------------------------- | -------------------------------------------------- |
+| `smallint`, `integer`, `int`, `mediumint`, `year`, `real`, `double`, `float` | `number`                                           |
+| `bigint`                                                                     | `string`, `number` or `bigint`, as chosen          |
+| `numeric`, `decimal`                                                         | `string` or `number`, as chosen                    |
+| Text, `uuid`, `interval`, network addresses, `money`, MySQL's `set`          | `string`                                           |
+| `boolean`, and MySQL's and MariaDB's `tinyint(1)` (what `BOOLEAN` makes)     | `boolean`                                          |
+| `date`, `timestamp`, `datetime`                                              | `string` or `Date`, as chosen                      |
+| `time`                                                                       | `string`                                           |
+| `json`, `jsonb`                                                              | `unknown`                                          |
+| `bytea`, `binary`, `varbinary`, blobs, `bit`                                 | `Uint8Array`                                       |
+| PostgreSQL arrays, such as `integer[]`                                       | `number[]`                                         |
+| PostgreSQL enums                                                             | a type of their own, a union of their values       |
+| MySQL and MariaDB `enum(…)`                                                  | a union of its values, such as `"s" \| "m" \| "l"` |
+| PostgreSQL domains                                                           | the type of the domain's base type                 |
+| Any other type, such as `point` or `geometry`                                | `unknown`                                          |
+
+A PostgreSQL enum is declared once, before the tables that use it, and the columns refer to it by name:
+
+{/* prettier-ignore */}
+```ts
+export type Mood = "sad" | "ok" | "happy";
+
+export interface People {
+  mood: Mood | null;
+  moods: Mood[];
+}
+```
+
+A column of a domain that is `NOT NULL` is not nullable in a table. MariaDB keeps a `json` column as `longtext`, so its type is `string`. A column of a view may be NULL unless the server says otherwise; PostgreSQL never says so of a view's column.
+
+## Options
+
+The options above the declarations apply at once. HooriDB keeps them for each connection, so its other type tabs and the next start use them too.
+
+<Shot
+  name="typescript-types-options"
+  alt="The same tab with the options set to type, NULL as a question mark, bigint as bigint, decimals as number and dates as Date, and the declarations written so"
+/>
+
+- **Declare as**: `interface Customers { … }` or `type Customers = { … };`.
+- **export**: whether each declaration is exported.
+- **NULL as**: `name: string | null` or `name?: string`.
+- **bigint as**: `string` (the default, which holds every value exactly), `number` (exact only up to 2^53) or `bigint`.
+- **Decimals as**: `string` (the default, exact) or `number`.
+- **Dates as**: `string` (the default) or `Date`, for dates and timestamps.
+
+The options are kept in `types.json` beside the workspace. Deleting a connection deletes its options.
+
+## Not yet
+
+- Types for inserts and updates, which would leave out generated and defaulted columns.
+- Other languages, such as Kotlin, Java records, Python dataclasses, Go structs or Zod schemas.
+- Types from the sampled fields of MongoDB collections.
+
+## Statement log
+
+The statement log (**View > Statement log**) lists the reads of the columns under the part **Tree**, as it does the reads of Workspace.

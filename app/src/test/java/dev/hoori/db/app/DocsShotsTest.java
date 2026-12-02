@@ -1302,4 +1302,32 @@ class DocsShotsTest {
         sku,
         mix(i + 7) % 11 != 0);
   }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void typescriptTypes(String look) throws Exception {
+    servers
+        .comment(PROD + "/shop.public.customers", "Everyone who has ordered or signed up.")
+        .comment(PROD + "/shop.public.customers.email", "Where receipts and the newsletter go.")
+        .comment(PROD + "/shop.public.orders.total", "In the order's currency, with tax.");
+    var app = app(look);
+    shot(
+        app, START + SHOP_TREE + menu("public", TypesTab.TITLE) + SETTLE, "typescript-types", look);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void typescriptTypeOptions(String look) throws Exception {
+    var app = app(look);
+    shot(
+        app,
+        START + SHOP_TREE + menu("public", TypesTab.TITLE) + SETTLE
+            + "press role=radio label=\"type\"\nframe\n"
+            + TypesTabTest.choose("NULL as", "?")
+            + TypesTabTest.choose("bigint as", "bigint")
+            + TypesTabTest.choose("Decimals as", "number")
+            + TypesTabTest.choose("Dates as", "Date"),
+        "typescript-types-options",
+        look);
+  }
 }
