@@ -263,7 +263,8 @@ public final class TestServer {
         yield withScript(container, provider);
       }
       case MONGODB -> {
-        var container = new GenericContainer<>("mongo:8")
+        var container = new GenericContainer<>(
+                System.getProperty("hooridb.test.mongodb.image", "mongo:8"))
             .withEnv("MONGO_INITDB_ROOT_USERNAME", USER)
             .withEnv("MONGO_INITDB_ROOT_PASSWORD", PASSWORD)
             .withTmpFs(Map.of("/data/db", "rw"))

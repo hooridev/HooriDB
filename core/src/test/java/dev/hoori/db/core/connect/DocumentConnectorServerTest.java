@@ -29,7 +29,15 @@ class DocumentConnectorServerTest {
     var found =
         DocumentConnector.test(server.profile(), TestServer.password(), server.driver(), TIMEOUT);
     assertEquals("MongoDB", found.product());
-    assertEquals(8, found.parsed().major(), found.version());
+    var opened =
+        DocumentConnector.open(server.profile(), TestServer.password(), server.driver(), TIMEOUT);
+    try {
+      var built = opened.client().command("admin", Document.of("buildInfo", 1));
+      assertEquals(built.get("version"), found.version());
+    } finally {
+      opened.client().close();
+    }
+    assertTrue(found.parsed().major() >= 4, found.version());
   }
 
   @Test

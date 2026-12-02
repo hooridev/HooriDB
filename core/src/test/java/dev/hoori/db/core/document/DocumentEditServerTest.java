@@ -15,6 +15,7 @@ import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.log.Sent;
@@ -137,6 +138,12 @@ class DocumentEditServerTest {
         "digits");
 
     try (var session = DocumentSessionServerTest.session(false)) {
+      // MongoDB stores a field name that starts with $ from 5.0 on.
+      var tag = ServerVersion.parse(DocumentSessionServerTest.version(session)).major() >= 5
+          ? "$tag"
+          : "tag";
+      original =
+          original.with("nested", Document.of(tag, "keep", "a.b", 1, "deep", Document.of("v", 2L)));
       try {
         assertInstanceOf(
             DocumentEdit.Outcome.Written.class,
@@ -179,7 +186,7 @@ class DocumentEditServerTest {
         assertEquals(new Bson.Symbol("legacy"), after.get("symbol"));
         assertEquals(Bson.Special.MIN_KEY, after.get("minKey"));
         assertEquals(Bson.Special.MAX_KEY, after.get("maxKey"));
-        assertEquals("keep", ((Document) after.get("nested")).get("$tag"));
+        assertEquals("keep", ((Document) after.get("nested")).get(tag));
         assertEquals("quoted", after.get("weird key"));
       } finally {
         drop(session, collection);

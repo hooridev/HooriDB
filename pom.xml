@@ -56,6 +56,9 @@
     <!-- The MongoDB driver that core's bridge to it compiles against, and that the tests load
          the way the app does. The app downloads whichever version it recommends. -->
     <mongodb.version>5.15.0</mongodb.version>
+    <!-- The image of the MongoDB server that the tests start; -Dtest.mongodb.image=mongo:4.4
+         runs them against another version. -->
+    <test.mongodb.image>mongo:8</test.mongodb.image>
   </properties>
 
   <repositories>
@@ -220,6 +223,7 @@
               <hooridb.test.mariadb.version>${test.mariadb.version}</hooridb.test.mariadb.version>
               <hooridb.test.mysql.version>${test.mysql.version}</hooridb.test.mysql.version>
               <hooridb.test.mongodb.version>${mongodb.version}</hooridb.test.mongodb.version>
+              <hooridb.test.mongodb.image>${test.mongodb.image}</hooridb.test.mongodb.image>
             </systemPropertyVariables>
           </configuration>
         </plugin>
