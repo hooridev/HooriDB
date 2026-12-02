@@ -3346,6 +3346,34 @@ class AgentsTest {
   }
 
   @Test
+  void aMongoDbWriteWhoseReplyTheConnectionLostMayHaveTakenEffect(@TempDir Path dir)
+      throws Exception {
+    var mongo = mongoReadWrite();
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41258), mongo);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(mongo.id(), "mongo-secret".toCharArray());
+      String bump = "db.users.updateOne({ _id: 1 }, { $inc: { visits: 1 } })";
+      rig.servers.statement(
+          bump, List.of(FakeServers.serverError(Failure.Kind.CONNECTION_LOST, "socket closed")));
+      String first = "db.users.insertOne({ _id: 4, name: 'Kay' })";
+      rig.servers.statement(first, List.of(new Result.Count(1)));
+      var session = openSession2026(s, "Claude Code");
+      approveExecute(rig, session, mongo.id(), "shop", first);
+      var call = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongo.id(), "shop", bump)));
+      approveWaiting(s, call.at(POINTER_REQUEST).intValue());
+      var out = awaitDone(rig, session, call);
+      String text = out.at(POINTER_TEXT).stringValue();
+      assertTrue(out.at(POINTER_IS_ERROR).asBoolean(), out.toString());
+      assertTrue(text.contains("the connection was lost"), text);
+      assertTrue(text.contains(AgentWrites.UNCERTAIN_ADVICE), text);
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
   void aMongoDbWriteAsItsSessionEndsAnswersItsOwnOutcomeOrThatItIsUnknown(@TempDir Path dir)
       throws Exception {
     var mongo = mongoReadWrite();

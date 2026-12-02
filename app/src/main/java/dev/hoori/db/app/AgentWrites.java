@@ -447,8 +447,11 @@ final class AgentWrites {
     var outcome = executed.outcome();
     if (outcome
             instanceof AgentExecute.Outcome.Failed(var failure, var _, var took, var lost, var _)
-        && unanswered(ws, sameLane, lost || failure.kind() == Failure.Kind.CANCELLED)) {
-      onDone.accept(ExecuteRun.failed(writeUncertain(), OUTCOME_UNCERTAIN, took));
+        && (unanswered(ws, sameLane, lost || failure.kind() == Failure.Kind.CANCELLED)
+            || ws.documents && lost)) {
+      lostWrite(s, ws, sameLane, lost);
+      onDone.accept(ExecuteRun.failed(writeUncertain(lost), OUTCOME_UNCERTAIN, took));
+      drainIfSameLane(ws, sameLane);
       return;
     }
     int earlier = ws.statements.size();
@@ -608,8 +611,11 @@ final class AgentWrites {
       Consumer<ExecuteRun> onDone) {
     ws.runningExecute = null;
     boolean sameLane = ws.laneSession == ranSession;
-    if (unanswered(ws, sameLane, noAnswer(error))) {
-      onDone.accept(ExecuteRun.failed(writeUncertain(), OUTCOME_UNCERTAIN, Duration.ZERO));
+    boolean lost = isConnectionLost(error);
+    if (unanswered(ws, sameLane, noAnswer(error)) || ws.documents && lost) {
+      lostWrite(s, ws, sameLane, lost);
+      onDone.accept(ExecuteRun.failed(writeUncertain(lost), OUTCOME_UNCERTAIN, Duration.ZERO));
+      drainIfSameLane(ws, sameLane);
       return;
     }
     int earlier = sameLane ? ws.statements.size() : 0;
@@ -1177,6 +1183,13 @@ final class AgentWrites {
     return ws.documents && noAnswer && (ws.inDoubt || (!sameLane && ws.laneSession == null));
   }
 
+  // A MongoDB write whose reply the connection lost may have taken effect: its lane goes.
+  private static void lostWrite(State s, WriteSession ws, boolean sameLane, boolean lost) {
+    if (ws.documents && lost && sameLane) {
+      dropWriteLane(s, ws);
+    }
+  }
+
   private static boolean noAnswer(Exception error) {
     return !(error instanceof QueryException qe)
         || switch (qe.failure()) {
@@ -1188,9 +1201,9 @@ final class AgentWrites {
   static final String UNCERTAIN_ADVICE =
       "Do not repeat it automatically; inspect the database to see whether it took effect.";
 
-  private static String writeUncertain() {
-    return "Whether the write took effect is unknown: its session ended before the server"
-        + " answered. "
+  private static String writeUncertain(boolean lost) {
+    String why = lost ? "the connection was lost" : "its session ended";
+    return "Whether the write took effect is unknown: " + why + " before the server answered. "
         + UNCERTAIN_ADVICE;
   }
 
