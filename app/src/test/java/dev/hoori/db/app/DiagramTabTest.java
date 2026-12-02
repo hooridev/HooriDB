@@ -9,6 +9,7 @@ import static dev.hoori.db.app.CatalogTreeTest.open;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
@@ -205,6 +206,99 @@ class DiagramTabTest {
     app.state().tabs.select(main, main.tabs().indexOf(reopened));
     c.run(app, "frame\nsnap diagram-gone\n");
     assertTrue(c.tree("diagram-gone").contains("Connection deleted"), c.tree("diagram-gone"));
+  }
+
+  @Test
+  void schemaDiagramDiagramOfSelectedAndCancel() throws Exception {
+    var ws = new Workspace(List.of(SHOP));
+    var app = c.app(ws);
+    c.ready(app, SHOP);
+
+    // Connect and expand shop -> public.
+    c.run(
+        app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE);
+    var main = app.state().tabs.main().active();
+
+    // Selecting shop (a PostgreSQL database with schemas) offers no ER diagram target; selecting
+    // public (a schema) offers the container target; selecting a view offers none.
+    c.run(app, "press role=treeitem label=\"shop\"\nframe\n");
+    assertNull(DiagramTab.targetFor(app.state(), main));
+    c.run(app, "press role=treeitem label=\"public\"\nframe\n");
+    var schemaTarget = DiagramTab.targetFor(app.state(), main);
+    assertNotNull(schemaTarget);
+    assertNull(schemaTarget.table());
+    assertEquals("public", schemaTarget.container().name());
+    c.run(app, "press role=treeitem label=\"order_totals\"\nframe\n");
+    assertNull(DiagramTab.targetFor(app.state(), main));
+
+    // Open the ER diagram of schema public from its context menu: regular tables only, no Depth.
+    c.run(app, menu("public", DiagramTab.TITLE) + SETTLE + "snap schema-er\n");
+    var schemaTab = diagramTab(app);
+    assertTrue(schemaTab.wholeContainer());
+    assertEquals("shop-prod: ER diagram of public", schemaTab.tabTitle(app.state()));
+    assertEquals(
+        List.of("customers", "order_items", "orders", "products"),
+        schemaTab.found.members().stream().map(m -> m.table().name()).toList());
+    assertFalse(c.tree("schema-er").contains("label=\"Depth\""), c.tree("schema-er"));
+    assertTrue(
+        app.state().statements.entries().stream()
+            .anyMatch(e -> e.sent()
+                .text()
+                .equals("columns " + PG + "/shop.public customers,order_items,orders,products")),
+        app.state().statements.entries().toString());
+
+    // Reopening the same schema reuses the unsaved tab.
+    DiagramTab.open(app.state(), SHOP.id(), schemaTarget.container(), main);
+    assertEquals(1, main.tabs().size());
+
+    // Select a table in the schema diagram and open "Diagram of selected" -> new tab for orders.
+    c.run(
+        app,
+        "press #public.orders\nframe\npress role=button label=\"Diagram of selected\"\nframe\n"
+            + SETTLE + "snap walked\n");
+    assertEquals(2, main.tabs().size(), c.tree("walked"));
+    var ordersTab = (DiagramTab) main.activeTab();
+    assertFalse(ordersTab.wholeContainer());
+    assertEquals("orders", ordersTab.tableName);
+    // Start table is selected on open, so "Diagram of selected" is disabled until another table is
+    // chosen.
+    assertTrue(
+        c.tree("walked")
+            .lines()
+            .anyMatch(l -> l.contains("label=\"Diagram of selected\"") && l.contains("disabled")),
+        c.tree("walked"));
+
+    // Hold a new diagram read and cancel it -> empty state with Try again; cancel a refresh ->
+    // keeps previous diagram.
+    var gate = c.servers.hold("columns " + PG + "/shop.public.customers");
+    c.run(app, menu("customers", DiagramTab.TITLE) + "frame\nadvance 1\nframe\nsnap reading\n");
+    assertTrue(c.tree("reading").contains("role=button label=\"Cancel\""), c.tree("reading"));
+    c.run(app, "press role=button label=\"Cancel\"\nframe\nadvance 1\nframe\nsnap cancelled\n");
+    gate.countDown();
+    c.run(app, SETTLE);
+    assertTrue(c.tree("cancelled").contains("Reading cancelled"), c.tree("cancelled"));
+    assertTrue(
+        c.tree("cancelled").contains("role=button label=\"Try again\""), c.tree("cancelled"));
+
+    // Cancelling a refresh of an already-loaded diagram restores the previous diagram.
+    var refreshGate = c.servers.hold("columns " + PG + "/shop.public.orders");
+    c.run(app, """
+        press role=tab label="shop-prod: ER diagram of orders"
+        frame
+        advance 1
+        frame
+        press role=button label="Refresh"
+        frame
+        advance 1
+        frame
+        """);
+    assertNotNull(ordersTab.asked);
+    c.run(app, "press role=button label=\"Cancel\"\nframe\nadvance 1\nframe\nsnap kept\n");
+    refreshGate.countDown();
+    c.run(app, SETTLE);
+    assertNull(ordersTab.asked);
+    assertNotNull(ordersTab.found);
+    assertTrue(c.tree("kept").contains("customers_email_uq"), c.tree("kept"));
   }
 
   /** The pin and the mode given to the products table, as kept. */

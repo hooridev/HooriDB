@@ -491,28 +491,38 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     // connection ever creates temporary tables.
     @Override
     public String columns() {
+      return columnsQuery("", "c.TABLE_NAME = CAST(? AS BINARY)", "c.ORDINAL_POSITION");
+    }
+
+    @Override
+    public String columnsOf(int tables) {
+      return columnsQuery(
+          "c.TABLE_NAME, ",
+          "CAST(c.TABLE_NAME AS BINARY) IN (" + binaryNames(tables) + ")",
+          "CAST(c.TABLE_NAME AS BINARY), c.ORDINAL_POSITION");
+    }
+
+    private String columnsQuery(String prefix, String tableFilter, String order) {
       // Generated columns carry their expression elsewhere, not as a default; MySQL's
       // DEFAULT_GENERATED marks an expression default and stays. MariaDB reports no default on a
       // nullable column as the text 'NULL' (while a string default 'NULL' is quoted as "'NULL'").
       var emptyDefault =
           nullDefaultAsText ? " OR CAST(c.COLUMN_DEFAULT AS BINARY) = CAST('NULL' AS BINARY)" : "";
-      return "SELECT c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE = 'YES', k.ORDINAL_POSITION,"
-          + " CASE WHEN UPPER(c.EXTRA) LIKE '%VIRTUAL GENERATED%'"
-          + " OR UPPER(c.EXTRA) LIKE '%STORED GENERATED%'"
-          + " OR UPPER(c.EXTRA) LIKE '%PERSISTENT GENERATED%'"
-          + emptyDefault
-          + " THEN NULL ELSE c.COLUMN_DEFAULT END"
-          + " FROM information_schema.COLUMNS c"
-          + " LEFT JOIN information_schema.KEY_COLUMN_USAGE k"
-          // Exact names, as MariaDB's information_schema compares them regardless of case and
-          // accents, where two tables or columns may differ only in them.
-          + " ON k.TABLE_SCHEMA = CAST(c.TABLE_SCHEMA AS BINARY)"
-          + " AND k.TABLE_NAME = CAST(c.TABLE_NAME AS BINARY)"
-          + " AND k.CONSTRAINT_NAME = CAST('PRIMARY' AS BINARY)"
-          + " AND k.REFERENCED_TABLE_NAME IS NULL" // MySQL lets a foreign key take the name
-          + " AND k.COLUMN_NAME = CAST(c.COLUMN_NAME AS BINARY)"
-          + " WHERE c.TABLE_SCHEMA = CAST(? AS BINARY) AND c.TABLE_NAME = CAST(? AS BINARY)"
-          + " ORDER BY c.ORDINAL_POSITION";
+      return """
+          SELECT %sc.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE = 'YES', k.ORDINAL_POSITION,
+            CASE WHEN UPPER(c.EXTRA) LIKE '%%VIRTUAL GENERATED%%'
+              OR UPPER(c.EXTRA) LIKE '%%STORED GENERATED%%'
+              OR UPPER(c.EXTRA) LIKE '%%PERSISTENT GENERATED%%'%s
+              THEN NULL ELSE c.COLUMN_DEFAULT END
+          FROM information_schema.COLUMNS c
+          LEFT JOIN information_schema.KEY_COLUMN_USAGE k
+            ON k.TABLE_SCHEMA = CAST(c.TABLE_SCHEMA AS BINARY)
+            AND k.TABLE_NAME = CAST(c.TABLE_NAME AS BINARY)
+            AND k.CONSTRAINT_NAME = CAST('PRIMARY' AS BINARY)
+            AND k.REFERENCED_TABLE_NAME IS NULL
+            AND k.COLUMN_NAME = CAST(c.COLUMN_NAME AS BINARY)
+          WHERE c.TABLE_SCHEMA = CAST(? AS BINARY) AND %s
+          ORDER BY %s""".formatted(prefix, emptyDefault, tableFilter, order);
     }
 
     @Override
@@ -556,18 +566,64 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
           + " CAST(TABLE_NAME AS BINARY), ORDINAL_POSITION";
     }
 
+    @Override
+    public String outgoingKeysOf(int tables) {
+      return """
+          SELECT f.TABLE_NAME, f.CONSTRAINT_NAME, f.TABLE_SCHEMA, f.TABLE_NAME,
+            f.REFERENCED_TABLE_SCHEMA, f.REFERENCED_TABLE_NAME,
+            f.COLUMN_NAME, f.REFERENCED_COLUMN_NAME, r.UPDATE_RULE, r.DELETE_RULE, %s
+          FROM information_schema.KEY_COLUMN_USAGE f
+          LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+            ON r.CONSTRAINT_SCHEMA = CAST(f.CONSTRAINT_SCHEMA AS BINARY)
+            AND r.CONSTRAINT_NAME = CAST(f.CONSTRAINT_NAME AS BINARY)
+            AND r.TABLE_NAME = CAST(f.TABLE_NAME AS BINARY)
+          WHERE f.TABLE_SCHEMA = CAST(? AS BINARY)
+            AND CAST(f.TABLE_NAME AS BINARY) IN (%s)
+            AND f.REFERENCED_TABLE_NAME IS NOT NULL
+          ORDER BY CAST(f.TABLE_NAME AS BINARY), CAST(f.CONSTRAINT_NAME AS BINARY),
+            CAST(f.TABLE_SCHEMA AS BINARY), f.ORDINAL_POSITION""".formatted(
+              flagHiddenIndexColumns ? HIDDEN_INDEX_COLUMN : "FALSE", binaryNames(tables));
+    }
+
     // MySQL 8+ stores functional key parts with COLUMN_NAME NULL and an EXPRESSION column, which
     // MariaDB lacks. Exact binary comparisons and sort prevent names that differ only in case or
     // accents from matching or interleaving.
     @Override
     public String indexes() {
+      return indexesQuery(
+          "",
+          "TABLE_NAME = CAST(? AS BINARY)",
+          "INDEX_NAME = CAST('PRIMARY' AS BINARY) DESC, CAST(INDEX_NAME AS BINARY), SEQ_IN_INDEX");
+    }
+
+    @Override
+    public String indexesOf(int tables) {
+      return indexesQuery(
+          "TABLE_NAME, ",
+          "CAST(TABLE_NAME AS BINARY) IN (" + binaryNames(tables) + ")",
+          "CAST(TABLE_NAME AS BINARY), INDEX_NAME = CAST('PRIMARY' AS BINARY) DESC,"
+              + " CAST(INDEX_NAME AS BINARY), SEQ_IN_INDEX");
+    }
+
+    private String indexesQuery(String prefix, String tableFilter, String order) {
       var column = functionalIndexExpressions ? "COALESCE(COLUMN_NAME, EXPRESSION)" : "COLUMN_NAME";
-      return "SELECT INDEX_NAME, " + column + ", NON_UNIQUE = 0,"
-          + " INDEX_NAME = CAST('PRIMARY' AS BINARY), FALSE"
-          + " FROM information_schema.STATISTICS"
-          + " WHERE TABLE_SCHEMA = CAST(? AS BINARY) AND TABLE_NAME = CAST(? AS BINARY)"
-          + " ORDER BY INDEX_NAME = CAST('PRIMARY' AS BINARY) DESC,"
-          + " CAST(INDEX_NAME AS BINARY), SEQ_IN_INDEX";
+      return """
+          SELECT %sINDEX_NAME, %s, NON_UNIQUE = 0,
+            INDEX_NAME = CAST('PRIMARY' AS BINARY), FALSE
+          FROM information_schema.STATISTICS
+          WHERE TABLE_SCHEMA = CAST(? AS BINARY) AND %s
+          ORDER BY %s""".formatted(prefix, column, tableFilter, order);
+    }
+
+    private static String binaryNames(int tables) {
+      if (tables < 1) {
+        throw new IllegalArgumentException("tables must be at least 1, was " + tables);
+      }
+      var placeholders = new StringBuilder("CAST(? AS BINARY)");
+      for (int i = 1; i < tables; i++) {
+        placeholders.append(", CAST(? AS BINARY)");
+      }
+      return placeholders.toString();
     }
 
     @Override

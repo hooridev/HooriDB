@@ -1417,4 +1417,16 @@ class DocsShotsTest {
         "er-diagram",
         look);
   }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void erDiagramOfSchema(String look) throws Exception {
+    servers.serve(PROD, Provider.POSTGRESQL, "17.2", KEYED_OUTLINE);
+    var app = app(look);
+    shot(
+        app,
+        START + SHOP_TREE + menu("public", DiagramTab.TITLE) + SETTLE + "advance 1\nframe\n",
+        "er-diagram-schema",
+        look);
+  }
 }

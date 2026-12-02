@@ -69,7 +69,10 @@ import java.io.IOException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -133,6 +136,10 @@ interface Servers {
 
     List<Column> columns(Table table) throws CatalogException;
 
+    /** The columns of several tables of one schema or database, keyed by table name. */
+    Map<String, List<Column>> columns(Container container, List<Table> tables)
+        throws CatalogException;
+
     /**
      * The functions and procedures of a schema, or of a database where the server has no schemas,
      * as {@link Catalog#routines}; none on a server of documents.
@@ -169,7 +176,15 @@ interface Servers {
 
     List<ForeignKey> foreignKeys(Table table) throws CatalogException;
 
+    /** The outgoing foreign keys of several tables of one schema or database, keyed by table name. */
+    Map<String, List<ForeignKey>> outgoingKeys(Container container, List<Table> tables)
+        throws CatalogException;
+
     List<Index> indexes(Table table) throws CatalogException;
+
+    /** The indexes of several tables of one schema or database, keyed by table name. */
+    Map<String, List<Index>> indexes(Container container, List<Table> tables)
+        throws CatalogException;
 
     /** The server's estimate of the table's rows, or empty where it has none, as {@link Rows}. */
     default OptionalLong estimate(Table table) throws QueryException {
@@ -534,6 +549,17 @@ interface Servers {
     }
 
     @Override
+    public Map<String, List<Column>> columns(Container container, List<Table> tables)
+        throws CatalogException {
+      readable();
+      var map = new LinkedHashMap<String, List<Column>>();
+      for (var table : tables) {
+        map.put(table.name(), columns(table));
+      }
+      return Collections.unmodifiableMap(map);
+    }
+
+    @Override
     public List<Field> paths(Table table) throws CatalogException {
       readable();
       try {
@@ -549,6 +575,15 @@ interface Servers {
     }
 
     @Override
+    public Map<String, List<ForeignKey>> outgoingKeys(Container container, List<Table> tables) {
+      var map = new LinkedHashMap<String, List<ForeignKey>>();
+      for (var table : tables) {
+        map.put(table.name(), List.of());
+      }
+      return Collections.unmodifiableMap(map);
+    }
+
+    @Override
     public List<Index> indexes(Table table) throws CatalogException {
       readable();
       try {
@@ -556,6 +591,17 @@ interface Servers {
       } catch (CatalogException e) {
         throw saw(e);
       }
+    }
+
+    @Override
+    public Map<String, List<Index>> indexes(Container container, List<Table> tables)
+        throws CatalogException {
+      readable();
+      var map = new LinkedHashMap<String, List<Index>>();
+      for (var table : tables) {
+        map.put(table.name(), indexes(table));
+      }
+      return Collections.unmodifiableMap(map);
     }
 
     /** Parsed filter and sort documents of a {@link Rows.Filter}. */
@@ -973,6 +1019,13 @@ interface Servers {
     }
 
     @Override
+    public Map<String, List<Column>> columns(Container container, List<Table> tables)
+        throws CatalogException {
+      readable();
+      return Catalog.columns(connection, provider, container, tables);
+    }
+
+    @Override
     public List<Routine> routines(Container container) throws CatalogException {
       readable();
       return Catalog.routines(connection, provider, container);
@@ -1004,9 +1057,23 @@ interface Servers {
     }
 
     @Override
+    public Map<String, List<ForeignKey>> outgoingKeys(Container container, List<Table> tables)
+        throws CatalogException {
+      readable();
+      return Catalog.outgoingKeys(connection, provider, container, tables);
+    }
+
+    @Override
     public List<Index> indexes(Table table) throws CatalogException {
       readable();
       return Catalog.indexes(connection, provider, table);
+    }
+
+    @Override
+    public Map<String, List<Index>> indexes(Container container, List<Table> tables)
+        throws CatalogException {
+      readable();
+      return Catalog.indexes(connection, provider, container, tables);
     }
 
     @Override

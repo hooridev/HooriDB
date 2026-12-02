@@ -298,6 +298,24 @@ class WorkspaceTest {
         Map.of());
     assertEquals(List.of(), ws.put(d3).path(d3.id()));
 
+    // A schema or schemaless-database diagram carries an empty table name.
+    var schemaDiagram = new Workspace.Diagram(
+        UUID.randomUUID(),
+        "Public schema",
+        A.id(),
+        "shop",
+        "public",
+        "",
+        2,
+        Map.of("public.orders", new Pin(5, 10)),
+        Mode.KEYS,
+        Map.of());
+    assertEquals("", schemaDiagram.table());
+    assertEquals("Renamed", schemaDiagram.withName("Renamed").name());
+    assertEquals(
+        Mode.COLLAPSED,
+        schemaDiagram.withLayout(2, Map.of(), Mode.COLLAPSED, Map.of()).mode());
+
     // Rename, duplicate (after), move, remove, dissolve.
     assertEquals("Shop ER", ws.rename(d1.id(), "Shop ER").diagram(d1.id()).name());
     assertEquals(List.of(d1, d3, d2), ws.after(d1.id(), d3).diagrams());

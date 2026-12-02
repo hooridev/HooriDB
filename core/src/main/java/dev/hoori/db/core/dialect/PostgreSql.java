@@ -412,6 +412,11 @@ public final class PostgreSql implements Dialect {
     // never what runs.
     private static final String EQ = " OPERATOR(pg_catalog.=) ";
 
+    // The schema n by its name, and the relation c by its name or names.
+    private static final String IN_SCHEMA = " WHERE n.nspname" + EQ + "?";
+    private static final String AND_NAME = " AND c.relname" + EQ;
+    private static final String BY_NAME = "c.relname, ";
+
     // Tables, partitioned and foreign tables, views and materialized views; not indexes,
     // sequences, composite types or TOAST tables.
     private static final String PG_KINDS = EQ + "ANY ('{r,p,f,v,m}'::pg_catalog.\"char\"[])";
@@ -421,8 +426,7 @@ public final class PostgreSql implements Dialect {
         " JOIN pg_catalog.pg_namespace n ON n.oid" + EQ + "c.relnamespace";
 
     // A table or view of the kinds above by the names of its schema and its own.
-    private static final String NAMED =
-        " WHERE n.nspname" + EQ + "? AND c.relname" + EQ + "? AND c.relkind" + PG_KINDS;
+    private static final String NAMED = IN_SCHEMA + AND_NAME + "? AND c.relkind" + PG_KINDS;
 
     // Whether a domain in the chain of the column's type, a domain over a domain included, says
     // NOT NULL; only of a table, as a view's outer join can give a domain's column NULL all the
@@ -464,7 +468,7 @@ public final class PostgreSql implements Dialect {
     public String tables() {
       return "SELECT c.relname, c.relkind FROM pg_catalog.pg_class c"
           + JOIN_SCHEMA
-          + " WHERE n.nspname" + EQ + "? AND c.relkind" + PG_KINDS + " ORDER BY c.relname";
+          + IN_SCHEMA + " AND c.relkind" + PG_KINDS + " ORDER BY c.relname";
     }
 
     @Override
@@ -485,25 +489,33 @@ public final class PostgreSql implements Dialect {
 
     @Override
     public String columns() {
-      return "SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),"
-          + " NOT a.attnotnull AND NOT (c.relkind" + EQ
-          + "ANY ('{r,p}'::pg_catalog.\"char\"[])"
-          + " AND EXISTS (" + DOMAIN_NOT_NULL + ")),"
-          // Of the index's attributes only its key, not those it merely includes.
-          + " (SELECT k.n FROM pg_catalog.pg_index i,"
-          + " pg_catalog.unnest(i.indkey) WITH ORDINALITY k (attnum, n)"
-          + " WHERE i.indrelid" + EQ + "c.oid AND i.indisprimary AND k.attnum" + EQ
-          + "a.attnum AND k.n OPERATOR(pg_catalog.<=) i.indnkeyatts),"
-          + " CASE WHEN a.attgenerated" + EQ + "'' AND a.attidentity" + EQ + "''"
-          + " THEN pg_catalog.pg_get_expr(d.adbin, d.adrelid) END"
-          + " FROM pg_catalog.pg_class c"
-          + JOIN_SCHEMA
-          + " JOIN pg_catalog.pg_attribute a ON a.attrelid" + EQ + "c.oid"
-          + " LEFT JOIN pg_catalog.pg_attrdef d"
-          + " ON d.adrelid" + EQ + "a.attrelid AND d.adnum" + EQ + "a.attnum"
-          + NAMED
-          + " AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped"
-          + " ORDER BY a.attnum";
+      return columnsQuery("", NAMED, "a.attnum");
+    }
+
+    @Override
+    public String columnsOf(int tables) {
+      return columnsQuery(BY_NAME, namedMany(tables), "c.relname, a.attnum");
+    }
+
+    private static String columnsQuery(String prefix, String where, String order) {
+      return """
+          SELECT %sa.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
+            NOT a.attnotnull AND NOT (c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p}'::pg_catalog."char"[])
+              AND EXISTS (%s)),
+            (SELECT k.n FROM pg_catalog.pg_index i,
+                pg_catalog.unnest(i.indkey) WITH ORDINALITY k (attnum, n)
+              WHERE i.indrelid OPERATOR(pg_catalog.=) c.oid AND i.indisprimary
+                AND k.attnum OPERATOR(pg_catalog.=) a.attnum
+                AND k.n OPERATOR(pg_catalog.<=) i.indnkeyatts),
+            CASE WHEN a.attgenerated OPERATOR(pg_catalog.=) '' AND a.attidentity OPERATOR(pg_catalog.=) ''
+              THEN pg_catalog.pg_get_expr(d.adbin, d.adrelid) END
+          FROM pg_catalog.pg_class c
+          JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+          JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) c.oid
+          LEFT JOIN pg_catalog.pg_attrdef d
+            ON d.adrelid OPERATOR(pg_catalog.=) a.attrelid AND d.adnum OPERATOR(pg_catalog.=) a.attnum%s
+            AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped
+          ORDER BY %s""".formatted(prefix, DOMAIN_NOT_NULL, where, order);
     }
 
     @Override
@@ -515,26 +527,42 @@ public final class PostgreSql implements Dialect {
     // partitioned table is listed once.
     @Override
     public String foreignKeys() {
-      return "SELECT con.conname, n.nspname, c.relname, fn.nspname, fc.relname,"
-          + " ra.attname, fa.attname, "
-          + action("con.confupdtype") + ", " + action("con.confdeltype") + ", FALSE"
-          + " FROM pg_catalog.pg_constraint con"
-          + " JOIN pg_catalog.pg_class c ON c.oid" + EQ + "con.conrelid"
-          + JOIN_SCHEMA
-          + " JOIN pg_catalog.pg_class fc ON fc.oid" + EQ + "con.confrelid"
-          + " JOIN pg_catalog.pg_namespace fn ON fn.oid" + EQ + "fc.relnamespace"
-          + " CROSS JOIN LATERAL ROWS FROM ("
-          + "pg_catalog.unnest(con.conkey), pg_catalog.unnest(con.confkey))"
-          + " WITH ORDINALITY AS k (rattnum, fattnum, ord)"
-          + " JOIN pg_catalog.pg_attribute ra ON ra.attrelid" + EQ + "con.conrelid"
-          + " AND ra.attnum" + EQ + "k.rattnum"
-          + " JOIN pg_catalog.pg_attribute fa ON fa.attrelid" + EQ + "con.confrelid"
-          + " AND fa.attnum" + EQ + "k.fattnum"
-          + " WHERE con.contype" + EQ + "'f'"
-          + " AND con.conparentid" + EQ + "0::pg_catalog.oid"
-          + " AND ((n.nspname" + EQ + "? AND c.relname" + EQ + "?)"
-          + " OR (fn.nspname" + EQ + "? AND fc.relname" + EQ + "?))"
-          + " ORDER BY con.conname, n.nspname, c.relname, k.ord";
+      return foreignKeysQuery(
+          "",
+          "((n.nspname" + EQ + "?" + AND_NAME + "?) OR (fn.nspname" + EQ + "? AND fc.relname" + EQ
+              + "?))",
+          "con.conname, n.nspname, c.relname, k.ord");
+    }
+
+    @Override
+    public String outgoingKeysOf(int tables) {
+      return foreignKeysQuery(
+          BY_NAME,
+          "n.nspname" + EQ + "?" + AND_NAME + anyNames(tables),
+          "c.relname, con.conname, n.nspname, c.relname, k.ord");
+    }
+
+    private static String foreignKeysQuery(String prefix, String filter, String order) {
+      return """
+          SELECT %scon.conname, n.nspname, c.relname, fn.nspname, fc.relname,
+            ra.attname, fa.attname, %s, %s, FALSE
+          FROM pg_catalog.pg_constraint con
+          JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) con.conrelid
+          JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+          JOIN pg_catalog.pg_class fc ON fc.oid OPERATOR(pg_catalog.=) con.confrelid
+          JOIN pg_catalog.pg_namespace fn ON fn.oid OPERATOR(pg_catalog.=) fc.relnamespace
+          CROSS JOIN LATERAL ROWS FROM (
+            pg_catalog.unnest(con.conkey), pg_catalog.unnest(con.confkey))
+            WITH ORDINALITY AS k (rattnum, fattnum, ord)
+          JOIN pg_catalog.pg_attribute ra ON ra.attrelid OPERATOR(pg_catalog.=) con.conrelid
+            AND ra.attnum OPERATOR(pg_catalog.=) k.rattnum
+          JOIN pg_catalog.pg_attribute fa ON fa.attrelid OPERATOR(pg_catalog.=) con.confrelid
+            AND fa.attnum OPERATOR(pg_catalog.=) k.fattnum
+          WHERE con.contype OPERATOR(pg_catalog.=) 'f'
+            AND con.conparentid OPERATOR(pg_catalog.=) 0::pg_catalog.oid
+            AND %s
+          ORDER BY %s""".formatted(
+              prefix, action("con.confupdtype"), action("con.confdeltype"), filter, order);
     }
 
     private static String action(String column) {
@@ -553,22 +581,47 @@ public final class PostgreSql implements Dialect {
     // but as partial ones do, a unique one of them names not every row once.
     @Override
     public String indexes() {
-      return "SELECT ic.relname,"
-          + " COALESCE(a.attname::pg_catalog.text,"
-          + " pg_catalog.pg_get_indexdef(i.indexrelid, k.pos::pg_catalog.int4, true)),"
-          + " i.indisunique, i.indisprimary, i.indpred IS NOT NULL OR NOT i.indisvalid"
-          + " FROM pg_catalog.pg_index i"
-          + " JOIN pg_catalog.pg_class c ON c.oid" + EQ + "i.indrelid"
-          + JOIN_SCHEMA
-          + " JOIN pg_catalog.pg_class ic ON ic.oid" + EQ + "i.indexrelid"
-          + " CROSS JOIN LATERAL pg_catalog.unnest(i.indkey) WITH ORDINALITY AS k (attnum, pos)"
-          + " LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid" + EQ + "i.indrelid"
-          + " AND a.attnum" + EQ + "k.attnum"
-          + " AND k.attnum OPERATOR(pg_catalog.>) 0"
-          + NAMED
-          + " AND k.pos OPERATOR(pg_catalog.<=) i.indnkeyatts"
-          + " AND i.indislive"
-          + " ORDER BY i.indisprimary DESC, ic.relname, k.pos";
+      return indexesQuery("", NAMED, "i.indisprimary DESC, ic.relname, k.pos");
+    }
+
+    @Override
+    public String indexesOf(int tables) {
+      return indexesQuery(
+          BY_NAME, namedMany(tables), "c.relname, i.indisprimary DESC, ic.relname, k.pos");
+    }
+
+    private static String indexesQuery(String prefix, String where, String order) {
+      return """
+          SELECT %sic.relname,
+            COALESCE(a.attname::pg_catalog.text,
+              pg_catalog.pg_get_indexdef(i.indexrelid, k.pos::pg_catalog.int4, true)),
+            i.indisunique, i.indisprimary, i.indpred IS NOT NULL OR NOT i.indisvalid
+          FROM pg_catalog.pg_index i
+          JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.indrelid
+          JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+          JOIN pg_catalog.pg_class ic ON ic.oid OPERATOR(pg_catalog.=) i.indexrelid
+          CROSS JOIN LATERAL pg_catalog.unnest(i.indkey) WITH ORDINALITY AS k (attnum, pos)
+          LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) i.indrelid
+            AND a.attnum OPERATOR(pg_catalog.=) k.attnum
+            AND k.attnum OPERATOR(pg_catalog.>) 0%s
+            AND k.pos OPERATOR(pg_catalog.<=) i.indnkeyatts
+            AND i.indislive
+          ORDER BY %s""".formatted(prefix, where, order);
+    }
+
+    private static String namedMany(int tables) {
+      return IN_SCHEMA + AND_NAME + anyNames(tables) + " AND c.relkind" + PG_KINDS;
+    }
+
+    private static String anyNames(int tables) {
+      if (tables < 1) {
+        throw new IllegalArgumentException("tables must be at least 1, was " + tables);
+      }
+      var placeholders = new StringBuilder("ANY (ARRAY[?");
+      for (int i = 1; i < tables; i++) {
+        placeholders.append(", ?");
+      }
+      return placeholders.append("]::pg_catalog.text[])").toString();
     }
 
     @Override

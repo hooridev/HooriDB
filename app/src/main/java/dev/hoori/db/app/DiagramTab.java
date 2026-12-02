@@ -24,6 +24,7 @@ import com.rethinkj.ui.kit.TabGroups;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
+import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.ForeignKey;
 import dev.hoori.db.core.catalog.Index;
@@ -48,8 +49,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * An ER diagram of a SQL table and its foreign-key neighborhood: read on a read-only session of the
- * tab's own via {@link Neighborhood}, drawn with {@link ErDiagram}, and optionally saved to the
+ * An ER diagram of either a SQL table and its foreign-key neighborhood or a whole schema /
+ * schemaless database (when {@code tableName} is empty): read on a read-only session of the tab's
+ * own via {@link Neighborhood}, drawn with {@link ErDiagram}, and optionally saved to the
  * workspace where depth, pinned positions and table modes autosave.
  */
 final class DiagramTab implements Tab {
@@ -74,6 +76,8 @@ final class DiagramTab implements Tab {
       ErStyle.DEFAULT.barPerCharacter(),
       ErStyle.DEFAULT.readable());
 
+  private static final int NAMED_OMITTED = 10;
+  private static final String TABLES = " tables";
   private static final String PNG = ".png";
   private static final String GONE_TITLE = "Connection deleted";
   private static final String GONE_TEXT =
@@ -82,11 +86,14 @@ final class DiagramTab implements Tab {
   /** Why a read failed: a title and detail text. */
   record Problem(String title, String text) {}
 
+  /** What File / palette "ER diagram" opens: a SQL regular table, or a schema / database. */
+  record Target(UUID id, Container container, Table table) {}
+
   final UUID id; // connection id
   UUID diagramId; // workspace diagram id, or null while unsaved
   final String database;
   final String schema; // empty when the server has no schemas
-  final String tableName;
+  final String tableName; // empty when the diagram is of the whole schema or database
   int depth;
 
   final ErDiagram.State diagram = new ErDiagram.State();
@@ -99,10 +106,13 @@ final class DiagramTab implements Tab {
   List<com.rethinkj.ui.diagram.er.Schema> schemas = List.of();
   Map<String, Table> tablesByKey = Map.of();
   private boolean initialSelect = true;
-  private int loadedDepth;
+  private int loadedDepth = -1;
 
   Lane.Asked asked;
   private int reads;
+  private int progressRead;
+  private int progressTotal;
+  private boolean cancelled;
   Problem problem;
   private Work exporting;
   private Path exportFile;
@@ -136,24 +146,53 @@ final class DiagramTab implements Tab {
         && !profile.provider().keepsDocuments();
   }
 
+  /** Whether an ER diagram can open for the schema, or database where the server has no schemas. */
+  static boolean canOpen(State s, UUID id, Container container) {
+    var profile = s.profile(id);
+    if (container == null
+        || !s.catalog.connected(id)
+        || profile == null
+        || profile.provider().keepsDocuments()) {
+      return false;
+    }
+    return container instanceof Schema || !s.catalog.schemas(id);
+  }
+
   /**
-   * The SQL table that File / palette "ER diagram" opens for in the window: the tree's selection in
-   * the main window (table or child of a table), else the active table tab; null for none, views,
-   * foreign tables, MongoDB or disconnected connections.
+   * What File / palette "ER diagram" opens in the window: in the main window the table, schema, or
+   * schemaless database of the tree's selection, else the active table tab; null for none, views,
+   * foreign tables, MongoDB, PostgreSQL databases or disconnected connections.
    */
-  static Node.OfTable targetFor(State s, TabGroups.Group<Tab> group) {
-    Node.OfTable target = null;
+  static Target targetFor(State s, TabGroups.Group<Tab> group) {
+    Target target = null;
     for (var node = group == s.tabs.main().active() ? s.selected : null;
         node != null && target == null;
         node = node.parent()) {
-      if (node instanceof Node.OfTable t) {
-        target = t;
-      }
+      target = switch (node) {
+        case Node.OfTable(var id, var table) -> new Target(id, table.container(), table);
+        case Node.OfSchema(var id, var schema) -> new Target(id, schema, null);
+        case Node.OfDatabase(var id, var database)
+        when !s.catalog.schemas(id) -> new Target(id, database, null);
+        default -> null;
+      };
     }
     if (target == null && group.activeTab() instanceof TableTab x) {
-      target = new Node.OfTable(x.id, x.table);
+      target = new Target(x.id, x.table.container(), x.table);
     }
-    return target != null && canOpen(s, target.id(), target.table()) ? target : null;
+    if (target == null) {
+      return null;
+    }
+    boolean ok = target.table() != null
+        ? canOpen(s, target.id(), target.table())
+        : canOpen(s, target.id(), target.container());
+    return ok ? target : null;
+  }
+
+  /** Opens an unsaved ER diagram for the target chosen by File or the palette. */
+  static TabGroups.Group<Tab> open(State s, Target target, TabGroups.Group<Tab> group) {
+    return target.table() != null
+        ? open(s, target.id(), target.table(), group)
+        : open(s, target.id(), target.container(), group);
   }
 
   /** Opens an unsaved ER diagram for the table, or raises an already open unsaved tab for it. */
@@ -166,24 +205,54 @@ final class DiagramTab implements Tab {
     }
     var db = table.container().database().name();
     var sch = table.container() instanceof Schema x ? x.name() : "";
+    return openUnsaved(s, id, db, sch, table.name(), group);
+  }
+
+  /**
+   * Opens an unsaved ER diagram for the schema or schemaless database, or raises an already open
+   * unsaved tab for it.
+   */
+  static TabGroups.Group<Tab> open(
+      State s, UUID id, Container container, TabGroups.Group<Tab> group) {
+    var profile = s.profile(id);
+    if (profile == null || profile.provider().keepsDocuments()) {
+      return null;
+    }
+    boolean hasSchemas = profile.provider().supports(Capability.SCHEMAS, ServerVersion.UNKNOWN);
+    if (hasSchemas != container instanceof Schema) {
+      return null;
+    }
+    var db = container.database().name();
+    var sch = container instanceof Schema x ? x.name() : "";
+    return openUnsaved(s, id, db, sch, "", group);
+  }
+
+  private static TabGroups.Group<Tab> openUnsaved(
+      State s, UUID id, String db, String sch, String tbl, TabGroups.Group<Tab> group) {
     for (var each : s.tabs.groups()) {
       for (int i = 0; i < each.tabs().size(); i++) {
-        if (each.tabs().get(i) instanceof DiagramTab x && x.matchesUnsaved(id, db, sch, table)) {
+        if (each.tabs().get(i) instanceof DiagramTab x && x.matchesUnsaved(id, db, sch, tbl)) {
           s.tabs.select(each, i);
           s.raise(each);
           return each;
         }
       }
     }
+    String suggested;
+    if (!tbl.isEmpty()) {
+      suggested = tbl;
+    } else {
+      suggested = sch.isEmpty() ? db : sch;
+    }
     var tab = new DiagramTab(
         s,
         new Workspace.Diagram(
             UUID.randomUUID(),
-            table.name(),
+            suggested,
             id,
             db,
             sch,
-            table.name(),
+            tbl,
             Neighborhood.DEFAULT_DEPTH,
             Map.of(),
             Workspace.Diagram.Mode.ALL,
@@ -194,12 +263,12 @@ final class DiagramTab implements Tab {
     return group;
   }
 
-  private boolean matchesUnsaved(UUID connId, String db, String sch, Table table) {
+  private boolean matchesUnsaved(UUID connId, String db, String sch, String tbl) {
     return diagramId == null
         && id.equals(connId)
         && database.equals(db)
         && schema.equals(sch)
-        && tableName.equals(table.name());
+        && tableName.equals(tbl);
   }
 
   /**
@@ -250,7 +319,18 @@ final class DiagramTab implements Tab {
     return group;
   }
 
-  /** The tab's title: the saved diagram's name, or the connection and start table while unsaved. */
+  boolean wholeContainer() {
+    return tableName.isEmpty();
+  }
+
+  private String targetName() {
+    if (!tableName.isEmpty()) {
+      return tableName;
+    }
+    return schema.isEmpty() ? database : schema;
+  }
+
+  /** The tab's title: the saved diagram's name, or the connection and target while unsaved. */
   String tabTitle(State s) {
     if (diagramId != null) {
       var saved = s.diagram(diagramId);
@@ -259,12 +339,15 @@ final class DiagramTab implements Tab {
       }
     }
     var profile = s.profile(id);
-    return (profile == null ? "" : State.name(profile) + ": ") + "ER diagram of " + tableName;
+    return (profile == null ? "" : State.name(profile) + ": ") + "ER diagram of " + targetName();
   }
 
-  /** The qualified start table name for messages and the toolbar. */
+  /** The qualified target name for messages and file names. */
   String place() {
-    return schema.isEmpty() ? database + "." + tableName : schema + "." + tableName;
+    if (!tableName.isEmpty()) {
+      return schema.isEmpty() ? database + "." + tableName : schema + "." + tableName;
+    }
+    return schema.isEmpty() ? database : database + "." + schema;
   }
 
   boolean busy() {
@@ -312,7 +395,7 @@ final class DiagramTab implements Tab {
 
   // Handlers
 
-  /** Cancels any in-flight read and reads the start table's neighborhood anew at the current depth. */
+  /** Cancels any in-flight read and reads the table's neighborhood or container anew. */
   void read(State s) {
     var profile = s.profile(id);
     if (profile == null || profile.provider().keepsDocuments()) {
@@ -328,36 +411,76 @@ final class DiagramTab implements Tab {
       found = null;
       schemas = List.of();
       tablesByKey = Map.of();
+      cancelled = false;
       problem =
-          new Problem("Table not found", place() + " is not a place on this connection's server.");
+          new Problem(notFoundTitle(), place() + " is not a place on this connection's server.");
       return;
     }
-    lane(s).ifPresent(session -> {
-      problem = null;
-      int at = ++reads;
-      var provider = profile.provider();
-      var start = startTable(s, id, provider, database, schema, tableName);
-      int targetDepth = depth;
-      asked = session.ask(
-          s.app,
-          "read the ER diagram of " + place(),
-          Lane.Priority.VIEW,
-          link -> Neighborhood.read(reader(link), start, targetDepth),
-          got -> {
-            if (reads == at && !closed) {
-              loaded(got, provider);
-            }
-          },
-          error -> {
-            if (reads == at && !closed) {
-              failed(s, error);
-            }
-          });
+    lane(s).ifPresent(session -> ask(s, session, profile.provider()));
+  }
+
+  // Asks the session for the diagram's tables, telling their progress while this read is current.
+  private void ask(State s, Lane session, Provider provider) {
+    problem = null;
+    cancelled = false;
+    progressRead = 0;
+    progressTotal = 0;
+    int at = ++reads;
+    var container = targetContainer(s, id, provider, database, schema);
+    var app = s.app;
+    Neighborhood.Progress progress = (done, total) -> app.post(() -> {
+      if (reads == at && asked != null && !closed) {
+        progressRead = done;
+        progressTotal = total;
+      }
     });
+    boolean containerMode = wholeContainer();
+    var start = containerMode ? null : new Table(container, tableName, Table.Kind.TABLE);
+    int targetDepth = depth;
+    asked = session.ask(
+        app,
+        "read the ER diagram of " + place(),
+        Lane.Priority.VIEW,
+        link -> containerMode
+            ? Neighborhood.read(reader(link), container, Neighborhood.CONTAINER_LIMIT, progress)
+            : Neighborhood.read(reader(link), start, targetDepth, Neighborhood.LIMIT, progress),
+        got -> {
+          if (reads == at && !closed) {
+            loaded(got, provider);
+          }
+        },
+        error -> {
+          if (reads == at && !closed) {
+            failed(s, error);
+          }
+        });
+  }
+
+  /** Cancels the in-flight read, returning to the previous diagram if there was one. */
+  void cancel(State s) {
+    if (asked == null) {
+      return;
+    }
+    reads++;
+    asked.cancel();
+    asked = null;
+    progressRead = 0;
+    progressTotal = 0;
+    if (found != null) {
+      if (!wholeContainer() && depth != found.depth()) {
+        depth = found.depth();
+        persistIfSaved(s);
+      }
+    } else {
+      cancelled = true;
+    }
   }
 
   private void loaded(Neighborhood got, Provider provider) {
     asked = null;
+    cancelled = false;
+    progressRead = 0;
+    progressTotal = 0;
     found = got;
     var byKey = new LinkedHashMap<String, Table>();
     schemas = buildSchemas(got, provider, byKey);
@@ -370,13 +493,16 @@ final class DiagramTab implements Tab {
     }
     if (initialSelect) {
       initialSelect = false;
-      diagram.select(ErDiagram.key(
-          Neighborhood.frame(got.start(), got.start()), got.start().name()));
+      if (got.start() != null) {
+        diagram.select(ErDiagram.key(got.frame(got.start()), got.start().name()));
+      }
     }
   }
 
   private void failed(State s, Exception error) {
     asked = null;
+    progressRead = 0;
+    progressTotal = 0;
     // A read this tab gave up tells nothing; a cancel that comes, as a server's timeout, shows.
     if (error instanceof InterruptedException) {
       return;
@@ -386,13 +512,20 @@ final class DiagramTab implements Tab {
       schemas = List.of();
       tablesByKey = Map.of();
       problem = new Problem(
-          "Table not found", place() + " is no longer there, or this user may not see it.");
+          notFoundTitle(), place() + " is no longer there, or this user may not see it.");
     } else {
       problem = new Problem("The ER diagram could not be read", detail(error));
     }
     if (lane != null && lane.broken()) {
       closeSession(s);
     }
+  }
+
+  private String notFoundTitle() {
+    if (!wholeContainer()) {
+      return "Table not found";
+    }
+    return schema.isEmpty() ? "Database not found" : "Schema not found";
   }
 
   private String detail(Exception error) {
@@ -415,7 +548,10 @@ final class DiagramTab implements Tab {
 
   /** Changes depth, autosaving if bound to a workspace diagram, and reads anew. */
   void setDepth(State s, int next) {
-    if (next == depth || next < Neighborhood.MIN_DEPTH || next > Neighborhood.MAX_DEPTH) {
+    if (wholeContainer()
+        || next == depth
+        || next < Neighborhood.MIN_DEPTH
+        || next > Neighborhood.MAX_DEPTH) {
       return;
     }
     if (s.profile(id) == null) {
@@ -446,7 +582,7 @@ final class DiagramTab implements Tab {
     if (diagramId != null || !s.canChange() || s.profile(id) == null) {
       return;
     }
-    s.saveDiagram(id, tableName, chosenName -> {
+    s.saveDiagram(id, targetName(), chosenName -> {
       var saved = s.createSavedDiagram(new Workspace.Diagram(
           UUID.randomUUID(),
           chosenName,
@@ -467,7 +603,7 @@ final class DiagramTab implements Tab {
 
   /** Opens the system's save dialog and writes the whole diagram as a PNG off the app's thread. */
   void exportPng(State s) {
-    if (found == null || exporting != null) {
+    if (found == null || found.members().isEmpty() || exporting != null) {
       return;
     }
     var saved = diagramId == null ? null : s.diagram(diagramId);
@@ -489,7 +625,7 @@ final class DiagramTab implements Tab {
   }
 
   private void writePng(State s, Path chosen) {
-    if (closed || found == null || exporting != null) {
+    if (closed || found == null || found.members().isEmpty() || exporting != null) {
       return;
     }
     byte[] bytes;
@@ -554,6 +690,26 @@ final class DiagramTab implements Tab {
     s.openTable(id, table, group == null ? s.tabs.main().active() : group);
   }
 
+  private Table selectedForDiagram(State s) {
+    var key = diagram.selected();
+    if (key == null || !s.catalog.connected(id)) {
+      return null;
+    }
+    var table = tablesByKey.get(key);
+    if (table == null || table.kind() != Table.Kind.TABLE) {
+      return null;
+    }
+    if (found != null && found.start() != null && table.equals(found.start())) {
+      return null;
+    }
+    return table;
+  }
+
+  private void openSelectedDiagram(State s, Table table) {
+    var group = s.tabs.groupOf(this);
+    DiagramTab.open(s, id, table, group == null ? s.tabs.main().active() : group);
+  }
+
   /** Ends the tab's session on disconnect or exit; what was already read stays visible. */
   void end(State s) {
     reads++;
@@ -561,6 +717,8 @@ final class DiagramTab implements Tab {
       asked.cancel();
       asked = null;
     }
+    progressRead = 0;
+    progressTotal = 0;
     closeSession(s);
   }
 
@@ -588,6 +746,11 @@ final class DiagramTab implements Tab {
   private static Neighborhood.Reader reader(Servers.Link link) {
     return new Neighborhood.Reader() {
       @Override
+      public List<Table> tables(Container container) throws CatalogException {
+        return link.tables(container);
+      }
+
+      @Override
       public List<Column> columns(Table table) throws CatalogException {
         return link.columns(table);
       }
@@ -601,34 +764,50 @@ final class DiagramTab implements Tab {
       public List<Index> indexes(Table table) throws CatalogException {
         return link.indexes(table);
       }
+
+      @Override
+      public Map<String, List<Column>> columns(Container container, List<Table> tables)
+          throws CatalogException {
+        return link.columns(container, tables);
+      }
+
+      @Override
+      public Map<String, List<ForeignKey>> outgoingKeys(Container container, List<Table> tables)
+          throws CatalogException {
+        return link.outgoingKeys(container, tables);
+      }
+
+      @Override
+      public Map<String, List<Index>> indexes(Container container, List<Table> tables)
+          throws CatalogException {
+        return link.indexes(container, tables);
+      }
     };
   }
 
-  private static Table startTable(
-      State s, UUID id, Provider provider, String database, String schema, String tableName) {
+  private static Container targetContainer(
+      State s, UUID id, Provider provider, String database, String schema) {
     var catalog = provider.dialect().catalog();
     if (schema.isEmpty()) {
-      return new Table(
-          new Database(database, catalog.systemDatabase(database)), tableName, Table.Kind.TABLE);
+      return new Database(database, catalog.systemDatabase(database));
     }
     var db = s.catalog.databasesRead(id).stream()
         .filter(d -> d.name().equals(database))
         .findFirst()
         .orElse(new Database(database, false));
-    return new Table(
-        new Schema(db, schema, catalog.systemSchema(schema)), tableName, Table.Kind.TABLE);
+    return new Schema(db, schema, catalog.systemSchema(schema));
   }
 
   private static List<com.rethinkj.ui.diagram.er.Schema> buildSchemas(
       Neighborhood neighborhood, Provider provider, Map<String, Table> byKey) {
-    var start = neighborhood.start();
+    var container = neighborhood.container();
     var grouped = new LinkedHashMap<String, List<com.rethinkj.ui.diagram.er.Table>>();
     for (var member : neighborhood.members()) {
-      var tableFrame = Neighborhood.frame(start, member.table());
+      var tableFrame = Neighborhood.frame(container, member.table());
       byKey.put(ErDiagram.key(tableFrame, member.table().name()), member.table());
       grouped
           .computeIfAbsent(tableFrame, _ -> new ArrayList<>())
-          .add(erTable(start, tableFrame, member, provider));
+          .add(erTable(container, tableFrame, member, provider));
     }
     var result = new ArrayList<com.rethinkj.ui.diagram.er.Schema>(grouped.size());
     grouped.forEach(
@@ -637,7 +816,7 @@ final class DiagramTab implements Tab {
   }
 
   private static com.rethinkj.ui.diagram.er.Table erTable(
-      Table start, String tableFrame, Neighborhood.Member member, Provider provider) {
+      Container container, String tableFrame, Neighborhood.Member member, Provider provider) {
     var catalog = provider.dialect().catalog();
     var cols = new ArrayList<com.rethinkj.ui.diagram.er.Column>(member.columns().size());
     for (var c : member.columns()) {
@@ -656,7 +835,7 @@ final class DiagramTab implements Tab {
           || fk.columns().size() != fk.referencedColumns().size()) {
         continue;
       }
-      var refFrame = Neighborhood.frame(start, fk.referenced());
+      var refFrame = Neighborhood.frame(container, fk.referenced());
       var fkSchema = refFrame.equals(tableFrame) ? null : refFrame;
       fks.add(new com.rethinkj.ui.diagram.er.ForeignKey(
           fk.name(),
@@ -740,22 +919,32 @@ final class DiagramTab implements Tab {
     }
     content.child(body(s, t));
     El count = Label.label(Label.Variant.MUTED, summary()).key("count").ellipsis();
-    El footer = found == null ? Card.footer(count) : Card.footer(count, zoomControls(t));
+    boolean showZoom = asked == null && found != null && !found.members().isEmpty();
+    El footer = showZoom ? Card.footer(count, zoomControls(t)) : Card.footer(count);
     return content.child(footer.key("footer"));
   }
 
   private El[] actions(State s, Theme t) {
     var profile = s.profile(id);
     boolean sql = profile != null && !profile.provider().keepsDocuments();
-    El depthControl = row()
-        .gap(t.space().s())
-        .align(Style.Align.CENTER)
-        .child(Label.label(Label.Variant.MUTED, "Depth"))
-        .child(Segmented.segmented(DEPTHS, depth, String::valueOf, d -> setDepth(s, d))
-            .key("diagram-depth")
-            .label("Depth"));
     var list = new ArrayList<El>();
-    list.add(depthControl);
+    if (!wholeContainer()) {
+      El depthControl = row()
+          .gap(t.space().s())
+          .align(Style.Align.CENTER)
+          .child(Label.label(Label.Variant.MUTED, "Depth"))
+          .child(Segmented.segmented(DEPTHS, depth, String::valueOf, d -> setDepth(s, d))
+              .key("diagram-depth")
+              .label("Depth"));
+      list.add(depthControl);
+    }
+    var selectedTable = sql ? selectedForDiagram(s) : null;
+    list.add(button(
+            GHOST,
+            "Diagram of selected",
+            selectedTable != null ? () -> openSelectedDiagram(s, selectedTable) : null,
+            Button.options().icon(Symbol.SHAPES))
+        .key("diagram-selected"));
     list.add(button(
             GHOST,
             "Refresh",
@@ -773,7 +962,9 @@ final class DiagramTab implements Tab {
     list.add(button(
             GHOST,
             "Export PNG…",
-            found != null && exporting == null ? () -> exportPng(s) : null,
+            found != null && !found.members().isEmpty() && exporting == null
+                ? () -> exportPng(s)
+                : null,
             Button.options().icon(Symbol.IMAGE))
         .key("diagram-export"));
     return list.toArray(El[]::new);
@@ -816,7 +1007,9 @@ final class DiagramTab implements Tab {
     if (problem != null) {
       list.add(problemCallout(s));
     }
-    addScopeNotices(list);
+    if (asked == null) {
+      addScopeNotices(list);
+    }
     return list;
   }
 
@@ -847,22 +1040,23 @@ final class DiagramTab implements Tab {
     if (found == null) {
       return;
     }
-    if (found.omitted() > 0) {
-      int leftOut = found.omitted();
+    if (!found.omitted().isEmpty()) {
+      int limit = wholeContainer() ? Neighborhood.CONTAINER_LIMIT : Neighborhood.LIMIT;
       list.add(Callout.callout(
               Callout.Kind.INFO,
-              "Showing " + found.members().size() + " tables",
+              "Showing " + found.members().size() + TABLES,
               "Reached the limit of "
-                  + Neighborhood.LIMIT
-                  + " tables; "
-                  + leftOut
-                  + (leftOut == 1 ? " table was left out." : " tables were left out."))
+                  + limit
+                  + " tables. Left out: "
+                  + formatOmitted(found.container(), found.omitted())
+                  + ".")
           .key("diagram-cut"));
     }
     if (!found.unreadable().isEmpty()) {
       int count = found.unreadable().size();
-      var names =
-          found.unreadable().stream().map(t -> formatNeighbor(found.start(), t)).toList();
+      var names = found.unreadable().stream()
+          .map(t -> formatNeighbor(found.container(), t))
+          .toList();
       list.add(Callout.callout(
               Callout.Kind.WARNING,
               count == 1 ? "1 table could not be read" : count + " tables could not be read",
@@ -871,10 +1065,26 @@ final class DiagramTab implements Tab {
     }
   }
 
-  private static String formatNeighbor(Table start, Table neighbor) {
-    return neighbor.container().equals(start.container())
+  private static String formatOmitted(Container base, List<Table> omitted) {
+    int shown = Math.min(NAMED_OMITTED, omitted.size());
+    var names = new ArrayList<String>(shown);
+    for (int i = 0; i < shown; i++) {
+      names.add(formatNeighbor(base, omitted.get(i)));
+    }
+    var joined = String.join(", ", names);
+    int more = omitted.size() - shown;
+    return more > 0 ? joined + ", and " + more + " more" : joined;
+  }
+
+  private static String formatNeighbor(Container base, Table neighbor) {
+    return neighbor.container().equals(base)
         ? neighbor.name()
         : neighbor.container().name() + "." + neighbor.name();
+  }
+
+  private String progressText() {
+    return "Read " + progressRead + " of " + progressTotal
+        + (progressTotal == 1 ? " table" : TABLES);
   }
 
   private El body(State s, Theme t) {
@@ -882,12 +1092,9 @@ final class DiagramTab implements Tab {
       return EmptyState.emptyState(Symbol.PLUG_DISCONNECTED, GONE_TITLE, GONE_TEXT, null)
           .key("diagram-gone");
     }
-    if (found == null) {
-      if (asked == null) {
-        return col().grow(1).key("diagram-none");
-      }
+    if (asked != null) {
       var reading = "Reading the ER diagram of " + place() + "…";
-      return col()
+      var box = col()
           .grow(1)
           .center()
           .gap(t.space().m())
@@ -896,6 +1103,31 @@ final class DiagramTab implements Tab {
           .key("diagram-reading")
           .child(Progress.spinner())
           .child(Label.label(Label.Variant.MUTED, reading));
+      if (progressTotal > 0) {
+        box.child(Label.label(Label.Variant.MUTED, progressText()).key("diagram-progress"));
+      }
+      return box.child(button(SECONDARY, "Cancel", () -> cancel(s)).key("diagram-cancel"));
+    }
+    if (found == null) {
+      if (cancelled) {
+        return EmptyState.emptyState(
+                Symbol.SHAPES,
+                "Reading cancelled",
+                "The ER diagram of " + place() + " was not read.",
+                s.catalog.connected(id)
+                    ? button(SECONDARY, CatalogTree.TRY_AGAIN, () -> read(s))
+                    : null)
+            .key("diagram-cancelled");
+      }
+      return col().grow(1).key("diagram-none");
+    }
+    if (found.members().isEmpty()) {
+      return EmptyState.emptyState(
+              Symbol.SHAPES,
+              "No tables",
+              place() + " has no tables.",
+              s.catalog.connected(id) ? button(SECONDARY, "Refresh", () -> refresh(s)) : null)
+          .key("diagram-empty");
     }
     return ErDiagram.erDiagram(
             diagram, schemas, () -> layoutChanged(s), key -> openTable(s, key), actions(s, t))
@@ -905,17 +1137,20 @@ final class DiagramTab implements Tab {
   }
 
   private String summary() {
+    if (asked != null) {
+      return progressTotal > 0 ? progressText() : "Reading…";
+    }
     if (found == null) {
-      return asked != null ? "Reading…" : "";
+      return "";
     }
     int count = found.members().size();
     var text = new StringBuilder();
-    text.append(count)
-        .append(count == 1 ? " table" : " tables")
-        .append(" · depth ")
-        .append(found.depth());
-    if (found.omitted() > 0) {
-      text.append(" · ").append(found.omitted()).append(" left out");
+    text.append(count).append(count == 1 ? " table" : TABLES);
+    if (!wholeContainer()) {
+      text.append(" · depth ").append(found.depth());
+    }
+    if (!found.omitted().isEmpty()) {
+      text.append(" · ").append(found.omitted().size()).append(" left out");
     }
     if (!found.unreadable().isEmpty()) {
       text.append(" · ").append(found.unreadable().size()).append(" unreadable");

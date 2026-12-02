@@ -1,11 +1,14 @@
 package dev.hoori.db.core.catalog;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,18 +26,29 @@ class NeighborhoodTest {
   }
 
   private static final class FakeReader implements Neighborhood.Reader {
+    final Map<Container, List<Table>> containerTables = new HashMap<>();
     final Map<Table, List<Column>> columns = new HashMap<>();
     final List<ForeignKey> keys = new ArrayList<>();
     final Map<Table, List<Index>> indexes = new HashMap<>();
     final Map<Table, CatalogException> failures = new HashMap<>();
-    final List<Table> readOrder = new ArrayList<>();
+    final Map<Container, CatalogException> batchFailures = new HashMap<>();
+    final List<Table> singleReads = new ArrayList<>();
+    final List<List<Table>> batchReads = new ArrayList<>();
 
     FakeReader add(Table table, String... colNames) {
+      containerTables.computeIfAbsent(table.container(), _ -> new ArrayList<>()).add(table);
       var list = new ArrayList<Column>();
       for (int i = 0; i < colNames.length; i++) {
         list.add(new Column(table, colNames[i], "bigint", i > 0, i == 0 ? 1 : 0));
       }
       columns.put(table, list);
+      return this;
+    }
+
+    FakeReader addView(Container container, String name) {
+      containerTables
+          .computeIfAbsent(container, _ -> new ArrayList<>())
+          .add(new Table(container, name, Table.Kind.VIEW));
       return this;
     }
 
@@ -68,9 +82,20 @@ class NeighborhoodTest {
       return this;
     }
 
+    FakeReader failBatch(Container container, CatalogException.Failure failure) {
+      batchFailures.put(
+          container, CatalogException.of(failure, "batch failed " + container.name()));
+      return this;
+    }
+
+    @Override
+    public List<Table> tables(Container container) {
+      return List.copyOf(containerTables.getOrDefault(container, List.of()));
+    }
+
     @Override
     public List<Column> columns(Table table) throws CatalogException {
-      readOrder.add(table);
+      singleReads.add(table);
       var failure = failures.get(table);
       if (failure != null) {
         throw failure;
@@ -100,6 +125,66 @@ class NeighborhoodTest {
         throw failure;
       }
       return indexes.getOrDefault(table, List.of());
+    }
+
+    @Override
+    public Map<String, List<Column>> columns(Container container, List<Table> tables)
+        throws CatalogException {
+      batchReads.add(List.copyOf(tables));
+      var batchFailure = batchFailures.get(container);
+      if (batchFailure != null) {
+        throw batchFailure;
+      }
+      var result = new LinkedHashMap<String, List<Column>>();
+      for (var table : tables) {
+        var failure = failures.get(table);
+        if (failure != null) {
+          throw failure;
+        }
+        var list = columns.get(table);
+        if (list == null) {
+          throw CatalogException.of(CatalogException.Failure.NOT_FOUND, table.name());
+        }
+        result.put(table.name(), list);
+      }
+      return Collections.unmodifiableMap(result);
+    }
+
+    @Override
+    public Map<String, List<ForeignKey>> outgoingKeys(Container container, List<Table> tables)
+        throws CatalogException {
+      var batchFailure = batchFailures.get(container);
+      if (batchFailure != null) {
+        throw batchFailure;
+      }
+      var result = new LinkedHashMap<String, List<ForeignKey>>();
+      for (var table : tables) {
+        var failure = failures.get(table);
+        if (failure != null) {
+          throw failure;
+        }
+        result.put(
+            table.name(), keys.stream().filter(k -> k.table().equals(table)).toList());
+      }
+      return Collections.unmodifiableMap(result);
+    }
+
+    @Override
+    public Map<String, List<Index>> indexes(Container container, List<Table> tables)
+        throws CatalogException {
+      var batchFailure = batchFailures.get(container);
+      if (batchFailure != null) {
+        throw batchFailure;
+      }
+      var result = new LinkedHashMap<String, List<Index>>();
+      for (var table : tables) {
+        var failure = failures.get(table);
+        if (failure != null) {
+          throw failure;
+        }
+        result.put(table.name(), indexes.getOrDefault(table, List.of()));
+      }
+      return Collections.unmodifiableMap(result);
     }
   }
 
@@ -140,8 +225,13 @@ class NeighborhoodTest {
 
     // Depth 1: orders, outgoing users, incoming order_items.
     var d1 = Neighborhood.read(reader, orders, 1);
+    assertEquals(PUBLIC, d1.container());
+    assertEquals(orders, d1.start());
     assertEquals(List.of("orders", "users", "order_items"), names(d1));
-    assertEquals(0, d1.omitted());
+    assertEquals(List.of(), d1.omitted());
+    // Start table read individually; hop-1 neighbors (users, order_items) read in one batch.
+    assertEquals(List.of(orders), reader.singleReads);
+    assertEquals(List.of(List.of(users, items)), reader.batchReads);
     // Outgoing key from order_items -> products stays on member even though products is out of
     // scope.
     var itemsMember = d1.members().get(2);
@@ -175,8 +265,9 @@ class NeighborhoodTest {
     var n = Neighborhood.read(reader, employees, 3);
     assertEquals(List.of("employees", "teams"), names(n));
     assertEquals(2, n.members().getFirst().outgoing().size());
-    assertEquals(0, n.omitted());
-    assertEquals(List.of(employees, teams), reader.readOrder);
+    assertEquals(List.of(), n.omitted());
+    assertEquals(List.of(employees), reader.singleReads);
+    assertEquals(List.of(List.of(teams)), reader.batchReads);
   }
 
   @Test
@@ -215,11 +306,12 @@ class NeighborhoodTest {
     assertEquals("", Neighborhood.frame(localOrders, localOrders));
     assertEquals("", Neighborhood.frame(localOrders, localItems));
     assertEquals("auth", Neighborhood.frame(localOrders, remoteUsers));
+    // Grouped by container per hop: one batch for auth, one for app.
+    assertEquals(List.of(List.of(remoteUsers), List.of(localItems)), mysqlReader.batchReads);
   }
 
   @Test
-  void deterministicCutOrdersOutgoingBeforeIncomingThenByContainerAndName()
-      throws CatalogException {
+  void deterministicCutOrdersOutgoingBeforeIncomingAndNamesOmittedTables() throws CatalogException {
     var start = table(PUBLIC, "orders");
     var outBillingA = table(BILLING, "accounts");
     var outPublicZ = table(PUBLIC, "zones");
@@ -241,18 +333,17 @@ class NeighborhoodTest {
         .fk(outBillingA, "currency_id", hop2FromOut, "id");
 
     // Limit 4 at depth 1: start + outgoing (billing.accounts, public.zones) + first incoming
-    // (billing.bills).
-    // public.audits is left out.
+    // (billing.bills). public.audits is left out.
     var cut1 = Neighborhood.read(reader, start, 1, 4);
     assertEquals(List.of("orders", "accounts", "zones", "bills"), names(cut1));
-    assertEquals(1, cut1.omitted());
+    assertEquals(List.of(inPublicA), cut1.omitted());
 
     // Limit 3 at depth 2: start + billing.accounts + public.zones fill the limit at hop 1.
-    // Remaining hop 1 (billing.bills, public.audits) AND hop 2 (public.currencies) are counted as
-    // omitted.
+    // Remaining hop 1 (billing.bills, public.audits) AND hop 2 (public.currencies) are named in
+    // cut order.
     var cut2 = Neighborhood.read(reader, start, 2, 3);
     assertEquals(List.of("orders", "accounts", "zones"), names(cut2));
-    assertEquals(3, cut2.omitted());
+    assertEquals(List.of(inBillingB, inPublicA, hop2FromOut), cut2.omitted());
 
     // Default limit 50 cuts 60 neighbors down to 50 tables total (11 left out).
     var hub = table(PUBLIC, "hub");
@@ -263,20 +354,79 @@ class NeighborhoodTest {
     }
     var capped = Neighborhood.read(big, hub, 1);
     assertEquals(Neighborhood.LIMIT, capped.members().size());
-    assertEquals(11, capped.omitted());
+    assertEquals(11, capped.omitted().size());
     assertEquals("child_49", capped.members().getLast().table().name());
+    assertEquals("child_50", capped.omitted().getFirst().name());
+    assertEquals("child_60", capped.omitted().getLast().name());
   }
 
   @Test
-  void unreadableNeighborsAreLeftOutAndNamedWhileStartOrFatalFailureThrows()
+  void containerReadIncludesRegularTablesSortedInBatchesAndCutsDeterministically()
       throws CatalogException {
+    var zeta = table(PUBLIC, "zeta");
+    var alpha = table(PUBLIC, "alpha");
+    var middle = table(PUBLIC, "middle");
+    var external = table(BILLING, "invoices");
+
+    var reader = new FakeReader()
+        .add(zeta, "id", "alpha_id")
+        .add(alpha, "id")
+        .add(middle, "id", "invoice_id")
+        .add(external, "id")
+        .addView(PUBLIC, "active_alpha")
+        .fk(zeta, "alpha_id", alpha, "id")
+        .fk(middle, "invoice_id", external, "id");
+
+    var steps = new ArrayList<String>();
+    var whole = Neighborhood.read(
+        reader,
+        PUBLIC,
+        Neighborhood.CONTAINER_LIMIT,
+        (done, total) -> steps.add(done + "/" + total));
+    assertEquals(PUBLIC, whole.container());
+    assertNull(whole.start());
+    assertEquals(0, whole.depth());
+    assertEquals(List.of("alpha", "middle", "zeta"), names(whole));
+    assertEquals(List.of(), whole.omitted());
+    assertEquals(List.of(), whole.unreadable());
+    assertEquals("public", whole.frame(alpha));
+    // All three regular tables read in a single batch; no single-table reads.
+    assertEquals(List.of(), reader.singleReads);
+    assertEquals(List.of(List.of(alpha, middle, zeta)), reader.batchReads);
+    assertEquals(List.of("0/3", "3/3"), steps);
+
+    // Cut at limit 2 names zeta as omitted.
+    var cut = Neighborhood.read(reader, PUBLIC, 2);
+    assertEquals(List.of("alpha", "middle"), names(cut));
+    assertEquals(List.of(zeta), cut.omitted());
+
+    // Empty container yields empty diagram without calling batch reads.
+    var emptyReader = new FakeReader().addView(PUBLIC, "only_view");
+    var empty = Neighborhood.read(emptyReader, PUBLIC);
+    assertEquals(List.of(), empty.members());
+    assertEquals(List.of(), emptyReader.batchReads);
+
+    // Schemaless database container gives empty frame name for its own tables.
+    var appDb = new Database("app", false);
+    var orders = table(appDb, "orders");
+    var dbReader = new FakeReader().add(orders, "id");
+    var dbDiagram = Neighborhood.read(dbReader, appDb);
+    assertEquals("", dbDiagram.frame(orders));
+    assertEquals(List.of("orders"), names(dbDiagram));
+  }
+
+  @Test
+  void batchFailureFallsBackPerTableWhileStartOrFatalFailureThrows() throws CatalogException {
     var orders = table(PUBLIC, "orders");
-    var hidden = table(SECRET, "secrets");
+    var hidden = table(PUBLIC, "secrets");
     var customers = table(PUBLIC, "customers");
 
+    // Batch contains both customers and hidden; batch fails with ACCESS_DENIED -> falls back to
+    // per-table reads so customers stays and only hidden is marked unreadable.
     var reader = new FakeReader()
         .add(orders, "id", "secret_id", "customer_id")
         .add(customers, "id")
+        .add(hidden, "id")
         .fk(orders, "secret_id", hidden, "id")
         .fk(orders, "customer_id", customers, "id")
         .fail(hidden, CatalogException.Failure.ACCESS_DENIED);
@@ -284,20 +434,34 @@ class NeighborhoodTest {
     var n = Neighborhood.read(reader, orders, 2);
     assertEquals(List.of("orders", "customers"), names(n));
     assertEquals(List.of(hidden), n.unreadable());
-    assertEquals(0, n.omitted());
+    assertEquals(List.of(), n.omitted());
+    assertEquals(List.of(List.of(customers, hidden)), reader.batchReads);
+    assertEquals(List.of(orders, customers, hidden), reader.singleReads);
+
+    // Non-fatal container batch failure also falls back cleanly in container diagrams.
+    var batchBroken = new FakeReader()
+        .add(customers, "id")
+        .add(hidden, "id")
+        .failBatch(PUBLIC, CatalogException.Failure.OTHER)
+        .fail(hidden, CatalogException.Failure.ACCESS_DENIED);
+    var containerFallback = Neighborhood.read(batchBroken, PUBLIC);
+    assertEquals(List.of("customers"), names(containerFallback));
+    assertEquals(List.of(hidden), containerFallback.unreadable());
 
     // Start table failure fails the whole read.
     var brokenStart = new FakeReader().fail(orders, CatalogException.Failure.NOT_FOUND);
     var err = assertThrows(CatalogException.class, () -> Neighborhood.read(brokenStart, orders, 2));
     assertEquals(CatalogException.Failure.NOT_FOUND, err.failure());
 
-    // Fatal connection error on a neighbor propagates instead of skipping.
+    // Fatal connection error in a batch propagates instead of falling back.
     var lost = new FakeReader()
         .add(orders, "id", "customer_id")
+        .add(customers, "id")
         .fk(orders, "customer_id", customers, "id")
         .fail(customers, CatalogException.Failure.CONNECTION_LOST);
     var lostErr = assertThrows(CatalogException.class, () -> Neighborhood.read(lost, orders, 2));
     assertEquals(CatalogException.Failure.CONNECTION_LOST, lostErr.failure());
+    assertEquals(List.of(orders), lost.singleReads);
   }
 
   @Test
@@ -324,7 +488,9 @@ class NeighborhoodTest {
     assertThrows(IllegalArgumentException.class, () -> Neighborhood.read(reader, t, 0));
     assertThrows(IllegalArgumentException.class, () -> Neighborhood.read(reader, t, 4));
     assertThrows(IllegalArgumentException.class, () -> Neighborhood.read(reader, t, 2, 0));
+    assertThrows(IllegalArgumentException.class, () -> Neighborhood.read(reader, PUBLIC, 0));
     assertTrue(Neighborhood.DEFAULT_DEPTH >= Neighborhood.MIN_DEPTH
         && Neighborhood.DEFAULT_DEPTH <= Neighborhood.MAX_DEPTH);
+    assertEquals(100, Neighborhood.CONTAINER_LIMIT);
   }
 }

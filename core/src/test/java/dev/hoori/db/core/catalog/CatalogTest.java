@@ -15,6 +15,7 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.function.BiFunction;
@@ -63,6 +64,48 @@ class CatalogTest {
     assertEquals(
         List.of(),
         Catalog.indexes(null, Provider.MYSQL, new Table(database, "v", Table.Kind.VIEW)));
+  }
+
+  @Test
+  void batchedReadsRefuseBadArgumentsAndSkipViewsWithoutQuerying() throws Exception {
+    var database = new Database("hoori", false);
+    var schema = new Schema(database, "public", false);
+    var other = new Schema(database, "other", false);
+    var table = new Table(schema, "t", Table.Kind.TABLE);
+    var otherTable = new Table(other, "t", Table.Kind.TABLE);
+    var view = new Table(schema, "v", Table.Kind.VIEW);
+
+    var postgreSql = Provider.POSTGRESQL.dialect().catalog();
+    var mySql = Provider.MYSQL.dialect().catalog();
+    var mariaDb = Provider.MARIADB.dialect().catalog();
+    assertThrows(IllegalArgumentException.class, () -> postgreSql.columnsOf(0));
+    assertThrows(IllegalArgumentException.class, () -> mySql.outgoingKeysOf(0));
+    assertThrows(IllegalArgumentException.class, () -> mariaDb.indexesOf(0));
+
+    var none = List.<Table>of();
+    var elsewhere = List.of(otherTable);
+    var mixed = List.of(table, otherTable);
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> Catalog.columns(null, Provider.POSTGRESQL, database, none));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> Catalog.outgoingKeys(null, Provider.MYSQL, schema, none));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> Catalog.indexes(null, Provider.POSTGRESQL, schema, elsewhere));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> Catalog.columns(null, Provider.POSTGRESQL, schema, mixed));
+
+    assertEquals(Map.of(), Catalog.columns(null, Provider.POSTGRESQL, schema, List.of()));
+    assertEquals(Map.of(), Catalog.outgoingKeys(null, Provider.POSTGRESQL, schema, List.of()));
+    assertEquals(Map.of(), Catalog.indexes(null, Provider.POSTGRESQL, schema, List.of()));
+    assertEquals(
+        Map.of("v", List.of()),
+        Catalog.outgoingKeys(null, Provider.POSTGRESQL, schema, List.of(view)));
+    assertEquals(
+        Map.of("v", List.of()), Catalog.indexes(null, Provider.POSTGRESQL, schema, List.of(view)));
   }
 
   @Test

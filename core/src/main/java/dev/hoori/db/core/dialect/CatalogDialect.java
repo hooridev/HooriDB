@@ -57,6 +57,15 @@ public interface CatalogDialect {
    */
   String columns();
 
+  /**
+   * The columns of {@code tables} tables in one schema or database, taking the container name and
+   * then {@code tables} table names. Each row starts with the table name followed by the columns of
+   * {@link #columns}, ordered by table and then as {@link #columns} orders them.
+   *
+   * @throws IllegalArgumentException if {@code tables} is less than 1
+   */
+  String columnsOf(int tables);
+
   /** One row where the table in the schema or database named exists. */
   String tableExists();
 
@@ -75,6 +84,16 @@ public interface CatalogDialect {
   String foreignKeys();
 
   /**
+   * The outgoing foreign keys of {@code tables} tables in one schema or database, taking the
+   * container name and then {@code tables} table names. Each row starts with the table name
+   * followed by the columns of {@link #foreignKeys}, ordered by table and then as {@link
+   * #foreignKeys} orders them.
+   *
+   * @throws IllegalArgumentException if {@code tables} is less than 1
+   */
+  String outgoingKeysOf(int tables);
+
+  /**
    * The indexes of the table in the schema or database named, taking the container name and table
    * name. Each row is one key position: index name, column name or expression, whether the index is
    * unique, whether it is the primary key, and whether it holds for only some rows, by a predicate
@@ -83,6 +102,15 @@ public interface CatalogDialect {
    * that each index's columns are consecutive and in key order.
    */
   String indexes();
+
+  /**
+   * The indexes of {@code tables} tables in one schema or database, taking the container name and
+   * then {@code tables} table names. Each row starts with the table name followed by the columns of
+   * {@link #indexes}, ordered by table and then as {@link #indexes} orders them.
+   *
+   * @throws IllegalArgumentException if {@code tables} is less than 1
+   */
+  String indexesOf(int tables);
 
   /**
    * Whether the server treats {@code RESTRICT} as {@code NO ACTION} and reports it for an
