@@ -2,6 +2,7 @@ package dev.hoori.db.core;
 
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import dev.hoori.db.core.connect.DocumentConnector;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Tls;
@@ -124,6 +125,15 @@ public final class TestServer {
         .withDatabase(DATABASE)
         .withUser(USER)
         .withTls(tls ? Tls.ENCRYPTED : Tls.OFF);
+  }
+
+  /**
+   * Whether the MongoDB server stores a field name that starts with {@code $}, as it does from 5.0
+   * on; 4.4 refuses such a document.
+   */
+  public boolean storesDollarNames() throws Exception {
+    var found = DocumentConnector.test(profile(), password(), driver(), Duration.ofSeconds(10));
+    return found.parsed().major() >= 5;
   }
 
   /** A new copy of {@link #PASSWORD}, which the code under test may wipe. */

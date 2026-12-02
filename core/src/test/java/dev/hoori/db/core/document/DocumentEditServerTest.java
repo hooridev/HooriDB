@@ -15,7 +15,6 @@ import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.log.Sent;
@@ -138,10 +137,7 @@ class DocumentEditServerTest {
         "digits");
 
     try (var session = DocumentSessionServerTest.session(false)) {
-      // MongoDB stores a field name that starts with $ from 5.0 on.
-      var tag = ServerVersion.parse(DocumentSessionServerTest.version(session)).major() >= 5
-          ? "$tag"
-          : "tag";
+      var tag = TestServer.of(Provider.MONGODB).storesDollarNames() ? "$tag" : "tag";
       original =
           original.with("nested", Document.of(tag, "keep", "a.b", 1, "deep", Document.of("v", 2L)));
       try {

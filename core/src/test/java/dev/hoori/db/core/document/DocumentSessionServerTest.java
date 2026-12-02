@@ -44,11 +44,6 @@ class DocumentSessionServerTest {
     return new DocumentSession(opened.client(), Provider.MONGODB.documents(), readOnly);
   }
 
-  /** The version of the test server, as its {@code buildInfo} says, such as {@code 8.0.4}. */
-  static String version(DocumentSession session) throws Exception {
-    return (String) session.command("admin", Document.of("buildInfo", 1)).get("version");
-  }
-
   @Test
   void theCatalogHasDatabasesAndCollectionsAndViews() throws Exception {
     try (var session = session(false)) {
