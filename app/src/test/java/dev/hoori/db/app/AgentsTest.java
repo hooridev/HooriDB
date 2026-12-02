@@ -2693,12 +2693,20 @@ class AgentsTest {
       var rb = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, pg.id())));
       var rbReq =
           s.agents.sessions().getFirst().requests.get(rb.at(POINTER_REQUEST).intValue());
+      // The teardown's rollback says some changes stay, which the waiting rollback hears too.
+      String stays = "Some non-transactional changed tables couldn't be rolled back";
+      rig.servers.statement(
+          AgentExecute.ROLLBACK_SQL,
+          List.of(new Result.Count(0)),
+          new Message(stays, "01000", AgentExecute.NOT_ROLLED_BACK));
       call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(session));
       rig.servers.openAll();
       pumpUntil(rig.app, rbReq.outcome::isDone);
       var rbOut = rbReq.outcome.get();
       assertFalse(rbOut.isError(), rbOut.text());
       assertTrue(rbOut.structured().get("rolledBack").booleanValue(), rbOut.text());
+      assertTrue(rbOut.structured().get("incomplete").booleanValue(), rbOut.text());
+      assertTrue(rbOut.text().contains(stays), rbOut.text());
 
       // A connection lost before COMMIT is sent fails it for certain: nothing was committed.
       var second = openSession2026(s, "Claude Code");

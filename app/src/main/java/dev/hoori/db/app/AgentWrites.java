@@ -897,7 +897,7 @@ final class AgentWrites {
       if (ws != null) {
         ws.clearTransaction();
       }
-      onDone.accept(ended(false));
+      onDone.accept(ended());
       return;
     }
     var live = s.catalog.live(ws.connectionId);
@@ -956,15 +956,18 @@ final class AgentWrites {
     if (sameLane) {
       ws.clearTransaction();
     }
-    boolean incomplete =
-        portion.messages().stream().anyMatch(m -> m.code() == AgentExecute.NOT_ROLLED_BACK);
+    onDone.accept(rolledBack(live, portion.messages(), finished.took()));
+  }
+
+  // A rollback the server answered, with its warnings: 1196 says some changes stay.
+  private static EndRun rolledBack(Live live, List<Message> messages, Duration took) {
+    boolean incomplete = messages.stream().anyMatch(m -> m.code() == AgentExecute.NOT_ROLLED_BACK);
     var json = McpProtocol.newObject().put("rolledBack", true).put(FIELD_TRANSACTION, "none");
     if (incomplete) {
       json.put("incomplete", true);
     }
-    addWarningsField(json, live, portion.messages());
-    onDone.accept(new EndRun(
-        McpTools.ToolResult.ok(json), OUTCOME_ROLLED_BACK, finished.took(), true, false));
+    addWarningsField(json, live, messages);
+    return new EndRun(McpTools.ToolResult.ok(json), OUTCOME_ROLLED_BACK, took, true, false);
   }
 
   private static void onRollbackError(
@@ -1001,7 +1004,7 @@ final class AgentWrites {
     if (ws == null || ws.laneSession == null) {
       if (ws != null) {
         ws.clearTransaction();
-        drainAfterExecute(ws, ended(false));
+        drainAfterExecute(ws, ended());
       }
       notifyBool(onDone, true);
       return;
@@ -1020,7 +1023,7 @@ final class AgentWrites {
     ws.clearTransaction();
     if (!needsRollback || laneSession.lane().broken() || s == null || s.app == null) {
       closeSession(s, connId, laneSession);
-      tornDown(waiting, true, false, onDone);
+      tornDown(waiting, true, ended(), onDone);
       return;
     }
     var live = s.catalog.live(connId);
@@ -1038,10 +1041,12 @@ final class AgentWrites {
             finished -> {
               if (settled.compareAndSet(false, true)) {
                 boolean ok = handleCloseRollbackResult(s, connName, live, finished);
-                boolean rolledBack = ok && closeRolledBack(s, connName, finished, statements);
+                var done = ok && closeRolledBack(s, connName, finished, statements)
+                    ? rolledBack(live, finished.portion().messages(), finished.took())
+                    : ended();
                 closeSession(s, connId, laneSession);
                 s.closed();
-                tornDown(waiting, ok, rolledBack, onDone);
+                tornDown(waiting, ok, done, onDone);
               }
             },
             error -> {
@@ -1056,13 +1061,13 @@ final class AgentWrites {
                     null);
                 closeSession(s, connId, laneSession);
                 s.closed();
-                tornDown(waiting, lost, false, onDone);
+                tornDown(waiting, lost, ended(), onDone);
               }
             });
     s.app.after(TEARDOWN.toSeconds(), () -> {
       if (settled.compareAndSet(false, true)) {
         giveUp(s, connId, connName, laneSession);
-        tornDown(waiting, false, false, onDone);
+        tornDown(waiting, false, null, onDone);
       }
     });
   }
@@ -1094,9 +1099,9 @@ final class AgentWrites {
 
   // A rollback that waited for the write ends as the teardown's, which took its place.
   private static void tornDown(
-      List<Consumer<EndRun>> waiting, boolean ok, boolean rolledBack, Consumer<Boolean> onDone) {
+      List<Consumer<EndRun>> waiting, boolean ok, EndRun done, Consumer<Boolean> onDone) {
     var outcome = ok
-        ? ended(rolledBack)
+        ? done
         : new EndRun(
             McpTools.ToolResult.error(
                 "Rolling back the transaction as its write session closed failed; see HooriDB's"
@@ -1109,9 +1114,9 @@ final class AgentWrites {
     notifyBool(onDone, ok);
   }
 
-  // What a rollback comes to where the transaction ended: rolled back, or none was open.
-  private static EndRun ended(boolean rolledBack) {
-    var json = McpProtocol.newObject().put("rolledBack", rolledBack).put(FIELD_TRANSACTION, "none");
+  // What a rollback comes to where no transaction was open to roll back.
+  private static EndRun ended() {
+    var json = McpProtocol.newObject().put("rolledBack", false).put(FIELD_TRANSACTION, "none");
     return new EndRun(
         McpTools.ToolResult.ok(json), OUTCOME_ROLLED_BACK, Duration.ZERO, true, false);
   }
