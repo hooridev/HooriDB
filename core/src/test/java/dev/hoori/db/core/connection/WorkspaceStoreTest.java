@@ -19,6 +19,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -54,6 +55,21 @@ class WorkspaceStoreTest {
         "name": "Orders",
         "text": "SELECT * FROM orders",
         "language": "sql"
+      }""";
+
+  private static final String DIAGRAM = """
+      {
+        "kind": "diagram",
+        "id": "22222222-3333-4444-5555-666666666666",
+        "name": "Shop ER",
+        "connection": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "database": "shop",
+        "schema": "public",
+        "table": "orders",
+        "depth": 2,
+        "mode": "all",
+        "pins": {"public.orders": {"x": 12.5, "y": -4.0}},
+        "modes": {"public.customers": "keys"}
       }""";
 
   private static final String FOLDER = """
@@ -213,6 +229,77 @@ class WorkspaceStoreTest {
     var second = items.get(1).get("entries").get(1);
     assertEquals("query", second.get("kind").stringValue());
     assertEquals("shell", second.get("language").stringValue());
+  }
+
+  @Test
+  void diagramsRoundTripWithPinsAndModesAndVersionOneLoadsAndSavesAsTwo() throws IOException {
+    // Version 1 file loads cleanly.
+    write(VALID.getBytes(UTF_8));
+    var store = new WorkspaceStore(folder);
+    var v1 = store.load();
+    assertEquals(1, v1.connections().size());
+    assertEquals("Local", v1.connections().getFirst().name());
+
+    var pgDiagram = new Workspace.Diagram(
+        UUID.randomUUID(),
+        "Orders 東京 \"q\"",
+        PROFILES.getFirst().id(),
+        "shop",
+        "public",
+        "orders",
+        3,
+        Map.of(
+            "public.orders", new Workspace.Diagram.Pin(120.5, -45.25),
+            "billing.invoices", new Workspace.Diagram.Pin(0.0, 300.0)),
+        Workspace.Diagram.Mode.KEYS,
+        Map.of(
+            "public.orders",
+            Workspace.Diagram.Mode.ALL,
+            "billing.invoices",
+            Workspace.Diagram.Mode.COLLAPSED));
+    var mysqlDiagram = new Workspace.Diagram(
+        UUID.randomUUID(),
+        "Accounts",
+        PROFILES.get(1).id(),
+        "legacy",
+        "",
+        "accounts",
+        1,
+        Map.of(),
+        Workspace.Diagram.Mode.ALL,
+        Map.of());
+    var ws = new Workspace(List.of(
+        pgDiagram,
+        new Workspace.Folder(
+            UUID.randomUUID(), "Diagrams", true, List.of(PROFILES.getFirst(), mysqlDiagram))));
+
+    store.save(ws);
+    assertEquals(ws, store.load());
+    assertEquals(ws, new WorkspaceStore(folder).load());
+
+    var root = JsonMapper.builder()
+        .build()
+        .readTree(Files.readString(folder.resolve(WorkspaceStore.FILE)));
+    assertEquals(2, root.get("version").intValue());
+    var first = root.get("entries").get(0);
+    assertEquals(
+        Set.of(
+            "kind",
+            "id",
+            "name",
+            "connection",
+            "database",
+            "schema",
+            "table",
+            "depth",
+            "mode",
+            "pins",
+            "modes"),
+        Set.copyOf(first.propertyNames()));
+    assertEquals("diagram", first.get("kind").stringValue());
+    assertEquals("keys", first.get("mode").stringValue());
+    assertEquals(120.5, first.get("pins").get("public.orders").get("x").doubleValue());
+    assertEquals("collapsed", first.get("modes").get("billing.invoices").stringValue());
   }
 
   @Test
@@ -395,7 +482,7 @@ class WorkspaceStoreTest {
         broken(VALID + " {}", "not valid JSON"),
         broken(VALID.replace("\"port\"", "\"name\": \"again\", \"port\""), "not valid JSON"),
         broken(VALID.replace("\"version\": 1, ", ""), "has no version"),
-        broken(VALID.replace("\"version\": 1", "\"version\": 2"), "newer HooriDB"),
+        broken(VALID.replace("\"version\": 1", "\"version\": 3"), "newer HooriDB"),
         broken(VALID.replace("\"version\": 1", "\"version\": \"1\""), "version is not a whole"),
         broken(VALID.replace("\"version\": 1", "\"version\": 0"), "version 0 is unknown"),
         broken(VALID.replace("\"entries\": [{", "\"other\": [{"), "\"entries\" is missing"),
@@ -474,6 +561,23 @@ class WorkspaceStoreTest {
                     "11111111-2222-3333-4444-555555555555", "0f8fad5b-d9cb-469f-a165-70867728950e")
                 + "]}",
             "entry 2 has the id"),
+        broken(
+            "{\"version\": 2, \"entries\": [" + DIAGRAM.replace("\"depth\": 2,", "\"depth\": 4,")
+                + "]}",
+            "\"depth\" is not between 1 and 3"),
+        broken(
+            "{\"version\": 2, \"entries\": [" + DIAGRAM.replace("\"all\"", "\"wide\"") + "]}",
+            "\"mode\" is not \"all\", \"keys\" or \"collapsed\""),
+        broken(
+            "{\"version\": 2, \"entries\": [" + DIAGRAM.replace("\"keys\"", "\"wide\"") + "]}",
+            "a table mode is not \"all\", \"keys\" or \"collapsed\""),
+        broken(
+            "{\"version\": 2, \"entries\": [" + DIAGRAM.replace("{\"x\": 12.5, \"y\": -4.0}", "7")
+                + "]}",
+            "a pin is not a JSON object"),
+        broken(
+            "{\"version\": 2, \"entries\": [" + DIAGRAM.replace("12.5", "\"bad\"") + "]}",
+            "\"x\" is not a finite number"),
         // "ÿ" in Latin-1 is a byte that UTF-8 never has.
         Arguments.of(VALID.replace("Local", "Lÿcal").getBytes(ISO_8859_1), "not valid JSON"));
   }
@@ -497,7 +601,7 @@ class WorkspaceStoreTest {
 
   @Test
   void saveKeepsACopyOfABrokenFile() throws IOException {
-    var content = VALID.replace("\"version\": 1", "\"version\": 2").getBytes(UTF_8);
+    var content = VALID.replace("\"version\": 1", "\"version\": 3").getBytes(UTF_8);
     write(content);
     var store = new WorkspaceStore(folder);
     store.save(WORKSPACE);

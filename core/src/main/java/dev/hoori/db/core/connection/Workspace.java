@@ -1,18 +1,22 @@
 package dev.hoori.db.core.connection;
 
+import dev.hoori.db.core.catalog.Neighborhood;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
 /**
- * What the user keeps in HooriDB: a tree of entries, connections, queries and folders of entries,
- * each level in its order. An id is unique in the whole tree, among folders, connections and
- * queries alike. A change makes a new workspace, which rebuilds the folders on the way to what
- * changed.
+ * What the user keeps in HooriDB: a tree of entries, connections, queries, ER diagrams and folders
+ * of entries, each level in its order. An id is unique in the whole tree, among folders,
+ * connections, queries and diagrams alike. A change makes a new workspace, which rebuilds the
+ * folders on the way to what changed.
  */
 public record Workspace(List<Workspace.Entry> entries) {
 
@@ -45,8 +49,8 @@ public record Workspace(List<Workspace.Entry> entries) {
     }
   }
 
-  /** A part of the workspace: a folder, a connection or a query. */
-  public sealed interface Entry permits Folder, ConnectionProfile, Query {
+  /** A part of the workspace: a folder, a connection, a query or an ER diagram. */
+  public sealed interface Entry permits Folder, ConnectionProfile, Query, Diagram {
     UUID id();
   }
 
@@ -67,6 +71,11 @@ public record Workspace(List<Workspace.Entry> entries) {
     public List<Query> queries() {
       return Workspace.queries(entries);
     }
+
+    /** The ER diagrams it holds, its folders' too, from the top down. */
+    public List<Diagram> diagrams() {
+      return Workspace.diagrams(entries);
+    }
   }
 
   /** A query kept in the workspace, not bound to a connection, in SQL or the MongoDB shell. */
@@ -84,6 +93,82 @@ public record Workspace(List<Workspace.Entry> entries) {
 
     public Query withText(String text) {
       return new Query(id, name, text, language);
+    }
+  }
+
+  /**
+   * An ER diagram kept in the workspace, bound to a connection and its start table, with its depth,
+   * pinned table positions and display modes.
+   */
+  public record Diagram(
+      UUID id,
+      String name,
+      UUID connection,
+      String database,
+      String schema,
+      String table,
+      int depth,
+      Map<String, Pin> pins,
+      Mode mode,
+      Map<String, Mode> modes)
+      implements Entry {
+
+    /** Where the user placed a table, in diagram coordinates. */
+    public record Pin(double x, double y) {
+      public Pin {
+        if (!Double.isFinite(x) || !Double.isFinite(y)) {
+          throw new IllegalArgumentException("a pin must be finite, was " + x + ", " + y);
+        }
+      }
+    }
+
+    /** How much of a table shows in the diagram: all columns, keys only or collapsed. */
+    public enum Mode {
+      ALL,
+      KEYS,
+      COLLAPSED
+    }
+
+    public Diagram {
+      Objects.requireNonNull(id, "id");
+      Objects.requireNonNull(name, "name");
+      Objects.requireNonNull(connection, "connection");
+      Objects.requireNonNull(database, "database");
+      Objects.requireNonNull(schema, "schema");
+      Objects.requireNonNull(table, "table");
+      if (depth < Neighborhood.MIN_DEPTH || depth > Neighborhood.MAX_DEPTH) {
+        throw new IllegalArgumentException("depth must be between "
+            + Neighborhood.MIN_DEPTH
+            + " and "
+            + Neighborhood.MAX_DEPTH
+            + ", was "
+            + depth);
+      }
+      Objects.requireNonNull(pins, "pins");
+      Objects.requireNonNull(mode, "mode");
+      Objects.requireNonNull(modes, "modes");
+      var copiedPins = LinkedHashMap.<String, Pin>newLinkedHashMap(pins.size());
+      pins.forEach((k, v) ->
+          copiedPins.put(Objects.requireNonNull(k, "pin key"), Objects.requireNonNull(v, "pin")));
+      pins = Collections.unmodifiableMap(copiedPins);
+      var copiedModes = LinkedHashMap.<String, Mode>newLinkedHashMap(modes.size());
+      modes.forEach((k, v) -> {
+        var key = Objects.requireNonNull(k, "mode key");
+        var val = Objects.requireNonNull(v, "mode");
+        if (val != mode) {
+          copiedModes.put(key, val);
+        }
+      });
+      modes = Collections.unmodifiableMap(copiedModes);
+    }
+
+    public Diagram withName(String name) {
+      return new Diagram(id, name, connection, database, schema, table, depth, pins, mode, modes);
+    }
+
+    public Diagram withLayout(
+        int depth, Map<String, Pin> pins, Mode mode, Map<String, Mode> modes) {
+      return new Diagram(id, name, connection, database, schema, table, depth, pins, mode, modes);
     }
   }
 
@@ -119,6 +204,18 @@ public record Workspace(List<Workspace.Entry> entries) {
     return all(entries).filter(Query.class::isInstance).map(Query.class::cast).toList();
   }
 
+  /** The ER diagrams from the top of the tree down: a folder's after the entries before it. */
+  public List<Diagram> diagrams() {
+    return diagrams(entries);
+  }
+
+  private static List<Diagram> diagrams(List<Entry> entries) {
+    return all(entries)
+        .filter(Diagram.class::isInstance)
+        .map(Diagram.class::cast)
+        .toList();
+  }
+
   /** The workspace with the entry in place of the one of its id, or else last at the top. */
   public Workspace put(ConnectionProfile profile) {
     return putEntry(profile);
@@ -127,6 +224,11 @@ public record Workspace(List<Workspace.Entry> entries) {
   /** The workspace with the query in place of the entry of its id, or else last at the top. */
   public Workspace put(Query query) {
     return putEntry(query);
+  }
+
+  /** The workspace with the diagram in place of the entry of its id, or else last at the top. */
+  public Workspace put(Diagram diagram) {
+    return putEntry(diagram);
   }
 
   private Workspace putEntry(Entry entry) {
@@ -163,6 +265,11 @@ public record Workspace(List<Workspace.Entry> entries) {
   /** The query of the id, or null where no query has it. */
   public Query query(UUID id) {
     return entry(id) instanceof Query query ? query : null;
+  }
+
+  /** The ER diagram of the id, or null where no diagram has it. */
+  public Diagram diagram(UUID id) {
+    return entry(id) instanceof Diagram diagram ? diagram : null;
   }
 
   /**
@@ -268,16 +375,17 @@ public record Workspace(List<Workspace.Entry> entries) {
   }
 
   /**
-   * The workspace with the folder or query of the id named anew.
+   * The workspace with the folder, query or diagram of the id named anew.
    *
-   * @throws IllegalArgumentException if no folder or query has the id
+   * @throws IllegalArgumentException if no folder, query or diagram has the id
    */
   public Workspace rename(UUID id, String name) {
     return switch (entry(id)) {
       case Folder f -> replace(id, old -> List.of(new Folder(id, name, f.open(), f.entries())));
       case Query q -> replace(id, old -> List.of(q.withName(name)));
+      case Diagram d -> replace(id, old -> List.of(d.withName(name)));
       case null, default ->
-        throw new IllegalArgumentException("No folder or query has the id " + id);
+        throw new IllegalArgumentException("No folder, query or diagram has the id " + id);
     };
   }
 

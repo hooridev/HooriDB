@@ -367,6 +367,20 @@ dropping the documents: a field some documents lack is optional, several types a
 subdocument an object in its place and one of more than 100 names a `Record`, at most 10,000
 names in all; the declarations
 grow with each batch, with progress and Stop, which keeps what was read.
+"ER diagram", in a SQL table's menu in the tree, the
+File menu or the palette (never for views, foreign tables or MongoDB), opens a tab that reads the
+table's foreign-key neighborhood on a read-only session of its own (hop 1 in both directions,
+further hops outgoing only, depth 1–3 with default 2, at most 50 tables cut deterministically with
+its count, across schemas on PostgreSQL and databases on MariaDB and MySQL where the start table's
+database takes the empty frame name, unreadable neighbors left out and named) and shows it with
+`ErDiagram`, listing each table's indexes, marking unique single-column non-partial indexes on
+their columns, selecting the start table on open and opening a table's rows on double press or
+Space; "Save to workspace…" keeps it as a `Workspace.Diagram` entry in `workspace.json` (version 2,
+while version 1 stays readable) in its connection's folder, autosaving depth, pinned positions and
+modes (preserving pins and modes of tables outside the current depth), with Open (connecting its
+connection as the tree does, one tab per diagram, not reopened after a restart), Rename…,
+Duplicate, Move to…, Delete…, dragging, folder delete counts and tab closing, and palette lookup,
+while a deleted connection leaves its diagrams whose tabs say the connection is gone.
 
 - Later home: https://db.hoori.dev
 - License: MIT, as rethinkj UI's and rethinkj Updater's ([LICENSE](LICENSE)). The bundle carries it

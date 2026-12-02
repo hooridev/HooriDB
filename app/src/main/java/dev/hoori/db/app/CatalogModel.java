@@ -37,7 +37,7 @@ record CatalogModel(Theme t, State s) implements Tree.Model<Node> {
       return Tree.ready(
           folder == null ? List.of() : folder.entries().stream().map(Node::of).toList());
     }
-    if (node instanceof Node.Query) {
+    if (node instanceof Node.Query || node instanceof Node.Diagram) {
       return Tree.ready(List.of());
     }
     var c = s.catalog;
@@ -131,6 +131,7 @@ record CatalogModel(Theme t, State s) implements Tree.Model<Node> {
   @Override
   public boolean isLeaf(Node node) {
     return node instanceof Node.Query
+        || node instanceof Node.Diagram
         || node instanceof Node.OfColumn
         || node instanceof Node.OfKey
         || node instanceof Node.OfIndex
@@ -171,6 +172,7 @@ record CatalogModel(Theme t, State s) implements Tree.Model<Node> {
         icon(s.folderOpen(id) ? Symbol.FOLDER_OPEN : Symbol.FOLDER, false);
       case Node.Connection n -> connection(n);
       case Node.Query(var id) -> icon(Glyphs.query(s.query(id).language()), false);
+      case Node.Diagram _ -> icon(Symbol.SHAPES, false);
       case Node.OfDatabase n -> icon(Symbol.DATABASE, n.database().system());
       case Node.OfSchema n -> icon(Glyphs.SCHEMA, n.schema().system());
       case Node.OfTable n -> icon(tableIcon(s, n.id(), n.table()), system(n.table()));

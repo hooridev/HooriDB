@@ -49,19 +49,37 @@ final class FolderDialog {
     return new FolderDialog(Kind.DELETE, folder, name);
   }
 
-  /** What a folder holds of its connections and queries, its folders' included. */
-  private static String holds(int connections, int queries) {
-    if (connections == 0 && queries == 0) {
-      return "It holds folders, and no connections or queries.";
+  /** What a folder holds of its connections, queries and diagrams, its folders' included. */
+  private static String holds(int connections, int queries, int diagrams) {
+    if (connections == 0 && queries == 0 && diagrams == 0) {
+      return "It holds folders, and no connections, queries or diagrams.";
     }
-    var parts = new java.util.ArrayList<String>();
+    var parts = new java.util.ArrayList<String>(3);
     if (connections > 0) {
       parts.add(connections + (connections == 1 ? " connection" : " connections"));
     }
     if (queries > 0) {
       parts.add(queries + (queries == 1 ? " query" : " queries"));
     }
-    return "It holds " + String.join(" and ", parts) + ", its folders included.";
+    if (diagrams > 0) {
+      parts.add(diagrams + (diagrams == 1 ? " diagram" : " diagrams"));
+    }
+    String joined = switch (parts.size()) {
+      case 1 -> parts.getFirst();
+      case 2 -> parts.get(0) + " and " + parts.get(1);
+      default -> parts.get(0) + ", " + parts.get(1) + " and " + parts.get(2);
+    };
+    return "It holds " + joined + ", its folders included.";
+  }
+
+  private static String extras(int queries, int diagrams) {
+    if (queries > 0 && diagrams > 0) {
+      return ", including queries and diagrams,";
+    }
+    if (queries > 0) {
+      return ", including queries,";
+    }
+    return diagrams > 0 ? ", including diagrams," : "";
   }
 
   El view(State s) {
@@ -98,6 +116,7 @@ final class FolderDialog {
     var held = s.folder(folder);
     int connections = held == null ? 0 : held.connections().size();
     int queries = held == null ? 0 : held.queries().size();
+    int diagrams = held == null ? 0 : held.diagrams().size();
     boolean busy = s.removal.running;
     El up = button(PRIMARY, "Move contents up", busy ? null : () -> s.dissolveFolder(folder));
     El contents = button(
@@ -113,12 +132,13 @@ final class FolderDialog {
         .w(ConnectionDialog.width())
         .gap(t.space().m())
         .child(Label.label("Delete the folder " + name + "?").wrapText())
-        .child(Label.label(Label.Variant.MUTED, holds(connections, queries)).wrapText())
+        .child(Label.label(Label.Variant.MUTED, holds(connections, queries, diagrams))
+            .wrapText())
         .child(Label.label(
                 Label.Variant.MUTED,
                 "Move contents up puts what it holds where the folder is, and connections stay"
                     + " connected. Delete contents deletes them"
-                    + (queries > 0 ? ", including queries," : "")
+                    + extras(queries, diagrams)
                     + " with their passwords in the system keyring, their consoles and their"
                     + " history.")
             .wrapText());

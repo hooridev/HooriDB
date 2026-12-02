@@ -43,6 +43,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /** The app's state, which only the handlers change, on the app's thread. */
 final class State {
@@ -99,6 +100,8 @@ final class State {
   private Map<UUID, Workspace.Folder> folders = Map.of();
   // Its queries by id, for the tree and open query tabs; set with it too.
   private Map<UUID, Workspace.Query> queries = Map.of();
+  // Its saved ER diagrams by id, for the tree and open diagram tabs; set with it too.
+  private Map<UUID, Workspace.Diagram> diagrams = Map.of();
   private int queryEdits; // counted for delayed workspace saves on query text edits
   boolean loaded; // whether the workspace was loaded, or failed to
   String loadError; // why the workspace could not be loaded, or null
@@ -106,6 +109,7 @@ final class State {
   private String setAside;
   String saveError; // why the workspace could not be saved, or null
   private static final String IS_DELETED = " is deleted";
+  private static final String COPY = " (copy)";
   private boolean unsaved; // the workspace differs from what was last written
   Keyring keyring; // null while it is looked up
   private boolean lookingForKeyring;
@@ -284,6 +288,11 @@ final class State {
     return id == null ? null : queries.get(id);
   }
 
+  /** The ER diagram of the id, or null where there is none. */
+  Workspace.Diagram diagram(UUID id) {
+    return id == null ? null : diagrams.get(id);
+  }
+
   /**
    * The folder something new goes into from the node: the node itself where it is a folder, else
    * the folder its connection is in; null for the top.
@@ -318,7 +327,9 @@ final class State {
       if (q != null) {
         language = q.language();
       }
-    } else if (selected != null && !(selected instanceof Node.Folder)) {
+    } else if (selected != null
+        && !(selected instanceof Node.Folder)
+        && !(selected instanceof Node.Diagram)) {
       var p = profile(selected.id());
       if (p != null) {
         language = Workspace.Language.of(p.provider());
@@ -380,8 +391,8 @@ final class State {
 
   /** A copy of the query under a new id, right after it. */
   void duplicateQuery(Workspace.Query query) {
-    var copy = new Workspace.Query(
-        UUID.randomUUID(), query.name() + " (copy)", query.text(), query.language());
+    var copy =
+        new Workspace.Query(UUID.randomUUID(), query.name() + COPY, query.text(), query.language());
     change(workspace.after(query.id(), copy));
     selected = new Node.Query(copy.id());
     persist();
@@ -494,6 +505,129 @@ final class State {
     });
   }
 
+  /** Opens Save to workspace for an ER diagram and raises the main window where the dialog lives. */
+  void saveDiagram(UUID connectionId, String suggested, Consumer<String> onSave) {
+    if (!canChange() || profile(connectionId) == null) {
+      return;
+    }
+    dialogs.queryDialog = QueryDialog.saveDiagram(suggested, onSave);
+    var window = app == null ? null : app.windows().of(app);
+    if (window != null) {
+      window.raise();
+    }
+  }
+
+  /** Creates a workspace ER diagram in its connection's folder, selects it and persists. */
+  Workspace.Diagram createSavedDiagram(Workspace.Diagram diagram) {
+    var path = workspace.path(diagram.connection());
+    UUID in = path == null || path.isEmpty() ? null : path.getLast().id();
+    var at = folder(in) == null ? null : in;
+    change(revealing(workspace.into(at, diagram), diagram.id()));
+    selected = new Node.Diagram(diagram.id());
+    persist();
+    tell("Saved the ER diagram " + diagram.name() + " to the workspace");
+    return diagram;
+  }
+
+  /** Updates a saved diagram's depth, pins and modes in the workspace and persists if changed. */
+  void updateDiagram(
+      UUID id,
+      int depth,
+      Map<String, Workspace.Diagram.Pin> pins,
+      Workspace.Diagram.Mode mode,
+      Map<String, Workspace.Diagram.Mode> modes) {
+    var existing = diagram(id);
+    if (existing == null) {
+      return;
+    }
+    var updated = existing.withLayout(depth, pins, mode, modes);
+    if (updated.equals(existing)) {
+      return;
+    }
+    change(workspace.put(updated));
+    persist();
+  }
+
+  void askRenameDiagram(UUID id) {
+    var diagram = diagram(id);
+    if (diagram != null) {
+      dialogs.queryDialog = QueryDialog.renameDiagram(id, diagram.name());
+    }
+  }
+
+  void renameDiagram(UUID id, String name) {
+    dialogs.queryDialog = null;
+    if (diagram(id) != null) {
+      change(workspace.rename(id, name));
+      persist();
+    }
+  }
+
+  /** A copy of the ER diagram under a new id, right after it. */
+  void duplicateDiagram(Workspace.Diagram diagram) {
+    var copy = new Workspace.Diagram(
+        UUID.randomUUID(),
+        diagram.name() + COPY,
+        diagram.connection(),
+        diagram.database(),
+        diagram.schema(),
+        diagram.table(),
+        diagram.depth(),
+        diagram.pins(),
+        diagram.mode(),
+        diagram.modes());
+    change(workspace.after(diagram.id(), copy));
+    selected = new Node.Diagram(copy.id());
+    persist();
+  }
+
+  void askDeleteDiagram(UUID id) {
+    var diagram = diagram(id);
+    if (diagram != null) {
+      dialogs.queryDialog = QueryDialog.deleteDiagram(id, diagram.name());
+    }
+  }
+
+  /** Deletes the ER diagram from the workspace and closes its open tab if any. */
+  void deleteDiagram(UUID id) {
+    dialogs.queryDialog = null;
+    if (diagram(id) == null) {
+      return;
+    }
+    var tab = diagramTab(id);
+    if (tab != null) {
+      close(List.of(tab));
+    }
+    change(workspace.remove(id));
+    if (new Node.Diagram(id).equals(selected)) {
+      selected = null;
+    }
+    persist();
+  }
+
+  /** The open tab bound to the workspace diagram, in whichever window; or null. */
+  Tab diagramTab(UUID diagramId) {
+    if (diagramId == null) {
+      return null;
+    }
+    for (var group : tabs.groups()) {
+      for (var tab : group.tabs()) {
+        if (diagramId.equals(tab.diagramId())) {
+          return tab;
+        }
+      }
+    }
+    return null;
+  }
+
+  private void forEachTab(Consumer<Tab> action) {
+    for (var group : tabs.groups()) {
+      for (var tab : List.copyOf(group.tabs())) {
+        action.accept(tab);
+      }
+    }
+  }
+
   /** Opens the dialog for a new folder, which goes where {@link #folderFor} the selection. */
   void newFolder() {
     dialogs.folderDialog = FolderDialog.create(folderFor(selected));
@@ -550,7 +684,8 @@ final class State {
   private static boolean entry(Node node) {
     return node instanceof Node.Folder
         || node instanceof Node.Connection
-        || node instanceof Node.Query;
+        || node instanceof Node.Query
+        || node instanceof Node.Diagram;
   }
 
   /**
@@ -617,7 +752,7 @@ final class State {
   void duplicate(ConnectionProfile profile) {
     var copy = new ConnectionProfile(
         UUID.randomUUID(),
-        name(profile) + " (copy)",
+        name(profile) + COPY,
         profile.provider(),
         profile.host(),
         profile.port(),
@@ -655,6 +790,11 @@ final class State {
       gone.addAll(finds(profile.id()));
       gone.addAll(types(profile.id()));
       gone.addAll(views(profile.id()));
+      forEachTab(t -> {
+        if (profile.id().equals(t.managedConnection()) && t.diagramId() == null) {
+          gone.add(t);
+        }
+      });
       close(gone);
     }
     if (old == null
@@ -884,14 +1024,20 @@ final class State {
     dialogs.folderDialog = null;
     var folder = folder(id);
     if (folder != null && folder.connections().isEmpty()) {
-      var openQueries = folder.queries().stream()
+      var closingTabs = new ArrayList<Tab>();
+      folder.queries().stream()
           .map(q -> queryTab(q.id()))
           .filter(Objects::nonNull)
-          .toList();
-      close(openQueries);
+          .forEach(closingTabs::add);
+      folder.diagrams().stream()
+          .map(d -> diagramTab(d.id()))
+          .filter(Objects::nonNull)
+          .forEach(closingTabs::add);
+      close(closingTabs);
       change(workspace.remove(id));
       if (selected instanceof Node.Folder(var at) && folder(at) == null
-          || selected instanceof Node.Query(var q) && query(q) == null) {
+          || selected instanceof Node.Query(var q) && query(q) == null
+          || selected instanceof Node.Diagram(var d) && diagram(d) == null) {
         selected = null;
       }
       persist();
@@ -1109,6 +1255,7 @@ final class State {
     }
     finds(null).forEach(f -> f.end(this));
     types(null).forEach(x -> x.end(this));
+    forEachTab(t -> t.endManaged(this));
     int at = ++exits;
     app.after(EXIT_SECONDS, () -> {
       if (exits == at && guard.quitting() && closing > waived) {
@@ -1276,10 +1423,12 @@ final class State {
     if (group == tabs.main().active()
         && selected != null
         && !(selected instanceof Node.Folder)
-        && !(selected instanceof Node.Query)) {
+        && !(selected instanceof Node.Query)
+        && !(selected instanceof Node.Diagram)) {
       return selected.id();
     }
-    return switch (group.activeTab()) {
+    var active = group.activeTab();
+    return switch (active) {
       case null -> null;
       case TableTab x -> x.id;
       case ConsoleTab x -> x.id;
@@ -1290,6 +1439,7 @@ final class State {
       case RoutineTab x -> x.id;
       case FindTab x -> x.id;
       case TypesTab x -> x.id;
+      default -> active.managedConnection();
     };
   }
 
@@ -1523,7 +1673,7 @@ final class State {
   }
 
   // Raises the window of the tabs, or the main window where they are in it.
-  private void raise(TabGroups.Group<Tab> group) {
+  void raise(TabGroups.Group<Tab> group) {
     var window = group.window() != null ? group.window() : app.windows().of(app);
     if (window != null) {
       window.raise();
@@ -2204,6 +2354,11 @@ final class State {
     all.addAll(routines(id));
     all.addAll(finds(id));
     all.addAll(types(id));
+    forEachTab(t -> {
+      if (id.equals(t.managedConnection()) && t.diagramId() == null) {
+        all.add(t);
+      }
+    });
     close(all);
   }
 
@@ -2247,6 +2402,11 @@ final class State {
     }
     finds(id).forEach(f -> f.end(this));
     types(id).forEach(x -> x.end(this));
+    forEachTab(t -> {
+      if (id.equals(t.managedConnection())) {
+        t.endManaged(this);
+      }
+    });
     if (dialogs.export != null && dialogs.export.id.equals(id)) {
       dialogs.export.close(this);
     }
@@ -2284,6 +2444,7 @@ final class State {
     for (var typed : types(id)) {
       typed.read(this);
     }
+    forEachTab(t -> t.connectedManaged(this, id));
   }
 
   /**
@@ -2430,22 +2591,26 @@ final class State {
     profiles = changed.connections();
     var foldersById = new HashMap<UUID, Workspace.Folder>();
     var queriesById = new HashMap<UUID, Workspace.Query>();
-    index(changed.entries(), foldersById, queriesById);
+    var diagramsById = new HashMap<UUID, Workspace.Diagram>();
+    index(changed.entries(), foldersById, queriesById, diagramsById);
     folders = foldersById;
     queries = queriesById;
+    diagrams = diagramsById;
   }
 
   private static void index(
       List<Workspace.Entry> entries,
       Map<UUID, Workspace.Folder> foldersById,
-      Map<UUID, Workspace.Query> queriesById) {
+      Map<UUID, Workspace.Query> queriesById,
+      Map<UUID, Workspace.Diagram> diagramsById) {
     for (var entry : entries) {
       switch (entry) {
         case Workspace.Folder f -> {
           foldersById.put(f.id(), f);
-          index(f.entries(), foldersById, queriesById);
+          index(f.entries(), foldersById, queriesById, diagramsById);
         }
         case Workspace.Query q -> queriesById.put(q.id(), q);
+        case Workspace.Diagram d -> diagramsById.put(d.id(), d);
         case ConnectionProfile _ -> {
           // a connection is found by its own list, profiles
         }
@@ -2565,6 +2730,11 @@ final class State {
     }
     finds(null).forEach(FindTab::close);
     types(null).forEach(TypesTab::close);
+    forEachTab(t -> {
+      if (t.managedConnection() != null) {
+        t.close();
+      }
+    });
     if (dialogs.export != null) {
       dialogs.export.close(this);
     }

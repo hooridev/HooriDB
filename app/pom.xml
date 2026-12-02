@@ -55,6 +55,11 @@
       <groupId>com.rethinkj.ui</groupId>
       <artifactId>rethinkj-ui-javascript</artifactId>
     </dependency>
+    <!-- The ER diagram canvas and cards. -->
+    <dependency>
+      <groupId>com.rethinkj.ui</groupId>
+      <artifactId>rethinkj-ui-diagram</artifactId>
+    </dependency>
     <!-- The logos of the kinds of server, from SVG files. -->
     <dependency>
       <groupId>com.rethinkj.ui</groupId>

@@ -6,8 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.hoori.db.core.connection.Workspace.Diagram.Mode;
+import dev.hoori.db.core.connection.Workspace.Diagram.Pin;
 import dev.hoori.db.core.connection.Workspace.Place;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -235,5 +238,90 @@ class WorkspaceTest {
     assertThrows(IllegalArgumentException.class, () -> new Workspace(both));
     assertEquals(Workspace.Language.SQL, Workspace.Language.of(Provider.POSTGRESQL));
     assertEquals(Workspace.Language.SHELL, Workspace.Language.of(Provider.MONGODB));
+  }
+
+  @Test
+  void diagramsLiveBesideConnectionsAndQueriesInFolders() {
+    var d1 = new Workspace.Diagram(
+        UUID.randomUUID(),
+        "Orders ER",
+        A.id(),
+        "shop",
+        "public",
+        "orders",
+        2,
+        Map.of("public.orders", new Pin(10.5, 20.0)),
+        Mode.ALL,
+        Map.of("public.customers", Mode.KEYS, "public.orders", Mode.ALL));
+    // A per-table mode matching the global mode is dropped automatically.
+    assertEquals(Map.of("public.customers", Mode.KEYS), d1.modes());
+
+    var d2 = new Workspace.Diagram(
+        UUID.randomUUID(),
+        "Legacy ER",
+        B.id(),
+        "legacy",
+        "",
+        "accounts",
+        3,
+        Map.of(),
+        Mode.COLLAPSED,
+        Map.of("accounts", Mode.ALL));
+    var sub = folder("sub", d2);
+    var root = folder("root", B, d1, sub);
+    var ws = new Workspace(List.of(root, A));
+
+    assertEquals(List.of(d1, d2), ws.diagrams());
+    assertEquals(List.of(d1, d2), root.diagrams());
+    assertEquals(List.of(d2), sub.diagrams());
+    assertEquals(d1, ws.diagram(d1.id()));
+    assertNull(ws.diagram(A.id()));
+    assertEquals(List.of(root, sub), ws.path(d2.id()));
+
+    // Put replaces in place at any depth, and adds at the top when new.
+    var updated = d2.withLayout(
+        1, Map.of("accounts", new Pin(42, 84)), Mode.KEYS, Map.of("accounts", Mode.COLLAPSED));
+    assertEquals(updated, ws.put(updated).diagram(d2.id()));
+    assertEquals(
+        List.of(root.id(), sub.id()),
+        ws.put(updated).path(d2.id()).stream().map(Workspace.Folder::id).toList());
+    var d3 = new Workspace.Diagram(
+        UUID.randomUUID(),
+        "Top ER",
+        A.id(),
+        "shop",
+        "public",
+        "users",
+        1,
+        Map.of(),
+        Mode.ALL,
+        Map.of());
+    assertEquals(List.of(), ws.put(d3).path(d3.id()));
+
+    // Rename, duplicate (after), move, remove, dissolve.
+    assertEquals("Shop ER", ws.rename(d1.id(), "Shop ER").diagram(d1.id()).name());
+    assertEquals(List.of(d1, d3, d2), ws.after(d1.id(), d3).diagrams());
+    assertFalse(ws.canMove(A.id(), d1.id(), Place.INTO), "cannot move into a diagram");
+    assertTrue(ws.canMove(d2.id(), d1.id(), Place.BEFORE));
+    assertTrue(ws.canMove(d1.id(), null, Place.INTO));
+    assertEquals(List.of(), ws.move(d2.id(), null, Place.INTO).path(d2.id()));
+    assertNull(ws.remove(d1.id()).diagram(d1.id()));
+    assertEquals(
+        List.of(root.id()),
+        ws.dissolve(sub.id()).path(d2.id()).stream().map(Workspace.Folder::id).toList());
+
+    // Invalid depth or non-finite pin is refused; unique id across all entry kinds.
+    assertThrows(IllegalArgumentException.class, () -> new Pin(Double.NaN, 0));
+    assertThrows(IllegalArgumentException.class, () -> new Pin(0, Double.POSITIVE_INFINITY));
+    var bad = UUID.randomUUID();
+    var connection = A.id();
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new Workspace.Diagram(
+            bad, "Bad", connection, "shop", "", "t", 4, Map.of(), Mode.ALL, Map.of()));
+    var dup = new Workspace.Diagram(
+        A.id(), "Dup", A.id(), "shop", "", "t", 2, Map.of(), Mode.ALL, Map.of());
+    var both = List.<Workspace.Entry>of(A, dup);
+    assertThrows(IllegalArgumentException.class, () -> new Workspace(both));
   }
 }

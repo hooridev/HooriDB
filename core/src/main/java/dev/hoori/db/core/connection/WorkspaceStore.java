@@ -1,12 +1,15 @@
 package dev.hoori.db.core.connection;
 
+import dev.hoori.db.core.catalog.Neighborhood;
 import dev.hoori.db.core.driver.Maven;
 import java.io.IOException;
 import java.io.Serial;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -21,9 +24,11 @@ import tools.jackson.databind.node.ObjectNode;
  * <p>The file is a JSON object in UTF-8 with a {@code version} and the {@code entries} of the top
  * level as an array in their order. Each entry is an object whose {@code kind} says what it is: a
  * {@code "folder"} with its {@code id}, {@code name}, whether it is {@code open} and its own {@code
- * entries}, a {@code "connection"} with the fields of its profile, or a {@code "query"} with its
- * {@code id}, {@code name}, {@code text} and {@code language}. It holds no passwords: those are in
- * the system keyring under the profile's id. Another kind of entry raises the version.
+ * entries}, a {@code "connection"} with the fields of its profile, a {@code "query"} with its
+ * {@code id}, {@code name}, {@code text} and {@code language}, or a {@code "diagram"} with its
+ * {@code id}, {@code name}, {@code connection}, start table, {@code depth}, {@code pins}, {@code
+ * mode} and {@code modes}. It holds no passwords: those are in the system keyring under the
+ * profile's id. Version 1 files (before diagrams) stay readable; saves write version 2.
  *
  * <p>Where there is no such file, {@link #load} takes the connections of {@value #CONNECTIONS},
  * where HooriDB kept them before it had a workspace. No save writes that file.
@@ -41,18 +46,30 @@ public final class WorkspaceStore {
   /** The list of connections of a HooriDB before the workspace, which it replaces. */
   public static final String CONNECTIONS = "connections.json";
 
-  private static final int VERSION = 1;
+  private static final int VERSION = 2;
 
   /** A larger file is refused unread; thousands of connections are far below it. */
   static final long MAX_SIZE = 16L << 20;
 
   // The names of the file's fields that more than one place reads or writes.
+  private static final String KIND = "kind";
+  private static final String ID = "id";
+  private static final String NAME = "name";
   private static final String ENTRIES = "entries";
   private static final String FOLDER = "folder";
   private static final String CONNECTION = "connection";
   private static final String QUERY = "query";
+  private static final String DIAGRAM = "diagram";
   private static final String COLOR = "color";
   private static final String DRIVER_VERSION = "driverVersion";
+  private static final String DATABASE = "database";
+  private static final String SCHEMA = "schema";
+  private static final String TABLE = "table";
+  private static final String DEPTH = "depth";
+  private static final String PINS = "pins";
+  private static final String MODE = "mode";
+  private static final String MODES = "modes";
+  private static final String EXPECTED_MODE = "\"all\", \"keys\" or \"collapsed\"";
 
   private final JsonFile json;
   private final JsonFile connectionsJson;
@@ -118,7 +135,7 @@ public final class WorkspaceStore {
   // shortcut: folders nest some 248 deep, within the JSON parser's limit of 500, and a save of a
   // deeper workspace fails and leaves the file; parse and write without recursion to go deeper.
   private Workspace parse(byte[] bytes) throws UnreadableException {
-    var root = json.root(bytes, VERSION);
+    var root = json.root(bytes, 1, VERSION);
     // Fields this version does not know are ignored: a later HooriDB may add one without raising
     // the version, as long as an older one can do without it. The older one drops it on a save.
     return new Workspace(entries(json.objects(root, ENTRIES, "entry"), "entry ", new HashSet<>()));
@@ -136,23 +153,24 @@ public final class WorkspaceStore {
         throw json.unreadable(where + " is not a JSON object");
       }
       entries.add(
-          switch (json.text(node, where, "kind")) {
+          switch (json.text(node, where, KIND)) {
             case FOLDER ->
               new Workspace.Folder(
                   id(json, node, where, ids),
-                  json.text(node, where, "name"),
+                  json.text(node, where, NAME),
                   json.bool(node, where, "open"),
                   entries(json.array(node, where, ENTRIES), where + ".", ids));
             case CONNECTION -> profile(json, node, where, id(json, node, where, ids));
             case QUERY ->
               new Workspace.Query(
                   id(json, node, where, ids),
-                  json.text(node, where, "name"),
+                  json.text(node, where, NAME),
                   json.text(node, where, "text"),
                   language(json, node, where));
+            case DIAGRAM -> diagram(json, node, where, id(json, node, where, ids));
             default ->
-              throw json.unreadable(
-                  "in " + where + ", \"kind\" is not \"folder\", \"connection\" or \"query\"");
+              throw json.unreadable("in " + where
+                  + ", \"kind\" is not \"folder\", \"connection\", \"query\" or \"diagram\"");
           });
     }
     return entries;
@@ -174,7 +192,7 @@ public final class WorkspaceStore {
 
   private static UUID id(JsonFile in, JsonNode node, String where, Set<UUID> ids)
       throws UnreadableException {
-    var id = in.uuid(node, where, "id");
+    var id = in.uuid(node, where, ID);
     if (!ids.add(id)) {
       throw in.unreadable(where + " has the id " + id + " of an earlier one");
     }
@@ -185,11 +203,11 @@ public final class WorkspaceStore {
       throws UnreadableException {
     return new ConnectionProfile(
         id,
-        in.text(node, where, "name"),
+        in.text(node, where, NAME),
         provider(in, node, where),
         in.text(node, where, "host"),
         in.integer(node, where, "port"),
-        in.text(node, where, "database"),
+        in.text(node, where, DATABASE),
         in.text(node, where, "user"),
         tls(in, node, where),
         color(in, node, where),
@@ -197,6 +215,96 @@ public final class WorkspaceStore {
         optionalBool(in, node, where, "readOnly"),
         optionalBool(in, node, where, "srv"),
         optionalText(in, node, where, "authDatabase"));
+  }
+
+  private static Workspace.Diagram diagram(JsonFile in, JsonNode node, String where, UUID id)
+      throws UnreadableException {
+    return new Workspace.Diagram(
+        id,
+        in.text(node, where, NAME),
+        in.uuid(node, where, CONNECTION),
+        in.text(node, where, DATABASE),
+        in.text(node, where, SCHEMA),
+        in.text(node, where, TABLE),
+        depth(in, node, where),
+        pins(in, node, where),
+        diagramMode(in, node, where),
+        diagramModes(in, node, where));
+  }
+
+  private static int depth(JsonFile in, JsonNode node, String where) throws UnreadableException {
+    int depth = in.integer(node, where, DEPTH);
+    if (depth < Neighborhood.MIN_DEPTH || depth > Neighborhood.MAX_DEPTH) {
+      throw in.unreadable("in " + where + ", \"depth\" is not between " + Neighborhood.MIN_DEPTH
+          + " and " + Neighborhood.MAX_DEPTH);
+    }
+    return depth;
+  }
+
+  private static Map<String, Workspace.Diagram.Pin> pins(JsonFile in, JsonNode node, String where)
+      throws UnreadableException {
+    if (node.get(PINS) == null) {
+      return Map.of();
+    }
+    var object = in.object(node, where, PINS);
+    var pins = new LinkedHashMap<String, Workspace.Diagram.Pin>();
+    for (var entry : object.properties()) {
+      var value = entry.getValue();
+      if (!value.isObject()) {
+        throw in.unreadable("in " + where + ", a pin is not a JSON object");
+      }
+      var pinWhere = where + "'s pins";
+      pins.put(
+          entry.getKey(),
+          new Workspace.Diagram.Pin(
+              in.number(value, pinWhere, "x"), in.number(value, pinWhere, "y")));
+    }
+    return pins;
+  }
+
+  private static Workspace.Diagram.Mode diagramMode(JsonFile in, JsonNode node, String where)
+      throws UnreadableException {
+    if (node.get(MODE) == null) {
+      return Workspace.Diagram.Mode.ALL;
+    }
+    return choice(
+        in,
+        node,
+        where,
+        MODE,
+        Workspace.Diagram.Mode.values(),
+        WorkspaceStore::stored,
+        EXPECTED_MODE);
+  }
+
+  private static Map<String, Workspace.Diagram.Mode> diagramModes(
+      JsonFile in, JsonNode node, String where) throws UnreadableException {
+    if (node.get(MODES) == null) {
+      return Map.of();
+    }
+    var object = in.object(node, where, MODES);
+    var modes = new LinkedHashMap<String, Workspace.Diagram.Mode>();
+    for (var entry : object.properties()) {
+      var value = entry.getValue();
+      if (!value.isString()) {
+        throw in.unreadable("in " + where + ", a table mode is not text");
+      }
+      var parsed = parseMode(value.stringValue());
+      if (parsed == null) {
+        throw in.unreadable("in " + where + ", a table mode is not " + EXPECTED_MODE);
+      }
+      modes.put(entry.getKey(), parsed);
+    }
+    return modes;
+  }
+
+  private static Workspace.Diagram.Mode parseMode(String value) {
+    for (var mode : Workspace.Diagram.Mode.values()) {
+      if (stored(mode).equals(value)) {
+        return mode;
+      }
+    }
+    return null;
   }
 
   // False where it is missing, as in a file from before there was the field.
@@ -230,30 +338,53 @@ public final class WorkspaceStore {
       var object = list.addObject();
       switch (entry) {
         case Workspace.Folder(var id, var name, var open, var inner) -> {
-          object.put("kind", FOLDER).put("id", id.toString()).put("name", name).put("open", open);
+          object.put(KIND, FOLDER).put(ID, id.toString()).put(NAME, name).put("open", open);
           write(object.putArray(ENTRIES), inner);
         }
         case ConnectionProfile profile -> write(object, profile);
         case Workspace.Query(var id, var name, var text, var language) ->
           object
-              .put("kind", QUERY)
-              .put("id", id.toString())
-              .put("name", name)
+              .put(KIND, QUERY)
+              .put(ID, id.toString())
+              .put(NAME, name)
               .put("text", text)
               .put("language", stored(language));
+        case Workspace.Diagram diagram -> write(object, diagram);
       }
     }
   }
 
+  private static void write(ObjectNode object, Workspace.Diagram diagram) {
+    object
+        .put(KIND, DIAGRAM)
+        .put(ID, diagram.id().toString())
+        .put(NAME, diagram.name())
+        .put(CONNECTION, diagram.connection().toString())
+        .put(DATABASE, diagram.database())
+        .put(SCHEMA, diagram.schema())
+        .put(TABLE, diagram.table())
+        .put(DEPTH, diagram.depth())
+        .put(MODE, stored(diagram.mode()));
+    var pinsNode = object.putObject(PINS);
+    diagram.pins().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
+      var pin = entry.getValue();
+      pinsNode.putObject(entry.getKey()).put("x", pin.x()).put("y", pin.y());
+    });
+    var modesNode = object.putObject(MODES);
+    diagram.modes().entrySet().stream()
+        .sorted(Map.Entry.comparingByKey())
+        .forEach(entry -> modesNode.put(entry.getKey(), stored(entry.getValue())));
+  }
+
   private static void write(ObjectNode object, ConnectionProfile profile) {
     object
-        .put("kind", CONNECTION)
-        .put("id", profile.id().toString())
-        .put("name", profile.name())
+        .put(KIND, CONNECTION)
+        .put(ID, profile.id().toString())
+        .put(NAME, profile.name())
         .put("provider", stored(profile.provider()))
         .put("host", profile.host())
         .put("port", profile.port())
-        .put("database", profile.database())
+        .put(DATABASE, profile.database())
         .put("user", profile.user())
         .put("tls", stored(profile.tls()));
     if (profile.color() != null) {
@@ -360,6 +491,14 @@ public final class WorkspaceStore {
     return switch (language) {
       case SQL -> "sql";
       case SHELL -> "shell";
+    };
+  }
+
+  private static String stored(Workspace.Diagram.Mode mode) {
+    return switch (mode) {
+      case ALL -> "all";
+      case KEYS -> "keys";
+      case COLLAPSED -> "collapsed";
     };
   }
 

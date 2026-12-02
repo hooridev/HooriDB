@@ -32,6 +32,7 @@ sealed interface Node {
       case Workspace.Folder f -> new Folder(f.id());
       case ConnectionProfile p -> new Connection(p.id());
       case Workspace.Query q -> new Query(q.id());
+      case Workspace.Diagram d -> new Diagram(d.id());
     };
   }
 
@@ -60,6 +61,13 @@ sealed interface Node {
   }
 
   record Query(UUID id) implements Node {
+    @Override
+    public Node parent() {
+      return null;
+    }
+  }
+
+  record Diagram(UUID id) implements Node {
     @Override
     public Node parent() {
       return null;

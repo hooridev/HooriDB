@@ -119,7 +119,7 @@ final class CatalogTree {
       s.openFolder(id, opens);
       return;
     }
-    if (node instanceof Node.Query) {
+    if (node instanceof Node.Query || node instanceof Node.Diagram) {
       return;
     }
     if (!opens) {
@@ -153,6 +153,7 @@ final class CatalogTree {
         }
       }
       case Node.Query(var id) -> s.openQuery(id);
+      case Node.Diagram(var id) -> DiagramTab.openSaved(s, id, s.tabs.main().active());
       case Node.OfTable(var id, var table) -> s.openTable(id, table);
       case Node.OfRoutine(var id, var routine) -> s.openRoutine(id, routine);
       case Node.OfKey(var id, var _, var key, var incoming) ->
@@ -521,7 +522,8 @@ final class CatalogTree {
           Node.OfIndex _,
           Node.Problem _,
           Node.Folder _,
-          Node.Query _ -> null;
+          Node.Query _,
+          Node.Diagram _ -> null;
     };
   }
 
@@ -1181,6 +1183,7 @@ final class CatalogTree {
       case Node.Folder n -> null;
       case Node.Connection n -> null;
       case Node.Query n -> null;
+      case Node.Diagram n -> null;
       case Node.OfDatabase n -> n.database().name();
       case Node.OfSchema n -> n.schema().database().name();
       case Node.OfTable n -> n.table().container().database().name();
@@ -1459,6 +1462,7 @@ final class CatalogTree {
       case Node.Folder(var id) -> s.folder(id).name();
       case Node.Connection(var id) -> State.name(s.profile(id));
       case Node.Query(var id) -> s.query(id).name();
+      case Node.Diagram(var id) -> s.diagram(id).name();
       case Node.OfDatabase n -> n.database().name();
       case Node.OfSchema n -> n.schema().name();
       case Node.OfTable n -> n.table().name();
@@ -1500,9 +1504,20 @@ final class CatalogTree {
       case Node.OfRoutine n -> routineDetail(n.routine());
       case Node.Connection(var id) -> s.profile(id).provider().displayName();
       case Node.Query(var id) -> QueryDialog.languageLabel(s.query(id).language());
+      case Node.Diagram(var id) -> diagramDetail(s, id);
       case Node.OfTable n when n.table().kind() == Table.Kind.MATERIALIZED -> "materialized";
       default -> null;
     };
+  }
+
+  // A workspace diagram's muted detail: its start table, with its connection where it exists.
+  private static String diagramDetail(State s, UUID id) {
+    var d = s.diagram(id);
+    if (d == null) {
+      return null;
+    }
+    var profile = s.profile(d.connection());
+    return profile == null ? d.table() : State.name(profile) + " · " + d.table();
   }
 
   // What a function returns, or what the routine is where it returns nothing.
@@ -1704,6 +1719,24 @@ final class CatalogTree {
                 .icon(Symbol.DELETE)
                 .danger());
       }
+      case Node.Diagram n -> {
+        var d = s.diagram(n.id());
+        if (d == null) {
+          yield List.of();
+        }
+        yield List.of(
+            Menu.item(
+                    "Open", () -> DiagramTab.openSaved(s, d.id(), s.tabs.main().active()))
+                .icon(Symbol.SHAPES),
+            Menu.separator(),
+            Menu.item("Rename…", () -> s.askRenameDiagram(d.id())).icon(Symbol.EDIT),
+            Menu.item("Duplicate", () -> s.duplicateDiagram(d)).icon(Symbol.COPY),
+            moveTo(s, n),
+            Menu.separator(),
+            Menu.item(DELETE, () -> s.askDeleteDiagram(d.id()))
+                .icon(Symbol.DELETE)
+                .danger());
+      }
       case Node.Connection n -> {
         var p = s.profile(n.id());
         yield List.of(
@@ -1851,6 +1884,12 @@ final class CatalogTree {
     items.add(Menu.separator());
     items.add(exportItem(s, connected, n.id(), table.container(), table));
     items.add(typesItem(s, connected, n.id(), table.container(), Optional.of(table)));
+    if (table.kind() == Table.Kind.TABLE) {
+      items.add(Menu.item(
+              DiagramTab.TITLE,
+              connected ? () -> DiagramTab.open(s, n.id(), table, s.tabs.main().active()) : null)
+          .icon(Symbol.SHAPES));
+    }
     items.add(Menu.item(
             IMPORT,
             connected && table.kind() == Table.Kind.TABLE
@@ -2161,11 +2200,12 @@ final class CatalogTree {
     }
   }
 
-  /** Whether the user may drag the node: a folder, a connection or a query, not what is below. */
+  /** Whether the user may drag the node: a folder, connection, query or diagram, not below. */
   static boolean canDrag(Node node) {
     return node instanceof Node.Folder
         || node instanceof Node.Connection
-        || node instanceof Node.Query;
+        || node instanceof Node.Query
+        || node instanceof Node.Diagram;
   }
 
   /** Whether the node can go where the pointer is; asked at every step of a drag. */

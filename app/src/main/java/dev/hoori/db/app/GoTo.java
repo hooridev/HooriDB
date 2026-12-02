@@ -34,8 +34,8 @@ final class GoTo {
 
   static final String PREFIX = "@";
 
-  /** The heading of the tables and queries when the palette lists them after commands. */
-  static final String GROUP = "Tables and queries";
+  /** The heading of the tables, queries and diagrams when the palette lists them after commands. */
+  static final String GROUP = "Tables, queries and diagrams";
 
   /** The heading of the databases whose tables the palette does not know yet. */
   static final String UNREAD = "Not read yet";
@@ -44,12 +44,12 @@ final class GoTo {
 
   /**
    * What the palette of the window finds after {@code @} alone, and after commands on non-blank
-   * text without a prefix, opening tables and queries there.
+   * text without a prefix, opening tables, queries and diagrams there.
    */
   static CommandPalette.Source source(State s, TabGroups.Group<Tab> group) {
     return new CommandPalette.Source(
             PREFIX,
-            "to open a table or query",
+            "to open a table, query or diagram",
             FilterList.Entries.by(query -> entries(s, group, query)))
         .everywhere(GROUP);
   }
@@ -74,6 +74,18 @@ final class GoTo {
       @Override
       public String name() {
         return query.name();
+      }
+
+      @Override
+      public boolean system() {
+        return false;
+      }
+    }
+
+    record OfDiagram(Workspace.Diagram diagram, String where, int rank) implements Found {
+      @Override
+      public String name() {
+        return diagram.name();
       }
 
       @Override
@@ -147,6 +159,19 @@ final class GoTo {
             .leading(
                 () -> lead(null, Icon.icon(Glyphs.query(item.language()), Icon.Variant.MUTED)));
       }
+      case Found.OfDiagram d -> {
+        var item = d.diagram();
+        var color = s.color(item.connection());
+        yield FilterList.entry(item.name(), () -> {
+              var opened = DiagramTab.openSaved(s, item.id(), group);
+              if (opened != null) {
+                Frame.focusContentSoon(s, opened);
+              }
+            })
+            .key("diagram\0" + item.id())
+            .detail(d.where())
+            .leading(() -> lead(color, Icon.icon(Symbol.SHAPES, Icon.Variant.MUTED)));
+      }
     };
   }
 
@@ -164,8 +189,9 @@ final class GoTo {
       this.q = q;
     }
 
-    /** Every workspace query in the tree that matches, with its folder path as where. */
+    /** Every workspace query and diagram in the tree that matches, with its folder path as where. */
     void queries(List<Workspace.Entry> entries, String above) {
+      var place = above.isEmpty() ? "Workspace" : above;
       for (var entry : entries) {
         switch (entry) {
           case Workspace.Folder f ->
@@ -173,7 +199,13 @@ final class GoTo {
           case Workspace.Query query -> {
             int rank = rank(query.name(), q);
             if (rank >= 0) {
-              found.add(new Found.OfQuery(query, above.isEmpty() ? "Workspace" : above, rank));
+              found.add(new Found.OfQuery(query, place, rank));
+            }
+          }
+          case Workspace.Diagram diagram -> {
+            int rank = rank(diagram.name(), q);
+            if (rank >= 0) {
+              found.add(new Found.OfDiagram(diagram, place, rank));
             }
           }
           case ConnectionProfile _ -> {
