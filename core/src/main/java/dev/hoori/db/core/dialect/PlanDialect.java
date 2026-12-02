@@ -20,6 +20,9 @@ public interface PlanDialect {
   /** The statement that rolls the transaction back, and does nothing else. */
   String rollback();
 
+  /** The statement that commits the transaction, and does nothing else. */
+  String commit();
+
   /**
    * A query that gives a row where planning may run code of the user's that reaches beyond the
    * read-only transaction.

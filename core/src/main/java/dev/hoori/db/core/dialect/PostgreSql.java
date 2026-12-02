@@ -781,6 +781,11 @@ public final class PostgreSql implements Dialect {
     }
 
     @Override
+    public String commit() {
+      return "COMMIT";
+    }
+
+    @Override
     public boolean rollsBackWrites() {
       return true;
     }

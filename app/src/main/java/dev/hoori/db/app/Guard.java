@@ -21,7 +21,7 @@ final class Guard {
    * one transaction, which asks in the main window.
    */
   sealed interface Guarded
-      permits ConsoleTab, TableTab, RoutineTab, ViewTab, FileRunDialog, TransferTab {
+      permits ConsoleTab, TableTab, RoutineTab, ViewTab, FileRunDialog, TransferTab, Agents {
 
     /** The connection this tab belongs to, for {@link Pending.Locked}. */
     UUID connectionId();
@@ -163,6 +163,7 @@ final class Guard {
               case ViewTab _ -> "A question about a view's edits waits for its answer.";
               case FileRunDialog _ -> "A question about a file's run waits for its answer.";
               case TransferTab _ -> "A question about a copy of tables waits for its answer.";
+              case Agents _ -> "A question about an agent's transaction waits for its answer.";
             });
         question.tab().show(s);
       }

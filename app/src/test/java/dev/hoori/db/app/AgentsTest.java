@@ -3,6 +3,7 @@ package dev.hoori.db.app;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
@@ -20,13 +21,16 @@ import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.driver.DriverStore;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.log.Purpose;
+import dev.hoori.db.core.mcp.AgentExecute;
 import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.mcp.McpResponse;
 import dev.hoori.db.core.mcp.McpServer;
 import dev.hoori.db.core.mcp.TokenStore;
+import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.secret.Keyring;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -320,10 +324,38 @@ class AgentsTest {
     assertEquals(200, legacyOpen.status());
     assertEquals(1, app.state().agents.sessions().size());
 
+    // Its handle used on another transport, as after the first one expired, goes on with that one,
+    // whose DELETE then ends it.
+    var legacyHandle = json(legacyOpen).at(POINTER_STRUCTURED + "/session").stringValue();
+    var nextInit = app.state().agents.dispatchPost(app.state(), Map.of(), """
+            {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "initialize",
+              "params": { "protocolVersion": "2025-11-25", "capabilities": {} }
+            }""".getBytes(
+            StandardCharsets.UTF_8));
+    var nextTransport = nextInit.headers().get(McpProtocol.HEADER_SESSION_ID);
+    app.state()
+        .agents
+        .dispatchPost(
+            app.state(),
+            Map.of(McpProtocol.HEADER_SESSION_ID, List.of(nextTransport)),
+            """
+            {
+              "jsonrpc": "2.0",
+              "id": 3,
+              "method": "tools/call",
+              "params": { "name": "await_approval", "arguments": %s }
+            }""".formatted(awaitArgs(legacyHandle, 999)).getBytes(StandardCharsets.UTF_8));
     var delRes = app.state()
         .agents
         .dispatchDelete(app.state(), Map.of(McpProtocol.HEADER_SESSION_ID, List.of(transportId)));
     assertEquals(204, delRes.status());
+    assertEquals(1, app.state().agents.sessions().size(), "the first transport no longer holds it");
+    app.state()
+        .agents
+        .dispatchDelete(app.state(), Map.of(McpProtocol.HEADER_SESSION_ID, List.of(nextTransport)));
     assertTrue(app.state().agents.sessions().isEmpty());
 
     // Regenerate ends every active agent session and replaces the token file.
@@ -563,6 +595,7 @@ class AgentsTest {
     var servers = new FakeServers()
         .serve(PG_HOST, Provider.POSTGRESQL, "16.4", PG_CATALOG)
         .serve(MARIA_HOST, Provider.MARIADB, "11.4.2-MariaDB", MARIA_CATALOG)
+        .serve("mysql.internal", Provider.MYSQL, "8.4.0", MARIA_CATALOG)
         .serve(MONGO_HOST, Provider.MONGODB, "8.0.0", "shop\n  users\n    _id: ObjectId\n");
     new WorkspaceStore(config).save(new Workspace(List.of(profiles)));
     new SettingsStore(config).save(settings);
@@ -1650,6 +1683,1220 @@ class AgentsTest {
     } finally {
       closeRig(rig);
     }
+  }
+
+  @Test
+  void sqlExecuteCommitRefusalsDatabasePinAndWarnings(@TempDir Path dir) throws Exception {
+    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName(SHOP_PG)
+        .withHost(PG_HOST)
+        .withDatabase("shop")
+        .withUser("secret_pg_user")
+        .withColor(Color.BLUE)
+        .withAgentAccess(AgentAccess.READ_WRITE);
+    var mysql = ConnectionProfile.of(Provider.MYSQL)
+        .withName("shop-mysql")
+        .withHost("mysql.internal")
+        .withDatabase("shop")
+        .withUser("secret_mysql_user")
+        .withColor(Color.AMBER)
+        .withAgentAccess(AgentAccess.READ_WRITE);
+    var readOnly = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName("shop-ro")
+        .withHost("ro.internal")
+        .withDatabase("shop")
+        .withUser("ro_user")
+        .withAgentAccess(AgentAccess.READ_ONLY);
+
+    var rig = rig(
+        dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41242), pg, mysql, readOnly);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
+      rig.secrets.store(mysql.id(), "my-secret".toCharArray());
+      rig.secrets.store(readOnly.id(), "ro-secret".toCharArray());
+
+      String insertSql = "INSERT INTO orders (id, total) VALUES (1, 100)";
+      String updateAllSql = "UPDATE orders SET total = 99";
+      String ddlSql = "CREATE TABLE notes (id int)";
+      rig.servers.statement(insertSql, List.of(new Result.Count(1)));
+      rig.servers.statement(updateAllSql, List.of(new Result.Count(2)));
+      rig.servers.statement(ddlSql, List.of(new Result.Count(0)));
+
+      var session = openSession2026(s, "Claude Code");
+
+      // 1. Read-only agent exposure refuses execute, commit, and rollback unsent.
+      for (var tool :
+          List.of(McpProtocol.TOOL_EXECUTE, McpProtocol.TOOL_COMMIT, McpProtocol.TOOL_ROLLBACK)) {
+        String args = tool.equals(McpProtocol.TOOL_EXECUTE)
+            ? executeArgs(session, readOnly.id(), null, insertSql)
+            : connArgs(session, readOnly.id());
+        var res = json(call2026(s, tool, args));
+        assertTrue(res.at(POINTER_IS_ERROR).asBoolean(), tool + " on read-only: " + res);
+      }
+
+      // 2. Refused SQL statements are never sent on either PostgreSQL or MySQL.
+      for (var badSql : List.of(
+          "BEGIN",
+          "COMMIT",
+          "ROLLBACK",
+          "USE other_db",
+          "INSERT INTO orders VALUES (1); DELETE FROM orders")) {
+        var pgBad = json(
+            call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, badSql)));
+        assertTrue(pgBad.at(POINTER_IS_ERROR).asBoolean(), "pg refused " + badSql);
+      }
+      for (var badMysql : List.of(
+          "SET autocommit = 1",
+          "CALL my_proc()",
+          "EXECUTE stmt",
+          "LOCK TABLES orders WRITE",
+          "UNLOCK TABLES",
+          "USE other_db")) {
+        var myBad = json(call2026(
+            s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mysql.id(), null, badMysql)));
+        assertTrue(myBad.at(POINTER_IS_ERROR).asBoolean(), "mysql refused " + badMysql);
+      }
+      assertTrue(rig.servers.calls.isEmpty(), "refused statements must not touch any server");
+
+      // 3. Submit execute #1 on PG: nothing runs before approval.
+      var ex1 = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), "shop", insertSql)));
+      int ex1Req = ex1.at(POINTER_REQUEST).intValue();
+      assertTrue(rig.servers.calls.isEmpty(), "nothing runs before approval");
+
+      // Enter key on Approve does not approve; pressing Approve runs it on a writable link.
+      Script.run("""
+          press role=button label="Agents"
+          """ + OPENED + """
+          focus #approve-request-%d
+          key Enter
+          frame
+          """.formatted(ex1Req), rig.app, rig.out);
+      assertTrue(rig.servers.calls.isEmpty(), "Enter must not approve execute");
+      assertEquals(1, s.agents.waitingRequests().size());
+
+      Script.run("""
+          press #approve-request-%d
+          frame
+          """.formatted(ex1Req) + SETTLE_CONNECT + AWAIT_FRAME, rig.app, rig.out);
+      var ex1Out = awaitDone(rig, session, ex1);
+      assertFalse(ex1Out.at(POINTER_IS_ERROR).asBoolean(), ex1Out.toString());
+      assertEquals(1L, ex1Out.at("/result/structuredContent/affectedRows").longValue());
+      assertEquals("open", ex1Out.at("/result/structuredContent/transaction").stringValue());
+
+      int writeLink = linkOfRun(rig.servers, insertSql);
+      assertFalse(rig.servers.readOnly(writeLink), "execute must use a writable agent link");
+      assertTrue(rig.servers.calls.contains("autocommit " + PG_HOST + " off"));
+      assertFalse(
+          rig.servers.calls.contains("run " + PG_HOST + " COMMIT"),
+          "COMMIT must never run before commit approval");
+      assertTrue(
+          s.statements.entries().stream()
+              .anyMatch(e -> e.sent().purpose() == Purpose.AGENT
+                  && e.sent().text().contains("INSERT INTO orders")),
+          "execute must log under Purpose.AGENT");
+      assertEquals(1, s.agents.openTransactionCount());
+
+      // Status line counts the open agent transaction as uncommitted work.
+      Script.run("frame\nsnap uncommitted-agent\n", rig.app, rig.out);
+      var mainTree = Files.readString(rig.out.resolve("uncommitted-agent.tree.txt"));
+      assertTrue(mainTree.contains("1 agent transaction may hold uncommitted work"), mainTree);
+
+      // 4. Switching databases inside an open transaction is refused unsent.
+      var wrongDb = json(call2026(
+          s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), "other_db", updateAllSql)));
+      assertTrue(wrongDb.at(POINTER_IS_ERROR).asBoolean(), wrongDb.toString());
+      assertTrue(wrongDb.at(POINTER_TEXT).stringValue().contains("pinned"), wrongDb.toString());
+
+      // 5. Second execute on same database: shows every-row warning on card.
+      var ex2 = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, updateAllSql)));
+      int ex2Req = ex2.at(POINTER_REQUEST).intValue();
+      Script.run(OPENED + "snap pg-execute-warning\n", rig.app, rig.out);
+      var warnTree = Files.readString(rig.out.resolve("pg-execute-warning.tree.txt"));
+      assertTrue(warnTree.contains("UPDATE without WHERE may affect every row."), warnTree);
+
+      Script.run("press #approve-request-" + ex2Req + "\n" + AWAIT_FRAME, rig.app, rig.out);
+      var ex2Out = awaitDone(rig, session, ex2);
+      assertFalse(ex2Out.at(POINTER_IS_ERROR).asBoolean(), ex2Out.toString());
+      assertEquals(writeLink, lastLinkOfRun(rig.servers, updateAllSql), "reuses same write lane");
+
+      // 6. Commit asks with both statements listed; COMMIT is not noted until approved.
+      var commitCall = json(call2026(s, McpProtocol.TOOL_COMMIT, connArgs(session, pg.id())));
+      assertFalse(commitCall.at(POINTER_IS_ERROR).asBoolean(), commitCall.toString());
+      int commitReq = commitCall.at(POINTER_REQUEST).intValue();
+      assertFalse(
+          rig.servers.calls.contains("run " + PG_HOST + " COMMIT"),
+          "COMMIT must not be sent before approval");
+
+      Script.run(OPENED + "snap pg-commit-card\n", rig.app, rig.out);
+      var commitTree = Files.readString(rig.out.resolve("pg-commit-card.tree.txt"));
+      assertTrue(commitTree.contains("Statements in this transaction (2)"), commitTree);
+
+      // If a statement is added meanwhile, approving once asks again instead of committing!
+      var ws = s.agents.sessions().getFirst().writeSession(pg.id());
+      ws.addStatement("INSERT INTO audit VALUES (1)");
+      Script.run("press #approve-request-" + commitReq + "\nframe\n", rig.app, rig.out);
+      assertFalse(
+          rig.servers.calls.contains("run " + PG_HOST + " COMMIT"),
+          "changed transaction must re-ask before committing");
+      assertEquals(1, s.agents.waitingRequests().size());
+      assertTrue(s.agents.waitingRequests().getFirst().commitChanged);
+
+      // Approving the updated list checks status and sends COMMIT under Purpose.TRANSACTION.
+      Script.run("press #approve-request-" + commitReq + "\n" + AWAIT_FRAME, rig.app, rig.out);
+      var commitOut = awaitDone(rig, session, commitCall);
+      assertFalse(commitOut.at(POINTER_IS_ERROR).asBoolean(), commitOut.toString());
+      assertTrue(commitOut.at("/result/structuredContent/committed").booleanValue());
+      assertTrue(rig.servers.calls.contains("transaction " + PG_HOST));
+      assertTrue(rig.servers.calls.contains("run " + PG_HOST + " COMMIT"));
+      assertTrue(
+          s.statements.entries().stream()
+              .anyMatch(e -> e.sent().purpose() == Purpose.TRANSACTION
+                  && AgentExecute.COMMIT_SQL.equals(e.sent().text())),
+          "COMMIT must log under Purpose.TRANSACTION");
+      assertEquals(0, s.agents.openTransactionCount());
+
+      // 7. MySQL: execute card shows non-transactional storage warning; implicit-commit DDL is
+      // allowed alone (with commits-immediately warning) and refused while tx holds statements.
+      var myDdl = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mysql.id(), "shop", ddlSql)));
+      int myDdlReq = myDdl.at(POINTER_REQUEST).intValue();
+      Script.run(OPENED + "snap mysql-ddl-card\n", rig.app, rig.out);
+      var myDdlTree = Files.readString(rig.out.resolve("mysql-ddl-card.tree.txt"));
+      assertTrue(myDdlTree.contains("commits implicitly"), myDdlTree);
+      assertTrue(myDdlTree.contains("storage engine keeps no transactions"), myDdlTree);
+
+      Script.run(
+          "press #approve-request-" + myDdlReq + "\n" + SETTLE_CONNECT + AWAIT_FRAME,
+          rig.app,
+          rig.out);
+      var myDdlOut = awaitDone(rig, session, myDdl);
+      assertFalse(myDdlOut.at(POINTER_IS_ERROR).asBoolean(), myDdlOut.toString());
+      assertEquals("none", myDdlOut.at("/result/structuredContent/transaction").stringValue());
+
+      // Now open a MySQL transaction with an INSERT, then verify DDL/FLUSH/RESET/PURGE are refused.
+      var myIns = json(call2026(
+          s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mysql.id(), "shop", insertSql)));
+      int myInsReq = myIns.at(POINTER_REQUEST).intValue();
+      Script.run(
+          OPENED + "press #approve-request-" + myInsReq + "\n" + AWAIT_FRAME, rig.app, rig.out);
+      assertFalse(awaitDone(rig, session, myIns).at(POINTER_IS_ERROR).asBoolean());
+
+      for (var ic : List.of(
+          ddlSql, "FLUSH TABLES", "RESET MASTER", "PURGE BINARY LOGS BEFORE '2026-01-01'")) {
+        var refused =
+            json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mysql.id(), null, ic)));
+        assertTrue(refused.at(POINTER_IS_ERROR).asBoolean(), "refused in open tx: " + ic);
+      }
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void rollbackWithdrawsWaitingWaitsForRunningExecuteRefusedDuringCommitAndUncertainCommit(
+      @TempDir Path dir) throws Exception {
+    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName(SHOP_PG)
+        .withHost(PG_HOST)
+        .withDatabase("shop")
+        .withUser("secret_pg_user")
+        .withColor(Color.BLUE)
+        .withAgentAccess(AgentAccess.READ_WRITE);
+
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41243), pg);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
+
+      String insert1 = "INSERT INTO orders VALUES (1)";
+      String insert2 = "INSERT INTO orders VALUES (2)";
+      String slowInsert = "INSERT INTO orders VALUES (3)";
+      rig.servers.statement(insert1, List.of(new Result.Count(1)));
+      rig.servers.statement(insert2, List.of(new Result.Count(1)));
+      rig.servers.statement(slowInsert, List.of(new Result.Count(1)));
+
+      var session = openSession2026(s, "Claude Code");
+
+      // Open transaction with insert1.
+      var ex1 = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), "shop", insert1)));
+      int ex1Req = ex1.at(POINTER_REQUEST).intValue();
+      Script.run(
+          """
+          press role=button label="Agents"
+          """ + OPENED + """
+          press #approve-request-%d
+          frame
+          """.formatted(ex1Req) + SETTLE_CONNECT + AWAIT_FRAME, rig.app, rig.out);
+      assertFalse(awaitDone(rig, session, ex1).at(POINTER_IS_ERROR).asBoolean());
+
+      // 1. Waiting request is withdrawn by rollback (no approval needed for rollback).
+      var waiting2 =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, insert2)));
+      int waiting2Req = waiting2.at(POINTER_REQUEST).intValue();
+      assertEquals(1, s.agents.waitingRequests().size());
+
+      var rbCall = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, pg.id())));
+      assertTrue(s.agents.waitingRequests().isEmpty(), "waiting request must be withdrawn");
+      var withdrawnOut = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, waiting2Req)));
+      assertTrue(withdrawnOut.at(POINTER_IS_ERROR).asBoolean(), withdrawnOut.toString());
+      assertTrue(
+          withdrawnOut.at(POINTER_TEXT).stringValue().contains("withdrawn"),
+          withdrawnOut.toString());
+
+      var rbOut = awaitDone(rig, session, rbCall);
+      assertFalse(rbOut.at(POINTER_IS_ERROR).asBoolean(), rbOut.toString());
+      assertTrue(rbOut.at("/result/structuredContent/rolledBack").booleanValue());
+      assertTrue(rig.servers.calls.contains("run " + PG_HOST + " ROLLBACK"));
+      assertFalse(rig.servers.calls.contains("run " + PG_HOST + " COMMIT"));
+      assertEquals(0, s.agents.openTransactionCount());
+
+      // 2. Rollback waits for a running execute to settle before sending ROLLBACK.
+      rig.servers.calls.clear();
+      String slowKey = "run " + PG_HOST + " " + slowInsert;
+      rig.servers.hold(slowKey);
+      var exSlow = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), "shop", slowInsert)));
+      int exSlowReq = exSlow.at(POINTER_REQUEST).intValue();
+      Script.run(OPENED + "press #approve-request-" + exSlowReq + "\nframe\n", rig.app, rig.out);
+      assertTrue(rig.servers.awaitCall(slowKey, Duration.ofSeconds(5)), "slow execute started");
+
+      var rbWaiting = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, pg.id())));
+      assertFalse(
+          rig.servers.calls.contains("run " + PG_HOST + " ROLLBACK"),
+          "ROLLBACK must wait until running execute settles");
+
+      rig.servers.openAll();
+      assertFalse(awaitDone(rig, session, exSlow).at(POINTER_IS_ERROR).asBoolean());
+      var rbAfterSlow = awaitDone(rig, session, rbWaiting);
+      assertFalse(rbAfterSlow.at(POINTER_IS_ERROR).asBoolean(), rbAfterSlow.toString());
+      assertTrue(rig.servers.calls.contains("run " + PG_HOST + " ROLLBACK"));
+
+      // 3. Rollback is refused while a commit is running, and Agents tab buttons are disabled.
+      rig.servers.calls.clear();
+      var ex3 = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), "shop", insert1)));
+      int ex3Req = ex3.at(POINTER_REQUEST).intValue();
+      Script.run(
+          OPENED + "press #approve-request-" + ex3Req + "\n" + AWAIT_FRAME, rig.app, rig.out);
+      assertFalse(awaitDone(rig, session, ex3).at(POINTER_IS_ERROR).asBoolean());
+
+      String commitKey = "run " + PG_HOST + " COMMIT";
+      rig.servers.hold(commitKey);
+      var cCall = json(call2026(s, McpProtocol.TOOL_COMMIT, connArgs(session, pg.id())));
+      assertFalse(cCall.at(POINTER_IS_ERROR).asBoolean(), cCall.toString());
+      int cReq = cCall.at(POINTER_REQUEST).intValue();
+      Script.run(OPENED + "press #approve-request-" + cReq + "\nframe\n", rig.app, rig.out);
+      assertTrue(rig.servers.awaitCall(commitKey, Duration.ofSeconds(5)), "commit started");
+
+      var rbDuringCommit = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, pg.id())));
+      assertTrue(rbDuringCommit.at(POINTER_IS_ERROR).asBoolean(), rbDuringCommit.toString());
+      assertTrue(
+          rbDuringCommit.at(POINTER_TEXT).stringValue().contains("commit is running"),
+          rbDuringCommit.toString());
+
+      var ws = s.agents.sessions().getFirst().writeSession(pg.id());
+      assertFalse(ws.canCommit());
+      assertFalse(ws.canRollback());
+
+      rig.servers.openAll();
+      assertFalse(awaitDone(rig, session, cCall).at(POINTER_IS_ERROR).asBoolean());
+
+      // 4. Uncertain commit (connection lost during COMMIT) is reported and goes to notices.
+      var ex4 = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), "shop", insert1)));
+      int ex4Req = ex4.at(POINTER_REQUEST).intValue();
+      Script.run(
+          OPENED + "press #approve-request-" + ex4Req + "\n" + AWAIT_FRAME, rig.app, rig.out);
+      assertFalse(awaitDone(rig, session, ex4).at(POINTER_IS_ERROR).asBoolean());
+
+      rig.servers.statement(AgentExecute.COMMIT_SQL, List.of(Failure.connectionLost()));
+      var lostCommit = json(call2026(s, McpProtocol.TOOL_COMMIT, connArgs(session, pg.id())));
+      int lostReq = lostCommit.at(POINTER_REQUEST).intValue();
+      Script.run(
+          OPENED + "press #approve-request-" + lostReq + "\n" + AWAIT_FRAME, rig.app, rig.out);
+      var lostOut = awaitDone(rig, session, lostCommit);
+      assertTrue(lostOut.at(POINTER_IS_ERROR).asBoolean(), lostOut.toString());
+      assertTrue(lostOut.at(POINTER_TEXT).stringValue().contains("uncertain"), lostOut.toString());
+      assertTrue(
+          s.notices.stream().anyMatch(n -> n.what().contains("uncertain") && n.failure()),
+          "uncertain commit must go to notices: " + s.notices);
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void guardQuestionsPauseResumeAndRollbackOnSessionEndDisconnectAndExit(@TempDir Path dir)
+      throws Exception {
+    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName(SHOP_PG)
+        .withHost(PG_HOST)
+        .withDatabase("shop")
+        .withUser("secret_pg_user")
+        .withColor(Color.BLUE)
+        .withAgentAccess(AgentAccess.READ_WRITE);
+
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41244), pg);
+    try {
+      var s = rig.app.state();
+      var clock = new MutableClock(Instant.parse("2026-06-01T12:00:00Z"));
+      s.agents.clock = clock;
+      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
+
+      String insert1 = "INSERT INTO orders VALUES (10)";
+      rig.servers.statement(insert1, List.of(new Result.Count(1)));
+
+      var session1 = openSession2026(s, "Claude Code");
+      approveExecute(rig, session1, pg.id(), "shop", insert1);
+      assertEquals(1, s.agents.openTransactionCount());
+
+      // 1. Idle end skips a session whose transaction is open.
+      clock.advance(Duration.ofMinutes(15));
+      s.agents.pruneIdle(s);
+      assertEquals(1, s.agents.sessions().size(), "idle expiry must skip open transaction");
+      assertEquals(1, s.agents.openTransactionCount());
+
+      // 2. Server off pauses requests, asks via Guard, and resumes on Cancel.
+      s.choose(s.settings.withMcpServer(false));
+      assertTrue(s.settings.mcpServer(), "MCP server must stay on while Guard asks");
+      assertTrue(s.agents.allPaused(s), "Guard question must pause all agent requests");
+      var pausedCall = json(call2026(s, "list_connections", "{}"));
+      assertTrue(pausedCall.at(POINTER_IS_ERROR).asBoolean(), "requests refused while paused");
+      Script.run(OPENED + "press #answer-cancel\nframe\n", rig.app, rig.out);
+      assertFalse(s.agents.allPaused(s), "Cancel resumes agent requests");
+      assertFalse(
+          json(call2026(s, "list_connections", "{}")).at(POINTER_IS_ERROR).asBoolean());
+
+      // 3. Regenerate asks via Guard, pauses, and resumes on Cancel.
+      s.agents.regenerateToken(s);
+      assertTrue(s.agents.allPaused(s));
+      Script.run(OPENED + "press #answer-cancel\nframe\n", rig.app, rig.out);
+      assertFalse(s.agents.allPaused(s));
+
+      // 4. Disconnect asks via Guard; Cancel keeps tx open, Roll back rolls back and disconnects.
+      s.catalog.disconnect(s, pg.id());
+      assertTrue(s.agents.isPaused(s, pg.id()));
+      Script.run(OPENED + "press #answer-cancel\nframe\n", rig.app, rig.out);
+      assertTrue(s.catalog.connected(pg.id()), "Cancel leaves connection connected");
+      assertEquals(1, s.agents.openTransactionCount());
+
+      rig.servers.calls.clear();
+      s.catalog.disconnect(s, pg.id());
+      Script.run(OPENED + "press #answer-rollback\n" + AWAIT_FRAME + AWAIT_FRAME, rig.app, rig.out);
+      assertFalse(s.catalog.connected(pg.id()), "confirmed Disconnect disconnects");
+      assertTrue(rig.servers.calls.contains("run " + PG_HOST + " ROLLBACK"));
+      assertFalse(rig.servers.calls.contains("run " + PG_HOST + " COMMIT"));
+      assertEquals(0, s.agents.openTransactionCount());
+
+      // Now that session1's transaction is closed and it was idle 15 min, idle expiry prunes it.
+      s.agents.pruneIdle(s);
+      assertTrue(s.agents.sessions().isEmpty(), "idle session expires once transaction ends");
+
+      // 5. Session end (end_session) rolls back open transaction, never commits.
+      rig.servers.calls.clear();
+      var sessionEnd = openSession2026(s, "Claude Code");
+      approveExecute(rig, sessionEnd, pg.id(), "shop", insert1);
+      assertEquals(1, s.agents.openTransactionCount());
+      var ended = json(call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(sessionEnd)));
+      assertFalse(ended.at(POINTER_IS_ERROR).asBoolean(), ended.toString());
+      pumpUntil(rig.app, () -> rig.servers.calls.contains("run " + PG_HOST + " ROLLBACK"));
+      assertFalse(rig.servers.calls.contains("run " + PG_HOST + " COMMIT"));
+
+      // 6. Exit asks while a transaction is open; Cancel keeps open; Roll back rolls back & exits.
+      rig.servers.calls.clear();
+      var session2 = openSession2026(s, "Codex");
+      approveExecute(rig, session2, pg.id(), "shop", insert1);
+      String unsent = "INSERT INTO orders VALUES (11)";
+      rig.servers.statement(unsent, List.of(new Result.Count(1)));
+      var waiting2 =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session2, pg.id(), null, unsent)));
+      int waiting2Req = waiting2.at(POINTER_REQUEST).intValue();
+
+      s.requestClose();
+      assertTrue(s.guard.exiting(), "Exit must ask via Guard");
+      assertTrue(s.agents.allPaused(s));
+      Script.run(OPENED + "press #answer-cancel\nframe\n", rig.app, rig.out);
+      assertFalse(s.guard.exiting());
+      assertEquals(1, s.agents.openTransactionCount());
+
+      // Confirm Exit: rejects waiting request unsent, rolls back, never commits, and closes.
+      s.requestClose();
+      Script.run(OPENED + "press #answer-rollback\nframe\n", rig.app, rig.out);
+      pumpUntil(
+          rig.app,
+          () -> rig.servers.calls.contains("run " + PG_HOST + " ROLLBACK")
+              && s.agents.sessions().isEmpty());
+      assertFalse(rig.servers.calls.contains("run " + PG_HOST + " COMMIT"));
+      assertEquals(0, s.agents.openTransactionCount());
+      assertTrue(waiting2Req > 0);
+      Script.run(AWAIT_FRAME, rig.app, rig.out);
+      assertFalse(
+          rig.servers.calls.contains("run " + PG_HOST + " " + unsent),
+          "the waiting request is rejected unsent: " + rig.servers.calls);
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void tabControlsLowerAccessDeleteFailedTxAndLegacyCancelWrite(@TempDir Path dir)
+      throws Exception {
+    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName(SHOP_PG)
+        .withHost(PG_HOST)
+        .withDatabase("shop")
+        .withUser("secret_pg_user")
+        .withColor(Color.BLUE)
+        .withAgentAccess(AgentAccess.READ_WRITE);
+
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41246), pg);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
+
+      String returningSql = "INSERT INTO orders (id) VALUES (42) RETURNING id";
+      String badSql = "INSERT INTO orders (id) VALUES (NULL)";
+      String slowSql = "INSERT INTO orders (id) VALUES (77)";
+      var idFields = List.of(new Field("id", "int4", Kind.INTEGER));
+      rig.servers.statement(
+          returningSql, List.of(new Result.Rows(idFields, 0, List.of(List.of(42L)))));
+      rig.servers.statement(
+          badSql, List.of(Failure.of(Failure.Kind.OTHER, "null violates NOT NULL")));
+      rig.servers.statement(slowSql, List.of(new Result.Count(1)));
+
+      // 1. Row-returning execute populates structuredContent.rows and action rows; Agents tab
+      // Commit
+      // withdraws a waiting request of that connection and commits under Purpose.TRANSACTION.
+      var session = openSession2026(s, "Claude Code");
+      var exRet = json(call2026(
+          s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), "shop", returningSql)));
+      int exRetReq = exRet.at(POINTER_REQUEST).intValue();
+      Script.run(
+          """
+          press role=button label="Agents"
+          """ + OPENED + """
+          press #approve-request-%d
+          frame
+          """.formatted(exRetReq) + SETTLE_CONNECT + AWAIT_FRAME, rig.app, rig.out);
+      var retOut = awaitDone(rig, session, exRet);
+      assertFalse(retOut.at(POINTER_IS_ERROR).asBoolean(), retOut.toString());
+      assertEquals(42, retOut.at("/result/structuredContent/rows/0/0").intValue());
+      assertEquals("open", retOut.at("/result/structuredContent/transaction").stringValue());
+      var agentSession = s.agents.sessions().getFirst();
+      assertTrue(
+          agentSession.actions.getLast().rowsData != null, "returning execute keeps rows for tab");
+
+      // Queue a waiting execute, then press the Agents tab Commit button.
+      var waitingBeforeCommit =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, slowSql)));
+      int waitingCommitReq = waitingBeforeCommit.at(POINTER_REQUEST).intValue();
+      assertEquals(1, s.agents.waitingRequests().size());
+      rig.servers.calls.clear();
+      Script.run(
+          OPENED + "press #commit-tx-%d-%s\nframe\n".formatted(agentSession.number, pg.id()),
+          rig.app,
+          rig.out);
+      pumpUntil(
+          rig.app,
+          () -> rig.servers.calls.contains("run " + PG_HOST + " COMMIT")
+              && s.agents.openTransactionCount() == 0);
+      assertTrue(s.agents.waitingRequests().isEmpty(), "tab Commit withdraws waiting request");
+      var withdrawnByTab =
+          json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, waitingCommitReq)));
+      assertTrue(withdrawnByTab.at(POINTER_IS_ERROR).asBoolean(), withdrawnByTab.toString());
+
+      // 2. Failed PG transaction: commit is refused, tab Commit is disabled, tab Rollback recovers
+      // and withdraws any waiting request.
+      approveExecute(rig, session, pg.id(), "shop", returningSql);
+      var exBad =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, badSql)));
+      int exBadReq = exBad.at(POINTER_REQUEST).intValue();
+      Script.run(OPENED + "press #approve-request-" + exBadReq + "\nframe\n", rig.app, rig.out);
+      var badOut = awaitDone(rig, session, exBad);
+      assertTrue(badOut.at(POINTER_IS_ERROR).asBoolean(), badOut.toString());
+      var ws = agentSession.writeSession(pg.id());
+      assertTrue(ws.failed(), "PG error inside open tx must mark transaction failed");
+      assertFalse(ws.canCommit(), "failed tx cannot commit");
+      assertTrue(ws.canRollback(), "failed tx can roll back");
+      var commitFailed = json(call2026(s, McpProtocol.TOOL_COMMIT, connArgs(session, pg.id())));
+      assertTrue(commitFailed.at(POINTER_IS_ERROR).asBoolean(), commitFailed.toString());
+
+      rig.servers.calls.clear();
+      Script.run(
+          OPENED + "press #rollback-tx-%d-%s\nframe\n".formatted(agentSession.number, pg.id()),
+          rig.app,
+          rig.out);
+      pumpUntil(
+          rig.app,
+          () -> rig.servers.calls.contains("run " + PG_HOST + " ROLLBACK")
+              && s.agents.openTransactionCount() == 0);
+
+      // 3. Lowering Agents exposure via ConnectionDialog asks via Guard; Cancel resumes, Confirm
+      // rolls back and saves READ_ONLY.
+      approveExecute(rig, session, pg.id(), "shop", returningSql);
+      assertEquals(1, s.agents.openTransactionCount());
+      s.edit(pg);
+      rig.app.invalidate();
+      Script.run(
+          AWAIT_FRAME + OPENED + """
+          press #agents
+          """ + OPENED + """
+          press role=menuitem label="Read only"
+          """ + OPENED + """
+          press role=button label="Save"
+          """ + OPENED, rig.app, rig.out);
+      assertTrue(s.agents.isPaused(s, pg.id()), "lowering Agents pauses connection while asking");
+      Script.run("press #answer-cancel\nframe\n", rig.app, rig.out);
+      assertFalse(s.agents.isPaused(s, pg.id()), "Cancel resumes");
+      assertEquals(AgentAccess.READ_WRITE, s.profile(pg.id()).agentAccess());
+
+      rig.servers.calls.clear();
+      Script.run(
+          "press role=button label=\"Save\"\n" + OPENED + "press #answer-rollback\nframe\n",
+          rig.app,
+          rig.out);
+      pumpUntil(
+          rig.app,
+          () -> s.profile(pg.id()).agentAccess() == AgentAccess.READ_ONLY
+              && rig.servers.calls.contains("run " + PG_HOST + " ROLLBACK"));
+      assertEquals(0, s.agents.openTransactionCount());
+
+      // Restore READ_WRITE for step 4 (Delete connection Guard + 2025-11-25 cancel running write).
+      s.put(s.profile(pg.id()).withAgentAccess(AgentAccess.READ_WRITE));
+      var initRes = s.agents.dispatchPost(s, Map.of(), """
+          {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-11-25", "capabilities": {} }
+          }""".getBytes(StandardCharsets.UTF_8));
+      var transportId = initRes.headers().get(McpProtocol.HEADER_SESSION_ID);
+      var legacyHeaders = Map.of(McpProtocol.HEADER_SESSION_ID, List.of(transportId));
+      var openRes = s.agents.dispatchPost(s, legacyHeaders, """
+          {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "open_session", "arguments": { "client": "Legacy" } }
+          }""".getBytes(StandardCharsets.UTF_8));
+      var legacySession = json(openRes).at(POINTER_STRUCTURED + "/session").stringValue();
+
+      // 4a. notifications/cancelled withdraws a waiting execute unsent.
+      var waitLegacy =
+          s.agents.dispatchPost(s, legacyHeaders, """
+          {
+            "jsonrpc": "2.0",
+            "id": 91,
+            "method": "tools/call",
+            "params": {
+              "name": "execute",
+              "arguments": { "session": "%s", "connection": "%s", "database": "shop", "statement": "%s" }
+            }
+          }""".formatted(legacySession, pg.id(), slowSql)
+              .getBytes(StandardCharsets.UTF_8));
+      int waitLegacyReq = json(waitLegacy).at(POINTER_REQUEST).intValue();
+      s.agents.dispatchPost(s, legacyHeaders, """
+          {
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": { "requestId": 91 }
+          }""".getBytes(StandardCharsets.UTF_8));
+      assertTrue(s.agents.waitingRequests().isEmpty(), "cancelled waiting execute is withdrawn");
+      assertTrue(json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(legacySession, waitLegacyReq)))
+          .at(POINTER_IS_ERROR)
+          .asBoolean());
+
+      // 4b. notifications/cancelled leaves a RUNNING execute alone so await_approval gets its
+      // result.
+      String slowKey = "run " + PG_HOST + " " + slowSql;
+      rig.servers.hold(slowKey);
+      var runLegacy =
+          s.agents.dispatchPost(s, legacyHeaders, """
+          {
+            "jsonrpc": "2.0",
+            "id": 92,
+            "method": "tools/call",
+            "params": {
+              "name": "execute",
+              "arguments": { "session": "%s", "connection": "%s", "database": "shop", "statement": "%s" }
+            }
+          }""".formatted(legacySession, pg.id(), slowSql)
+              .getBytes(StandardCharsets.UTF_8));
+      int runLegacyReq = json(runLegacy).at(POINTER_REQUEST).intValue();
+      Script.run(OPENED + "press #approve-request-" + runLegacyReq + "\nframe\n", rig.app, rig.out);
+      assertTrue(rig.servers.awaitCall(slowKey, Duration.ofSeconds(5)), "slow execute running");
+      s.agents.dispatchPost(s, legacyHeaders, """
+          {
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": { "requestId": 92 }
+          }""".getBytes(StandardCharsets.UTF_8));
+      assertFalse(
+          rig.servers.interrupted.contains(slowKey),
+          "notifications/cancelled must not interrupt a running execute");
+      rig.servers.openAll();
+      var settledLegacy = awaitDone(rig, legacySession, json(runLegacy));
+      assertFalse(settledLegacy.at(POINTER_IS_ERROR).asBoolean(), settledLegacy.toString());
+      assertEquals(1, s.agents.openTransactionCount());
+
+      // 5. Deleting a connection while an agent transaction is open asks via Guard and rolls back.
+      rig.servers.calls.clear();
+      s.askDelete(s.profile(pg.id()));
+      s.delete();
+      assertTrue(s.agents.isPaused(s, pg.id()));
+      Script.run(OPENED + "press #answer-rollback\nframe\n", rig.app, rig.out);
+      pumpUntil(
+          rig.app,
+          () -> s.profile(pg.id()) == null
+              && rig.servers.calls.contains("run " + PG_HOST + " ROLLBACK"));
+      assertFalse(rig.servers.calls.contains("run " + PG_HOST + " COMMIT"));
+      assertEquals(0, s.agents.openTransactionCount());
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void aLostTransactionIsToldOutcomesOutliveRevocationAndRollbacksWaitForAnswers(@TempDir Path dir)
+      throws Exception {
+    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName(SHOP_PG)
+        .withHost(PG_HOST)
+        .withDatabase("shop")
+        .withUser("secret_pg_user")
+        .withAgentAccess(AgentAccess.READ_WRITE);
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41247), pg);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
+      String insert = "INSERT INTO orders VALUES (1)";
+      String lost = "INSERT INTO orders VALUES (2)";
+      String slow = "INSERT INTO orders VALUES (3)";
+      rig.servers.statement(insert, List.of(new Result.Count(1)));
+      rig.servers.statement(lost, List.of(Failure.connectionLost()));
+      rig.servers.statement(slow, List.of(new Result.Count(1)));
+      String rollbackKey = "run " + PG_HOST + " ROLLBACK";
+      var session = openSession2026(s, "Claude Code");
+
+      // A statement that loses the connection says that the earlier one went with it.
+      approveExecute(rig, session, pg.id(), "shop", insert);
+      var lostCall =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, lost)));
+      Script.run(
+          OPENED + "press #approve-request-" + lostCall.at(POINTER_REQUEST).intValue() + "\n"
+              + AWAIT_FRAME,
+          rig.app,
+          rig.out);
+      var lostOut = awaitDone(rig, session, lostCall);
+      assertTrue(lostOut.at(POINTER_IS_ERROR).asBoolean(), lostOut.toString());
+      assertTrue(
+          lostOut.at(POINTER_TEXT).stringValue().contains("1 earlier statement is lost"),
+          lostOut.toString());
+      assertTrue(s.notices.stream().anyMatch(n -> n.what().contains("earlier statement is lost")));
+      assertEquals(0, s.agents.openTransactionCount());
+
+      // A capped result is read to its end, so that every write it streams runs, and gives up no
+      // rows, which here would take the connection with them.
+      String capped = "INSERT INTO orders SELECT g FROM generate_series(1, 150) g RETURNING id";
+      rig.servers.statement(capped, List.of(FakeServers.made(150, "id: int4")));
+      rig.servers.failsAtGiveUp(capped, Failure.connectionLost());
+      approveExecute(rig, session, pg.id(), "shop", insert);
+      var cappedCall =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, capped)));
+      Script.run(
+          OPENED + "press #approve-request-" + cappedCall.at(POINTER_REQUEST).intValue() + "\n"
+              + AWAIT_FRAME,
+          rig.app,
+          rig.out);
+      var cappedOut = awaitDone(rig, session, cappedCall);
+      assertFalse(cappedOut.at(POINTER_IS_ERROR).asBoolean(), cappedOut.toString());
+      assertTrue(cappedOut.at(POINTER_STRUCTURED + "/truncated").asBoolean());
+      assertEquals(100, cappedOut.at(POINTER_STRUCTURED + "/rowCount").intValue());
+      var cappedRolledBack =
+          json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, pg.id())));
+      assertFalse(awaitDone(rig, session, cappedRolledBack).at(POINTER_IS_ERROR).asBoolean());
+      assertEquals(0, s.agents.openTransactionCount());
+
+      // A rollback behind a running write waits while a question pauses the connection, and runs
+      // once it is cancelled.
+      approveExecute(rig, session, pg.id(), "shop", insert);
+      String slowKey = "run " + PG_HOST + " " + slow;
+      rig.servers.hold(slowKey);
+      var slowCall =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, slow)));
+      Script.run(
+          OPENED + "press #approve-request-" + slowCall.at(POINTER_REQUEST).intValue()
+              + "\nframe\n",
+          rig.app,
+          rig.out);
+      assertTrue(rig.servers.awaitCall(slowKey, Duration.ofSeconds(5)));
+      var rbCall = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, pg.id())));
+      rig.servers.calls.clear();
+      s.catalog.disconnect(s, pg.id());
+      assertTrue(s.agents.isPaused(s, pg.id()));
+      var ws = s.agents.sessions().getFirst().writeSession(pg.id());
+      rig.servers.openAll();
+      pumpUntil(rig.app, () -> ws.runningExecute == null);
+      Script.run("advance 2\nframe\n" + AWAIT_FRAME, rig.app, rig.out);
+      assertFalse(rig.servers.calls.contains(rollbackKey), "no rollback while the question waits");
+      Script.run(OPENED + "press #answer-cancel\nframe\n", rig.app, rig.out);
+      // A write approved before the held rollback's next check dispatches it and is refused
+      // unsent; the next one runs only after the rollback, in a fresh transaction.
+      assertFalse(rig.servers.calls.contains(rollbackKey), "the rollback waits for its check");
+      String afterKey = "run " + PG_HOST + " " + insert;
+      var refused =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, insert)));
+      approveWaiting(s, refused.at(POINTER_REQUEST).intValue());
+      var refusedOut = awaitDone(rig, session, refused);
+      assertTrue(refusedOut.at(POINTER_IS_ERROR).asBoolean(), refusedOut.toString());
+      assertTrue(
+          refusedOut.at(POINTER_TEXT).stringValue().contains(AgentWrites.ROLLBACK_FINISHING),
+          refusedOut.toString());
+      assertFalse(awaitDone(rig, session, rbCall).at(POINTER_IS_ERROR).asBoolean());
+      assertTrue(rig.servers.calls.contains(rollbackKey), rig.servers.calls.toString());
+      assertFalse(rig.servers.calls.contains(afterKey), "the refused write is not sent");
+      assertNull(ws.pinnedDatabase);
+      assertTrue(ws.statements.isEmpty());
+      var afterCall = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), "shop", insert)));
+      approveWaiting(s, afterCall.at(POINTER_REQUEST).intValue());
+      assertFalse(awaitDone(rig, session, afterCall).at(POINTER_IS_ERROR).asBoolean());
+      assertTrue(rig.servers.calls.contains(afterKey), rig.servers.calls.toString());
+      assertEquals(List.of(insert), ws.statements);
+      assertEquals("shop", ws.pinnedDatabase);
+      assertEquals(1, s.agents.openTransactionCount(), "the later write stays open");
+      assertTrue(s.catalog.connected(pg.id()), "Cancel keeps the connection");
+
+      // Revoking the connection keeps what a write came to for await_approval.
+      var kept =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, insert)));
+      int keptReq = kept.at(POINTER_REQUEST).intValue();
+      Script.run(
+          OPENED + "press #approve-request-" + keptReq + "\n" + AWAIT_FRAME, rig.app, rig.out);
+      assertFalse(awaitDone(rig, session, kept).at(POINTER_IS_ERROR).asBoolean());
+      s.agents.revoke(s, pg.id(), "The connection was changed.");
+      var afterRevoke = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, keptReq)));
+      assertFalse(afterRevoke.at(POINTER_IS_ERROR).asBoolean(), afterRevoke.toString());
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void aWriteTimesOutAfterItsSessionEndsATeardownIsBoundedAndRestoreAsksOnce(@TempDir Path dir)
+      throws Exception {
+    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName(SHOP_PG)
+        .withHost(PG_HOST)
+        .withDatabase("shop")
+        .withUser("secret_pg_user")
+        .withAgentAccess(AgentAccess.READ_WRITE);
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41248), pg);
+    try {
+      var s = rig.app.state();
+      s.agents.queryTimeout = Duration.ofSeconds(2);
+      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
+      String insert = "INSERT INTO orders VALUES (1)";
+      String slow = "INSERT INTO orders VALUES (3)";
+      rig.servers.statement(insert, List.of(new Result.Count(1)));
+      rig.servers.statement(slow, List.of(new Result.Count(1)));
+      String rollbackKey = "run " + PG_HOST + " ROLLBACK";
+      String slowKey = "run " + PG_HOST + " " + slow;
+
+      // The timeout stops a write whose session ended, so that its rollback runs.
+      var first = openSession2026(s, "Claude Code");
+      approveExecute(rig, first, pg.id(), "shop", insert);
+      rig.servers.hold(slowKey);
+      var slowCall =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(first, pg.id(), null, slow)));
+      Script.run(
+          OPENED + "press #approve-request-" + slowCall.at(POINTER_REQUEST).intValue()
+              + "\nframe\n",
+          rig.app,
+          rig.out);
+      assertTrue(rig.servers.awaitCall(slowKey, Duration.ofSeconds(5)));
+      rig.servers.calls.clear();
+      call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(first));
+      Script.run("advance 3\nframe\n" + AWAIT_FRAME, rig.app, rig.out);
+      pumpUntil(rig.app, () -> rig.servers.calls.contains(rollbackKey));
+      assertTrue(rig.servers.interrupted.contains(slowKey), "the timeout stopped the write");
+      rig.servers.openAll();
+
+      // A rollback that does not answer gives up its connection within the bound and says so.
+      var second = openSession2026(s, "Claude Code");
+      approveExecute(rig, second, pg.id(), "shop", insert);
+      rig.servers.calls.clear();
+      rig.servers.hold(rollbackKey);
+      call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(second));
+      assertTrue(rig.servers.awaitCall(rollbackKey, Duration.ofSeconds(5)));
+      Script.run(
+          "advance " + (AgentWrites.TEARDOWN.toSeconds() + 1) + "\nframe\n" + AWAIT_FRAME,
+          rig.app,
+          rig.out);
+      assertTrue(
+          s.notices.stream().anyMatch(n -> n.what().contains("in doubt") && n.failure()),
+          s.notices.toString());
+      pumpUntil(rig.app, () -> rig.servers.interrupted.contains(rollbackKey));
+      rig.servers.openAll();
+
+      // Restore defaults on the Agents page asks once, and its answer turns the server off and
+      // resets its port alike.
+      var third = openSession2026(s, "Claude Code");
+      approveExecute(rig, third, pg.id(), "shop", insert);
+      s.choose(SettingsWindow.restore(s, SettingsWindow.Page.AGENTS));
+      assertTrue(s.settings.mcpServer(), "the server stays on while the question waits");
+      s.choose(s.settings.withLook(Settings.Look.DARK)); // an edit while the question waits
+      Script.run(OPENED + "press #answer-rollback\n" + AWAIT_FRAME, rig.app, rig.out);
+      pumpUntil(rig.app, () -> !s.settings.mcpServer() && s.settings.mcpPort() == null);
+      assertEquals(Settings.Look.DARK, s.settings.look(), "the answer keeps what changed since");
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void aWritesWarningsShowAndACommitThatRunsAsItsSessionEndsKeepsItsOutcome(@TempDir Path dir)
+      throws Exception {
+    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName(SHOP_PG)
+        .withHost(PG_HOST)
+        .withDatabase("shop")
+        .withUser("secret_pg_user")
+        .withAgentAccess(AgentAccess.READ_WRITE);
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41249), pg);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
+      String insert = "INSERT INTO orders VALUES (1)";
+      String warning = "value too long, cut to fit";
+      rig.servers.statement(insert, List.of(new Result.Count(1)), new Message(warning, "01000", 0));
+
+      // A write that succeeds with the server's warnings says so to the agent and the user.
+      var session = openSession2026(s, "Claude Code");
+      var ex = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), "shop", insert)));
+      Script.run(
+          "press role=button label=\"Agents\"\n" + OPENED + "press #approve-request-"
+              + ex.at(POINTER_REQUEST).intValue() + "\nframe\n" + SETTLE_CONNECT + AWAIT_FRAME,
+          rig.app,
+          rig.out);
+      var exOut = awaitDone(rig, session, ex);
+      assertFalse(exOut.at(POINTER_IS_ERROR).asBoolean(), exOut.toString());
+      assertEquals(warning, exOut.at(POINTER_STRUCTURED + "/warnings/0").stringValue());
+      assertTrue(exOut.at(POINTER_TEXT).stringValue().contains(warning), exOut.toString());
+      var action = s.agents.sessions().getFirst().actions.getLast();
+      assertEquals("OK, 1 warning", action.outcome);
+      assertEquals(warning, action.warnings);
+
+      // A commit that runs as its session ends reports its own outcome, and no rollback.
+      String commitKey = "run " + PG_HOST + " COMMIT";
+      rig.servers.hold(commitKey);
+      var commit = json(call2026(s, McpProtocol.TOOL_COMMIT, connArgs(session, pg.id())));
+      Script.run(
+          OPENED + "press #approve-request-" + commit.at(POINTER_REQUEST).intValue() + "\nframe\n",
+          rig.app,
+          rig.out);
+      assertTrue(rig.servers.awaitCall(commitKey, Duration.ofSeconds(5)), "commit started");
+      call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(session));
+      rig.servers.openAll();
+      pumpUntil(
+          rig.app,
+          () -> s.notices.stream()
+              .anyMatch(n -> n.what().contains("1 statement was committed as its session")));
+      Script.run(AWAIT_FRAME + AWAIT_FRAME, rig.app, rig.out);
+      assertFalse(rig.servers.calls.contains("run " + PG_HOST + " ROLLBACK"));
+      assertTrue(
+          s.notices.stream().noneMatch(n -> n.what().contains("rolled back")),
+          s.notices.toString());
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void doneRequestsAreLetGoPastAnUnfinishedOneThatStaysAddressable() {
+    var session = new Agents.AgentSession(1, "handle", "client", null, Instant.EPOCH);
+    session.requests.put(1, request(session, 1, Agents.RequestState.WAITING));
+    for (int n = 2; n <= Agents.KEPT_REQUESTS * 2; n++) {
+      var req = request(session, n, Agents.RequestState.RUNNING);
+      session.requests.put(n, req);
+      req.state = Agents.RequestState.DONE;
+    }
+    assertTrue(session.requests.size() <= Agents.KEPT_REQUESTS + 1, "done ones are trimmed");
+    assertTrue(session.requests.containsKey(1), "the waiting one stays addressable");
+    assertTrue(session.requests.containsKey(Agents.KEPT_REQUESTS * 2), "the newest stays");
+
+    // Many that waited, as rollbacks behind a write, end together: their ends trim too.
+    var waited = new Agents.AgentSession(2, "handle2", "client", null, Instant.EPOCH);
+    for (int n = 1; n <= Agents.KEPT_REQUESTS * 2; n++) {
+      waited.requests.put(n, request(waited, n, Agents.RequestState.RUNNING));
+    }
+    assertEquals(Agents.KEPT_REQUESTS * 2, waited.requests.size(), "unfinished ones all stay");
+    waited.requests.values().forEach(r -> r.state = Agents.RequestState.DONE);
+    waited.trimRequests();
+    assertEquals(Agents.KEPT_REQUESTS, waited.requests.size());
+    assertTrue(waited.requests.containsKey(Agents.KEPT_REQUESTS * 2), "the newest stays");
+  }
+
+  private static Agents.AgentRequest request(
+      Agents.AgentSession session, int number, Agents.RequestState state) {
+    return new Agents.AgentRequest(
+        number,
+        session,
+        null,
+        Agents.RequestKind.COMMIT,
+        null,
+        null,
+        AgentExecute.ROLLBACK_SQL,
+        AgentExecute.ROLLBACK_SQL,
+        0,
+        null,
+        null,
+        Instant.EPOCH,
+        Instant.EPOCH,
+        state);
+  }
+
+  @Test
+  void aRollbackWaitingAtTeardownGetsItsOutcomeAndALossBeforeCommitIsCertain(@TempDir Path dir)
+      throws Exception {
+    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName(SHOP_PG)
+        .withHost(PG_HOST)
+        .withDatabase("shop")
+        .withUser("secret_pg_user")
+        .withAgentAccess(AgentAccess.READ_WRITE);
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41250), pg);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
+      String insert = "INSERT INTO orders VALUES (1)";
+      String slow = "INSERT INTO orders VALUES (3)";
+      for (var sql : List.of(insert, slow)) {
+        rig.servers.statement(sql, List.of(new Result.Count(1)));
+      }
+
+      var session = openSession2026(s, "Claude Code");
+      approveExecute(rig, session, pg.id(), "shop", insert);
+
+      // A rollback that waits for a write as its session ends answers what the teardown did.
+      String slowKey = "run " + PG_HOST + " " + slow;
+      rig.servers.hold(slowKey);
+      var slowCall =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, slow)));
+      approveWaiting(s, slowCall.at(POINTER_REQUEST).intValue());
+      assertTrue(rig.servers.awaitCall(slowKey, Duration.ofSeconds(5)));
+      var rb = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, pg.id())));
+      var rbReq =
+          s.agents.sessions().getFirst().requests.get(rb.at(POINTER_REQUEST).intValue());
+      // The teardown's rollback says some changes stay, which the waiting rollback hears too.
+      String stays = "Some non-transactional changed tables couldn't be rolled back";
+      rig.servers.statement(
+          AgentExecute.ROLLBACK_SQL,
+          List.of(new Result.Count(0)),
+          new Message(stays, "01000", AgentExecute.NOT_ROLLED_BACK));
+      call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(session));
+      rig.servers.openAll();
+      pumpUntil(rig.app, rbReq.outcome::isDone);
+      var rbOut = rbReq.outcome.get();
+      assertFalse(rbOut.isError(), rbOut.text());
+      assertTrue(rbOut.structured().get("rolledBack").booleanValue(), rbOut.text());
+      assertTrue(rbOut.structured().get("incomplete").booleanValue(), rbOut.text());
+      assertTrue(rbOut.text().contains(stays), rbOut.text());
+
+      // A connection lost before COMMIT is sent fails it for certain: nothing was committed.
+      var second = openSession2026(s, "Claude Code");
+      approveExecute(rig, second, pg.id(), "shop", insert);
+      rig.servers.calls.clear();
+      String statusKey = "transaction " + PG_HOST;
+      rig.servers.fail(statusKey, FakeServers.queryFailure(QueryException.Failure.CONNECTION_LOST));
+      var commit = json(call2026(s, McpProtocol.TOOL_COMMIT, connArgs(second, pg.id())));
+      approveWaiting(s, commit.at(POINTER_REQUEST).intValue());
+      Script.run(AWAIT_FRAME + AWAIT_FRAME, rig.app, rig.out);
+      var commitOut = awaitDone(rig, second, commit);
+      rig.servers.heal(statusKey);
+      String text = commitOut.at(POINTER_TEXT).stringValue();
+      assertTrue(commitOut.at(POINTER_IS_ERROR).asBoolean(), commitOut.toString());
+      assertTrue(text.contains("COMMIT was not sent"), text);
+      assertFalse(text.contains("uncertain"), text);
+      assertFalse(rig.servers.calls.contains("run " + PG_HOST + " COMMIT"));
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void aSwitchOfDatabaseThatFailedSwitchesAgainNextTime(@TempDir Path dir) throws Exception {
+    var maria = ConnectionProfile.of(Provider.MARIADB)
+        .withName("shop-maria")
+        .withHost(MARIA_HOST)
+        .withDatabase("inventory")
+        .withUser("secret_maria_user")
+        .withAgentAccess(AgentAccess.READ_WRITE);
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41251), maria);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(maria.id(), "maria-secret".toCharArray());
+      String insert = "INSERT INTO items VALUES (1)";
+      rig.servers.statement(insert, List.of(new Result.Count(1)));
+      var session = openSession2026(s, "Claude Code");
+      approveExecute(rig, session, maria.id(), "inventory", insert);
+      var rolledBack = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, maria.id())));
+      assertFalse(awaitDone(rig, session, rolledBack).at(POINTER_IS_ERROR).asBoolean());
+
+      // It switches to mysql, then fails before its statement as the status read fails.
+      String statusKey = "transaction " + MARIA_HOST;
+      rig.servers.fail(statusKey, FakeServers.queryFailure(QueryException.Failure.OTHER));
+      var failed = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, maria.id(), "mysql", insert)));
+      approveWaiting(s, failed.at(POINTER_REQUEST).intValue());
+      Script.run(AWAIT_FRAME + AWAIT_FRAME, rig.app, rig.out);
+      assertTrue(awaitDone(rig, session, failed).at(POINTER_IS_ERROR).asBoolean());
+      assertTrue(rig.servers.calls.contains("use " + MARIA_HOST + " mysql"));
+      rig.servers.heal(statusKey);
+      var cleared = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, maria.id())));
+      awaitDone(rig, session, cleared);
+
+      // Back on inventory, it switches again rather than trust a database it may have left.
+      rig.servers.calls.clear();
+      approveExecute(rig, session, maria.id(), "inventory", insert);
+      assertTrue(
+          rig.servers.calls.contains("use " + MARIA_HOST + " inventory"),
+          rig.servers.calls.toString());
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void visualReviewAgentsWritesAndTransactions(@TempDir Path dir) throws Exception {
+    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName("shop-prod")
+        .withHost(PG_HOST)
+        .withDatabase("shop")
+        .withUser("shop_user")
+        .withColor(Color.BLUE)
+        .withAgentAccess(AgentAccess.READ_WRITE);
+    var mysql = ConnectionProfile.of(Provider.MYSQL)
+        .withName("analytics-mysql")
+        .withHost("mysql.internal")
+        .withDatabase("analytics")
+        .withUser("analytics_user")
+        .withColor(Color.AMBER)
+        .withAgentAccess(AgentAccess.READ_WRITE);
+
+    var reviewDir = Path.of("target/agents-review");
+    Files.createDirectories(reviewDir);
+
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41245), pg, mysql);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
+      rig.secrets.store(mysql.id(), "my-secret".toCharArray());
+
+      String stmt1 = "INSERT INTO orders (customer, total_cents) VALUES ('Acme Corp', 42000)";
+      String stmt2 = "UPDATE inventory SET reserved = reserved + 1 WHERE sku = 'WIDGET-100'";
+      String mysqlUpdate = "UPDATE daily_metrics SET visits = 0";
+      rig.servers.statement(stmt1, List.of(new Result.Count(1)));
+      rig.servers.statement(stmt2, List.of(new Result.Count(1)));
+      rig.servers.statement(mysqlUpdate, List.of(new Result.Count(5)));
+
+      // Session 1: open transaction with 2 statements + waiting commit card listing both.
+      var s1 = openSession2026(s, "Claude Code");
+      approveExecute(rig, s1, pg.id(), "shop", stmt1);
+      approveExecute(rig, s1, pg.id(), null, stmt2);
+      call2026(s, McpProtocol.TOOL_COMMIT, connArgs(s1, pg.id()));
+
+      // Session 2: waiting execute card on MySQL with every-row + non-transactional warnings.
+      var s2 = openSession2026(s, "Codex");
+      call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(s2, mysql.id(), "analytics", mysqlUpdate));
+
+      s.choose(s.settings.withLook(Settings.Look.DARK));
+      Script.run("""
+          size 1280 1080
+          press role=button label="Agents"
+          """ + OPENED + """
+          snap agents-writes-dark
+          """, rig.app, reviewDir);
+
+      s.choose(s.settings.withLook(Settings.Look.LIGHT));
+      Script.run("""
+          size 1280 1080
+          frame
+          advance 1
+          frame
+          snap agents-writes-light
+          """, rig.app, reviewDir);
+
+      assertTrue(Files.exists(reviewDir.resolve("agents-writes-dark.png")));
+      assertTrue(Files.exists(reviewDir.resolve("agents-writes-light.png")));
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  private static void approveExecute(
+      Rig rig, String session, UUID connectionId, String database, String sql) throws Exception {
+    var s = rig.app.state();
+    var call = json(
+        call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, connectionId, database, sql)));
+    assertFalse(call.at(POINTER_IS_ERROR).asBoolean(), call.toString());
+    int req = call.at(POINTER_REQUEST).intValue();
+    boolean alreadyOpen = s.tabs.groups().stream()
+        .flatMap(g -> g.tabs().stream())
+        .anyMatch(AgentsTab.class::isInstance);
+    String openCmd = alreadyOpen ? OPENED : "press role=button label=\"Agents\"\n" + OPENED;
+    Script.run(
+        openCmd + "press #approve-request-" + req + "\nframe\n" + SETTLE_CONNECT + AWAIT_FRAME,
+        rig.app,
+        rig.out);
+    var out = awaitDone(rig, session, call);
+    assertFalse(out.at(POINTER_IS_ERROR).asBoolean(), out.toString());
+  }
+
+  private static void approveWaiting(State s, int number) {
+    s.agents.approve(
+        s,
+        s.agents.waitingRequests().stream()
+            .filter(r -> r.number == number)
+            .findFirst()
+            .orElseThrow());
+  }
+
+  private static JsonNode awaitDone(Rig rig, String session, JsonNode initial)
+      throws InterruptedException {
+    var s = rig.app.state();
+    var initStatus = initial.at(POINTER_STATUS);
+    if (!initStatus.isString() || !"pending".equals(initStatus.stringValue())) {
+      return initial;
+    }
+    int req = initial.at(POINTER_REQUEST).intValue();
+    var holder = new java.util.concurrent.atomic.AtomicReference<JsonNode>();
+    pumpUntil(rig.app, () -> {
+      var res = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, req)));
+      var st = res.at(POINTER_STATUS);
+      if (!st.isString() || !"pending".equals(st.stringValue())) {
+        holder.set(res);
+        return true;
+      }
+      return false;
+    });
+    return holder.get();
+  }
+
+  private static String executeArgs(String session, UUID connection, String database, String sql) {
+    var obj = McpProtocol.newObject()
+        .put("session", session)
+        .put("connection", connection.toString())
+        .put("statement", sql);
+    if (database != null) {
+      obj.put("database", database);
+    }
+    return obj.toString();
   }
 
   private static int linkOfRun(FakeServers servers, String sql) {

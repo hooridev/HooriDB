@@ -45,7 +45,7 @@ public final class TransactionControl {
    */
   public static ClientDialect.TableLocks tableLocks(String sql, Provider provider) {
     var client = provider.dialect().client();
-    for (var reading : Tokens.readings(provider)) {
+    for (var reading : readings(provider)) {
       var locks = client.tableLocks(words(sql, provider, reading));
       if (locks != ClientDialect.TableLocks.KEEPS) {
         return locks;
@@ -56,12 +56,24 @@ public final class TransactionControl {
 
   // Whether the words of any reading of the code are such.
   private static boolean any(String sql, Provider provider, Predicate<List<String>> such) {
-    for (var reading : Tokens.readings(provider)) {
+    for (var reading : readings(provider)) {
       if (such.test(words(sql, provider, reading))) {
         return true;
       }
     }
     return false;
+  }
+
+  // Every reading of Tokens, and where double quotes enclose a string, each also as ANSI_QUOTES
+  // reads them, as names, so that SET "autocommit" = 1 is found too.
+  private static List<Tokens.Reading> readings(Provider provider) {
+    var readings = new ArrayList<>(Tokens.readings(provider));
+    if (provider.dialect().syntax().doubleQuotedStrings()) {
+      for (var reading : Tokens.readings(provider)) {
+        readings.add(new Tokens.Reading(reading.escapes(), reading.code(), true));
+      }
+    }
+    return readings;
   }
 
   // The code's words as the reading reads them, in lower case, without a system variable's @@,

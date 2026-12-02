@@ -221,13 +221,21 @@ final class Lane {
   static final class Stoppable {
     private Thread running; // the lane's thread, while it is in the call
     private boolean stopped;
+    private boolean ended;
 
-    /** Stops the call where it runs, or as it begins. */
-    synchronized void stop() {
+    /**
+     * Stops the call where it runs, or as it begins. False where the call had already come to its
+     * end, whose answer may not have arrived yet: it is not stopped, and its answer is its own.
+     */
+    synchronized boolean stop() {
+      if (ended) {
+        return false;
+      }
       stopped = true;
       if (running != null) {
         running.interrupt();
       }
+      return true;
     }
 
     synchronized boolean stopped() {
@@ -253,6 +261,7 @@ final class Lane {
     // No interrupt of the stop reaches the lane's next call.
     private synchronized void end() {
       running = null;
+      ended = true;
       if (stopped) {
         Thread.interrupted();
       }

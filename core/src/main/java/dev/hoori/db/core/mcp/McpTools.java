@@ -87,6 +87,35 @@ public interface McpTools {
       String transportRequestId);
 
   /**
+   * Runs one SQL write or transactional statement on a writable session of the agent session's own
+   * (on a connection with Read and write), inside a transaction HooriDB holds open (never
+   * Auto-commit), pinned to the database of its first statement. Every statement asks the user for
+   * approval.
+   */
+  ToolResult execute(
+      String session,
+      String connection,
+      String database,
+      String statement,
+      String transportSessionId,
+      String transportRequestId);
+
+  /**
+   * Asks the user for approval to commit the open transaction on the connection, listing every
+   * statement run in it. Withdraws any waiting request of that connection first.
+   */
+  ToolResult commit(
+      String session, String connection, String transportSessionId, String transportRequestId);
+
+  /**
+   * Rolls back the open transaction on the connection without asking for approval. Withdraws any
+   * waiting request of that connection, waits for any running execute to settle, and is refused
+   * while a commit runs.
+   */
+  ToolResult rollback(
+      String session, String connection, String transportSessionId, String transportRequestId);
+
+  /**
    * Waits for or retrieves the outcome of a pending or completed request in the given session. A
    * completed request, among those the session still keeps, returns the same outcome and is never
    * run a second time.
@@ -94,7 +123,10 @@ public interface McpTools {
   ToolResult awaitApproval(
       String session, int request, String transportSessionId, String transportRequestId);
 
-  /** Called when a 2025-11-25 transport session ends (by HTTP DELETE or expiry). */
+  /**
+   * Called when a 2025-11-25 client ends its transport session by HTTP DELETE; not when it expires
+   * idle, which leaves its agent sessions to their own idle expiry.
+   */
   void transportSessionEnded(String transportSessionId);
 
   /** Called when a 2025-11-25 client sends {@code notifications/cancelled}. */

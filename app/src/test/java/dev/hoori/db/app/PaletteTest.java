@@ -20,6 +20,7 @@ import com.rethinkj.ui.App;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Menu;
+import com.rethinkj.ui.window.Windows;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
@@ -592,12 +593,12 @@ class PaletteTest {
     var app = torn();
     var main = app.windows().of(app);
     c.run(app, "window \"customers\"\nframe\n");
-    assertTrue(app.windows().place(app, 100, 100).window() != main, "the other lies on top");
+    assertTrue(atTheOther(app) != main, "the other lies on top");
     c.run(
         app,
         PALETTE + "type \"" + title.toLowerCase(java.util.Locale.ROOT) + "\"\nframe\nkey Enter\n"
             + SHOWN + SETTLE + "window main\nframe\nsnap main\n");
-    assertSame(main, app.windows().place(app, 100, 100).window(), "the main window is on top");
+    assertSame(main, atTheOther(app), "the main window is on top");
     var tree = c.tree("main");
     assertTrue(line(tree, "role=dialog").contains("label=\"" + title + "\""), tree);
   }
@@ -803,18 +804,28 @@ class PaletteTest {
     assertEquals(java.util.Set.of(s.tabs.main().active()), s.palettes.keySet());
   }
 
+  // The window on top at the middle of the other window, wherever the framework opened it.
+  private static Windows.Handle atTheOther(App<?> app) {
+    var windows = app.windows();
+    var main = windows.of(app);
+    var other = windows.all().stream().filter(w -> w != main).findFirst().orElseThrow();
+    float x = other.x() - main.x() + other.width() / 2;
+    float y = other.y() - main.y() + other.height() / 2;
+    return windows.place(app, x, y).window();
+  }
+
   @Test
   void aTableOpenInTheMainWindowChosenInAnotherBringsTheMainWindowForwardWithTheFocusOnIt()
       throws Exception {
     var app = torn();
     var main = app.windows().of(app);
     c.run(app, "window \"customers\"\nframe\n");
-    assertTrue(app.windows().place(app, 100, 100).window() != main, "the other lies on top");
+    assertTrue(atTheOther(app) != main, "the other lies on top");
     c.run(
         app,
         GO_TO + "type \"orders\"\nframe\nkey Enter\n" + SHOWN + "frame\n"
             + "window main\nframe\nsnap main\n");
-    assertSame(main, app.windows().place(app, 100, 100).window(), "the main window is on top");
+    assertSame(main, atTheOther(app), "the main window is on top");
     var tree = c.tree("main");
     assertEquals("orders", active(tree));
     assertTrue(focused(tree).contains("role=grid"), focused(tree));

@@ -53,6 +53,7 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /**
  * The modeless settings window over the shared {@link State}: one at a time, opened or raised by
@@ -134,6 +135,7 @@ final class SettingsWindow {
       BiConsumer<State, T> write,
       Predicate<State> isDefault,
       Consumer<State> reset,
+      UnaryOperator<Settings> restore, // the reset as a change of the settings; null for others
       Control<T> control) {
 
     El view(SettingsWindow window, State s, boolean locked) {
@@ -169,6 +171,7 @@ final class SettingsWindow {
           (s, v) -> s.updates.channel(s, v),
           s -> s.updates.channel() == s.updates.defaultChannel(),
           s -> s.updates.channel(s, s.updates.defaultChannel()),
+          null,
           segmentedRow(
               List.of(Channel.STABLE, Channel.NIGHTLY),
               c -> c == Channel.NIGHTLY ? "Nightly" : "Stable")),
@@ -328,6 +331,7 @@ final class SettingsWindow {
           (s, on) -> s.statements.turn(on),
           s -> s.statements.on(),
           s -> s.statements.turn(true),
+          null,
           SettingsWindow::toggleRow),
       setting(
           Page.HISTORY_AND_LOG,
@@ -430,11 +434,27 @@ final class SettingsWindow {
 
   private void restorePage(State s) {
     clearDraftInputs();
+    s.choose(restore(s, page));
+  }
+
+  /**
+   * Resets the page's rows that are not settings, and gives the settings with its other rows
+   * restored, to apply as one change: the guard asks one question for all of them, as for the MCP
+   * server turned off and its port reset, and the answer applies to all.
+   */
+  static Settings restore(State s, Page page) {
+    var next = s.settings;
     for (var row : rowsOf(page)) {
-      if (!row.isDefault().test(s)) {
+      if (row.isDefault().test(s)) {
+        continue;
+      }
+      if (row.restore() == null) {
         row.reset().accept(s);
+      } else {
+        next = row.restore().apply(next);
       }
     }
+    return next;
   }
 
   private El view(State s) {
@@ -590,6 +610,7 @@ final class SettingsWindow {
         (s, v) -> s.choose(wither.apply(s.settings, v)),
         s -> Objects.equals(getter.apply(s.settings), fallback),
         s -> s.choose(wither.apply(s.settings, fallback)),
+        settings -> wither.apply(settings, fallback),
         control);
   }
 

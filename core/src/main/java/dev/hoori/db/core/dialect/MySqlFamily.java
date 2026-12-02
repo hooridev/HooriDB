@@ -59,8 +59,17 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
   // Of the commands of their clients, only DELIMITER, which SyntaxDialect has, is in their dumps.
   static final class Client implements ClientDialect {
 
-    // A word of the statements that commit implicitly, in lower case as they come.
+    // Words of statements that commit implicitly or begin compound blocks, in lower case.
     private static final String TABLE = "table";
+    private static final String TEMPORARY = "temporary";
+    private static final String COLON = ":";
+    private static final String START = "start";
+    private static final Set<String> REPLICATION_TARGETS =
+        Set.of("replica", "slave", "group_replication", "all");
+    private static final Set<String> COMPOUND_STARTERS =
+        Set.of("if", "case", "loop", "repeat", "while", "for");
+    private static final Set<String> STATEMENT_BOUNDARIES =
+        Set.of(";", "atomic", "then", "else", "do", "repeat", "loop", COLON);
 
     @Override
     public boolean backslashCommands() {
@@ -82,28 +91,33 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       if (words.isEmpty()) {
         return false;
       }
-      var second = words.size() > 1 ? words.get(1) : "";
-      return switch (words.getFirst()) {
+      if (controlsTransaction(statementBody(words))) {
+        return true;
+      }
+      var first = words.getFirst();
+      var second = wordAt(words, 1);
+      if (COMPOUND_STARTERS.contains(first) || second.equals(COLON)) {
+        return controlsWithin(words);
+      }
+      return switch (first) {
         case "begin" -> !second.equals("not") || controlsWithin(words);
-        case "if", "case", "loop", "repeat", "while", "for" -> controlsWithin(words);
-        case "start" -> second.equals("transaction");
+        case START -> second.equals("transaction");
         case "commit", "xa" -> true;
         case "rollback" -> !words.contains("to");
         case "set" -> assignsAutocommit(words);
-        // A label, as of label: BEGIN NOT ATOMIC … END label or of a loop.
-        default -> second.equals(":") && controlsWithin(words);
+        default -> false;
       };
     }
 
     private static boolean controlsWithin(List<String> words) {
       for (int i = 0; i < words.size(); i++) {
-        var next = i + 1 < words.size() ? words.get(i + 1) : "";
-        var after = i + 2 < words.size() ? words.get(i + 2) : "";
+        var next = wordAt(words, i + 1);
+        var after = wordAt(words, i + 2);
         boolean controls = switch (words.get(i)) {
           case "commit", "xa" -> true;
           // ROLLBACK [WORK] TO a savepoint leaves the transaction open.
           case "rollback" -> !next.equals("to") && !(next.equals("work") && after.equals("to"));
-          case "start" -> next.equals("transaction");
+          case START -> next.equals("transaction");
           default -> assigns(words, i);
         };
         if (controls) {
@@ -122,44 +136,129 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       return false;
     }
 
-    // Whether the word at i is autocommit, quoted or not, as the target of = or :=.
-    private static boolean assigns(List<String> words, int i) {
-      var word = words.get(i);
-      var next = i + 1 < words.size() ? words.get(i + 1) : "";
-      return (word.equals("autocommit") || word.equals("`autocommit`"))
-          && (next.equals("=") || next.equals(":"));
+    // The statement that MariaDB's SET STATEMENT var = value[, …] FOR <statement> runs, which the
+    // checks apply to as to one sent alone; empty for any other statement. Its FOR is the first
+    // outside parentheses, as a value's own, as in a subquery's, is within them.
+    private static List<String> statementBody(List<String> words) {
+      if (!wordAt(words, 0).equals("set") || !wordAt(words, 1).equals("statement")) {
+        return List.of();
+      }
+      int depth = 0;
+      for (int i = 2; i < words.size(); i++) {
+        var word = words.get(i);
+        if (word.equals("for") && depth == 0) {
+          return words.subList(i + 1, words.size());
+        }
+        if (word.equals("(")) {
+          depth++;
+        } else if (word.equals(")")) {
+          depth = Math.max(0, depth - 1);
+        }
+      }
+      return List.of();
     }
 
-    // Of the statements that MySQL's manual lists as causing an implicit commit, those that a file
-    // may well hold: DDL but for a temporary table's, locking tables, granting, users and roles,
-    // and the maintenance of tables and caches. UNLOCK TABLES commits only where LOCK TABLES
-    // locked any, as tableLocks tells.
+    // Whether the word at i is autocommit, unquoted or quoted by backticks or, as under
+    // ANSI_QUOTES, double quotes, as the target of = or :=.
+    private static boolean assigns(List<String> words, int i) {
+      var word = words.get(i);
+      var next = wordAt(words, i + 1);
+      return (word.equals("autocommit")
+              || word.equals("`autocommit`")
+              || word.equals("\"autocommit\""))
+          && (next.equals("=") || next.equals(COLON));
+    }
+
+    // Every statement that MariaDB's and MySQL's manuals list as causing an implicit commit: DDL
+    // (except temporary tables), plugins/components, locking tables, account management, table
+    // maintenance, administrative commands (FLUSH, RESET except RESET PERSIST, PURGE BINARY/MASTER
+    // LOGS, SHUTDOWN, RESTART, CLONE, IMPORT TABLE), replication control, and MariaDB compound
+    // blocks whose body contains one. UNLOCK TABLES commits only where LOCK TABLES locked any, as
+    // tableLocks tells.
     @Override
     public boolean commitsImplicitly(List<String> words) {
       if (words.isEmpty()) {
         return false;
       }
-      var second = words.size() > 1 ? words.get(1) : "";
-      return switch (words.getFirst()) {
+      var body = statementBody(words);
+      if (!body.isEmpty()) {
+        return commitsImplicitly(body);
+      }
+      if (isCompound(words)) {
+        return commitsWithin(words);
+      }
+      return commitsAt(words, 0);
+    }
+
+    private static boolean isCompound(List<String> words) {
+      var first = words.getFirst();
+      var second = wordAt(words, 1);
+      return (first.equals("begin") && second.equals("not"))
+          || COMPOUND_STARTERS.contains(first)
+          || second.equals(COLON);
+    }
+
+    private static boolean commitsWithin(List<String> words) {
+      for (int i = 1; i < words.size(); i++) {
+        if (STATEMENT_BOUNDARIES.contains(words.get(i - 1)) && commitsAt(words, i)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private static boolean commitsAt(List<String> words, int from) {
+      var second = wordAt(words, from + 1);
+      return switch (words.get(from)) {
         case "lock" -> locksTables(second);
-        case "grant", "revoke", "flush" -> true;
+        case "grant",
+            "revoke",
+            "flush",
+            "alter",
+            "rename",
+            "truncate",
+            "install",
+            "uninstall",
+            "shutdown",
+            "restart",
+            "clone" -> true;
         // Not MariaDB's ANALYZE SELECT, which runs and explains a query.
         case "analyze", "optimize", "repair" ->
           second.equals(TABLE)
               || (second.equals("local") || second.equals("no_write_to_binlog"))
-                  && words.size() > 2
-                  && words.get(2).equals(TABLE);
-        case "check" -> second.equals(TABLE);
-        case "cache", "load" -> second.equals("index");
+                  && wordAt(words, from + 2).equals(TABLE);
+        case "check", "import" -> second.equals(TABLE);
+        case "cache" -> second.equals("index");
+        // LOAD DATA and LOAD XML commit into an NDB table; which engine a table has is not known
+        // here, so they count as committing anywhere.
+        case "load" -> second.equals("index") || second.equals("data") || second.equals("xml");
         // CREATE OR REPLACE TEMPORARY TABLE, as MariaDB has it, commits nothing either.
         case "create", "drop" ->
-          !(second.equals("temporary")
-              || second.equals("or") && words.size() > 3 && words.get(3).equals("temporary"));
-        case "alter", "rename", "truncate" -> true;
+          !(second.equals(TEMPORARY)
+              || second.equals("or") && wordAt(words, from + 3).equals(TEMPORARY));
         case "set" ->
-          second.equals("password") || words.contains("default") && words.contains("role");
+          second.equals("password")
+              || hasInStatement(words, from, "default") && hasInStatement(words, from, "role");
+        // RESET PERSIST does not cause an implicit commit in MySQL.
+        case "reset" -> !second.equals("persist");
+        case "purge" -> second.equals("binary") || second.equals("master");
+        case "change" -> second.equals("master") || second.equals("replication");
+        case START, "stop" -> REPLICATION_TARGETS.contains(second);
         default -> false;
       };
+    }
+
+    private static boolean hasInStatement(List<String> words, int from, String target) {
+      for (int i = from; i < words.size() && !words.get(i).equals(";"); i++) {
+        if (words.get(i).equals(target)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private static String wordAt(List<String> words, int index) {
+      return index < words.size() ? words.get(index) : "";
     }
 
     // CALL of a procedure, whose body may commit, and EXECUTE of a prepared statement, also
@@ -170,13 +269,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       if (words.isEmpty()) {
         return false;
       }
-      var second = words.size() > 1 ? words.get(1) : "";
-      return switch (words.getFirst()) {
-        case "call", "execute" -> true;
-        case "begin" -> second.equals("not") && runsWithin(words);
-        case "if", "case", "loop", "repeat", "while", "for" -> runsWithin(words);
-        default -> second.equals(":") && runsWithin(words);
-      };
+      var first = words.getFirst();
+      if (first.equals("call") || first.equals("execute") || mayEndUnseen(statementBody(words))) {
+        return true;
+      }
+      return isCompound(words) && runsWithin(words);
     }
 
     private static boolean runsWithin(List<String> words) {
@@ -185,7 +282,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
 
     @Override
     public TableLocks tableLocks(List<String> words) {
-      var second = words.size() > 1 ? words.get(1) : "";
+      var body = statementBody(words);
+      if (!body.isEmpty()) {
+        return tableLocks(body);
+      }
+      var second = wordAt(words, 1);
       return switch (words.isEmpty() ? "" : words.getFirst()) {
         case "lock" -> locksTables(second) ? TableLocks.LOCKS : TableLocks.KEEPS;
         case "unlock" -> locksTables(second) ? TableLocks.UNLOCKS : TableLocks.KEEPS;
@@ -343,6 +444,12 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     @Override
     public String rollback() {
       return "ROLLBACK AND NO CHAIN NO RELEASE";
+    }
+
+    // So would their COMMIT.
+    @Override
+    public String commit() {
+      return "COMMIT AND NO CHAIN NO RELEASE";
     }
 
     // Any stored function outside the system's schemas, which may call a loadable function.
