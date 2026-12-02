@@ -12,6 +12,7 @@ import dev.hoori.db.core.connection.AgentAccess;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.mcp.AgentExecute;
 import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.mcp.McpProtocol;
@@ -315,6 +316,8 @@ final class Agents implements Guard.Guarded {
     final String database; // requested database for QUERY / EXECUTE, or pinned db for COMMIT
     final String statement; // raw SQL for QUERY / EXECUTE (sent byte-for-byte, never shown in UI)
     final String maskedStatement; // password-masked SQL for card, repeat check, and history
+    // A MongoDB QUERY / EXECUTE read once: what its card shows is what its lane sends.
+    Script.Parsed parsed;
     final int maxRows; // for QUERY
     final String transportSessionId;
     final String transportRequestId;
@@ -1668,7 +1671,9 @@ final class Agents implements Guard.Guarded {
           "A write, commit, or rollback is already running on this connection."));
     }
     String db = database == null || database.isEmpty() ? null : database;
-    String masked = AgentQueries.maskStatement(s, profile.id(), profile.provider(), statement);
+    var parsed = AgentQueries.parsed(profile.provider(), statement);
+    String masked =
+        AgentQueries.maskStatement(s, profile.id(), profile.provider(), statement, parsed);
     var now = clock.instant();
     int num = ++requestSeq;
     var req = new AgentRequest(
@@ -1686,6 +1691,7 @@ final class Agents implements Guard.Guarded {
         now,
         now.plus(REQUEST_EXPIRY),
         RequestState.WAITING);
+    req.parsed = parsed;
     return registerRequest(s, session, req, false);
   }
 
@@ -1701,6 +1707,7 @@ final class Agents implements Guard.Guarded {
     }
     var profile = checked.profile();
     if (profile.provider().keepsDocuments()) {
+      withdrawWaiting(s, checked.session(), profile.id(), "Request withdrawn by commit.");
       return Submitted.of(McpTools.ToolResult.error(profile.provider().displayName()
           + " has no transactions to commit; each approved execute takes effect immediately."));
     }
@@ -1778,6 +1785,7 @@ final class Agents implements Guard.Guarded {
     }
     var profile = checked.profile();
     if (profile.provider().keepsDocuments()) {
+      withdrawWaiting(s, checked.session(), profile.id(), "Request withdrawn by rollback.");
       return Submitted.of(McpTools.ToolResult.error(profile.provider().displayName()
           + " has no transactions to roll back; each approved execute takes effect"
           + " immediately."));
@@ -2022,13 +2030,16 @@ final class Agents implements Guard.Guarded {
       return Submitted.of(blocked);
     }
     String db = database == null || database.isEmpty() ? null : database;
-    String masked = AgentQueries.maskStatement(s, profile.id(), profile.provider(), statement);
+    var parsed = AgentQueries.parsed(profile.provider(), statement);
+    String masked =
+        AgentQueries.maskStatement(s, profile.id(), profile.provider(), statement, parsed);
     return startOrQueueQueryRequest(
         s,
         checked.session(),
         profile.id(),
         db,
         statement,
+        parsed,
         masked,
         maxRows,
         transportSessionId,
@@ -2070,6 +2081,7 @@ final class Agents implements Guard.Guarded {
       UUID connectionId,
       String database,
       String statement,
+      Script.Parsed parsed,
       String maskedStatement,
       int maxRows,
       String transportSessionId,
@@ -2094,6 +2106,7 @@ final class Agents implements Guard.Guarded {
         now,
         now.plus(REQUEST_EXPIRY),
         granted ? RequestState.RUNNING : RequestState.WAITING);
+    req.parsed = parsed;
     return registerRequest(s, session, req, granted);
   }
 
@@ -2296,6 +2309,7 @@ final class Agents implements Guard.Guarded {
         req.connectionId,
         req.database,
         req.statement,
+        req.parsed,
         req.maxRows,
         run -> {
           if (req.state == RequestState.RUNNING) {
@@ -2320,15 +2334,17 @@ final class Agents implements Guard.Guarded {
     var profile = s.profile(req.connectionId);
     String masked = profile == null
         ? req.maskedStatement
-        : AgentQueries.maskStatement(s, req.connectionId, profile.provider(), req.statement);
+        : AgentQueries.maskStatement(
+            s, req.connectionId, profile.provider(), req.statement, req.parsed);
     boolean documents = profile != null && profile.provider().keepsDocuments();
     var ws = req.session.writeSessionOrCreate(req.connectionId, documents);
-    req.runningWrite = AgentWrites.execute(s, ws, req.database, req.statement, masked, run -> {
-      req.runningWrite = null;
-      if (req.state == RequestState.RUNNING) {
-        executeDone(s, req, run);
-      }
-    });
+    req.runningWrite =
+        AgentWrites.execute(s, ws, req.database, req.statement, req.parsed, masked, run -> {
+          req.runningWrite = null;
+          if (req.state == RequestState.RUNNING) {
+            executeDone(s, req, run);
+          }
+        });
     scheduleExecuteTimeout(s, req);
   }
 
@@ -2475,7 +2491,8 @@ final class Agents implements Guard.Guarded {
     var profile = s == null ? null : s.profile(req.connectionId);
     return profile == null
         ? req.maskedStatement
-        : AgentQueries.maskStatement(s, req.connectionId, profile.provider(), req.statement);
+        : AgentQueries.maskStatement(
+            s, req.connectionId, profile.provider(), req.statement, req.parsed);
   }
 
   private void finishRequest(State s, AgentRequest req, McpTools.ToolResult result) {

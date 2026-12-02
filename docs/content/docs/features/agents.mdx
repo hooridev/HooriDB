@@ -41,14 +41,14 @@ Nothing is connected or read for an agent before you approve it:
 ## Read queries and limits
 
 - **SQL:** `query` accepts a single plain-read SQL statement (`SELECT`, `SHOW`, `VALUES`, `TABLE`, or `WITH` of them without `INTO`) and refuses `USE`, `SET`, transaction control, writes, and multiple statements unsent. Each query runs on a read-only session owned by the agent session (even on a **Read and write** connection), with driver local-file loading disabled, inside a transaction that is rolled back at the end; if rollback fails, that read session is closed and a new one is opened next time.
-- **MongoDB:** `query` accepts a single read-only MongoDB shell statement without JavaScript (`find`, `findOne`, `aggregate` without `$out` or `$merge`, counts, `distinct`, `show`, or read `runCommand`) and refuses `use`, writes, and multiple statements unsent. Each query runs on a read-only document session owned by the agent session (even on a **Read and write** connection), returning documents as Relaxed Extended JSON.
+- **MongoDB:** `query` accepts a single read-only MongoDB shell statement without JavaScript (`find`, `findOne`, `aggregate` without `$out` or `$merge`, counts, `distinct`, `show`, or read `runCommand`) and refuses `use`, writes, and multiple statements unsent. For both `query` and `execute`, HooriDB also refuses unsent a raw command that opens a cursor (`runCommand` of `find`, `aggregate`, `getMore`, `listCollections`, or `listIndexes`; use `db.collection.find(…)` or `aggregate(…)` instead, whose rows are bounded) and anything that starts, ends, or joins a client session or transaction (`lsid`, `txnNumber`, `startTransaction`, `autocommit`, `commitTransaction`, `abortTransaction`, `startSession`, `endSessions`, …). The statement is read once when the agent asks: the card shows the database it runs on (the one `db.getSiblingDB(…)` or `db.adminCommand(…)` names, else the tool's), and what runs is that same reading, a generated `_id` included. Each query runs on a read-only document session owned by the agent session (even on a **Read and write** connection), returning documents as Relaxed Extended JSON.
 
 Agent statements are logged in the [statement log](/docs/features/statement-log) under the **Agent** part with passwords masked (including MongoDB `pwd` fields).
 
 Limits enforced on `query` results:
 
 - **Rows:** 100 by default, up to 1,000 via `max_rows`. Truncated cursors are closed and marked (`truncated: true`).
-- **Cells:** cut at 1,000 characters with a truncation marker.
+- **Cells:** cut at 1,000 characters with a truncation marker; on MongoDB, a field holding a document or an array counts as one cell, which is sent cut as its Relaxed Extended JSON text where longer (`cellsTruncated: true`).
 - **Response size:** at most 256 KiB per response, enforced while building the result.
 - **Timeout:** 60 seconds per statement (cancelled on the server as in a console).
 - **JSON values:** on SQL, exact numbers outside IEEE 754 double precision as strings, dates/times/moments in ISO 8601, and binary values as hex (cut at 1,000 hex characters); on MongoDB, Relaxed Extended JSON (`$oid`, `$date`, `$numberDecimal`, `$binary`, …).
@@ -68,11 +68,13 @@ On **SQL** connections whose **Agents** access is **Read and write** (and not ma
 On **MongoDB** connections whose **Agents** access is **Read and write** (and not marked read-only), `execute` runs a single non-`use` MongoDB shell statement without JavaScript:
 
 - Every `execute` asks for approval on an **Execute** card with MongoDB shell colors, states that it takes effect immediately and cannot be rolled back, and warns when an `updateMany` or `deleteMany` has an empty filter that may affect every document.
-- MongoDB has no shell sessions or transactions in HooriDB; `commit` and `rollback` answer that there is no transaction.
+- MongoDB has no shell sessions or transactions in HooriDB; `commit` and `rollback` withdraw any waiting request on that connection and answer that there is no transaction.
+- A write that fails part way, as an ordered `insertMany` stopped by a duplicate key, returns its error with the number of documents it changed before, which stay changed; the action history shows that count.
+- Disconnecting, editing, deleting, or lowering the connection, ending the session, turning the server off, or closing HooriDB while a write runs lets it finish first; if it does not end within the bound of closing a session, its connection is given up, and **Notices**, and an agent still waiting for its outcome, are told that whether it took effect is unknown.
 
 ## Action history
 
-Each session card in the **Agents** tab lists its actions (time, tool, password-masked statement or target, row or affected-row count, duration, and outcome). For the last 20 row-returning actions of a session, press **View rows** to inspect the exact rows sent to the agent in a read-only grid; rows stay in memory only until the session ends.
+Each session card in the **Agents** tab lists its actions (time, tool, password-masked statement or target, row or affected-row count, duration, and outcome). For the last 20 row-returning actions of a session, press **View rows** to inspect the exact rows sent to the agent in a read-only grid; rows stay in memory only until the session ends. On MongoDB, the grid shows the first 50 fields of the documents, with a last column naming how many more there are.
 
 ## Available tools
 

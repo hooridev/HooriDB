@@ -335,6 +335,10 @@ final class AgentsTab implements Tab {
 
   private static String displayDatabase(
       State s, Agents.AgentRequest req, ConnectionProfile profile) {
+    var named = AgentQueries.namedDatabase(req.parsed);
+    if (named != null) {
+      return named;
+    }
     if (req.database != null && !req.database.isEmpty()) {
       return req.database;
     }

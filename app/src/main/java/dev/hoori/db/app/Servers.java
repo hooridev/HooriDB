@@ -357,11 +357,18 @@ interface Servers {
           QueryException.Failure.OTHER, "This server does not take agent queries");
     }
 
+    /** Runs one read-only MongoDB shell statement, read once before, as {@link AgentQuery#run}. */
+    default AgentQuery.Outcome agentQuery(Script.Parsed statement, int maxRows)
+        throws QueryException {
+      throw QueryException.of(
+          QueryException.Failure.OTHER, "This server does not take document agent queries");
+    }
+
     /**
      * Runs one MongoDB shell statement for an AI agent {@code execute} call on a writable document
      * session, logged under {@link Purpose#AGENT}, as {@link AgentExecute#run} does.
      */
-    default AgentExecute.Outcome agentExecute(String statement) throws QueryException {
+    default AgentExecute.Outcome agentExecute(Script.Parsed statement) throws QueryException {
       throw QueryException.of(
           QueryException.Failure.OTHER, "This server does not take document agent writes");
     }
@@ -855,9 +862,10 @@ interface Servers {
     }
 
     @Override
-    public AgentQuery.Outcome agentQuery(String sql, int maxRows) throws QueryException {
+    public AgentQuery.Outcome agentQuery(Script.Parsed statement, int maxRows)
+        throws QueryException {
       usable();
-      var outcome = AgentQuery.run(session, current.get(), sql, maxRows);
+      var outcome = AgentQuery.run(session, current.get(), statement, maxRows);
       if (outcome.connectionLost()) {
         gone.set(true);
       }
@@ -865,7 +873,7 @@ interface Servers {
     }
 
     @Override
-    public AgentExecute.Outcome agentExecute(String statement) throws QueryException {
+    public AgentExecute.Outcome agentExecute(Script.Parsed statement) throws QueryException {
       usable();
       var outcome = AgentExecute.run(session, current.get(), statement);
       if (outcome.connectionLost()) {

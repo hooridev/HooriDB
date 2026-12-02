@@ -75,6 +75,8 @@ final class AgentWrites {
     Lane.Stoppable runningExecute;
     boolean runningCommit;
     int runningRollbacks; // rollbacks under way; new work waits for all of them
+    // A MongoDB write that did not settle within the teardown's bound: its outcome is unknown.
+    boolean inDoubt;
     // Rollbacks waiting for the running execute: given null to run, or what a teardown came to.
     final List<Consumer<EndRun>> afterExecute = new ArrayList<>();
 
@@ -274,6 +276,7 @@ final class AgentWrites {
       WriteSession ws,
       String requestedDatabase,
       String statement,
+      Script.Parsed parsed,
       String maskedStatement,
       Consumer<ExecuteRun> onDone) {
     if (rollbackFinishing(ws)) {
@@ -300,7 +303,7 @@ final class AgentWrites {
     boolean switches = useDb != null && !useDb.equals(prevUsed);
     var laneSession = ws.laneSession;
     Lane.Call<Executed> call = ws.documents
-        ? link -> runDocumentExecuteOnLink(link, useDb, prevUsed, statement)
+        ? link -> runDocumentExecuteOnLink(link, useDb, prevUsed, parsed)
         : link -> runExecuteOnLink(link, useDb, prevUsed, statement);
     var stoppable = laneSession
         .lane()
@@ -344,13 +347,14 @@ final class AgentWrites {
   }
 
   private static Executed runDocumentExecuteOnLink(
-      Servers.Link link, String useDb, String prevUsed, String statement) throws QueryException {
+      Servers.Link link, String useDb, String prevUsed, Script.Parsed parsed)
+      throws QueryException {
     String currentUsed = prevUsed;
     if (useDb != null && !useDb.equals(prevUsed)) {
       link.use(useDb);
       currentUsed = useDb;
     }
-    return new Executed(link.agentExecute(statement), currentUsed);
+    return new Executed(link.agentExecute(parsed), currentUsed);
   }
 
   private static Executed runExecuteOnLink(
@@ -501,7 +505,7 @@ final class AgentWrites {
           ws.addStatement(maskedStatement);
         }
       }
-      case AgentExecute.Outcome.Failed(var failure, var tx, var _, var _) -> {
+      case AgentExecute.Outcome.Failed(var failure, var tx, var _, var _, var _) -> {
         if (tx == Transaction.NONE) {
           ws.clearTransaction();
         } else if (tx == Transaction.UNKNOWN
@@ -569,12 +573,23 @@ final class AgentWrites {
             null,
             warningLines);
       }
-      case AgentExecute.Outcome.Failed(var failure, var _, var took, var _) -> {
+      case AgentExecute.Outcome.Failed(var failure, var _, var took, var _, var written) -> {
         String label =
             failure.kind() == Failure.Kind.CANCELLED ? OUTCOME_CANCELLED : OUTCOME_FAILED;
-        yield ExecuteRun.failed(formatFailure(live, failure), label, took);
+        yield written < 0
+            ? ExecuteRun.failed(formatFailure(live, failure), label, took)
+            : partlyWritten(formatFailure(live, failure), label, took, written);
       }
     };
+  }
+
+  // A MongoDB write that failed after it changed some documents, which stay changed.
+  private static ExecuteRun partlyWritten(
+      String message, String label, Duration took, long written) {
+    String text = message + " Before it failed, it changed " + counted(written, "document")
+        + ", which stay changed.";
+    return new ExecuteRun(
+        McpTools.ToolResult.error(text), label, null, null, -1, written, false, took, null, null);
   }
 
   private static void onExecuteError(
@@ -586,6 +601,10 @@ final class AgentWrites {
       Exception error,
       Consumer<ExecuteRun> onDone) {
     ws.runningExecute = null;
+    if (ws.inDoubt) {
+      onDone.accept(ExecuteRun.failed(writeInDoubt(), OUTCOME_UNCERTAIN, Duration.ZERO));
+      return;
+    }
     boolean sameLane = ws.laneSession == ranSession;
     int earlier = sameLane ? ws.statements.size() : 0;
     if (error instanceof ConnectionException ce) {
@@ -1044,6 +1063,7 @@ final class AgentWrites {
     var laneSession = ws.laneSession;
     var connId = ws.connectionId;
     boolean needsRollback = ws.atStake();
+    boolean settles = ws.documents && ws.busy();
     int statements = ws.statements.size();
     // The rollbacks that wait for a running write are answered by this teardown, not the write.
     var waiting = List.copyOf(ws.afterExecute);
@@ -1053,6 +1073,10 @@ final class AgentWrites {
     ws.runningCommit = false;
     ws.runningRollbacks = 0;
     ws.clearTransaction();
+    if (settles) {
+      settleAndClose(s, ws, laneSession, onDone);
+      return;
+    }
     if (!needsRollback || laneSession.lane().broken() || s == null || s.app == null) {
       closeSession(s, connId, laneSession);
       tornDown(waiting, true, ended(), onDone);
@@ -1104,6 +1128,50 @@ final class AgentWrites {
     });
   }
 
+  // A MongoDB write takes effect by itself, so it settles before its lane closes; where it does
+  // not within the bound, the lane is given up and the write's outcome is unknown.
+  private static void settleAndClose(
+      State s, WriteSession ws, CatalogTree.Session laneSession, Consumer<Boolean> onDone) {
+    var connId = ws.connectionId;
+    if (s == null || s.app == null || laneSession.lane().broken()) {
+      closeSession(s, connId, laneSession);
+      notifyBool(onDone, true);
+      return;
+    }
+    var settled = new AtomicBoolean();
+    Consumer<Boolean> close = ok -> {
+      if (settled.compareAndSet(false, true)) {
+        closeSession(s, connId, laneSession);
+        s.closed();
+        notifyBool(onDone, ok);
+      }
+    };
+    s.closing();
+    laneSession
+        .lane()
+        .ask(
+            s.app,
+            "settle agent write",
+            Lane.Priority.VIEW,
+            _ -> Boolean.TRUE,
+            _ -> close.accept(true),
+            _ -> close.accept(true));
+    s.app.after(TEARDOWN.toSeconds(), () -> {
+      if (!settled.get()) {
+        ws.inDoubt = true;
+        s.notice(connectionName(s, connId), null, writeInDoubt(), true, null);
+        close.accept(false);
+      }
+    });
+  }
+
+  private static String writeInDoubt() {
+    return "An agent's write did not end within "
+        + TEARDOWN.toSeconds()
+        + " seconds as its session closed, so its connection was given up; whether it took"
+        + " effect is unknown.";
+  }
+
   // Only a rollback sent and answered rolled back: a commit ahead of it may have ended the
   // transaction, which its own outcome reports. The user hears of the writes that ended with it.
   private static boolean closeRolledBack(
@@ -1125,7 +1193,7 @@ final class AgentWrites {
     return true;
   }
 
-  private static String counted(int count, String noun) {
+  private static String counted(long count, String noun) {
     return count + " " + noun + (count == 1 ? "" : "s");
   }
 

@@ -453,7 +453,13 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     }
 
     @Override
-    public AgentExecute.Outcome agentExecute(String statement) throws QueryException {
+    public AgentQuery.Outcome agentQuery(Script.Parsed statement, int maxRows)
+        throws QueryException {
+      return recorded(null, () -> link.agentQuery(statement, maxRows));
+    }
+
+    @Override
+    public AgentExecute.Outcome agentExecute(Script.Parsed statement) throws QueryException {
       return recorded(null, () -> link.agentExecute(statement));
     }
 

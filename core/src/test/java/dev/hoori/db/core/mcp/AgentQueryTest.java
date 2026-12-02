@@ -14,6 +14,7 @@ import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.data.Missing;
 import dev.hoori.db.core.document.Bson;
 import dev.hoori.db.core.document.Document;
+import dev.hoori.db.core.document.Script;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -25,6 +26,7 @@ import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.OffsetTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.OptionalLong;
@@ -103,6 +105,83 @@ class AgentQueryTest {
     assertNotNull(AgentQuery.validate(
         "db.runCommand({ explain: { delete: 'orders', deletes: [] } })", mongo));
     assertNotNull(AgentQuery.validate("db.runCommand({ unknownCommand: 1 })", mongo));
+  }
+
+  @Test
+  void refusesMongoDbSessionControlsAndRawCursorCommandsUnsent() {
+    var mongo = Provider.MONGODB;
+    // A name written twice is read as JavaScript reads it, its last value in its first place:
+    // the command classified is the one sent, and its change of every document is told.
+    var twice = Script.Parsed.of("db.runCommand({ delete: 'orders', deletes: [{ q: { a: 1 },"
+        + " limit: 1 }], deletes: [{ q: {}, limit: 0 }] })");
+    assertEquals(
+        List.of("delete", "deletes"),
+        twice.request().command().entries().stream().map(Document.Entry::name).toList());
+    assertTrue(twice.every().isPresent());
+
+    for (var control : List.of(
+        "db.adminCommand({ commitTransaction: 1 })",
+        "db.adminCommand({ abortTransaction: 1 })",
+        "db.adminCommand({ endSessions: [] })",
+        "db.runCommand({ insert: 'orders', documents: [{ a: 1 }], lsid: { id: 1 }, txnNumber: 1,"
+            + " startTransaction: true, autocommit: false })")) {
+      var refused = AgentExecute.validate(control, mongo, false);
+      assertTrue(refused != null && refused.contains("transactions"), control + ": " + refused);
+    }
+    assertNotNull(
+        AgentQuery.validate("db.runCommand({ count: 'orders', lsid: { id: 1 } })", mongo));
+    assertNotNull(AgentQuery.validate(
+        "db.runCommand({ explain: { count: 'orders', startTransaction: true } })", mongo));
+
+    // A raw command's reply holds its whole first batch and leaves its cursor open.
+    for (var raw : List.of(
+        "db.runCommand({ find: 'orders', batchSize: 2 })",
+        "db.runCommand({ aggregate: 'orders', pipeline: [], cursor: {} })",
+        "db.runCommand({ listCollections: 1 })",
+        "db.runCommand({ getMore: NumberLong(1), collection: 'orders' })")) {
+      var refused = AgentQuery.validate(raw, mongo);
+      assertTrue(refused != null && refused.contains("cursor"), raw + ": " + refused);
+    }
+    assertNotNull(AgentExecute.validate(
+        "db.runCommand({ aggregate: 'orders', pipeline: [{ $out: 'copy' }], cursor: {} })",
+        mongo,
+        false));
+    assertNull(AgentQuery.validate("db.orders.find().batchSize(2)", mongo));
+    assertNull(AgentExecute.validate("db.orders.aggregate([{ $out: 'copy' }])", mongo, false));
+  }
+
+  @Test
+  void documentBuilderCutsAWholeArrayFieldAsOneCellAndCapsTheGridsFields() {
+    var items = new ArrayList<Object>();
+    for (int i = 0; i < 300; i++) {
+      items.add("abcdef");
+    }
+    var builder = new AgentQuery.DocumentBuilder(10);
+    assertTrue(
+        builder.addDocument(Document.of("_id", 1, "list", items, "small", Document.of("a", 1))));
+    var outcome = builder.finish(Duration.ZERO, false);
+    assertTrue(outcome.cellsTruncated());
+    var cell = outcome.json().at("/documents/0/list");
+    assertTrue(cell.isString(), cell.toString());
+    assertEquals(
+        AgentQuery.MAX_CELL_CHARS + AgentQuery.TRUNCATED_MARKER.length(),
+        cell.stringValue().length());
+    assertTrue(cell.stringValue().endsWith(AgentQuery.TRUNCATED_MARKER));
+    assertEquals(1, outcome.json().at("/documents/0/small/a").intValue());
+    int list = outcome.fields().stream().map(Field::name).toList().indexOf("list");
+    assertTrue(
+        String.valueOf(outcome.rows().getFirst().get(list)).endsWith(AgentQuery.TRUNCATED_MARKER));
+
+    // Sparse documents keep the grid's fields few, the last saying how many more there are.
+    var sparse = new AgentQuery.DocumentBuilder(100);
+    for (int i = 0; i < 60; i++) {
+      assertTrue(sparse.addDocument(Document.of("_id", i, "f" + i, i)));
+    }
+    var wide = sparse.finish(Duration.ZERO, false);
+    assertEquals(AgentQuery.MAX_GRID_FIELDS + 1, wide.fields().size());
+    assertEquals("(11 more fields not shown)", wide.fields().getLast().name());
+    assertTrue(wide.rows().stream().allMatch(r -> r.size() == AgentQuery.MAX_GRID_FIELDS + 1));
+    assertEquals(60, wide.json().get("rowCount").intValue());
   }
 
   @Test

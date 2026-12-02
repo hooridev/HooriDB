@@ -9,7 +9,10 @@ import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connect.DocumentConnector;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.document.Bson;
+import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentSession;
+import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
@@ -309,6 +312,28 @@ class AgentExecuteServerTest {
             secretLog.getFirst().text().contains("mongo-secret-value"),
             secretLog.getFirst().text());
         assertTrue(secretLog.getFirst().text().contains("***"));
+
+        // What was read once, its generated _id included, is what is sent.
+        var parsed = Script.Parsed.of("db.agent_exec_test.insertOne({ n: 30 })");
+        var generated =
+            (Document) ((List<?>) parsed.request().command().get("documents")).getFirst();
+        assertInstanceOf(
+            AgentExecute.Outcome.Count.class, AgentExecute.run(writable, "hoori", parsed));
+        var stored = assertInstanceOf(
+            AgentQuery.Outcome.Rows.class,
+            AgentQuery.run(reader, "hoori", "db.agent_exec_test.find({ n: 30 })", 10));
+        assertEquals(
+            ((Bson.ObjectId) generated.get("_id")).hex(),
+            stored.json().at("/documents/0/_id/$oid").stringValue());
+
+        // An ordered insertMany that fails at a duplicate key tells what it inserted before.
+        var partly = assertInstanceOf(
+            AgentExecute.Outcome.Failed.class,
+            AgentExecute.run(
+                writable,
+                "hoori",
+                "db.agent_exec_test.insertMany([{ _id: 7 }, { _id: 8 }, { _id: 7 }, { _id: 9 }])"));
+        assertEquals(2L, partly.affectedRows());
       } finally {
         AgentExecute.run(writable, "hoori", "db.agent_exec_test.drop()");
       }

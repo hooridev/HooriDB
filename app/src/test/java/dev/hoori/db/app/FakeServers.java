@@ -2790,7 +2790,14 @@ final class FakeServers implements Servers {
     }
 
     @Override
-    public AgentExecute.Outcome agentExecute(String statement) throws QueryException {
+    public AgentQuery.Outcome agentQuery(Script.Parsed statement, int maxRows)
+        throws QueryException {
+      return agentQuery(statement.statement(), maxRows);
+    }
+
+    @Override
+    public AgentExecute.Outcome agentExecute(Script.Parsed parsed) throws QueryException {
+      var statement = parsed.statement();
       if (lost) {
         throw QueryException.of(QueryException.Failure.CONNECTION_LOST, GONE);
       }
@@ -2814,7 +2821,8 @@ final class FakeServers implements Servers {
         }
       }
       if (failure != null) {
-        return new AgentExecute.Outcome.Failed(failure, Transaction.NONE, TOOK, connectionLost);
+        return new AgentExecute.Outcome.Failed(
+            failure, Transaction.NONE, TOOK, connectionLost, collector.written());
       }
       return collector.finish(TOOK, connectionLost);
     }

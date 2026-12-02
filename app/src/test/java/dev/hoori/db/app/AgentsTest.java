@@ -3255,6 +3255,96 @@ class AgentsTest {
     }
   }
 
+  private static ConnectionProfile mongoReadWrite() {
+    return ConnectionProfile.of(Provider.MONGODB)
+        .withName("docs-rw")
+        .withHost(MONGO_HOST)
+        .withDatabase("shop")
+        .withAgentAccess(AgentAccess.READ_WRITE);
+  }
+
+  @Test
+  void mongoDbCardShowsTheDatabaseItsStatementNames(@TempDir Path dir) throws Exception {
+    var mongo = mongoReadWrite();
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41252), mongo);
+    try {
+      var s = rig.app.state();
+      var session = openSession2026(s, "Claude Code");
+      String sibling = "db.getSiblingDB('audit').log.insertOne({ a: 1 })";
+      var call = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongo.id(), "shop", sibling)));
+      assertFalse(call.at(POINTER_IS_ERROR).asBoolean(), call.toString());
+      Script.run(
+          "press role=button label=\"Agents\"\n" + OPENED + "snap sibling-card\n",
+          rig.app,
+          rig.out);
+      var tree = Files.readString(rig.out.resolve("sibling-card.tree.txt"));
+      assertTrue(tree.contains("· audit"), tree);
+      assertFalse(tree.contains("· shop"), tree);
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void mongoDbCommitAndRollbackWithdrawWaitingRequestsBeforeAnswering(@TempDir Path dir)
+      throws Exception {
+    var mongo = mongoReadWrite();
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41253), mongo);
+    try {
+      var s = rig.app.state();
+      var session = openSession2026(s, "Claude Code");
+      for (var tool : List.of(McpProtocol.TOOL_COMMIT, McpProtocol.TOOL_ROLLBACK)) {
+        var call = json(call2026(
+            s,
+            McpProtocol.TOOL_EXECUTE,
+            executeArgs(session, mongo.id(), "shop", "db.users.deleteOne({ _id: 1 })")));
+        int req = call.at(POINTER_REQUEST).intValue();
+        var answer = json(call2026(s, tool, connArgs(session, mongo.id())));
+        assertTrue(answer.at(POINTER_TEXT).stringValue().contains("no transactions"));
+        assertTrue(s.agents.waitingRequests().isEmpty(), tool);
+        var withdrawn = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, req)));
+        assertTrue(
+            withdrawn.at(POINTER_TEXT).stringValue().contains("withdrawn by " + tool),
+            withdrawn.toString());
+      }
+      assertTrue(rig.servers.calls.isEmpty(), "nothing sent");
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void aMongoDbWriteSettlesBeforeADisconnectClosesItsLane(@TempDir Path dir) throws Exception {
+    var mongo = mongoReadWrite();
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41254), mongo);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(mongo.id(), "mongo-secret".toCharArray());
+      String first = "db.users.insertOne({ _id: 4, name: 'Kay' })";
+      String held = "db.users.insertOne({ _id: 5, name: 'Lin' })";
+      rig.servers.statement(first, List.of(new Result.Count(1)));
+      rig.servers.statement(held, List.of(new Result.Count(1)));
+      var session = openSession2026(s, "Claude Code");
+      approveExecute(rig, session, mongo.id(), "shop", first);
+
+      String key = "run " + MONGO_HOST + " " + held;
+      rig.servers.hold(key);
+      var call = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongo.id(), "shop", held)));
+      approveWaiting(s, call.at(POINTER_REQUEST).intValue());
+      assertTrue(rig.servers.awaitCall(key, Duration.ofSeconds(5)));
+      s.catalog.disconnect(s, mongo.id());
+      assertFalse(s.catalog.connected(mongo.id()));
+      rig.servers.openAll();
+      var out = awaitDone(rig, session, call);
+      assertFalse(out.at(POINTER_IS_ERROR).asBoolean(), out.toString());
+      assertEquals(1, out.at(POINTER_STRUCTURED + "/affectedRows").intValue());
+    } finally {
+      closeRig(rig);
+    }
+  }
+
   private static String openSession2026(State s, String client) {
     var res = call2026(s, "open_session", "{\"client\":\"" + client + "\"}");
     assertEquals(200, res.status());

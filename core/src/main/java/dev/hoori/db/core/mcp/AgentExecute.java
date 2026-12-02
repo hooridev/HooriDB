@@ -99,9 +99,27 @@ public final class AgentExecute {
         boolean connectionLost)
         implements Outcome {}
 
-    /** Failed on the server, was cancelled, or lost its connection. */
-    record Failed(Failure failure, Transaction transaction, Duration took, boolean connectionLost)
-        implements Outcome {}
+    /**
+     * Failed on the server, was cancelled, or lost its connection.
+     *
+     * @param affectedRows what a MongoDB write changed before it failed, which stays changed, as
+     *     the documents an ordered {@code insertMany} inserted before a duplicate key; -1 where
+     *     unknown
+     */
+    record Failed(
+        Failure failure,
+        Transaction transaction,
+        Duration took,
+        boolean connectionLost,
+        long affectedRows)
+        implements Outcome {
+
+      /** Without a count of what it changed before it failed. */
+      public Failed(
+          Failure failure, Transaction transaction, Duration took, boolean connectionLost) {
+        this(failure, transaction, took, connectionLost, -1);
+      }
+    }
   }
 
   /** Outcome of ending an agent SQL transaction with {@code COMMIT} or {@code ROLLBACK}. */
@@ -169,21 +187,7 @@ public final class AgentExecute {
     if (statement == null || statement.isBlank()) {
       return EMPTY_STATEMENT;
     }
-    var pieces = Script.split(statement);
-    if (pieces.isEmpty()) {
-      return EMPTY_STATEMENT;
-    }
-    if (pieces.size() != 1) {
-      return "Only a single MongoDB shell statement is allowed per execute call.";
-    }
-    var parsed = Script.Parsed.of(statement);
-    if (parsed.error() != null) {
-      return parsed.error().getMessage();
-    }
-    if (parsed.use() != null) {
-      return "The shell's use is refused unsent. Pass the database argument instead.";
-    }
-    return null;
+    return AgentQuery.documentRefusal(Script.Parsed.of(statement), McpProtocol.TOOL_EXECUTE);
   }
 
   /**
@@ -191,7 +195,15 @@ public final class AgentExecute {
    * {@link Purpose#AGENT}. Every command takes effect immediately; there are no shell transactions.
    */
   public static Outcome run(DocumentSession session, String database, String statement) {
-    var invalid = validate(statement, Provider.MONGODB, false);
+    return run(session, database, Script.Parsed.of(statement));
+  }
+
+  /**
+   * As {@link #run(DocumentSession, String, String)}, of the statement read before: what was
+   * shown, generated {@code _id}s included, is what is sent.
+   */
+  public static Outcome run(DocumentSession session, String database, Script.Parsed statement) {
+    var invalid = AgentQuery.documentRefusal(statement, McpProtocol.TOOL_EXECUTE);
     if (invalid != null) {
       return new Outcome.Refused(invalid);
     }
@@ -199,8 +211,7 @@ public final class AgentExecute {
     var collector = new DocumentCollector();
     Failure failure = null;
     boolean connectionLost = false;
-    var run =
-        new DocumentRun(session, database, Script.Parsed.of(statement), _ -> {}, Purpose.AGENT);
+    var run = new DocumentRun(session, database, statement, _ -> {}, Purpose.AGENT);
     try {
       var step = readAllDocuments(run::next, collector);
       failure = step.failure();
@@ -218,7 +229,8 @@ public final class AgentExecute {
           failure,
           Transaction.NONE,
           took,
-          connectionLost || failure.kind() == Failure.Kind.CONNECTION_LOST);
+          connectionLost || failure.kind() == Failure.Kind.CONNECTION_LOST,
+          collector.written());
     }
     return collector.finish(took, connectionLost);
   }
@@ -596,10 +608,16 @@ public final class AgentExecute {
     private final AgentQuery.DocumentBuilder docs =
         new AgentQuery.DocumentBuilder(AgentQuery.DEFAULT_MAX_ROWS);
     private boolean sawRows;
+    private boolean sawCount;
     private long affectedRows;
 
     public int rowCount() {
       return docs.rowCount();
+    }
+
+    /** What the write changed as its reply counts it, also where it then failed; -1 without. */
+    public long written() {
+      return sawCount ? affectedRows : -1;
     }
 
     public boolean truncated() {
@@ -621,7 +639,10 @@ public final class AgentExecute {
             sawRows = true;
             addDocuments(r.documents());
           }
-          case Result.Count(var count) -> affectedRows += Math.max(0L, count);
+          case Result.Count(var count) -> {
+            sawCount = true;
+            affectedRows += Math.max(0L, count);
+          }
         }
       }
       return null;

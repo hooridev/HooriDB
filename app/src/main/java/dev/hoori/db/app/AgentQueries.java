@@ -60,9 +60,10 @@ final class AgentQueries {
    * Masks SQL passwords, MongoDB {@code secretFields}, and any occurrence of the connection's
    * password before UI or history.
    */
-  static String maskStatement(State s, UUID connectionId, Provider provider, String statement) {
-    String masked = provider.keepsDocuments()
-        ? maskDocumentStatement(statement, provider)
+  static String maskStatement(
+      State s, UUID connectionId, Provider provider, String statement, Script.Parsed parsed) {
+    String masked = parsed != null
+        ? maskDocumentStatement(parsed, provider)
         : Secrets.masked(statement, provider);
     var live = s.catalog.live(connectionId);
     if (live != null && live.password != null && Probe.contains(masked, live.password)) {
@@ -71,8 +72,23 @@ final class AgentQueries {
     return masked;
   }
 
-  private static String maskDocumentStatement(String statement, Provider provider) {
-    var parsed = Script.Parsed.of(statement);
+  /**
+   * A MongoDB statement read once, when the agent asks, so that its card and its run share one
+   * command, generated {@code _id}s included; null for SQL.
+   */
+  static Script.Parsed parsed(Provider provider, String statement) {
+    return provider.keepsDocuments() ? Script.Parsed.of(statement) : null;
+  }
+
+  /**
+   * The database a MongoDB statement names for itself, as {@code db.getSiblingDB(…)} or {@code
+   * db.adminCommand(…)} do, where it runs whatever the tool's database; null where it names none.
+   */
+  static String namedDatabase(Script.Parsed parsed) {
+    return parsed == null || parsed.request() == null ? null : parsed.request().database();
+  }
+
+  private static String maskDocumentStatement(Script.Parsed parsed, Provider provider) {
     if (parsed.request() != null && parsed.request().command() != null) {
       var cmd = parsed.request().command();
       var dialect = provider.documents();
@@ -81,7 +97,7 @@ final class AgentQueries {
         return dialect.shown(cmd);
       }
     }
-    return statement;
+    return parsed.statement();
   }
 
   /** Warnings produced by core's SQL classifiers for an approval card. */
@@ -120,6 +136,7 @@ final class AgentQueries {
       UUID connectionId,
       String requestedDatabase,
       String statement,
+      Script.Parsed parsed,
       int maxRows,
       Consumer<QueryRun> onDone) {
     var live = s.catalog.live(connectionId);
@@ -150,7 +167,9 @@ final class AgentQueries {
               if (useDb != null) {
                 link.use(useDb);
               }
-              return link.agentQuery(statement, maxRows);
+              return parsed != null
+                  ? link.agentQuery(parsed, maxRows)
+                  : link.agentQuery(statement, maxRows);
             },
             outcome -> onOutcome(s, readLanes, key, live, outcome, onDone),
             error -> onError(s, readLanes, key, live, error, onDone));

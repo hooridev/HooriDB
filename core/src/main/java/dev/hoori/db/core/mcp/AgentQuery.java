@@ -6,11 +6,14 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Binary;
 import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.document.Bson;
+import dev.hoori.db.core.document.Commands;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentRun;
 import dev.hoori.db.core.document.DocumentSession;
 import dev.hoori.db.core.document.ExtendedJson;
+import dev.hoori.db.core.document.Request;
 import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.execution.Execution;
@@ -36,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -59,6 +63,7 @@ public final class AgentQuery {
   public static final String REASON_TOO_WIDE = "columns";
 
   private static final int PORTION_SIZE = 100;
+  static final int MAX_GRID_FIELDS = 50;
   private static final int MAX_BINARY_BYTES = (MAX_CELL_CHARS / 4) * 3;
   private static final long MAX_SAFE_INTEGER = (1L << 53) - 1;
   private static final BigInteger MAX_SAFE_BIG = BigInteger.valueOf(MAX_SAFE_INTEGER);
@@ -141,24 +146,63 @@ public final class AgentQuery {
     if (statement == null || statement.isBlank()) {
       return EMPTY_STATEMENT;
     }
-    var pieces = Script.split(statement);
-    if (pieces.isEmpty()) {
-      return EMPTY_STATEMENT;
-    }
-    if (pieces.size() != 1) {
-      return "Only a single MongoDB shell statement is allowed per query call.";
-    }
-    var parsed = Script.Parsed.of(statement);
-    if (parsed.error() != null) {
-      return parsed.error().getMessage();
-    }
-    if (parsed.use() != null) {
-      return "The shell's use is refused unsent. Pass the database argument instead.";
+    return validate(Script.Parsed.of(statement));
+  }
+
+  /**
+   * As {@link #validate(String, Provider)} for a MongoDB shell statement already read, which is
+   * what then runs.
+   */
+  public static String validate(Script.Parsed parsed) {
+    var refused = documentRefusal(parsed, McpProtocol.TOOL_QUERY);
+    if (refused != null) {
+      return refused;
     }
     if (!parsed.request().reads()) {
       return "query only accepts read-only MongoDB shell statements (find, findOne, aggregate"
           + " without $out or $merge, count, distinct, show, and read commands); writes are"
           + " refused unsent. Use execute on a Read and write connection.";
+    }
+    return null;
+  }
+
+  // The commands that open a cursor, whose first batch a raw command would give whole in its reply
+  // and whose cursor it would leave open.
+  private static final Set<String> CURSOR_COMMANDS =
+      Set.of("find", "aggregate", "getMore", "listCollections", "listIndexes", "listSearchIndexes");
+
+  /**
+   * Why a MongoDB statement is refused unsent for any agent tool, or null: not one statement, not
+   * valid, {@code use}, a session's or transaction's control, or a raw command that opens a
+   * cursor.
+   */
+  static String documentRefusal(Script.Parsed parsed, String tool) {
+    var pieces = Script.split(parsed.statement());
+    if (pieces.isEmpty()) {
+      return EMPTY_STATEMENT;
+    }
+    if (pieces.size() != 1) {
+      return "Only a single MongoDB shell statement is allowed per " + tool + " call.";
+    }
+    if (parsed.error() != null) {
+      return parsed.error().getMessage();
+    }
+    var request = parsed.request();
+    if (request.use() != null) {
+      return "The shell's use is refused unsent. Pass the database argument instead.";
+    }
+    var command = request.command();
+    if (command == null) {
+      return null;
+    }
+    if (Commands.controlsSession(command)) {
+      return "Sessions and transactions of the client (lsid, txnNumber, startTransaction,"
+          + " autocommit, commitTransaction and the like) are refused unsent; every command runs"
+          + " by itself.";
+    }
+    if (request.shape() == Request.Shape.REPLY && CURSOR_COMMANDS.contains(command.first())) {
+      return "A command that opens a cursor is refused unsent as a raw command; use"
+          + " db.collection.find(…) or db.collection.aggregate(…), whose rows are bounded.";
     }
     return null;
   }
@@ -170,7 +214,13 @@ public final class AgentQuery {
    */
   public static Outcome run(
       DocumentSession session, String database, String statement, int maxRows) {
-    var invalid = validate(statement, Provider.MONGODB);
+    return run(session, database, Script.Parsed.of(statement), maxRows);
+  }
+
+  /** As {@link #run(DocumentSession, String, String, int)}, of the statement read before. */
+  public static Outcome run(
+      DocumentSession session, String database, Script.Parsed statement, int maxRows) {
+    var invalid = validate(statement);
     if (invalid != null) {
       return new Outcome.Refused(invalid);
     }
@@ -182,8 +232,7 @@ public final class AgentQuery {
     var builder = new DocumentBuilder(limit);
     Failure failure = null;
     boolean connectionLost = false;
-    var run =
-        new DocumentRun(session, database, Script.Parsed.of(statement), _ -> {}, Purpose.AGENT);
+    var run = new DocumentRun(session, database, statement, _ -> {}, Purpose.AGENT);
     try {
       var step = readAllDocuments(run, builder, limit);
       failure = step.failure();
@@ -635,7 +684,7 @@ public final class AgentQuery {
       if (cellsTruncated) {
         root.put(FIELD_CELLS_TRUNCATED, true);
       }
-      var gridFields = Values.found(kept);
+      var gridFields = gridFields(kept);
       var gridRows = new ArrayList<List<Object>>(kept.size());
       for (var doc : kept) {
         gridRows.add(bounded(Values.row(gridFields, doc)));
@@ -662,12 +711,40 @@ public final class AgentQuery {
     }
   }
 
+  // The fields of the grid kept beside the response, of sparse documents too: the first ones,
+  // with a last that says how many more there are, so that its cells stay few.
+  static List<Field> gridFields(List<Document> documents) {
+    var found = Values.found(documents);
+    if (found.size() <= MAX_GRID_FIELDS) {
+      return found;
+    }
+    var fields = new ArrayList<>(found.subList(0, MAX_GRID_FIELDS));
+    int more = found.size() - MAX_GRID_FIELDS;
+    fields.add(new Field(
+        "(" + more + " more field" + (more == 1 ? "" : "s") + " not shown)", "", Kind.TEXT));
+    return fields;
+  }
+
   private static Document boundDocument(Document document, boolean[] cut) {
     var entries = new ArrayList<Document.Entry>(document.size());
     for (var entry : document.entries()) {
-      entries.add(new Document.Entry(entry.name(), boundBson(entry.value(), cut)));
+      entries.add(new Document.Entry(entry.name(), boundField(entry.value(), cut)));
     }
     return new Document(entries);
+  }
+
+  // A document or an array in a field is one cell, as the grid shows it: cut as a whole by its
+  // Relaxed Extended JSON text, which then goes as a string.
+  private static Object boundField(Object value, boolean[] cut) {
+    if (!(value instanceof Document) && !(value instanceof List<?>)) {
+      return boundBson(value, cut);
+    }
+    var json = ExtendedJson.of(value);
+    if (json.length() <= MAX_CELL_CHARS) {
+      return value;
+    }
+    cut[0] = true;
+    return Texts.start(json, MAX_CELL_CHARS) + TRUNCATED_MARKER;
   }
 
   private static Object boundBson(Object value, boolean[] cut) {
@@ -684,18 +761,8 @@ public final class AgentQuery {
         new Bson.Regex(boundString(pattern, cut), boundString(options, cut));
       case Bson.Symbol(var symbol) -> new Bson.Symbol(boundString(symbol, cut));
       case Bson.DbPointer(var ns, var id) -> new Bson.DbPointer(boundString(ns, cut), id);
-      case Document d -> boundDocument(d, cut);
-      case List<?> list -> boundList(list, cut);
       case null, default -> value;
     };
-  }
-
-  private static List<Object> boundList(List<?> list, boolean[] cut) {
-    var out = new ArrayList<Object>(list.size());
-    for (var item : list) {
-      out.add(boundBson(item, cut));
-    }
-    return out;
   }
 
   private static String boundString(String text, boolean[] cut) {

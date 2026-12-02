@@ -409,7 +409,9 @@ indexes), or, where that first request is an `execute`, connects it and runs the
 shows, while Reject returns an error with an optional one-line reason unsent. `query` accepts one
 plain-read SQL statement (`Reads.single`, `Reads.plain`; `USE`, `SET`, transaction control and
 writes refused unsent) or one read-only MongoDB shell statement (`Script.split`; `use` and writes
-refused unsent) and runs it on a read-only lane of the agent session's own (per database where the
+refused unsent, and for `execute` too a raw command that opens a cursor and what controls a client's
+session or transaction, `Commands.controlsSession`; read once as a `Script.Parsed` when asked, whose
+card names the database it runs on, as `getSiblingDB` names it, and which is what runs) and runs it on a read-only lane of the agent session's own (per database where the
 server needs one, opened with local-file loading off on SQL, as MariaDB Connector/J's
 `allowLocalInfile=false`, and with `profile.withReadOnly(true)` on MongoDB so `Commands.reads` gates
 it also on Read and write connections, and closed bounded with failures to the notices on session
@@ -417,7 +419,7 @@ end, revocation, server off and Exit): on SQL through `Execution` with `readOnly
 `Purpose.AGENT` in a transaction rolled back at its end (closing and replacing the lane where
 rollback fails), on MongoDB through `DocumentRun` with `Purpose.AGENT` returning Relaxed Extended
 JSON (`ExtendedJson`), both bounded to 100 rows by default (at most 1,000), 1,000 characters per
-cell, 256 KiB per response enforced while building and 60 s per statement, with truncated cursors
+cell (on MongoDB a field's whole document or array, and the history's grid at 50 fields), 256 KiB per response enforced while building and 60 s per statement, with truncated cursors
 closed and marked, SQL exact numbers beyond a double as strings, moments in ISO 8601 and binary as
 hex; every read asks on a card showing its colored SQL or MongoDB shell statement, classifier
 warnings, repeat notice where the same statement ran earlier in the session, on SQL a reminder that
@@ -435,8 +437,10 @@ on MariaDB and MySQL a note that a non-transactional storage engine takes a writ
 MongoDB, `execute` runs one non-`use` shell statement (`Script.split`) through `DocumentRun` under
 `Purpose.AGENT` (passwords masked via `DocumentDialect.secretFields`) taking effect at once with no
 shell sessions or transactions, each asking on a card with colored shell syntax saying it cannot be
-rolled back and marking changes of every document (`Commands.every`), while `commit` and `rollback`
-on MongoDB answer that there is no transaction. On SQL, `commit` asks on a card
+rolled back and marking changes of every document (`Commands.every`), telling what a write that
+failed part way changed before, and settling, within the bound of a session's closing, before a
+teardown closes its lane, past which its outcome is unknown, while `commit` and `rollback` on
+MongoDB withdraw any waiting request of that connection and answer that there is no transaction. On SQL, `commit` asks on a card
 listing every statement of the transaction (re-asking if a statement was added meanwhile), checks
 server transaction status before sending `COMMIT`, and reports an uncertain outcome once without
 repeating it, also in the notices; `rollback` needs no approval, waits for a running `execute` to
