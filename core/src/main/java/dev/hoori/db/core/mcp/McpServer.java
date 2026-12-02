@@ -61,7 +61,7 @@ public final class McpServer {
 
   /** The token the request on this thread was let in with, or null outside a request. */
   public static String credential() {
-    return CREDENTIAL.orElse(null);
+    return CREDENTIAL.isBound() ? CREDENTIAL.get() : null; // orElse takes no null
   }
 
   private sealed interface BodyRead {
@@ -171,7 +171,8 @@ public final class McpServer {
     if (!PATH.equals(exchange.getRequestURI().getPath())) {
       return McpResponse.empty(404);
     }
-    if (!authorized(headers)) {
+    var current = token.get(); // one token for the check and for the calls it lets in
+    if (!authorized(headers, current)) {
       return McpResponse.empty(401, Map.of("WWW-Authenticate", "Bearer"));
     }
     var method = exchange.getRequestMethod();
@@ -179,7 +180,6 @@ public final class McpServer {
       return protocol.handleGet();
     }
     if ("DELETE".equals(method)) {
-      var current = token.get();
       return ScopedValue.where(CREDENTIAL, current).call(() -> protocol.handleDelete(headers));
     }
     if (!"POST".equals(method)) {
@@ -229,10 +229,6 @@ public final class McpServer {
         || normalized.equals("localhost:" + boundPort);
   }
 
-  private boolean authorized(Map<String, List<String>> headers) {
-    return authorized(headers, token.get());
-  }
-
   private static boolean authorized(Map<String, List<String>> headers, String expected) {
     var auth = McpProtocol.singleHeader(headers, HEADER_AUTHORIZATION);
     if (auth == null || auth.length() <= 7) {
@@ -249,7 +245,7 @@ public final class McpServer {
     if (raw == null) {
       return false;
     }
-    var parts = raw.split(";");
+    var parts = raw.split(";", -1); // keeps an empty media type, refused below
     var mediaType = parts[0].strip().toLowerCase(Locale.ROOT);
     if (!"application/json".equals(mediaType)) {
       return false;

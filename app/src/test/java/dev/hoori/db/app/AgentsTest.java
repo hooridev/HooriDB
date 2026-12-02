@@ -31,6 +31,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -191,9 +192,13 @@ class AgentsTest {
     assertFalse(listText.contains("secret_user"), listText);
     assertFalse(listText.contains("db_reader"), listText);
     assertFalse(listText.contains("admin_user"), listText);
-    assertFalse(listText.contains("3306"), listText);
-    assertFalse(listText.contains("3307"), listText);
     var conns = json(listRes).at("/result/structuredContent/connections");
+    for (var conn : conns) {
+      assertEquals(
+          Set.of("id", "name", "provider", "access", "connected"),
+          Set.copyOf(conn.propertyNames()),
+          conn.toString());
+    }
     assertEquals(2, conns.size());
     assertEquals(readOnlyUnnamed.id().toString(), conns.get(0).get("id").stringValue());
     assertEquals("MariaDB", conns.get(0).get("name").stringValue());

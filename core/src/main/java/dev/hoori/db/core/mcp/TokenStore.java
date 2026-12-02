@@ -144,7 +144,9 @@ public final class TokenStore {
     }
     for (int i = 0; i < token.length(); i++) {
       char c = token.charAt(i);
-      if (c < 0x21 || c > 0x7E) {
+      // Letters, digits and what needs no quoting in a shell's double quotes or in JSON.
+      boolean plain = c < 0x80 && Character.isLetterOrDigit(c) || "-._~+/=".indexOf(c) >= 0;
+      if (!plain) {
         return false;
       }
     }

@@ -604,6 +604,8 @@ public final class McpProtocol {
     envelope.put(JSONRPC, JSONRPC_VERSION);
     if (id != null && !id.isNull()) {
       envelope.set(FIELD_ID, id);
+    } else {
+      envelope.putNull(FIELD_ID); // JSON-RPC: null where the request's id is not known
     }
     var error = envelope.putObject(FIELD_ERROR);
     error.put("code", code);
@@ -666,7 +668,9 @@ public final class McpProtocol {
    * returns {@code null} when the value contains invalid characters or invalid Base64/UTF-8.
    */
   static String decodeHeaderValue(String raw) {
-    if (raw.startsWith(BASE64_PREFIX) && raw.endsWith(BASE64_SUFFIX)) {
+    if (raw.length() >= BASE64_PREFIX.length() + BASE64_SUFFIX.length()
+        && raw.startsWith(BASE64_PREFIX)
+        && raw.endsWith(BASE64_SUFFIX)) {
       var encoded = raw.substring(BASE64_PREFIX.length(), raw.length() - BASE64_SUFFIX.length());
       byte[] decoded;
       try {

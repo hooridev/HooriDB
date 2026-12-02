@@ -324,7 +324,7 @@ final class Agents {
           if (gen != generation) {
             return;
           }
-          busy = false;
+          stopServer(); // its token is gone; Try again starts it with the token file's
           error = State.messageOf(failed);
           s.tell("Could not regenerate the MCP token: " + error);
         });
@@ -516,6 +516,9 @@ final class Agents {
     if (!running) {
       return McpTools.ToolResult.error("The MCP server is off.");
     }
+    if (!s.loaded) {
+      return McpTools.ToolResult.error("HooriDB is still reading its workspace. Try again.");
+    }
     var root = McpProtocol.newObject();
     var list = root.putArray("connections");
     for (ConnectionProfile p : s.profiles) {
@@ -607,8 +610,9 @@ final class Agents {
         }""".formatted(displayedPort(s), TOKEN_PLACEHOLDER);
   }
 
+  // Only while it listens: a port it could not bind may be another program's.
   boolean canCopySnippets(State s) {
-    return hasToken() && activePort(s) != null;
+    return running && hasToken() && activePort(s) != null;
   }
 
   void copyToken(State s) {
@@ -621,7 +625,7 @@ final class Agents {
 
   void copyClaudeCommand(State s) {
     var current = token.get();
-    if (current != null && activePort(s) != null) {
+    if (current != null && canCopySnippets(s)) {
       s.app.clipboard().write(claudeCommandDisplay(s).replace(TOKEN_PLACEHOLDER, current));
       s.tell("Copied the Claude Code command");
     }
@@ -629,7 +633,7 @@ final class Agents {
 
   void copyJsonConfig(State s) {
     var current = token.get();
-    if (current != null && activePort(s) != null) {
+    if (current != null && canCopySnippets(s)) {
       s.app.clipboard().write(jsonConfigDisplay(s).replace(TOKEN_PLACEHOLDER, current));
       s.tell("Copied the MCP JSON configuration");
     }

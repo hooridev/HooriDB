@@ -75,6 +75,7 @@ class McpServerTest {
     final Map<String, String> sessionTransports = new ConcurrentHashMap<>();
     final List<String> endedTransports = new ArrayList<>();
     final List<String> cancelledRequests = new ArrayList<>();
+    volatile String credential; // what McpServer.credential() gave the last list_connections
     private final AtomicInteger seq = new AtomicInteger();
 
     @Override
@@ -98,6 +99,7 @@ class McpServerTest {
 
     @Override
     public ToolResult listConnections() {
+      credential = McpServer.credential();
       var root = McpProtocol.newObject();
       root.putArray("connections")
           .addObject()
@@ -225,6 +227,7 @@ class McpServerTest {
       assertEquals(
           "shop-prod",
           json(conns).at("/result/structuredContent/connections/0/name").stringValue());
+      assertEquals(TOKEN, tools.credential, "a call sees the token its request came in with");
 
       // 8. end_session ends it; calling again returns isError: true.
       var ended = post(uri, headers, """
@@ -665,12 +668,14 @@ class McpServerTest {
       release.countDown();
       assertEquals(200, first.get(5, TimeUnit.SECONDS).statusCode());
 
-      // Slow body read times out with 408.
-      try (var socket = new Socket("127.0.0.1", server.port())) {
+      // Slow body read times out with 408, on a server of its own: the one above may not have
+      // released its only slot yet when its client has the answer.
+      try (var slow = McpServer.start(0, () -> TOKEN, protocol, 1, 150L);
+          var socket = new Socket("127.0.0.1", slow.port())) {
         socket.setSoTimeout(3000);
         OutputStream out = socket.getOutputStream();
         out.write(("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:"
-                + server.port()
+                + slow.port()
                 + "\r\nAuthorization: Bearer "
                 + TOKEN
                 + "\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection:"
