@@ -68,8 +68,8 @@ final class AgentCatalog {
 
   private static String validateListObjects(
       String providerName, boolean hasSchemas, String db, String schema) {
-    boolean hasDb = db != null && !db.isBlank();
-    boolean hasSchema = schema != null && !schema.isBlank();
+    boolean hasDb = db != null && !db.isEmpty();
+    boolean hasSchema = schema != null && !schema.isEmpty();
     if (!hasDb && hasSchema) {
       return "Provide 'database' when specifying 'schema'.";
     }
@@ -81,13 +81,13 @@ final class AgentCatalog {
 
   private static String validateDescribe(
       String providerName, boolean hasSchemas, String db, String schema, String table) {
-    if (db == null || db.isBlank()) {
+    if (db == null || db.isEmpty()) {
       return "Missing required argument 'database'.";
     }
-    if (table == null || table.isBlank()) {
+    if (table == null || table.isEmpty()) {
       return "Missing required argument 'table'.";
     }
-    boolean hasSchema = schema != null && !schema.isBlank();
+    boolean hasSchema = schema != null && !schema.isEmpty();
     if (hasSchemas && !hasSchema) {
       return "Schema is required for " + providerName + ".";
     }
@@ -367,6 +367,6 @@ final class AgentCatalog {
   }
 
   private static String blankToNull(String value) {
-    return value == null || value.isBlank() ? null : value;
+    return value == null || value.isEmpty() ? null : value; // " " is a name on PostgreSQL
   }
 }

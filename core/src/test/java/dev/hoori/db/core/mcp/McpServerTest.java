@@ -414,7 +414,7 @@ class McpServerTest {
       assertEquals(200, listed.statusCode());
       assertEquals("shop", json(listed).at("/result/structuredContent/database").stringValue());
       assertEquals(
-          "lo-1", json(listed).at("/result/structuredContent/requestId").stringValue());
+          "\"lo-1\"", json(listed).at("/result/structuredContent/requestId").stringValue());
 
       var described = post(uri, modernHeaders("tools/call", "describe"), """
           {

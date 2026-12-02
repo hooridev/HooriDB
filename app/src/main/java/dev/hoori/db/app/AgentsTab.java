@@ -23,6 +23,8 @@ import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Objects;
 
 /**
  * The full-width Agents tab in the main tab area: shows the MCP server's state, waiting approval
@@ -39,16 +41,37 @@ final class AgentsTab implements Tab {
     for (var each : s.tabs.groups()) {
       for (int i = 0; i < each.tabs().size(); i++) {
         if (each.tabs().get(i) instanceof AgentsTab) {
-          s.tabs.select(each, i);
+          if (!Frame.asks(s, each)) { // a question of its window stays in front
+            s.tabs.select(each, i);
+          }
           s.raise(each);
           return each;
         }
       }
     }
     var main = s.tabs.main().active();
+    if (Frame.asks(s, main)) { // its question first; the tab opens on the next press
+      s.raise(main);
+      return main;
+    }
     s.tabs.add(main, main.tabs().size(), new AgentsTab());
     s.raise(main);
     return main;
+  }
+
+  // The call that asked, with its target, so that two requests of one connection tell apart.
+  private static String asked(AgentCatalog.Operation operation) {
+    return switch (operation) {
+      case AgentCatalog.Operation.ListObjects(var db, var schema) ->
+        "list_objects " + target(db, schema, null);
+      case AgentCatalog.Operation.Describe(var db, var schema, var table) ->
+        "describe " + target(db, schema, table);
+    };
+  }
+
+  private static String target(String... parts) {
+    var named = Arrays.stream(parts).filter(Objects::nonNull).toList();
+    return named.isEmpty() ? "(databases)" : String.join(".", named);
   }
 
   /** The tab's title: "Agents", or "Agents (n)" while n approval requests wait. */
@@ -189,10 +212,7 @@ final class AgentsTab implements Tab {
                 ? null
                 : label(Label.Variant.SMALL, "· " + profile.provider().displayName()));
 
-    String db = req.operation.database();
-    El dbLine = db == null || db.isBlank()
-        ? null
-        : label(Label.Variant.SMALL, "Database: " + db).ellipsis();
+    El dbLine = label(Label.Variant.SMALL, "Asks for: " + asked(req.operation)).ellipsis();
 
     String note = connected
         ? "Lets this session read its catalog."

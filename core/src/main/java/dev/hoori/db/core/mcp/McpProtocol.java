@@ -336,8 +336,7 @@ public final class McpProtocol {
     } else if ("notifications/cancelled".equals(method)) {
       var reqId = params.get("requestId");
       if (reqId != null && (reqId.isString() || reqId.isIntegralNumber())) {
-        tools.requestCancelled(
-            session.id, reqId.isString() ? reqId.stringValue() : reqId.toString());
+        tools.requestCancelled(session.id, reqId.toString()); // JSON text: "7" is not 7
       }
     }
     return McpResponse.empty(202);
@@ -432,7 +431,7 @@ public final class McpProtocol {
     }
     ObjectNode args = argsNode == null ? MAPPER.createObjectNode() : (ObjectNode) argsNode;
     var toolName = nameNode.stringValue();
-    var requestId = id.isString() ? id.stringValue() : id.toString();
+    var requestId = id.toString(); // as JSON text, so that the string "7" and the number 7 differ
     McpTools.ToolResult outcome;
     try {
       outcome = invokeTool(toolName, args, fallbackClient, transportSessionId, requestId);
@@ -510,7 +509,11 @@ public final class McpProtocol {
     if (node == null || node.isNull()) {
       throw new IllegalArgumentException("Missing required argument '" + field + "'");
     }
-    if (!node.isIntegralNumber() || !node.canConvertToInt() || node.intValue() < 1) {
+    // 7.0 is the integer 7 to JSON Schema; 7.5 is not.
+    if (!node.isNumber()
+        || node.decimalValue().stripTrailingZeros().scale() > 0
+        || !node.canConvertToInt()
+        || node.intValue() < 1) {
       throw new IllegalArgumentException("Argument '" + field + "' must be a positive integer");
     }
     return node.intValue();

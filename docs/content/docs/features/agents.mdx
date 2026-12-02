@@ -38,13 +38,13 @@ Nothing is connected or read for an agent before you approve it:
 
 ## Available tools
 
-| Tool               | Purpose                                                                                                                                      |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `open_session`     | Opens an agent session and returns an opaque session handle (up to 4 sessions; expires after 10 minutes idle with no waiting request).       |
-| `end_session`      | Ends an open agent session and withdraws any waiting request.                                                                                |
-| `list_connections` | Lists exposed connections (`id`, `name`, `provider`, `access`, `connected`) without host, port, user, or password.                           |
-| `list_objects`     | Lists SQL databases, schemas (PostgreSQL), or tables and views with their kind on the tree's read-only connection after approval.            |
-| `describe`         | Describes a SQL table or view: columns (type, nullable, primary key position), foreign keys, and indexes.                                    |
-| `await_approval`   | Waits up to ~50 seconds for a pending request in the session and returns its outcome; retries return the same outcome without running again. |
+| Tool               | Purpose                                                                                                                                                                          |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open_session`     | Opens an agent session and returns an opaque session handle (up to 4 sessions; expires after 10 minutes idle with no waiting request).                                           |
+| `end_session`      | Ends an open agent session and withdraws any waiting request.                                                                                                                    |
+| `list_connections` | Lists exposed connections (`id`, `name`, `provider`, `access`, `connected`) without host, port, user, or password.                                                               |
+| `list_objects`     | Lists SQL databases, schemas (PostgreSQL), or tables and views with their kind on the tree's read-only connection after approval.                                                |
+| `describe`         | Describes a SQL table or view: columns (type, nullable, primary key position), foreign keys, and indexes.                                                                        |
+| `await_approval`   | Waits up to ~50 seconds for a pending request in the session and returns its outcome; retries return the same outcome without running again, for the session's last 50 requests. |
 
 SQL query execution, writes and transactions, MongoDB catalog/queries, and MCP skills follow in later updates.

@@ -664,7 +664,7 @@ final class Frame {
    * question, a DML preview, what its console in front asks before a statement or its History, or
    * what the catalog asks there.
    */
-  private static boolean asks(State s, TabGroups.Group<Tab> group) {
+  static boolean asks(State s, TabGroups.Group<Tab> group) {
     return questioned(s, group) != null
         || group.activeTab() instanceof TableTab table
             && (table.preview != null || table.documentDialog != null || table.conditions.open)

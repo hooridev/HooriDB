@@ -252,7 +252,10 @@ class AgentsTest {
     Script.run("""
         window main
         key W control
-        """ + OPENED + """
+        """ + OPENED, app, out);
+    assertTrue(mainTabs.tabs().stream().noneMatch(AgentsTab.class::isInstance), "Ctrl+W closes it");
+    Script.run("""
+        window main
         press #agents
         """ + OPENED, app, out);
     assertEquals(1, mainTabs.tabs().size());
@@ -1028,6 +1031,8 @@ class AgentsTest {
             }
           }""".formatted(session, pg.id()).getBytes(StandardCharsets.UTF_8));
       int req3 = json(runningCall).at(POINTER_REQUEST).intValue();
+      var schemasKey = "schemas " + PG_HOST + "/shop";
+      assertTrue(rig.servers.awaitCall(schemasKey, Duration.ofSeconds(5)), "the read started");
       var cancelRunning =
           s.agents.dispatchPost(s, legacyHeaders, """
           {
@@ -1036,6 +1041,12 @@ class AgentsTest {
             "params": { "requestId": 44 }
           }""".getBytes(StandardCharsets.UTF_8));
       assertEquals(202, cancelRunning.status());
+      // The read ends while its gate is still closed: cancelling stops it, not only its outcome.
+      long until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+      while (!rig.servers.interrupted.contains(schemasKey) && System.nanoTime() < until) {
+        Thread.onSpinWait();
+      }
+      assertTrue(rig.servers.interrupted.contains(schemasKey), "cancel interrupts the read");
       rig.servers.openAll();
       Script.run(AWAIT_FRAME, rig.app, rig.out);
       var out3 = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, req3)));

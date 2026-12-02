@@ -399,7 +399,8 @@ one-line reason unsent. At most one request per session waits or runs, a waiting
 lane, connection or background task and expires after 10 minutes, calls answer within ~50 s with
 their outcome or `pending (request n)` for `await_approval` (whose retries return the same outcome
 once), 2025-11-25 `notifications/cancelled` withdraws a waiting request or cancels a running read,
-and lowering a connection's Agents, Disconnect, a profile change or deletion pauses and revokes it
+and lowering a connection's Agents, Disconnect, a change of where it connects (anything but
+its color or a raised Agents) or deletion pauses and revokes it
 across all sessions, rejecting waiting requests unsent. The Agents tab (at most one, opened or
 raised by the rail's Agents button, the status line and the desktop notification, and not kept across
 restarts) and the status line show

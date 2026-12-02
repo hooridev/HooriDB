@@ -59,6 +59,7 @@ final class Agents {
   private static final String UNKNOWN_CLIENT = "Unknown client";
   private static final String SERVER_OFF_ERROR = "The MCP server is off.";
   private static final String UNKNOWN_SESSION = "Unknown or expired session.";
+  static final int KEPT_REQUESTS = 50; // per agent session, for await_approval
   private static final String STATUS_KEY = "agents"; // the status line item's key
   private static final String UNKNOWN_CONNECTION = "Unknown or unexposed connection.";
   private static final String CONNECTION_BUSY =
@@ -94,7 +95,13 @@ final class Agents {
     int activity;
     final Set<UUID> approvedConnections = new LinkedHashSet<>();
     AgentRequest activeRequest;
-    final Map<Integer, AgentRequest> requests = new LinkedHashMap<>();
+    // Its last requests, for await_approval; older outcomes are let go, so memory stays bounded.
+    final Map<Integer, AgentRequest> requests = new LinkedHashMap<>() {
+      @Override
+      protected boolean removeEldestEntry(Map.Entry<Integer, AgentRequest> eldest) {
+        return size() > KEPT_REQUESTS && eldest.getValue().state == RequestState.DONE;
+      }
+    };
 
     AgentSession(int number, String handle, String client, String transportSessionId, Instant now) {
       this.number = number;
