@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
+import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.execution.Transaction;
@@ -124,5 +125,19 @@ class AgentExecuteTest {
     assertEquals("open", rowsOutcome.json().get("transaction").stringValue());
     assertEquals(2, rowsOutcome.json().get("rowCount").intValue());
     assertTrue(rowsOutcome.json().has("columns"));
+  }
+
+  @Test
+  void collectorKeepsTheServersWarnings() {
+    var collector = new AgentExecute.Collector();
+    var warning = new Message("Data truncated for column 'name' at row 1", "01000", 1265);
+    assertNull(collector.apply(new Portion(
+        List.of(new Result.Count(1)),
+        List.of(warning),
+        false,
+        Duration.ofMillis(3),
+        Transaction.OPEN,
+        false)));
+    assertEquals(List.of(warning), collector.messages());
   }
 }

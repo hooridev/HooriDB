@@ -21,6 +21,7 @@ import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.driver.DriverStore;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.mcp.AgentExecute;
@@ -2520,6 +2521,65 @@ class AgentsTest {
       assertTrue(s.settings.mcpServer(), "the server stays on while the question waits");
       Script.run(OPENED + "press #answer-rollback\n" + AWAIT_FRAME, rig.app, rig.out);
       pumpUntil(rig.app, () -> !s.settings.mcpServer() && s.settings.mcpPort() == null);
+    } finally {
+      closeRig(rig);
+    }
+  }
+
+  @Test
+  void aWritesWarningsShowAndACommitThatRunsAsItsSessionEndsKeepsItsOutcome(@TempDir Path dir)
+      throws Exception {
+    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName(SHOP_PG)
+        .withHost(PG_HOST)
+        .withDatabase("shop")
+        .withUser("secret_pg_user")
+        .withAgentAccess(AgentAccess.READ_WRITE);
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41249), pg);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
+      String insert = "INSERT INTO orders VALUES (1)";
+      String warning = "value too long, cut to fit";
+      rig.servers.statement(insert, List.of(new Result.Count(1)), new Message(warning, "01000", 0));
+
+      // A write that succeeds with the server's warnings says so to the agent and the user.
+      var session = openSession2026(s, "Claude Code");
+      var ex = json(
+          call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), "shop", insert)));
+      Script.run(
+          "press role=button label=\"Agents\"\n" + OPENED + "press #approve-request-"
+              + ex.at(POINTER_REQUEST).intValue() + "\nframe\n" + SETTLE_CONNECT + AWAIT_FRAME,
+          rig.app,
+          rig.out);
+      var exOut = awaitDone(rig, session, ex);
+      assertFalse(exOut.at(POINTER_IS_ERROR).asBoolean(), exOut.toString());
+      assertEquals(warning, exOut.at(POINTER_STRUCTURED + "/warnings/0").stringValue());
+      assertTrue(exOut.at(POINTER_TEXT).stringValue().contains(warning), exOut.toString());
+      var action = s.agents.sessions().getFirst().actions.getLast();
+      assertEquals("OK, 1 warning", action.outcome);
+      assertEquals(warning, action.warnings);
+
+      // A commit that runs as its session ends reports its own outcome, and no rollback.
+      String commitKey = "run " + PG_HOST + " COMMIT";
+      rig.servers.hold(commitKey);
+      var commit = json(call2026(s, McpProtocol.TOOL_COMMIT, connArgs(session, pg.id())));
+      Script.run(
+          OPENED + "press #approve-request-" + commit.at(POINTER_REQUEST).intValue() + "\nframe\n",
+          rig.app,
+          rig.out);
+      assertTrue(rig.servers.awaitCall(commitKey, Duration.ofSeconds(5)), "commit started");
+      call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(session));
+      rig.servers.openAll();
+      pumpUntil(
+          rig.app,
+          () -> s.notices.stream()
+              .anyMatch(n -> n.what().contains("1 statement was committed as its session")));
+      Script.run(AWAIT_FRAME + AWAIT_FRAME, rig.app, rig.out);
+      assertFalse(rig.servers.calls.contains("run " + PG_HOST + " ROLLBACK"));
+      assertTrue(
+          s.notices.stream().noneMatch(n -> n.what().contains("rolled back")),
+          s.notices.toString());
     } finally {
       closeRig(rig);
     }

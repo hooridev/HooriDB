@@ -718,6 +718,11 @@ final class AgentsTab implements Tab {
       var action = session.actions.get(i);
       boolean opened = session.openedAction != null && session.openedAction == action.number;
       list.child(actionRow(s, session, action, opened, t, modal));
+      if (action.warnings != null) {
+        list.child(label(Label.Variant.SMALL, action.warnings)
+            .wrapText()
+            .key("agent-action-warnings-" + session.number + "-" + action.number));
+      }
       if (opened && action.rowsData != null) {
         list.child(actionGrid(s, session, action, t));
       }
@@ -824,6 +829,9 @@ final class AgentsTab implements Tab {
   }
 
   private static Badge.Kind outcomeBadgeKind(String outcome) {
+    if (outcome.endsWith(" warning") || outcome.endsWith(" warnings")) {
+      return Badge.Kind.WARNING;
+    }
     return switch (outcome) {
       case "OK", "Committed", "Rolled back" -> Badge.Kind.SUCCESS;
       case "Truncated", "Rejected", "Cancelled", "Expired", "Timed out", "Withdrawn" ->

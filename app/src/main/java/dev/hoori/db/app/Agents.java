@@ -147,6 +147,7 @@ final class Agents implements Guard.Guarded {
     final Duration duration;
     final Instant at;
     ActionRows rowsData; // kept for the last 20 row-returning actions; null when evicted or none
+    String warnings; // the server's warnings of a statement that ran, one a line, or null
 
     Action(
         int number,
@@ -2312,7 +2313,7 @@ final class Agents implements Guard.Guarded {
         ActionRows rowsData = run.fields() == null || run.fields().isEmpty()
             ? null
             : new ActionRows(run.fields(), run.rows());
-        recordAction(
+        var action = recordAction(
             s,
             req,
             run.outcomeLabel(),
@@ -2321,6 +2322,9 @@ final class Agents implements Guard.Guarded {
             run.truncated(),
             run.duration(),
             rowsData);
+        if (action != null) {
+          action.warnings = run.warnings();
+        }
         finishRequest(s, req, run.result());
       }
     });
@@ -2393,7 +2397,7 @@ final class Agents implements Guard.Guarded {
     recordAction(null, req, outcome, rowCount, affectedRows, truncated, duration, rowsData);
   }
 
-  private void recordAction(
+  private Action recordAction(
       State s,
       AgentRequest req,
       String outcome,
@@ -2403,7 +2407,7 @@ final class Agents implements Guard.Guarded {
       Duration duration,
       ActionRows rowsData) {
     if (!sessions.contains(req.session)) {
-      return;
+      return null;
     }
     String tool = switch (req.kind) {
       case QUERY -> McpProtocol.TOOL_QUERY;
@@ -2433,6 +2437,7 @@ final class Agents implements Guard.Guarded {
         clock.instant(),
         rowsData);
     req.session.addAction(action);
+    return action;
   }
 
   private static String maskedSql(State s, AgentRequest req) {
@@ -2559,7 +2564,9 @@ final class Agents implements Guard.Guarded {
       }
     }
     var active = session.activeRequest;
-    if (active != null) {
+    // A commit that runs ends with its own outcome, which the teardown queued behind it awaits.
+    if (active != null
+        && !(active.kind == RequestKind.COMMIT && active.state == RequestState.RUNNING)) {
       cancelRunningRead(active);
       finishRequest(s, active, McpTools.ToolResult.error(reason));
     }

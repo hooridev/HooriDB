@@ -147,7 +147,8 @@ final class AgentWrites {
       long affectedRows,
       boolean truncated,
       Duration duration,
-      String loss) {
+      String loss,
+      String warnings) { // the server's warnings of a statement that ran, one a line, or null
 
     static ExecuteRun failed(String message, String outcomeLabel, Duration duration) {
       return new ExecuteRun(
@@ -159,6 +160,7 @@ final class AgentWrites {
           -1,
           false,
           duration,
+          null,
           null);
     }
   }
@@ -242,7 +244,11 @@ final class AgentWrites {
     return profile != null && !profile.database().isEmpty() ? profile.database() : "";
   }
 
-  private record Executed(AgentExecute.Outcome outcome, String usedDb) {}
+  private record Executed(AgentExecute.Outcome outcome, String usedDb, List<Message> messages) {
+    Executed(AgentExecute.Outcome outcome, String usedDb) {
+      this(outcome, usedDb, List.of());
+    }
+  }
 
   /**
    * Runs one validated SQL statement on {@code ws}'s writable agent lane with auto-commit off.
@@ -354,7 +360,8 @@ final class AgentWrites {
               failure, tx, took, connectionLost || failure.kind() == Failure.Kind.CONNECTION_LOST),
           currentUsed);
     }
-    return new Executed(collector.finish(tx, took, connectionLost), currentUsed);
+    return new Executed(
+        collector.finish(tx, took, connectionLost), currentUsed, collector.messages());
   }
 
   private static AgentExecute.Outcome ensureManualOnLink(Servers.Link link, long started)
@@ -431,7 +438,7 @@ final class AgentWrites {
     boolean sameLane = ws.laneSession == ranSession;
     var outcome = executed.outcome();
     int earlier = ws.statements.size();
-    var run = toExecuteRun(live, outcome);
+    var run = toExecuteRun(live, outcome, executed.messages());
     if (sameLane) {
       ws.laneUsedDb = executed.usedDb();
       updateAfterExecute(s, ws, maskedStatement, outcome);
@@ -460,7 +467,16 @@ final class AgentWrites {
     var failed =
         ExecuteRun.failed(run.result().text() + " " + loss, run.outcomeLabel(), run.duration());
     return new ExecuteRun(
-        failed.result(), failed.outcomeLabel(), null, null, -1, -1, false, failed.duration(), loss);
+        failed.result(),
+        failed.outcomeLabel(),
+        null,
+        null,
+        -1,
+        -1,
+        false,
+        failed.duration(),
+        loss,
+        null);
   }
 
   private static void updateAfterExecute(
@@ -500,7 +516,11 @@ final class AgentWrites {
     }
   }
 
-  private static ExecuteRun toExecuteRun(Live live, AgentExecute.Outcome outcome) {
+  private static ExecuteRun toExecuteRun(
+      Live live, AgentExecute.Outcome outcome, List<Message> messages) {
+    var warnings = warningTexts(live, messages);
+    String counted = warnings.isEmpty() ? "" : ", " + counted(warnings.size(), "warning");
+    String warningLines = warnings.isEmpty() ? null : String.join("\n", warnings);
     return switch (outcome) {
       case AgentExecute.Outcome.Refused(var msg) ->
         ExecuteRun.failed(msg, "Refused", Duration.ZERO);
@@ -515,20 +535,33 @@ final class AgentWrites {
           var took,
           var _) -> {
         String label = truncated ? "Truncated" : "OK";
+        addWarnings(json, warnings);
         yield new ExecuteRun(
             McpTools.ToolResult.ok(json),
-            label,
+            label + counted,
             fields,
             rows,
             rows.size(),
             -1,
             truncated,
             took,
-            null);
+            null,
+            warningLines);
       }
-      case AgentExecute.Outcome.Count(var affected, var json, var _, var took, var _) ->
-        new ExecuteRun(
-            McpTools.ToolResult.ok(json), "OK", null, null, -1, affected, false, took, null);
+      case AgentExecute.Outcome.Count(var affected, var json, var _, var took, var _) -> {
+        addWarnings(json, warnings);
+        yield new ExecuteRun(
+            McpTools.ToolResult.ok(json),
+            "OK" + counted,
+            null,
+            null,
+            -1,
+            affected,
+            false,
+            took,
+            null,
+            warningLines);
+      }
       case AgentExecute.Outcome.Failed(var failure, var _, var took, var _) -> {
         String label =
             failure.kind() == Failure.Kind.CANCELLED ? OUTCOME_CANCELLED : OUTCOME_FAILED;
@@ -721,6 +754,15 @@ final class AgentWrites {
     }
     if (sameLane) {
       ws.clearTransaction();
+    } else if (ws.laneSession == null) { // its session ended meanwhile, and no one else may hear
+      s.notice(
+          connName,
+          AgentExecute.COMMIT_SQL,
+          "An agent's transaction of "
+              + counted(statementCount, "statement")
+              + " was committed as its session ended.",
+          false,
+          null);
     }
     var json = McpProtocol.newObject()
         .put("committed", true)
@@ -968,7 +1010,6 @@ final class AgentWrites {
       notifyBool(onDone, true);
       return;
     }
-    Consumer<Boolean> done = ok -> tornDown(ws, ok, onDone);
     var live = s.catalog.live(connId);
     String connName = connectionName(s, connId);
     var sql = endSql(s, connId, false);
@@ -984,20 +1025,10 @@ final class AgentWrites {
             finished -> {
               if (settled.compareAndSet(false, true)) {
                 boolean ok = handleCloseRollbackResult(s, connName, live, finished);
-                if (ok && statements > 0) { // the user hears of the writes that ended with it
-                  s.notice(
-                      connName,
-                      AgentExecute.ROLLBACK_SQL,
-                      "An agent's session ended; its open transaction of "
-                          + statements
-                          + (statements == 1 ? " statement" : " statements")
-                          + " was rolled back.",
-                      false,
-                      null);
-                }
+                boolean rolledBack = ok && closeRolledBack(s, connName, finished, statements);
                 closeSession(s, connId, laneSession);
                 s.closed();
-                done.accept(ok);
+                tornDown(ws, ok, rolledBack, onDone);
               }
             },
             error -> {
@@ -1012,21 +1043,47 @@ final class AgentWrites {
                     null);
                 closeSession(s, connId, laneSession);
                 s.closed();
-                done.accept(lost);
+                tornDown(ws, lost, false, onDone);
               }
             });
     s.app.after(TEARDOWN.toSeconds(), () -> {
       if (settled.compareAndSet(false, true)) {
         giveUp(s, connId, connName, laneSession);
-        done.accept(false);
+        tornDown(ws, false, false, onDone);
       }
     });
   }
 
+  // Only a rollback sent and answered rolled back: a commit ahead of it may have ended the
+  // transaction, which its own outcome reports. The user hears of the writes that ended with it.
+  private static boolean closeRolledBack(
+      State s, String connName, Finished finished, int statements) {
+    var portion = finished.portion();
+    if (portion == null || AgentExecute.firstFailure(portion) != null) {
+      return false;
+    }
+    if (statements > 0) {
+      s.notice(
+          connName,
+          AgentExecute.ROLLBACK_SQL,
+          "An agent's session ended; its open transaction of "
+              + counted(statements, "statement")
+              + " was rolled back.",
+          false,
+          null);
+    }
+    return true;
+  }
+
+  private static String counted(int count, String noun) {
+    return count + " " + noun + (count == 1 ? "" : "s");
+  }
+
   // A rollback that waited for the write ends as the teardown's, which took its place.
-  private static void tornDown(WriteSession ws, boolean ok, Consumer<Boolean> onDone) {
+  private static void tornDown(
+      WriteSession ws, boolean ok, boolean rolledBack, Consumer<Boolean> onDone) {
     var outcome = ok
-        ? ended(true)
+        ? ended(rolledBack)
         : new EndRun(
             McpTools.ToolResult.error(
                 "Rolling back the transaction as its write session closed failed; see HooriDB's"
@@ -1152,15 +1209,21 @@ final class AgentWrites {
 
   private static void addWarningsField(
       tools.jackson.databind.node.ObjectNode json, Live live, List<Message> messages) {
-    if (messages.isEmpty()) {
-      return;
-    }
-    var arr = json.putArray(FIELD_WARNINGS);
-    for (var m : messages) {
-      String text = AgentCatalog.safeDetail(live, m.text());
-      if (!text.isEmpty()) {
-        arr.add(text);
-      }
+    addWarnings(json, warningTexts(live, messages));
+  }
+
+  // A statement's warnings, each masked, one withheld still counted.
+  private static List<String> warningTexts(Live live, List<Message> messages) {
+    return messages.stream()
+        .map(m -> AgentCatalog.safeDetail(live, m.text()))
+        .map(text -> text.isEmpty() ? "Server warning." : text)
+        .toList();
+  }
+
+  private static void addWarnings(tools.jackson.databind.node.ObjectNode json, List<String> texts) {
+    if (!texts.isEmpty()) {
+      var arr = json.putArray(FIELD_WARNINGS);
+      texts.forEach(arr::add);
     }
   }
 

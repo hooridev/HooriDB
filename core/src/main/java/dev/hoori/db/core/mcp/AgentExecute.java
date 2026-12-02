@@ -18,6 +18,7 @@ import dev.hoori.db.core.sql.Reads;
 import dev.hoori.db.core.sql.TransactionControl;
 import java.sql.Connection;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -420,6 +421,7 @@ public final class AgentExecute {
   public static final class Collector {
     private final AgentQuery.Builder rows = new AgentQuery.Builder(AgentQuery.DEFAULT_MAX_ROWS);
     private long affectedRows;
+    private final List<Message> messages = new ArrayList<>();
 
     public boolean hasFields() {
       return rows.hasFields();
@@ -441,8 +443,14 @@ public final class AgentExecute {
       return affectedRows;
     }
 
+    /** The server's warnings and notices of every portion fed so far. */
+    public List<Message> messages() {
+      return List.copyOf(messages);
+    }
+
     /** Feeds one {@link Portion}; returns the first {@link Failure} if present, else {@code null}. */
     public Failure apply(Portion portion) {
+      messages.addAll(portion.messages());
       for (var result : portion.results()) {
         switch (result) {
           case Failure f -> {
