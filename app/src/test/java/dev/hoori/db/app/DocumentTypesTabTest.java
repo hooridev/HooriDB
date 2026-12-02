@@ -154,6 +154,24 @@ class DocumentTypesTabTest {
   }
 
   @Test
+  @Timeout(120)
+  void aStopBeforeTheFirstBatchShowsNothingRatherThanNoCollections() throws Exception {
+    var app = app();
+    var gate = c.servers.hold("sample " + ORDERS + " 0");
+    // Its session opens with the sample, and the first batch is held.
+    c.run(app, menu("orders", TYPES) + "await\nframe\nadvance 1\nframe\n");
+    c.run(app, "press role=button label=\"Stop\"\nframe\nadvance 1\nframe\n");
+    gate.countDown();
+    c.run(app, SETTLE + "snap stopped\n");
+    var stopped = c.tree("stopped");
+    assertFalse(stopped.contains("Nothing to declare"), stopped);
+    assertTrue(stopped.contains("\"Stopped\""), stopped);
+    assertTrue(stopped.contains("role=button label=\"Refresh\""), stopped);
+    assertEquals("", text(app));
+    assertFalse(tab(app).busy());
+  }
+
+  @Test
   void theSampleSizeReadsAnewAndIdsCanBeTheDriversObjectId() throws Exception {
     var app = app();
     c.run(app, menu("orders", TYPES) + SETTLE + SETTLE);

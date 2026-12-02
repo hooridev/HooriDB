@@ -331,7 +331,8 @@ final class TypesTab implements Tab {
     sampling = null;
     queue = null;
     stopped = true;
-    found = List.copyOf(declared);
+    // Nothing read yet is not a database without collections: nothing to show, then.
+    found = declared.isEmpty() ? null : List.copyOf(declared);
     written = null;
     // On the lane, after the call that was cancelled, whose sample it may have opened all the
     // same, and before what is asked next at the same priority, as a read anew.
@@ -820,7 +821,10 @@ final class TypesTab implements Tab {
   // How many tables and views, or collections, are declared, in which language.
   private String summary(State s) {
     if (found == null) {
-      return asked != null ? "Reading…" : "";
+      if (asked != null) {
+        return "Reading…";
+      }
+      return stopped ? "Stopped" : "";
     }
     long views = found.stream().filter(x -> x.table().kind().view()).count();
     long tables = found.size() - views;
