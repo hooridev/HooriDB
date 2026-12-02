@@ -1,0 +1,713 @@
+package dev.hoori.db.core.mcp;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * Dual-era MCP protocol dispatcher implementing both {@value #VERSION_2025_11_25} (with {@code
+ * initialize}, {@code Mcp-Session-Id}, {@code ping} and {@code notifications/cancelled}) and
+ * stateless {@value #VERSION_2026_07_28} (with {@code server/discover}, per-request {@code _meta},
+ * mirrored HTTP headers and {@code resultType} envelopes).
+ */
+public final class McpProtocol {
+
+  public static final String VERSION_2026_07_28 = "2026-07-28";
+  public static final String VERSION_2025_11_25 = "2025-11-25";
+  public static final List<String> SUPPORTED_VERSIONS =
+      List.of(VERSION_2026_07_28, VERSION_2025_11_25);
+
+  public static final String TOOL_OPEN_SESSION = "open_session";
+  public static final String TOOL_END_SESSION = "end_session";
+  public static final String TOOL_LIST_CONNECTIONS = "list_connections";
+
+  public static final int PARSE_ERROR = -32700;
+  public static final int INVALID_REQUEST = -32600;
+  public static final int METHOD_NOT_FOUND = -32601;
+  public static final int INVALID_PARAMS = -32602;
+  public static final int INTERNAL_ERROR = -32603;
+  public static final int HEADER_MISMATCH = -32020;
+  public static final int UNSUPPORTED_PROTOCOL_VERSION = -32022;
+
+  public static final String HEADER_PROTOCOL_VERSION = "MCP-Protocol-Version";
+  public static final String HEADER_SESSION_ID = "Mcp-Session-Id";
+  public static final String HEADER_METHOD = "Mcp-Method";
+  public static final String HEADER_NAME = "Mcp-Name";
+
+  public static final String META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion";
+  public static final String META_CLIENT_CAPABILITIES =
+      "io.modelcontextprotocol/clientCapabilities";
+  public static final String META_CLIENT_INFO = "io.modelcontextprotocol/clientInfo";
+  public static final String META_SERVER_INFO = "io.modelcontextprotocol/serverInfo";
+
+  public static final Duration DEFAULT_TRANSPORT_TIMEOUT = Duration.ofMinutes(10);
+
+  private static final String JSONRPC = "jsonrpc";
+  private static final String JSONRPC_VERSION = "2.0";
+  private static final String FIELD_ID = "id";
+  private static final String FIELD_METHOD = "method";
+  private static final String FIELD_PARAMS = "params";
+  private static final String FIELD_RESULT = "result";
+  private static final String FIELD_ERROR = "error";
+  private static final String FIELD_NAME = "name";
+  private static final String FIELD_TYPE = "type";
+  private static final String FIELD_DESCRIPTION = "description";
+  private static final String FIELD_PROPERTIES = "properties";
+  private static final String FIELD_INPUT_SCHEMA = "inputSchema";
+  private static final String FIELD_ADDITIONAL_PROPERTIES = "additionalProperties";
+  private static final String FIELD_TOOLS = "tools";
+  private static final String FIELD_SESSION = "session";
+  private static final String TYPE_OBJECT = "object";
+  private static final String TYPE_STRING = "string";
+  private static final String FIELD_META = "_meta";
+  private static final String FIELD_RESULT_TYPE = "resultType";
+  private static final String RESULT_COMPLETE = "complete";
+  private static final String METHOD_INITIALIZE = "initialize";
+  private static final String METHOD_DISCOVER = "server/discover";
+  private static final String METHOD_PING = "ping";
+  private static final String METHOD_TOOLS_LIST = "tools/list";
+  private static final String METHOD_TOOLS_CALL = "tools/call";
+  private static final String BASE64_PREFIX = "=?base64?";
+  private static final String BASE64_SUFFIX = "?=";
+  private static final String ALLOW_HEADER = "Allow";
+  private static final String SERVER_NAME = "HooriDB";
+  private static final String INSTRUCTIONS =
+      "Call open_session to obtain a session handle before calling session-scoped tools, and"
+          + " end_session when finished. Sessions expire after 10 minutes of inactivity, and up to"
+          + " 4 sessions may be open at once. Call list_connections to see the database connections"
+          + " the user has exposed to agents.";
+
+  private static final SecureRandom RANDOM = new SecureRandom();
+  private static final HexFormat HEX = HexFormat.of();
+
+  private static final JsonMapper MAPPER = JsonMapper.builder()
+      .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+      .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+      .build();
+
+  private static final class TransportSession {
+    final String id;
+    final String clientName;
+    volatile boolean initialized;
+    volatile Instant lastActivity;
+
+    TransportSession(String id, String clientName, Instant now) {
+      this.id = id;
+      this.clientName = clientName;
+      this.lastActivity = now;
+    }
+  }
+
+  private final String serverVersion;
+  private final McpTools tools;
+  private final Clock clock;
+  private final Duration transportTimeout;
+  private final Map<String, TransportSession> transportSessions = new ConcurrentHashMap<>();
+
+  public McpProtocol(String serverVersion, McpTools tools) {
+    this(serverVersion, tools, Clock.systemUTC(), DEFAULT_TRANSPORT_TIMEOUT);
+  }
+
+  public McpProtocol(String serverVersion, McpTools tools, Clock clock, Duration transportTimeout) {
+    this.serverVersion = Objects.requireNonNull(serverVersion, "serverVersion");
+    this.tools = Objects.requireNonNull(tools);
+    this.clock = Objects.requireNonNull(clock, "clock");
+    this.transportTimeout = Objects.requireNonNull(transportTimeout, "transportTimeout");
+  }
+
+  /** Creates a new empty JSON object node using the protocol's mapper. */
+  public static ObjectNode newObject() {
+    return MAPPER.createObjectNode();
+  }
+
+  /** Creates a new empty JSON array node using the protocol's mapper. */
+  public static ArrayNode newArray() {
+    return MAPPER.createArrayNode();
+  }
+
+  /** Parses a JSON payload using the protocol's strict mapper. */
+  public static JsonNode readTree(byte[] bytes) {
+    return MAPPER.readTree(bytes);
+  }
+
+  /** Drops every 2025-11-25 transport session, as when the server stops or regenerates its token. */
+  public void clearTransportSessions() {
+    transportSessions.clear();
+  }
+
+  /** HTTP GET is not supported: HooriDB offers no SSE stream. */
+  public McpResponse handleGet() {
+    return McpResponse.empty(405, Map.of(ALLOW_HEADER, "POST, DELETE"));
+  }
+
+  /**
+   * HTTP DELETE ends a 2025-11-25 transport session (and its agent sessions); under 2026-07-28 it
+   * answers 405 Method Not Allowed.
+   */
+  public McpResponse handleDelete(Map<String, List<String>> headers) {
+    var version = singleHeader(headers, HEADER_PROTOCOL_VERSION);
+    if (VERSION_2026_07_28.equals(version)) {
+      return McpResponse.empty(405, Map.of(ALLOW_HEADER, "POST"));
+    }
+    if (version != null && !VERSION_2025_11_25.equals(version)) {
+      return McpResponse.empty(400);
+    }
+    var sessionId = singleHeader(headers, HEADER_SESSION_ID);
+    if (sessionId == null || sessionId.isEmpty()) {
+      return McpResponse.empty(400);
+    }
+    pruneExpiredTransportSessions();
+    var removed = transportSessions.remove(sessionId);
+    if (removed == null) {
+      return McpResponse.empty(404);
+    }
+    tools.transportSessionEnded(sessionId);
+    return McpResponse.empty(204);
+  }
+
+  /** Handles one HTTP POST carrying a single JSON-RPC 2.0 request or notification. */
+  public McpResponse handlePost(Map<String, List<String>> headers, byte[] body) {
+    JsonNode message;
+    try {
+      message = MAPPER.readTree(body);
+    } catch (JacksonException _) {
+      return errorResponse(400, null, PARSE_ERROR, "Parse error", null);
+    }
+    if (message == null || !message.isObject()) {
+      return errorResponse(400, null, INVALID_REQUEST, "Invalid Request", null);
+    }
+    var validationError = validateEnvelope(message);
+    if (validationError != null) {
+      return validationError;
+    }
+    var method = message.get(FIELD_METHOD).stringValue();
+    var id = message.get(FIELD_ID); // null for notifications
+    var paramsNode = message.get(FIELD_PARAMS);
+    ObjectNode params = paramsNode == null ? MAPPER.createObjectNode() : (ObjectNode) paramsNode;
+    return dispatch(headers, id, method, params);
+  }
+
+  private McpResponse validateEnvelope(JsonNode message) {
+    var rpc = message.get(JSONRPC);
+    if (rpc == null || !rpc.isString() || !JSONRPC_VERSION.equals(rpc.stringValue())) {
+      return errorResponse(
+          400, null, INVALID_REQUEST, "Invalid Request: jsonrpc must be 2.0", null);
+    }
+    var method = message.get(FIELD_METHOD);
+    if (method == null || !method.isString() || method.stringValue().isEmpty()) {
+      return errorResponse(400, null, INVALID_REQUEST, "Invalid Request: missing method", null);
+    }
+    if (message.has(FIELD_ID)) {
+      var id = message.get(FIELD_ID);
+      if (id.isNull() || (!id.isString() && !id.isIntegralNumber())) {
+        return errorResponse(
+            400, null, INVALID_REQUEST, "Invalid Request: id must be a string or integer", null);
+      }
+    }
+    if (message.has(FIELD_PARAMS) && !message.get(FIELD_PARAMS).isObject()) {
+      return errorResponse(
+          400, message.get(FIELD_ID), INVALID_PARAMS, "Invalid params: expected an object", null);
+    }
+    return null;
+  }
+
+  private McpResponse dispatch(
+      Map<String, List<String>> headers, JsonNode id, String method, ObjectNode params) {
+    var sessionId = singleHeader(headers, HEADER_SESSION_ID);
+    var headerVersion = singleHeader(headers, HEADER_PROTOCOL_VERSION);
+    if (METHOD_INITIALIZE.equals(method) && !isModernRequest(headers, method, params)) {
+      return handleInitialize(sessionId, id, params);
+    }
+    if (isModernRequest(headers, method, params)) {
+      return handleModern(headers, id, method, params);
+    }
+    if (sessionId != null) {
+      return handleLegacy(headerVersion, sessionId, id, method, params);
+    }
+    if (headerVersion != null && !VERSION_2025_11_25.equals(headerVersion)) {
+      return unsupportedVersion(id, headerVersion);
+    }
+    return errorResponse(
+        400, id, INVALID_REQUEST, "Missing Mcp-Session-Id header or 2026-07-28 metadata", null);
+  }
+
+  private static boolean isModernRequest(
+      Map<String, List<String>> headers, String method, ObjectNode params) {
+    var meta = params.get(FIELD_META);
+    if (meta != null && meta.isObject() && meta.has(META_PROTOCOL_VERSION)) {
+      return true;
+    }
+    if (METHOD_DISCOVER.equals(method)) {
+      return true;
+    }
+    if (singleHeader(headers, HEADER_METHOD) != null) {
+      return true;
+    }
+    var headerVersion = singleHeader(headers, HEADER_PROTOCOL_VERSION);
+    return VERSION_2026_07_28.equals(headerVersion);
+  }
+
+  private McpResponse handleInitialize(String sessionId, JsonNode id, ObjectNode params) {
+    if (id == null) {
+      return errorResponse(400, null, INVALID_REQUEST, "initialize must be a request", null);
+    }
+    if (sessionId != null) {
+      return errorResponse(
+          400, id, INVALID_REQUEST, "initialize must not carry Mcp-Session-Id", null);
+    }
+    var requested = params.get("protocolVersion");
+    if (requested == null || !requested.isString() || requested.stringValue().isEmpty()) {
+      return errorResponse(400, id, INVALID_PARAMS, "Missing protocolVersion", null);
+    }
+    var clientName = clientNameOf(params.get("clientInfo"));
+    var newSessionId = newSessionId();
+    pruneExpiredTransportSessions();
+    transportSessions.put(
+        newSessionId, new TransportSession(newSessionId, clientName, clock.instant()));
+
+    var result = MAPPER.createObjectNode();
+    result.put("protocolVersion", VERSION_2025_11_25);
+    result.putObject("capabilities").putObject(FIELD_TOOLS);
+    result.set("serverInfo", serverInfo());
+    result.put("instructions", INSTRUCTIONS);
+    return resultResponse(200, Map.of(HEADER_SESSION_ID, newSessionId), id, result);
+  }
+
+  private McpResponse handleLegacy(
+      String headerVersion, String sessionId, JsonNode id, String method, ObjectNode params) {
+    if (headerVersion != null && !VERSION_2025_11_25.equals(headerVersion)) {
+      return errorResponse(
+          400, id, INVALID_PARAMS, "Unsupported MCP-Protocol-Version header", null);
+    }
+    pruneExpiredTransportSessions();
+    var session = transportSessions.get(sessionId);
+    if (session == null) {
+      return McpResponse.empty(404);
+    }
+    session.lastActivity = clock.instant();
+    if (id == null) {
+      return handleLegacyNotification(session, method, params);
+    }
+    return switch (method) {
+      case METHOD_PING -> resultResponse(200, Map.of(), id, MAPPER.createObjectNode());
+      case METHOD_TOOLS_LIST -> resultResponse(200, Map.of(), id, toolsListResult(false));
+      case METHOD_TOOLS_CALL -> handleToolCall(id, params, session.clientName, session.id, false);
+      default -> errorResponse(200, id, METHOD_NOT_FOUND, "Method not found: " + method, null);
+    };
+  }
+
+  private McpResponse handleLegacyNotification(
+      TransportSession session, String method, ObjectNode params) {
+    if ("notifications/initialized".equals(method)) {
+      session.initialized = true;
+    } else if ("notifications/cancelled".equals(method)) {
+      var reqId = params.get("requestId");
+      if (reqId != null && (reqId.isString() || reqId.isIntegralNumber())) {
+        tools.requestCancelled(
+            session.id, reqId.isString() ? reqId.stringValue() : reqId.toString());
+      }
+    }
+    return McpResponse.empty(202);
+  }
+
+  private McpResponse handleModern(
+      Map<String, List<String>> headers, JsonNode id, String method, ObjectNode params) {
+    if (id == null) {
+      return McpResponse.empty(202);
+    }
+    var metaError = validateModernMetaAndHeaders(headers, id, method, params);
+    if (metaError != null) {
+      return metaError;
+    }
+    var meta = params.get(FIELD_META);
+    var clientName = clientNameOf(meta.get(META_CLIENT_INFO));
+    return switch (method) {
+      case METHOD_DISCOVER -> resultResponse(200, Map.of(), id, discoverResult());
+      case METHOD_TOOLS_LIST -> resultResponse(200, Map.of(), id, toolsListResult(true));
+      case METHOD_TOOLS_CALL -> handleToolCall(id, params, clientName, null, true);
+      default -> errorResponse(404, id, METHOD_NOT_FOUND, "Method not found: " + method, null);
+    };
+  }
+
+  private McpResponse validateModernMetaAndHeaders(
+      Map<String, List<String>> headers, JsonNode id, String method, ObjectNode params) {
+    var meta = params.get(FIELD_META);
+    if (meta == null || !meta.isObject()) {
+      return errorResponse(400, id, INVALID_PARAMS, "Missing params._meta", null);
+    }
+    var metaVersionNode = meta.get(META_PROTOCOL_VERSION);
+    if (metaVersionNode == null || !metaVersionNode.isString()) {
+      return errorResponse(
+          400, id, INVALID_PARAMS, "Missing " + META_PROTOCOL_VERSION + " in params._meta", null);
+    }
+    var capsNode = meta.get(META_CLIENT_CAPABILITIES);
+    if (capsNode == null || !capsNode.isObject()) {
+      return errorResponse(
+          400,
+          id,
+          INVALID_PARAMS,
+          "Missing " + META_CLIENT_CAPABILITIES + " in params._meta",
+          null);
+    }
+    var metaVersion = metaVersionNode.stringValue();
+    var headerVersion = singleHeader(headers, HEADER_PROTOCOL_VERSION);
+    if (headerVersion == null || !headerVersion.equals(metaVersion)) {
+      return headerMismatch(
+          id, HEADER_PROTOCOL_VERSION + " header is missing or does not match body");
+    }
+    if (!VERSION_2026_07_28.equals(metaVersion)) {
+      return unsupportedVersion(id, metaVersion);
+    }
+    return validateMirroredHeaders(headers, id, method, params);
+  }
+
+  private McpResponse validateMirroredHeaders(
+      Map<String, List<String>> headers, JsonNode id, String method, ObjectNode params) {
+    var headerMethod = singleHeader(headers, HEADER_METHOD);
+    if (headerMethod == null || !isPlainHeaderValue(headerMethod) || !headerMethod.equals(method)) {
+      return headerMismatch(id, HEADER_METHOD + " header is missing or does not match method");
+    }
+    if (METHOD_TOOLS_CALL.equals(method)) {
+      var nameNode = params.get(FIELD_NAME);
+      if (nameNode != null && nameNode.isString()) {
+        var headerName = singleHeader(headers, HEADER_NAME);
+        if (headerName == null) {
+          return headerMismatch(id, HEADER_NAME + " header is required for " + METHOD_TOOLS_CALL);
+        }
+        var decoded = decodeHeaderValue(headerName);
+        if (decoded == null || !decoded.equals(nameNode.stringValue())) {
+          return headerMismatch(id, HEADER_NAME + " header does not match params.name");
+        }
+      }
+    }
+    return null;
+  }
+
+  private McpResponse handleToolCall(
+      JsonNode id,
+      ObjectNode params,
+      String fallbackClient,
+      String transportSessionId,
+      boolean modern) {
+    var nameNode = params.get(FIELD_NAME);
+    if (nameNode == null || !nameNode.isString() || nameNode.stringValue().isEmpty()) {
+      return errorResponse(200, id, INVALID_PARAMS, "Missing tool name", null);
+    }
+    var argsNode = params.get("arguments");
+    if (argsNode != null && !argsNode.isObject()) {
+      return errorResponse(200, id, INVALID_PARAMS, "Tool arguments must be a JSON object", null);
+    }
+    ObjectNode args = argsNode == null ? MAPPER.createObjectNode() : (ObjectNode) argsNode;
+    var toolName = nameNode.stringValue();
+    McpTools.ToolResult outcome;
+    try {
+      outcome = invokeTool(toolName, args, fallbackClient, transportSessionId);
+    } catch (IllegalArgumentException invalid) {
+      return errorResponse(200, id, INVALID_PARAMS, invalid.getMessage(), null);
+    }
+    if (outcome == null) {
+      return errorResponse(200, id, INVALID_PARAMS, "Unknown tool: " + toolName, null);
+    }
+    return resultResponse(200, Map.of(), id, toolCallResult(outcome, modern));
+  }
+
+  private McpTools.ToolResult invokeTool(
+      String toolName, ObjectNode args, String fallbackClient, String transportSessionId) {
+    return switch (toolName) {
+      case TOOL_OPEN_SESSION -> {
+        var client = optionalString(args, "client");
+        yield tools.openSession(
+            client != null && !client.isBlank() ? client : fallbackClient, transportSessionId);
+      }
+      case TOOL_END_SESSION -> {
+        var session = requiredString(args, FIELD_SESSION);
+        yield tools.endSession(session);
+      }
+      case TOOL_LIST_CONNECTIONS -> tools.listConnections();
+      default -> null;
+    };
+  }
+
+  private static String optionalString(ObjectNode args, String field) {
+    var node = args.get(field);
+    if (node == null || node.isNull()) {
+      return null;
+    }
+    if (!node.isString()) {
+      throw new IllegalArgumentException("Argument '" + field + "' must be a string");
+    }
+    return node.stringValue();
+  }
+
+  private static String requiredString(ObjectNode args, String field) {
+    var value = optionalString(args, field);
+    if (value == null || value.isEmpty()) {
+      throw new IllegalArgumentException("Missing required argument '" + field + "'");
+    }
+    return value;
+  }
+
+  // What server/discover and tools/list give changes with HooriDB's version alone; a client keeps
+  // it
+  // for a minute, for this token only.
+  private static void cacheable(ObjectNode result) {
+    result.put("ttlMs", 60_000);
+    result.put("cacheScope", "private");
+  }
+
+  private ObjectNode discoverResult() {
+    var result = MAPPER.createObjectNode();
+    result.put(FIELD_RESULT_TYPE, RESULT_COMPLETE);
+    cacheable(result);
+    var versions = result.putArray("supportedVersions");
+    SUPPORTED_VERSIONS.forEach(versions::add);
+    result.putObject("capabilities").putObject(FIELD_TOOLS);
+    result.putObject(FIELD_META).set(META_SERVER_INFO, serverInfo());
+    result.put("instructions", INSTRUCTIONS);
+    return result;
+  }
+
+  private ObjectNode toolsListResult(boolean modern) {
+    var result = MAPPER.createObjectNode();
+    if (modern) {
+      result.put(FIELD_RESULT_TYPE, RESULT_COMPLETE);
+      cacheable(result);
+    }
+    var list = result.putArray(FIELD_TOOLS);
+    list.add(openSessionTool());
+    list.add(endSessionTool());
+    list.add(listConnectionsTool());
+    if (modern) {
+      result.putObject(FIELD_META).set(META_SERVER_INFO, serverInfo());
+    }
+    return result;
+  }
+
+  private ObjectNode toolCallResult(McpTools.ToolResult outcome, boolean modern) {
+    var result = MAPPER.createObjectNode();
+    if (modern) {
+      result.put(FIELD_RESULT_TYPE, RESULT_COMPLETE);
+    }
+    var content = result.putArray("content");
+    content.addObject().put(FIELD_TYPE, "text").put("text", outcome.text());
+    if (outcome.structured() != null) {
+      result.set("structuredContent", outcome.structured());
+    }
+    if (outcome.isError()) {
+      result.put("isError", true);
+    }
+    if (modern) {
+      result.putObject(FIELD_META).set(META_SERVER_INFO, serverInfo());
+    }
+    return result;
+  }
+
+  private static ObjectNode openSessionTool() {
+    var tool = MAPPER.createObjectNode();
+    tool.put(FIELD_NAME, TOOL_OPEN_SESSION);
+    tool.put(
+        FIELD_DESCRIPTION,
+        "Opens a HooriDB agent session and returns an opaque session handle to pass to other"
+            + " tools. Sessions expire after 10 minutes with no call, and at most 4 sessions may"
+            + " be open at once.");
+    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
+    schema.put(FIELD_TYPE, TYPE_OBJECT);
+    schema
+        .putObject(FIELD_PROPERTIES)
+        .putObject("client")
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(
+            FIELD_DESCRIPTION,
+            "Optional client name shown to the user in HooriDB (marked as unverified).");
+    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
+    return tool;
+  }
+
+  private static ObjectNode endSessionTool() {
+    var tool = MAPPER.createObjectNode();
+    tool.put(FIELD_NAME, TOOL_END_SESSION);
+    tool.put(FIELD_DESCRIPTION, "Ends an open HooriDB agent session.");
+    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
+    schema.put(FIELD_TYPE, TYPE_OBJECT);
+    schema
+        .putObject(FIELD_PROPERTIES)
+        .putObject(FIELD_SESSION)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(FIELD_DESCRIPTION, "The session handle returned by open_session.");
+    schema.putArray("required").add(FIELD_SESSION);
+    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
+    return tool;
+  }
+
+  private static ObjectNode listConnectionsTool() {
+    var tool = MAPPER.createObjectNode();
+    tool.put(FIELD_NAME, TOOL_LIST_CONNECTIONS);
+    tool.put(
+        FIELD_DESCRIPTION,
+        "Lists the database connections that the user has exposed to AI agents in HooriDB,"
+            + " returning each connection's id, name, provider, access level, and whether it is"
+            + " connected.");
+    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
+    schema.put(FIELD_TYPE, TYPE_OBJECT);
+    schema.putObject(FIELD_PROPERTIES);
+    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
+    return tool;
+  }
+
+  private ObjectNode serverInfo() {
+    return MAPPER.createObjectNode().put(FIELD_NAME, SERVER_NAME).put("version", serverVersion);
+  }
+
+  private McpResponse unsupportedVersion(JsonNode id, String requested) {
+    var data = MAPPER.createObjectNode();
+    var supported = data.putArray("supported");
+    SUPPORTED_VERSIONS.forEach(supported::add);
+    data.put("requested", requested);
+    return errorResponse(
+        400, id, UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version", data);
+  }
+
+  private McpResponse headerMismatch(JsonNode id, String message) {
+    return errorResponse(400, id, HEADER_MISMATCH, message, null);
+  }
+
+  private static McpResponse resultResponse(
+      int status, Map<String, String> extraHeaders, JsonNode id, ObjectNode result) {
+    var envelope = MAPPER.createObjectNode();
+    envelope.put(JSONRPC, JSONRPC_VERSION);
+    envelope.set(FIELD_ID, id);
+    envelope.set(FIELD_RESULT, result);
+    return McpResponse.json(status, extraHeaders, MAPPER.writeValueAsBytes(envelope));
+  }
+
+  private static McpResponse errorResponse(
+      int status, JsonNode id, int code, String message, ObjectNode data) {
+    var envelope = MAPPER.createObjectNode();
+    envelope.put(JSONRPC, JSONRPC_VERSION);
+    if (id != null && !id.isNull()) {
+      envelope.set(FIELD_ID, id);
+    } else {
+      envelope.putNull(FIELD_ID); // JSON-RPC: null where the request's id is not known
+    }
+    var error = envelope.putObject(FIELD_ERROR);
+    error.put("code", code);
+    error.put("message", message);
+    if (data != null) {
+      error.set("data", data);
+    }
+    return McpResponse.json(status, MAPPER.writeValueAsBytes(envelope));
+  }
+
+  private void pruneExpiredTransportSessions() {
+    var cutoff = clock.instant().minus(transportTimeout);
+    for (var entry : transportSessions.entrySet()) {
+      if (!entry.getValue().lastActivity.isAfter(cutoff)
+          && transportSessions.remove(entry.getKey(), entry.getValue())) {
+        tools.transportSessionEnded(entry.getKey());
+      }
+    }
+  }
+
+  private static String clientNameOf(JsonNode clientInfo) {
+    if (clientInfo != null && clientInfo.isObject()) {
+      var name = clientInfo.get(FIELD_NAME);
+      if (name != null && name.isString() && !name.stringValue().isBlank()) {
+        return name.stringValue();
+      }
+    }
+    return null;
+  }
+
+  private static String newSessionId() {
+    var bytes = new byte[16];
+    RANDOM.nextBytes(bytes);
+    return HEX.formatHex(bytes);
+  }
+
+  /** Returns the single value of a header (case-insensitive name), or null if absent or repeated. */
+  static String singleHeader(Map<String, List<String>> headers, String name) {
+    if (headers == null) {
+      return null;
+    }
+    String found = null;
+    for (var entry : headers.entrySet()) {
+      if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) {
+        var values = entry.getValue();
+        if (values == null || values.isEmpty()) {
+          continue;
+        }
+        if (values.size() > 1 || found != null) {
+          return null;
+        }
+        found = values.getFirst();
+      }
+    }
+    return found;
+  }
+
+  /**
+   * Decodes a mirrored header value per MCP 2026-07-28 (plain ASCII or {@code =?base64?...?=});
+   * returns {@code null} when the value contains invalid characters or invalid Base64/UTF-8.
+   */
+  static String decodeHeaderValue(String raw) {
+    if (raw.startsWith(BASE64_PREFIX) && raw.endsWith(BASE64_SUFFIX)) {
+      if (raw.length() < BASE64_PREFIX.length() + BASE64_SUFFIX.length()) {
+        return null; // the markers overlap: neither Base64 nor a plain name
+      }
+      var encoded = raw.substring(BASE64_PREFIX.length(), raw.length() - BASE64_SUFFIX.length());
+      byte[] decoded;
+      try {
+        decoded = Base64.getDecoder().decode(encoded);
+      } catch (IllegalArgumentException _) {
+        return null;
+      }
+      try {
+        return StandardCharsets.UTF_8
+            .newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(decoded))
+            .toString();
+      } catch (CharacterCodingException _) {
+        return null;
+      }
+    }
+    return isPlainHeaderValue(raw) ? raw : null;
+  }
+
+  private static boolean isPlainHeaderValue(String value) {
+    if (value.isEmpty()) {
+      return false;
+    }
+    char first = value.charAt(0);
+    char last = value.charAt(value.length() - 1);
+    if (first == ' ' || first == '\t' || last == ' ' || last == '\t') {
+      return false;
+    }
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (c != ' ' && c != '\t' && (c < 0x21 || c > 0x7E)) {
+        return false;
+      }
+    }
+    return true;
+  }
+}

@@ -18,6 +18,7 @@ Files kept in this folder:
 | `consoles.json`  | Open consoles (their connection, selected database, and text) and open workspace query tabs (their query id and last target connection; query text stays in `workspace.json`).                                                                                                     |
 | `history.json`   | Statements run from consoles (up to 1,000 per connection).                                                                                                                                                                                                                         |
 | `updates.json`   | Update channel (`stable` or `nightly`) and update state.                                                                                                                                                                                                                           |
+| `mcp-token`      | 256-bit bearer token for the local MCP server (created when the server is enabled or regenerated; checked for owner-only permissions before listening).                                                                                                                            |
 
 On Linux, HooriDB writes these files with owner-only permissions (`rw-------`), because console text, history, and workspace queries can contain sensitive values. If HooriDB cannot understand one of these files, it saves a copy as `<filename>.unreadable` before replacing it.
 

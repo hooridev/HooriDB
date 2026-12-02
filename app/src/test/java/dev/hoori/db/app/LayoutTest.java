@@ -108,9 +108,9 @@ class LayoutTest {
     assertEquals(app.state().sidebar.value(), saved.sidebar());
     assertNotEquals(State.DEFAULT_SIDEBAR.value(), saved.sidebar());
     assertEquals(Boolean.TRUE, saved.logOpen());
-    assertEquals(app.state().logPanel.split.value(), saved.logHeight());
+    assertEquals(app.state().statements.panel.split.value(), saved.logHeight());
     assertNotEquals(LogPanel.SPLIT.value(), saved.logHeight());
-    assertEquals(app.state().logPanel.detail.value(), saved.logDetail());
+    assertEquals(app.state().statements.panel.detail.value(), saved.logDetail());
     assertNotEquals(LogPanel.DETAIL_SHARE.value(), saved.logDetail());
 
     // A new app on the same folder opens with the same sidebar width and statement log layout.
@@ -172,7 +172,7 @@ class LayoutTest {
     Files.createDirectories(file);
     var broken = c.restarted();
     assertEquals(State.DEFAULT_SIDEBAR, broken.state().sidebar);
-    assertFalse(broken.state().logPanel.open);
+    assertFalse(broken.state().statements.panel.open);
 
     c.run(broken, START + resize("Resize Catalog", "ArrowRight", 3) + TOGGLE + SAVED);
     assertTrue(broken.state().notices.isEmpty(), broken.state().notices.toString());

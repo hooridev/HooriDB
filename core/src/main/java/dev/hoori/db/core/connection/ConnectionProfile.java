@@ -39,7 +39,8 @@ public record ConnectionProfile(
     String driverVersion,
     boolean readOnly,
     boolean srv,
-    String authDatabase)
+    String authDatabase,
+    AgentAccess agentAccess)
     implements Workspace.Entry {
 
   private static final Pattern LABEL = Pattern.compile("\\w([\\w-]{0,61}\\w)?");
@@ -55,6 +56,10 @@ public record ConnectionProfile(
     Objects.requireNonNull(user, "user");
     Objects.requireNonNull(tls, "tls");
     Objects.requireNonNull(authDatabase, "authDatabase");
+    Objects.requireNonNull(agentAccess, "agentAccess");
+    if (readOnly && agentAccess == AgentAccess.READ_WRITE) {
+      agentAccess = AgentAccess.READ_ONLY;
+    }
     if (driverVersion != null && !Maven.isVersion(driverVersion)) {
       throw new IllegalArgumentException("Not a driver version");
     }
@@ -130,7 +135,8 @@ public record ConnectionProfile(
         null,
         false,
         false,
-        "");
+        "",
+        AgentAccess.OFF);
   }
 
   /**
@@ -271,7 +277,8 @@ public record ConnectionProfile(
         driverVersion,
         readOnly,
         srv,
-        authDatabase);
+        authDatabase,
+        agentAccess);
   }
 
   public ConnectionProfile withProvider(Provider provider) {
@@ -288,7 +295,8 @@ public record ConnectionProfile(
         driverVersion,
         readOnly,
         srv,
-        authDatabase);
+        authDatabase,
+        agentAccess);
   }
 
   public ConnectionProfile withHost(String host) {
@@ -305,7 +313,8 @@ public record ConnectionProfile(
         driverVersion,
         readOnly,
         srv,
-        authDatabase);
+        authDatabase,
+        agentAccess);
   }
 
   public ConnectionProfile withPort(int port) {
@@ -322,7 +331,8 @@ public record ConnectionProfile(
         driverVersion,
         readOnly,
         srv,
-        authDatabase);
+        authDatabase,
+        agentAccess);
   }
 
   public ConnectionProfile withDatabase(String database) {
@@ -339,7 +349,8 @@ public record ConnectionProfile(
         driverVersion,
         readOnly,
         srv,
-        authDatabase);
+        authDatabase,
+        agentAccess);
   }
 
   public ConnectionProfile withUser(String user) {
@@ -356,7 +367,8 @@ public record ConnectionProfile(
         driverVersion,
         readOnly,
         srv,
-        authDatabase);
+        authDatabase,
+        agentAccess);
   }
 
   public ConnectionProfile withTls(Tls tls) {
@@ -373,7 +385,8 @@ public record ConnectionProfile(
         driverVersion,
         readOnly,
         srv,
-        authDatabase);
+        authDatabase,
+        agentAccess);
   }
 
   public ConnectionProfile withColor(Color color) {
@@ -390,7 +403,8 @@ public record ConnectionProfile(
         driverVersion,
         readOnly,
         srv,
-        authDatabase);
+        authDatabase,
+        agentAccess);
   }
 
   public ConnectionProfile withDriverVersion(String driverVersion) {
@@ -407,7 +421,8 @@ public record ConnectionProfile(
         driverVersion,
         readOnly,
         srv,
-        authDatabase);
+        authDatabase,
+        agentAccess);
   }
 
   public ConnectionProfile withReadOnly(boolean readOnly) {
@@ -424,7 +439,8 @@ public record ConnectionProfile(
         driverVersion,
         readOnly,
         srv,
-        authDatabase);
+        authDatabase,
+        agentAccess);
   }
 
   public ConnectionProfile withSrv(boolean srv) {
@@ -441,7 +457,8 @@ public record ConnectionProfile(
         driverVersion,
         readOnly,
         srv,
-        authDatabase);
+        authDatabase,
+        agentAccess);
   }
 
   public ConnectionProfile withAuthDatabase(String authDatabase) {
@@ -458,6 +475,25 @@ public record ConnectionProfile(
         driverVersion,
         readOnly,
         srv,
-        authDatabase);
+        authDatabase,
+        agentAccess);
+  }
+
+  public ConnectionProfile withAgentAccess(AgentAccess agentAccess) {
+    return new ConnectionProfile(
+        id,
+        name,
+        provider,
+        host,
+        port,
+        database,
+        user,
+        tls,
+        color,
+        driverVersion,
+        readOnly,
+        srv,
+        authDatabase,
+        agentAccess);
   }
 }

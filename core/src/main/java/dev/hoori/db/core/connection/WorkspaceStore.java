@@ -53,6 +53,8 @@ public final class WorkspaceStore {
 
   // The names of the file's fields that more than one place reads or writes.
   private static final String KIND = "kind";
+  private static final String READ_ONLY_FIELD = "readOnly";
+  private static final String AGENTS_READ_ONLY = "readOnly"; // Agents: Read only
   private static final String ID = "id";
   private static final String NAME = "name";
   private static final String ENTRIES = "entries";
@@ -62,6 +64,7 @@ public final class WorkspaceStore {
   private static final String DIAGRAM = "diagram";
   private static final String COLOR = "color";
   private static final String DRIVER_VERSION = "driverVersion";
+  private static final String AGENTS = "agents";
   private static final String DATABASE = "database";
   private static final String SCHEMA = "schema";
   private static final String TABLE = "table";
@@ -212,9 +215,10 @@ public final class WorkspaceStore {
         tls(in, node, where),
         color(in, node, where),
         driverVersion(in, node, where),
-        optionalBool(in, node, where, "readOnly"),
+        optionalBool(in, node, where, READ_ONLY_FIELD),
         optionalBool(in, node, where, "srv"),
-        optionalText(in, node, where, "authDatabase"));
+        optionalText(in, node, where, "authDatabase"),
+        agentAccess(in, node, where));
   }
 
   private static Workspace.Diagram diagram(JsonFile in, JsonNode node, String where, UUID id)
@@ -395,13 +399,16 @@ public final class WorkspaceStore {
     }
     // Left out where it may write, as in a file from before there was the choice.
     if (profile.readOnly()) {
-      object.put("readOnly", true);
+      object.put(READ_ONLY_FIELD, true);
     }
     if (profile.srv()) {
       object.put("srv", true);
     }
     if (!profile.authDatabase().isEmpty()) {
       object.put("authDatabase", profile.authDatabase());
+    }
+    if (profile.agentAccess() != AgentAccess.OFF) {
+      object.put(AGENTS, stored(profile.agentAccess()));
     }
   }
 
@@ -480,6 +487,30 @@ public final class WorkspaceStore {
       throw in.unreadable("in " + where + ", \"driverVersion\" is not a version HooriDB accepts");
     }
     return value;
+  }
+
+  // Left out for off, as in a file written before agents could use a connection.
+  private static AgentAccess agentAccess(JsonFile in, JsonNode profile, String where)
+      throws UnreadableException {
+    if (profile.get(AGENTS) == null) {
+      return AgentAccess.OFF;
+    }
+    return choice(
+        in,
+        profile,
+        where,
+        AGENTS,
+        AgentAccess.values(),
+        WorkspaceStore::stored,
+        "\"off\", \"readOnly\" or \"readWrite\"");
+  }
+
+  private static String stored(AgentAccess access) {
+    return switch (access) {
+      case OFF -> "off";
+      case READ_ONLY -> AGENTS_READ_ONLY;
+      case READ_WRITE -> "readWrite";
+    };
   }
 
   // The names in the file, spelled out so that renaming a constant cannot change it.

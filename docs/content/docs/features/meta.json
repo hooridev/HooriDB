@@ -23,6 +23,7 @@
     "server-monitor",
     "statement-log",
     "drivers",
-    "mongodb"
+    "mongodb",
+    "agents"
   ]
 }

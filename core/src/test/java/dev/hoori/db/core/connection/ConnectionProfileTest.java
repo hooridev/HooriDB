@@ -70,7 +70,8 @@ class ConnectionProfileTest {
             null,
             false,
             false,
-            ""),
+            "",
+            AgentAccess.OFF),
         q);
     assertEquals(null, p.color());
     assertEquals("", p.name());
@@ -82,9 +83,35 @@ class ConnectionProfileTest {
   void equalFieldsAreEqual() {
     var id = UUID.randomUUID();
     var a = new ConnectionProfile(
-        id, "n", Provider.POSTGRESQL, "h", 1, "d", "u", Tls.OFF, null, null, false, false, "");
+        id,
+        "n",
+        Provider.POSTGRESQL,
+        "h",
+        1,
+        "d",
+        "u",
+        Tls.OFF,
+        null,
+        null,
+        false,
+        false,
+        "",
+        AgentAccess.OFF);
     var b = new ConnectionProfile(
-        id, "n", Provider.POSTGRESQL, "h", 1, "d", "u", Tls.OFF, null, null, false, false, "");
+        id,
+        "n",
+        Provider.POSTGRESQL,
+        "h",
+        1,
+        "d",
+        "u",
+        Tls.OFF,
+        null,
+        null,
+        false,
+        false,
+        "",
+        AgentAccess.OFF);
     assertEquals(a, b);
     assertEquals(a.hashCode(), b.hashCode());
     assertNotEquals(a, b.withUser("v"));
@@ -93,6 +120,24 @@ class ConnectionProfileTest {
     assertNotEquals(a, b.withReadOnly(true));
     assertNotEquals(a, b.withSrv(true));
     assertNotEquals(a, b.withAuthDatabase("shop"));
+    assertNotEquals(a, b.withAgentAccess(AgentAccess.READ_ONLY));
+  }
+
+  @Test
+  void readOnlyClampsAgentAccessToAtMostReadOnly() {
+    var writable =
+        ConnectionProfile.of(Provider.POSTGRESQL).withAgentAccess(AgentAccess.READ_WRITE);
+    assertEquals(AgentAccess.READ_WRITE, writable.agentAccess());
+    assertEquals(AgentAccess.READ_ONLY, writable.withReadOnly(true).agentAccess());
+    assertEquals(
+        AgentAccess.READ_ONLY,
+        ConnectionProfile.of(Provider.POSTGRESQL)
+            .withReadOnly(true)
+            .withAgentAccess(AgentAccess.READ_WRITE)
+            .agentAccess());
+    assertEquals(
+        AgentAccess.OFF,
+        ConnectionProfile.of(Provider.POSTGRESQL).withReadOnly(true).agentAccess());
   }
 
   @Test

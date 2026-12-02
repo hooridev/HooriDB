@@ -1,0 +1,30 @@
+---
+title: Agents (MCP)
+description: Connect AI agents such as Claude Code to HooriDB over a local MCP server.
+---
+
+HooriDB includes a built-in Model Context Protocol (MCP) server over Streamable HTTP on `127.0.0.1` so AI agents can work with connections you explicitly expose.
+
+The MCP server is **off by default**, and every connection starts with **Agents** set to **Off**. Only connections you opt in are visible to agents.
+
+## Turn on the MCP server
+
+1. Open **Settings** (**File > Settings…** or `Ctrl+,`) and select **Agents**.
+2. Turn on **MCP server**. HooriDB picks a free local port on `127.0.0.1` once and keeps it in `settings.json`, and creates a 256-bit bearer token in an owner-only `mcp-token` file beside your workspace.
+3. For each connection you want an agent to see, edit the connection and set **Agents** to **Read only** or **Read and write** (read-only connections allow at most **Read only**).
+
+## Add HooriDB to Claude Code
+
+In **Settings > Agents**, press **Copy command** under **Claude Code** and run it in a terminal:
+
+```sh
+claude mcp add --transport http hooridb http://127.0.0.1:<port>/mcp --header "Authorization: Bearer <token>"
+```
+
+The Settings page displays `<token>` as a placeholder and copies the real token to your clipboard. A JSON configuration snippet is provided right below it for other MCP clients.
+
+Use **Regenerate** to replace the token and end every open agent session. The **Agents** panel on the left rail shows the server's state and active agent sessions (with client names marked as unverified) and lets you end any session.
+
+## Available tools
+
+Today, the MCP server exposes session and connection discovery tools (`open_session`, `end_session`, and `list_connections`, which returns only exposed connections without host, port, user, or password). The data tools — approvals, schema browsing, queries, and writes — follow in later updates.

@@ -37,6 +37,7 @@ import com.rethinkj.ui.kit.Select;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
+import dev.hoori.db.core.connection.AgentAccess;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.ConnectionString;
@@ -86,6 +87,8 @@ final class ConnectionDialog {
       Part.of(ConnectionProfile::srv, ConnectionProfile::withSrv);
   static final Part<ConnectionProfile, String> AUTH_DATABASE =
       Part.of(ConnectionProfile::authDatabase, ConnectionProfile::withAuthDatabase);
+  static final Part<ConnectionProfile, AgentAccess> AGENT_ACCESS =
+      Part.of(ConnectionProfile::agentAccess, ConnectionProfile::withAgentAccess);
 
   private static final List<Provider> PROVIDERS = List.of(Provider.values());
 
@@ -110,6 +113,7 @@ final class ConnectionDialog {
   private final Guard.Act act = new Guard.Act("save", this);
   Over over = Over.NONE;
   final Menu.State tlsMenu = new Menu.State();
+  final Menu.State agentsMenu = new Menu.State();
   final Popover.State colorPopover = new Popover.State();
   final ComboBox.State providerBox = new ComboBox.State();
   final ComboBox.State versionBox = new ComboBox.State();
@@ -535,10 +539,14 @@ final class ConnectionDialog {
     s.put(profile);
   }
 
-  /** Whether saving the profile ends its consoles' sessions: a change but of the color. */
+  /** Whether saving the profile ends its consoles' sessions: a change other than color or agents. */
   private static boolean ends(State s, ConnectionProfile profile) {
     var before = s.profile(profile.id());
-    return before != null && !before.withColor(profile.color()).equals(profile);
+    return before != null
+        && !before
+            .withColor(profile.color())
+            .withAgentAccess(profile.agentAccess())
+            .equals(profile);
   }
 
   /** Cancel and Escape: closes, after asking when there are changes. */
@@ -1038,16 +1046,39 @@ final class ConnectionDialog {
             .error(or(error(problems, ConnectionProfile.Field.PORT), probe.error(Probe.At.PORT))));
   }
 
-  /** Read-only, with what it keeps from the server. */
+  /** Read-only and Agents access on one row so the help text keeps its full width. */
   private Form.Field readOnlyField(boolean open) {
+    Theme t = Theme.CURRENT.get();
     var p = editing.value();
-    return field(
-            "Access",
-            checkbox(
-                    Prop.of(
-                        () -> p.readOnly(), open ? v -> editing.at(READ_ONLY).set(v) : null),
-                    "Read-only")
-                .key("read-only"))
+    var choices = p.readOnly()
+        ? List.of(AgentAccess.OFF, AgentAccess.READ_ONLY)
+        : List.of(AgentAccess.values());
+    El agents = Select.select(
+            choices,
+            p.agentAccess(),
+            ConnectionDialog::agentAccessLabel,
+            agentsMenu,
+            open ? v -> editing.at(AGENT_ACCESS).set(v) : null)
+        .key("agents")
+        .label("Agents")
+        .grow(1);
+    El controls = row()
+        .wFull()
+        .gap(t.space().m())
+        .align(Style.Align.CENTER)
+        .child(checkbox(
+                Prop.of(() -> p.readOnly(), open ? v -> editing.at(READ_ONLY).set(v) : null),
+                "Read-only")
+            .key("read-only")
+            .shrink(0))
+        .child(row()
+            .grow(1)
+            .minSize(0, 0)
+            .gap(t.space().s())
+            .align(Style.Align.CENTER)
+            .child(label(Label.Variant.MUTED, "Agents").shrink(0))
+            .child(agents));
+    return field("Access", controls)
         .help(
             switch (p.provider().traits()) {
               case Dialect _ ->
@@ -1055,6 +1086,14 @@ final class ConnectionDialog {
               case DocumentDialect _ ->
                 "Only read commands are sent; inserts, updates and deletes are refused.";
             });
+  }
+
+  private static String agentAccessLabel(AgentAccess access) {
+    return switch (access) {
+      case OFF -> "Off";
+      case READ_ONLY -> "Read only";
+      case READ_WRITE -> "Read and write";
+    };
   }
 
   /** Who logs in: the auth database only for a server of documents. */

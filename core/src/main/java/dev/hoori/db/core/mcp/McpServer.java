@@ -1,0 +1,344 @@
+package dev.hoori.db.core.mcp;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
+
+/**
+ * Local MCP Streamable HTTP server bound strictly to {@code 127.0.0.1} on path {@value #PATH}.
+ * Handlers run on virtual threads and enforce Host/Origin (403), bearer token (401), Content-Type
+ * (415), body size limit of 1 MiB counted as read (413), body read timeout of 10 s (408), and at
+ * most 16 concurrent requests.
+ */
+public final class McpServer {
+
+  public static final String PATH = "/mcp";
+  public static final int MAX_BODY_BYTES = 1 << 20; // 1 MiB
+  public static final int MAX_CONCURRENT = 16;
+  public static final long BODY_READ_TIMEOUT_MILLIS = 10_000L;
+
+  private static final String HEADER_HOST = "Host";
+  private static final String HEADER_ORIGIN = "Origin";
+  private static final String HEADER_AUTHORIZATION = "Authorization";
+  private static final String HEADER_CONTENT_TYPE = "Content-Type";
+  private static final String HEADER_CONTENT_LENGTH = "Content-Length";
+  private static final String HEADER_CONNECTION = "Connection";
+  private static final String CONNECTION_CLOSE = "close";
+
+  /** Factory seam so tests and {@code --script} runs never open a real socket unless asked. */
+  @FunctionalInterface
+  public interface Starter {
+    Handle start(int port, Supplier<String> token, McpProtocol protocol) throws IOException;
+  }
+
+  /** A listening MCP server bound to a concrete loopback port. */
+  public interface Handle extends AutoCloseable {
+    int port();
+
+    @Override
+    void close();
+  }
+
+  // The token a request was let in with, for the calls it makes, which check it is still the one.
+  private static final ScopedValue<String> CREDENTIAL = ScopedValue.newInstance();
+
+  /** The token the request on this thread was let in with, or null outside a request. */
+  public static String credential() {
+    return CREDENTIAL.isBound() ? CREDENTIAL.get() : null; // orElse takes no null
+  }
+
+  private sealed interface BodyRead {
+    record Ok(ByteBuffer bytes) implements BodyRead {}
+
+    record TooLarge() implements BodyRead {}
+
+    record TimedOut() implements BodyRead {}
+
+    record Failed() implements BodyRead {}
+  }
+
+  private final HttpServer server;
+  private final ExecutorService executor; // handlers and body readers, each a virtual thread
+  private final Semaphore concurrency;
+  private final int boundPort;
+  private final Supplier<String> token;
+  private final McpProtocol protocol;
+  private final long bodyReadTimeoutMillis;
+
+  private McpServer(
+      HttpServer server,
+      ExecutorService executor,
+      int maxConcurrent,
+      int boundPort,
+      Supplier<String> token,
+      McpProtocol protocol,
+      long bodyReadTimeoutMillis) {
+    this.server = server;
+    this.executor = executor;
+    this.concurrency = new Semaphore(maxConcurrent);
+    this.boundPort = boundPort;
+    this.token = token;
+    this.protocol = protocol;
+    this.bodyReadTimeoutMillis = bodyReadTimeoutMillis;
+  }
+
+  /** Starts a real MCP server on {@code 127.0.0.1:<port>} (or a free port when {@code port == 0}). */
+  public static Handle start(int port, Supplier<String> token, McpProtocol protocol)
+      throws IOException {
+    return start(port, token, protocol, MAX_CONCURRENT, BODY_READ_TIMEOUT_MILLIS);
+  }
+
+  /** Package-private overload for tests that verify concurrency or body read timeouts quickly. */
+  static Handle start(
+      int port,
+      Supplier<String> token,
+      McpProtocol protocol,
+      int maxConcurrent,
+      long bodyReadTimeoutMillis)
+      throws IOException {
+    Objects.requireNonNull(token, "token");
+    Objects.requireNonNull(protocol, "protocol");
+    var loopback = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
+    var http = HttpServer.create(new InetSocketAddress(loopback, port), 0);
+    int bound = http.getAddress().getPort();
+    var executor = Executors.newVirtualThreadPerTaskExecutor();
+    var mcp =
+        new McpServer(http, executor, maxConcurrent, bound, token, protocol, bodyReadTimeoutMillis);
+    http.setExecutor(executor);
+    http.createContext("/", mcp::handle);
+    http.start();
+    return new Handle() {
+      @Override
+      public int port() {
+        return bound;
+      }
+
+      @Override
+      public void close() {
+        mcp.stop();
+      }
+    };
+  }
+
+  private void stop() {
+    server.stop(0);
+    executor.shutdownNow();
+  }
+
+  private void handle(HttpExchange exchange) throws IOException {
+    if (!concurrency.tryAcquire()) {
+      try {
+        exchange.getResponseHeaders().set("Retry-After", "1");
+        send(exchange, McpResponse.empty(503));
+      } finally {
+        exchange.close();
+      }
+      return;
+    }
+    try {
+      var response = route(exchange);
+      if (response != null) {
+        send(exchange, response);
+      }
+    } finally {
+      exchange.close();
+      concurrency.release();
+    }
+  }
+
+  private McpResponse route(HttpExchange exchange) {
+    var headers = exchange.getRequestHeaders();
+    if (!validHostAndOrigin(headers)) {
+      return McpResponse.empty(403);
+    }
+    if (!PATH.equals(exchange.getRequestURI().getPath())) {
+      return McpResponse.empty(404);
+    }
+    var current = token.get(); // one token for the check and for the calls it lets in
+    if (!authorized(headers, current)) {
+      return McpResponse.empty(401, Map.of("WWW-Authenticate", "Bearer"));
+    }
+    var method = exchange.getRequestMethod();
+    if ("GET".equals(method)) {
+      return protocol.handleGet();
+    }
+    if ("DELETE".equals(method)) {
+      return ScopedValue.where(CREDENTIAL, current).call(() -> protocol.handleDelete(headers));
+    }
+    if (!"POST".equals(method)) {
+      return McpResponse.empty(405, Map.of("Allow", "POST, DELETE"));
+    }
+    return handlePost(exchange, headers);
+  }
+
+  private McpResponse handlePost(HttpExchange exchange, Map<String, List<String>> headers) {
+    if (!validJsonContentType(headers)) {
+      return McpResponse.empty(415);
+    }
+    if (contentLengthExceedsLimit(headers)) {
+      return McpResponse.empty(413, Map.of(HEADER_CONNECTION, CONNECTION_CLOSE));
+    }
+    return switch (readBodyBounded(exchange)) {
+      // The token again: it may have been regenerated while the body was read.
+      case BodyRead.Ok(var bytes) -> dispatch(headers, bytes.array());
+      case BodyRead.TooLarge _ ->
+        McpResponse.empty(413, Map.of(HEADER_CONNECTION, CONNECTION_CLOSE));
+      case BodyRead.TimedOut _ ->
+        McpResponse.empty(408, Map.of(HEADER_CONNECTION, CONNECTION_CLOSE));
+      case BodyRead.Failed _ -> McpResponse.empty(400, Map.of(HEADER_CONNECTION, CONNECTION_CLOSE));
+    };
+  }
+
+  // The token again, as it may have been regenerated while the body was read; the calls of the
+  // request carry the one it was let in with.
+  private McpResponse dispatch(Map<String, List<String>> headers, byte[] bytes) {
+    var current = token.get();
+    if (!authorized(headers, current)) {
+      return McpResponse.empty(401, Map.of("WWW-Authenticate", "Bearer"));
+    }
+    return ScopedValue.where(CREDENTIAL, current).call(() -> protocol.handlePost(headers, bytes));
+  }
+
+  private boolean validHostAndOrigin(Map<String, List<String>> headers) {
+    if (hasHeader(headers, HEADER_ORIGIN)) {
+      return false;
+    }
+    var host = McpProtocol.singleHeader(headers, HEADER_HOST);
+    if (host == null) {
+      return false;
+    }
+    var normalized = host.toLowerCase(Locale.ROOT);
+    return normalized.equals("127.0.0.1:" + boundPort)
+        || normalized.equals("localhost:" + boundPort);
+  }
+
+  private static boolean authorized(Map<String, List<String>> headers, String expected) {
+    var auth = McpProtocol.singleHeader(headers, HEADER_AUTHORIZATION);
+    if (auth == null || auth.length() <= 7) {
+      return false;
+    }
+    if (!auth.substring(0, 7).equalsIgnoreCase("Bearer ")) {
+      return false;
+    }
+    return TokenStore.matches(expected, auth.substring(7));
+  }
+
+  private static boolean validJsonContentType(Map<String, List<String>> headers) {
+    var raw = McpProtocol.singleHeader(headers, HEADER_CONTENT_TYPE);
+    if (raw == null) {
+      return false;
+    }
+    var parts = raw.split(";", -1); // keeps an empty media type, refused below
+    var mediaType = parts[0].strip().toLowerCase(Locale.ROOT);
+    if (!"application/json".equals(mediaType)) {
+      return false;
+    }
+    for (int i = 1; i < parts.length; i++) {
+      var param = parts[i].strip();
+      int eq = param.indexOf('=');
+      if (eq > 0 && "charset".equalsIgnoreCase(param.substring(0, eq).strip())) {
+        var charset = unquote(param.substring(eq + 1).strip());
+        if (!"utf-8".equalsIgnoreCase(charset)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private static String unquote(String value) {
+    if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+      return value.substring(1, value.length() - 1);
+    }
+    return value;
+  }
+
+  private static boolean contentLengthExceedsLimit(Map<String, List<String>> headers) {
+    var raw = McpProtocol.singleHeader(headers, HEADER_CONTENT_LENGTH);
+    if (raw == null) {
+      return false;
+    }
+    try {
+      return Long.parseLong(raw.strip()) > MAX_BODY_BYTES;
+    } catch (NumberFormatException _) {
+      return false;
+    }
+  }
+
+  private BodyRead readBodyBounded(HttpExchange exchange) {
+    Future<BodyRead> task = executor.submit(() -> readUpToLimit(exchange.getRequestBody()));
+    try {
+      return task.get(bodyReadTimeoutMillis, TimeUnit.MILLISECONDS);
+    } catch (TimeoutException _) {
+      // Do not interrupt the reader before sending 408: interrupting a SocketChannel closes it
+      // immediately. Closing the exchange after sending 408 unblocks the reader cleanly.
+      return new BodyRead.TimedOut();
+    } catch (InterruptedException _) {
+      Thread.currentThread().interrupt();
+      return new BodyRead.Failed();
+    } catch (ExecutionException _) {
+      return new BodyRead.Failed();
+    }
+  }
+
+  private static BodyRead readUpToLimit(InputStream in) {
+    var out = new ByteArrayOutputStream();
+    var buffer = new byte[8192];
+    int total = 0;
+    try {
+      int n;
+      while ((n = in.read(buffer)) >= 0) {
+        total += n;
+        if (total > MAX_BODY_BYTES) {
+          return new BodyRead.TooLarge();
+        }
+        out.write(buffer, 0, n);
+      }
+      return new BodyRead.Ok(ByteBuffer.wrap(out.toByteArray()));
+    } catch (IOException _) {
+      return new BodyRead.Failed();
+    }
+  }
+
+  private static boolean hasHeader(Map<String, List<String>> headers, String name) {
+    for (var entry : headers.entrySet()) {
+      var values = entry.getValue();
+      if (name.equalsIgnoreCase(entry.getKey()) && values != null && !values.isEmpty()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static void send(HttpExchange exchange, McpResponse response) throws IOException {
+    for (var entry : response.headers().entrySet()) {
+      exchange.getResponseHeaders().set(entry.getKey(), entry.getValue());
+    }
+    var body = response.body();
+    if (body.length == 0) {
+      exchange.sendResponseHeaders(response.status(), -1);
+      return;
+    }
+    exchange.sendResponseHeaders(response.status(), body.length);
+    try (var out = exchange.getResponseBody()) {
+      out.write(body);
+    }
+  }
+}

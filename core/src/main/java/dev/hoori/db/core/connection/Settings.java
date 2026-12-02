@@ -24,10 +24,14 @@ public record Settings(
     CopyNull copyNull,
     DocumentView documentView,
     boolean keepHistory,
-    int monitorInterval) {
+    int monitorInterval,
+    boolean mcpServer,
+    Integer mcpPort) {
 
   public static final int MIN_CONNECT_TIMEOUT_SECONDS = 1;
   public static final int MAX_CONNECT_TIMEOUT_SECONDS = 300;
+  public static final int MIN_MCP_PORT = 1;
+  public static final int MAX_MCP_PORT = 65535;
   public static final List<Integer> MONITOR_INTERVALS = List.of(1, 2, 5, 10, 30);
 
   public static final Settings DEFAULT = new Settings(
@@ -45,7 +49,9 @@ public record Settings(
       CopyNull.EMPTY,
       DocumentView.GRID,
       true,
-      5);
+      5,
+      false,
+      null);
 
   /** Which theme the windows wear: the operating system's, light or dark. */
   public enum Look {
@@ -112,6 +118,10 @@ public record Settings(
     if (!validMonitorInterval(monitorInterval)) {
       throw new IllegalArgumentException("monitorInterval must be one of " + MONITOR_INTERVALS);
     }
+    if (mcpPort != null && !validMcpPort(mcpPort)) {
+      throw new IllegalArgumentException(
+          "mcpPort must be from " + MIN_MCP_PORT + " to " + MAX_MCP_PORT);
+    }
   }
 
   static boolean validConnectTimeout(Duration timeout) {
@@ -122,6 +132,10 @@ public record Settings(
 
   static boolean validMonitorInterval(int seconds) {
     return MONITOR_INTERVALS.contains(seconds);
+  }
+
+  public static boolean validMcpPort(int port) {
+    return port >= MIN_MCP_PORT && port <= MAX_MCP_PORT;
   }
 
   public Settings withLook(Look look) {
@@ -140,7 +154,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withAccent(Color accent) {
@@ -159,7 +175,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withDensity(Density density) {
@@ -178,7 +196,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withHighlightOccurrences(boolean highlightOccurrences) {
@@ -197,7 +217,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withKeywordCase(KeywordCase keywordCase) {
@@ -216,7 +238,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withCheckForUpdates(boolean checkForUpdates) {
@@ -235,7 +259,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withConnectTimeout(Duration connectTimeout) {
@@ -254,7 +280,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withNewConnectionsReadOnly(boolean newConnectionsReadOnly) {
@@ -273,7 +301,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withCommitMode(CommitMode commitMode) {
@@ -292,7 +322,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withOpenInConsole(OpenInConsole openInConsole) {
@@ -311,7 +343,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withTimeZone(ZoneId timeZone) {
@@ -330,7 +364,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withCopyNull(CopyNull copyNull) {
@@ -349,7 +385,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withDocumentView(DocumentView documentView) {
@@ -368,7 +406,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withKeepHistory(boolean keepHistory) {
@@ -387,7 +427,9 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 
   public Settings withMonitorInterval(int monitorInterval) {
@@ -406,6 +448,50 @@ public record Settings(
         copyNull,
         documentView,
         keepHistory,
-        monitorInterval);
+        monitorInterval,
+        mcpServer,
+        mcpPort);
+  }
+
+  public Settings withMcpServer(boolean mcpServer) {
+    return new Settings(
+        look,
+        accent,
+        density,
+        highlightOccurrences,
+        keywordCase,
+        checkForUpdates,
+        connectTimeout,
+        newConnectionsReadOnly,
+        commitMode,
+        openInConsole,
+        timeZone,
+        copyNull,
+        documentView,
+        keepHistory,
+        monitorInterval,
+        mcpServer,
+        mcpPort);
+  }
+
+  public Settings withMcpPort(Integer mcpPort) {
+    return new Settings(
+        look,
+        accent,
+        density,
+        highlightOccurrences,
+        keywordCase,
+        checkForUpdates,
+        connectTimeout,
+        newConnectionsReadOnly,
+        commitMode,
+        openInConsole,
+        timeZone,
+        copyNull,
+        documentView,
+        keepHistory,
+        monitorInterval,
+        mcpServer,
+        mcpPort);
   }
 }
