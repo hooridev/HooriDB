@@ -735,6 +735,23 @@ final class CatalogTree {
   }
 
   /**
+   * The lane that reads the database's content (or the first connection's when {@code database} is
+   * null), or null while its connection is not connected.
+   */
+  Lane lane(State s, UUID id, String database) {
+    var live = lives.get(id);
+    return live != null && live.phase instanceof Live.Connected ? lane(s, live, database) : null;
+  }
+
+  /** Drops a further database lane whose open failed so the next read opens it anew. */
+  void closeFailedFurtherLane(UUID id, String database, Lane lane) {
+    var live = lives.get(id);
+    if (live != null && database != null && live.lanes.remove(database, lane)) {
+      lane.close();
+    }
+  }
+
+  /**
    * The lane that reads the content of the schema or database, as the tree reads it, or null while
    * its connection is not connected.
    */
@@ -1204,6 +1221,7 @@ final class CatalogTree {
     end(s, live);
     s.ended(live.id());
     live.phase = new Live.Lost(detail, discarded);
+    s.agents.revoke(live.id(), "The connection was lost.");
     s.unconnected(live.id()); // a console that waited for the databases, whose read ended too
     var root = new Node.Connection(live.id());
     forgetBelow(s, root);
@@ -1285,6 +1303,7 @@ final class CatalogTree {
     }
     var live = lives.get(id);
     boolean was = live != null && live.phase instanceof Live.Connected;
+    s.agents.revoke(id, "The connection was disconnected.");
     drop(s, id);
     s.consoles(id).forEach(ConsoleTab::end);
     if (was) {

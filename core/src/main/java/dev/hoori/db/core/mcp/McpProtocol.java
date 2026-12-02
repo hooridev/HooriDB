@@ -38,6 +38,9 @@ public final class McpProtocol {
   public static final String TOOL_OPEN_SESSION = "open_session";
   public static final String TOOL_END_SESSION = "end_session";
   public static final String TOOL_LIST_CONNECTIONS = "list_connections";
+  public static final String TOOL_LIST_OBJECTS = "list_objects";
+  public static final String TOOL_DESCRIBE = "describe";
+  public static final String TOOL_AWAIT_APPROVAL = "await_approval";
 
   public static final int PARSE_ERROR = -32700;
   public static final int INVALID_REQUEST = -32600;
@@ -75,8 +78,15 @@ public final class McpProtocol {
   private static final String FIELD_ADDITIONAL_PROPERTIES = "additionalProperties";
   private static final String FIELD_TOOLS = "tools";
   private static final String FIELD_SESSION = "session";
+  private static final String FIELD_CONNECTION = "connection";
+  private static final String FIELD_DATABASE = "database";
+  private static final String FIELD_SCHEMA = "schema";
+  private static final String FIELD_TABLE = "table";
+  private static final String FIELD_REQUEST = "request";
+  private static final String FIELD_REQUIRED = "required";
   private static final String TYPE_OBJECT = "object";
   private static final String TYPE_STRING = "string";
+  private static final String TYPE_INTEGER = "integer";
   private static final String FIELD_META = "_meta";
   private static final String FIELD_RESULT_TYPE = "resultType";
   private static final String RESULT_COMPLETE = "complete";
@@ -91,9 +101,14 @@ public final class McpProtocol {
   private static final String SERVER_NAME = "HooriDB";
   private static final String INSTRUCTIONS =
       "Call open_session to obtain a session handle before calling session-scoped tools, and"
-          + " end_session when finished. Sessions expire after 10 minutes of inactivity, and up to"
-          + " 4 sessions may be open at once. Call list_connections to see the database connections"
-          + " the user has exposed to agents.";
+          + " end_session when finished. Sessions expire after 10 minutes with no call and no"
+          + " waiting request, and up to 4 sessions may be open at once. Call list_connections to"
+          + " see exposed connections, then list_objects and describe to browse SQL catalogs. The"
+          + " first request for a connection in a session asks the user to approve using it in"
+          + " HooriDB; at most one request per session waits or runs at a time. A call answers"
+          + " within ~50 seconds with its outcome or 'pending (request n)'; call await_approval"
+          + " with that request number to wait for or retrieve the outcome (waiting requests"
+          + " expire after 10 minutes).";
 
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final HexFormat HEX = HexFormat.of();
@@ -417,9 +432,10 @@ public final class McpProtocol {
     }
     ObjectNode args = argsNode == null ? MAPPER.createObjectNode() : (ObjectNode) argsNode;
     var toolName = nameNode.stringValue();
+    var requestId = id.isString() ? id.stringValue() : id.toString();
     McpTools.ToolResult outcome;
     try {
-      outcome = invokeTool(toolName, args, fallbackClient, transportSessionId);
+      outcome = invokeTool(toolName, args, fallbackClient, transportSessionId, requestId);
     } catch (IllegalArgumentException invalid) {
       return errorResponse(200, id, INVALID_PARAMS, invalid.getMessage(), null);
     }
@@ -430,18 +446,42 @@ public final class McpProtocol {
   }
 
   private McpTools.ToolResult invokeTool(
-      String toolName, ObjectNode args, String fallbackClient, String transportSessionId) {
+      String toolName,
+      ObjectNode args,
+      String fallbackClient,
+      String transportSessionId,
+      String transportRequestId) {
     return switch (toolName) {
       case TOOL_OPEN_SESSION -> {
         var client = optionalString(args, "client");
         yield tools.openSession(
             client != null && !client.isBlank() ? client : fallbackClient, transportSessionId);
       }
-      case TOOL_END_SESSION -> {
-        var session = requiredString(args, FIELD_SESSION);
-        yield tools.endSession(session);
-      }
+      case TOOL_END_SESSION -> tools.endSession(requiredString(args, FIELD_SESSION));
       case TOOL_LIST_CONNECTIONS -> tools.listConnections();
+      case TOOL_LIST_OBJECTS ->
+        tools.listObjects(
+            requiredString(args, FIELD_SESSION),
+            requiredString(args, FIELD_CONNECTION),
+            optionalString(args, FIELD_DATABASE),
+            optionalString(args, FIELD_SCHEMA),
+            transportSessionId,
+            transportRequestId);
+      case TOOL_DESCRIBE ->
+        tools.describe(
+            requiredString(args, FIELD_SESSION),
+            requiredString(args, FIELD_CONNECTION),
+            requiredString(args, FIELD_DATABASE),
+            optionalString(args, FIELD_SCHEMA),
+            requiredString(args, FIELD_TABLE),
+            transportSessionId,
+            transportRequestId);
+      case TOOL_AWAIT_APPROVAL ->
+        tools.awaitApproval(
+            requiredString(args, FIELD_SESSION),
+            requiredPositiveInt(args, FIELD_REQUEST),
+            transportSessionId,
+            transportRequestId);
       default -> null;
     };
   }
@@ -463,6 +503,17 @@ public final class McpProtocol {
       throw new IllegalArgumentException("Missing required argument '" + field + "'");
     }
     return value;
+  }
+
+  private static int requiredPositiveInt(ObjectNode args, String field) {
+    var node = args.get(field);
+    if (node == null || node.isNull()) {
+      throw new IllegalArgumentException("Missing required argument '" + field + "'");
+    }
+    if (!node.isIntegralNumber() || !node.canConvertToInt() || node.intValue() < 1) {
+      throw new IllegalArgumentException("Argument '" + field + "' must be a positive integer");
+    }
+    return node.intValue();
   }
 
   // What server/discover and tools/list give changes with HooriDB's version alone; a client keeps
@@ -495,6 +546,9 @@ public final class McpProtocol {
     list.add(openSessionTool());
     list.add(endSessionTool());
     list.add(listConnectionsTool());
+    list.add(listObjectsTool());
+    list.add(describeTool());
+    list.add(awaitApprovalTool());
     if (modern) {
       result.putObject(FIELD_META).set(META_SERVER_INFO, serverInfo());
     }
@@ -541,6 +595,9 @@ public final class McpProtocol {
     return tool;
   }
 
+  private static final String DESC_SESSION = "The session handle returned by open_session.";
+  private static final String DESC_CONNECTION = "The connection id returned by list_connections.";
+
   private static ObjectNode endSessionTool() {
     var tool = MAPPER.createObjectNode();
     tool.put(FIELD_NAME, TOOL_END_SESSION);
@@ -551,8 +608,8 @@ public final class McpProtocol {
         .putObject(FIELD_PROPERTIES)
         .putObject(FIELD_SESSION)
         .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, "The session handle returned by open_session.");
-    schema.putArray("required").add(FIELD_SESSION);
+        .put(FIELD_DESCRIPTION, DESC_SESSION);
+    schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION);
     schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
     return tool;
   }
@@ -568,6 +625,116 @@ public final class McpProtocol {
     var schema = tool.putObject(FIELD_INPUT_SCHEMA);
     schema.put(FIELD_TYPE, TYPE_OBJECT);
     schema.putObject(FIELD_PROPERTIES);
+    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
+    return tool;
+  }
+
+  private static ObjectNode listObjectsTool() {
+    var tool = MAPPER.createObjectNode();
+    tool.put(FIELD_NAME, TOOL_LIST_OBJECTS);
+    tool.put(
+        FIELD_DESCRIPTION,
+        "Lists SQL catalog objects one level at a time: omit database to list databases; pass"
+            + " database to list schemas (PostgreSQL) or tables and views (MariaDB/MySQL); pass"
+            + " database and schema to list tables and views with their kind on PostgreSQL. The"
+            + " first request for a connection in a session asks the user in HooriDB to approve"
+            + " using it (connecting it if needed). At most one request per session may wait or"
+            + " run at a time; if still waiting after ~50 s, returns 'pending (request n)' so you"
+            + " can call await_approval.");
+    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
+    schema.put(FIELD_TYPE, TYPE_OBJECT);
+    var props = schema.putObject(FIELD_PROPERTIES);
+    props
+        .putObject(FIELD_SESSION)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(FIELD_DESCRIPTION, DESC_SESSION);
+    props
+        .putObject(FIELD_CONNECTION)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(FIELD_DESCRIPTION, DESC_CONNECTION);
+    props
+        .putObject(FIELD_DATABASE)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(FIELD_DESCRIPTION, "Optional database name to inspect.");
+    props
+        .putObject(FIELD_SCHEMA)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(
+            FIELD_DESCRIPTION,
+            "Optional schema name (for providers with schemas, e.g. PostgreSQL).");
+    schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION).add(FIELD_CONNECTION);
+    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
+    return tool;
+  }
+
+  private static ObjectNode describeTool() {
+    var tool = MAPPER.createObjectNode();
+    tool.put(FIELD_NAME, TOOL_DESCRIBE);
+    tool.put(
+        FIELD_DESCRIPTION,
+        "Describes a SQL table or view: columns (name, type, nullable, primary key position),"
+            + " foreign keys, and indexes. The first request for a connection in a session asks"
+            + " the user in HooriDB to approve using it (connecting it if needed). At most one"
+            + " request per session may wait or run at a time; if still waiting after ~50 s,"
+            + " returns 'pending (request n)' so you can call await_approval.");
+    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
+    schema.put(FIELD_TYPE, TYPE_OBJECT);
+    var props = schema.putObject(FIELD_PROPERTIES);
+    props
+        .putObject(FIELD_SESSION)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(FIELD_DESCRIPTION, DESC_SESSION);
+    props
+        .putObject(FIELD_CONNECTION)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(FIELD_DESCRIPTION, DESC_CONNECTION);
+    props
+        .putObject(FIELD_DATABASE)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(FIELD_DESCRIPTION, "The database containing the table or view.");
+    props
+        .putObject(FIELD_SCHEMA)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(
+            FIELD_DESCRIPTION,
+            "The schema containing the table or view (required on PostgreSQL; omit on"
+                + " MariaDB/MySQL).");
+    props
+        .putObject(FIELD_TABLE)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(FIELD_DESCRIPTION, "The table or view name to describe.");
+    schema
+        .putArray(FIELD_REQUIRED)
+        .add(FIELD_SESSION)
+        .add(FIELD_CONNECTION)
+        .add(FIELD_DATABASE)
+        .add(FIELD_TABLE);
+    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
+    return tool;
+  }
+
+  private static ObjectNode awaitApprovalTool() {
+    var tool = MAPPER.createObjectNode();
+    tool.put(FIELD_NAME, TOOL_AWAIT_APPROVAL);
+    tool.put(
+        FIELD_DESCRIPTION,
+        "Waits up to ~50 s for a pending request in the session to finish and returns its outcome,"
+            + " or 'pending (request n)' if still waiting. Calling await_approval again for a"
+            + " completed request returns the same outcome without running it again. Waiting"
+            + " requests expire after 10 minutes without approval.");
+    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
+    schema.put(FIELD_TYPE, TYPE_OBJECT);
+    var props = schema.putObject(FIELD_PROPERTIES);
+    props
+        .putObject(FIELD_SESSION)
+        .put(FIELD_TYPE, TYPE_STRING)
+        .put(FIELD_DESCRIPTION, DESC_SESSION);
+    props
+        .putObject(FIELD_REQUEST)
+        .put(FIELD_TYPE, TYPE_INTEGER)
+        .put("minimum", 1)
+        .put(FIELD_DESCRIPTION, "The positive request number from a 'pending (request n)' result.");
+    schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION).add(FIELD_REQUEST);
     schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
     return tool;
   }

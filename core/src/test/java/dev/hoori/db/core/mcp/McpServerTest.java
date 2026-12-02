@@ -112,6 +112,57 @@ class McpServerTest {
     }
 
     @Override
+    public ToolResult listObjects(
+        String session,
+        String connection,
+        String database,
+        String schema,
+        String transportSessionId,
+        String transportRequestId) {
+      var obj = McpProtocol.newObject()
+          .put("session", session)
+          .put("connection", connection)
+          .put("requestId", transportRequestId);
+      if (database != null) {
+        obj.put("database", database);
+      }
+      if (schema != null) {
+        obj.put("schema", schema);
+      }
+      return ToolResult.ok(obj);
+    }
+
+    @Override
+    public ToolResult describe(
+        String session,
+        String connection,
+        String database,
+        String schema,
+        String table,
+        String transportSessionId,
+        String transportRequestId) {
+      var obj = McpProtocol.newObject()
+          .put("session", session)
+          .put("connection", connection)
+          .put("database", database)
+          .put("table", table)
+          .put("requestId", transportRequestId);
+      if (schema != null) {
+        obj.put("schema", schema);
+      }
+      return ToolResult.ok(obj);
+    }
+
+    @Override
+    public ToolResult awaitApproval(
+        String session, int request, String transportSessionId, String transportRequestId) {
+      return ToolResult.ok(McpProtocol.newObject()
+          .put("session", session)
+          .put("request", request)
+          .put("requestId", transportRequestId));
+    }
+
+    @Override
     public void transportSessionEnded(String transportSessionId) {
       endedTransports.add(transportSessionId);
       sessionTransports.entrySet().removeIf(e -> {
@@ -195,12 +246,18 @@ class McpServerTest {
       assertEquals(202, cancel.statusCode());
       assertEquals(List.of(sessionId + ":99"), tools.cancelledRequests);
 
-      // 5. tools/list returns only the 3 tools of part 1.
+      // 5. tools/list returns the tools built so far.
       var list = post(uri, headers, """
           { "jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {} }""");
       assertEquals(200, list.statusCode());
       assertEquals(
-          List.of("open_session", "end_session", "list_connections"),
+          List.of(
+              "open_session",
+              "end_session",
+              "list_connections",
+              "list_objects",
+              "describe",
+              "await_approval"),
           toolNames(json(list).at("/result/tools")));
 
       // 6. open_session uses fallback clientInfo name when client arg omitted.
@@ -330,8 +387,92 @@ class McpServerTest {
       assertEquals("complete", lJson.at("/result/resultType").stringValue());
       assertEquals("private", lJson.at("/result/cacheScope").stringValue());
       assertEquals(
-          List.of("open_session", "end_session", "list_connections"),
+          List.of(
+              "open_session",
+              "end_session",
+              "list_connections",
+              "list_objects",
+              "describe",
+              "await_approval"),
           toolNames(lJson.at("/result/tools")));
+
+      // 2b. list_objects, describe, and await_approval dispatch and validate arguments.
+      var listed = post(uri, modernHeaders("tools/call", "list_objects"), """
+          {
+            "jsonrpc": "2.0",
+            "id": "lo-1",
+            "method": "tools/call",
+            "params": {
+              "name": "list_objects",
+              "arguments": { "session": "s1", "connection": "c1", "database": "shop" },
+              "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}
+              }
+            }
+          }""");
+      assertEquals(200, listed.statusCode());
+      assertEquals("shop", json(listed).at("/result/structuredContent/database").stringValue());
+      assertEquals(
+          "lo-1", json(listed).at("/result/structuredContent/requestId").stringValue());
+
+      var described = post(uri, modernHeaders("tools/call", "describe"), """
+          {
+            "jsonrpc": "2.0",
+            "id": "d-2",
+            "method": "tools/call",
+            "params": {
+              "name": "describe",
+              "arguments": {
+                "session": "s1",
+                "connection": "c1",
+                "database": "shop",
+                "schema": "public",
+                "table": "orders"
+              },
+              "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}
+              }
+            }
+          }""");
+      assertEquals(200, described.statusCode());
+      assertEquals(
+          "orders", json(described).at("/result/structuredContent/table").stringValue());
+
+      var awaited = post(uri, modernHeaders("tools/call", "await_approval"), """
+          {
+            "jsonrpc": "2.0",
+            "id": "aw-1",
+            "method": "tools/call",
+            "params": {
+              "name": "await_approval",
+              "arguments": { "session": "s1", "request": 7 },
+              "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}
+              }
+            }
+          }""");
+      assertEquals(200, awaited.statusCode());
+      assertEquals(7, json(awaited).at("/result/structuredContent/request").intValue());
+
+      var badAwait = post(uri, modernHeaders("tools/call", "await_approval"), """
+          {
+            "jsonrpc": "2.0",
+            "id": "aw-bad",
+            "method": "tools/call",
+            "params": {
+              "name": "await_approval",
+              "arguments": { "session": "s1", "request": 0 },
+              "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}
+              }
+            }
+          }""");
+      assertEquals(200, badAwait.statusCode());
+      assertEquals(McpProtocol.INVALID_PARAMS, json(badAwait).at("/error/code").intValue());
 
       // 3. tools/call with Base64-encoded Mcp-Name sentinel works.
       var encodedName = "=?base64?"
@@ -637,8 +778,42 @@ class McpServerTest {
       }
 
       @Override
+      public ToolResult listObjects(
+          String session,
+          String connection,
+          String database,
+          String schema,
+          String transportSessionId,
+          String transportRequestId) {
+        return ToolResult.error("unused");
+      }
+
+      @Override
+      public ToolResult describe(
+          String session,
+          String connection,
+          String database,
+          String schema,
+          String table,
+          String transportSessionId,
+          String transportRequestId) {
+        return ToolResult.error("unused");
+      }
+
+      @Override
+      public ToolResult awaitApproval(
+          String session, int request, String transportSessionId, String transportRequestId) {
+        return ToolResult.error("unused");
+      }
+
+      @Override
       public void transportSessionEnded(String transportSessionId) {
         // nothing to release in this test fake
+      }
+
+      @Override
+      public void requestCancelled(String transportSessionId, String requestId) {
+        // nothing to cancel in this test fake
       }
     };
     var protocol = new McpProtocol("0.1.0", blockingTools);

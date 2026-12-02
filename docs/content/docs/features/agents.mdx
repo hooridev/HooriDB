@@ -23,8 +23,28 @@ claude mcp add --transport http hooridb http://127.0.0.1:<port>/mcp --header "Au
 
 The Settings page displays `<token>` as a placeholder and copies the real token to your clipboard. A JSON configuration snippet is provided right below it for other MCP clients.
 
-Use **Regenerate** to replace the token and end every open agent session. The **Agents** panel on the left rail shows the server's state and active agent sessions (with client names marked as unverified) and lets you end any session.
+Use **Regenerate** to replace the token and end every open agent session. Pressing **Agents** on the left rail (or clicking the status-line item) opens the **Agents** tab, which shows the server's state, waiting approval cards, and active agent sessions (with client names marked as unverified), and lets you end any session.
+
+## Approvals
+
+Nothing is connected or read for an agent before you approve it:
+
+- The first request of an agent session for a connection places a **Use connection** card at the top of the **Agents** tab (`<client> wants to use <connection>`), with the connection's color and an optional one-line reason field for rejecting.
+- The **Agents** rail button displays a badge with the waiting count, the tab title shows the count (for example, **Agents (1)**), the status line notes waiting approvals, and while HooriDB is in the background it sends a desktop notification and requests taskbar attention. No modal dialog pops up, the tab is not brought forward on its own, and focus is not taken.
+- **Approve** (not bound to Enter) connects the connection if it is not connected yet — including any driver download or password prompt — and lets the session browse its catalog.
+- **Reject** returns an error to the agent with your optional reason without contacting the database.
+- Waiting requests expire automatically after **10 minutes** without approval. At most one request per agent session may wait or run at a time; if a call is still waiting after ~50 seconds, it returns `pending (request n)` so the agent can call `await_approval`.
+- Lowering a connection's **Agents** access, disconnecting it, editing its settings, or deleting it rejects waiting requests unsent and ends the connection's use in every agent session so the next request asks again.
 
 ## Available tools
 
-Today, the MCP server exposes session and connection discovery tools (`open_session`, `end_session`, and `list_connections`, which returns only exposed connections without host, port, user, or password). The data tools — approvals, schema browsing, queries, and writes — follow in later updates.
+| Tool | Purpose |
+| --- | --- |
+| `open_session` | Opens an agent session and returns an opaque session handle (up to 4 sessions; expires after 10 minutes idle with no waiting request). |
+| `end_session` | Ends an open agent session and withdraws any waiting request. |
+| `list_connections` | Lists exposed connections (`id`, `name`, `provider`, `access`, `connected`) without host, port, user, or password. |
+| `list_objects` | Lists SQL databases, schemas (PostgreSQL), or tables and views with their kind on the tree's read-only connection after approval. |
+| `describe` | Describes a SQL table or view: columns (type, nullable, primary key position), foreign keys, and indexes. |
+| `await_approval` | Waits up to ~50 seconds for a pending request in the session and returns its outcome; retries return the same outcome without running again. |
+
+SQL query execution, writes and transactions, MongoDB catalog/queries, and MCP skills follow in later updates.

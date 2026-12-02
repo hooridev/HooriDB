@@ -46,11 +46,42 @@ public interface McpTools {
   /** Lists the connections exposed to agents (without host, port, user or password). */
   ToolResult listConnections();
 
+  /**
+   * Lists databases, schemas, or tables and views of a connection. The first request for a
+   * connection in an agent session asks the user to approve using it.
+   */
+  ToolResult listObjects(
+      String session,
+      String connection,
+      String database,
+      String schema,
+      String transportSessionId,
+      String transportRequestId);
+
+  /**
+   * Describes a table or view: columns (type, nullable, primary key position), foreign keys, and
+   * indexes. The first request for a connection in an agent session asks the user to approve using
+   * it.
+   */
+  ToolResult describe(
+      String session,
+      String connection,
+      String database,
+      String schema,
+      String table,
+      String transportSessionId,
+      String transportRequestId);
+
+  /**
+   * Waits for or retrieves the outcome of a pending or completed request in the given session. A
+   * completed request always returns the same outcome and is never run a second time.
+   */
+  ToolResult awaitApproval(
+      String session, int request, String transportSessionId, String transportRequestId);
+
   /** Called when a 2025-11-25 transport session ends (by HTTP DELETE or expiry). */
   void transportSessionEnded(String transportSessionId);
 
   /** Called when a 2025-11-25 client sends {@code notifications/cancelled}. */
-  default void requestCancelled(String transportSessionId, String requestId) {
-    // Part 1 has no long-running requests waiting for approval yet.
-  }
+  void requestCancelled(String transportSessionId, String requestId);
 }
