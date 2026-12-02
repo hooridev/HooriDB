@@ -102,6 +102,11 @@ final class JsonFile {
 
   /** The file's JSON object, of the version given, which alone this HooriDB reads. */
   JsonNode root(byte[] bytes, int known) throws UnreadableException {
+    return root(bytes, known, known);
+  }
+
+  /** The file's JSON object, of a version from {@code oldest} up to {@code newest}. */
+  JsonNode root(byte[] bytes, int oldest, int newest) throws UnreadableException {
     JsonNode root;
     try {
       root = Json.MAPPER.readTree(bytes);
@@ -121,7 +126,7 @@ final class JsonFile {
     if (version == null) {
       throw unreadable("it has no version");
     }
-    if (version.isInt() && version.intValue() > known) {
+    if (version.isInt() && version.intValue() > newest) {
       throw unreadable("it was written by a newer HooriDB (version "
           + version.intValue()
           + "); update HooriDB to read it");
@@ -131,7 +136,7 @@ final class JsonFile {
     if (!version.isInt()) {
       throw unreadable("its version is not a whole number");
     }
-    if (version.intValue() != known) {
+    if (version.intValue() < oldest) {
       throw unreadable("its version " + version.intValue() + " is unknown");
     }
     return root;
@@ -270,6 +275,22 @@ final class JsonFile {
   /** An array, whose items are for the caller to check. */
   JsonNode array(JsonNode object, String where, String field) throws UnreadableException {
     return field(object, where, field, JsonNode::isArray, "an array");
+  }
+
+  /** A JSON object, whose properties are for the caller to check. */
+  JsonNode object(JsonNode object, String where, String field) throws UnreadableException {
+    return field(object, where, field, JsonNode::isObject, "a JSON object");
+  }
+
+  /** A finite number (whole or fractional). */
+  double number(JsonNode object, String where, String field) throws UnreadableException {
+    return field(
+            object,
+            where,
+            field,
+            n -> n.isNumber() && Double.isFinite(n.doubleValue()),
+            "a finite number")
+        .doubleValue();
   }
 
   int integer(JsonNode object, String where, String field) throws UnreadableException {
