@@ -1458,13 +1458,13 @@ final class Agents {
     var session = req.session; // by number, so that the timer keeps no result alive
     int number = req.number;
     s.app.after(seconds, () -> {
-      var running = session.requests.get(number);
-      if (running != null && running.state == RequestState.RUNNING) {
-        stopRunning(s, running);
-        recordAction(s, running, "Timed out", -1, false, queryTimeout, null);
+      var stillRunning = session.requests.get(number);
+      if (stillRunning != null && stillRunning.state == RequestState.RUNNING) {
+        stopRunning(s, stillRunning);
+        recordAction(s, stillRunning, "Timed out", -1, false, queryTimeout, null);
         finishRequest(
             s,
-            running,
+            stillRunning,
             McpTools.ToolResult.error("Query timed out after " + seconds + " seconds."));
       }
     });

@@ -440,17 +440,19 @@ final class AgentsTab implements Tab {
       boolean modal) {
     String time = TIME.text(LocalTime.ofInstant(action.at, s.zone));
     String brief = ConsoleTab.brief(action.statement);
-    String rowsText = action.rowCount < 0
-        ? null
-        : ConsoleTab.rows(action.rowCount) + (action.truncated ? " (truncated)" : "") + " ·";
+    String rowsText = null;
+    if (action.rowCount >= 0) {
+      String cut = action.truncated ? " (truncated)" : "";
+      rowsText = ConsoleTab.rows(action.rowCount) + cut + " ·";
+    }
     String took = Format.DURATION.text(action.duration);
-    El toggle = action.rowsData == null
-        ? null
-        : button(
-                SECONDARY,
-                opened ? "Hide rows" : "View rows",
-                modal ? null : () -> session.openedAction = opened ? null : action.number)
-            .key("action-rows-" + session.number + "-" + action.number);
+    El toggle = null;
+    if (action.rowsData != null) {
+      Integer shown = opened ? null : action.number;
+      Runnable flip = modal ? null : () -> session.openedAction = shown;
+      toggle = button(SECONDARY, opened ? "Hide rows" : "View rows", flip)
+          .key("action-rows-" + session.number + "-" + action.number);
+    }
 
     return row()
         .wFull()

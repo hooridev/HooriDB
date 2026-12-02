@@ -40,6 +40,7 @@ public final class MySql extends MySqlFamily {
   // Before INSTANCE, whose syntax holds them.
   // The words marked (R) in "Keywords and Reserved Words" of the MySQL 8.0, 8.4 and 9.7 manuals:
   // a word reserved in any of them.
+  private static final String OFF = "false"; // a Connector/J property turned off
   private static final Set<String> RESERVED = Words.words("""
       ACCESSIBLE ADD ALL ALTER ANALYZE AND AS ASC ASENSITIVE BEFORE BETWEEN BIGINT BINARY BLOB
       BOTH BY CALL CASCADE CASE CHANGE CHAR CHARACTER CHECK COLLATE COLUMN CONDITION CONSTRAINT
@@ -247,13 +248,12 @@ public final class MySql extends MySqlFamily {
     // server's error.
     @Override
     public Map<String, String> properties() {
-      return Map.of(
-          "processEscapeCodesForPrepStmts", "false", "readOnlyPropagatesToServer", "false");
+      return Map.of("processEscapeCodesForPrepStmts", OFF, "readOnlyPropagatesToServer", OFF);
     }
 
     @Override
     public Map<String, String> noLocalFiles() {
-      return Map.of("allowLoadLocalInfile", "false");
+      return Map.of("allowLoadLocalInfile", OFF);
     }
 
     @Override
