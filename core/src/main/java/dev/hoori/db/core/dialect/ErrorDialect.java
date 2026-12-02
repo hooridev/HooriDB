@@ -29,6 +29,8 @@ public interface ErrorDialect {
     TIMEOUT,
     /** A row broke a constraint, beyond the SQLSTATEs of class 23. */
     CONSTRAINT,
+    /** A value of a row was refused, beyond the SQLSTATEs of class 22. */
+    VALUE,
     /** A session that a statement names to cancel or end is not there, or no longer. */
     NO_SUCH_SESSION;
 

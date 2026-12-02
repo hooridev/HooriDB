@@ -253,8 +253,13 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         case COLUMN_GONE -> Set.of("42S22");
         // MariaDB's and MySQL's "Query execution was interrupted".
         case CANCELLED -> Set.of("70100");
-        case ACCESS_DENIED, ROUTINE_DENIED, TIME_LIMIT, TIMEOUT, CONSTRAINT, NO_SUCH_SESSION ->
-          Set.of();
+        case ACCESS_DENIED,
+            ROUTINE_DENIED,
+            TIME_LIMIT,
+            TIMEOUT,
+            CONSTRAINT,
+            VALUE,
+            NO_SUCH_SESSION -> Set.of();
       };
     }
 
@@ -273,6 +278,9 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         case TIMEOUT -> Set.of(1969, 3024, 1205);
         // MySQL's check constraint, whose state is the general HY000.
         case CONSTRAINT -> Set.of(3819);
+        // MariaDB's and MySQL's incorrect value of a column, a field without a default and an
+        // incorrect value of a function, whose state is the general HY000.
+        case VALUE -> Set.of(1366, 1364, 1411);
         // MariaDB's and MySQL's unknown thread id, of a KILL.
         case NO_SUCH_SESSION -> Set.of(1094);
         case COLUMN_GONE, CANCELLED -> Set.of();
@@ -739,6 +747,12 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       }
     }
 
+    // As mysqldump's files do, for the session alone.
+    @Override
+    public List<String> keyChecks(boolean on) {
+      return List.of("SET SESSION foreign_key_checks = " + (on ? "1" : "0"));
+    }
+
     // The source's server waits this long for a batch to be written before it gives up the rows
     // it sends. The session's other modes stay.
     @Override
@@ -756,6 +770,21 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       return "SELECT column_name FROM information_schema.columns"
           + " WHERE table_schema = ? AND table_name = ?"
           + " AND (extra LIKE '%VIRTUAL%' OR extra LIKE '%STORED%' OR extra LIKE '%PERSISTENT%')";
+    }
+
+    @Override
+    public String taken() {
+      return "SELECT constraint_name FROM information_schema.table_constraints"
+          + " WHERE constraint_schema = ? AND table_name <> ?"
+          + " AND constraint_type IN ('FOREIGN KEY', 'CHECK')";
+    }
+
+    // By the engine of the table, as the server says whether it has transactions.
+    @Override
+    public Optional<String> transactional() {
+      return Optional.of("SELECT e.transactions = 'YES' FROM information_schema.tables t"
+          + " JOIN information_schema.engines e ON e.engine = t.engine"
+          + " WHERE t.table_schema = ? AND t.table_name = ?");
     }
 
     // The database is the table's own.

@@ -823,6 +823,10 @@ class DocsShotsTest {
             + "press role=checkbox label=\"customers\"\nframe\n"
             + "press role=checkbox label=\"orders\"\nframe\n"
             + "press role=checkbox label=\"products\"\nframe\n"
+            // This year's orders go into a table of their own, which the copy creates.
+            + "press role=textbox label=\"orders in the target\"\nframe\n"
+            + "key A control\ntype \"orders_2025\"\nframe\n"
+            + "press role=radio label=\"Skip the row\"\nframe\n"
             + TransferTabTest.COPY + SETTLE,
         "copy-tables",
         look);

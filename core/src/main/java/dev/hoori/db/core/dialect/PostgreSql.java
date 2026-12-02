@@ -585,7 +585,7 @@ public final class PostgreSql implements Dialect {
         // PostgreSQL's statement timeout, which a cancel from another session shares, and
         // lock_not_available, of lock_timeout and NOWAIT.
         case TIMEOUT -> Set.of("57014", "55P03");
-        case ROUTINE_DENIED, TIME_LIMIT, CONSTRAINT, NO_SUCH_SESSION -> Set.of();
+        case ROUTINE_DENIED, TIME_LIMIT, CONSTRAINT, VALUE, NO_SUCH_SESSION -> Set.of();
       };
     }
 
@@ -863,6 +863,12 @@ public final class PostgreSql implements Dialect {
     // A float written with as many digits as name it, also before PostgreSQL 12 wrote them so,
     // and money as the C locale writes it, which each server has, as the text of money depends on
     // the session's monetary locale, which may be another on the other server.
+    // A key is put off by its own DEFERRABLE alone.
+    @Override
+    public List<String> keyChecks(boolean on) {
+      return List.of();
+    }
+
     @Override
     public List<String> prepare() {
       return List.of("SET extra_float_digits = 3", "SET lc_monetary = 'C'");
@@ -873,6 +879,20 @@ public final class PostgreSql implements Dialect {
     public String generated() {
       return "SELECT column_name FROM information_schema.columns"
           + " WHERE table_schema = ? AND table_name = ? AND is_generated = 'ALWAYS'";
+    }
+
+    @Override
+    public String taken() {
+      return "SELECT c.relname FROM pg_catalog.pg_class c"
+          + " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = ?"
+          + " AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_index i"
+          + " JOIN pg_catalog.pg_class t ON t.oid = i.indrelid"
+          + " WHERE i.indexrelid = c.oid AND t.relname = ?)";
+    }
+
+    @Override
+    public Optional<String> transactional() {
+      return Optional.empty();
     }
 
     // Which every version has, with none before PostgreSQL 10 had identities.

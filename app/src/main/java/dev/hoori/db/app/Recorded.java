@@ -20,7 +20,9 @@ import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Inserts;
 import dev.hoori.db.core.data.Page;
 import dev.hoori.db.core.data.Rows;
+import dev.hoori.db.core.definition.Definition;
 import dev.hoori.db.core.definition.Listed;
+import dev.hoori.db.core.definition.Placement;
 import dev.hoori.db.core.definition.ViewChange;
 import dev.hoori.db.core.definition.ViewDefinition;
 import dev.hoori.db.core.definition.Views;
@@ -64,6 +66,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -541,6 +544,12 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
         }
 
         @Override
+        public Definition definition(Table table, Placement placement)
+            throws QueryException, CatalogException, InterruptedException {
+          return copying(of(table), () -> source.definition(table, placement));
+        }
+
+        @Override
         public String identity() throws QueryException, CatalogException, InterruptedException {
           return copying(null, source::identity);
         }
@@ -622,6 +631,30 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
         }
 
         @Override
+        public boolean keyChecks(boolean on)
+            throws QueryException, CatalogException, InterruptedException {
+          return copying(null, () -> target.keyChecks(on));
+        }
+
+        @Override
+        public long unmatched(ForeignKey key)
+            throws QueryException, CatalogException, InterruptedException {
+          return copying(of(key.table()), () -> target.unmatched(key));
+        }
+
+        @Override
+        public Set<String> taken(Table table)
+            throws QueryException, CatalogException, InterruptedException {
+          return copying(of(table), () -> target.taken(table));
+        }
+
+        @Override
+        public boolean transactional(Table table)
+            throws QueryException, CatalogException, InterruptedException {
+          return copying(of(table), () -> target.transactional(table));
+        }
+
+        @Override
         public void begin() throws QueryException, CatalogException, InterruptedException {
           copying(null, () -> {
             target.begin();
@@ -639,6 +672,22 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
         public long write(Table table, List<String> columns, List<List<Object>> rows)
             throws QueryException, CatalogException, InterruptedException {
           return copying(of(table), () -> target.write(table, columns, rows));
+        }
+
+        @Override
+        public Written writeEach(
+            Table table, List<String> columns, List<List<Object>> rows, boolean transactional)
+            throws QueryException, CatalogException, InterruptedException {
+          return copying(of(table), () -> target.writeEach(table, columns, rows, transactional));
+        }
+
+        @Override
+        public void execute(Table table, List<String> statements)
+            throws QueryException, CatalogException, InterruptedException {
+          copying(of(table), () -> {
+            target.execute(table, statements);
+            return null;
+          });
         }
 
         @Override
