@@ -202,7 +202,7 @@ final class TypesTab implements Tab {
 
   /** Copy: the declarations go to the clipboard. */
   void copy(State s) {
-    if (found == null) {
+    if (found == null || found.isEmpty()) {
       return;
     }
     s.app.clipboard().write(text(s));
@@ -211,7 +211,7 @@ final class TypesTab implements Tab {
 
   /** Save as…: opens the system's dialog to choose the file. */
   void save(State s) {
-    if (found == null || saving != null) {
+    if (found == null || found.isEmpty() || saving != null) {
       return;
     }
     var suggested = (table.isPresent() ? place() : place().replace('.', '-')) + ".ts";
@@ -333,7 +333,7 @@ final class TypesTab implements Tab {
     Theme t = Theme.CURRENT.get();
     var profile = s.profile(id);
     String where = profile == null ? place() : State.name(profile) + ": " + place();
-    boolean ready = found != null;
+    boolean ready = found != null && !found.isEmpty();
     El top = Card.toolbar(
         where,
         null,

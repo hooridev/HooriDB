@@ -26,11 +26,11 @@ Open the types in any of these ways:
 - Right-click a schema (PostgreSQL), a database (MySQL, MariaDB), a table or a view in Workspace and choose **TypeScript types**.
 - Select one of them, or have a table's rows tab in front, and choose **File > TypeScript types**, or run **TypeScript types** from the [command palette](/docs/features/command-palette).
 
-A schema or database gives every table and view in it, ordered by name. A table or view gives that one alone. Choosing the same entry again goes to the tab that is already open.
+A schema or database gives every table and view in it, ordered by name; on PostgreSQL a partitioned table is declared once, without its partitions, which have its columns. A table or view gives that one alone. Choosing the same entry again goes to the tab that is already open.
 
 The tab reads the columns on a connection of its own, which only reads, as Workspace's does. The declarations show in TypeScript's colors and cannot be edited. Press **Refresh** to read the columns again, for example after a table changed.
 
-- Press **Copy** to put the declarations on the clipboard.
+- Press **Copy** to put the declarations on the clipboard. Where there is nothing to declare, **Copy** and **Save as…** are disabled.
 - Press **Save as…** to save them as a file. If the name you type has no extension, HooriDB adds `.ts`. If a file of that name exists already, HooriDB asks before replacing it.
 
 ## Names

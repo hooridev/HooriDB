@@ -20,6 +20,7 @@ import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.types.TypeScript;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -179,6 +180,18 @@ class TypesTabTest {
     c.run(app, "press role=button label=\"Copy\"\nframe\nsnap copied\n");
     assertEquals(text(app), app.clipboard().read());
     assertTrue(c.tree("copied").contains("Copied to the clipboard"), c.tree("copied"));
+  }
+
+  @Test
+  void nothingToDeclareHasNothingToCopyOrSave() throws Exception {
+    var app = types();
+    tab(app).found = List.of();
+    app.invalidate();
+    c.run(app, "frame\nsnap empty\n");
+    var empty = c.tree("empty");
+    assertTrue(empty.contains("Nothing to declare"), empty);
+    assertTrue(line(empty, "role=button label=\"Copy\"").contains("disabled"), empty);
+    assertTrue(line(empty, "role=button label=\"Save as…\"").contains("disabled"), empty);
   }
 
   @Test

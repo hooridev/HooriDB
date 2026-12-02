@@ -1960,6 +1960,7 @@ final class State {
           case RoutineTab x -> findScope(x.id, x.container);
           case SyncTab x -> findScope(x.id, x.table.container());
           case TransferTab x -> findScope(x.source);
+          case TypesTab x -> findScope(x.id, x.container);
           case MonitorTab x -> findScope(x.id, ownDatabase(x.id), "");
           case null, default -> null;
         });

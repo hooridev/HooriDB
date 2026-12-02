@@ -104,6 +104,36 @@ class TypesServerTest {
     }
   }
 
+  @Test
+  void postgreSqlDeclaresAPartitionedTableOnceWithoutItsPartitions() throws Exception {
+    var server = TestServer.of(Provider.POSTGRESQL);
+    var provider = Provider.POSTGRESQL;
+    var schema =
+        new Schema(new Database(TestServer.DATABASE, false), "partitions " + suffix(), false);
+    var q = provider.quote(schema.name());
+    try (var connection = Connector.open(
+            server.profile(), TestServer.password(), server.driver(), TIMEOUT)
+        .connection()) {
+      execute(
+          connection,
+          "CREATE SCHEMA " + q,
+          "CREATE TABLE " + q + ".measures (taken date NOT NULL,"
+              + " span interval day to second) PARTITION BY RANGE (taken)",
+          "CREATE TABLE " + q + ".measures_2025 PARTITION OF " + q + ".measures"
+              + " FOR VALUES FROM ('2025-01-01') TO ('2026-01-01')",
+          "CREATE TABLE " + q + ".measures_2026 PARTITION OF " + q + ".measures"
+              + " FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')");
+      try {
+        var tables = Types.read(connection, provider, schema, Optional.empty());
+        assertEquals(
+            List.of("measures"), tables.stream().map(t -> t.table().name()).toList());
+        assertEquals(Basic.TEXT, field(tables.getFirst(), "span").type());
+      } finally {
+        execute(connection, "DROP SCHEMA " + q + " CASCADE");
+      }
+    }
+  }
+
   // The PostgreSQL table's fields, of each kind of type, with their comments.
   private static void people(TableType people, OneOf mood) {
     assertEquals("People who order.", people.comment());

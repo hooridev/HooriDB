@@ -48,7 +48,8 @@ public final class PostgreSqlTypes extends TypesDialect {
       LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) c.oid
         AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped
       WHERE n.nspname OPERATOR(pg_catalog.=) ?
-        AND c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p,f,v,m}'::pg_catalog."char"[])""";
+        AND c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p,f,v,m}'::pg_catalog."char"[])
+        AND NOT c.relispartition""";
 
   private static final String ORDER = " ORDER BY c.relname, a.attnum";
 
@@ -63,6 +64,8 @@ public final class PostgreSqlTypes extends TypesDialect {
       LEFT JOIN pg_catalog.pg_enum e ON e.enumtypid OPERATOR(pg_catalog.=) t.oid
       WHERE t.typtype OPERATOR(pg_catalog.=) ANY ('{e,d}'::pg_catalog."char"[])
       ORDER BY t.oid, e.enumsortorder""";
+
+  private static final String INTERVAL = "interval";
 
   private static final Map<String, ValueType> BUILT_IN = builtIn();
 
@@ -84,7 +87,7 @@ public final class PostgreSqlTypes extends TypesDialect {
         "name",
         "citext",
         "uuid",
-        "interval",
+        INTERVAL,
         "money",
         "inet",
         "cidr",
@@ -226,7 +229,12 @@ public final class PostgreSqlTypes extends TypesDialect {
         }
       }
     }
-    var known = BUILT_IN.get(bare(type));
+    var name = bare(type);
+    // An interval of fields, as interval day to second, is an interval all the same.
+    if (name.startsWith(INTERVAL + " ")) {
+      name = INTERVAL;
+    }
+    var known = BUILT_IN.get(name);
     return known != null ? known : new ValueType.Unknown(type);
   }
 }
