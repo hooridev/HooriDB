@@ -5,7 +5,7 @@ description: Work with PostgreSQL, MariaDB, MySQL, and MongoDB databases through
 
 # Using HooriDB over MCP
 
-HooriDB exposes database connections that the user explicitly opted into (**Read only** or **Read and write**). The user sees every connection use, query, write, and SQL commit in HooriDB's **Agents** tab and approves or rejects it before HooriDB contacts the database.
+HooriDB exposes database connections that the user explicitly opted into (**Read only** or **Read and write**). The user sees every connection use, query, write, and SQL commit in HooriDB's **Agents** tab. Each one waits for the user's approval before HooriDB sends it, except catalog reads after the connection's first approval, reads covered by a session read grant (section 3), and `rollback`.
 
 ## 1. Session lifecycle
 
@@ -36,8 +36,8 @@ HooriDB exposes database connections that the user explicitly opted into (**Read
 - **`commit`:** always asks, listing every statement in the open SQL transaction; if another statement is added meanwhile, HooriDB updates the card and asks again.
 - **`rollback`:** needs no approval.
 - At most **one request per session** may wait or run at a time (except `commit` and `rollback`, which first withdraw any waiting request on that connection).
-- Calls answer within **~50 seconds**. If the user has not answered yet, the tool returns `pending (request n)`.
-  - Call `await_approval(session, request)` with that positive integer `n` to wait another ~50 seconds for the outcome.
+- Calls answer within **~50 seconds**. If the outcome is not there yet, the tool returns `pending (request n)`: the user may not have answered, or an approved write, or a read a grant covered, may still be running.
+  - Call `await_approval(session, request)` with that positive integer `n` to wait another ~50 seconds for the outcome; repeat it on the same request until it finishes. Do not send the statement again.
   - Calling `await_approval` again for any of the session's **last 50 requests** returns the same outcome without running it again.
   - Waiting requests expire after **10 minutes** without approval.
 - If the user lowers a connection's access, disconnects, edits, or deletes it, waiting requests are rejected unsent and the connection's session grant ends so the next call asks again.
@@ -72,10 +72,11 @@ HooriDB exposes database connections that the user explicitly opted into (**Read
 - **Rows:** 100 by default on `query` (up to **1,000** via `max_rows`); up to 100 rows on `execute`. Truncated cursors are closed and marked (`truncated: true`, `truncatedReason`).
 - **Cells:** cut at **1,000 characters** with `… [truncated]` (`cellsTruncated: true`). On MongoDB, a field holding a nested document or array counts as one cell and is cut as Relaxed Extended JSON text when longer.
 - **Response size:** at most **256 KiB** per response, enforced while building the result (`truncatedReason: "response_size"`).
-- **Statement timeout:** **60 seconds** per statement (cancelled on the server).
+- **Statement timeout:** **60 seconds** per statement, after which HooriDB tries to cancel it. A server may still have applied it: an SQL write that went through stays in the uncommitted transaction, which `rollback` discards, and a MongoDB write stopped at its deadline is reported as of unknown effect. Inspect the database before you retry an uncertain write.
 - **Answer bound:** **~50 seconds** per tool call before returning `pending (request n)`.
 - **SQL JSON values:** exact numbers outside IEEE 754 double precision (`±(2^53 - 1)`) are returned as strings; dates, times, and moments as ISO 8601; binary values as lowercase hex (cut at 1,000 hex characters).
-- **MongoDB JSON values:** returned as Relaxed Extended JSON (`$oid`, `$date`, `$numberDecimal`, `$binary`, and related wrappers).
+- **MongoDB JSON values:** returned as Relaxed Extended JSON (`$oid`, `$date`, `$numberDecimal`, `$binary`, and related wrappers). A long `$binary` value is cut without an inline marker and still looks valid; only `cellsTruncated: true` tells.
+- **Before reusing a returned value** in a statement, check `cellsTruncated`: a cut value is not the stored one.
 
 ## 6. Dialect references
 

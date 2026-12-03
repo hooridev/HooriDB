@@ -34,9 +34,9 @@ Provider names in `list_connections`: `mariadb` and `mysql`.
 
 ### Implicit-commit statements
 
-MariaDB and MySQL implicitly commit the active transaction before running:
+These are HooriDB's preflight rules, which count a statement as committing implicitly where MariaDB or MySQL may commit the active transaction before running it. They err on the side of caution; the server decides what it actually commits:
 
-- DDL on non-temporary objects: `CREATE`, `ALTER`, `DROP`, `RENAME`, `TRUNCATE` (note: `CREATE` / `DROP` of `TEMPORARY TABLE`, including MariaDB's `CREATE OR REPLACE TEMPORARY TABLE`, does not implicitly commit).
+- DDL on non-temporary objects: `CREATE`, `ALTER`, `DROP`, `RENAME`, `TRUNCATE` (HooriDB does not count `CREATE` / `DROP` of a `TEMPORARY TABLE`, including MariaDB's `CREATE OR REPLACE TEMPORARY TABLE`; other DDL on a temporary table, such as `ALTER TABLE` or `CREATE INDEX`, can still commit on MySQL).
 - Account and privilege management: `GRANT`, `REVOKE`, `SET PASSWORD`, `SET DEFAULT ROLE`.
 - Table maintenance and loading: `ANALYZE TABLE`, `OPTIMIZE TABLE`, `REPAIR TABLE`, `CHECK TABLE`, `IMPORT TABLE`, `CACHE INDEX`, `LOAD INDEX`, `LOAD DATA`, `LOAD XML` (note: MariaDB's `ANALYZE SELECT` does not implicitly commit).
 - Administrative and replication statements: `FLUSH`, `RESET` (except `RESET PERSIST`), `PURGE BINARY LOGS` / `PURGE MASTER LOGS`, `INSTALL`, `UNINSTALL`, `SHUTDOWN`, `RESTART`, `CLONE`, `CHANGE MASTER` / `CHANGE REPLICATION`, `START` / `STOP` replication targets.
@@ -46,6 +46,7 @@ Rules in HooriDB:
 
 - While the transaction already has uncommitted statements, any implicit-commit statement is **refused unsent**. Call `commit` or `rollback` first.
 - When the transaction is empty, an implicit-commit statement is allowed alone; the approval card warns that it commits immediately upon approval without a separate `commit` call.
+- Whether a transaction is still open after such a statement (MySQL's `LOAD DATA` into InnoDB, for one, can leave its rows uncommitted) is what the returned `transaction` state says: check it, and `commit` or `rollback` before ending the session.
 
 ### Non-transactional storage engines and warnings
 

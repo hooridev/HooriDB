@@ -32,7 +32,7 @@ Provider name in `list_connections`: `postgresql`.
   - Multiple statements per call.
   - SQL `USE`.
   - Transaction control: `BEGIN`, `START TRANSACTION`, `COMMIT`, `END`, `ABORT`, `ROLLBACK` (except `ROLLBACK TO [SAVEPOINT] <name>`, which keeps the transaction open), and `PREPARE TRANSACTION`.
-- **Transactional DDL:** PostgreSQL does not implicitly commit on DDL (`CREATE`, `ALTER`, `DROP`, `TRUNCATE`); those statements stay inside the open transaction until `commit` or `rollback`.
+- **Transactional DDL:** PostgreSQL does not implicitly commit on DDL; most `CREATE`, `ALTER`, `DROP` and `TRUNCATE` statements stay inside the open transaction until `commit` or `rollback`. Some cannot run inside a transaction at all and fail there, as `CREATE DATABASE`, `DROP DATABASE`, `CREATE INDEX CONCURRENTLY`, `DROP INDEX CONCURRENTLY`, `REINDEX … CONCURRENTLY` and `VACUUM`; the failure aborts the transaction (see below).
 - **Failed transactions:** if any statement in an open transaction fails, PostgreSQL marks the transaction as aborted (`Open (failed)`). Subsequent statements fail until you call `rollback` (or roll back to a `SAVEPOINT` created earlier in the same transaction).
 - **Inspecting uncommitted work:** run `SELECT` through `execute` (not `query`) to read uncommitted changes in the same transaction.
 - **Returning rows:** `INSERT`/`UPDATE`/`DELETE … RETURNING …` returns bounded rows (up to 100 rows, 1,000 chars per cell, 256 KiB total).
