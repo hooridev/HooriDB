@@ -204,6 +204,10 @@ public final class AgentQuery {
       return "A command that opens a cursor is refused unsent as a raw command; use"
           + " db.collection.find(…) or db.collection.aggregate(…), whose rows are bounded.";
     }
+    if (watches(command)) {
+      return "A $changeStream stage is refused unsent; its cursor waits for changes and never"
+          + " ends.";
+    }
     // MongoDB 8's bulkWrite leaves a cursor of each write's result open and answers ok although
     // some of its writes failed.
     if (request.shape() == Request.Shape.REPLY && command.first().equals("bulkWrite")) {
@@ -211,6 +215,14 @@ public final class AgentQuery {
           + " fail and leaves a cursor open. Use one collection write per execute call.";
     }
     return null;
+  }
+
+  // An aggregation that watches for changes, whose cursor stays open on empty batches.
+  private static boolean watches(Document command) {
+    return command.first().equals("aggregate")
+        && command.get("pipeline") instanceof List<?> stages
+        && stages.stream()
+            .anyMatch(stage -> stage instanceof Document d && d.first().equals("$changeStream"));
   }
 
   /**
@@ -269,7 +281,7 @@ public final class AgentQuery {
       var portion = run.next(want);
       var failure = applyDocumentPortion(portion, builder);
       if (failure != null) {
-        return new ReadStep(failure, failure.kind() == Failure.Kind.CONNECTION_LOST);
+        return new ReadStep(failure, AgentExecute.lost(portion));
       }
       more = portion.more();
       if (builder.truncated()) {

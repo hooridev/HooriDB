@@ -148,6 +148,8 @@ class AgentQueryTest {
         mongo,
         false);
     assertTrue(bulk != null && bulk.contains("bulkWrite"), bulk);
+    var watch = AgentQuery.validate("db.orders.aggregate([{ $changeStream: {} }])", mongo);
+    assertTrue(watch != null && watch.contains("$changeStream"), watch);
     assertNotNull(AgentExecute.validate(
         "db.runCommand({ aggregate: 'orders', pipeline: [{ $out: 'copy' }], cursor: {} })",
         mongo,

@@ -2355,9 +2355,10 @@ final class Agents implements Guard.Guarded {
   }
 
   private void executeDone(State s, AgentRequest req, AgentWrites.ExecuteRun run) {
-    // A MongoDB write the server acknowledged as its deadline passed took effect: its result says
-    // so.
-    boolean acknowledged = req.parsed != null && !run.result().isError();
+    // A MongoDB write the server answered as its deadline passed keeps that answer: a success, or a
+    // failure that counts what it changed before.
+    boolean acknowledged =
+        req.parsed != null && (!run.result().isError() || run.affectedRows() > 0);
     if (req.timedOut && !acknowledged) {
       long seconds = Math.max(1L, queryTimeout.toSeconds());
       recordAction(s, req, "Timed out", -1, -1, false, queryTimeout, null);

@@ -3550,7 +3550,9 @@ class AgentsTest {
           "db.c.insertOne({ x: { 'pwd': 's3cret' }, x: 1 })",
           "db.c.insertOne({ x: { 'p\\x77d': 's3cret' }, x: 1 })",
           "db.c.insertOne({ x: { \"p\\u0077d\": 's3cret' }, x: 1 })",
-          "db.c.insertOne({ x: { pwd: 's3cret' }")) {
+          "db.c.insertOne({ x: { pwd: 's3cret' }",
+          "db.c.updateOne({}, [{ $replaceWith: { $setField: { field: 'pwd', input: '$$ROOT',"
+              + " value: 's3cret' } } }])")) {
         var masked = AgentQueries.maskStatement(
             s, mongo.id(), Provider.MONGODB, text, AgentQueries.parsed(Provider.MONGODB, text));
         assertFalse(masked.contains("s3cret"), text + " -> " + masked);

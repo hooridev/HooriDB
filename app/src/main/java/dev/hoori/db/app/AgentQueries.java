@@ -99,7 +99,12 @@ final class AgentQueries {
   private static String maskDocumentStatement(Script.Parsed parsed, Provider provider) {
     var dialect = provider.documents();
     var secrets = dialect.secretFields();
-    boolean named = namesSecret(parsed.statement(), secrets);
+    String text = parsed.statement();
+    boolean named = namesSecret(text, secrets);
+    // A secret's name as a value, as $setField's field: "pwd", leaves its value under another key.
+    if (named && namesSecretAsValue(text, secrets)) {
+      return Recorded.WITHHELD;
+    }
     var cmd = parsed.request() == null ? null : parsed.request().command();
     if (cmd != null && (named || !cmd.masked(secrets, "a").equals(cmd.masked(secrets, "b")))) {
       return dialect.shown(cmd);
@@ -116,6 +121,17 @@ final class AgentQueries {
         default -> null;
       };
       if (name != null && secrets.contains(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean namesSecretAsValue(String text, Set<String> secrets) {
+    for (var token : Lexer.tokens(text)) {
+      if (token.kind() == Lexer.Kind.STRING
+          && secrets.contains(decoded(text.substring(token.start(), token.end())))
+          && !text.substring(token.end()).stripLeading().startsWith(":")) {
         return true;
       }
     }
