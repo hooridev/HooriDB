@@ -610,6 +610,7 @@ public final class AgentExecute {
     private boolean sawRows;
     private boolean sawCount;
     private long affectedRows;
+    private Document lastReply; // a command's reply, which counts what it wrote before it failed
 
     public int rowCount() {
       return docs.rowCount();
@@ -633,10 +634,12 @@ public final class AgentExecute {
       for (var result : portion.results()) {
         switch (result) {
           case Failure f -> {
+            countReply();
             return f;
           }
           case Result.Rows r -> {
             sawRows = true;
+            lastReply = r.documents().size() == 1 ? r.documents().getFirst() : null;
             addDocuments(r.documents());
           }
           case Result.Count(var count) -> {
@@ -646,6 +649,14 @@ public final class AgentExecute {
         }
       }
       return null;
+    }
+
+    // A write sent as a raw command whose reply names failed documents: what it wrote stays.
+    private void countReply() {
+      if (!sawCount && lastReply != null && lastReply.has("writeErrors") && lastReply.has("n")) {
+        sawCount = true;
+        affectedRows = DocumentRun.changed(lastReply);
+      }
     }
 
     private void addDocuments(List<Document> list) {

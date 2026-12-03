@@ -334,6 +334,15 @@ class AgentExecuteServerTest {
                 "hoori",
                 "db.agent_exec_test.insertMany([{ _id: 7 }, { _id: 8 }, { _id: 7 }, { _id: 9 }])"));
         assertEquals(2L, partly.affectedRows());
+
+        // So does the same write sent as a raw command.
+        var raw = assertInstanceOf(
+            AgentExecute.Outcome.Failed.class,
+            AgentExecute.run(
+                writable,
+                "hoori",
+                "db.runCommand({ insert: 'agent_exec_test', documents: [{ _id: 21 }, { _id: 21 }] })"));
+        assertEquals(1L, raw.affectedRows());
       } finally {
         AgentExecute.run(writable, "hoori", "db.agent_exec_test.drop()");
       }

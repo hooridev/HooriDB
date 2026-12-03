@@ -230,7 +230,7 @@ public final class DocumentRun {
               + (upserted > 0 ? ", inserted " + upserted : ""),
           "",
           0));
-      n = modified + upserted;
+      n = changed(reply);
     }
     results.add(new Result.Count(n));
     failures(reply, Script.method(statement) + " failed", results);
@@ -307,6 +307,13 @@ public final class DocumentRun {
 
   private static Object or(Object document) {
     return document instanceof Document ? document : Document.EMPTY;
+  }
+
+  /** What a write's reply says it changed: inserted or deleted, or modified and upserted. */
+  public static long changed(Document reply) {
+    return reply.has("nModified")
+        ? number(reply.get("nModified")) + documents(reply.get("upserted")).size()
+        : number(reply.get("n"));
   }
 
   private static long number(Object value) {
