@@ -67,6 +67,8 @@ final class SettingsWindow {
   private static final String CONNECTIONS = "Connections";
   private static final String DATA = "Data";
   private static final String CONSOLE = "console";
+  private static final String SERVER = "Server";
+  private static final String AGENTS_KEYWORD = "agents";
 
   // Sample moment for the time zone preview, formatted as the grid formats moments.
   private static final OffsetDateTime SAMPLE_MOMENT =
@@ -345,22 +347,31 @@ final class SettingsWindow {
       // Agents
       setting(
           Page.AGENTS,
-          "Server",
+          SERVER,
           "MCP server",
           "Accept local MCP connections on 127.0.0.1 for exposed databases",
-          List.of("agents", "mcp", "server", "claude", "ai", "http"),
+          List.of(AGENTS_KEYWORD, "mcp", "server", "claude", "ai", "http"),
           Settings::mcpServer,
           Settings::withMcpServer,
           SettingsWindow::toggleRow),
       setting(
           Page.AGENTS,
-          "Server",
+          SERVER,
           "Port",
           "Chosen free when the server first starts, then kept; Reset chooses another",
-          List.of("agents", "mcp", "port", "localhost", "127.0.0.1"),
+          List.of(AGENTS_KEYWORD, "mcp", "port", "localhost", "127.0.0.1"),
           Settings::mcpPort,
           Settings::withMcpPort,
-          SettingsWindow::portRow));
+          SettingsWindow::portRow),
+      setting(
+          Page.AGENTS,
+          SERVER,
+          "Listen on all interfaces",
+          "Accept connections from other hosts, as from WSL, guarded by the token alone",
+          List.of(AGENTS_KEYWORD, "mcp", "wsl", "0.0.0.0", "interfaces", "network", "remote"),
+          Settings::mcpAllInterfaces,
+          Settings::withMcpAllInterfaces,
+          SettingsWindow::toggleRow));
 
   private Windows.Handle handle;
   private Page page = Page.GENERAL;
@@ -556,17 +567,25 @@ final class SettingsWindow {
                 s.agents.claudeCommandDisplay(s),
                 "Copy command",
                 "copy-claude-command",
-                canCopy ? () -> s.agents.copyClaudeCommand(s) : null),
+                canCopy ? () -> s.agents.copyClaudeCommand(s) : null,
+                row()
+                    .gap(t.space().s())
+                    .align(Style.Align.CENTER)
+                    .child(label("Global"))
+                    .child(toggle(s.agents.claudeGlobal, () -> s.agents.claudeGlobal ^= true)
+                        .label("Global")
+                        .key("claude-global"))),
             snippetRow(
                 "JSON configuration",
                 s.agents.jsonConfigDisplay(s),
                 "Copy JSON",
                 "copy-json-config",
-                canCopy ? () -> s.agents.copyJsonConfig(s) : null))));
+                canCopy ? () -> s.agents.copyJsonConfig(s) : null,
+                null))));
   }
 
   private static El snippetRow(
-      String title, String displayed, String copyLabel, String copyKey, Runnable onCopy) {
+      String title, String displayed, String copyLabel, String copyKey, Runnable onCopy, El extra) {
     Theme t = Theme.CURRENT.get();
     return col()
         .wFull()
@@ -575,7 +594,9 @@ final class SettingsWindow {
         .child(row()
             .wFull()
             .align(Style.Align.CENTER)
+            .gap(t.space().m())
             .child(label(Label.Variant.STRONG, title).grow(1))
+            .children(extra == null ? new El[0] : new El[] {extra})
             .child(button(SECONDARY, Symbol.COPY, copyLabel, onCopy).key(copyKey)))
         .child(col()
             .wFull()

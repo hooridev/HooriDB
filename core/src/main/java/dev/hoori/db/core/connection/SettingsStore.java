@@ -55,6 +55,7 @@ public final class SettingsStore {
   private static final String MONITOR_INTERVAL_SECONDS = "monitorIntervalSeconds";
   private static final String MCP_SERVER = "mcpServer";
   private static final String MCP_PORT = "mcpPort";
+  private static final String MCP_ALL_INTERFACES = "mcpAllInterfaces";
 
   private final JsonFile json;
 
@@ -154,7 +155,8 @@ public final class SettingsStore {
         bool(root, KEEP_HISTORY, Settings.DEFAULT.keepHistory(), fellBack),
         monitorInterval(root, fellBack),
         bool(root, MCP_SERVER, Settings.DEFAULT.mcpServer(), fellBack),
-        mcpPort(root, fellBack));
+        mcpPort(root, fellBack),
+        bool(root, MCP_ALL_INTERFACES, Settings.DEFAULT.mcpAllInterfaces(), fellBack));
     return new Loaded(settings, fellBack);
   }
 
@@ -313,6 +315,9 @@ public final class SettingsStore {
     }
     if (settings.mcpPort() != null) {
       root.put(MCP_PORT, settings.mcpPort());
+    }
+    if (settings.mcpAllInterfaces() != Settings.DEFAULT.mcpAllInterfaces()) {
+      root.put(MCP_ALL_INTERFACES, settings.mcpAllInterfaces());
     }
   }
 

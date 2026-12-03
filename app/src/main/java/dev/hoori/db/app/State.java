@@ -2694,7 +2694,9 @@ final class State {
     if (!was.checkForUpdates() && next.checkForUpdates()) {
       updates.turnedOn(this);
     }
-    if (next.mcpServer() != was.mcpServer() || !Objects.equals(next.mcpPort(), was.mcpPort())) {
+    if (next.mcpServer() != was.mcpServer()
+        || !Objects.equals(next.mcpPort(), was.mcpPort())
+        || next.mcpAllInterfaces() != was.mcpAllInterfaces()) {
       agents.settingsChanged(this, was, next);
     }
     return true;

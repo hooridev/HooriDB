@@ -56,6 +56,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -117,6 +118,23 @@ class AgentsTest {
         HooriDb.version());
     app.state().start();
     return app;
+  }
+
+  @Test
+  void claudeCommandAddsGloballyAndReachesWindowsFromWsl(@TempDir Path dir) {
+    var s = app(dir).state();
+    s.settings = Settings.DEFAULT.withMcpPort(41239);
+    assertEquals(
+        "claude mcp add --transport http hooridb http://127.0.0.1:41239/mcp"
+            + " --header \"Authorization: Bearer <token>\"",
+        s.agents.claudeCommandDisplay(s));
+    s.agents.claudeGlobal = true;
+    s.settings = s.settings.withMcpAllInterfaces(true);
+    assertEquals(
+        "claude mcp add --transport http --scope user hooridb"
+            + " http://$(ip route show default | awk '{print $3}'):41239/mcp"
+            + " --header \"Authorization: Bearer <token>\"",
+        s.agents.claudeCommandDisplay(s));
   }
 
   @Test
@@ -388,13 +406,31 @@ class AgentsTest {
   }
 
   @Test
+  void listeningOnAllInterfacesRestartsTheRunningServer(@TempDir Path dir) throws IOException {
+    var config = Files.createDirectories(dir.resolve("config"));
+    new SettingsStore(config).save(Settings.DEFAULT.withMcpServer(true).withMcpPort(45679));
+    var binds = new CopyOnWriteArrayList<Boolean>();
+    McpServer.Starter starter = (port, allInterfaces, token, protocol) -> {
+      binds.add(allInterfaces);
+      return McpServer.start(0, false, token, protocol);
+    };
+    var app = appWithStarter(config, starter);
+    Script.run("size 800 600\nframe\nawait\nframe\nawait\nframe\n", app, dir.resolve("out"));
+    app.state().choose(app.state().settings.withMcpAllInterfaces(true));
+    Script.run("frame\nawait\nframe\nawait\nframe\n", app, dir.resolve("out"));
+    assertEquals(List.of(false, true), binds);
+    app.state().choose(app.state().settings.withMcpServer(false));
+    Script.run("frame\nawait\nframe\n", app, dir.resolve("out"));
+  }
+
+  @Test
   void portTakenAtStartKeepsPortUnchangedAndReportsError(@TempDir Path dir) throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
     var out = dir.resolve("out");
     new SettingsStore(config).save(Settings.DEFAULT.withMcpServer(true).withMcpPort(45678));
 
     var attempted = new AtomicInteger();
-    McpServer.Starter failingStarter = (port, token, protocol) -> {
+    McpServer.Starter failingStarter = (port, allInterfaces, token, protocol) -> {
       attempted.set(port);
       throw new BindException("Address already in use");
     };

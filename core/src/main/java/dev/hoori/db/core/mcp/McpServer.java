@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -22,7 +23,8 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
 /**
- * Local MCP Streamable HTTP server bound strictly to {@code 127.0.0.1} on path {@value #PATH}.
+ * Local MCP Streamable HTTP server bound to {@code 127.0.0.1} on path {@value #PATH}, or to every
+ * interface where asked, as for a client in WSL.
  * Handlers run on virtual threads and enforce Host/Origin (403), bearer token (401), Content-Type
  * (415), body size limit of 1 MiB counted as read (413), body read timeout of 10 s (408), and at
  * most 16 concurrent requests.
@@ -45,7 +47,8 @@ public final class McpServer {
   /** Factory seam so tests and {@code --script} runs never open a real socket unless asked. */
   @FunctionalInterface
   public interface Starter {
-    Handle start(int port, Supplier<String> token, McpProtocol protocol) throws IOException;
+    Handle start(int port, boolean allInterfaces, Supplier<String> token, McpProtocol protocol)
+        throws IOException;
   }
 
   /** A listening MCP server bound to a concrete loopback port. */
@@ -77,7 +80,7 @@ public final class McpServer {
   private final HttpServer server;
   private final ExecutorService executor; // handlers and body readers, each a virtual thread
   private final Semaphore concurrency;
-  private final int boundPort;
+  private final Set<String> hosts; // the Host headers let in; empty lets any in
   private final Supplier<String> token;
   private final McpProtocol protocol;
   private final long bodyReadTimeoutMillis;
@@ -86,14 +89,14 @@ public final class McpServer {
       HttpServer server,
       ExecutorService executor,
       int maxConcurrent,
-      int boundPort,
+      Set<String> hosts,
       Supplier<String> token,
       McpProtocol protocol,
       long bodyReadTimeoutMillis) {
     this.server = server;
     this.executor = executor;
     this.concurrency = new Semaphore(maxConcurrent);
-    this.boundPort = boundPort;
+    this.hosts = hosts;
     this.token = token;
     this.protocol = protocol;
     this.bodyReadTimeoutMillis = bodyReadTimeoutMillis;
@@ -102,7 +105,17 @@ public final class McpServer {
   /** Starts a real MCP server on {@code 127.0.0.1:<port>} (or a free port when {@code port == 0}). */
   public static Handle start(int port, Supplier<String> token, McpProtocol protocol)
       throws IOException {
-    return start(port, token, protocol, MAX_CONCURRENT, BODY_READ_TIMEOUT_MILLIS);
+    return start(port, false, token, protocol);
+  }
+
+  /**
+   * Starts a real MCP server on {@code 127.0.0.1:<port>}, or on every interface with any Host
+   * header where {@code allInterfaces}; Origin and the bearer token are checked either way.
+   */
+  public static Handle start(
+      int port, boolean allInterfaces, Supplier<String> token, McpProtocol protocol)
+      throws IOException {
+    return start(port, allInterfaces, token, protocol, MAX_CONCURRENT, BODY_READ_TIMEOUT_MILLIS);
   }
 
   /** Package-private overload for tests that verify concurrency or body read timeouts quickly. */
@@ -113,14 +126,34 @@ public final class McpServer {
       int maxConcurrent,
       long bodyReadTimeoutMillis)
       throws IOException {
+    return start(port, false, token, protocol, maxConcurrent, bodyReadTimeoutMillis);
+  }
+
+  private static Handle start(
+      int port,
+      boolean allInterfaces,
+      Supplier<String> token,
+      McpProtocol protocol,
+      int maxConcurrent,
+      long bodyReadTimeoutMillis)
+      throws IOException {
     Objects.requireNonNull(token, "token");
     Objects.requireNonNull(protocol, "protocol");
-    var loopback = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
-    var http = HttpServer.create(new InetSocketAddress(loopback, port), 0);
+    // shortcut: every interface lets the LAN in too, guarded by the token alone; narrow to WSL's.
+    var address = allInterfaces
+        ? new InetSocketAddress(port)
+        : new InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), port);
+    var http = HttpServer.create(address, 0);
     int bound = http.getAddress().getPort();
     var executor = Executors.newVirtualThreadPerTaskExecutor();
-    var mcp =
-        new McpServer(http, executor, maxConcurrent, bound, token, protocol, bodyReadTimeoutMillis);
+    var mcp = new McpServer(
+        http,
+        executor,
+        maxConcurrent,
+        allInterfaces ? Set.of() : Set.of("127.0.0.1:" + bound, "localhost:" + bound),
+        token,
+        protocol,
+        bodyReadTimeoutMillis);
     http.setExecutor(executor);
     http.createContext("/", mcp::handle);
     http.start();
@@ -224,9 +257,8 @@ public final class McpServer {
     if (host == null) {
       return false;
     }
-    var normalized = host.toLowerCase(Locale.ROOT);
-    return normalized.equals("127.0.0.1:" + boundPort)
-        || normalized.equals("localhost:" + boundPort);
+    // Empty where reached by another host's address, as WSL reaches Windows.
+    return hosts.isEmpty() || hosts.contains(host.toLowerCase(Locale.ROOT));
   }
 
   private static boolean authorized(Map<String, List<String>> headers, String expected) {
