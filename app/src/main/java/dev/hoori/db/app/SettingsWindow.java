@@ -67,6 +67,8 @@ final class SettingsWindow {
   private static final String CONNECTIONS = "Connections";
   private static final String DATA = "Data";
   private static final String CONSOLE = "console";
+  private static final String SERVER = "Server";
+  private static final String AGENTS_KEYWORD = "agents";
 
   // Sample moment for the time zone preview, formatted as the grid formats moments.
   private static final OffsetDateTime SAMPLE_MOMENT =
@@ -345,28 +347,28 @@ final class SettingsWindow {
       // Agents
       setting(
           Page.AGENTS,
-          "Server",
+          SERVER,
           "MCP server",
           "Accept local MCP connections on 127.0.0.1 for exposed databases",
-          List.of("agents", "mcp", "server", "claude", "ai", "http"),
+          List.of(AGENTS_KEYWORD, "mcp", "server", "claude", "ai", "http"),
           Settings::mcpServer,
           Settings::withMcpServer,
           SettingsWindow::toggleRow),
       setting(
           Page.AGENTS,
-          "Server",
+          SERVER,
           "Port",
           "Chosen free when the server first starts, then kept; Reset chooses another",
-          List.of("agents", "mcp", "port", "localhost", "127.0.0.1"),
+          List.of(AGENTS_KEYWORD, "mcp", "port", "localhost", "127.0.0.1"),
           Settings::mcpPort,
           Settings::withMcpPort,
           SettingsWindow::portRow),
       setting(
           Page.AGENTS,
-          "Server",
+          SERVER,
           "Listen on all interfaces",
           "Accept connections from other hosts, as from WSL, guarded by the token alone",
-          List.of("agents", "mcp", "wsl", "0.0.0.0", "interfaces", "network", "remote"),
+          List.of(AGENTS_KEYWORD, "mcp", "wsl", "0.0.0.0", "interfaces", "network", "remote"),
           Settings::mcpAllInterfaces,
           Settings::withMcpAllInterfaces,
           SettingsWindow::toggleRow));

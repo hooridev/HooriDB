@@ -56,6 +56,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -402,6 +403,24 @@ class AgentsTest {
     assertFalse(app.state().agents.running());
     assertTrue(app.state().agents.sessions().isEmpty(), "turning server off ended all sessions");
     assertEquals(41234, app.state().settings.mcpPort(), "port is kept when turning off");
+  }
+
+  @Test
+  void listeningOnAllInterfacesRestartsTheRunningServer(@TempDir Path dir) throws IOException {
+    var config = Files.createDirectories(dir.resolve("config"));
+    new SettingsStore(config).save(Settings.DEFAULT.withMcpServer(true).withMcpPort(45679));
+    var binds = new CopyOnWriteArrayList<Boolean>();
+    McpServer.Starter starter = (port, allInterfaces, token, protocol) -> {
+      binds.add(allInterfaces);
+      return McpServer.start(0, false, token, protocol);
+    };
+    var app = appWithStarter(config, starter);
+    Script.run("size 800 600\nframe\nawait\nframe\nawait\nframe\n", app, dir.resolve("out"));
+    app.state().choose(app.state().settings.withMcpAllInterfaces(true));
+    Script.run("frame\nawait\nframe\nawait\nframe\n", app, dir.resolve("out"));
+    assertEquals(List.of(false, true), binds);
+    app.state().choose(app.state().settings.withMcpServer(false));
+    Script.run("frame\nawait\nframe\n", app, dir.resolve("out"));
   }
 
   @Test

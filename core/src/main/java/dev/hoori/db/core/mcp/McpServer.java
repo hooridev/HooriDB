@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -79,8 +80,7 @@ public final class McpServer {
   private final HttpServer server;
   private final ExecutorService executor; // handlers and body readers, each a virtual thread
   private final Semaphore concurrency;
-  private final int boundPort;
-  private final boolean allInterfaces;
+  private final Set<String> hosts; // the Host headers let in; empty lets any in
   private final Supplier<String> token;
   private final McpProtocol protocol;
   private final long bodyReadTimeoutMillis;
@@ -89,16 +89,14 @@ public final class McpServer {
       HttpServer server,
       ExecutorService executor,
       int maxConcurrent,
-      int boundPort,
-      boolean allInterfaces,
+      Set<String> hosts,
       Supplier<String> token,
       McpProtocol protocol,
       long bodyReadTimeoutMillis) {
     this.server = server;
     this.executor = executor;
     this.concurrency = new Semaphore(maxConcurrent);
-    this.boundPort = boundPort;
-    this.allInterfaces = allInterfaces;
+    this.hosts = hosts;
     this.token = token;
     this.protocol = protocol;
     this.bodyReadTimeoutMillis = bodyReadTimeoutMillis;
@@ -152,8 +150,7 @@ public final class McpServer {
         http,
         executor,
         maxConcurrent,
-        bound,
-        allInterfaces,
+        allInterfaces ? Set.of() : Set.of("127.0.0.1:" + bound, "localhost:" + bound),
         token,
         protocol,
         bodyReadTimeoutMillis);
@@ -260,12 +257,8 @@ public final class McpServer {
     if (host == null) {
       return false;
     }
-    if (allInterfaces) {
-      return true; // reached by another host's address, as WSL reaches Windows
-    }
-    var normalized = host.toLowerCase(Locale.ROOT);
-    return normalized.equals("127.0.0.1:" + boundPort)
-        || normalized.equals("localhost:" + boundPort);
+    // Empty where reached by another host's address, as WSL reaches Windows.
+    return hosts.isEmpty() || hosts.contains(host.toLowerCase(Locale.ROOT));
   }
 
   private static boolean authorized(Map<String, List<String>> headers, String expected) {
