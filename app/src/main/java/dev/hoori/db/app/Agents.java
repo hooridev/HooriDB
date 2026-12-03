@@ -2358,7 +2358,7 @@ final class Agents implements Guard.Guarded {
     // A MongoDB write the server answered as its deadline passed keeps that answer: a success, or a
     // failure that counts what it changed before.
     boolean acknowledged =
-        req.parsed != null && (!run.result().isError() || run.affectedRows() > 0);
+        req.parsed != null && (!run.result().isError() || run.affectedRows() >= 0);
     if (req.timedOut && !acknowledged) {
       long seconds = Math.max(1L, queryTimeout.toSeconds());
       recordAction(s, req, "Timed out", -1, -1, false, queryTimeout, null);
