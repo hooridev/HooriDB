@@ -91,4 +91,8 @@ Each session card in the **Agents** tab lists its actions (time, tool, password-
 | `rollback`         | Rolls back the open SQL transaction on a connection without asking for approval, waiting for any running `execute` to settle first (MongoDB has no transactions).                 |
 | `await_approval`   | Waits up to ~50 seconds for a pending request in the session and returns its outcome; retries return the same outcome without running again, for the session's last 50 requests.  |
 
-MCP skills follow in a later update.
+## Skills over MCP
+
+On MCP revision `2026-07-28`, HooriDB advertises the `io.modelcontextprotocol/skills` extension (together with the `resources` capability it requires, limited to the skill's files and without directory reads) and serves a static `hooridb` skill (`skill://hooridb/SKILL.md`).
+
+The skill guides MCP clients on HooriDB's tool workflow — sessions, approvals and `await_approval`, `query` vs. `execute`, SQL transactions, immediate MongoDB writes, and result limits — and includes per-dialect references for PostgreSQL, MariaDB and MySQL, and HooriDB's JavaScript-free MongoDB shell subset. Clients that negotiate `2025-11-25` receive no skill and rely on the server instructions and tool descriptions alone.
