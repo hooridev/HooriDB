@@ -14,6 +14,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,6 +22,8 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -41,6 +44,14 @@ class McpServerTest {
 
   private static final String TOKEN = "a".repeat(64);
   private static final String JSON_TYPE = "application/json";
+  private static final String METHOD_SKILLS_LIST = "skills/list";
+  private static final String METHOD_SKILLS_GET = "skills/get";
+  private static final String METHOD_RESOURCES_LIST = "resources/list";
+  private static final String METHOD_RESOURCES_READ = "resources/read";
+  private static final String PATH_RESULT_TYPE = "/result/resultType";
+  private static final String PATH_ERROR_CODE = "/error/code";
+  private static final String MIME_MARKDOWN = "text/markdown";
+  private static final String SKILL_ROOT_URI = "skill://hooridb";
   private static final HttpClient CLIENT = HttpClient.newHttpClient();
 
   private static final class MutableClock extends Clock {
@@ -1128,6 +1139,303 @@ class McpServerTest {
         assertTrue(line.contains("408"), line);
       }
     }
+  }
+
+  @Test
+  void skillsExtensionOn20260728VerifiesManifestDigestsFrontmatterAndBounds() throws Exception {
+    var protocol = new McpProtocol("0.1.0", new FakeTools());
+    try (var server = McpServer.start(0, () -> TOKEN, protocol)) {
+      var uri = uri(server.port());
+
+      // 1. server/discover advertises resources and io.modelcontextprotocol/skills (no
+      // directoryRead).
+      var discover = json(post(
+          uri,
+          modernHeaders("server/discover", null),
+          modernBody("d-skills", "server/discover", "")));
+      var caps = discover.at("/result/capabilities");
+      assertTrue(caps.get("resources").isObject());
+      var skillsExt = caps.at("/extensions/io.modelcontextprotocol~1skills");
+      assertTrue(skillsExt.isObject(), "skills extension must be advertised on 2026-07-28");
+      assertFalse(skillsExt.has("directoryRead"), "directoryRead must not be advertised");
+
+      // 2. skills/list returns the single static hooridb skill with cache fields and resultType.
+      var listed = json(post(
+          uri,
+          modernHeaders(METHOD_SKILLS_LIST, null),
+          modernBody("sl-1", METHOD_SKILLS_LIST, "")));
+      assertCacheableComplete(listed);
+      var skills = listed.at("/result/skills");
+      assertEquals(1, skills.size());
+      var skill = skills.get(0);
+      assertEquals(McpSkills.SKILL_URI, skill.get("uri").stringValue());
+      assertEquals(McpSkills.SKILL_NAME, skill.at("/frontmatter/name").stringValue());
+      assertFalse(skill.at("/frontmatter/description").stringValue().isBlank());
+
+      // 3. skills/get returns the identical Skill entry with cache fields.
+      var got = json(post(
+          uri,
+          modernHeaders(METHOD_SKILLS_GET, null),
+          modernBody("sg-1", METHOD_SKILLS_GET, uriParam(McpSkills.SKILL_URI))));
+      assertCacheableComplete(got);
+      assertEquals(skill, got.at("/result/skill"));
+
+      // 4. resources/list exposes only the skill's manifest files with matching metadata.
+      var resourcesList = json(post(
+          uri,
+          modernHeaders(METHOD_RESOURCES_LIST, null),
+          modernBody("rl-1", METHOD_RESOURCES_LIST, "")));
+      assertCacheableComplete(resourcesList);
+      var manifest = skill.get("resources");
+      var listedResources = resourcesList.at("/result/resources");
+      assertEquals(4, manifest.size());
+      assertEquals(manifest.size(), listedResources.size());
+
+      // 5. Every manifest entry is readable via resources/read, with exact byte size & SHA-256.
+      String skillMarkdown = verifyManifestFiles(uri, manifest, listedResources, skill);
+      assertNotNull(skillMarkdown);
+      verifySkillFrontmatterMatches(skillMarkdown, skill.get("frontmatter"));
+
+      // 6. Base64-encoded Mcp-Name sentinel works on resources/read too.
+      var encodedUri = "=?base64?"
+          + Base64.getEncoder().encodeToString(McpSkills.SKILL_URI.getBytes(StandardCharsets.UTF_8))
+          + "?=";
+      var readBase64 = post(
+          uri,
+          modernHeaders(METHOD_RESOURCES_READ, encodedUri),
+          modernBody("rr-b64", METHOD_RESOURCES_READ, uriParam(McpSkills.SKILL_URI)));
+      assertEquals(200, readBase64.statusCode());
+      assertEquals(skillMarkdown, json(readBase64).at("/result/contents/0/text").stringValue());
+    }
+  }
+
+  @Test
+  void skillsExtensionErrorsAndRejectionOfFilesOutsideManifest() throws Exception {
+    var protocol = new McpProtocol("0.1.0", new FakeTools());
+    try (var server = McpServer.start(0, () -> TOKEN, protocol)) {
+      var uri = uri(server.port());
+
+      // Unknown skill URIs, supporting file URI, directory URI, and missing URI -> -32602.
+      for (var badSkillUri : List.of(
+          "skill://other/SKILL.md",
+          "skill://hooridb/references/postgresql.md",
+          SKILL_ROOT_URI,
+          "skill://hooridb/../SKILL.md")) {
+        var res = post(
+            uri,
+            modernHeaders(METHOD_SKILLS_GET, null),
+            modernBody("sg-bad", METHOD_SKILLS_GET, uriParam(badSkillUri)));
+        assertEquals(200, res.statusCode(), badSkillUri);
+        assertEquals(
+            McpProtocol.INVALID_PARAMS, json(res).at(PATH_ERROR_CODE).intValue(), badSkillUri);
+      }
+      var missingSkillUri = post(
+          uri,
+          modernHeaders(METHOD_SKILLS_GET, null),
+          modernBody("sg-miss", METHOD_SKILLS_GET, ""));
+      assertEquals(
+          McpProtocol.INVALID_PARAMS, json(missingSkillUri).at(PATH_ERROR_CODE).intValue());
+
+      // Unknown resource URIs and files outside the manifest -> -32602 (never served).
+      for (var badResourceUri : List.of(
+          "skill://hooridb/missing.md",
+          SKILL_ROOT_URI,
+          "skill://hooridb/references",
+          "skill://hooridb/../SKILL.md",
+          "skill://hooridb/references/../../McpProtocol.class",
+          "skill://other/SKILL.md",
+          "file:///etc/passwd")) {
+        var res = post(
+            uri,
+            modernHeaders(METHOD_RESOURCES_READ, badResourceUri),
+            modernBody("rr-bad", METHOD_RESOURCES_READ, uriParam(badResourceUri)));
+        assertEquals(200, res.statusCode(), badResourceUri);
+        var body = json(res);
+        assertEquals(
+            McpProtocol.INVALID_PARAMS, body.at(PATH_ERROR_CODE).intValue(), badResourceUri);
+        assertFalse(body.has("result"), badResourceUri);
+      }
+      var missingResourceUri = post(
+          uri,
+          modernHeaders(METHOD_RESOURCES_READ, null),
+          modernBody("rr-miss", METHOD_RESOURCES_READ, ""));
+      assertEquals(
+          McpProtocol.INVALID_PARAMS,
+          json(missingResourceUri).at(PATH_ERROR_CODE).intValue());
+
+      // Missing or mismatched Mcp-Name on resources/read -> 400 with -32020.
+      var noName = post(
+          uri,
+          modernHeaders(METHOD_RESOURCES_READ, null),
+          modernBody("rr-nh", METHOD_RESOURCES_READ, uriParam(McpSkills.SKILL_URI)));
+      assertEquals(400, noName.statusCode());
+      assertEquals(McpProtocol.HEADER_MISMATCH, json(noName).at(PATH_ERROR_CODE).intValue());
+
+      var wrongName = post(
+          uri,
+          modernHeaders(METHOD_RESOURCES_READ, "skill://hooridb/references/postgresql.md"),
+          modernBody("rr-wn", METHOD_RESOURCES_READ, uriParam(McpSkills.SKILL_URI)));
+      assertEquals(400, wrongName.statusCode());
+      assertEquals(
+          McpProtocol.HEADER_MISMATCH, json(wrongName).at(PATH_ERROR_CODE).intValue());
+
+      // Invalid cursor on paginated list methods -> -32602.
+      for (var listMethod : List.of(METHOD_SKILLS_LIST, METHOD_RESOURCES_LIST)) {
+        var badCursor = post(
+            uri,
+            modernHeaders(listMethod, null),
+            modernBody("cur-bad", listMethod, "\"cursor\": \"page-2\","));
+        assertEquals(200, badCursor.statusCode(), listMethod);
+        assertEquals(
+            McpProtocol.INVALID_PARAMS, json(badCursor).at(PATH_ERROR_CODE).intValue(), listMethod);
+      }
+
+      // resources/directory/read is not advertised and returns 404 / -32601.
+      var dirRead = post(
+          uri,
+          modernHeaders("resources/directory/read", null),
+          modernBody("dr-1", "resources/directory/read", uriParam(SKILL_ROOT_URI)));
+      assertEquals(404, dirRead.statusCode());
+      assertEquals(
+          McpProtocol.METHOD_NOT_FOUND, json(dirRead).at(PATH_ERROR_CODE).intValue());
+    }
+  }
+
+  @Test
+  void revision20251125AdvertisesNoSkillsOrResources() throws Exception {
+    var protocol = new McpProtocol("0.1.0", new FakeTools());
+    try (var server = McpServer.start(0, () -> TOKEN, protocol)) {
+      var uri = uri(server.port());
+      var initRes = post(uri, Map.of(), """
+          {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+              "protocolVersion": "2025-11-25",
+              "capabilities": {},
+              "clientInfo": { "name": "LegacyClient", "version": "1.0" }
+            }
+          }""");
+      assertEquals(200, initRes.statusCode());
+      var caps = json(initRes).at("/result/capabilities");
+      assertTrue(caps.has("tools"));
+      assertFalse(caps.has("resources"), "2025-11-25 must not advertise resources");
+      assertFalse(caps.has("extensions"), "2025-11-25 must not advertise extensions");
+
+      var headers = Map.of(
+          McpProtocol.HEADER_SESSION_ID,
+          initRes.headers().firstValue(McpProtocol.HEADER_SESSION_ID).orElseThrow(),
+          McpProtocol.HEADER_PROTOCOL_VERSION,
+          McpProtocol.VERSION_2025_11_25);
+
+      for (var method : List.of(
+          METHOD_SKILLS_LIST, METHOD_SKILLS_GET, METHOD_RESOURCES_LIST, METHOD_RESOURCES_READ)) {
+        var res = post(uri, headers, """
+            {
+              "jsonrpc": "2.0",
+              "id": 2,
+              "method": "%s",
+              "params": { "uri": "%s" }
+            }""".formatted(method, McpSkills.SKILL_URI));
+        assertEquals(200, res.statusCode(), method);
+        assertEquals(
+            McpProtocol.METHOD_NOT_FOUND, json(res).at(PATH_ERROR_CODE).intValue(), method);
+      }
+    }
+  }
+
+  private static String verifyManifestFiles(
+      URI uri, JsonNode manifest, JsonNode listedResources, JsonNode skill) throws Exception {
+    var sha256 = MessageDigest.getInstance("SHA-256");
+    var hex = HexFormat.of();
+    String skillMarkdown = null;
+    long totalSize = 0;
+    for (int i = 0; i < manifest.size(); i++) {
+      var entry = manifest.get(i);
+      var listedRes = listedResources.get(i);
+      var fileUri = entry.get("uri").stringValue();
+      int expectedSize = entry.get("size").intValue();
+      var expectedDigest = entry.get("digest").stringValue();
+
+      assertEquals(fileUri, listedRes.get("uri").stringValue());
+      assertEquals(MIME_MARKDOWN, listedRes.get("mimeType").stringValue());
+      assertEquals(expectedSize, listedRes.get("size").intValue());
+      assertTrue(expectedDigest.matches("sha256:[0-9a-f]{64}"), expectedDigest);
+
+      var read = json(post(
+          uri,
+          modernHeaders(METHOD_RESOURCES_READ, fileUri),
+          modernBody("rr-" + i, METHOD_RESOURCES_READ, uriParam(fileUri))));
+      assertCacheableComplete(read);
+      var contents = read.at("/result/contents");
+      assertEquals(1, contents.size());
+      var content = contents.get(0);
+      assertEquals(fileUri, content.get("uri").stringValue());
+      assertEquals(MIME_MARKDOWN, content.get("mimeType").stringValue());
+
+      var text = content.get("text").stringValue();
+      var rawBytes = text.getBytes(StandardCharsets.UTF_8);
+      assertEquals(expectedSize, rawBytes.length, fileUri);
+      assertEquals(expectedDigest, "sha256:" + hex.formatHex(sha256.digest(rawBytes)), fileUri);
+      totalSize += rawBytes.length;
+
+      if (McpSkills.SKILL_URI.equals(fileUri)) {
+        skillMarkdown = text;
+        assertEquals(
+            skill.at("/frontmatter/name").stringValue(), listedRes.get("name").stringValue());
+        assertEquals(
+            skill.at("/frontmatter/description").stringValue(),
+            listedRes.get("description").stringValue());
+      } else {
+        var relPath = fileUri.substring(("skill://" + McpSkills.SKILL_NAME + "/").length());
+        assertTrue(
+            skillMarkdown != null && skillMarkdown.contains("(" + relPath + ")"),
+            "SKILL.md must link to " + relPath);
+      }
+    }
+    assertTrue(totalSize <= 16L * 1024 * 1024, "total skill size within 16 MiB extension limit");
+    return skillMarkdown;
+  }
+
+  private static void verifySkillFrontmatterMatches(String skillMarkdown, JsonNode frontmatter) {
+    var parsed = McpSkills.parseFrontmatter(skillMarkdown);
+    var fromJson = new LinkedHashMap<String, String>();
+    frontmatter.properties().forEach(e -> fromJson.put(e.getKey(), e.getValue().stringValue()));
+    assertEquals(parsed, fromJson, "SKILL.md frontmatter must match listing verbatim");
+    assertEquals(McpSkills.SKILL_NAME, parsed.get("name"));
+    assertFalse(parsed.get("description").isBlank());
+  }
+
+  private static void assertCacheableComplete(JsonNode response) {
+    assertEquals("complete", response.at(PATH_RESULT_TYPE).stringValue());
+    assertTrue(response.at("/result/ttlMs").intValue() > 0);
+    var scope = response.at("/result/cacheScope").stringValue();
+    assertTrue("private".equals(scope) || "public".equals(scope), scope);
+    assertEquals(
+        "HooriDB",
+        response.at("/result/_meta/io.modelcontextprotocol~1serverInfo/name").stringValue());
+  }
+
+  private static String uriParam(String resourceUri) {
+    return "\"uri\": \"" + resourceUri + "\",";
+  }
+
+  private static String modernBody(String id, String method, String extraParamsWithTrailingComma) {
+    return """
+        {
+          "jsonrpc": "2.0",
+          "id": "%s",
+          "method": "%s",
+          "params": {
+            %s
+            "_meta": {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "io.modelcontextprotocol/clientCapabilities": {},
+              "io.modelcontextprotocol/clientInfo": { "name": "TestClient", "version": "1.0" }
+            }
+          }
+        }""".formatted(id, method, extraParamsWithTrailingComma);
   }
 
   private static URI uri(int port) {

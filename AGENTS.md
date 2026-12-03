@@ -394,7 +394,12 @@ gone.
 An MCP server for agents, off until Settings' Agents page turns it on, listens on `127.0.0.1` at
 `/mcp` on a port it keeps, for a bearer token of 256 bits in an owner-only `mcp-token` beside the
 workspace, refusing another host or an origin, a body over 1 MiB or read over 10 s and more than 16
-requests at once; it speaks MCP 2025-11-25 and the stateless 2026-07-28, and its tools, so far
+requests at once; it speaks MCP 2025-11-25 and the stateless 2026-07-28, advertising the
+`io.modelcontextprotocol/skills` extension and the `resources` capability it needs (without
+directory reads) on 2026-07-28 alone (`skills/list`, `skills/get`, `resources/list` and
+`resources/read` serving the static `hooridb` skill and its PostgreSQL, MariaDB/MySQL and MongoDB
+references from core's class path with computed byte sizes, SHA-256 digests and cache fields, while
+2025-11-25 advertises none of it and relies on the tool descriptions alone), and its tools
 `open_session`, `end_session`, `list_connections`, `list_objects`, `describe`, `query`, `execute`,
 `commit`, `rollback` and `await_approval`, see only the connections whose profile sets Agents to
 Read only or Read and write (at most Read only for a read-only one), never their host, port, user or
@@ -835,7 +840,9 @@ start, not fixed in a review round after it:
   `State.shown()`, which `main` hands the window's `onShown`, stands for the first frame shown,
   which confirms an update.
 - The MCP server is tested in core over a socket on a free port with `java.net.http`
-  (`McpServerTest`, both revisions, the HTTP checks and the tools; `TokenStoreTest`;
+  (`McpServerTest`, both revisions, the HTTP checks, the tools, and the 2026-07-28 skills extension
+  manifest, sizes, SHA-256 digests, frontmatter, `-32602` on unknown/outside-manifest URIs and
+  absence on 2025-11-25; `TokenStoreTest`;
   `AgentQueryTest`, SQL and MongoDB validation, JSON / Relaxed Extended JSON rendering and limits;
   `AgentQueryServerTest` against each SQL `TestServer` and MongoDB's `TestServer`, refusing writes,
   rolling back SQL session settings, blocking `LOAD DATA LOCAL` at the driver and verifying MongoDB

@@ -26,7 +26,8 @@ import tools.jackson.databind.node.ObjectNode;
  * Dual-era MCP protocol dispatcher implementing both {@value #VERSION_2025_11_25} (with {@code
  * initialize}, {@code Mcp-Session-Id}, {@code ping} and {@code notifications/cancelled}) and
  * stateless {@value #VERSION_2026_07_28} (with {@code server/discover}, per-request {@code _meta},
- * mirrored HTTP headers and {@code resultType} envelopes).
+ * mirrored HTTP headers, {@code resultType} envelopes and the {@code io.modelcontextprotocol/skills}
+ * extension).
  */
 public final class McpProtocol {
 
@@ -101,6 +102,14 @@ public final class McpProtocol {
   private static final String METHOD_PING = "ping";
   private static final String METHOD_TOOLS_LIST = "tools/list";
   private static final String METHOD_TOOLS_CALL = "tools/call";
+  private static final String METHOD_SKILLS_LIST = "skills/list";
+  private static final String METHOD_SKILLS_GET = "skills/get";
+  private static final String METHOD_RESOURCES_LIST = "resources/list";
+  private static final String METHOD_RESOURCES_READ = "resources/read";
+  private static final String FIELD_RESOURCES = "resources";
+  private static final String FIELD_URI = "uri";
+  private static final String FIELD_CURSOR = "cursor";
+  private static final String INVALID_CURSOR = "Invalid cursor";
   private static final String BASE64_PREFIX = "=?base64?";
   private static final String BASE64_SUFFIX = "?=";
   private static final String ALLOW_HEADER = "Allow";
@@ -380,6 +389,10 @@ public final class McpProtocol {
       case METHOD_DISCOVER -> resultResponse(200, Map.of(), id, discoverResult());
       case METHOD_TOOLS_LIST -> resultResponse(200, Map.of(), id, toolsListResult(true));
       case METHOD_TOOLS_CALL -> handleToolCall(id, params, clientName, null, true);
+      case METHOD_SKILLS_LIST -> handleSkillsList(id, params);
+      case METHOD_SKILLS_GET -> handleSkillsGet(id, params);
+      case METHOD_RESOURCES_LIST -> handleResourcesList(id, params);
+      case METHOD_RESOURCES_READ -> handleResourcesRead(id, params);
       default -> errorResponse(404, id, METHOD_NOT_FOUND, "Method not found: " + method, null);
     };
   }
@@ -423,17 +436,31 @@ public final class McpProtocol {
       return headerMismatch(id, HEADER_METHOD + " header is missing or does not match method");
     }
     if (METHOD_TOOLS_CALL.equals(method)) {
-      var nameNode = params.get(FIELD_NAME);
-      if (nameNode != null && nameNode.isString()) {
-        var headerName = singleHeader(headers, HEADER_NAME);
-        if (headerName == null) {
-          return headerMismatch(id, HEADER_NAME + " header is required for " + METHOD_TOOLS_CALL);
-        }
-        var decoded = decodeHeaderValue(headerName);
-        if (decoded == null || !decoded.equals(nameNode.stringValue())) {
-          return headerMismatch(id, HEADER_NAME + " header does not match params.name");
-        }
-      }
+      return validateMirroredName(headers, id, method, params, FIELD_NAME);
+    }
+    if (METHOD_RESOURCES_READ.equals(method)) {
+      return validateMirroredName(headers, id, method, params, FIELD_URI);
+    }
+    return null;
+  }
+
+  private McpResponse validateMirroredName(
+      Map<String, List<String>> headers,
+      JsonNode id,
+      String method,
+      ObjectNode params,
+      String field) {
+    var valueNode = params.get(field);
+    if (valueNode == null || !valueNode.isString()) {
+      return null;
+    }
+    var headerName = singleHeader(headers, HEADER_NAME);
+    if (headerName == null) {
+      return headerMismatch(id, HEADER_NAME + " header is required for " + method);
+    }
+    var decoded = decodeHeaderValue(headerName);
+    if (decoded == null || !decoded.equals(valueNode.stringValue())) {
+      return headerMismatch(id, HEADER_NAME + " header does not match params." + field);
     }
     return null;
   }
@@ -590,9 +617,8 @@ public final class McpProtocol {
     return value;
   }
 
-  // What server/discover and tools/list give changes with HooriDB's version alone; a client keeps
-  // it
-  // for a minute, for this token only.
+  // What server/discover, tools/list, skills/*, and resources/* give changes with HooriDB's
+  // version alone; a client keeps it for a minute, for this token only.
   private static void cacheable(ObjectNode result) {
     result.put("ttlMs", 60_000);
     result.put("cacheScope", "private");
@@ -604,10 +630,90 @@ public final class McpProtocol {
     cacheable(result);
     var versions = result.putArray("supportedVersions");
     SUPPORTED_VERSIONS.forEach(versions::add);
-    result.putObject("capabilities").putObject(FIELD_TOOLS);
+    var capabilities = result.putObject("capabilities");
+    capabilities.putObject(FIELD_TOOLS);
+    capabilities.putObject(FIELD_RESOURCES);
+    capabilities.putObject("extensions").putObject(McpSkills.EXTENSION);
     result.putObject(FIELD_META).set(META_SERVER_INFO, serverInfo());
     result.put("instructions", INSTRUCTIONS);
     return result;
+  }
+
+  private McpResponse handleSkillsList(JsonNode id, ObjectNode params) {
+    if (hasCursor(params)) {
+      return errorResponse(200, id, INVALID_PARAMS, INVALID_CURSOR, null);
+    }
+    var result = cacheableModernResult();
+    var list = result.putArray("skills");
+    for (var skill : McpSkills.catalog().skills()) {
+      list.add(McpSkills.skillNode(skill));
+    }
+    return resultResponse(200, Map.of(), id, result);
+  }
+
+  private McpResponse handleSkillsGet(JsonNode id, ObjectNode params) {
+    var uri = nonEmptyString(params, FIELD_URI);
+    if (uri == null) {
+      return errorResponse(200, id, INVALID_PARAMS, "Missing skill uri", null);
+    }
+    var skill = McpSkills.catalog().skill(uri);
+    if (skill == null) {
+      return errorResponse(200, id, INVALID_PARAMS, "No skill is served at " + uri, null);
+    }
+    var result = cacheableModernResult();
+    result.set("skill", McpSkills.skillNode(skill));
+    return resultResponse(200, Map.of(), id, result);
+  }
+
+  private McpResponse handleResourcesList(JsonNode id, ObjectNode params) {
+    if (hasCursor(params)) {
+      return errorResponse(200, id, INVALID_PARAMS, INVALID_CURSOR, null);
+    }
+    var result = cacheableModernResult();
+    var list = result.putArray(FIELD_RESOURCES);
+    for (var file : McpSkills.catalog().resources()) {
+      list.add(McpSkills.resourceNode(file));
+    }
+    return resultResponse(200, Map.of(), id, result);
+  }
+
+  private McpResponse handleResourcesRead(JsonNode id, ObjectNode params) {
+    var uri = nonEmptyString(params, FIELD_URI);
+    if (uri == null) {
+      return errorResponse(200, id, INVALID_PARAMS, "Missing resource uri", null);
+    }
+    var file = McpSkills.catalog().resource(uri);
+    if (file == null) {
+      return errorResponse(
+          200,
+          id,
+          INVALID_PARAMS,
+          "Resource not found: " + uri,
+          MAPPER.createObjectNode().put(FIELD_URI, uri));
+    }
+    var result = cacheableModernResult();
+    result.putArray("contents").add(McpSkills.resourceContentNode(file));
+    return resultResponse(200, Map.of(), id, result);
+  }
+
+  private ObjectNode cacheableModernResult() {
+    var result = MAPPER.createObjectNode();
+    result.put(FIELD_RESULT_TYPE, RESULT_COMPLETE);
+    cacheable(result);
+    result.putObject(FIELD_META).set(META_SERVER_INFO, serverInfo());
+    return result;
+  }
+
+  private static boolean hasCursor(ObjectNode params) {
+    var cursor = params.get(FIELD_CURSOR);
+    return cursor != null && !cursor.isNull();
+  }
+
+  private static String nonEmptyString(ObjectNode params, String field) {
+    var node = params.get(field);
+    return node != null && node.isString() && !node.stringValue().isEmpty()
+        ? node.stringValue()
+        : null;
   }
 
   private ObjectNode toolsListResult(boolean modern) {
