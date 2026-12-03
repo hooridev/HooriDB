@@ -22,7 +22,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Runs SQL catalog reads ({@code list_objects} and {@code describe}) for AI agents on {@link
+ * Runs catalog reads ({@code list_objects} and {@code describe}) for AI agents on {@link
  * CatalogTree}'s read-only lanes and formats their structured JSON results without host, port,
  * user, or password.
  */
@@ -36,6 +36,7 @@ final class AgentCatalog {
   private static final String FIELD_TABLE = "table";
   private static final String FIELD_KIND = "kind";
   private static final String FIELD_COLUMNS = "columns";
+  private static final String FIELD_INDEXES = "indexes";
 
   private AgentCatalog() {}
 
@@ -54,9 +55,6 @@ final class AgentCatalog {
    */
   static String validate(ConnectionProfile profile, Operation op) {
     var provider = profile.provider();
-    if (provider.keepsDocuments()) {
-      return provider.displayName() + " is not supported yet.";
-    }
     boolean hasSchemas = provider.supports(Capability.SCHEMAS, ServerVersion.UNKNOWN);
     return switch (op) {
       case Operation.ListObjects(var db, var schema) ->
@@ -117,7 +115,8 @@ final class AgentCatalog {
       return null;
     }
     boolean hasSchemas = connected.schemas();
-    var call = buildCall(op, hasSchemas);
+    boolean documents = live.profile.provider().keepsDocuments();
+    var call = buildCall(op, hasSchemas, documents);
     String name =
         op instanceof Operation.Describe d ? "agent describe " + d.table() : "agent list_objects";
     return lane.ask(
@@ -130,17 +129,18 @@ final class AgentCatalog {
             formatFailure(s, connectionId, live, targetDb, lane, error))));
   }
 
-  private static Lane.Call<McpTools.ToolResult> buildCall(Operation op, boolean hasSchemas) {
+  private static Lane.Call<McpTools.ToolResult> buildCall(
+      Operation op, boolean hasSchemas, boolean documents) {
     return switch (op) {
       case Operation.ListObjects(var db, var schema) ->
-        link -> listObjects(link, hasSchemas, blankToNull(db), blankToNull(schema));
+        link -> listObjects(link, hasSchemas, documents, blankToNull(db), blankToNull(schema));
       case Operation.Describe(var db, var schema, var table) ->
-        link -> describe(link, hasSchemas, db, blankToNull(schema), table);
+        link -> describe(link, hasSchemas, documents, db, blankToNull(schema), table);
     };
   }
 
   private static McpTools.ToolResult listObjects(
-      Servers.Link link, boolean hasSchemas, String database, String schema)
+      Servers.Link link, boolean hasSchemas, boolean documents, String database, String schema)
       throws CatalogException {
     if (database == null) {
       return formatDatabases(link.databases());
@@ -153,11 +153,16 @@ final class AgentCatalog {
       return McpTools.ToolResult.error("This server does not use schemas; omit 'schema'.");
     }
     Container container = hasSchemas ? new Schema(db, schema, false) : db;
-    return formatTables(database, hasSchemas ? schema : null, link.tables(container));
+    return formatTables(database, hasSchemas ? schema : null, link.tables(container), documents);
   }
 
   private static McpTools.ToolResult describe(
-      Servers.Link link, boolean hasSchemas, String database, String schema, String tableName)
+      Servers.Link link,
+      boolean hasSchemas,
+      boolean documents,
+      String database,
+      String schema,
+      String tableName)
       throws CatalogException {
     if (hasSchemas && schema == null) {
       return McpTools.ToolResult.error("Schema is required for this server.");
@@ -172,9 +177,12 @@ final class AgentCatalog {
       throw CatalogException.of(CatalogException.Failure.NOT_FOUND, tableName);
     }
     var columns = link.columns(table);
+    var indexes = link.indexes(table);
+    if (documents) {
+      return formatDocumentDescription(database, table, columns, indexes);
+    }
     // A key or index the user may not read fails the call: an empty list would claim there is none.
     var foreignKeys = link.foreignKeys(table);
-    var indexes = link.indexes(table);
     return formatDescription(
         database, hasSchemas ? schema : null, table, columns, foreignKeys, indexes);
   }
@@ -210,7 +218,7 @@ final class AgentCatalog {
   }
 
   private static McpTools.ToolResult formatTables(
-      String database, String schema, List<Table> tables) {
+      String database, String schema, List<Table> tables, boolean documents) {
     var root = McpProtocol.newObject();
     root.put(FIELD_LEVEL, "objects");
     root.put(FIELD_DATABASE, database);
@@ -219,7 +227,9 @@ final class AgentCatalog {
     }
     var arr = root.putArray("objects");
     for (var table : tables) {
-      arr.addObject().put(FIELD_NAME, table.name()).put(FIELD_KIND, kindName(table.kind()));
+      arr.addObject()
+          .put(FIELD_NAME, table.name())
+          .put(FIELD_KIND, kindName(table.kind(), documents));
     }
     return McpTools.ToolResult.ok(root);
   }
@@ -237,10 +247,22 @@ final class AgentCatalog {
       root.put(FIELD_SCHEMA, schema);
     }
     root.put(FIELD_TABLE, table.name());
-    root.put(FIELD_KIND, kindName(table.kind()));
+    root.put(FIELD_KIND, kindName(table.kind(), false));
     addColumns(root.putArray(FIELD_COLUMNS), columns);
     addForeignKeys(root.putArray("foreignKeys"), table, foreignKeys);
-    addIndexes(root.putArray("indexes"), indexes);
+    addIndexes(root.putArray(FIELD_INDEXES), indexes);
+    return McpTools.ToolResult.ok(root);
+  }
+
+  private static McpTools.ToolResult formatDocumentDescription(
+      String database, Table table, List<Column> fields, List<Index> indexes) {
+    var root = McpProtocol.newObject();
+    root.put(FIELD_DATABASE, database);
+    root.put("collection", table.name());
+    root.put(FIELD_KIND, kindName(table.kind(), true));
+    root.put("sampled", true);
+    addColumns(root.putArray("fields"), fields);
+    addIndexes(root.putArray(FIELD_INDEXES), indexes);
     return McpTools.ToolResult.ok(root);
   }
 
@@ -318,7 +340,10 @@ final class AgentCatalog {
     }
   }
 
-  private static String kindName(Table.Kind kind) {
+  private static String kindName(Table.Kind kind, boolean documents) {
+    if (documents && kind == Table.Kind.TABLE) {
+      return "collection";
+    }
     return switch (kind) {
       case TABLE, VIEW -> kind.name().toLowerCase(Locale.ROOT);
       case MATERIALIZED -> "materialized_view";

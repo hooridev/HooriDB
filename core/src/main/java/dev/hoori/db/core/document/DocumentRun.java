@@ -8,6 +8,7 @@ import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.execution.Transaction;
+import dev.hoori.db.core.log.Purpose;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -40,6 +41,7 @@ public final class DocumentRun {
   private final Script.Parsed parsed;
   private final String statement;
   private final Consumer<String> use;
+  private final Purpose purpose;
   private DocumentSession.Cursor cursor;
   private List<Field> fields;
   private long read; // documents given so far of the cursor
@@ -54,11 +56,22 @@ public final class DocumentRun {
    */
   public DocumentRun(
       DocumentSession session, String database, Script.Parsed parsed, Consumer<String> use) {
+    this(session, database, parsed, use, Purpose.STATEMENT);
+  }
+
+  /** As {@link #DocumentRun(DocumentSession, String, Script.Parsed, Consumer)}, recorded for {@code purpose}. */
+  public DocumentRun(
+      DocumentSession session,
+      String database,
+      Script.Parsed parsed,
+      Consumer<String> use,
+      Purpose purpose) {
     this.session = session;
     this.database = database;
     this.parsed = parsed;
     this.statement = parsed.statement();
     this.use = use;
+    this.purpose = purpose;
   }
 
   /** Its results up to the given number of documents, then as many more. */
@@ -132,11 +145,11 @@ public final class DocumentRun {
               + " not sent.");
     }
     var on = on(request);
-    var reply = session.command(on, request.command());
+    var reply = session.command(purpose, on, request.command());
     switch (request.shape()) {
       case CURSOR, ONE -> {
         one = request.shape() == Request.Shape.ONE;
-        cursor = session.cursor(on, reply);
+        cursor = session.cursor(purpose, on, reply);
         more(count, results);
       }
       case COUNT -> {
@@ -217,7 +230,7 @@ public final class DocumentRun {
               + (upserted > 0 ? ", inserted " + upserted : ""),
           "",
           0));
-      n = modified + upserted;
+      n = changed(reply);
     }
     results.add(new Result.Count(n));
     failures(reply, Script.method(statement) + " failed", results);
@@ -294,6 +307,13 @@ public final class DocumentRun {
 
   private static Object or(Object document) {
     return document instanceof Document ? document : Document.EMPTY;
+  }
+
+  /** What a write's reply says it changed: inserted or deleted, or modified and upserted. */
+  public static long changed(Document reply) {
+    return reply.has("nModified")
+        ? number(reply.get("nModified")) + documents(reply.get("upserted")).size()
+        : number(reply.get("n"));
   }
 
   private static long number(Object value) {

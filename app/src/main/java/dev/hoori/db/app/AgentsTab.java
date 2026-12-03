@@ -335,8 +335,9 @@ final class AgentsTab implements Tab {
 
   private static String displayDatabase(
       State s, Agents.AgentRequest req, ConnectionProfile profile) {
-    if (req.database != null && !req.database.isEmpty()) {
-      return req.database;
+    var target = req.targetDatabase();
+    if (target != null && !target.isEmpty()) {
+      return target;
     }
     if (req.kind != Agents.RequestKind.QUERY
         && req.kind != Agents.RequestKind.EXECUTE
@@ -356,7 +357,12 @@ final class AgentsTab implements Tab {
         && !c.database().isEmpty()) {
       return c.database();
     }
-    return profile != null && !profile.database().isEmpty() ? profile.database() : null;
+    if (profile != null && !profile.database().isEmpty()) {
+      return profile.database();
+    }
+    return profile != null && profile.provider().keepsDocuments()
+        ? profile.provider().documents().defaultDatabase()
+        : null;
   }
 
   private static void addCatalogDetails(El body, Agents.AgentRequest req, boolean connected) {
@@ -391,9 +397,12 @@ final class AgentsTab implements Tab {
       }
     }
 
+    boolean documents = profile != null && profile.provider().keepsDocuments();
     String note = (connected ? "" : "Connects the database. ")
-        + "Runs in a read-only transaction that is rolled back. A function a SELECT calls may"
-        + " still act.";
+        + (documents
+            ? "Runs on a read-only session; only read commands are allowed."
+            : "Runs in a read-only transaction that is rolled back. A function a SELECT calls may"
+                + " still act.");
     body.child(label(Label.Variant.SMALL, note).wrapText());
 
     body.child(Checkbox.checkbox(
@@ -410,10 +419,16 @@ final class AgentsTab implements Tab {
       ConnectionProfile profile,
       boolean connected,
       Theme t) {
+    boolean documents = profile != null && profile.provider().keepsDocuments();
     var ws = req.session.writeSession(req.connectionId);
-    boolean commitsImplicitly =
-        profile != null && TransactionControl.commits(req.statement, profile.provider());
-    body.child(label(Label.Variant.SMALL, executeTransactionLine(ws, commitsImplicitly))
+    boolean commitsImplicitly = !documents
+        && profile != null
+        && TransactionControl.commits(req.statement, profile.provider());
+    body.child(label(
+            Label.Variant.SMALL,
+            documents
+                ? "No transaction (takes effect immediately; cannot be rolled back)"
+                : executeTransactionLine(ws, commitsImplicitly))
         .wrapText());
 
     addRepeatNotice(body, s, req, McpProtocol.TOOL_EXECUTE);
@@ -427,21 +442,30 @@ final class AgentsTab implements Tab {
       }
     }
 
-    var noteParts = new ArrayList<String>(3);
+    body.child(
+        label(Label.Variant.SMALL, executeNote(profile, connected, documents, commitsImplicitly))
+            .wrapText());
+  }
+
+  private static String executeNote(
+      ConnectionProfile profile, boolean connected, boolean documents, boolean commitsImplicitly) {
+    var parts = new ArrayList<String>(3);
     if (!connected) {
-      noteParts.add("Connects the database.");
+      parts.add("Connects the database.");
     }
-    noteParts.add(
-        commitsImplicitly
-            ? "Runs immediately and commits implicitly."
-            : "Runs in an open transaction until committed or rolled back.");
-    if (profile != null) {
-      String storageNote = AgentWrites.nonTransactionalNote(profile.provider());
-      if (storageNote != null) {
-        noteParts.add(storageNote);
-      }
+    if (documents) {
+      parts.add("Takes effect immediately and cannot be rolled back.");
+    } else if (commitsImplicitly) {
+      parts.add("Runs immediately and commits implicitly.");
+    } else {
+      parts.add("Runs in an open transaction until committed or rolled back.");
     }
-    body.child(label(Label.Variant.SMALL, String.join(" ", noteParts)).wrapText());
+    String storageNote =
+        profile == null ? null : AgentWrites.nonTransactionalNote(profile.provider());
+    if (storageNote != null) {
+      parts.add(storageNote);
+    }
+    return String.join(" ", parts);
   }
 
   private static String executeTransactionLine(
@@ -506,8 +530,8 @@ final class AgentsTab implements Tab {
   }
 
   private static void addRepeatNotice(El body, State s, Agents.AgentRequest req, String tool) {
-    var prior =
-        req.session.lastMatchingAction(tool, req.connectionId, req.database, req.maskedStatement);
+    var prior = req.session.lastMatchingAction(
+        tool, req.connectionId, req.targetDatabase(), req.maskedStatement);
     if (prior != null) {
       String at = TIME.text(LocalTime.ofInstant(prior.at, s.zone));
       body.child(Callout.callout(

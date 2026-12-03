@@ -30,29 +30,32 @@ Use **Regenerate** to replace the token and end every open agent session. Pressi
 Nothing is connected or read for an agent before you approve it:
 
 - The first request of an agent session for a connection places a **Use connection** card at the top of the **Agents** tab (`<client> wants to use <connection>`), with the connection's color and an optional one-line reason field for rejecting.
-- Every SQL `query` places a **Query** card showing the statement in its dialect's colors, any warnings from HooriDB's SQL classifiers, a notice if the same statement already ran in that session (with its time and outcome), and a reminder that a function a `SELECT` calls may still act.
-- Check **Allow reads of this connection for this session** before pressing **Approve** to let subsequent `query` calls on that connection run without asking for the rest of that agent session. The grant ends with the session or when the connection is disconnected, changed, deleted, or lowered.
+- Every `query` places a **Query** card showing the SQL or MongoDB shell statement in its dialect's colors, any warnings from HooriDB's classifiers, a notice if the same statement already ran on the same database in that session (with its time and outcome), and on SQL a reminder that a function a `SELECT` calls may still act.
+- Check **Allow reads of this connection for this session** before pressing **Approve** to let subsequent `query` calls on that connection run without asking for the rest of that agent session (on MongoDB, covering commands that `Commands.reads` allows). The grant ends with the session or when the connection is disconnected, changed, deleted, or lowered.
 - The **Agents** rail button displays a badge with the waiting count, the tab title shows the count (for example, **Agents (1)**), the status line notes waiting approvals, and while HooriDB is in the background it sends a desktop notification and requests taskbar attention. No modal dialog pops up, the tab is not brought forward on its own, and focus is not taken.
 - **Approve** (not bound to Enter) connects the connection if it is not connected yet — including any driver download or password prompt — and runs the approved request. Approving an agent's first `execute` on a connection both connects it and runs the statement shown on the card.
 - **Reject** returns an error to the agent with your optional reason without contacting the database.
 - Waiting requests expire automatically after **10 minutes** without approval. At most one request per agent session may wait or run at a time; if a call is still waiting after ~50 seconds, it returns `pending (request n)` so the agent can call `await_approval`.
 - Lowering a connection's **Agents** access, disconnecting it, editing its settings, or deleting it rejects waiting requests unsent, closes the session's read lanes, and ends the connection's use and read grant in every agent session so the next request asks again.
 
-## SQL read queries and limits
+## Read queries and limits
 
-`query` accepts a single plain-read SQL statement (`SELECT`, `SHOW`, `VALUES`, `TABLE`, or `WITH` of them without `INTO`) and refuses `USE`, `SET`, transaction control, writes, and multiple statements unsent. Each query runs on a read-only session owned by the agent session (even on a **Read and write** connection), with driver local-file loading disabled, inside a transaction that is rolled back at the end; if rollback fails, that read session is closed and a new one is opened next time. Agent statements are logged in the [statement log](/docs/features/statement-log) under the **Agent** part with passwords masked.
+- **SQL:** `query` accepts a single plain-read SQL statement (`SELECT`, `SHOW`, `VALUES`, `TABLE`, or `WITH` of them without `INTO`) and refuses `USE`, `SET`, transaction control, writes, and multiple statements unsent. Each query runs on a read-only session owned by the agent session (even on a **Read and write** connection), with driver local-file loading disabled, inside a transaction that is rolled back at the end; if rollback fails, that read session is closed and a new one is opened next time.
+- **MongoDB:** `query` accepts a single read-only MongoDB shell statement without JavaScript (`find`, `findOne`, `aggregate` without `$out` or `$merge`, counts, `distinct`, `show`, or read `runCommand`) and refuses `use`, writes, and multiple statements unsent. For both `query` and `execute`, HooriDB also refuses unsent a raw command that opens a cursor (`runCommand` of `find`, `aggregate`, `getMore`, `listCollections`, or `listIndexes`; use `db.collection.find(…)` or `aggregate(…)` instead, whose rows are bounded), MongoDB 8's raw `bulkWrite` command, which can report success although some of its writes failed, and anything that starts, ends, or joins a client session or transaction (`lsid`, `txnNumber`, `startTransaction`, `autocommit`, `commitTransaction`, `abortTransaction`, `startSession`, `endSessions`, …). The statement is read once when the agent asks: the card shows the database it runs on (the one `db.getSiblingDB(…)` or `db.adminCommand(…)` names, else the tool's), and what runs is that same reading, a generated `_id` included. Each query runs on a read-only document session owned by the agent session (even on a **Read and write** connection), returning documents as Relaxed Extended JSON.
+
+Agent statements are logged in the [statement log](/docs/features/statement-log) under the **Agent** part with passwords masked (including MongoDB `pwd` fields).
 
 Limits enforced on `query` results:
 
 - **Rows:** 100 by default, up to 1,000 via `max_rows`. Truncated cursors are closed and marked (`truncated: true`).
-- **Cells:** cut at 1,000 characters with a truncation marker.
+- **Cells:** cut at 1,000 characters with a truncation marker; on MongoDB, a field holding a document or an array counts as one cell, which is sent cut as its Relaxed Extended JSON text where longer (`cellsTruncated: true`).
 - **Response size:** at most 256 KiB per response, enforced while building the result.
 - **Timeout:** 60 seconds per statement (cancelled on the server as in a console).
-- **JSON values:** exact numbers outside IEEE 754 double precision as strings, dates/times/moments in ISO 8601, and binary values as hex (cut at 1,000 hex characters).
+- **JSON values:** on SQL, exact numbers outside IEEE 754 double precision as strings, dates/times/moments in ISO 8601, and binary values as hex (cut at 1,000 hex characters); on MongoDB, Relaxed Extended JSON (`$oid`, `$date`, `$numberDecimal`, `$binary`, …).
 
-## SQL writes and transactions
+## Writes and transactions
 
-On SQL connections whose **Agents** access is **Read and write** (and not marked read-only), agents can write data inside an explicit transaction that HooriDB holds open:
+On **SQL** connections whose **Agents** access is **Read and write** (and not marked read-only), agents can write data inside an explicit transaction that HooriDB holds open:
 
 - Each connection in an agent session gets at most one write session with auto-commit turned off (never Auto-commit), pinned to the database of its first statement until committed or rolled back.
 - Every `execute` statement requires your approval on an **Execute** card showing the SQL in dialect colors, classifier warnings (`UPDATE`/`DELETE` without `WHERE`, or a statement that commits implicitly), and the transaction's state; a statement that succeeds with server warnings returns them to the agent (`warnings`) and shows them under its action. On MariaDB and MySQL, every **Execute** card also notes that a table whose storage engine keeps no transactions takes a write at once and cannot be rolled back.
@@ -62,23 +65,30 @@ On SQL connections whose **Agents** access is **Read and write** (and not marked
 - The **Agents** tab shows each session's transaction state (**None**, **Open**, **Open (failed)**, or **Possibly open**) with **Commit** and **Rollback** buttons (disabled while a write or commit runs; pressing either withdraws any waiting request on that connection). Open or possibly open agent transactions also count in the status bar's uncommitted work indicator.
 - Open or possibly open transactions are never committed automatically. Ending a session rolls them back, except that a commit already running finishes and reports its own outcome, idle expiry skips sessions with an open or possibly open transaction, and closing HooriDB, turning the MCP server off, regenerating the token, disconnecting, editing, deleting, or lowering a connection's **Agents** access first pauses new agent requests for what it affects and asks via the guard dialog before rolling back and closing affected write sessions.
 
+On **MongoDB** connections whose **Agents** access is **Read and write** (and not marked read-only), `execute` runs a single non-`use` MongoDB shell statement without JavaScript:
+
+- Every `execute` asks for approval on an **Execute** card with MongoDB shell colors, states that it takes effect immediately and cannot be rolled back, and warns when an `updateMany` or `deleteMany` has an empty filter that may affect every document.
+- MongoDB has no shell sessions or transactions in HooriDB; `commit` and `rollback` withdraw any waiting request on that connection and answer that there is no transaction.
+- A write that fails part way, as an ordered `insertMany` stopped by a duplicate key, returns its error with the number of documents it changed before, which stay changed; the action history shows that count.
+- Disconnecting, editing, deleting, or lowering the connection, ending the session, turning the server off, or closing HooriDB while a write runs lets it finish first; if it does not end within the bound of closing a session, its connection is given up, and **Notices**, and an agent still waiting for its outcome, are told that whether it took effect is unknown.
+
 ## Action history
 
-Each session card in the **Agents** tab lists its actions (time, tool, password-masked statement or target, row or affected-row count, duration, and outcome). For the last 20 row-returning actions of a session, press **View rows** to inspect the exact rows sent to the agent in a read-only grid; rows stay in memory only until the session ends.
+Each session card in the **Agents** tab lists its actions (time, tool, password-masked statement or target, row or affected-row count, duration, and outcome). For the last 20 row-returning actions of a session, press **View rows** to inspect the exact rows sent to the agent in a read-only grid; rows stay in memory only until the session ends. On MongoDB, the grid shows the first 50 fields of the documents, with a last column naming how many more there are.
 
 ## Available tools
 
-| Tool               | Purpose                                                                                                                                                                          |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `open_session`     | Opens an agent session and returns an opaque session handle (up to 4 sessions; expires after 10 minutes idle with no waiting request or open transaction).                       |
-| `end_session`      | Ends an open agent session, rolls back any open transaction, closes its read and write lanes, and withdraws any waiting request.                                                 |
-| `list_connections` | Lists exposed connections (`id`, `name`, `provider`, `access`, `connected`) without host, port, user, or password.                                                               |
-| `list_objects`     | Lists SQL databases, schemas (PostgreSQL), or tables and views with their kind on the tree's read-only connection after approval.                                                |
-| `describe`         | Describes a SQL table or view: columns (type, nullable, primary key position), foreign keys, and indexes.                                                                        |
-| `query`            | Runs one plain-read SQL statement on the session's read-only connection in a rolled-back transaction (asks each time unless a session read grant is active).                     |
-| `execute`          | Runs one SQL statement on a **Read and write** SQL connection in an open manual transaction pinned to its first database (always asks for approval).                             |
-| `commit`           | Commits the open SQL transaction on a connection after you approve the full list of statements in the transaction.                                                               |
-| `rollback`         | Rolls back the open SQL transaction on a connection without asking for approval, waiting for any running `execute` to settle first.                                              |
-| `await_approval`   | Waits up to ~50 seconds for a pending request in the session and returns its outcome; retries return the same outcome without running again, for the session's last 50 requests. |
+| Tool               | Purpose                                                                                                                                                                           |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open_session`     | Opens an agent session and returns an opaque session handle (up to 4 sessions; expires after 10 minutes idle with no waiting request or open transaction).                        |
+| `end_session`      | Ends an open agent session, rolls back any open SQL transaction, closes its read and write lanes, and withdraws any waiting request.                                              |
+| `list_connections` | Lists exposed connections (`id`, `name`, `provider`, `access`, `connected`) without host, port, user, or password.                                                                |
+| `list_objects`     | Lists databases, schemas (PostgreSQL), tables and views (SQL), or collections and views (MongoDB) on the tree's read-only connection after approval.                              |
+| `describe`         | Describes a SQL table or view (columns, foreign keys, indexes) or a MongoDB collection or view (sampled fields from up to 100 documents and indexes).                             |
+| `query`            | Runs one plain-read SQL statement (in a rolled-back transaction) or one read-only MongoDB shell statement (Relaxed Extended JSON) on a read-only session (asks unless granted).   |
+| `execute`          | Runs one SQL statement (in an open manual transaction pinned to its first database) or one MongoDB shell statement (takes effect immediately) on a **Read and write** connection. |
+| `commit`           | Commits the open SQL transaction on a connection after you approve the full list of statements in the transaction (MongoDB has no transactions).                                  |
+| `rollback`         | Rolls back the open SQL transaction on a connection without asking for approval, waiting for any running `execute` to settle first (MongoDB has no transactions).                 |
+| `await_approval`   | Waits up to ~50 seconds for a pending request in the session and returns its outcome; retries return the same outcome without running again, for the session's last 50 requests.  |
 
-MongoDB catalog/queries and MCP skills follow in later updates.
+MCP skills follow in a later update.

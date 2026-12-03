@@ -37,6 +37,7 @@ import dev.hoori.db.core.document.Bson;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentEdit;
 import dev.hoori.db.core.document.DocumentSession;
+import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.driver.LoadedDriver;
 import dev.hoori.db.core.dump.Dump;
@@ -57,6 +58,7 @@ import dev.hoori.db.core.find.Search;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
+import dev.hoori.db.core.mcp.AgentExecute;
 import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.monitor.Block;
 import dev.hoori.db.core.monitor.Counter;
@@ -2689,6 +2691,9 @@ final class FakeServers implements Servers {
       if (invalid != null) {
         return new AgentQuery.Outcome.Refused(invalid);
       }
+      if (made.provider().keepsDocuments()) {
+        return agentDocumentQuery(sql, maxRows);
+      }
       if (readOnly && ReadWrite.in(sql, made.provider())) {
         return new AgentQuery.Outcome.Failed(
             Failure.of(
@@ -2730,6 +2735,96 @@ final class FakeServers implements Servers {
         return new AgentQuery.Outcome.Failed(failure, TOOK, connectionLost);
       }
       return builder.finish(TOOK, connectionLost);
+    }
+
+    private AgentQuery.Outcome agentDocumentQuery(String statement, int maxRows) {
+      if (!readOnly) {
+        return new AgentQuery.Outcome.Refused(
+            "Agent queries require a read-only document session.");
+      }
+      int limit = Math.clamp(maxRows, 1, AgentQuery.MAX_ROWS_LIMIT);
+      var builder = new AgentQuery.DocumentBuilder(limit);
+      Failure failure = null;
+      boolean connectionLost = false;
+      var running = run(statement, Purpose.AGENT);
+      try {
+        failure = readAgentDocumentPortions(running, builder, limit);
+        connectionLost = failure != null && failure.kind() == Failure.Kind.CONNECTION_LOST;
+      } finally {
+        var abandoned = running.close();
+        if (abandoned.failure().isPresent()
+            && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+          connectionLost = true;
+        }
+      }
+      if (failure != null) {
+        return new AgentQuery.Outcome.Failed(failure, TOOK, connectionLost);
+      }
+      return builder.finish(TOOK, connectionLost);
+    }
+
+    private static Failure readAgentDocumentPortions(
+        Run running, AgentQuery.DocumentBuilder builder, int limit) {
+      boolean more = true;
+      while (more) {
+        int want = Math.min(limit - builder.rowCount(), 100);
+        if (want < 1) {
+          builder.markMoreRows();
+          return null;
+        }
+        var portion = running.next(want);
+        var failure = AgentQuery.applyDocumentPortion(portion, builder);
+        if (failure != null) {
+          return failure;
+        }
+        more = portion.more();
+        if (builder.truncated()) {
+          return null;
+        }
+        if (more && builder.rowCount() >= limit) {
+          builder.markMoreRows();
+          return null;
+        }
+      }
+      return null;
+    }
+
+    @Override
+    public AgentQuery.Outcome agentQuery(Script.Parsed statement, int maxRows)
+        throws QueryException {
+      return agentQuery(statement.statement(), maxRows);
+    }
+
+    @Override
+    public AgentExecute.Outcome agentExecute(Script.Parsed parsed) throws QueryException {
+      var statement = parsed.statement();
+      if (lost) {
+        throw QueryException.of(QueryException.Failure.CONNECTION_LOST, GONE);
+      }
+      var invalid = AgentExecute.validate(statement, made.provider(), false);
+      if (invalid != null) {
+        return new AgentExecute.Outcome.Refused(invalid);
+      }
+      var collector = new AgentExecute.DocumentCollector();
+      Failure failure = null;
+      boolean connectionLost = false;
+      var running = run(statement, Purpose.AGENT);
+      try {
+        var step = AgentExecute.readAllDocuments(running::next, collector);
+        failure = step.failure();
+        connectionLost = step.connectionLost();
+      } finally {
+        var abandoned = running.close();
+        if (abandoned.failure().isPresent()
+            && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+          connectionLost = true;
+        }
+      }
+      if (failure != null) {
+        return new AgentExecute.Outcome.Failed(
+            failure, Transaction.NONE, TOOK, connectionLost, collector.written());
+      }
+      return collector.finish(TOOK, connectionLost);
     }
 
     private static Failure readAgentPortions(Run running, AgentQuery.Builder builder, int limit) {
@@ -2822,10 +2917,23 @@ final class FakeServers implements Servers {
         // The statement is sent with its first portion, as core's.
         @Override
         public Portion next(int count) {
-          return started
-              ? portion(count)
-              : Journal.sql(
-                  made.provider(), purpose, sql, Execution::outcome, () -> portion(count));
+          if (started) {
+            return portion(count);
+          }
+          if (made.provider().keepsDocuments()) {
+            var parsed = Script.Parsed.of(sql);
+            if (parsed.request() != null && parsed.request().command() != null) {
+              return Journal.command(
+                  made.provider().documents(),
+                  purpose,
+                  database,
+                  parsed.request().command(),
+                  Execution::outcome,
+                  () -> portion(count));
+            }
+          }
+          return Journal.sql(
+              made.provider(), purpose, sql, Execution::outcome, () -> portion(count));
         }
 
         private Portion portion(int count) {

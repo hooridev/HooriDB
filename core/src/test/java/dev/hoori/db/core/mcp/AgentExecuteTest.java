@@ -13,6 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
+import dev.hoori.db.core.document.Bson;
+import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Portion;
@@ -47,8 +49,20 @@ class AgentExecuteTest {
       assertNotNull(AgentExecute.validate("ROLLBACK", provider, true));
     }
 
-    // MongoDB is refused in part 4.
-    assertNotNull(AgentExecute.validate("db.t.insertOne({})", MONGODB, false));
+    // MongoDB: single non-use shell statements accepted; empty, multi, use, and syntax refused.
+    assertNull(AgentExecute.validate("db.t.insertOne({ a: 1 })", MONGODB, false));
+    assertNull(AgentExecute.validate("db.t.updateMany({}, { $set: { a: 2 } });", MONGODB, false));
+    assertNull(AgentExecute.validate("db.t.deleteMany({})", MONGODB, false));
+    assertNull(AgentExecute.validate("db.t.createIndex({ a: 1 })", MONGODB, false));
+    assertNull(AgentExecute.validate("db.t.drop()", MONGODB, false));
+    assertNull(AgentExecute.validate("db.t.aggregate([{ $out: 'copy' }])", MONGODB, false));
+    assertNull(AgentExecute.validate("db.runCommand({ ping: 1 })", MONGODB, false));
+    assertNotNull(AgentExecute.validate("", MONGODB, false));
+    assertNotNull(AgentExecute.validate("  // only comment", MONGODB, false));
+    assertNotNull(AgentExecute.validate("use admin", MONGODB, false));
+    assertNotNull(AgentExecute.validate("db.t.insertOne({}); db.t.drop()", MONGODB, false));
+    assertNotNull(AgentExecute.validate("db.t.insertOne({})\ndb.t.drop()", MONGODB, false));
+    assertNotNull(AgentExecute.validate("db.t.insertOne({ broken: })", MONGODB, false));
 
     // MariaDB's SET STATEMENT … FOR runs its body as if sent alone, a USE too.
     assertNotNull(AgentExecute.validate(
@@ -202,6 +216,45 @@ class AgentExecuteTest {
             : portion(List.of(late), false),
         new AgentExecute.Collector());
     assertEquals(late, failed.failure());
+  }
+
+  @Test
+  void documentCollectorBuildsCountsAndRelaxedExtendedJsonWithoutTransaction() {
+    var countCollector = new AgentExecute.DocumentCollector();
+    assertNull(countCollector.apply(new Portion(
+        List.of(new Result.Count(4)),
+        List.of(),
+        false,
+        Duration.ofMillis(3),
+        Transaction.NONE,
+        true)));
+    var countOutcome = assertInstanceOf(
+        AgentExecute.Outcome.Count.class, countCollector.finish(Duration.ofMillis(3), false));
+    assertEquals(4, countOutcome.affectedRows());
+    assertEquals(4, countOutcome.json().get("affectedRows").longValue());
+    assertFalse(countOutcome.json().has("transaction"));
+
+    var doc = Document.of("_id", Bson.ObjectId.of("5f1d7a3b9c1e4b2a8d6f0e12"), "ok", true);
+    var rowsCollector = new AgentExecute.DocumentCollector();
+    assertNull(rowsCollector.apply(new Portion(
+        List.of(new Result.Rows(
+            List.of(
+                new Field("_id", "objectId", Kind.OTHER), new Field("ok", "bool", Kind.BOOLEAN)),
+            0,
+            List.of(List.of("ObjectId(\"5f1d7a3b9c1e4b2a8d6f0e12\")", true)),
+            List.of(doc))),
+        List.of(),
+        false,
+        Duration.ofMillis(4),
+        Transaction.NONE,
+        true)));
+    var rowsOutcome = assertInstanceOf(
+        AgentExecute.Outcome.Rows.class, rowsCollector.finish(Duration.ofMillis(4), false));
+    assertEquals(1, rowsOutcome.rows().size());
+    assertEquals(
+        "5f1d7a3b9c1e4b2a8d6f0e12",
+        rowsOutcome.json().at("/documents/0/_id/$oid").stringValue());
+    assertFalse(rowsOutcome.json().has("transaction"));
   }
 
   private static Portion portion(List<Result> results, boolean more) {

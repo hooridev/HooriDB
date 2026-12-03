@@ -3,6 +3,10 @@ package dev.hoori.db.app;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.document.Lexer;
+import dev.hoori.db.core.document.Script;
+import dev.hoori.db.core.document.Shell;
+import dev.hoori.db.core.document.SyntaxException;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.mcp.McpTools;
@@ -16,8 +20,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 /**
  * Runs SQL {@code query} calls for AI agents on read-only lanes owned by each agent session,
@@ -33,6 +39,7 @@ final class AgentQueries {
   private static final String OUTCOME_CANCELLED = "Cancelled";
   private static final String QUERY_FAILED = "Query failed.";
   private static final String NOT_CONNECTED = "The connection is not connected.";
+  private static final Pattern QUOTES = Pattern.compile("(^[\"'`])|([\"'`]$)");
 
   private AgentQueries() {}
 
@@ -55,14 +62,89 @@ final class AgentQueries {
     }
   }
 
-  /** Masks SQL passwords and any occurrence of the connection's password before UI or history. */
-  static String maskStatement(State s, UUID connectionId, Provider provider, String statement) {
-    String masked = Secrets.masked(statement, provider);
+  /**
+   * Masks SQL passwords, MongoDB {@code secretFields}, and any occurrence of the connection's
+   * password before UI or history.
+   */
+  static String maskStatement(
+      State s, UUID connectionId, Provider provider, String statement, Script.Parsed parsed) {
+    String masked = parsed != null
+        ? maskDocumentStatement(parsed, provider)
+        : Secrets.masked(statement, provider);
     var live = s.catalog.live(connectionId);
     if (live != null && live.password != null && Probe.contains(masked, live.password)) {
       return Recorded.WITHHELD;
     }
     return masked;
+  }
+
+  /**
+   * A MongoDB statement read once, when the agent asks, so that its card and its run share one
+   * command, generated {@code _id}s included; null for SQL.
+   */
+  static Script.Parsed parsed(Provider provider, String statement) {
+    return provider.keepsDocuments() ? Script.Parsed.of(statement) : null;
+  }
+
+  /**
+   * The database a MongoDB statement names for itself, as {@code db.getSiblingDB(…)} or {@code
+   * db.adminCommand(…)} do, where it runs whatever the tool's database; null where it names none.
+   */
+  static String namedDatabase(Script.Parsed parsed) {
+    return parsed == null || parsed.request() == null ? null : parsed.request().database();
+  }
+
+  // The text may hold a secret the command dropped, as one a duplicate field overwrote: where it
+  // names a secret field, the command shows masked, or nothing shows where there is none.
+  private static String maskDocumentStatement(Script.Parsed parsed, Provider provider) {
+    var dialect = provider.documents();
+    var secrets = dialect.secretFields();
+    String text = parsed.statement();
+    boolean named = namesSecret(text, secrets);
+    // A secret's name as a value, as $setField's field: "pwd", leaves its value under another key.
+    if (named && namesSecretAsValue(text, secrets)) {
+      return Recorded.WITHHELD;
+    }
+    var cmd = parsed.request() == null ? null : parsed.request().command();
+    if (cmd != null && (named || !cmd.masked(secrets, "a").equals(cmd.masked(secrets, "b")))) {
+      return dialect.shown(cmd);
+    }
+    return named ? Recorded.WITHHELD : parsed.statement();
+  }
+
+  private static boolean namesSecret(String text, Set<String> secrets) {
+    for (var token : Lexer.tokens(text)) {
+      String word = text.substring(token.start(), token.end());
+      String name = switch (token.kind()) {
+        case NAME -> word;
+        case STRING -> decoded(word);
+        default -> null;
+      };
+      if (name != null && secrets.contains(name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean namesSecretAsValue(String text, Set<String> secrets) {
+    for (var token : Lexer.tokens(text)) {
+      if (token.kind() == Lexer.Kind.STRING
+          && secrets.contains(decoded(text.substring(token.start(), token.end())))
+          && !text.substring(token.end()).stripLeading().startsWith(":")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // A name in quotes as the shell reads it, escapes decoded, as "p\x77d" is pwd.
+  private static String decoded(String word) {
+    try {
+      return Shell.parse(word) instanceof String text ? text : null;
+    } catch (SyntaxException _) {
+      return QUOTES.matcher(word).replaceAll("");
+    }
   }
 
   /** Warnings produced by core's SQL classifiers for an approval card. */
@@ -101,6 +183,7 @@ final class AgentQueries {
       UUID connectionId,
       String requestedDatabase,
       String statement,
+      Script.Parsed parsed,
       int maxRows,
       Consumer<QueryRun> onDone) {
     var live = s.catalog.live(connectionId);
@@ -131,7 +214,9 @@ final class AgentQueries {
               if (useDb != null) {
                 link.use(useDb);
               }
-              return link.agentQuery(statement, maxRows);
+              return parsed != null
+                  ? link.agentQuery(parsed, maxRows)
+                  : link.agentQuery(statement, maxRows);
             },
             outcome -> onOutcome(s, readLanes, key, live, outcome, onDone),
             error -> onError(s, readLanes, key, live, error, onDone));
@@ -190,13 +275,12 @@ final class AgentQueries {
       Consumer<QueryRun> onDone) {
     if (outcome.connectionLost()) {
       closeLane(s, readLanes, key);
-      if (outcome instanceof AgentQuery.Outcome.Rows) { // the read went well, its rollback not
-        s.notice(
-            live.profile.name(),
-            null,
-            "An agent's read session could not roll back after its query and was closed.",
-            true,
-            null);
+      if (outcome instanceof AgentQuery.Outcome.Rows) {
+        String note = live.profile.provider().keepsDocuments()
+            ? "An agent's read session lost its connection while closing its cursor and was"
+                + " closed."
+            : "An agent's read session could not roll back after its query and was closed.";
+        s.notice(live.profile.name(), null, note, true, null);
       }
     }
     switch (outcome) {

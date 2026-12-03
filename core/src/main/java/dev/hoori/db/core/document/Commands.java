@@ -44,8 +44,25 @@ public final class Commands {
       "usersInfo",
       "rolesInfo");
 
+  /** The commands that start, end or bind a client's session or its transaction. */
+  static final Set<String> SESSION_COMMANDS = Set.of(
+      "startSession",
+      "endSessions",
+      "refreshSessions",
+      "killSessions",
+      "killAllSessions",
+      "killAllSessionsByPattern",
+      "commitTransaction",
+      "abortTransaction");
+
+  /** The fields that run a command in a client's session or transaction. */
+  static final Set<String> SESSION_FIELDS =
+      Set.of("lsid", "txnNumber", "startTransaction", "autocommit");
+
   /** The stages of a pipeline that write what it gives into a collection. */
   static final Set<String> WRITING_STAGES = Set.of("$out", "$merge");
+
+  private static final String EXPLAIN = "explain";
 
   private Commands() {}
 
@@ -104,9 +121,24 @@ public final class Commands {
     }
     return switch (name) {
       case "aggregate" -> command.get("pipeline") instanceof List<?> stages && reads(stages);
-      case "explain" -> command.get("explain") instanceof Document explained && reads(explained);
+      case EXPLAIN -> command.get(EXPLAIN) instanceof Document explained && reads(explained);
       default -> false;
     };
+  }
+
+  /**
+   * Whether the command starts, ends or joins a session or a transaction of the client's: one of
+   * {@link #SESSION_COMMANDS}, or one, or the one it explains, with a field of {@link
+   * #SESSION_FIELDS}.
+   */
+  public static boolean controlsSession(Document command) {
+    if (SESSION_COMMANDS.contains(command.first())
+        || command.entries().stream().anyMatch(e -> SESSION_FIELDS.contains(e.name()))) {
+      return true;
+    }
+    return command.first().equals(EXPLAIN)
+        && command.get(EXPLAIN) instanceof Document explained
+        && controlsSession(explained);
   }
 
   // Whether each document in the value names each of its fields once.

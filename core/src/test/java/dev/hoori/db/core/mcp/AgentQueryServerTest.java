@@ -8,16 +8,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
+import dev.hoori.db.core.connect.DocumentConnector;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.document.Document;
+import dev.hoori.db.core.document.DocumentSession;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
+import dev.hoori.db.core.log.Sent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -223,6 +231,67 @@ class AgentQueryServerTest {
       } finally {
         execute(admin, "DROP TABLE IF EXISTS agent_infile_guard");
       }
+    }
+  }
+
+  @Test
+  void mongoDbQueryReadsRelaxedExtendedJsonTruncatesRefusesWritesAndLogsAgent() throws Exception {
+    var server = TestServer.of(Provider.MONGODB);
+    var roProfile = server.profile().withReadOnly(true);
+    var opened = DocumentConnector.open(roProfile, TestServer.password(), server.driver(), TIMEOUT);
+    try (var session =
+        new DocumentSession(opened.client(), Provider.MONGODB.documents(), roProfile.readOnly())) {
+      assertTrue(session.readOnly());
+      var logged = new ArrayList<Sent>();
+      var limited = Journal.recording(
+          logged::add,
+          () -> assertInstanceOf(
+              AgentQuery.Outcome.Rows.class,
+              AgentQuery.run(
+                  session, "hoori", "db.orders.find({ paid: true }).sort({ _id: 1 })", 5)));
+      assertEquals(5, limited.rows().size());
+      assertTrue(limited.truncated());
+      assertEquals(AgentQuery.REASON_MAX_ROWS, limited.truncatedReason());
+      assertFalse(limited.connectionLost());
+      assertTrue(limited.json().at("/documents/0/total/$numberDecimal").isString());
+      assertTrue(
+          logged.stream().allMatch(s -> s.purpose() == Purpose.AGENT),
+          "every command and killCursors must log under Purpose.AGENT: " + logged);
+      assertFalse(logged.isEmpty());
+
+      // Refuses writes, use, and multi-statement unsent — even though the server user can write.
+      logged.clear();
+      for (var refused : List.of(
+          "db.agent_mongo_guard.insertOne({ _id: 1 })",
+          "db.orders.updateMany({}, { $set: { paid: false } })",
+          "db.orders.deleteOne({ _id: 1 })",
+          "db.orders.aggregate([{ $out: 'agent_mongo_guard' }])",
+          "db.runCommand({ insert: 'agent_mongo_guard', documents: [{ _id: 1 }] })",
+          "use admin",
+          "db.orders.findOne(); db.customers.findOne()")) {
+        assertInstanceOf(
+            AgentQuery.Outcome.Refused.class,
+            Journal.recording(logged::add, () -> AgentQuery.run(session, "hoori", refused, 10)),
+            "must refuse unsent: " + refused);
+      }
+      assertTrue(logged.isEmpty(), "refused statements must send nothing: " + logged);
+
+      // Verify zero documents were written.
+      var check = assertInstanceOf(
+          AgentQuery.Outcome.Rows.class,
+          AgentQuery.run(session, "hoori", "db.agent_mongo_guard.countDocuments({})", 10));
+      assertEquals(0, check.json().at("/documents/0/count").longValue());
+    }
+    // Even if given a writable DocumentSession directly, AgentQuery refuses it unsent.
+    var rwOpened =
+        DocumentConnector.open(server.profile(), TestServer.password(), server.driver(), TIMEOUT);
+    try (var writable =
+        new DocumentSession(rwOpened.client(), Provider.MONGODB.documents(), false)) {
+      assertInstanceOf(
+          AgentQuery.Outcome.Refused.class,
+          AgentQuery.run(writable, "hoori", "db.orders.findOne()", 10));
+      var direct = writable.command("hoori", Document.of("count", "agent_mongo_guard"));
+      assertEquals(0L, ((Number) direct.get("n")).longValue());
     }
   }
 

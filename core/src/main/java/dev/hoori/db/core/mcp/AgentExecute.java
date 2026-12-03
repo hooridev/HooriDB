@@ -3,6 +3,10 @@ package dev.hoori.db.core.mcp;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.dialect.ClientDialect;
+import dev.hoori.db.core.document.Document;
+import dev.hoori.db.core.document.DocumentRun;
+import dev.hoori.db.core.document.DocumentSession;
+import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
@@ -41,6 +45,7 @@ public final class AgentExecute {
           + " manual transaction.";
 
   private static final int PORTION_SIZE = 100;
+  private static final String EMPTY_STATEMENT = "Statement must not be empty.";
   private static final String FIELD_TRANSACTION = "transaction";
   private static final String FIELD_AFFECTED_ROWS = "affectedRows";
 
@@ -94,9 +99,27 @@ public final class AgentExecute {
         boolean connectionLost)
         implements Outcome {}
 
-    /** Failed on the server, was cancelled, or lost its connection. */
-    record Failed(Failure failure, Transaction transaction, Duration took, boolean connectionLost)
-        implements Outcome {}
+    /**
+     * Failed on the server, was cancelled, or lost its connection.
+     *
+     * @param affectedRows what a MongoDB write changed before it failed, which stays changed, as
+     *     the documents an ordered {@code insertMany} inserted before a duplicate key; -1 where
+     *     unknown
+     */
+    record Failed(
+        Failure failure,
+        Transaction transaction,
+        Duration took,
+        boolean connectionLost,
+        long affectedRows)
+        implements Outcome {
+
+      /** Without a count of what it changed before it failed. */
+      public Failed(
+          Failure failure, Transaction transaction, Duration took, boolean connectionLost) {
+        this(failure, transaction, took, connectionLost, -1);
+      }
+    }
   }
 
   /** Outcome of ending an agent SQL transaction with {@code COMMIT} or {@code ROLLBACK}. */
@@ -130,10 +153,10 @@ public final class AgentExecute {
    */
   public static String validate(String sql, Provider provider, boolean hasStatements) {
     if (provider.keepsDocuments()) {
-      return provider.displayName() + " is not supported yet.";
+      return validateDocument(sql);
     }
     if (sql == null || sql.isBlank() || Reads.empty(sql, provider)) {
-      return "Statement must not be empty.";
+      return EMPTY_STATEMENT;
     }
     if (!Reads.single(sql, provider)) {
       return "Only a single SQL statement is allowed per execute call.";
@@ -158,6 +181,84 @@ public final class AgentExecute {
           + " uncommitted statements. Call commit or rollback first.";
     }
     return null;
+  }
+
+  private static String validateDocument(String statement) {
+    if (statement == null || statement.isBlank()) {
+      return EMPTY_STATEMENT;
+    }
+    return AgentQuery.documentRefusal(Script.Parsed.of(statement), McpProtocol.TOOL_EXECUTE);
+  }
+
+  /**
+   * Runs one validated MongoDB shell statement on a writable {@link DocumentSession}, logged under
+   * {@link Purpose#AGENT}. Every command takes effect immediately; there are no shell transactions.
+   */
+  public static Outcome run(DocumentSession session, String database, String statement) {
+    return run(session, database, Script.Parsed.of(statement));
+  }
+
+  /**
+   * As {@link #run(DocumentSession, String, String)}, of the statement read before: what was
+   * shown, generated {@code _id}s included, is what is sent.
+   */
+  public static Outcome run(DocumentSession session, String database, Script.Parsed statement) {
+    var invalid = AgentQuery.documentRefusal(statement, McpProtocol.TOOL_EXECUTE);
+    if (invalid != null) {
+      return new Outcome.Refused(invalid);
+    }
+    long started = System.nanoTime();
+    var collector = new DocumentCollector();
+    Failure failure = null;
+    boolean connectionLost = false;
+    var run = new DocumentRun(session, database, statement, _ -> {}, Purpose.AGENT);
+    try {
+      var step = readAllDocuments(run::next, collector);
+      failure = step.failure();
+      connectionLost = step.connectionLost();
+    } finally {
+      var abandoned = run.close();
+      if (abandoned.failure().isPresent()
+          && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+        connectionLost = true;
+      }
+    }
+    var took = elapsed(started);
+    if (failure != null) {
+      return new Outcome.Failed(
+          failure,
+          Transaction.NONE,
+          took,
+          connectionLost || failure.kind() == Failure.Kind.CONNECTION_LOST,
+          collector.written());
+    }
+    return collector.finish(took, connectionLost);
+  }
+
+  /** Reads portions of a document execute until finished or bounded; returns the first failure. */
+  public static ReadStep readAllDocuments(IntFunction<Portion> next, DocumentCollector collector) {
+    boolean more = true;
+    while (more) {
+      int want = Math.min(AgentQuery.DEFAULT_MAX_ROWS - collector.rowCount(), PORTION_SIZE);
+      if (want < 1) {
+        collector.markMoreRows();
+        return new ReadStep(null, Transaction.NONE, false);
+      }
+      var portion = next.apply(want);
+      var failure = collector.apply(portion);
+      if (failure != null) {
+        return new ReadStep(failure, Transaction.NONE, lost(portion));
+      }
+      more = portion.more();
+      if (collector.truncated()) {
+        return new ReadStep(null, Transaction.NONE, false);
+      }
+      if (more && collector.rowCount() >= AgentQuery.DEFAULT_MAX_ROWS) {
+        collector.markMoreRows();
+        return new ReadStep(null, Transaction.NONE, false);
+      }
+    }
+    return new ReadStep(null, Transaction.NONE, false);
   }
 
   /** JSON label for a {@link Transaction} state in agent tool results. */
@@ -496,6 +597,93 @@ public final class AgentExecute {
           .put(FIELD_AFFECTED_ROWS, affectedRows)
           .put(FIELD_TRANSACTION, txLabel);
       return new Outcome.Count(affectedRows, json, transaction, took, connectionLost);
+    }
+  }
+
+  /**
+   * Accumulates Relaxed Extended JSON documents (reusing {@link AgentQuery.DocumentBuilder}) or
+   * affected document counts across portions of a MongoDB {@code execute} call.
+   */
+  public static final class DocumentCollector {
+    private final AgentQuery.DocumentBuilder docs =
+        new AgentQuery.DocumentBuilder(AgentQuery.DEFAULT_MAX_ROWS);
+    private boolean sawRows;
+    private boolean sawCount;
+    private long affectedRows;
+    private Document lastReply; // a command's reply, which counts what it wrote before it failed
+
+    public int rowCount() {
+      return docs.rowCount();
+    }
+
+    /** What the write changed as its reply counts it, also where it then failed; -1 without. */
+    public long written() {
+      return sawCount ? affectedRows : -1;
+    }
+
+    public boolean truncated() {
+      return docs.truncated();
+    }
+
+    public void markMoreRows() {
+      docs.markMoreRows();
+    }
+
+    /** Feeds one {@link Portion}; returns the first {@link Failure} if present, else {@code null}. */
+    public Failure apply(Portion portion) {
+      for (var result : portion.results()) {
+        switch (result) {
+          case Failure f -> {
+            countReply();
+            return f;
+          }
+          case Result.Rows r -> {
+            sawRows = true;
+            lastReply = r.documents().size() == 1 ? r.documents().getFirst() : null;
+            addDocuments(r.documents());
+          }
+          case Result.Count(var count) -> {
+            sawCount = true;
+            affectedRows += Math.max(0L, count);
+          }
+        }
+      }
+      return null;
+    }
+
+    // A write sent as a raw command whose reply names failed documents: what it wrote stays.
+    private void countReply() {
+      if (!sawCount && lastReply != null && lastReply.has("writeErrors") && lastReply.has("n")) {
+        sawCount = true;
+        affectedRows = DocumentRun.changed(lastReply);
+      }
+    }
+
+    private void addDocuments(List<Document> list) {
+      for (var doc : list) {
+        if (!docs.addDocument(doc)) {
+          return;
+        }
+      }
+    }
+
+    /** Finalizes the result into either {@link Outcome.Rows} or {@link Outcome.Count}. */
+    public Outcome finish(Duration took, boolean connectionLost) {
+      if (sawRows) {
+        var r = docs.finish(took, connectionLost);
+        return new Outcome.Rows(
+            r.fields(),
+            r.rows(),
+            r.json(),
+            r.truncated(),
+            r.truncatedReason(),
+            r.cellsTruncated(),
+            Transaction.NONE,
+            took,
+            connectionLost);
+      }
+      var json = McpProtocol.newObject().put(FIELD_AFFECTED_ROWS, affectedRows);
+      return new Outcome.Count(affectedRows, json, Transaction.NONE, took, connectionLost);
     }
   }
 }
