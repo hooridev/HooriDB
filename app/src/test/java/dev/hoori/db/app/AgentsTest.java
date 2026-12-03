@@ -120,6 +120,23 @@ class AgentsTest {
   }
 
   @Test
+  void claudeCommandAddsGloballyAndReachesWindowsFromWsl(@TempDir Path dir) {
+    var s = app(dir).state();
+    s.settings = Settings.DEFAULT.withMcpPort(41239);
+    assertEquals(
+        "claude mcp add --transport http hooridb http://127.0.0.1:41239/mcp"
+            + " --header \"Authorization: Bearer <token>\"",
+        s.agents.claudeCommandDisplay(s));
+    s.agents.claudeGlobal = true;
+    s.settings = s.settings.withMcpAllInterfaces(true);
+    assertEquals(
+        "claude mcp add --transport http --scope user hooridb"
+            + " http://$(ip route show default | awk '{print $3}'):41239/mcp"
+            + " --header \"Authorization: Bearer <token>\"",
+        s.agents.claudeCommandDisplay(s));
+  }
+
+  @Test
   void sessionsLifecycleExposureNoCredentialsAndPanel(@TempDir Path dir) throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
     var out = dir.resolve("out");
@@ -394,7 +411,7 @@ class AgentsTest {
     new SettingsStore(config).save(Settings.DEFAULT.withMcpServer(true).withMcpPort(45678));
 
     var attempted = new AtomicInteger();
-    McpServer.Starter failingStarter = (port, token, protocol) -> {
+    McpServer.Starter failingStarter = (port, allInterfaces, token, protocol) -> {
       attempted.set(port);
       throw new BindException("Address already in use");
     };

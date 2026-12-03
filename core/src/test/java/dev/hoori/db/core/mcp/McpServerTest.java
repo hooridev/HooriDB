@@ -1142,6 +1142,24 @@ class McpServerTest {
   }
 
   @Test
+  void allInterfacesTakesAnyHostButStillChecksOriginAndToken() throws Exception {
+    var protocol = new McpProtocol("0.1.0", new FakeTools());
+    try (var server = McpServer.start(0, true, () -> TOKEN, protocol)) {
+      String head = "GET /mcp HTTP/1.1\r\nHost: 172.20.0.1:" + server.port() + "\r\n";
+      String end = "Connection: close\r\n\r\n";
+      assertEquals(
+          405, rawStatus(server.port(), head + "Authorization: Bearer " + TOKEN + "\r\n" + end));
+      assertEquals(401, rawStatus(server.port(), head + end));
+      assertEquals(
+          403,
+          rawStatus(
+              server.port(),
+              head + "Origin: https://evil.example\r\nAuthorization: Bearer " + TOKEN + "\r\n"
+                  + end));
+    }
+  }
+
+  @Test
   void skillsExtensionOn20260728VerifiesManifestDigestsFrontmatterAndBounds() throws Exception {
     var protocol = new McpProtocol("0.1.0", new FakeTools());
     try (var server = McpServer.start(0, () -> TOKEN, protocol)) {

@@ -391,6 +391,10 @@ final class Agents implements Guard.Guarded {
 
   private final TokenStore tokenStore;
   private final McpServer.Starter starter; // null in --script runs and default tests
+
+  /** Whether the Claude Code command adds the server for all projects ({@code --scope user}). */
+  boolean claudeGlobal;
+
   private final String serverVersion;
   Clock clock = Clock.systemUTC(); // replaceable in tests without Thread.sleep
   Duration waitBound = DEFAULT_WAIT_BOUND; // replaceable in tests for fast timeout coverage
@@ -472,6 +476,9 @@ final class Agents implements Guard.Guarded {
       stopServer(s);
     } else if (!was.mcpServer() && now.mcpServer()) {
       startServer(s);
+    } else if (now.mcpServer() && was.mcpAllInterfaces() != now.mcpAllInterfaces()) {
+      stopServer(s);
+      startServer(s);
     } else if (now.mcpServer() && !Objects.equals(was.mcpPort(), now.mcpPort())) {
       if (server != null && Objects.equals(server.port(), now.mcpPort())) {
         return; // we just stored the newly assigned free port
@@ -516,6 +523,7 @@ final class Agents implements Guard.Guarded {
     busy = true;
     int gen = ++generation;
     int requestedPort = s.settings.mcpPort() == null ? 0 : s.settings.mcpPort();
+    boolean allInterfaces = s.settings.mcpAllInterfaces();
     var store = tokenStore;
     var serverStarter = starter;
     var previous = settled;
@@ -533,7 +541,7 @@ final class Agents implements Guard.Guarded {
             return new Started(loadedToken, null, null);
           }
           token.set(loadedToken);
-          var handle = serverStarter.start(requestedPort, token::get, posted);
+          var handle = serverStarter.start(requestedPort, allInterfaces, token::get, posted);
           return new Started(loadedToken, handle, posted);
         },
         started -> onStarted(s, gen, started, mine),
@@ -627,7 +635,8 @@ final class Agents implements Guard.Guarded {
     boolean turnsOff = !now.mcpServer();
     boolean portChanged = !Objects.equals(was.mcpPort(), now.mcpPort())
         && !(server != null && Objects.equals(server.port(), now.mcpPort()));
-    if (!turnsOff && !portChanged) {
+    boolean bindChanged = was.mcpAllInterfaces() != now.mcpAllInterfaces();
+    if (!turnsOff && !portChanged && !bindChanged) {
       return false;
     }
     String what = turnsOff ? "the MCP server turns off" : "the MCP server restarts";
@@ -640,6 +649,9 @@ final class Agents implements Guard.Guarded {
       }
       if (portAsked) {
         next = next.withMcpPort(now.mcpPort());
+      }
+      if (bindChanged) {
+        next = next.withMcpAllInterfaces(now.mcpAllInterfaces());
       }
       s.choose(next);
     });
@@ -2857,7 +2869,14 @@ final class Agents implements Guard.Guarded {
 
   /** Claude Code CLI snippet with literal {@value #TOKEN_PLACEHOLDER} (safe for UI trees). */
   String claudeCommandDisplay(State s) {
-    return "claude mcp add --transport http hooridb http://127.0.0.1:"
+    // On every interface the client is taken to be in WSL, whose default gateway is Windows.
+    String host =
+        s.settings.mcpAllInterfaces() ? "$(ip route show default | awk '{print $3}')" : "127.0.0.1";
+    return "claude mcp add --transport http "
+        + (claudeGlobal ? "--scope user " : "")
+        + "hooridb http://"
+        + host
+        + ":"
         + displayedPort(s)
         + "/mcp --header \"Authorization: Bearer "
         + TOKEN_PLACEHOLDER

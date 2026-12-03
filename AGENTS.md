@@ -392,9 +392,11 @@ next start), Rename…, Duplicate, Move to…, Delete…, dragging, folder delet
 and palette lookup, while a deleted connection leaves its diagrams whose tabs say the connection is
 gone.
 An MCP server for agents, off until Settings' Agents page turns it on, listens on `127.0.0.1` at
-`/mcp` on a port it keeps, for a bearer token of 256 bits in an owner-only `mcp-token` beside the
-workspace, refusing another host or an origin, a body over 1 MiB or read over 10 s and more than 16
-requests at once; it speaks MCP 2025-11-25 and the stateless 2026-07-28, advertising the
+`/mcp` on a port it keeps (or, where that page asks, on every interface with any host, for a client
+in WSL, whose Claude Code command then names WSL's default gateway; a switch adds that command for
+all projects), for a bearer token of 256 bits in an owner-only `mcp-token` beside the workspace,
+refusing another host or an origin, a body over 1 MiB or read over 10 s and more than 16 requests
+at once; it speaks MCP 2025-11-25 and the stateless 2026-07-28, advertising the
 `io.modelcontextprotocol/skills` extension and the `resources` capability it needs (without
 directory reads) on 2026-07-28 alone (`skills/list`, `skills/get`, `resources/list` and
 `resources/read` serving the static `hooridb` skill and its PostgreSQL, MariaDB/MySQL and MongoDB
