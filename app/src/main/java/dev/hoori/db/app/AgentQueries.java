@@ -39,7 +39,7 @@ final class AgentQueries {
   private static final String OUTCOME_CANCELLED = "Cancelled";
   private static final String QUERY_FAILED = "Query failed.";
   private static final String NOT_CONNECTED = "The connection is not connected.";
-  private static final Pattern QUOTES = Pattern.compile("^[\"'`]|[\"'`]$");
+  private static final Pattern QUOTES = Pattern.compile("(^[\"'`])|([\"'`]$)");
 
   private AgentQueries() {}
 
