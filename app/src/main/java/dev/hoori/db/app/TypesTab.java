@@ -579,7 +579,7 @@ final class TypesTab implements Tab {
     if (note != null) {
       content.child(col().padding(t.space().m()).shrink(0).child(note).key("note"));
     }
-    content.child(body(s, app, t));
+    content.child(body(s, app));
     El count = Label.label(Label.Variant.MUTED, said != null ? said : summary(s))
         .key("count")
         .ellipsis();
@@ -765,7 +765,7 @@ final class TypesTab implements Tab {
   }
 
   // The declarations, or what is read meanwhile, or that there is nothing to declare.
-  private El body(State s, App<State> app, Theme t) {
+  private El body(State s, App<State> app) {
     if (found == null) {
       if (asked == null) {
         return col().grow(1).key("types-none");
