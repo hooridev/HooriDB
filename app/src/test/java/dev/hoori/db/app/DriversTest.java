@@ -1289,7 +1289,8 @@ class DriversTest {
     if (FakeDrivers.lock(drivers(), FakeDrivers.VERSION)) {
       Script.run(
           SETTLE + OPEN_DRIVERS + "press role=button label=\"Delete PostgreSQL JDBC 42.7.14\"\n"
-              + "frame\nadvance 1\nframe\npress role=button label=\"Delete\"\nframe\n" + SETTLE
+              + "frame\nadvance 1\nframe\npress role=button label=\"Confirm Delete PostgreSQL JDBC 42.7.14\"\nframe\n"
+              + SETTLE
               + "snap drivers-locked-" + look + "\n",
           app,
           out);

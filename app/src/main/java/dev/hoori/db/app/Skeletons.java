@@ -16,6 +16,8 @@ import com.rethinkj.ui.kit.Theme;
  */
 final class Skeletons {
 
+  private static final String STATUS = "status";
+
   private static final float[][] GRID_ROWS = {
     {0.14f, 0.28f, 0.22f, 0.30f},
     {0.18f, 0.24f, 0.30f, 0.22f},
@@ -35,7 +37,7 @@ final class Skeletons {
         .minSize(0, 0)
         .padding(t.space().xl())
         .gap(t.space().l())
-        .role("status")
+        .role(STATUS)
         .busy(true)
         .label(label)
         .child(percentLine(0.55f))
@@ -52,7 +54,7 @@ final class Skeletons {
         .minSize(0, 0)
         .padding(t.space().xl())
         .gap(t.space().m())
-        .role("status")
+        .role(STATUS)
         .busy(true)
         .label(label)
         .child(gridRow(t, new float[] {0.15f, 0.25f, 0.22f, 0.26f}))
@@ -69,7 +71,7 @@ final class Skeletons {
     return col()
         .wFull()
         .gap(t.space().xs())
-        .role("status")
+        .role(STATUS)
         .busy(true)
         .label(label)
         .child(Skeleton.line(96))
