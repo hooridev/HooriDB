@@ -207,8 +207,15 @@ final class DriversDialog {
     for (var kind : kinds) {
       content.child(kind(s, kind));
     }
-    Runnable close = () -> close(s);
-    return Dialog.dialog("Drivers", content, List.of(button(SECONDARY, "Close", close)), close);
+    // A delete keeps the dialog open until it ends: a new dialog would let the version go again.
+    Runnable close = () -> {
+      if (kinds.stream().noneMatch(k -> k.deleting != null)) {
+        close(s);
+      }
+    };
+    boolean deleting = kinds.stream().anyMatch(k -> k.deleting != null);
+    return Dialog.dialog(
+        "Drivers", content, List.of(button(SECONDARY, "Close", deleting ? null : close)), close);
   }
 
   private El kind(State s, Kind kind) {

@@ -569,6 +569,12 @@ class DriversTest {
     run(app, OPEN_DRIVERS + DELETE_OLD + CONFIRM_DELETE_OLD);
     Thread.sleep(500);
     assertEquals(List.of(FakeDrivers.VERSION, OLD), store().downloaded(FakeDrivers.DRIVER));
+    // The dialog stays until the delete ends, so that no new one lets the version go again.
+    run(app, "key Escape\nframe\nadvance 1\nframe\nsnap waiting\n");
+    assertNotNull(s.dialogs.driverList, "Escape left the dialog open");
+    String waiting = tree("waiting");
+    assertTrue(
+        waiting.matches("(?s).*role=button label=\"Close\" [0-9,]+ [0-9x]+ disabled\n.*"), waiting);
     gate.countDown();
     run(app, SETTLE + SETTLE + "snap deleted\n");
     assertTrue(servers.closed.contains(CatalogTreeTest.PG + "/shop"), servers.closed.toString());
