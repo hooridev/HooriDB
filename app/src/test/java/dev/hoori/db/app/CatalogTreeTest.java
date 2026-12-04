@@ -321,7 +321,7 @@ class CatalogTreeTest {
   }
 
   static String message(String tree) {
-    return line(tree, "#message");
+    return DriversTest.block(tree, "#toasts");
   }
 
   @Test
@@ -516,7 +516,9 @@ class CatalogTreeTest {
           c.failure() == Failure.LOGIN_REFUSED,
           tree.contains("role=button label=\"Enter password…\""),
           tree);
-      assertTrue(message(tree).contains("shop-prod: " + c.title()), tree);
+      String toast = message(tree);
+      assertTrue(toast.contains("shop-prod") && toast.contains(c.title()), tree);
+      run(app, "advance 5\nframe\nadvance 1\nframe\n");
     }
     servers.heal(key);
     run(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
@@ -809,7 +811,9 @@ class CatalogTreeTest {
             + open("public") + SETTLE + "snap lost\n");
     String lost = tree("lost");
     assertEquals(List.of("shop-prod", "  Disconnected"), rows(lost));
-    assertTrue(message(lost).contains("shop-prod: the connection was lost"), lost);
+    String lostToast = message(lost);
+    assertTrue(
+        lostToast.contains("shop-prod") && lostToast.contains("The connection was lost."), lost);
     assertTrue(
         lost.contains("The connection was lost: the server closed it, or the network to it"), lost);
     eventually(() -> servers.closed.containsAll(List.of(PG + "/shop", PG + "/analytics")));

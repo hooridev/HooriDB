@@ -4,6 +4,7 @@ import com.rethinkj.ui.Work;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Markdown;
 import com.rethinkj.ui.kit.MarkdownDocument;
+import com.rethinkj.ui.kit.Toasts;
 import com.rethinkj.updater.Asset;
 import com.rethinkj.updater.Download;
 import com.rethinkj.updater.Installation;
@@ -245,7 +246,7 @@ final class Updates {
     switch (result.status()) {
       case APPLIED -> {
         stored = stored.withAttempt(null);
-        s.tell("HooriDB was updated to " + s.version + ".");
+        s.tell(Callout.Kind.SUCCESS, "HooriDB was updated to " + s.version + ".");
       }
       case ROLLED_BACK -> rolledBack(s, result, attempt);
       case REJECTED -> rejected(s, result, attempt, kept);
@@ -519,7 +520,10 @@ final class Updates {
         "confirm the update",
         confirm(updater),
         done -> {},
-        error -> s.tell("HooriDB could not confirm the update: " + State.messageOf(error)));
+        error -> s.tell(
+            Callout.Kind.DANGER,
+            "Could not confirm the update",
+            Toasts.options().text(State.messageOf(error))));
   }
 
   /** The confirmation that the version the helper started runs, off the app's thread. */

@@ -911,10 +911,11 @@ class ConnectionsTest {
     String blocked = tree("blocked");
     assertTrue(line(blocked, "role=note").contains("\"Connections could not be read\""), blocked);
     assertFalse(line(blocked, "label=\"Add\"").endsWith("disabled"), blocked);
-    more(app, viaAdd(NEW_SHOP) + "key Enter\nframe\n" + SETTLE);
-    assertEquals(
-        "The connections that could not be read were kept in connections.json",
-        app.state().message);
+    more(app, viaAdd(NEW_SHOP) + "key Enter\nframe\n" + SETTLE + "snap saved\n");
+    assertTrue(
+        tree("saved")
+            .contains("The connections that could not be read were kept in connections.json"),
+        tree("saved"));
     assertEquals("{", Files.readString(older));
     assertEquals(
         List.of("shop-prod"), stored().stream().map(ConnectionProfile::name).toList());

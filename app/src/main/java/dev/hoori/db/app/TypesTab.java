@@ -25,6 +25,7 @@ import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Select;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Toasts;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
@@ -437,7 +438,8 @@ final class TypesTab implements Tab {
             chosen(s, choice.path());
           }
         },
-        error -> s.tell("The system's file dialog did not open: " + error));
+        error -> s.tell(
+            Callout.Kind.DANGER, "File dialog did not open", Toasts.options().text(error)));
   }
 
   // The file chosen, with .ts where its name has none: where that file exists, which the system's
@@ -577,7 +579,7 @@ final class TypesTab implements Tab {
     if (note != null) {
       content.child(col().padding(t.space().m()).shrink(0).child(note).key("note"));
     }
-    content.child(body(s, app, t));
+    content.child(body(s, app));
     El count = Label.label(Label.Variant.MUTED, said != null ? said : summary(s))
         .key("count")
         .ellipsis();
@@ -763,22 +765,14 @@ final class TypesTab implements Tab {
   }
 
   // The declarations, or what is read meanwhile, or that there is nothing to declare.
-  private El body(State s, App<State> app, Theme t) {
+  private El body(State s, App<State> app) {
     if (found == null) {
       if (asked == null) {
         return col().grow(1).key("types-none");
       }
       var reading =
           (documents(s) ? "Sampling the documents of " : "Reading the types of ") + place() + "…";
-      return col()
-          .grow(1)
-          .center()
-          .gap(t.space().m())
-          .role("status")
-          .label(reading)
-          .key("types-reading")
-          .child(Progress.spinner())
-          .child(Label.label(Label.Variant.MUTED, reading));
+      return Skeletons.code(reading).key("types-reading");
     }
     if (found.isEmpty()) {
       var none = documents(s) ? " has no collections." : " has no tables or views.";

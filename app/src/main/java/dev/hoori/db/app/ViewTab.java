@@ -551,7 +551,7 @@ final class ViewTab implements Tab, Guard.Guarded {
         read(s);
       }
       case DROP -> {
-        s.tell("Dropped " + view.name());
+        s.tell(Callout.Kind.SUCCESS, "Dropped " + view.name());
         s.closeView(this);
       }
       case REFRESH -> {
@@ -835,15 +835,7 @@ final class ViewTab implements Tab, Guard.Guarded {
     }
     El embedded = CodeEditor.embedded(code).grow(1).wFull();
     if (reading != null && definition == null) {
-      return col()
-          .grow(1)
-          .center()
-          .gap(t.space().m())
-          .role("status")
-          .label("Reading the definition")
-          .key("reading")
-          .child(Progress.spinner())
-          .child(Label.label(Label.Variant.MUTED, "Reading the definition…"));
+      return Skeletons.code("Reading the definition").key("reading");
     }
     return col().grow(1).minSize(0, 0).padding(t.space().s()).child(embedded).key("editor");
   }

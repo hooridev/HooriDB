@@ -318,10 +318,14 @@ class StatementLogTest {
     var app = ran();
     var file = dir.resolve("config").resolve(StatementLogStore.FILE);
     assertTrue(Files.exists(file));
-    c.run(app, "press #statement-log-clear\nframe\nadvance 1\nframe\nsnap asked\n");
-    assertTrue(c.tree("asked").contains("\"Clear the statement log?\""), c.tree("asked"));
+    c.run(app, "press #statement-log-clear\nframe\nsnap asked\n");
+    assertTrue(
+        line(c.tree("asked"), "#statement-log-clear")
+            .contains("label=\"Confirm Clear statement log\""),
+        c.tree("asked"));
+    assertTrue(c.tree("asked").contains("\"Clear log?\""), c.tree("asked"));
     assertFalse(app.state().statements.entries().isEmpty(), "nothing goes before the answer");
-    c.run(app, "press #statement-log-confirm\nframe\n" + SETTLE + "snap cleared\n");
+    c.run(app, "press #statement-log-clear\nframe\n" + SETTLE + "snap cleared\n");
     assertTrue(app.state().statements.entries().isEmpty());
     assertTrue(c.tree("cleared").contains("\"Nothing sent yet\""), c.tree("cleared"));
     assertFalse(Files.exists(file));

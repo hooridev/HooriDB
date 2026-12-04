@@ -26,6 +26,7 @@ import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Icon;
+import com.rethinkj.ui.kit.Kbd;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Markdown;
 import com.rethinkj.ui.kit.Menu;
@@ -119,7 +120,6 @@ final class Frame {
                 uncommitted(s, modal),
                 downloading(s),
                 FileRunDialog.statusItem(s, modal)),
-            s.message == null ? null : StatusBar.text(s.message).key("message"),
             List.of(
                 s.statements.panel.toggle(s, modal),
                 StatusBar.item(null, s.version, modal ? null : () -> s.dialogs.about = true)
@@ -134,11 +134,11 @@ final class Frame {
     root.overlay(asked);
     root.overlay(question);
     root.overlay(confirmation);
-    root.overlay(confirmation == null ? null : historyQuestion(s, main));
     if (s.dialogs.driverList != null && !ownDialog(s) && asked == null) {
-      root.overlay(s.dialogs.driverList.view(s)).overlay(s.dialogs.driverList.question(s));
+      root.overlay(s.dialogs.driverList.view(s));
     }
     root.overlay(exportDialog(s, asked, question));
+    root.overlay(s.toasts.view(StatusBar.height() + t.space().m() + 2 * Card.footerHeight()));
     return root.overlay(modal ? null : palette(s, main, menus));
   }
 
@@ -352,7 +352,7 @@ final class Frame {
                 Symbol.SEARCH,
                 "Quick commands",
                 "Search commands and actions",
-                Menu.shortcutText(new Key("P", Key.CONTROL | Key.SHIFT, false)),
+                new Key("P", Key.CONTROL | Key.SHIFT, false),
                 free ? palette::open : null)))
         .child(row()
             .wFull()
@@ -362,14 +362,14 @@ final class Frame {
                 Symbol.TABLE,
                 "Go to table",
                 "Jump to any table, view or saved query",
-                Menu.shortcutText(new Key("P", Key.CONTROL, false)),
+                new Key("P", Key.CONTROL, false),
                 free ? () -> palette.open(GoTo.PREFIX) : null))
             .child(welcomeAction(
                 t,
                 Symbol.SETTINGS,
                 "Preferences",
                 "Theme, accent, row density and editor",
-                Menu.shortcutText(new Key(",", Key.CONTROL, false)),
+                new Key(",", Key.CONTROL, false),
                 free && !s.guard.exiting() ? () -> SettingsWindow.open(s) : null)));
 
     El inner =
@@ -432,14 +432,14 @@ final class Frame {
   }
 
   private static El welcomeAction(
-      Theme t, Symbol symbol, String title, String description, String shortcut, Runnable action) {
+      Theme t, Symbol symbol, String title, String description, Key shortcut, Runnable action) {
     El top = row()
         .wFull()
         .align(Style.Align.CENTER)
         .gap(t.space().s())
         .child(Icon.icon(symbol, Icon.Variant.MUTED))
         .child(label(Label.Variant.STRONG, title).grow(1))
-        .child(shortcut == null ? null : Badge.badge(shortcut));
+        .child(shortcut == null ? null : Kbd.kbd(shortcut));
     El card = col()
         .grow(1)
         .basis(0)
@@ -507,7 +507,6 @@ final class Frame {
         .overlay(asked)
         .overlay(question)
         .overlay(confirmation)
-        .overlay(confirmation == null ? null : historyQuestion(s, group))
         .overlay(modal ? null : palette(s, group, menus));
   }
 
@@ -741,14 +740,6 @@ final class Frame {
     return console.history == null ? null : console.history.view(s, console, app(s, group));
   }
 
-  /** The question of the History dialog of the window's console in front, or null. */
-  private static El historyQuestion(State s, TabGroups.Group<Tab> group) {
-    if (group.activeTab() instanceof ConsoleTab console && console.history != null) {
-      return console.history.question(s, console);
-    }
-    return null;
-  }
-
   /** The app of the window of these tabs. */
   @SuppressWarnings("unchecked") // every window runs an app of the state
   private static App<State> app(State s, TabGroups.Group<Tab> group) {
@@ -953,9 +944,7 @@ final class Frame {
       list.child(Callout.callout(
               notice.failure() ? Callout.Kind.DANGER : Callout.Kind.WARNING,
               notice.connection() + " · " + notice.statement(),
-              notice.what(),
-              button(Button.Variant.SECONDARY, "Dismiss", () -> s.dismiss(notice))
-                  .key("dismiss-" + notice.number()))
+              Callout.options().text(notice.what()).onClose(() -> s.dismiss(notice)))
           .key("notice-" + notice.number()));
     }
     return col()
@@ -988,15 +977,22 @@ final class Frame {
       var variant = notice.primary() ? Button.Variant.PRIMARY : Button.Variant.SECONDARY;
       act = button(variant, notice.act(), modal ? null : notice.action()).key("update-act");
     }
-    El dismiss = button(
-            Button.Variant.SECONDARY, notice.dismiss(), modal ? null : s.updates::dismiss)
-        .key("update-dismiss");
-    El callout = Callout.callout(
-            notice.kind(),
-            notice.title(),
-            notice.text(),
-            act == null ? new El[] {dismiss} : new El[] {act, dismiss})
-        .key("update");
+    var options = Callout.options().text(notice.text());
+    if (notice.kind() == Callout.Kind.INFO) {
+      options.variant(Callout.Variant.NEUTRAL);
+    }
+    if ("Dismiss".equals(notice.dismiss())) {
+      options.onClose(modal ? null : s.updates::dismiss);
+      if (act != null) {
+        options.actions(act);
+      }
+    } else {
+      El dismiss = button(
+              Button.Variant.SECONDARY, notice.dismiss(), modal ? null : s.updates::dismiss)
+          .key("update-dismiss");
+      options.actions(act, dismiss);
+    }
+    El callout = Callout.callout(notice.kind(), notice.title(), options).key("update");
     var details = notice.details();
     if (details != null) {
       El changes = updateChanges(notice.title(), details, s.zone);

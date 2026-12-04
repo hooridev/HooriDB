@@ -4,7 +4,6 @@ import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.kit.Button.Variant.PRIMARY;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
-import static com.rethinkj.ui.kit.Label.label;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
@@ -16,7 +15,6 @@ import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Icon;
-import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
@@ -38,7 +36,7 @@ final class HistoryDialog {
 
   String search = "";
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.ROWS);
-  boolean clearing; // Clear history asks first
+  private final Button.Confirm clearConfirm = new Button.Confirm();
   // The entries shown, the newest first, and what they were found from.
   private List<HistoryEntry> shown = List.of();
   private List<HistoryEntry> of;
@@ -90,10 +88,9 @@ final class HistoryDialog {
     }
   }
 
-  /** Clear history, once asked: the connection's statements are deleted, here and on the disk. */
+  /** Clear history, once confirmed: the connection's statements are deleted, here and on disk. */
   private void clear(State s, ConsoleTab console) {
     s.keeping.forget(console.id);
-    clearing = false;
     s.tell("The history of " + State.name(s.profile(console.id)) + " was deleted");
   }
 
@@ -166,45 +163,13 @@ final class HistoryDialog {
                 .start(button(
                         SECONDARY,
                         "Clear history",
-                        any ? () -> clearing = true : null,
-                        Button.options().tone(Button.Tone.DANGER))
+                        any ? () -> clear(s, console) : null,
+                        Button.options()
+                            .tone(Button.Tone.DANGER)
+                            .confirm(clearConfirm, "Clear history?"))
                     .key("history-clear"))
                 .defaultButton(insert))
         .key("history-dialog");
-  }
-
-  /** The question before Clear history, or null while none is asked. */
-  El question(State s, ConsoleTab console) {
-    Theme t = Theme.CURRENT.get();
-    if (!clearing) {
-      return null;
-    }
-    long n = s.keeping.history.stream()
-        .filter(e -> e.connection().equals(console.id))
-        .count();
-    Runnable cancel = () -> clearing = false;
-    return Dialog.dialog(
-            "Clear the history of " + State.name(s.profile(console.id)) + "?",
-            col()
-                .w(ConnectionDialog.width())
-                .gap(t.space().m())
-                .child(label((n == 1 ? "Its statement is" : "Its " + n + " statements are")
-                        + " deleted from this computer.")
-                    .wrapText())
-                .child(label(
-                        Label.Variant.MUTED,
-                        "The consoles keep their text; only the list of what ran goes.")
-                    .wrapText()),
-            List.of(
-                button(SECONDARY, "Cancel", cancel).key("clear-cancel"),
-                button(
-                        PRIMARY,
-                        "Clear",
-                        () -> clear(s, console),
-                        Button.options().tone(Button.Tone.DANGER))
-                    .key("clear-confirm")),
-            cancel)
-        .key("clear-history");
   }
 
   /** The statement's first line that holds more than blanks. */

@@ -2,12 +2,14 @@ package dev.hoori.db.app;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Work;
+import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.CommandPalette;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Rail;
 import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.TabGroups;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Toasts;
 import com.rethinkj.ui.window.SystemAppearance;
 import com.rethinkj.ui.window.Window;
 import com.rethinkj.ui.window.Windows;
@@ -84,8 +86,7 @@ final class State {
     }
   }
 
-  String message; // in the status line for a while, or null
-  private int messages; // told so far
+  final Toasts toasts = new Toasts();
 
   private final WorkspaceStore store;
   private final Callable<Keyring> findKeyring;
@@ -2724,15 +2725,19 @@ final class State {
     keeping.sidebar(position);
   }
 
-  /** Shows a message in the status line for {@link #MESSAGE_SECONDS}, on the app's clock. */
+  /** Shows a temporary neutral toast notification. */
   void tell(String text) {
-    message = text;
-    int told = ++messages;
-    app.after(MESSAGE_SECONDS, () -> {
-      if (messages == told) { // not replaced meanwhile
-        message = null;
-      }
-    });
+    toasts.show(text);
+  }
+
+  /** Shows a temporary toast notification styled by {@code kind}. */
+  void tell(Callout.Kind kind, String text) {
+    toasts.show(kind, text);
+  }
+
+  /** Shows a structured toast notification with title, body, icon/mark, or actions. */
+  void tell(Callout.Kind kind, String title, Toasts.Options options) {
+    toasts.show(kind, title, options);
   }
 
   /** File, Exit: as the window's close button. */

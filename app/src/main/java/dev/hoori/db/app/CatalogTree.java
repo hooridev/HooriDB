@@ -9,6 +9,7 @@ import com.rethinkj.ui.kit.HuePicker;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TabGroups;
+import com.rethinkj.ui.kit.Toasts;
 import com.rethinkj.ui.kit.Tree;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
@@ -221,8 +222,10 @@ final class CatalogTree {
       }
     }
     if (!names.isEmpty()) {
-      s.tell(String.join(", ", names) + " not connected, as " + Fetch.name(want.provider())
-          + " is not downloaded.");
+      s.tell(
+          Callout.Kind.WARNING,
+          String.join(", ", names) + " not connected, as " + Fetch.name(want.provider())
+              + " is not downloaded.");
     }
   }
 
@@ -383,7 +386,7 @@ final class CatalogTree {
               : null;
           live.phase =
               new Live.Connected(version, database, provider.supports(Capability.SCHEMAS, version));
-          s.tell("Connected to " + State.name(live.profile));
+          s.tell(Callout.Kind.SUCCESS, "Connected to " + State.name(live.profile));
           s.connected(live.id());
         },
         error -> {
@@ -395,7 +398,10 @@ final class CatalogTree {
           live.phase = new Live.Failed(failure, detail(checked), live.password.length > 0, timeout);
           end(s, live);
           s.unconnected(live.id());
-          s.tell(State.name(live.profile) + ": " + Words.title(failure));
+          s.tell(
+              Callout.Kind.DANGER,
+              State.name(live.profile),
+              Toasts.options().text(Words.title(failure)));
         });
     // Its databases are asked for right behind it, on its lane: they need no answer before.
     read(s, live, new Node.Connection(live.id()));
@@ -1244,7 +1250,10 @@ final class CatalogTree {
     s.unconnected(live.id()); // a console that waited for the databases, whose read ended too
     var root = new Node.Connection(live.id());
     forgetBelow(s, root);
-    s.tell(State.name(live.profile) + ": the connection was lost");
+    s.tell(
+        Callout.Kind.DANGER,
+        State.name(live.profile),
+        Toasts.options().text("The connection was lost."));
   }
 
   /** Refresh: reads the node's children again, and forgets what was below them. */
@@ -1472,8 +1481,10 @@ final class CatalogTree {
    */
   private static void go(State s, ConnectionProfile profile, Then then) {
     if (s.dialogs.anyOpen()) {
-      s.tell("Another dialog is open, so " + State.name(profile) + " was not "
-          + (then == Then.EDIT ? "opened for editing." : "asked about deleting."));
+      s.tell(
+          Callout.Kind.WARNING,
+          "Another dialog is open, so " + State.name(profile) + " was not "
+              + (then == Then.EDIT ? "opened for editing." : "asked about deleting."));
       return;
     }
     switch (then) {

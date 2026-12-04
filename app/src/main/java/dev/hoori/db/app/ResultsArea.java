@@ -19,6 +19,7 @@ import com.rethinkj.ui.kit.DataGrid.CellIcon;
 import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Icon;
+import com.rethinkj.ui.kit.Kbd;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
@@ -86,11 +87,7 @@ final class ResultsArea {
           .child(Label.label(Label.Variant.MUTED, message));
     }
     El body = none
-        ? EmptyState.emptyState(
-            Symbol.PLAY,
-            "Nothing run yet",
-            "Control+Enter runs the statement at the caret, Control+Shift+Enter all of them.",
-            null)
+        ? EmptyState.emptyState(Symbol.PLAY, "Nothing run yet", null, shortcutHints(t))
         : tabs(s, app);
     return col()
         .grow(1)
@@ -98,6 +95,19 @@ final class ResultsArea {
         .label("Results")
         .child(note == null ? null : col().padding(t.space().m()).shrink(0).child(note))
         .child(body);
+  }
+
+  private static El shortcutHints(Theme t) {
+    return row()
+        .wrap()
+        .justify(Style.Content.CENTER)
+        .align(Style.Align.BASELINE)
+        .gap(t.space().s())
+        .child(Kbd.kbd(new Key("Enter", Key.CONTROL, false)))
+        .child(Label.label(Label.Variant.MUTED, "runs at the caret"))
+        .child(Label.label(Label.Variant.MUTED, "·"))
+        .child(Kbd.kbd(new Key("Enter", Key.CONTROL | Key.SHIFT, false)))
+        .child(Label.label(Label.Variant.MUTED, "runs all"));
   }
 
   /** A tab for each result and one for Messages, with the one shown. */

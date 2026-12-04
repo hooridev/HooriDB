@@ -1,6 +1,7 @@
 package dev.hoori.db.app;
 
 import com.rethinkj.ui.El;
+import com.rethinkj.ui.kit.Callout;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -153,9 +154,11 @@ final class Guard {
 
   private void refuse(State s) {
     switch (pending) {
-      case Pending.Locked locked -> s.tell(locked.what() + ": that comes first.");
+      case Pending.Locked locked ->
+        s.tell(Callout.Kind.WARNING, locked.what() + ": that comes first.");
       case Pending.Question question -> {
         s.tell(
+            Callout.Kind.WARNING,
             switch (question.tab()) {
               case ConsoleTab _ -> "A question about a console's transaction waits for its answer.";
               case TableTab _ -> "A question about uncommitted changes waits for its answer.";

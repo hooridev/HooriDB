@@ -367,12 +367,12 @@ class ConsoleHistoryTest {
     var app = ran();
     c.run(
         app,
-        HISTORY + "press role=button label=\"Clear history\"\nframe\nadvance 1\nframe\nsnap ask\n"
-            + "press role=button label=\"Clear\"\nframe\nadvance 1\nframe\n" + SETTLE
+        HISTORY + "press #history-clear\nframe\nsnap ask\n"
+            + "press #history-clear\nframe\n" + SETTLE
             + "snap cleared\n");
     String ask = c.tree("ask");
-    assertTrue(ask.contains("label=\"Clear the history of shop-prod?\""), ask);
-    assertTrue(ask.contains("\"Its 4 statements are deleted from this computer.\""), ask);
+    assertTrue(line(ask, "#history-clear").contains("label=\"Confirm Clear history\""), ask);
+    assertTrue(ask.contains("\"Clear history?\""), ask);
     String cleared = c.tree("cleared");
     assertTrue(cleared.contains("\"No statements yet\""), cleared);
     assertTrue(line(cleared, "label=\"Clear history\"").contains("disabled"), cleared);

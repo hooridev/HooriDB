@@ -153,7 +153,9 @@ class UpdatesTest {
     var failed = tree("failed");
     assertTrue(failed.contains("HooriDB 0.3.0 could not be downloaded"), failed);
     assertTrue(failed.contains("does not match"), failed);
-    assertTrue(line(failed, "#update-dismiss").contains("label=\"Dismiss\""), failed);
+    assertTrue(
+        DriversTest.block(failed, "#update").contains("#close role=button label=\"Close\""),
+        failed);
   }
 
   /**
@@ -358,14 +360,14 @@ class UpdatesTest {
         "key , control\nframe\nwindow \"Settings\"\nframe\n"
             + "press role=radio label=\"Stable\"\nframe\nclose\nframe\n"
             + "window main\n" + "await\nframe\n".repeat(2) + "snap stable\n"
-            + "advance 5\nframe\nsnap later\n"
+            + "advance 5\nframe\nadvance 1\nframe\nsnap later\n"
             + "press role=button label=\"" + NIGHTLY + "\"\nframe\n" + OPENED + "snap about\n");
     var stable = tree("stable");
     assertTrue(
         stable.contains("HooriDB stays on " + NIGHTLY + " until a higher release comes out."),
         stable);
     assertFalse(stable.contains("#update"), "the nightly is no longer offered: " + stable);
-    assertFalse(tree("later").contains("#message"), "the message went after its time");
+    assertFalse(tree("later").contains("#toasts"), "the toast went after its time");
     assertEquals(Channel.STABLE, stored().channel());
     var about = tree("about");
     assertTrue(about.contains("label=\"Updates\" ") && about.contains("value=\"Stable\""), about);

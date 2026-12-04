@@ -204,7 +204,8 @@ class DocumentPresentationTest {
     app.post(() -> loading.set(true));
     Script.run("await\nframe\nadvance 1\nframe\nsnap loading\n", app, dir);
     var loadingTree = Files.readString(dir.resolve("loading.tree.txt"));
-    assertTrue(loadingTree.contains("Reading documents…"), loadingTree);
+    assertTrue(
+        line(loadingTree, "role=status label=\"Reading documents\"").contains("busy"), loadingTree);
 
     // Empty state
     app.post(() -> {

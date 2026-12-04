@@ -2,8 +2,10 @@ package dev.hoori.db.app;
 
 import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.Work;
+import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Toasts;
 import com.rethinkj.ui.window.SystemAppearance;
 import com.rethinkj.ui.window.Window;
 import dev.hoori.db.core.connection.ConsoleStore;
@@ -735,7 +737,10 @@ final class Keeping {
           + " to quit without "
           + State.them(kept == historyKept));
     } else if (kept == s.updates.kept || kept == settingsKept) {
-      s.tell("The " + kept.what + " could not be saved: " + kept.saveError);
+      s.tell(
+          Callout.Kind.DANGER,
+          "Could not save " + kept.what,
+          Toasts.options().text(kept.saveError));
     } else if (first) {
       s.notice(kept.title(), "not saved", kept.saveError, true, null);
     }

@@ -1,6 +1,7 @@
 package dev.hoori.db.app;
 
 import com.rethinkj.ui.Work;
+import com.rethinkj.ui.kit.Callout;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import java.util.ArrayList;
 import java.util.List;
@@ -76,6 +77,7 @@ final class Removal {
       doomed.clear();
       done(s);
       s.tell(
+          Callout.Kind.WARNING,
           "Without the system keyring, a password saved for " + names + " could not be removed.");
       return;
     }

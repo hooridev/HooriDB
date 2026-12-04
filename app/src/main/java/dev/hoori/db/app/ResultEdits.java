@@ -206,6 +206,7 @@ final class ResultEdits {
   String pasteRefused; // why a paste/clear was refused, cleared on next edit
   Live live; // the tree's connection the rows were read on, which writes them
   String database; // the database then, whose write lane writes them
+  final Button.Confirm revertConfirm = new Button.Confirm();
 
   /**
    * The DML Preview dialog shown before committing changes: the statements formatted in the
@@ -1351,9 +1352,9 @@ final class ResultEdits {
         .child(Callout.callout(
                 Callout.Kind.DANGER,
                 edits.writeProblem.title(),
-                edits.writeProblem.text(),
-                button(SECONDARY, "Dismiss", () -> edits.writeProblem = null)
-                    .key("dismiss-write-problem"))
+                Callout.options()
+                    .text(edits.writeProblem.text())
+                    .onClose(() -> edits.writeProblem = null))
             .key("write-problem"));
   }
 
@@ -1414,7 +1415,8 @@ final class ResultEdits {
                 "Revert all",
                 (count > 0 || edits.hasOpenEdit(target)) && !locked
                     ? () -> revertAll(target)
-                    : null)
+                    : null,
+                Button.options().confirm(edits.revertConfirm, "Revert all?"))
             .key("revert-all"),
         "Revert all pending changes"));
     boolean canCommit = (count > 0 || target.selection().isEditing()) && !locked && current;

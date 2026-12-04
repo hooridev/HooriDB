@@ -344,7 +344,7 @@ class MonitorTabTest {
     var tree = c.tree("refused");
     assertTrue(tree.contains("Not ended"), tree);
     assertTrue(tree.contains("The server does not let this user do that to session 102."), tree);
-    c.run(app, "press role=button label=\"Dismiss\"\n" + SHOWN + "snap dismissed\n");
+    c.run(app, "press #close in #refused\n" + SHOWN + "snap dismissed\n");
     assertFalse(c.tree("dismissed").contains("Not ended"), c.tree("dismissed"));
   }
 

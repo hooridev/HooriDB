@@ -173,7 +173,12 @@ class TableTabEditTest {
     assertTrue(line(one, "#revert-selection").contains("disabled"), one);
     assertFalse(line(one, "#revert-all").contains("disabled"), one);
 
-    // Revert all clears the remaining change.
+    // Revert all requires a second press to confirm, then clears the remaining change.
+    c.run(app, "press #revert-all\nframe\nsnap armed\n");
+    assertTrue(
+        line(c.tree("armed"), "#revert-all").contains("label=\"Confirm Revert all\""),
+        c.tree("armed"));
+    assertTrue(cell(c.tree("armed"), 1, 1).contains("\"Bobby\""), c.tree("armed"));
     c.run(app, "press #revert-all\nframe\nsnap none\n");
     String none = c.tree("none");
     assertTrue(cell(none, 1, 1).contains("\"Bob\""), none);

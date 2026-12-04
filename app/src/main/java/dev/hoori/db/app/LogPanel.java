@@ -66,7 +66,7 @@ final class LogPanel {
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.ROWS);
   final DataGrid.Find find = new DataGrid.Find();
   LogFilter filter = LogFilter.ALL;
-  boolean clearing; // Clear asks first
+  private final Button.Confirm clearConfirm = new Button.Confirm();
   private final Menu.State connections = new Menu.State();
   private final Menu.State parts = new Menu.State();
   private final Menu.State endings = new Menu.State();
@@ -164,21 +164,15 @@ final class LogPanel {
                     chosen == null ? null : () -> copy(s))
                 .key("statement-log-copy"),
             "Copy statement"),
-        Tooltip.tooltip(
-            Button.icon(
-                    Button.Variant.GHOST,
-                    Symbol.DELETE,
-                    "Clear…",
-                    // With a problem, the file may hold what does not show, or what a clear left.
-                    (all.isEmpty() && log.problem() == null) || clearing
-                        ? null
-                        : () -> clearing = true)
-                .key("statement-log-clear"),
-            "Clear statement log"),
-        Tooltip.tooltip(
-            Button.icon(Button.Variant.GHOST, Symbol.DISMISS, "Close", () -> toggle(s))
-                .key("statement-log-close"),
-            "Close"));
+        Button.icon(
+                Button.Variant.GHOST,
+                Symbol.DELETE,
+                "Clear statement log",
+                // With a problem, the file may hold what does not show, or what a clear left.
+                all.isEmpty() && log.problem() == null ? null : log::clear,
+                Button.options().confirm(clearConfirm, "Clear log?"))
+            .key("statement-log-clear"),
+        Button.close(() -> toggle(s)).key("statement-log-close"));
     El body;
     if (entries.isEmpty()) {
       body = empty(log, all.isEmpty());
@@ -310,48 +304,31 @@ final class LogPanel {
             .w(10 * unit));
   }
 
-  // What the panel has to say above the entries: the question before Clear, that logging is off,
-  // or that the file could not be read or written; null for nothing.
+  // What the panel has to say above the entries: that logging is off, or that the file could not
+  // be read or written; null for nothing.
   private El said(State s) {
     Theme t = Theme.CURRENT.get();
     var log = s.statements;
-    El callout;
-    if (clearing) {
-      int n = log.entries().size();
-      callout = Callout.callout(
-              Callout.Kind.WARNING,
-              "Clear the statement log?",
-              n == 0
-                  ? "What it kept is deleted from this computer."
-                  : (n == 1 ? "Its entry is" : "Its " + n + " entries are")
-                      + " deleted, here and from this computer.",
-              button(SECONDARY, "Cancel", () -> clearing = false).key("statement-log-keep"),
-              button(
-                      SECONDARY,
-                      "Clear",
-                      () -> {
-                        clearing = false;
-                        log.clear();
-                      },
-                      Button.options().tone(Button.Tone.DANGER))
-                  .key("statement-log-confirm"))
-          .key("statement-log-question");
-    } else {
-      // That logging is off, and also why the file could not be written, as the choice itself.
-      var said = col().padding(t.space().s()).gap(t.space().s());
-      if (!log.on()) {
-        said.child(Callout.callout(
-                Callout.Kind.INFO, "Logging is off", "Nothing that is sent now is logged.")
-            .key("statement-log-off"));
-      }
-      if (log.problem() != null) {
-        said.child(Callout.callout(
-                Callout.Kind.WARNING, "The statement log is not kept on the disk", log.problem())
-            .key("statement-log-problem"));
-      }
-      return log.on() && log.problem() == null ? null : said;
+    if (log.on() && log.problem() == null) {
+      return null;
     }
-    return col().padding(t.space().s()).child(callout);
+    // That logging is off, and also why the file could not be written, as the choice itself.
+    var said = col().padding(t.space().s()).gap(t.space().s());
+    if (!log.on()) {
+      said.child(Callout.callout(
+              Callout.Kind.INFO,
+              "Logging is off",
+              Callout.options()
+                  .variant(Callout.Variant.NEUTRAL)
+                  .text("Nothing that is sent now is logged."))
+          .key("statement-log-off"));
+    }
+    if (log.problem() != null) {
+      said.child(Callout.callout(
+              Callout.Kind.WARNING, "The statement log is not kept on the disk", log.problem())
+          .key("statement-log-problem"));
+    }
+    return said;
   }
 
   private El empty(StatementLog log, boolean none) {

@@ -13,7 +13,6 @@ import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Label;
-import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Texts;
@@ -58,7 +57,8 @@ final class ValuePanel {
   El button() {
     return Tooltip.tooltip(
         Button.toggleIcon(Symbol.PANEL_RIGHT, TITLE, open, on -> open = on).key("value-toggle"),
-        "Value of the cell (Shift+Enter)");
+        "Value of the cell",
+        Tooltip.options().shortcut(Key.SHIFT, "Enter"));
   }
 
   /**
@@ -103,8 +103,7 @@ final class ValuePanel {
 
   private El panel(App<State> app, ZoneId zone, Cell cell, String note, boolean waiting) {
     Theme t = Theme.CURRENT.get();
-    El close = Button.icon(Button.Variant.GHOST, Symbol.DISMISS, "Close", () -> open = false)
-        .key("value-close");
+    El close = Button.close(() -> open = false).key("value-close");
     El top = Card.toolbar(
         cell == null ? TITLE : cell.column(), cell == null ? null : cell.type(), close);
     El body;
@@ -112,12 +111,7 @@ final class ValuePanel {
       body = EmptyState.emptyState(
           Symbol.PANEL_RIGHT, "No cell", "Select a cell to see its value.", null);
     } else if (waiting) {
-      body = col()
-          .grow(1)
-          .center()
-          .role("status")
-          .label("Reading the value")
-          .child(Progress.spinner());
+      body = Skeletons.code("Reading the value");
     } else if (cell.value() == null) {
       body = col().grow(1).center().child(Label.label(Label.Variant.MUTED, "NULL"));
     } else if (cell.value() == DEFAULT) {

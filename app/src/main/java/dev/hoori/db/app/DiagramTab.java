@@ -22,6 +22,7 @@ import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TabGroups;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Toasts;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Container;
@@ -621,7 +622,8 @@ final class DiagramTab implements Tab {
             writePng(s, choice.path());
           }
         },
-        error -> s.tell("The system's file dialog did not open: " + error));
+        error -> s.tell(
+            Callout.Kind.DANGER, "File dialog did not open", Toasts.options().text(error)));
   }
 
   private void writePng(State s, Path chosen) {
@@ -636,7 +638,10 @@ final class DiagramTab implements Tab {
       bytes = Theme.CURRENT.with(
           s.theme, () -> ErStyle.CURRENT.with(STYLE, () -> ErDiagram.png(diagram, schemas)));
     } catch (IllegalArgumentException e) {
-      s.tell("The ER diagram could not be exported: " + State.messageOf(e));
+      s.tell(
+          Callout.Kind.DANGER,
+          "Could not export ER diagram",
+          Toasts.options().text(State.messageOf(e)));
       return;
     } finally {
       diagram.filter(filter);
@@ -667,11 +672,17 @@ final class DiagramTab implements Tab {
         wrote -> {
           exporting = null;
           exportFile = wrote;
-          s.tell("Exported the ER diagram to " + wrote.getFileName());
+          s.tell(
+              Callout.Kind.SUCCESS,
+              "ER diagram exported",
+              Toasts.options().text("Exported to " + wrote.getFileName()));
         },
         error -> {
           exporting = null;
-          s.tell("The ER diagram could not be exported: " + State.messageOf(error));
+          s.tell(
+              Callout.Kind.DANGER,
+              "Could not export ER diagram",
+              Toasts.options().text(State.messageOf(error)));
         });
   }
 

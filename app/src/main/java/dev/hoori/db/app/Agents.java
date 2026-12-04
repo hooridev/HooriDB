@@ -3,10 +3,12 @@ package dev.hoori.db.app;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Badge;
+import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Rail;
 import com.rethinkj.ui.kit.StatusBar;
 import com.rethinkj.ui.kit.Symbol;
+import com.rethinkj.ui.kit.Toasts;
 import com.rethinkj.ui.window.Window;
 import dev.hoori.db.core.connection.AgentAccess;
 import dev.hoori.db.core.connection.ConnectionProfile;
@@ -689,7 +691,7 @@ final class Agents implements Guard.Guarded {
           busy = false;
           rotationFailed = false;
           token.set(fresh);
-          s.tell("Regenerated the MCP token");
+          s.tell(Callout.Kind.SUCCESS, "Regenerated the MCP token");
           if (s.settings.mcpServer() && !running) {
             startServer(s);
           }
@@ -701,7 +703,10 @@ final class Agents implements Guard.Guarded {
           stopServer(s); // its token is gone; Try again regenerates before it starts again
           rotationFailed = true;
           error = State.messageOf(failed);
-          s.tell("Could not regenerate the MCP token: " + error);
+          s.tell(
+              Callout.Kind.DANGER,
+              "Could not regenerate the MCP token",
+              Toasts.options().text(error));
         });
   }
 
@@ -867,7 +872,12 @@ final class Agents implements Guard.Guarded {
   private static void rolledBack(State s, Guard.Pending.Question asked, boolean failed) {
     s.guard.drop(asked.owner());
     if (failed) {
-      s.tell("Rolling back an agent transaction failed. See Notices.");
+      s.tell(
+          Callout.Kind.DANGER,
+          "Agent rollback failed",
+          Toasts.options()
+              .text("Rolling back an agent transaction failed. See Notices.")
+              .action("Open Notices", () -> s.panel = Frame.NOTICES_PANEL));
     } else {
       asked.then().run();
     }
@@ -2266,7 +2276,9 @@ final class Agents implements Guard.Guarded {
       req.commitStatements = List.copyOf(ws.statements);
       req.commitVersion = ws.statementVersion;
       req.commitChanged = true;
-      s.tell("The transaction changed; review the updated statements and approve again.");
+      s.tell(
+          Callout.Kind.WARNING,
+          "The transaction changed; review the updated statements and approve again.");
       return;
     }
     waiting.remove(req);
