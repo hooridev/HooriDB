@@ -11,7 +11,6 @@ import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
-import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Select;
 import com.rethinkj.ui.kit.Symbol;
@@ -513,16 +512,8 @@ final class DocumentPresentation {
   }
 
   private static El emptyOrLoading(DocumentPage page) {
-    Theme t = Theme.CURRENT.get();
     if (page.loading()) {
-      return col()
-          .grow(1)
-          .center()
-          .gap(t.space().m())
-          .role("status")
-          .label("Reading documents")
-          .child(Progress.spinner())
-          .child(Label.label(Label.Variant.MUTED, "Reading documents…"));
+      return Skeletons.code("Reading documents");
     }
     return col()
         .grow(1)

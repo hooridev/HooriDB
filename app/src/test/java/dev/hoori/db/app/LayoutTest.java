@@ -176,12 +176,12 @@ class LayoutTest {
 
     c.run(broken, START + resize("Resize Catalog", "ArrowRight", 3) + TOGGLE + SAVED);
     assertTrue(broken.state().notices.isEmpty(), broken.state().notices.toString());
-    assertNull(broken.state().message);
+    assertTrue(broken.state().toasts.isEmpty());
 
     c.run(broken, resize("Resize Catalog", "ArrowRight", 2) + EXIT + SETTLE);
     assertTrue(broken.windows().all().isEmpty(), "a failed UI state save never stops Exit");
     assertTrue(broken.state().notices.isEmpty(), broken.state().notices.toString());
-    assertNull(broken.state().message);
+    assertTrue(broken.state().toasts.isEmpty());
   }
 
   @Test

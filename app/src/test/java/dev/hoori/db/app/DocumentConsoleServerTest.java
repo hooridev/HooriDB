@@ -158,7 +158,7 @@ class DocumentConsoleServerTest {
             + SETTLE
             + "snap after\n");
     var reading = c.tree("reading");
-    assertTrue(reading.contains("Reading documents…"), reading);
+    assertTrue(line(reading, "role=status label=\"Reading documents\"").contains("busy"), reading);
     var after = c.tree("after");
     assertTrue(line(after, "#rows-in-view").contains("\"Documents 1–200\""), after);
     assertTrue(line(after, "#json").contains("\\\"_id\\\": 1,"), after);

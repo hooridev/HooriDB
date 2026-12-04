@@ -2,7 +2,6 @@ package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.El.row;
-import static com.rethinkj.ui.kit.Button.Variant.PRIMARY;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
 import static com.rethinkj.ui.kit.Label.label;
@@ -39,9 +38,6 @@ final class DriversDialog {
   /** What failed, in words; a download can be tried again. */
   record Problem(String title, String text, String download) {}
 
-  /** The question before a delete. */
-  record Deleting(Kind kind, String version) {}
-
   /** The driver of a kind of database. */
   static final class Kind {
     final Provider provider;
@@ -49,6 +45,7 @@ final class DriversDialog {
     final ComboBox.State box = new ComboBox.State();
     String pick; // the version to download, null for the recommended one
     Download download; // the download under way, or null
+    String deleting; // the version currently being deleted, or null
     private Work work; // the download or the delete under way, or null
     Problem problem; // what failed last, or null
 
@@ -67,8 +64,7 @@ final class DriversDialog {
   }
 
   final List<Kind> kinds = new ArrayList<>();
-  Deleting asking; // the question before a delete, or null
-  boolean removing; // the delete asked about runs
+  private final Button.Confirm deleteConfirm = new Button.Confirm();
 
   private DriversDialog() {}
 
@@ -150,34 +146,19 @@ final class DriversDialog {
     kind.download = null;
   }
 
-  /** Delete on a version: asks first. */
-  void ask(Kind kind, String version) {
-    asking = new Deleting(kind, version);
-  }
-
-  void cancelDelete() {
-    if (!removing) {
-      asking = null;
-    }
-  }
-
   /**
-   * Deletes the version asked about, unless a connection began to use it meanwhile; from here until
-   * the delete ends, no connection begins to. A loaded one is closed first, once the connections
-   * that still close with it have ended.
+   * Deletes the version, unless a connection began to use it meanwhile; from here until the delete
+   * ends, no connection begins to. A loaded one is closed first, once the connections that still
+   * close with it have ended.
    */
-  void delete(State s) {
-    var d = asking;
-    if (d == null || removing || !s.claimForDelete(d.kind().driver(), d.version())) {
-      asking = null;
+  void delete(State s, Kind kind, String version) {
+    if (kind.work != null || !s.claimForDelete(kind.driver(), version)) {
       return;
     }
-    var kind = d.kind();
     var driver = kind.driver();
-    var version = d.version();
     var store = s.drivers.store;
     var loaded = s.drivers.unload(driver, version);
-    removing = true;
+    kind.deleting = version;
     kind.problem = null;
     kind.work = s.app.background(
         "delete a driver",
@@ -194,8 +175,7 @@ final class DriversDialog {
           return version;
         },
         done -> {
-          removing = false;
-          asking = null;
+          kind.deleting = null;
           kind.work = null;
           s.drivers.deleting(driver, version, false);
           s.drivers.forget(driver, version);
@@ -203,8 +183,7 @@ final class DriversDialog {
           s.tell(kind.name() + " " + version + " deleted");
         },
         error -> {
-          removing = false;
-          asking = null;
+          kind.deleting = null;
           kind.work = null;
           s.drivers.deleting(driver, version, false);
           kind.problem = new Problem(
@@ -238,13 +217,8 @@ final class DriversDialog {
     var read = versions.last;
     var rows = new ArrayList<El>();
     if (read == null && versions.failed == null) {
-      rows.add(Group.box(row()
-          .gap(t.space().s())
-          .align(Style.Align.CENTER)
-          .role("status")
-          .label("Reading the downloaded versions of " + kind.name())
-          .child(Progress.spinner())
-          .child(label(Label.Variant.MUTED, "Reading…"))));
+      rows.add(
+          Group.box(Skeletons.rowPlaceholder("Reading the downloaded versions of " + kind.name())));
     } else if (read == null) {
       // The callout below says why.
     } else if (read.sizes().isEmpty()) {
@@ -288,7 +262,16 @@ final class DriversDialog {
     var users = s.users(kind.driver(), version);
     if (!users.isEmpty()) {
       notes.add("in use by " + String.join(", ", users) + ". Disconnect to delete it.");
+    } else {
+      var chosenBy = s.profiles.stream()
+          .filter(p -> p.provider() == kind.provider && version.equals(p.driverVersion()))
+          .map(State::name)
+          .toList();
+      if (!chosenBy.isEmpty()) {
+        notes.add("chosen by " + String.join(", ", chosenBy));
+      }
     }
+    boolean deletingThis = version.equals(kind.deleting);
     boolean free = users.isEmpty() && kind.work == null;
     return Group.row(
         version,
@@ -297,8 +280,11 @@ final class DriversDialog {
             Button.Variant.GHOST,
             Symbol.DELETE,
             "Delete " + kind.name() + " " + version,
-            free ? () -> ask(kind, version) : null,
-            Button.options().tone(Button.Tone.DANGER)));
+            free ? () -> delete(s, kind, version) : null,
+            Button.options()
+                .tone(Button.Tone.DANGER)
+                .state(deletingThis ? Button.State.BUSY : Button.State.READY)
+                .confirm(deleteConfirm, "Delete?")));
   }
 
   /** The version to download, Recommended or one of the list, and Download. */
@@ -342,43 +328,5 @@ final class DriversDialog {
     var d = kind.download;
     return Group.box(Fetch.downloading(
         "Downloading " + kind.name() + " " + d.version(), d.done(), d.total(), () -> cancel(kind)));
-  }
-
-  /** The question before a delete, or null while none is asked. */
-  El question(State s) {
-    Theme t = Theme.CURRENT.get();
-    if (asking == null) {
-      return null;
-    }
-    var d = asking;
-    var name = d.kind().name() + " " + d.version();
-    var chosenBy = s.profiles.stream()
-        .filter(p -> p.provider() == d.kind().provider && d.version().equals(p.driverVersion()))
-        .map(State::name)
-        .toList();
-    El content = col()
-        .w(t.size().field() * 2)
-        .gap(t.space().m())
-        .child(label("Its file is removed from this computer.").wrapText())
-        .child(label(
-                Label.Variant.MUTED,
-                chosenBy.isEmpty()
-                    ? "A connection that needs it again downloads it again, after asking."
-                    : String.join(", ", chosenBy)
-                        + " chose this version, and will download it again, after asking.")
-            .wrapText());
-    El delete = button(
-        PRIMARY,
-        "Delete",
-        () -> delete(s),
-        Button.options()
-            .tone(Button.Tone.DANGER)
-            .state(removing ? Button.State.BUSY : Button.State.READY));
-    return Dialog.dialog(
-            "Delete " + name + "?",
-            content,
-            List.of(button(SECONDARY, "Cancel", removing ? null : this::cancelDelete), delete),
-            this::cancelDelete)
-        .key("delete-driver");
   }
 }

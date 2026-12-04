@@ -558,7 +558,8 @@ final class RoutineTab implements Tab, Guard.Guarded {
   private void untaken(State s, boolean drop, Routine replaced, Routines.Outcome outcome) {
     var part = part(replaced);
     switch (outcome) {
-      case Routines.Outcome.Done _ -> s.tell(part + (drop ? ": dropped" : ": saved"));
+      case Routines.Outcome.Done _ ->
+        s.tell(Callout.Kind.SUCCESS, part + (drop ? ": dropped" : ": saved"));
       case Routines.Outcome.Refused(var why) ->
         s.notice(connection(s), part, words(s, why), true, null);
       case Routines.Outcome.Failed f ->
@@ -854,17 +855,8 @@ final class RoutineTab implements Tab, Guard.Guarded {
 
   // The source in its editor, or that it is being read.
   private El body(State s, App<State> app, Provider provider) {
-    Theme t = Theme.CURRENT.get();
     if (reading != null && text.isEmpty()) {
-      return col()
-          .grow(1)
-          .center()
-          .gap(t.space().m())
-          .role("status")
-          .label("Reading the source")
-          .key("reading")
-          .child(Progress.spinner())
-          .child(Label.label(Label.Variant.MUTED, "Reading the source…"));
+      return Skeletons.code("Reading the source").key("reading");
     }
     editor.readOnly(!editing || changing != null);
     editor.occurrences(s.settings.highlightOccurrences());

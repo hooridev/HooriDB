@@ -745,7 +745,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     assertTrue(pending != null && pending.what().equals("the console closes"));
     c.run(app, in("main") + EXIT + "snap refused\n");
     assertTrue(app.state().guard.pending == pending, "not replaced");
-    assertTrue(line(c.tree("refused"), "#message").contains("waits for its answer"));
+    assertTrue(CatalogTreeTest.message(c.tree("refused")).contains("waits for its answer"));
   }
 
   /**
@@ -850,9 +850,12 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
             + "press role=textbox label=\"Name\"\ntype \"kept\"\nframe\n");
     var newer = app.state().dialogs.dialog;
     assertTrue(newer != null && newer.isNew, "the new connection's dialog");
-    c.run(app, in(window) + "press #answer-rollback\nframe\n" + SETTLE + OPENED);
+    c.run(
+        app,
+        in(window) + "press #answer-rollback\nframe\n" + SETTLE + OPENED + in("main")
+            + "frame\nsnap refused\n");
     assertEquals(newer, app.state().dialogs.dialog);
-    assertTrue(app.state().message.contains("was not opened for editing"), app.state().message);
+    assertTrue(c.tree("refused").contains("was not opened for editing"), c.tree("refused"));
   }
 
   /** F9: a Delete asked while an Edit of the same connection waits is refused, not put in place. */

@@ -2,7 +2,6 @@ package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.El.row;
-import static com.rethinkj.ui.kit.Button.Variant.GHOST;
 import static com.rethinkj.ui.kit.Button.Variant.PRIMARY;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
@@ -537,7 +536,9 @@ final class AgentsTab implements Tab {
       body.child(Callout.callout(
               Callout.Kind.INFO,
               "Repeated statement",
-              "Same statement ran at " + at + " (" + outcomeSummary(prior) + ").")
+              Callout.options()
+                  .variant(Callout.Variant.NEUTRAL)
+                  .text("Same statement ran at " + at + " (" + outcomeSummary(prior) + ")."))
           .key("repeat-notice-" + req.number));
     }
   }
@@ -807,7 +808,8 @@ final class AgentsTab implements Tab {
         .align(Style.Align.CENTER)
         .child(label(Label.Variant.SMALL, title).ellipsis())
         .child(Card.spacer())
-        .child(Button.icon(GHOST, Symbol.DISMISS, "Close rows", () -> session.openedAction = null)
+        .child(Button.close(() -> session.openedAction = null)
+            .label("Close rows")
             .key("close-action-rows-" + session.number + "-" + action.number));
 
     El body;

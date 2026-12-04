@@ -21,7 +21,6 @@ import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
-import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Select;
 import com.rethinkj.ui.kit.Symbol;
@@ -792,22 +791,13 @@ final class MonitorTab implements Tab {
           .child(Callout.callout(
                   Callout.Kind.DANGER,
                   refused.title(),
-                  refused.text(),
-                  button(SECONDARY, "Dismiss", () -> refused = null))
+                  Callout.options().text(refused.text()).onClose(() -> refused = null))
               .key("refused")));
     }
     if (updated.containsKey(view)) {
       content.child(shown(s, app));
     } else if (reading != null && problem() == null) {
-      content.child(col()
-          .grow(1)
-          .center()
-          .gap(t.space().m())
-          .role("status")
-          .label("Reading the " + view.what)
-          .key("reading")
-          .child(Progress.spinner())
-          .child(Label.label(Label.Variant.MUTED, "Reading the " + view.what + "…")));
+      content.child(Skeletons.grid("Reading the " + view.what).key("reading"));
     } else {
       content.child(col().grow(1).key("nothing"));
     }

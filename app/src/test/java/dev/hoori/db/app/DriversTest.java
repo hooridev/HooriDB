@@ -497,7 +497,10 @@ class DriversTest {
   static final String DELETE_OLD = """
       press role=button label="Delete PostgreSQL JDBC 42.7.10"
       frame
-      advance 1
+      """;
+
+  static final String CONFIRM_DELETE_OLD = """
+      press role=button label="Confirm Delete PostgreSQL JDBC 42.7.10"
       frame
       """;
 
@@ -508,21 +511,21 @@ class DriversTest {
     run(
         app,
         START + OPEN_DRIVERS + DELETE_OLD + "snap asked\n" + """
-        press role=button label="Cancel"
+        press role=dialog at top+4
         frame
-        advance 1
-        frame
-        """ + DELETE_OLD + """
-        press role=button label="Delete"
-        frame
-        """ + SETTLE
-            + SETTLE + "snap deleted\n");
+        snap disarmed
+        """ + DELETE_OLD + CONFIRM_DELETE_OLD
+            + SETTLE + SETTLE + "snap deleted\n");
     String asked = tree("asked");
-    assertTrue(asked.contains("role=dialog label=\"Delete PostgreSQL JDBC 42.7.10?\""), asked);
+    assertTrue(
+        asked.contains("role=button label=\"Confirm Delete PostgreSQL JDBC 42.7.10\""), asked);
+    assertTrue(asked.contains("\"Delete?\""), asked);
+    String disarmed = tree("disarmed");
+    assertTrue(disarmed.contains("role=button label=\"Delete PostgreSQL JDBC 42.7.10\""), disarmed);
+    assertEquals(List.of(FakeDrivers.VERSION), store().downloaded(FakeDrivers.DRIVER));
     String deleted = tree("deleted");
     assertFalse(deleted.contains("\"" + OLD + "\""), deleted);
     assertTrue(deleted.contains("\"PostgreSQL JDBC 42.7.10 deleted\""), deleted);
-    assertEquals(List.of(FakeDrivers.VERSION), store().downloaded(FakeDrivers.DRIVER));
   }
 
   /** A version used since HooriDB started is closed as it is deleted, as Windows needs it. */
@@ -539,10 +542,7 @@ class DriversTest {
     assertSame(used, s.catalog.lives.get(shop.id()).driver);
     run(app, CatalogTreeTest.menu("shop-prod", "Disconnect") + SETTLE);
     assertEquals(List.of(), s.users(FakeDrivers.DRIVER, OLD));
-    run(app, OPEN_DRIVERS + DELETE_OLD + """
-        press role=button label="Delete"
-        frame
-        """ + SETTLE + SETTLE + "snap deleted\n");
+    run(app, OPEN_DRIVERS + DELETE_OLD + CONFIRM_DELETE_OLD + SETTLE + SETTLE + "snap deleted\n");
     assertTrue(tree("deleted").contains("\"PostgreSQL JDBC 42.7.10 deleted\""), tree("deleted"));
     assertEquals(List.of(FakeDrivers.VERSION), store().downloaded(FakeDrivers.DRIVER));
     assertEquals(List.of(), DriverStoreTest.openBelow(dir));
@@ -566,10 +566,7 @@ class DriversTest {
     CatalogTreeTest.eventually(() -> servers.calls.contains("databases " + CatalogTreeTest.PG));
     run(app, CatalogTreeTest.menu("shop-prod", "Disconnect"));
     assertEquals(List.of(), s.users(FakeDrivers.DRIVER, OLD));
-    run(app, OPEN_DRIVERS + DELETE_OLD + """
-        press role=button label="Delete"
-        frame
-        """);
+    run(app, OPEN_DRIVERS + DELETE_OLD + CONFIRM_DELETE_OLD);
     Thread.sleep(500);
     assertEquals(List.of(FakeDrivers.VERSION, OLD), store().downloaded(FakeDrivers.DRIVER));
     gate.countDown();
@@ -598,11 +595,10 @@ class DriversTest {
     run(app, CatalogTreeTest.open("shop-prod") + SETTLE + SETTLE + SETTLE);
     var refused = s.catalog.lives.get(shop.id()).driver;
     assertSame(s.drivers.loaded(FakeDrivers.DRIVER, OLD), refused);
-    run(app, OPEN_DRIVERS + DELETE_OLD + """
-        press role=button label="Delete"
-        frame
-        """ + SETTLE + SETTLE + """
-        press role=button label="Close"
+    run(
+        app,
+        OPEN_DRIVERS + DELETE_OLD + CONFIRM_DELETE_OLD + SETTLE + SETTLE + """
+        press role=button label="Close" in role=dialog
         frame
         advance 1
         frame
@@ -610,7 +606,8 @@ class DriversTest {
         frame
         advance 1
         frame
-        """ + SETTLE + "snap asked\n");
+        """ + SETTLE
+            + "snap asked\n");
     assertEquals(List.of(FakeDrivers.VERSION), store().downloaded(FakeDrivers.DRIVER));
     assertNotSame(refused, s.catalog.lives.get(shop.id()).driver);
     String asked = tree("asked");
@@ -704,14 +701,9 @@ class DriversTest {
           OPEN_DRIVERS + """
           press role=button label="Delete PostgreSQL JDBC 42.7.14"
           frame
-          advance 1
+          press role=button label="Confirm Delete PostgreSQL JDBC 42.7.14"
           frame
-          press role=button label="Delete"
-          frame
-          """ + SETTLE + "snap loaded\n" + DELETE_OLD + """
-          press role=button label="Delete"
-          frame
-          """ + SETTLE
+          """ + SETTLE + "snap loaded\n" + DELETE_OLD + CONFIRM_DELETE_OLD + SETTLE
               + "snap failed\n");
     } finally {
       FakeDrivers.unlock(drivers(), OLD);
@@ -795,9 +787,7 @@ class DriversTest {
     run(app, OPEN_DRIVERS + """
         press role=button label="Delete PostgreSQL JDBC 42.7.14"
         frame
-        advance 1
-        frame
-        press role=button label="Delete"
+        press role=button label="Confirm Delete PostgreSQL JDBC 42.7.14"
         frame
         """ + SETTLE + SETTLE + "snap gone\n");
     String gone = tree("gone");

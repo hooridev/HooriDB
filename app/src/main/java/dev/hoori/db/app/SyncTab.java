@@ -31,6 +31,7 @@ import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Toasts;
 import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
@@ -474,7 +475,8 @@ final class SyncTab implements Tab {
             script(s, sql(chosen.path()));
           }
         },
-        error -> s.tell("The system's file dialog did not open: " + error));
+        error -> s.tell(
+            Callout.Kind.DANGER, "File dialog did not open", Toasts.options().text(error)));
   }
 
   // The file chosen, with .sql where its name has none.

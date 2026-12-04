@@ -26,6 +26,7 @@ import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Radio;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Toasts;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.connect.ConnectionException;
@@ -265,7 +266,8 @@ final class ExportDialog {
             chosen(s, choice.path());
           }
         },
-        error -> s.tell("The system's file dialog did not open: " + error));
+        error -> s.tell(
+            Callout.Kind.DANGER, "File dialog did not open", Toasts.options().text(error)));
   }
 
   // The file chosen, with .sql where its name has none: where that file exists, which the
@@ -375,7 +377,11 @@ final class ExportDialog {
         done -> {
           exporting = null;
           exported = new Exported(done, choice.content());
-          s.tell("Exported " + objects(done.objects()) + " to " + target.getFileName());
+          s.tell(
+              Callout.Kind.SUCCESS,
+              "Export finished",
+              Toasts.options()
+                  .text("Exported " + objects(done.objects()) + " to " + target.getFileName()));
         },
         e -> {
           exporting = null;
@@ -452,7 +458,7 @@ final class ExportDialog {
       exporting = null;
       cancelled = true;
       stale = true;
-      s.tell("Export cancelled: " + file.getFileName() + " was not written");
+      s.tell(Callout.Kind.WARNING, "Export cancelled: " + file.getFileName() + " was not written");
     }
   }
 

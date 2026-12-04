@@ -110,7 +110,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     String told = c.tree("told");
     assertTrue(near(told, "#notice-1").contains("shop-prod · " + ORDERS), told);
     assertTrue(noticed(app).contains("could not serialize access"), noticed(app));
-    c.run(app, "press #dismiss-1\nframe\nadvance 1\nframe\nsnap dismissed\n");
+    c.run(app, "press #close in #notice-1\nframe\nadvance 1\nframe\nsnap dismissed\n");
     assertFalse(c.tree("dismissed").contains("#notice-1"), c.tree("dismissed"));
     assertTrue(app.state().notices.isEmpty());
   }

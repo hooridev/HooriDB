@@ -1923,18 +1923,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     return statement.toString();
   }
 
-  /** Placeholder body before columns are known: spinner while opening, else empty. */
+  /** Placeholder body before columns are known: skeleton while opening, else empty. */
   private El openingBody() {
-    Theme t = Theme.CURRENT.get();
     if (opening != null) {
-      return col()
-          .grow(1)
-          .center()
-          .gap(t.space().m())
-          .role("status")
-          .label("Reading " + table.name())
-          .child(Progress.spinner())
-          .child(Label.label(Label.Variant.MUTED, "Reading " + path() + "…"));
+      return Skeletons.grid("Reading " + table.name());
     }
     return col().grow(1);
   }
