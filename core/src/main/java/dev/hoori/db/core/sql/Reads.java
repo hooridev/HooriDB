@@ -19,10 +19,12 @@ public final class Reads {
   // SHOW reads settings and the catalog, on PostgreSQL, MariaDB and MySQL alike. VALUES and TABLE
   // are a SELECT's own forms. EXPLAIN is not on it: its options, ANALYZE however spelled, run what
   // it explains; nor DESCRIBE and DESC, the same statement on MariaDB and MySQL.
-  private static final Set<String> TOP = Set.of("SELECT", "SHOW", "VALUES", "TABLE");
+  private static final String SELECT = "SELECT";
+
+  private static final Set<String> TOP = Set.of(SELECT, "SHOW", "VALUES", "TABLE");
 
   // Queries that may stand in a WITH's body, after a WITH, or in parentheses.
-  private static final Set<String> QUERY = Set.of("SELECT", "VALUES", "TABLE");
+  private static final Set<String> QUERY = Set.of(SELECT, "VALUES", "TABLE");
 
   // Words after FOR that make a SELECT lock what it reads: FOR UPDATE, FOR SHARE, FOR NO KEY UPDATE
   // and FOR KEY SHARE on PostgreSQL, FOR UPDATE and FOR SHARE on MariaDB and MySQL.
@@ -64,7 +66,7 @@ public final class Reads {
   }
 
   private static boolean select(List<Tokens.Token> tokens) {
-    if (tokens.isEmpty() || !tokens.getFirst().is("SELECT")) {
+    if (tokens.isEmpty() || !tokens.getFirst().is(SELECT)) {
       return false;
     }
     for (int k = 0; k + 1 < tokens.size(); k++) {
@@ -75,9 +77,12 @@ public final class Reads {
     return true;
   }
 
+  // A keyword cannot be quoted, so no spelling hides one; a word after a period is taken for it
+  // too, as in 1.FOR UPDATE, which MariaDB and MySQL read as a number and a locking clause.
   private static boolean locks(Tokens.Token token, Tokens.Token next) {
-    return token.is("FOR") && LOCKS.stream().anyMatch(next::is)
-        || token.is("LOCK") && next.is("IN");
+    var word = Tokens.keyword(token.text());
+    var after = Tokens.keyword(next.text());
+    return word.equals("FOR") && LOCKS.contains(after) || word.equals("LOCK") && after.equals("IN");
   }
 
   /**

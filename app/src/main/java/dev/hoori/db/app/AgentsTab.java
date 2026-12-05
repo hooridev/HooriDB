@@ -33,6 +33,7 @@ import dev.hoori.db.core.sql.TransactionControl;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
@@ -708,7 +709,9 @@ final class AgentsTab implements Tab {
 
   private static El sessionConnections(State s, Agents.AgentSession session, Theme t) {
     var profiles = new ArrayList<ConnectionProfile>();
-    for (var id : session.approvedConnections) {
+    var ids = new LinkedHashSet<>(session.approvedConnections);
+    ids.addAll(session.yoloConnections);
+    for (var id : ids) {
       var profile = s.profile(id);
       if (profile != null) {
         profiles.add(profile);

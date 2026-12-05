@@ -193,6 +193,9 @@ final class Agents implements Guard.Guarded {
     Instant lastActivity;
     int activity;
     final Set<UUID> approvedConnections = new LinkedHashSet<>();
+    // Connections whose YOLO ran a query of the session unasked: shown with it, but no consent to
+    // its catalog, whose first list_objects or describe still asks.
+    final Set<UUID> yoloConnections = new LinkedHashSet<>();
     final Set<UUID> readGrants = new LinkedHashSet<>();
     final Map<AgentQueries.LaneKey, CatalogTree.Session> readLanes = new LinkedHashMap<>();
     final Map<UUID, AgentWrites.WriteSession> writes = new LinkedHashMap<>();
@@ -1050,6 +1053,7 @@ final class Agents implements Guard.Guarded {
   private void revokeIn(
       State s, AgentSession session, UUID connectionId, String reason, boolean lost) {
     session.approvedConnections.remove(connectionId);
+    session.yoloConnections.remove(connectionId);
     session.readGrants.remove(connectionId);
     AgentQueries.closeForConnection(s, session.readLanes, connectionId);
     var ws = session.writes.remove(connectionId);
@@ -1136,12 +1140,7 @@ final class Agents implements Guard.Guarded {
         // The connection is being changed or ended: nothing is read; the agent asks again later.
         finishRequest(s, req, McpTools.ToolResult.error(CONNECTION_BUSY));
       } else {
-        req.session.approvedConnections.add(connectionId);
-        if (req.kind == RequestKind.QUERY && req.grantReads) {
-          req.session.readGrants.add(connectionId);
-        }
-        req.state = RequestState.RUNNING;
-        startRequest(s, req);
+        approveConnected(s, req);
       }
     }
   }
@@ -2321,7 +2320,11 @@ final class Agents implements Guard.Guarded {
   }
 
   private void approveConnected(State s, AgentRequest req) {
-    req.session.approvedConnections.add(req.connectionId);
+    if (req.autoApproved) {
+      req.session.yoloConnections.add(req.connectionId);
+    } else {
+      req.session.approvedConnections.add(req.connectionId);
+    }
     if (req.kind == RequestKind.QUERY && req.grantReads) {
       req.session.readGrants.add(req.connectionId);
     }

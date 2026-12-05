@@ -552,7 +552,7 @@ class AgentsTest {
   @Test
   void connectionDialogTurnsYoloOnInRedAndKeepsIt(@TempDir Path dir) throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
-    var review = Files.createDirectories(Path.of("target/agents-review"));
+    var review = Files.createDirectories(dir.resolve("agents-review"));
     var app = app(config);
 
     Script.run("""
@@ -646,6 +646,12 @@ class AgentsTest {
       assertEquals(1, queriedRes.at(POINTER_STRUCTURED + "/rowCount").intValue());
       assertTrue(rig.servers.readOnly(linkOfRun(rig.servers, sql)), "still on a read-only link");
 
+      // YOLO's query is no consent to the catalog: the first list_objects still asks.
+      var listed = json(call2026(s, TOOL_LIST_OBJECTS, connArgs(session, pg.id())));
+      assertEquals("pending", listed.at(POINTER_STATUS).stringValue(), listed.toString());
+      assertEquals(1, s.agents.waitingRequests().size(), "the catalog still asks");
+      s.agents.reject(s, s.agents.waitingRequests().getFirst());
+
       // SELECT … INTO is refused unsent, as without YOLO.
       var into = json(call2026(
           s, McpProtocol.TOOL_QUERY, queryArgs(session, pg.id(), "SELECT * INTO c2 FROM c", null)));
@@ -667,7 +673,7 @@ class AgentsTest {
       assertEquals("pending", executed.at(POINTER_STATUS).stringValue());
       assertEquals(1, s.agents.waitingRequests().size(), "YOLO never approves a write");
       int write = executed.at(POINTER_REQUEST).intValue();
-      var review = Files.createDirectories(Path.of("target/agents-review"));
+      var review = Files.createDirectories(dir.resolve("agents-review"));
       Script.run("""
           press role=button label="Agents"
           """ + OPENED + """

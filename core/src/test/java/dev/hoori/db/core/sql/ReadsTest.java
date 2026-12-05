@@ -74,6 +74,8 @@ class ReadsTest {
           "SELECT * FROM orders for no key update",
           "SELECT * FROM orders FOR KEY SHARE",
           "SELECT * FROM orders LOCK IN SHARE MODE",
+          "SELECT * FROM orders WHERE id > 1.FOR UPDATE",
+          "SELECT * FROM orders WHERE id > 1.LOCK IN SHARE MODE",
           "SELECT @n := 1",
           "WITH x AS (SELECT 1) SELECT * FROM x",
           "(SELECT 1)",
