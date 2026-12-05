@@ -65,6 +65,7 @@ public final class WorkspaceStore {
   private static final String COLOR = "color";
   private static final String DRIVER_VERSION = "driverVersion";
   private static final String AGENTS = "agents";
+  private static final String AGENTS_AUTO_APPROVE = "agentsAutoApprove";
   private static final String DATABASE = "database";
   private static final String SCHEMA = "schema";
   private static final String TABLE = "table";
@@ -218,7 +219,8 @@ public final class WorkspaceStore {
         optionalBool(in, node, where, READ_ONLY_FIELD),
         optionalBool(in, node, where, "srv"),
         optionalText(in, node, where, "authDatabase"),
-        agentAccess(in, node, where));
+        agentAccess(in, node, where),
+        optionalBool(in, node, where, AGENTS_AUTO_APPROVE));
   }
 
   private static Workspace.Diagram diagram(JsonFile in, JsonNode node, String where, UUID id)
@@ -409,6 +411,9 @@ public final class WorkspaceStore {
     }
     if (profile.agentAccess() != AgentAccess.OFF) {
       object.put(AGENTS, stored(profile.agentAccess()));
+    }
+    if (profile.agentAutoApprove()) {
+      object.put(AGENTS_AUTO_APPROVE, true);
     }
   }
 

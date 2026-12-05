@@ -24,6 +24,10 @@ public final class Reads {
   // Queries that may stand in a WITH's body, after a WITH, or in parentheses.
   private static final Set<String> QUERY = Set.of("SELECT", "VALUES", "TABLE");
 
+  // Words after FOR that make a SELECT lock what it reads: FOR UPDATE, FOR SHARE, FOR NO KEY UPDATE
+  // and FOR KEY SHARE on PostgreSQL, FOR UPDATE and FOR SHARE on MariaDB and MySQL.
+  private static final Set<String> LOCKS = Set.of("UPDATE", "SHARE", "NO", "KEY");
+
   private Reads() {}
 
   /** Whether the statement is a plain read on the provider. */
@@ -37,6 +41,43 @@ public final class Reads {
       }
     }
     return true;
+  }
+
+  /**
+   * Whether the statement is a plain read that is a {@code SELECT} itself, with its joins,
+   * subqueries and set operations, by every way the server may read it: not one that begins with
+   * {@code WITH}, {@code SHOW}, {@code VALUES}, {@code TABLE} or a parenthesis, and never one with
+   * {@code INTO}, a locking clause ({@code FOR UPDATE}, {@code FOR SHARE}, {@code LOCK IN SHARE
+   * MODE}), an assignment to a variable or a second statement. What an agent's YOLO approves
+   * without asking.
+   */
+  public static boolean select(String sql, Provider provider) {
+    if (!plain(sql, provider) || !single(sql, provider) || assigns(sql, provider)) {
+      return false;
+    }
+    for (var reading : Tokens.readings(provider)) {
+      if (!select(Tokens.of(sql, provider, reading))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean select(List<Tokens.Token> tokens) {
+    if (tokens.isEmpty() || !tokens.getFirst().is("SELECT")) {
+      return false;
+    }
+    for (int k = 0; k + 1 < tokens.size(); k++) {
+      if (locks(tokens.get(k), tokens.get(k + 1))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean locks(Tokens.Token token, Tokens.Token next) {
+    return token.is("FOR") && LOCKS.stream().anyMatch(next::is)
+        || token.is("LOCK") && next.is("IN");
   }
 
   /**

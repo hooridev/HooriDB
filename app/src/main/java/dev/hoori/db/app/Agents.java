@@ -22,6 +22,7 @@ import dev.hoori.db.core.mcp.McpResponse;
 import dev.hoori.db.core.mcp.McpServer;
 import dev.hoori.db.core.mcp.McpTools;
 import dev.hoori.db.core.mcp.TokenStore;
+import dev.hoori.db.core.sql.Reads;
 import java.net.BindException;
 import java.nio.file.Path;
 import java.security.SecureRandom;
@@ -151,6 +152,7 @@ final class Agents implements Guard.Guarded {
     final Instant at;
     ActionRows rowsData; // kept for the last 20 row-returning actions; null when evicted or none
     String warnings; // the server's warnings of a statement that ran, one a line, or null
+    boolean autoApproved; // approved by the connection's YOLO, without asking
 
     Action(
         int number,
@@ -330,6 +332,7 @@ final class Agents implements Guard.Guarded {
     RequestState state;
     String rejectReason = "";
     boolean grantReads;
+    boolean autoApproved; // approved by the connection's YOLO, without asking
     Instant startedAt;
     Lane.Asked runningRead;
     Lane.Stoppable runningWrite;
@@ -1104,6 +1107,13 @@ final class Agents implements Guard.Guarded {
       revoke(s, now.id(), "The connection was changed.");
     } else if (now.agentAccess().ordinal() < old.agentAccess().ordinal()) {
       revoke(s, now.id(), "The connection's agent access was lowered.");
+    }
+    if (now.agentAutoApprove() && !old.agentAutoApprove()) {
+      for (var req : List.copyOf(waiting)) {
+        if (now.id().equals(req.connectionId)) {
+          autoApprove(s, req);
+        }
+      }
     }
   }
 
@@ -2147,9 +2157,32 @@ final class Agents implements Guard.Guarded {
     } else {
       waiting.add(req);
       scheduleRequestExpiry(s, req);
-      notifyIfBackground(s, req);
+      autoApprove(s, req);
+      if (waiting.contains(req)) {
+        notifyIfBackground(s, req);
+      }
     }
     return new Submitted(null, req.number, req.outcome, null);
+  }
+
+  /**
+   * Approves a waiting query that is a plain {@code SELECT} ({@link Reads#select}) of a connection
+   * whose YOLO is on, as the user's Approve would; everything else, MongoDB's queries, the catalog,
+   * writes and commits, still waits for the user.
+   */
+  private void autoApprove(State s, AgentRequest req) {
+    var profile = s.profile(req.connectionId);
+    if (req.kind != RequestKind.QUERY
+        || profile == null
+        || !profile.agentAutoApprove()
+        || profile.provider().keepsDocuments()
+        || !Reads.select(req.statement, profile.provider())) {
+      return;
+    }
+    req.autoApproved = true;
+    approve(s, req);
+    // Paused, as while the connection is changed, it waits for the user after all.
+    req.autoApproved = !waiting.contains(req);
   }
 
   private Submitted submitAwaitApproval(
@@ -2523,6 +2556,7 @@ final class Agents implements Guard.Guarded {
         duration == null ? Duration.ZERO : duration,
         clock.instant(),
         rowsData);
+    action.autoApproved = req.autoApproved;
     req.session.addAction(action);
     return action;
   }

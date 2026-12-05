@@ -89,6 +89,8 @@ final class ConnectionDialog {
       Part.of(ConnectionProfile::authDatabase, ConnectionProfile::withAuthDatabase);
   static final Part<ConnectionProfile, AgentAccess> AGENT_ACCESS =
       Part.of(ConnectionProfile::agentAccess, ConnectionProfile::withAgentAccess);
+  static final Part<ConnectionProfile, Boolean> AGENT_AUTO_APPROVE =
+      Part.of(ConnectionProfile::agentAutoApprove, ConnectionProfile::withAgentAutoApprove);
 
   private static final List<Provider> PROVIDERS = List.of(Provider.values());
 
@@ -573,6 +575,7 @@ final class ConnectionDialog {
         && !before
             .withColor(profile.color())
             .withAgentAccess(profile.agentAccess())
+            .withAgentAutoApprove(profile.agentAutoApprove())
             .equals(profile);
   }
 
@@ -1105,7 +1108,10 @@ final class ConnectionDialog {
             .align(Style.Align.CENTER)
             .child(label(Label.Variant.MUTED, "Agents").shrink(0))
             .child(agents));
-    return field("Access", controls)
+    El access = p.agentAccess() == AgentAccess.OFF
+        ? controls
+        : col().wFull().gap(t.space().s()).child(controls).child(yolo(p, open));
+    return field("Access", access)
         .help(
             switch (p.provider().traits()) {
               case Dialect _ ->
@@ -1113,6 +1119,38 @@ final class ConnectionDialog {
               case DocumentDialect _ ->
                 "Only read commands are sent; inserts, updates and deletes are refused.";
             });
+  }
+
+  /**
+   * YOLO: an agent's query that is a plain {@code SELECT} runs without asking. Marked in the theme's
+   * danger colors while on, as it lets an agent read every row unasked.
+   */
+  private El yolo(ConnectionProfile p, boolean open) {
+    Theme t = Theme.CURRENT.get();
+    // One structure on and off, so that the check box keeps its focus as it is pressed.
+    El box = col()
+        .wFull()
+        .gap(t.space().xs())
+        .key("agents-yolo")
+        .child(checkbox(
+                Prop.of(
+                    () -> p.agentAutoApprove(),
+                    open ? v -> editing.at(AGENT_AUTO_APPROVE).set(v) : null),
+                "YOLO: approve agents' SELECTs")
+            .key("agents-auto-approve"));
+    if (!p.agentAutoApprove()) {
+      return box;
+    }
+    return box.padding(t.space().s())
+        .radius(t.radius().small())
+        .fill(t.callout().danger().fill())
+        .border(1, t.danger().edge())
+        .child(label(
+                Label.Variant.SMALL,
+                "An agent's plain SELECT runs unasked; SELECT … INTO, locking reads and everything"
+                    + " else still ask.")
+            .color(t.danger().text())
+            .wrapText());
   }
 
   private static String agentAccessLabel(AgentAccess access) {

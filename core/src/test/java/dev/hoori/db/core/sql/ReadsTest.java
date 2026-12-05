@@ -53,6 +53,42 @@ class ReadsTest {
   }
 
   @Test
+  void onlyAPlainSelectWithItsJoinsIsASelect() {
+    for (var p : Provider.SQL) {
+      for (var sql : List.of(
+          "SELECT * FROM orders",
+          "select o.id, c.name FROM orders o JOIN customers c ON c.id = o.customer_id",
+          "SELECT * FROM a LEFT JOIN b USING (id) WHERE b.id IS NULL ORDER BY 1 LIMIT 10",
+          "SELECT id FROM a WHERE id IN (SELECT a_id FROM b) UNION SELECT 2",
+          "SELECT count(*) FROM orders GROUP BY customer_id HAVING count(*) > 1;",
+          "SELECT 'FOR UPDATE', 'into' FROM orders",
+          "/* note */ SELECT 1")) {
+        assertTrue(Reads.select(sql, p), p + ": " + sql);
+      }
+      for (var sql : List.of(
+          "SELECT * INTO copy FROM orders",
+          "SELECT id INTO @id FROM orders",
+          "SELECT * FROM orders INTO OUTFILE '/tmp/o'",
+          "SELECT * FROM orders FOR UPDATE",
+          "SELECT * FROM orders o JOIN c ON true FOR SHARE",
+          "SELECT * FROM orders for no key update",
+          "SELECT * FROM orders FOR KEY SHARE",
+          "SELECT * FROM orders LOCK IN SHARE MODE",
+          "SELECT @n := 1",
+          "WITH x AS (SELECT 1) SELECT * FROM x",
+          "(SELECT 1)",
+          "SHOW tables",
+          "VALUES (1)",
+          "TABLE orders",
+          "SELECT 1; SELECT 2",
+          "DELETE FROM orders",
+          "")) {
+        assertFalse(Reads.select(sql, p), p + ": " + sql);
+      }
+    }
+  }
+
+  @Test
   void anAssignmentOfAUserVariableIsFound() {
     for (var p : Provider.SQL) {
       assertTrue(Reads.assigns("SELECT @n := 1", p), p.toString());

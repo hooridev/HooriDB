@@ -549,6 +549,152 @@ class AgentsTest {
         "checking read-only clamped Read and write to Read only");
   }
 
+  @Test
+  void connectionDialogTurnsYoloOnInRedAndKeepsIt(@TempDir Path dir) throws IOException {
+    var config = Files.createDirectories(dir.resolve("config"));
+    var review = Files.createDirectories(Path.of("target/agents-review"));
+    var app = app(config);
+
+    Script.run("""
+        size 1200 900
+        frame
+        await
+        """ + OPENED + """
+        press role=button label="New connection"
+        """ + OPENED + """
+        press #host
+        type "localhost"
+        frame
+        snap yolo-agents-off
+        press #agents
+        """ + OPENED + """
+        press role=menuitem label="Read only"
+        """ + OPENED + """
+        snap yolo-off
+        press #agents-auto-approve
+        frame
+        snap yolo-on-dark
+        """, app, review);
+    var off = Files.readString(review.resolve("yolo-off.tree.txt"));
+    assertFalse(
+        Files.readString(review.resolve("yolo-agents-off.tree.txt")).contains("YOLO"),
+        "no YOLO while agents may not use the connection");
+    assertTrue(off.contains("YOLO: approve agents' SELECTs"), off);
+    assertFalse(off.contains("runs unasked"), off);
+    var on = Files.readString(review.resolve("yolo-on-dark.tree.txt"));
+    assertTrue(on.contains("An agent's plain SELECT runs unasked"), on);
+
+    app.state().choose(app.state().settings.withLook(Settings.Look.LIGHT));
+    app.invalidate();
+    Script.run(OPENED + "snap yolo-on-light\n", app, review);
+    app.state().choose(app.state().settings.withLook(Settings.Look.DARK));
+    app.invalidate();
+    Script.run("""
+        frame
+        advance 1
+        frame
+        press role=button label="Save"
+        frame
+        await
+        frame
+        """, app, dir.resolve("out"));
+
+    var saved = new WorkspaceStore(config).load().connections().getFirst();
+    assertEquals(AgentAccess.READ_ONLY, saved.agentAccess());
+    assertTrue(saved.agentAutoApprove(), "YOLO is kept in the workspace");
+    assertFalse(
+        saved.withAgentAccess(AgentAccess.OFF).agentAutoApprove(),
+        "turning agents off turns YOLO off with them");
+  }
+
+  @Test
+  void yoloApprovesPlainSelectsUnaskedWhileAllElseStillAsks(@TempDir Path dir) throws Exception {
+    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName(SHOP_PG)
+        .withHost(PG_HOST)
+        .withDatabase("shop")
+        .withUser("secret_pg_user")
+        .withAgentAccess(AgentAccess.READ_WRITE)
+        .withAgentAutoApprove(true);
+    var maria = ConnectionProfile.of(Provider.MARIADB)
+        .withName("inv-maria")
+        .withHost(MARIA_HOST)
+        .withUser("secret_maria_user")
+        .withAgentAccess(AgentAccess.READ_ONLY);
+
+    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41262), pg, maria);
+    try {
+      var s = rig.app.state();
+      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
+      rig.secrets.store(maria.id(), "maria-secret".toCharArray());
+      String sql = "SELECT o.id FROM orders o JOIN customers c ON c.id = o.customer_id";
+      var rows = List.<Result>of(new Result.Rows(
+          List.of(new Field("id", "int4", Kind.INTEGER)), 0, List.<List<Object>>of(List.of(1L))));
+      rig.servers.statement(sql, rows);
+      String locking = "SELECT id FROM orders FOR UPDATE";
+      String update = "UPDATE orders SET total = 0 WHERE id = 1";
+      rig.servers.statement(update, List.of(new Result.Count(1)));
+      var session = openSession2026(s, "Claude Code");
+
+      // A plain SELECT with its joins runs without a card, connecting the connection first.
+      var queried =
+          json(call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, pg.id(), sql, null)));
+      assertTrue(s.agents.waitingRequests().isEmpty(), "YOLO asks nothing for a plain SELECT");
+      Script.run(SETTLE_CONNECT, rig.app, rig.out);
+      var queriedRes = awaitCompleted(s, session, queried);
+      assertFalse(queriedRes.at(POINTER_IS_ERROR).asBoolean(), queriedRes.toString());
+      assertEquals(1, queriedRes.at(POINTER_STRUCTURED + "/rowCount").intValue());
+      assertTrue(rig.servers.readOnly(linkOfRun(rig.servers, sql)), "still on a read-only link");
+
+      // SELECT … INTO is refused unsent, as without YOLO.
+      var into = json(call2026(
+          s, McpProtocol.TOOL_QUERY, queryArgs(session, pg.id(), "SELECT * INTO c2 FROM c", null)));
+      assertTrue(into.at(POINTER_IS_ERROR).asBoolean(), into.toString());
+      assertTrue(s.agents.waitingRequests().isEmpty());
+
+      // A locking read and a WITH still ask.
+      for (var asked : List.of(locking, "WITH x AS (SELECT 1) SELECT * FROM x")) {
+        var pending =
+            json(call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, pg.id(), asked, null)));
+        assertEquals("pending", pending.at(POINTER_STATUS).stringValue(), asked);
+        assertEquals(1, s.agents.waitingRequests().size(), asked);
+        s.agents.reject(s, s.agents.waitingRequests().getFirst());
+      }
+
+      // A write still asks.
+      var executed =
+          json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, update)));
+      assertEquals("pending", executed.at(POINTER_STATUS).stringValue());
+      assertEquals(1, s.agents.waitingRequests().size(), "YOLO never approves a write");
+      int write = executed.at(POINTER_REQUEST).intValue();
+      var review = Files.createDirectories(Path.of("target/agents-review"));
+      Script.run("""
+          press role=button label="Agents"
+          """ + OPENED + """
+          press #reject-request-%d
+          frame
+          advance 1
+          frame
+          snap yolo-session
+          """.formatted(write), rig.app, review);
+      var tree = Files.readString(review.resolve("yolo-session.tree.txt"));
+      assertTrue(tree.contains("YOLO"), "the session and its action say YOLO approved them");
+
+      // A query waiting on a connection without YOLO runs once YOLO is turned on.
+      var waitingQuery =
+          json(call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, maria.id(), sql, null)));
+      assertEquals("pending", waitingQuery.at(POINTER_STATUS).stringValue());
+      assertEquals(1, s.agents.waitingRequests().size());
+      s.put(maria.withAgentAutoApprove(true));
+      assertTrue(s.agents.waitingRequests().isEmpty(), "turning YOLO on approves what waits");
+      Script.run(SETTLE_CONNECT, rig.app, rig.out);
+      var waitedRes = awaitCompleted(s, session, waitingQuery);
+      assertFalse(waitedRes.at(POINTER_IS_ERROR).asBoolean(), waitedRes.toString());
+    } finally {
+      closeRig(rig);
+    }
+  }
+
   private static final String PG_HOST = "pg.agents.internal";
   private static final String MARIA_HOST = "maria.agents.internal";
   private static final String MONGO_HOST = "mongo.agents.internal";
