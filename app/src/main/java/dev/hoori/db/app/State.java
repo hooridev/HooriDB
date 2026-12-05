@@ -814,7 +814,10 @@ final class State {
     // A color or agent exposure change alone leaves a connection connected, and its consoles'
     // sessions; its tabs take it.
     boolean keepConnected = old != null
-        && old.withColor(profile.color()).withAgentAccess(profile.agentAccess()).equals(profile);
+        && old.withColor(profile.color())
+            .withAgentAccess(profile.agentAccess())
+            .withAgentAutoApprove(profile.agentAutoApprove())
+            .equals(profile);
     agents.profileChanged(this, old, profile, keepConnected);
     if (!keepConnected || !catalog.active(profile.id())) {
       catalog.drop(this, profile.id()); // what failed before the change is out of date

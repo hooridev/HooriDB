@@ -839,6 +839,22 @@ class WorkspaceStoreTest {
   }
 
   @Test
+  void agentAutoApproveRoundTripsAndIsLeftOutWhileOff() throws IOException {
+    var yolo = PROFILES.get(0).withAgentAccess(AgentAccess.READ_ONLY).withAgentAutoApprove(true);
+    var asks = PROFILES.get(1).withAgentAccess(AgentAccess.READ_ONLY);
+    var hidden = PROFILES.get(2).withAgentAutoApprove(true).withAgentAccess(AgentAccess.OFF);
+    assertFalse(hidden.agentAutoApprove(), "agents off take YOLO with them");
+    var store = new WorkspaceStore(folder);
+    store.save(flat(List.of(yolo, asks, hidden)));
+    var reloaded = store.load().connections();
+    assertTrue(reloaded.get(0).agentAutoApprove());
+    assertFalse(reloaded.get(1).agentAutoApprove());
+    assertTrue(entries().get(0).get("agentsAutoApprove").asBoolean());
+    assertFalse(entries().get(1).has("agentsAutoApprove"), "asking is omitted");
+    assertFalse(entries().get(2).has("agentsAutoApprove"), "agents off are omitted");
+  }
+
+  @Test
   void aFolderInPlaceOfTheFileIsSaidSo(@TempDir Path folder) throws IOException {
     Files.createDirectories(folder.resolve(WorkspaceStore.FILE));
     var store = new WorkspaceStore(folder);

@@ -24,7 +24,8 @@ import java.util.regex.Pattern;
  * such a profile names a DNS SRV record that lists the servers, as {@code mongodb+srv://} does, and
  * its port is not used. The database its user is defined in, MongoDB's {@code authSource}, is
  * empty for the provider's default, also for a server of SQL, which has none. In the workspace it
- * is an entry of its own.
+ * is an entry of its own. Where agents may use it, {@code agentAutoApprove}, its YOLO, has HooriDB
+ * approve their queries that are plain {@code SELECT}s without asking; all else still asks.
  */
 public record ConnectionProfile(
     UUID id,
@@ -40,7 +41,8 @@ public record ConnectionProfile(
     boolean readOnly,
     boolean srv,
     String authDatabase,
-    AgentAccess agentAccess)
+    AgentAccess agentAccess,
+    boolean agentAutoApprove)
     implements Workspace.Entry {
 
   private static final Pattern LABEL = Pattern.compile("\\w([\\w-]{0,61}\\w)?");
@@ -60,9 +62,46 @@ public record ConnectionProfile(
     if (readOnly && agentAccess == AgentAccess.READ_WRITE) {
       agentAccess = AgentAccess.READ_ONLY;
     }
+    if (agentAccess == AgentAccess.OFF) {
+      agentAutoApprove = false;
+    }
     if (driverVersion != null && !Maven.isVersion(driverVersion)) {
       throw new IllegalArgumentException("Not a driver version");
     }
+  }
+
+  /** A profile whose agents' queries are asked for, as one from before they could be approved. */
+  public ConnectionProfile(
+      UUID id,
+      String name,
+      Provider provider,
+      String host,
+      int port,
+      String database,
+      String user,
+      Tls tls,
+      Color color,
+      String driverVersion,
+      boolean readOnly,
+      boolean srv,
+      String authDatabase,
+      AgentAccess agentAccess) {
+    this(
+        id,
+        name,
+        provider,
+        host,
+        port,
+        database,
+        user,
+        tls,
+        color,
+        driverVersion,
+        readOnly,
+        srv,
+        authDatabase,
+        agentAccess,
+        false);
   }
 
   /** A field of a profile that can keep it from connecting. */
@@ -136,7 +175,8 @@ public record ConnectionProfile(
         false,
         false,
         "",
-        AgentAccess.OFF);
+        AgentAccess.OFF,
+        false);
   }
 
   /**
@@ -278,7 +318,8 @@ public record ConnectionProfile(
         readOnly,
         srv,
         authDatabase,
-        agentAccess);
+        agentAccess,
+        agentAutoApprove);
   }
 
   public ConnectionProfile withProvider(Provider provider) {
@@ -296,7 +337,8 @@ public record ConnectionProfile(
         readOnly,
         srv,
         authDatabase,
-        agentAccess);
+        agentAccess,
+        agentAutoApprove);
   }
 
   public ConnectionProfile withHost(String host) {
@@ -314,7 +356,8 @@ public record ConnectionProfile(
         readOnly,
         srv,
         authDatabase,
-        agentAccess);
+        agentAccess,
+        agentAutoApprove);
   }
 
   public ConnectionProfile withPort(int port) {
@@ -332,7 +375,8 @@ public record ConnectionProfile(
         readOnly,
         srv,
         authDatabase,
-        agentAccess);
+        agentAccess,
+        agentAutoApprove);
   }
 
   public ConnectionProfile withDatabase(String database) {
@@ -350,7 +394,8 @@ public record ConnectionProfile(
         readOnly,
         srv,
         authDatabase,
-        agentAccess);
+        agentAccess,
+        agentAutoApprove);
   }
 
   public ConnectionProfile withUser(String user) {
@@ -368,7 +413,8 @@ public record ConnectionProfile(
         readOnly,
         srv,
         authDatabase,
-        agentAccess);
+        agentAccess,
+        agentAutoApprove);
   }
 
   public ConnectionProfile withTls(Tls tls) {
@@ -386,7 +432,8 @@ public record ConnectionProfile(
         readOnly,
         srv,
         authDatabase,
-        agentAccess);
+        agentAccess,
+        agentAutoApprove);
   }
 
   public ConnectionProfile withColor(Color color) {
@@ -404,7 +451,8 @@ public record ConnectionProfile(
         readOnly,
         srv,
         authDatabase,
-        agentAccess);
+        agentAccess,
+        agentAutoApprove);
   }
 
   public ConnectionProfile withDriverVersion(String driverVersion) {
@@ -422,7 +470,8 @@ public record ConnectionProfile(
         readOnly,
         srv,
         authDatabase,
-        agentAccess);
+        agentAccess,
+        agentAutoApprove);
   }
 
   public ConnectionProfile withReadOnly(boolean readOnly) {
@@ -440,7 +489,8 @@ public record ConnectionProfile(
         readOnly,
         srv,
         authDatabase,
-        agentAccess);
+        agentAccess,
+        agentAutoApprove);
   }
 
   public ConnectionProfile withSrv(boolean srv) {
@@ -458,7 +508,8 @@ public record ConnectionProfile(
         readOnly,
         srv,
         authDatabase,
-        agentAccess);
+        agentAccess,
+        agentAutoApprove);
   }
 
   public ConnectionProfile withAuthDatabase(String authDatabase) {
@@ -476,7 +527,8 @@ public record ConnectionProfile(
         readOnly,
         srv,
         authDatabase,
-        agentAccess);
+        agentAccess,
+        agentAutoApprove);
   }
 
   public ConnectionProfile withAgentAccess(AgentAccess agentAccess) {
@@ -494,6 +546,26 @@ public record ConnectionProfile(
         readOnly,
         srv,
         authDatabase,
-        agentAccess);
+        agentAccess,
+        agentAutoApprove);
+  }
+
+  public ConnectionProfile withAgentAutoApprove(boolean agentAutoApprove) {
+    return new ConnectionProfile(
+        id,
+        name,
+        provider,
+        host,
+        port,
+        database,
+        user,
+        tls,
+        color,
+        driverVersion,
+        readOnly,
+        srv,
+        authDatabase,
+        agentAccess,
+        agentAutoApprove);
   }
 }

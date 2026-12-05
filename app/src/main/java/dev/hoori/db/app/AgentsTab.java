@@ -33,6 +33,7 @@ import dev.hoori.db.core.sql.TransactionControl;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
@@ -47,6 +48,8 @@ final class AgentsTab implements Tab {
   private static final String OPEN_SETTINGS = "Open settings";
   private static final String SERVER_OFF = "MCP server is off";
   private static final String CONNECTION_FALLBACK = "Connection";
+  // Marks what the connection's YOLO approves without asking: its agents' reads.
+  private static final String YOLO = "YOLO";
   private static final Format<LocalTime> TIME = Format.time(0);
 
   /** The tab group currently holding the Agents tab, or the main window's active group. */
@@ -706,7 +709,9 @@ final class AgentsTab implements Tab {
 
   private static El sessionConnections(State s, Agents.AgentSession session, Theme t) {
     var profiles = new ArrayList<ConnectionProfile>();
-    for (var id : session.approvedConnections) {
+    var ids = new LinkedHashSet<>(session.approvedConnections);
+    ids.addAll(session.yoloConnections);
+    for (var id : ids) {
       var profile = s.profile(id);
       if (profile != null) {
         profiles.add(profile);
@@ -727,7 +732,9 @@ final class AgentsTab implements Tab {
           .align(Style.Align.CENTER)
           .child(profile.color() == null ? null : ConnectionColors.mark(profile.color()))
           .child(label(Label.Variant.SMALL, Agents.safeConnectionName(profile)));
-      if (session.readGrants.contains(profile.id())) {
+      if (profile.agentAutoApprove()) {
+        item.child(Badge.badge(Badge.Kind.DANGER, YOLO));
+      } else if (session.readGrants.contains(profile.id())) {
         item.child(Badge.badge(Badge.Kind.ACCENT, "Reads allowed"));
       }
       line.child(item);
@@ -787,9 +794,11 @@ final class AgentsTab implements Tab {
         .key("agent-action-" + session.number + "-" + action.number)
         .child(label(Label.Variant.SMALL, time).font(t.type().mono().font().get()))
         .child(Badge.badge(Badge.Kind.NEUTRAL, action.tool))
+        .child(action.autoApproved ? Badge.badge(Badge.Kind.DANGER, YOLO) : null)
         .child(label(Label.Variant.SMALL, brief)
             .font(t.type().mono().font().get())
             .grow(1)
+            .minSize(0, 0) // a long statement gives way to its outcome and View rows
             .ellipsis())
         .child(rowsText == null ? null : label(Label.Variant.SMALL, rowsText))
         .child(label(Label.Variant.SMALL, took))
