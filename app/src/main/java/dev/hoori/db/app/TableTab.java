@@ -1770,7 +1770,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
           database,
           prefix + clause.text,
           prefix.length() + Math.min(clause.caret, clause.text.length()),
-          word);
+          word,
+          -prefix.length());
       clause.completion.loading(clause.suggestions.loading(s));
       return entries;
     });

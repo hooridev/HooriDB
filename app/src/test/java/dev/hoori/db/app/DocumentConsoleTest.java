@@ -121,6 +121,24 @@ class DocumentConsoleTest {
     var cursor = offered(app, "db.orders.find().");
     assertTrue(cursor.containsAll(List.of("sort", "limit", "toArray")), cursor.toString());
     assertTrue(!cursor.contains("deleteMany"), cursor.toString());
+    // Accepting a method with arguments places the caret inside parentheses.
+    c.run(
+        app,
+        "press #sql\nkey A control\nkey Delete\n" + type("db.orders.updateM") + COMPLETE
+            + "key Enter\nframe\nsnap method-caret\n");
+    assertEquals("db.orders.updateMany()", tab(app).text);
+    assertEquals(
+        String.valueOf("db.orders.updateMany(".length()),
+        ConsoleEditorTest.caret(c.tree("method-caret")));
+    // Zero-arg cursor method places caret after the closing parenthesis.
+    c.run(
+        app,
+        "key A control\nkey Delete\n" + type("db.orders.find().toArr") + COMPLETE
+            + "key Enter\nframe\nsnap zero-caret\n");
+    assertEquals("db.orders.find().toArray()", tab(app).text);
+    assertEquals(
+        String.valueOf("db.orders.find().toArray()".length()),
+        ConsoleEditorTest.caret(c.tree("zero-caret")));
   }
 
   @Test

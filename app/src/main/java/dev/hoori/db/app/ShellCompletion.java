@@ -10,6 +10,7 @@ import dev.hoori.db.core.document.SyntaxException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -28,6 +29,10 @@ record ShellCompletion() implements Suggestions.Strategy {
   }
 
   private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_$][\\w$]*");
+
+  /** Shell methods that take no arguments, so the caret lands after {@code ()}. */
+  private static final Set<String> ZERO_ARG_METHODS =
+      Set.of("pretty", "toArray", "getCollectionNames", "getName", "stats");
 
   /** The operators of queries, updates and pipelines, offered after a dollar. */
   static final List<String> OPERATORS = List.of(
@@ -129,15 +134,15 @@ record ShellCompletion() implements Suggestions.Strategy {
     }
     boolean dot = n > 0 && code.getLast().is(before, '.');
     if (dot && is(before, code, n - 2, "db")) {
-      return collections(known);
+      return collections(known, statement, caret, word);
     }
     if (dot && collectionBefore(before, code)) {
-      var into = methods(Script.READING_METHODS, Symbol.CODE);
-      into.addAll(methods(Script.WRITING_METHODS, Symbol.EDIT));
+      var into = methods(Script.READING_METHODS, Symbol.CODE, statement, caret, word);
+      into.addAll(methods(Script.WRITING_METHODS, Symbol.EDIT, statement, caret, word));
       return into;
     }
     if (dot && is(before, code, n - 2, ")")) {
-      return methods(CURSOR_METHODS, Symbol.CODE);
+      return methods(CURSOR_METHODS, Symbol.CODE, statement, caret, word);
     }
     return fields(known, firstCollection(before, code));
   }
@@ -160,7 +165,8 @@ record ShellCompletion() implements Suggestions.Strategy {
   }
 
   /** The collections of the console's database, and the methods of db. */
-  private static List<Suggestions.Candidate> collections(Suggestions.Known known) {
+  private static List<Suggestions.Candidate> collections(
+      Suggestions.Known known, String statement, int caret, String word) {
     var into = new ArrayList<Suggestions.Candidate>();
     for (var table : known.tables()) {
       var name = table.name();
@@ -171,14 +177,26 @@ record ShellCompletion() implements Suggestions.Strategy {
       into.add(new Suggestions.Candidate(
           name, name, text, view ? Symbol.EYE : Symbol.TABLE, view ? "view" : "collection", true));
     }
-    into.addAll(methods(Script.DATABASE_METHODS, Symbol.CODE));
+    into.addAll(methods(Script.DATABASE_METHODS, Symbol.CODE, statement, caret, word));
     return into;
   }
 
-  private static List<Suggestions.Candidate> methods(Collection<String> methods, Symbol symbol) {
+  private static List<Suggestions.Candidate> methods(
+      Collection<String> methods, Symbol symbol, String statement, int caret, String word) {
     var into = new ArrayList<Suggestions.Candidate>();
     for (var method : methods) {
-      into.add(new Suggestions.Candidate(method, method, method, symbol, "method", false));
+      into.add(Suggestions.callCandidate(
+          method,
+          method,
+          method,
+          symbol,
+          "method",
+          0,
+          null,
+          !ZERO_ARG_METHODS.contains(method),
+          statement,
+          caret,
+          word));
     }
     return into;
   }

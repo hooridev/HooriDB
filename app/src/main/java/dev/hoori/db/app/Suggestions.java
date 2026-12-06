@@ -1,5 +1,6 @@
 package dev.hoori.db.app;
 
+import com.rethinkj.ui.TextEdit;
 import com.rethinkj.ui.kit.Completion;
 import com.rethinkj.ui.kit.Icon;
 import dev.hoori.db.core.catalog.Column;
@@ -53,7 +54,28 @@ final class Suggestions {
       String label,
       String qualifier,
       int from,
-      int to) {
+      int to,
+      List<TextEdit> additionalEdits) {
+    Candidate {
+      additionalEdits = additionalEdits == null ? List.of() : List.copyOf(additionalEdits);
+    }
+
+    Candidate(
+        String name,
+        String shown,
+        String text,
+        Icon symbol,
+        String kind,
+        int priority,
+        Target target,
+        String label,
+        String qualifier,
+        int from,
+        int to) {
+      this(
+          name, shown, text, symbol, kind, priority, target, label, qualifier, from, to, List.of());
+    }
+
     Candidate(
         String name,
         String shown,
@@ -63,7 +85,7 @@ final class Suggestions {
         int priority,
         Target target,
         String label) {
-      this(name, shown, text, symbol, kind, priority, target, label, null, -1, -1);
+      this(name, shown, text, symbol, kind, priority, target, label, null, -1, -1, List.of());
     }
 
     Candidate(
@@ -74,16 +96,56 @@ final class Suggestions {
         String kind,
         int priority,
         Target target) {
-      this(name, shown, text, symbol, kind, priority, target, null, null, -1, -1);
+      this(name, shown, text, symbol, kind, priority, target, null, null, -1, -1, List.of());
     }
 
     Candidate(String name, String shown, String text, Icon symbol, String kind, int priority) {
-      this(name, shown, text, symbol, kind, priority, null, null, null, -1, -1);
+      this(name, shown, text, symbol, kind, priority, null, null, null, -1, -1, List.of());
     }
 
     Candidate(String name, String shown, String text, Icon symbol, String kind, boolean own) {
-      this(name, shown, text, symbol, kind, own ? 1 : 0, null, null, null, -1, -1);
+      this(name, shown, text, symbol, kind, own ? 1 : 0, null, null, null, -1, -1, List.of());
     }
+  }
+
+  /**
+   * A callable completion candidate (SQL function, routine, or shell method): omits parentheses if
+   * {@code (} already follows the caret, puts the caret inside {@code ()} via an additional edit
+   * when the call takes arguments and a non-empty word is being replaced, and otherwise inserts
+   * {@code ()} with the caret after it.
+   */
+  static Candidate callCandidate(
+      String name,
+      String shown,
+      String insertName,
+      Icon symbol,
+      String kind,
+      int priority,
+      Target target,
+      boolean takesArgs,
+      String statement,
+      int caret,
+      String word) {
+    if (caret < statement.length() && statement.charAt(caret) == '(') {
+      return new Candidate(name, shown, insertName, symbol, kind, priority, target);
+    }
+    if (takesArgs && !word.isEmpty() && caret >= word.length()) {
+      int from = caret - word.length();
+      return new Candidate(
+          name,
+          shown,
+          insertName + "(",
+          symbol,
+          kind,
+          priority,
+          target,
+          null,
+          null,
+          from,
+          caret,
+          List.of(new TextEdit(caret, caret, ")")));
+    }
+    return new Candidate(name, shown, insertName + "()", symbol, kind, priority, target);
   }
 
   private record Asked(CatalogTree.Scan scan, Live live, long forgetting) {}
@@ -199,33 +261,7 @@ final class Suggestions {
    */
   List<Completion.Entry> at(
       State s, Provider provider, String database, String statement, int caret, String word) {
-    int at = Math.min(caret, statement.length());
-    var keywordCase = s.settings.keywordCase();
-    boolean same = entries != null
-        && statement.equals(madeFor)
-        && at == madeAt
-        && word.equals(madeOf)
-        && keywordCase == madeCase;
-    if (same && !arrived(s)) {
-      return entries;
-    }
-    if (!same) {
-      askAgain();
-    }
-    var language = Language.of(provider);
-    entries = make(
-        language,
-        new Known(s, provider, database, language.completion().exactNames(provider)),
-        statement,
-        at,
-        word,
-        0);
-    made++;
-    madeFor = statement;
-    madeAt = at;
-    madeOf = word;
-    madeCase = keywordCase;
-    return entries;
+    return at(s, provider, database, statement, caret, word, 0);
   }
 
   /** The list closed: the next one is made anew, with what was read meanwhile. */
@@ -267,8 +303,54 @@ final class Suggestions {
 
   /** What the tree has read of the console's connection and database, asking for what it lacks. */
   Known known(State s, Provider provider) {
+    return known(s, provider, tab.database);
+  }
+
+  /** What the tree has read of the connection and database, asking for what it lacks. */
+  Known known(State s, Provider provider, String database) {
     var strategy = Language.of(provider).completion();
-    return new Known(s, provider, tab.database, strategy.exactNames(provider));
+    return new Known(s, provider, database == null ? "" : database, strategy.exactNames(provider));
+  }
+
+  /**
+   * The entries for the word before the caret in one statement at {@code offset} in the editor's
+   * text, such as a view definition or routine body.
+   */
+  List<Completion.Entry> at(
+      State s,
+      Provider provider,
+      String database,
+      String statement,
+      int caret,
+      String word,
+      int offset) {
+    int at = Math.min(caret, statement.length());
+    var keywordCase = s.settings.keywordCase();
+    boolean same = entries != null
+        && statement.equals(madeFor)
+        && at == madeAt
+        && word.equals(madeOf)
+        && keywordCase == madeCase;
+    if (same && !arrived(s)) {
+      return entries;
+    }
+    if (!same) {
+      askAgain();
+    }
+    var language = Language.of(provider);
+    entries = make(
+        language,
+        new Known(s, provider, database, language.completion().exactNames(provider)),
+        statement,
+        at,
+        word,
+        offset);
+    made++;
+    madeFor = statement;
+    madeAt = at;
+    madeOf = word;
+    madeCase = keywordCase;
+    return entries;
   }
 
   private List<Completion.Entry> make(
@@ -289,27 +371,65 @@ final class Suggestions {
           boolean repeated = c.target() != null && named.getOrDefault(repeats(c), 0) >= 2;
           String insert =
               repeated && c.qualifier() != null ? c.qualifier() + "." + c.text() : c.text();
-          int from = c.from() >= 0 ? offset + c.from() : -1;
-          int to = c.to() >= 0 ? offset + c.to() : -1;
+          int from = c.from() >= 0 && offset + c.from() >= 0 ? offset + c.from() : -1;
+          int to = from >= 0 && c.to() >= 0 ? offset + c.to() : -1;
+          var extra = shiftEdits(c.additionalEdits(), offset);
           return new Completion.Entry(
-              c.shown(), c.symbol(), c.kind(), insert, detail(c, named), from, to, List.of());
+              c.shown(), c.symbol(), c.kind(), insert, detail(c, named, known), from, to, extra);
         })
         .toList();
   }
 
-  // Where a repeated name comes from, unless its entry already says so, as audit.orders does.
-  private static String detail(Candidate c, Map<String, Integer> named) {
+  private static List<TextEdit> shiftEdits(List<TextEdit> edits, int offset) {
+    if (edits.isEmpty() || offset == 0) {
+      return edits;
+    }
+    var shifted = new ArrayList<TextEdit>(edits.size());
+    for (var e : edits) {
+      if (offset + e.from() >= 0 && offset + e.to() >= 0) {
+        shifted.add(new TextEdit(offset + e.from(), offset + e.to(), e.text()));
+      }
+    }
+    return List.copyOf(shifted);
+  }
+
+  // Where a repeated name comes from, unless its entry already says so, as audit.orders does;
+  // for a single column, its key, foreign-key target, or nullability where known.
+  private static String detail(Candidate c, Map<String, Integer> named, Known known) {
     if (c.target() == null) {
       return c.label();
     }
     if (c.target() instanceof Target.OfFunction(var fn)) {
       return fn.signature();
     }
-    if (named.getOrDefault(repeats(c), 0) < 2) {
-      return null;
+    if (named.getOrDefault(repeats(c), 0) >= 2) {
+      var whose = c.label() != null ? c.label() : whose(c.target());
+      return c.shown().startsWith(whose + ".") ? null : whose;
     }
-    var whose = c.label() != null ? c.label() : whose(c.target());
-    return c.shown().startsWith(whose + ".") ? null : whose;
+    if (c.target() instanceof Target.OfColumn(var column)) {
+      return columnDetail(column, known);
+    }
+    return null;
+  }
+
+  private static String columnDetail(Column column, Known known) {
+    var parts = new ArrayList<String>(2);
+    if (column.keyPosition() > 0) {
+      parts.add("PK");
+    }
+    var keys = known.cachedForeignKeys(column.table());
+    if (!keys.isEmpty()) {
+      var targets = ForeignKeys.columnTargets(column, keys, known.provider);
+      if (targets.size() == 1) {
+        parts.add("→ " + targets.getFirst().target());
+      } else if (targets.size() > 1) {
+        parts.add("FK");
+      }
+    }
+    if (parts.isEmpty() && !column.nullable()) {
+      parts.add("not null");
+    }
+    return parts.isEmpty() ? null : String.join(" · ", parts);
   }
 
   // The key that tells a name repeated: a column's or a table's name as it is shown, or none.
@@ -611,6 +731,12 @@ final class Suggestions {
         return List.of();
       }
       return columns;
+    }
+
+    /** The table's already-cached foreign keys, without starting any background read. */
+    List<ForeignKey> cachedForeignKeys(Table table) {
+      var keys = connection == null ? null : s.catalog.foreignKeys(connection, table);
+      return keys == null ? List.of() : keys;
     }
 
     /** The table's foreign keys in both directions; none yet where it reads them now. */

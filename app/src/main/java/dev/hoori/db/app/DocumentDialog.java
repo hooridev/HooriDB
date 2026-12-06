@@ -192,7 +192,8 @@ final class DocumentDialog {
           database,
           prefix + text,
           prefix.length() + Math.min(editor.caret(), text.length()),
-          word);
+          word,
+          -prefix.length());
       completion.loading(suggestions.loading(s));
       return entries;
     });

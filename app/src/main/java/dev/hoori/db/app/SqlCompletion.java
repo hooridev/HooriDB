@@ -75,7 +75,7 @@ record SqlCompletion() implements Suggestions.Strategy {
       var context = Context.at(statement, SyntaxDialect.STANDARD, caret);
       if (context.asked() == Context.Asked.ANY || context.asked() == Context.Asked.ON) {
         keywords(known, SyntaxDialect.STANDARD.offeredWords(), context.clause(), candidates);
-        functions(null, candidates);
+        functions(null, statement, caret, word, candidates);
       }
       return candidates;
     }
@@ -163,7 +163,7 @@ record SqlCompletion() implements Suggestions.Strategy {
       wildcardExpansion(known, context, statement, caret, candidates);
     }
     keywords(known, Keywords.offered(provider), context.clause(), candidates);
-    functions(provider, candidates);
+    functions(provider, statement, caret, word, candidates);
     virtualTables(known, context, candidates);
     schemas(known, candidates);
     tables(known, candidates);
@@ -758,16 +758,26 @@ record SqlCompletion() implements Suggestions.Strategy {
     }
   }
 
-  private static void functions(Provider provider, List<Suggestions.Candidate> candidates) {
+  private static void functions(
+      Provider provider,
+      String statement,
+      int caret,
+      String word,
+      List<Suggestions.Candidate> candidates) {
     for (var fn : Functions.of(provider)) {
-      candidates.add(new Suggestions.Candidate(
+      boolean takesArgs = !fn.signature().startsWith(fn.name() + "()");
+      candidates.add(Suggestions.callCandidate(
           fn.name(),
           fn.name(),
-          fn.name() + "()",
+          fn.name(),
           Symbol.CODE,
           "function",
           0,
-          new Suggestions.Target.OfFunction(fn)));
+          new Suggestions.Target.OfFunction(fn),
+          takesArgs,
+          statement,
+          caret,
+          word));
     }
   }
 

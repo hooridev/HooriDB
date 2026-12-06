@@ -37,7 +37,6 @@ import java.util.List;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -410,7 +409,6 @@ class ConsoleEditorTest {
   }
 
   @Test
-  @Disabled("The documentation of an unchanged entry is not asked again: rethinkj/ui#947")
   void theDocumentationOfATableWhoseColumnsWereUnreadShowsThemWhileTheHighlightStays()
       throws Exception {
     var app = console.console(SHOP);
@@ -706,7 +704,6 @@ class ConsoleEditorTest {
   }
 
   @Test
-  @Disabled("The documentation of an unchanged entry is not asked again: rethinkj/ui#947")
   void aBareTableNameIsDocumentedOnceAnEarlierSchemaOnTheSearchPathIsReadEmpty() throws Exception {
     servers.serve(PATHS, Provider.POSTGRESQL, "16.4", """
         shop
@@ -1574,6 +1571,60 @@ class ConsoleEditorTest {
     assertTrue(console.tab(app).text.startsWith("-- SELECT id"), console.tab(app).text);
     console.c.run(app, "key / control\nframe\n");
     assertTrue(console.tab(app).text.startsWith("SELECT id"), console.tab(app).text);
+  }
+
+  @Test
+  void functionCompletionPlacesCaretInsideParensAndAvoidsDoublingExistingParens() throws Exception {
+    var app = console.console(SHOP);
+    console.c.run(
+        app, "press #sql\n" + type("SELECT cou") + COMPLETE + "key Enter\nframe\nsnap with-args\n");
+    assertEquals("SELECT count()", console.tab(app).text);
+    assertEquals(
+        String.valueOf("SELECT count(".length()),
+        caret(console.c.tree("with-args")),
+        line(console.c.tree("with-args"), "#sql"));
+
+    // Zero-arg function places caret after the closing parenthesis.
+    console.c.run(
+        app,
+        "key A control\nkey Delete\n" + type("SELECT now") + COMPLETE
+            + "key Enter\nframe\nsnap zero-arg\n");
+    assertEquals("SELECT now()", console.tab(app).text);
+    assertEquals(
+        String.valueOf("SELECT now()".length()),
+        caret(console.c.tree("zero-arg")),
+        line(console.c.tree("zero-arg"), "#sql"));
+
+    // Existing opening parenthesis is not doubled when replacing the function name.
+    console.c.run(
+        app,
+        "key A control\nkey Delete\n" + type("SELECT cou(id)") + "key Home\n"
+            + "key ArrowRight\n".repeat("SELECT cou".length()) + COMPLETE + "key Enter\nframe\n");
+    assertEquals("SELECT count(id)", console.tab(app).text);
+  }
+
+  @Test
+  void columnCompletionDetailShowsPrimaryKeyAndForeignKeyTarget() throws Exception {
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", """
+        shop
+          public
+            customers
+              *id: integer
+              email: text
+            orders
+              *id: bigint
+              customer_id: integer > customers.id
+              total: numeric(12,2)
+        """);
+    var app = console.console(SHOP);
+    console.c.run(
+        app,
+        TREE + type("SELECT o. FROM orders o") + "key Home\n"
+            + "key ArrowRight\n".repeat("SELECT o.".length()) + COMPLETE + "snap cols\n");
+    var cols = console.c.tree("cols");
+    var list = cols.substring(cols.indexOf("#completions"));
+    assertTrue(list.contains("text \"PK\""), list);
+    assertTrue(list.contains("text \"→ customers.id\""), list);
   }
 
   /**

@@ -121,6 +121,7 @@ final class RoutineTab implements Tab, Guard.Guarded {
   private boolean lost;
   boolean editing; // read-only until the user edits it
   final CodeEditor.State editor = new CodeEditor.State().inlineDiagnostics(true);
+  private final SqlAssist assist;
   Lane.Asked reading; // the source on its way, or null
   Lane.Asked changing; // the change under way, or null
   private Routines.Applying applying; // what cancels the change under way, or null
@@ -137,6 +138,7 @@ final class RoutineTab implements Tab, Guard.Guarded {
     this.container = container;
     this.routine = routine;
     this.kind = kind;
+    this.assist = new SqlAssist(this, () -> id, editor, new Suggestions(id), true);
   }
 
   /** The tab of a routine, whose source {@link #read} reads. */
@@ -194,6 +196,7 @@ final class RoutineTab implements Tab, Guard.Guarded {
       reading.cancel();
       reading = null;
     }
+    assist.close();
   }
 
   // Guarded: edits not saved, which closing the tab, Exit or deleting the connection would lose
@@ -860,8 +863,11 @@ final class RoutineTab implements Tab, Guard.Guarded {
     }
     editor.readOnly(!editing || changing != null);
     editor.occurrences(s.settings.highlightOccurrences());
+    boolean connected = provider != null && s.catalog.connected(id);
+    var database = container.database().name();
+    assist.prepare(s, provider, database, text, connected, connected && editing);
     var syntax = provider != null ? Syntax.of(provider) : Syntax.of(new Language.Sql());
-    return CodeEditor.codeEditor(app, text, editor, syntax, v -> {
+    El code = CodeEditor.codeEditor(app, text, editor, syntax, v -> {
           text = v;
           clearError();
         })
@@ -871,6 +877,12 @@ final class RoutineTab implements Tab, Guard.Guarded {
         .onKeyFirst(key -> key(s, key))
         .wFull()
         .grow(1);
+    if (editing && changing == null && connected) {
+      code = assist.complete(s, app, Language.of(provider), provider, database, code, true);
+    } else if (assist.completion.isOpen()) {
+      assist.completion.close();
+    }
+    return code;
   }
 
   // The end of the footer: what the tab says for a while, and the change under way with Cancel.
