@@ -11,12 +11,14 @@ import dev.hoori.db.app.Suggestions.Target;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.ForeignKey;
 import dev.hoori.db.core.catalog.Index;
+import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Checks;
 import dev.hoori.db.core.sql.Context;
 import dev.hoori.db.core.sql.Functions;
+import dev.hoori.db.core.sql.Hints;
 import dev.hoori.db.core.sql.Keywords;
 import dev.hoori.db.core.sql.Statements;
 import java.util.HashMap;
@@ -37,6 +39,7 @@ final class SqlAssist {
   private static final String PRIMARY_KEY = " · primary key";
   private static final String DOCUMENTATION = "document a completion";
   private static final String LIVE_LAYER = "live";
+  private static final String HINTS_LAYER = "hints";
 
   /** One statement slice in an editor's text, with its start offset in the full text. */
   record Slice(int start, int end, String text) {}
@@ -256,29 +259,84 @@ final class SqlAssist {
         text, provider, ref -> cachedColumns(s, id, live, provider, database, ref), columnFindings);
     if (findings.isEmpty()) {
       editor.noMarkup(LIVE_LAYER);
-      return;
+    } else {
+      var diagnostics = findings.stream()
+          .map(f -> new CodeEditor.Diagnostic(
+              f.start(),
+              f.end(),
+              f.level() == Checks.Level.ERROR
+                  ? CodeEditor.Severity.ERROR
+                  : CodeEditor.Severity.WARNING,
+              f.message(),
+              f.fixes().stream()
+                  .map(fix -> new CodeEditor.Fix(fix.label(), fix.from(), fix.to(), fix.text()))
+                  .toList()))
+          .toList();
+      editor.markup(LIVE_LAYER, text, diagnostics);
     }
-    var diagnostics = findings.stream()
-        .map(f -> new CodeEditor.Diagnostic(
-            f.start(),
-            f.end(),
-            f.level() == Checks.Level.ERROR
-                ? CodeEditor.Severity.ERROR
-                : CodeEditor.Severity.WARNING,
-            f.message()))
-        .toList();
-    editor.markup(LIVE_LAYER, text, diagnostics);
+    var hints = Hints.of(
+        text,
+        provider,
+        (name, argCount) -> cachedRoutineParams(live, provider, database, name, argCount));
+    if (hints.isEmpty()) {
+      editor.noMarkup(HINTS_LAYER);
+    } else {
+      var inlay = hints.stream()
+          .map(h -> new CodeEditor.InlayHint(h.at(), El.Hint.Affinity.BEFORE, h.label()))
+          .toList();
+      editor.markup(HINTS_LAYER, text, inlay);
+    }
   }
 
   void clearLiveChecks() {
     if (checkedText != null) {
       editor.noMarkup(LIVE_LAYER);
+      editor.noMarkup(HINTS_LAYER);
       checkedText = null;
       checkedProvider = null;
       checkedCatalog = -1;
       checkedDatabase = null;
       columnFindings.clear();
     }
+  }
+
+  // Looks up parameter names of an already-cached routine matching name and argument count,
+  // without starting any background read.
+  private static List<String> cachedRoutineParams(
+      Live live, Provider provider, String database, String name, int argCount) {
+    if (live == null) {
+      return List.of();
+    }
+    boolean exact = provider.dialect().syntax().caseSensitiveNames();
+    Routine matched = null;
+    for (var entry : live.levels.entrySet()) {
+      if (!(entry.getKey() instanceof Node.OfRoutines(var _, var container))
+          || !(entry.getValue() instanceof CatalogTree.Read(var children))) {
+        continue;
+      }
+      if (database != null
+          && !database.isEmpty()
+          && !container.database().name().equalsIgnoreCase(database)) {
+        continue;
+      }
+      for (var child : children) {
+        if (child instanceof Node.OfRoutine(var _, var routine)
+            && routineMatches(routine, name, argCount, exact)) {
+          if (matched != null) {
+            return List.of(); // ambiguous across overloads/schemas
+          }
+          matched = routine;
+        }
+      }
+    }
+    return matched == null
+        ? List.of()
+        : matched.arguments().stream().map(Routine.Parameter::name).toList();
+  }
+
+  private static boolean routineMatches(Routine routine, String name, int argCount, boolean exact) {
+    boolean sameName = exact ? routine.name().equals(name) : routine.name().equalsIgnoreCase(name);
+    return sameName && routine.arguments().size() == argCount;
   }
 
   // Looks up already-cached columns for a table reference without starting any background read.

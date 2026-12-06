@@ -122,6 +122,44 @@ public final class Functions {
     };
   }
 
+  /**
+   * Positional parameter names for a known built-in function on {@code provider}, or empty for
+   * unknown, variadic, or special-syntax functions.
+   */
+  public static List<String> parameterNames(Provider provider, String name) {
+    for (var fn : of(provider)) {
+      if (fn.name().equalsIgnoreCase(name)) {
+        return parseParameters(fn.signature());
+      }
+    }
+    return List.of();
+  }
+
+  private static List<String> parseParameters(String signature) {
+    int open = signature.indexOf('(');
+    int close = signature.indexOf(')', open + 1);
+    if (open < 0 || close <= open + 1) {
+      return List.of();
+    }
+    var inside = signature.substring(open + 1, close);
+    if (inside.contains("…")
+        || inside.contains("|")
+        || inside.contains(" AS ")
+        || inside.contains(" FROM ")) {
+      return List.of();
+    }
+    var cleaned = inside.replace("[", "").replace("]", "");
+    var parts = cleaned.split(",");
+    var names = new java.util.ArrayList<String>(parts.length);
+    for (var part : parts) {
+      var trimmed = part.trim();
+      if (!trimmed.isEmpty()) {
+        names.add(trimmed);
+      }
+    }
+    return List.copyOf(names);
+  }
+
   private static Function fn(String name, String signature, String summary) {
     return new Function(name, signature, summary);
   }

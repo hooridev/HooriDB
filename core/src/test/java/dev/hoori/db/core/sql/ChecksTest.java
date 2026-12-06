@@ -60,6 +60,16 @@ class ChecksTest {
     assertEquals(1, delete.size());
     assertEquals(Checks.Level.WARNING, delete.getFirst().level());
     assertTrue(delete.getFirst().message().contains("DELETE without WHERE"));
+    assertEquals(1, delete.getFirst().fixes().size());
+    var whereFix = delete.getFirst().fixes().getFirst();
+    assertEquals("Add WHERE clause", whereFix.label());
+    assertEquals(" WHERE ", whereFix.text());
+    assertEquals("DELETE FROM orders".length(), whereFix.from());
+
+    var returning = Checks.check("DELETE FROM orders RETURNING id", POSTGRESQL, null);
+    var retFix = returning.getFirst().fixes().getFirst();
+    assertEquals("DELETE FROM orders".length(), retFix.from());
+    assertEquals(" WHERE", retFix.text());
 
     assertEquals(
         List.of(),
@@ -79,6 +89,20 @@ class ChecksTest {
         "missing_col",
         sql.substring(findings.getFirst().start(), findings.getFirst().end()));
     assertTrue(findings.getFirst().message().contains("missing_col"));
+    assertEquals(List.of(), findings.getFirst().fixes());
+
+    // Close typo offers a quick fix replacing the unknown column.
+    var typoSql = "SELECT o.custmer_id FROM orders o";
+    var typo = Checks.check(
+        typoSql,
+        POSTGRESQL,
+        ref -> ref.name().equals("orders") ? List.of("id", "customer_id", "total") : null);
+    assertEquals(1, typo.size());
+    assertEquals(1, typo.getFirst().fixes().size());
+    var fix = typo.getFirst().fixes().getFirst();
+    assertEquals("Replace with 'customer_id'", fix.label());
+    assertEquals("customer_id", fix.text());
+    assertEquals("custmer_id", typoSql.substring(fix.from(), fix.to()));
 
     // Uncached tables produce no warning.
     assertEquals(List.of(), Checks.check(sql, POSTGRESQL, ref -> null));

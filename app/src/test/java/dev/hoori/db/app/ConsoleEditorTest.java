@@ -1627,6 +1627,45 @@ class ConsoleEditorTest {
     assertTrue(list.contains("text \"→ customers.id\""), list);
   }
 
+  @Test
+  void inlayHintsShowInsertColumnNamesAndFunctionParametersInConsole() throws Exception {
+    var app = console.console(SHOP);
+    var sql = "INSERT INTO orders (customer_id, total) VALUES (42, 99.5);\n"
+        + "SELECT date_trunc('day', created_at) FROM orders";
+    console.c.run(app, type(sql) + "frame\nsnap hints\n");
+    var tree = console.c.tree("hints");
+    assertTrue(tree.contains("customer_id:"), tree);
+    assertTrue(tree.contains("total:"), tree);
+    assertTrue(tree.contains("field:"), tree);
+    assertTrue(tree.contains("source:"), tree);
+  }
+
+  @Test
+  void liveChecksAttachQuickFixesForColumnTypoAndMissingWhere() throws Exception {
+    var app = console.console(SHOP);
+    var typo = "SELECT o.totla FROM orders o";
+    console.c.run(app, TREE + type(typo) + "frame\n");
+    int at = typo.indexOf("totla") + 2;
+    console.tab(app).editor.select(at, at);
+    app.invalidate();
+    console.c.run(app, "frame\nkey Enter alt\nframe\nadvance 1\nframe\nsnap typo-fix\n");
+    var fixMenu = console.c.tree("typo-fix");
+    assertTrue(fixMenu.contains("Replace with 'total'"), fixMenu);
+    console.c.run(app, "key Enter\nframe\n");
+    assertEquals("SELECT o.total FROM orders o", console.tab(app).text);
+
+    // UPDATE without WHERE offers Add WHERE clause quick fix.
+    var del = "DELETE FROM orders";
+    console.c.run(app, "key A control\nkey Delete\n" + type(del) + "frame\n");
+    console.tab(app).editor.select(2, 2);
+    app.invalidate();
+    console.c.run(app, "frame\nkey Enter alt\nframe\nadvance 1\nframe\nsnap where-fix\n");
+    var whereMenu = console.c.tree("where-fix");
+    assertTrue(whereMenu.contains("Add WHERE clause"), whereMenu);
+    console.c.run(app, "key Enter\nframe\n");
+    assertEquals("DELETE FROM orders WHERE ", console.tab(app).text);
+  }
+
   /**
    * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
    * names; skipped without it.
