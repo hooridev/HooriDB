@@ -120,10 +120,11 @@ final class Suggestions {
   }
 
   /**
-   * A callable completion candidate (SQL function, routine, or shell method): omits parentheses if
-   * {@code (} already follows the caret, puts the caret inside {@code ()} via an additional edit
-   * when the call takes arguments and a non-empty word is being replaced, and otherwise inserts
-   * {@code ()} with the caret after it.
+   * A callable completion candidate (SQL function, routine, or shell method): replaces the entire
+   * word including any tail past the caret, omits parentheses if {@code (} already follows the
+   * word, puts the caret inside {@code ()} via an additional edit when the call takes arguments
+   * and a non-empty prefix is being replaced, and otherwise inserts {@code ()} with the caret
+   * after it.
    */
   static Candidate callCandidate(
       String name,
@@ -137,11 +138,16 @@ final class Suggestions {
       String statement,
       int caret,
       String word) {
-    if (caret < statement.length() && statement.charAt(caret) == '(') {
-      return new Candidate(name, shown, insertName, symbol, kind, priority, target);
+    int wordEnd = caret;
+    while (wordEnd < statement.length() && isWordTail(statement.charAt(wordEnd))) {
+      wordEnd++;
+    }
+    int wordStart = Math.max(0, caret - word.length());
+    if (wordEnd < statement.length() && statement.charAt(wordEnd) == '(') {
+      return new Candidate(
+          name, shown, insertName, symbol, kind, priority, target, null, null, wordStart, wordEnd);
     }
     if (takesArgs && !word.isEmpty() && caret >= word.length()) {
-      int from = caret - word.length();
       return new Candidate(
           name,
           shown,
@@ -152,21 +158,49 @@ final class Suggestions {
           target,
           null,
           null,
-          from,
-          caret,
-          List.of(new TextEdit(caret, caret, ")")));
+          wordStart,
+          wordEnd,
+          List.of(new TextEdit(wordEnd, wordEnd, ")")));
+    }
+    if (wordEnd > caret) {
+      return new Candidate(
+          name,
+          shown,
+          insertName + "()",
+          symbol,
+          kind,
+          priority,
+          target,
+          null,
+          null,
+          wordStart,
+          wordEnd);
     }
     return new Candidate(name, shown, insertName + "()", symbol, kind, priority, target);
   }
 
+  private static boolean isWordTail(char c) {
+    return Character.isLetterOrDigit(c) || c == '_';
+  }
+
   private record Asked(CatalogTree.Scan scan, Live live, long forgetting) {}
 
-  /** A read that the entries wait for: a scan under way, or the tree's own read of the node. */
-  private record Wait(Live live, Node node, Object read) {
+  /** A read that the entries wait for: a scan under way, a path scan, or the tree's own read. */
+  private record Wait(Live live, Node node, Object read, boolean pathScan) {
+    Wait(Live live, Node node, Object read) {
+      this(live, node, read, false);
+    }
+
     boolean pending(State s) {
-      var now = read instanceof CatalogTree.Scan x
-          ? live.scans.get(node) == x && x.asked != null
-          : live.levels.get(node) == read;
+      boolean now;
+      if (pathScan && node instanceof Node.OfTable(var _, var table)) {
+        now =
+            read instanceof CatalogTree.Scan x && live.pathScans.get(table) == x && x.asked != null;
+      } else if (read instanceof CatalogTree.Scan x) {
+        now = live.scans.get(node) == x && x.asked != null;
+      } else {
+        now = live.levels.get(node) == read;
+      }
       return now && s.catalog.live(node.id()) == live;
     }
   }
@@ -197,6 +231,7 @@ final class Suggestions {
   // with less than it wanted, is not asked again until the user types, the list opens anew or the
   // tree forgets what it read, so that no read repeats by itself.
   private final Map<Node, Asked> asked = new HashMap<>();
+  private final Map<Table, Asked> askedPaths = new HashMap<>();
   private CatalogTree catalog; // where they were asked, once they are
   // The last entries, and what they were made for: the list keeps them while only its highlight
   // moves, and until it closes.
@@ -266,15 +301,6 @@ final class Suggestions {
     return entries;
   }
 
-  /**
-   * The entries for the word before the caret in one statement on the database, such as the
-   * {@code SELECT} a table tab's clause field is a part of.
-   */
-  List<Completion.Entry> at(
-      State s, Provider provider, String database, String statement, int caret, String word) {
-    return at(s, provider, database, statement, caret, word, 0);
-  }
-
   /** The list closed: the next one is made anew, with what was read meanwhile. */
   void forget() {
     entries = null;
@@ -295,6 +321,10 @@ final class Suggestions {
     asked
         .entrySet()
         .removeIf(e -> e.getValue().live().scans.get(e.getKey()) != e.getValue().scan());
+    askedPaths
+        .entrySet()
+        .removeIf(
+            e -> e.getValue().live().pathScans.get(e.getKey()) != e.getValue().scan());
   }
 
   // Whether a read the last entries waited for has ended since, which makes them again.
@@ -310,11 +340,6 @@ final class Suggestions {
   /** What the entry at the index of the last made stands for, or null. */
   Target target(int index) {
     return targets == null || index >= targets.size() ? null : targets.get(index);
-  }
-
-  /** What the tree has read of the console's connection and database, asking for what it lacks. */
-  Known known(State s, Provider provider) {
-    return known(s, provider, tab.database);
   }
 
   /** What the tree has read of the connection and database, asking for what it lacks. */
@@ -472,8 +497,11 @@ final class Suggestions {
   void close() {
     if (catalog != null) {
       asked.forEach((node, read) -> catalog.stop(node, read.scan()));
+      askedPaths.forEach(
+          (table, read) -> catalog.stopPathScan(read.live().id(), table, read.scan()));
     }
     asked.clear();
+    askedPaths.clear();
   }
 
   /** What the tree has read of the connection, and what it asks for of what it lacks. */
@@ -783,16 +811,42 @@ final class Suggestions {
       return indexes;
     }
 
-    /** Sampled nested field paths of a MongoDB collection; starts reading the table if unread. */
+    /**
+     * Sampled nested field paths of a MongoDB collection; starts a lazy background path scan if
+     * not yet cached.
+     */
     List<Field> paths(Table table) {
       var paths = s.catalog.paths(connection, table);
       if (paths != null) {
         return paths;
       }
-      if (s.catalog.columns(connection, table) == null && live != null) {
-        want(new Node.OfTable(connection, table));
+      if (live != null) {
+        wantPaths(table);
       }
       return List.of();
+    }
+
+    private void wantPaths(Table table) {
+      var node = new Node.OfTable(connection, table);
+      var mine = askedPaths.get(table);
+      if (mine != null
+          && (live.pathScans.get(table) == mine.scan()
+              || mine.live() == live && mine.forgetting() == live.forgetting)) {
+        waitForPaths(node, table);
+        return;
+      }
+      catalog = s.catalog;
+      var scan = catalog.scanPaths(s, connection, table);
+      if (scan != null) {
+        askedPaths.put(table, new Asked(scan, live, live.forgetting));
+      }
+      waitForPaths(node, table);
+    }
+
+    private void waitForPaths(Node.OfTable node, Table table) {
+      if (live.pathScans.get(table) instanceof CatalogTree.Scan x && x.asked != null) {
+        waited.add(new Wait(live, node, x, true));
+      }
     }
 
     /**

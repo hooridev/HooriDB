@@ -1022,17 +1022,22 @@ final class SyncTab implements Tab {
     var prefix =
         "SELECT * FROM " + Rows.qualified(provider, table) + " AS " + Rows.ALIAS + " WHERE ";
     var database = database(table);
-    El completing = Completion.complete(app, field, whereCaret, whereCompletion, word -> {
-      var entries = suggestions.at(
-          s,
-          provider,
-          database,
-          prefix + where,
-          prefix.length() + Math.min(whereCaret, where.length()),
-          word);
-      whereCompletion.loading(suggestions.loading(s));
-      return entries;
-    });
+    El completing =
+        Completion.completeWithContext(app, field, whereCaret, whereCompletion, context -> {
+          if (SqlAssist.suppressTrigger(context)) {
+            return List.of();
+          }
+          var entries = suggestions.at(
+              s,
+              provider,
+              database,
+              prefix + where,
+              prefix.length() + Math.min(whereCaret, where.length()),
+              context.word(),
+              -prefix.length());
+          whereCompletion.loading(suggestions.loading(s));
+          return entries;
+        });
     return completing.onKeyFirst(k -> {
       if (k.name().equals("Space") && k.modifiers() == Key.CONTROL) {
         suggestions.forget();

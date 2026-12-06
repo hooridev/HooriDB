@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 /**
  * What a caret in a statement asks for, the active SQL clause, and the tables and virtual sources
@@ -86,7 +87,8 @@ public record Context(
     HAVING,
     ORDER_BY,
     SET,
-    INSERT_COLUMNS
+    INSERT_COLUMNS,
+    CALL
   }
 
   /**
@@ -233,13 +235,13 @@ public record Context(
       n -= 2;
     }
     var reserved = syntax.reservedWords();
-    int skip = path.isEmpty() && !typed.isEmpty() && asked(tokens, reserved, n, false) == Asked.JOIN
+    int skip = path.isEmpty() && !typed.isEmpty() && asked(tokens, syntax, n, false) == Asked.JOIN
         ? cursor
         : -1;
     var resolved = resolveScope(tokens, reserved, null, cursor, skip);
     var clauseInfo = activeClause(tokens, resolved.scopeStart, resolved.scopeEnd, cursor);
-    var aliases = aliasClause(clauseInfo.clause)
-        ? selectAliases(tokens, resolved.scopeStart, resolved.scopeEnd)
+    var aliases = aliasClause(clauseInfo.clause, syntax)
+        ? selectAliases(tokens, resolved.scopeStart, resolved.scopeEnd, reserved)
         : List.<String>of();
     if (!path.isEmpty()) {
       return new Context(
@@ -254,7 +256,7 @@ public record Context(
           clauseInfo.usedColumns,
           aliases);
     }
-    var asked = asked(tokens, reserved, n, resolved.joinOn && free(statement, tokens, at));
+    var asked = asked(tokens, syntax, n, resolved.joinOn && free(statement, tokens, at));
     return new Context(
         asked,
         clauseInfo.clause,
@@ -268,29 +270,32 @@ public record Context(
         aliases);
   }
 
-  private static boolean aliasClause(Clause clause) {
-    return clause == Clause.ORDER_BY || clause == Clause.GROUP_BY || clause == Clause.HAVING;
+  private static boolean aliasClause(Clause clause, SyntaxDialect syntax) {
+    return clause == Clause.ORDER_BY
+        || clause == Clause.GROUP_BY
+        || clause == Clause.HAVING && syntax.aliasesInHaving();
   }
 
   // What the word after the n tokens asks for, where no dot comes before it.
-  private static Asked asked(List<Token> tokens, Set<String> reserved, int n, boolean on) {
-    if (isTypeContext(tokens, n)) {
+  private static Asked asked(List<Token> tokens, SyntaxDialect syntax, int n, boolean on) {
+    if (isTypeContext(tokens, n, syntax)) {
       return Asked.TYPE;
     }
     if (n > 0 && word(tokens, n - 1, "CALL")) {
       return Asked.PROCEDURE;
     }
     if (n > 0 && introduces(tokens, n - 1)) {
-      return conditionalJoin(tokens, n - 1) && !conditioned(tokens, reserved, n)
+      return conditionalJoin(tokens, n - 1) && !conditioned(tokens, syntax.reservedWords(), n)
           ? Asked.JOIN
           : Asked.TABLE;
     }
     return on ? Asked.ON : Asked.ANY;
   }
 
-  // Right after "::" (adjacent colons) or after "AS" inside CAST(… AS …).
-  private static boolean isTypeContext(List<Token> tokens, int n) {
-    if (n >= 2
+  // Right after "::" (on dialects that support it) or after "AS" inside CAST(… AS …).
+  private static boolean isTypeContext(List<Token> tokens, int n, SyntaxDialect syntax) {
+    if (syntax.doubleColonCast()
+        && n >= 2
         && tokens.get(n - 1).text().equals(":")
         && tokens.get(n - 2).text().equals(":")
         && tokens.get(n - 2).end() == tokens.get(n - 1).start()) {
@@ -771,8 +776,9 @@ public record Context(
   }
 
   // Aliases defined in the SELECT list of [from, to): explicit "AS alias" or implicit "expr alias"
-  // (excluding bare column references like "col" or "t.col" which are already offered as columns).
-  private static List<String> selectAliases(List<Token> tokens, int from, int to) {
+  // (excluding bare column references and reserved-word tails like CASE…END, IS NULL, NOT flag).
+  private static List<String> selectAliases(
+      List<Token> tokens, int from, int to, Set<String> reserved) {
     int start = from;
     while (start < to && tokens.get(start).kind() == Kind.OPEN) {
       start++;
@@ -780,32 +786,38 @@ public record Context(
     if (start >= to || !word(tokens, start, SELECT)) {
       return List.of();
     }
-    int i = selectListStart(tokens, start + 1, to);
     var aliases = new LinkedHashSet<String>();
+    forEachProjectionItem(
+        tokens,
+        selectListStart(tokens, start + 1, to),
+        to,
+        (a, b) -> collectSelectAlias(tokens, a, b, reserved, aliases));
+    return List.copyOf(aliases);
+  }
+
+  private static void forEachProjectionItem(
+      List<Token> tokens, int i, int to, BiConsumer<Integer, Integer> item) {
     int itemStart = i;
     int depth = 0;
-    int selectEnd = to;
     for (int k = i; k < to; k++) {
       var token = tokens.get(k);
       if (depth == 0 && (token.kind() == Kind.COMMA || isSelectEnder(token))) {
-        collectSelectAlias(tokens, itemStart, k, aliases);
-        if (token.kind() == Kind.COMMA) {
-          itemStart = k + 1;
-        } else {
-          selectEnd = k;
-          break;
+        item.accept(itemStart, k);
+        if (token.kind() != Kind.COMMA) {
+          return;
         }
+        itemStart = k + 1;
       } else {
         depth = Math.max(0, depth + nesting(token));
       }
     }
-    if (selectEnd == to && itemStart < to) {
-      collectSelectAlias(tokens, itemStart, to, aliases);
+    if (itemStart < to) {
+      item.accept(itemStart, to);
     }
-    return List.copyOf(aliases);
   }
 
-  private static void collectSelectAlias(List<Token> tokens, int a, int b, Set<String> aliases) {
+  private static void collectSelectAlias(
+      List<Token> tokens, int a, int b, Set<String> reserved, Set<String> aliases) {
     if (b < a + 2) {
       return;
     }
@@ -814,13 +826,17 @@ public record Context(
       return;
     }
     if (word(tokens, b - 2, "AS")) {
-      aliases.add(last.identifier());
+      if (last.kind() == Kind.QUOTED || !reserved.contains(last.upper())) {
+        aliases.add(last.identifier());
+      }
       return;
     }
     var prev = tokens.get(b - 2);
+    boolean prevWord = prev.kind() == Kind.WORD;
     if (prev.kind() != Kind.DOT
         && (prev.name() || prev.text().equals(")") || prev.text().equals("]"))
-        && columnName(last)) {
+        && !(prevWord && (reserved.contains(prev.upper()) || CLAUSES.contains(prev.upper())))
+        && (last.kind() == Kind.QUOTED || !reserved.contains(last.upper()) && columnName(last))) {
       aliases.add(last.identifier());
     }
   }
@@ -881,6 +897,7 @@ public record Context(
       case "INSERT", VALUES -> Clause.NONE;
       case UPDATE -> introduces(tokens, i) ? Clause.FROM : current;
       case "SET" -> sawUpdate ? Clause.SET : current;
+      case "CALL" -> Clause.CALL;
       default -> current;
     };
   }

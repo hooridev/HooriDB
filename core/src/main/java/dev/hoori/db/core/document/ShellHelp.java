@@ -20,7 +20,7 @@ public final class ShellHelp {
     QUERY,
     /** Document update operators (e.g. second argument of {@code updateOne}). */
     UPDATE,
-    /** Top-level pipeline stages in {@code aggregate([...])}. */
+    /** Top-level pipeline stages in {@code aggregate([...])}, update pipelines, or sub-pipelines. */
     STAGE,
     /** Aggregation expressions / accumulators (e.g. inside {@code $group}, {@code $project}). */
     EXPRESSION,
@@ -28,8 +28,8 @@ public final class ShellHelp {
     ALL
   }
 
-  /** One MongoDB operator or shell method with its signature and short summary. */
-  public record Entry(String name, String signature, String summary, OperatorScope scope) {}
+  /** One MongoDB operator or shell method with its signature, summary, and valid scopes. */
+  public record Entry(String name, String signature, String summary, Set<OperatorScope> scopes) {}
 
   private record Frame(char open, String call, int argIndex, String lastKey) {}
 
@@ -49,7 +49,7 @@ public final class ShellHelp {
   private static final Set<String> EXPRESSION_STAGES =
       Set.of("$group", "$project", "$addFields", "$set", "$bucket", "$replaceRoot");
 
-  /** Operators offered after {@code $}, tagged with their valid context and summary. */
+  /** Operators offered after {@code $}, tagged with their valid contexts and summary. */
   public static final List<Entry> OPERATORS = List.of(
       // Query operators
       op("$eq", "$eq: value", "Matches values equal to a specified value.", OperatorScope.QUERY),
@@ -134,9 +134,19 @@ public final class ShellHelp {
           "Performs a full-text search on a text index.",
           OperatorScope.QUERY),
       op("$search", "$search: text", "Search terms inside a $text query.", OperatorScope.QUERY),
-      // Update operators
-      op("$set", "$set: { field: value }", "Replaces the value of a field.", OperatorScope.UPDATE),
-      op("$unset", "$unset: { field: '' }", "Removes the specified field.", OperatorScope.UPDATE),
+      // Update operators (some also valid as aggregation stages or $group accumulators)
+      op(
+          "$set",
+          "$set: { field: value }",
+          "Sets field values (update operator and aggregation stage).",
+          OperatorScope.UPDATE,
+          OperatorScope.STAGE),
+      op(
+          "$unset",
+          "$unset: { field: '' } | 'field'",
+          "Removes fields (update operator and aggregation stage).",
+          OperatorScope.UPDATE,
+          OperatorScope.STAGE),
       op(
           "$inc",
           "$inc: { field: amount }",
@@ -149,16 +159,23 @@ public final class ShellHelp {
           OperatorScope.UPDATE),
       op(
           "$min",
-          "$min: { field: value }",
-          "Updates a field if the value is less than its current value.",
-          OperatorScope.UPDATE),
+          "$min: value | expr",
+          "Updates to the minimum value, or returns the minimum in $group.",
+          OperatorScope.UPDATE,
+          OperatorScope.EXPRESSION),
       op(
           "$max",
-          "$max: { field: value }",
-          "Updates a field if the value is greater than its current value.",
-          OperatorScope.UPDATE),
+          "$max: value | expr",
+          "Updates to the maximum value, or returns the maximum in $group.",
+          OperatorScope.UPDATE,
+          OperatorScope.EXPRESSION),
       op("$rename", "$rename: { old: 'new' }", "Renames a field.", OperatorScope.UPDATE),
-      op("$push", "$push: { array: value }", "Appends a value to an array.", OperatorScope.UPDATE),
+      op(
+          "$push",
+          "$push: value | expr",
+          "Appends to an array, or accumulates values into an array in $group.",
+          OperatorScope.UPDATE,
+          OperatorScope.EXPRESSION),
       op(
           "$pull",
           "$pull: { array: condition }",
@@ -166,9 +183,10 @@ public final class ShellHelp {
           OperatorScope.UPDATE),
       op(
           "$addToSet",
-          "$addToSet: { array: value }",
-          "Adds a value to an array unless already present.",
-          OperatorScope.UPDATE),
+          "$addToSet: value | expr",
+          "Adds unique values to an array, or collects distinct values in $group.",
+          OperatorScope.UPDATE,
+          OperatorScope.EXPRESSION),
       op(
           "$pop",
           "$pop: { array: -1 | 1 }",
@@ -334,7 +352,9 @@ public final class ShellHelp {
               "getCollection(name)",
               "Returns a collection handle by its exact name."),
           method(
-              "getCollectionNames", "getCollectionNames()", "Lists collections in the database."))
+              "getCollectionNames", "getCollectionNames()", "Lists collections in the database."),
+          method("getName", "getName()", "Returns the current database name."),
+          method("stats", "stats()", "Returns storage statistics."))
       .stream()
       .collect(Collectors.toMap(Entry::name, Function.identity()));
 
@@ -350,15 +370,16 @@ public final class ShellHelp {
     if (scope == OperatorScope.ALL) {
       return OPERATORS;
     }
-    return OPERATORS.stream().filter(e -> matchesScope(e.scope(), scope)).toList();
+    return OPERATORS.stream().filter(e -> matchesScope(e.scopes(), scope)).toList();
   }
 
-  private static boolean matchesScope(OperatorScope opScope, OperatorScope active) {
+  private static boolean matchesScope(Set<OperatorScope> opScopes, OperatorScope active) {
     return switch (active) {
-      case QUERY -> opScope == OperatorScope.QUERY;
-      case UPDATE -> opScope == OperatorScope.UPDATE;
-      case STAGE -> opScope == OperatorScope.STAGE;
-      case EXPRESSION -> opScope == OperatorScope.EXPRESSION || opScope == OperatorScope.QUERY;
+      case QUERY -> opScopes.contains(OperatorScope.QUERY);
+      case UPDATE -> opScopes.contains(OperatorScope.UPDATE);
+      case STAGE -> opScopes.contains(OperatorScope.STAGE);
+      case EXPRESSION ->
+        opScopes.contains(OperatorScope.EXPRESSION) || opScopes.contains(OperatorScope.QUERY);
       case ALL -> true;
     };
   }
@@ -373,27 +394,41 @@ public final class ShellHelp {
         .toList();
     var stack = new ArrayDeque<Frame>();
     for (int i = 0; i < tokens.size(); i++) {
-      var tok = tokens.get(i);
-      if (tok.kind() != Lexer.Kind.PUNCTUATION) {
-        continue;
-      }
-      char c = before.charAt(tok.start());
-      if (c == '(') {
-        var call = i > 0 && tokens.get(i - 1).kind() == Lexer.Kind.NAME
-            ? before.substring(tokens.get(i - 1).start(), tokens.get(i - 1).end())
-            : "";
-        stack.push(new Frame('(', call, 0, ""));
-      } else if (c == '{' || c == '[') {
-        var key = keyBeforeValue(before, tokens, i);
-        stack.push(new Frame(c, "", 0, key));
-      } else if ((c == ')' || c == '}' || c == ']') && !stack.isEmpty()) {
-        stack.pop();
-      } else if (c == ',' && !stack.isEmpty()) {
-        var top = stack.pop();
-        stack.push(new Frame(top.open(), top.call(), top.argIndex() + 1, top.lastKey()));
+      if (tokens.get(i).kind() == Lexer.Kind.PUNCTUATION) {
+        applyPunctuation(before, tokens, i, stack);
       }
     }
-    return classify(stack);
+    return classify(List.copyOf(stack));
+  }
+
+  private static void applyPunctuation(
+      String before, List<Lexer.Token> tokens, int i, ArrayDeque<Frame> stack) {
+    char c = before.charAt(tokens.get(i).start());
+    switch (c) {
+      case '(' -> stack.push(new Frame('(', callBefore(before, tokens, i), 0, ""));
+      case '{', '[' -> stack.push(new Frame(c, "", 0, keyBeforeValue(before, tokens, i)));
+      case ')', '}', ']' -> {
+        if (!stack.isEmpty()) {
+          stack.pop();
+        }
+      }
+      case ',' -> {
+        if (!stack.isEmpty()) {
+          var top = stack.pop();
+          stack.push(new Frame(top.open(), top.call(), top.argIndex() + 1, top.lastKey()));
+        }
+      }
+      default -> {
+        // other punctuation does not change nesting
+      }
+    }
+  }
+
+  private static String callBefore(String text, List<Lexer.Token> tokens, int i) {
+    if (i > 0 && tokens.get(i - 1).kind() == Lexer.Kind.NAME) {
+      return text.substring(tokens.get(i - 1).start(), tokens.get(i - 1).end());
+    }
+    return "";
   }
 
   private static String keyBeforeValue(String text, List<Lexer.Token> tokens, int i) {
@@ -410,8 +445,10 @@ public final class ShellHelp {
     return "";
   }
 
-  private static OperatorScope classify(ArrayDeque<Frame> stack) {
-    var frames = List.copyOf(stack); // innermost first
+  private static OperatorScope classify(List<Frame> frames) {
+    if (isSubPipelineStage(frames)) {
+      return OperatorScope.STAGE;
+    }
     for (int i = 0; i < frames.size(); i++) {
       var f = frames.get(i);
       if (f.open() == '{' && f.lastKey().equals("$match")) {
@@ -427,6 +464,19 @@ public final class ShellHelp {
     return OperatorScope.ALL;
   }
 
+  // Sub-pipeline stage object: $lookup: { pipeline: [{ | }] } or $facet: { out: [{ | }] }.
+  private static boolean isSubPipelineStage(List<Frame> frames) {
+    if (frames.size() < 2 || frames.get(0).open() != '{' || frames.get(1).open() != '[') {
+      return false;
+    }
+    if (frames.get(1).lastKey().equals("pipeline")) {
+      return true;
+    }
+    return frames.size() >= 3
+        && frames.get(2).open() == '{'
+        && frames.get(2).lastKey().equals("$facet");
+  }
+
   private static OperatorScope scopeForCall(
       List<Frame> frames, int callIdx, String call, int argIndex) {
     if (call.equals("aggregate")) {
@@ -435,19 +485,7 @@ public final class ShellHelp {
           : OperatorScope.EXPRESSION;
     }
     if (UPDATE_METHODS.contains(call)) {
-      if (argIndex == 0) {
-        return OperatorScope.QUERY;
-      }
-      if (argIndex == 1) {
-        boolean pipeline = callIdx >= 1 && frames.get(callIdx - 1).open() == '[';
-        if (pipeline) {
-          return isPipelineStageObject(frames, callIdx)
-              ? OperatorScope.STAGE
-              : OperatorScope.EXPRESSION;
-        }
-        return OperatorScope.UPDATE;
-      }
-      return OperatorScope.ALL;
+      return scopeForUpdate(frames, callIdx, argIndex);
     }
     if (QUERY_METHODS.contains(call) && argIndex == 0) {
       return OperatorScope.QUERY;
@@ -455,16 +493,30 @@ public final class ShellHelp {
     return OperatorScope.ALL;
   }
 
+  private static OperatorScope scopeForUpdate(List<Frame> frames, int callIdx, int argIndex) {
+    if (argIndex == 0) {
+      return OperatorScope.QUERY;
+    }
+    if (argIndex != 1) {
+      return OperatorScope.ALL;
+    }
+    boolean pipeline = callIdx >= 1 && frames.get(callIdx - 1).open() == '[';
+    if (!pipeline) {
+      return OperatorScope.UPDATE;
+    }
+    return isPipelineStageObject(frames, callIdx) ? OperatorScope.STAGE : OperatorScope.EXPRESSION;
+  }
+
   // Inside call([ { | } ]), frames[callIdx - 1] is '[' and frames[callIdx - 2] (innermost) is '{'.
   private static boolean isPipelineStageObject(List<Frame> frames, int callIdx) {
     return callIdx == 2 && frames.get(1).open() == '[' && frames.get(0).open() == '{';
   }
 
-  private static Entry op(String name, String signature, String summary, OperatorScope scope) {
-    return new Entry(name, signature, summary, scope);
+  private static Entry op(String name, String signature, String summary, OperatorScope... scopes) {
+    return new Entry(name, signature, summary, Set.of(scopes));
   }
 
   private static Entry method(String name, String signature, String summary) {
-    return new Entry(name, signature, summary, OperatorScope.ALL);
+    return new Entry(name, signature, summary, Set.of(OperatorScope.ALL));
   }
 }

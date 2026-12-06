@@ -831,7 +831,8 @@ record SqlCompletion() implements Suggestions.Strategy {
       if (proceduresOnly != (r.kind() == Routine.Kind.PROCEDURE)) {
         continue;
       }
-      boolean onPath = !(r.container() instanceof Schema x) || known.path.contains(x.name());
+      boolean onPath = !(r.container() instanceof Schema(var _, var schemaName, var _))
+          || known.path.contains(schemaName);
       var insertName = onPath
           ? Names.quoted(r.name(), known.provider)
           : Names.quoted(r.container().name(), known.provider) + "."
@@ -901,11 +902,23 @@ record SqlCompletion() implements Suggestions.Strategy {
     }
     var schema = known.tablesIn(last);
     if (schema.isPresent()) {
-      tables(known, schema.get(), into);
-      known.routinesIn(last, false).ifPresent(rs -> {
+      boolean call = context.clause() == Context.Clause.CALL;
+      if (!call) {
+        tables(known, schema.get(), into);
+      }
+      known.routinesIn(last, call).ifPresent(rs -> {
         for (var r : rs) {
-          addRoutine(
-              r, r.name(), Names.quoted(r.name(), known.provider), 0, statement, caret, word, into);
+          if (call == (r.kind() == Routine.Kind.PROCEDURE)) {
+            addRoutine(
+                r,
+                r.name(),
+                Names.quoted(r.name(), known.provider),
+                call ? COLUMN_PRIORITY : 0,
+                statement,
+                caret,
+                word,
+                into);
+          }
         }
       });
       return;

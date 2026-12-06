@@ -1,13 +1,17 @@
 package dev.hoori.db.core.sql;
 
 import dev.hoori.db.core.connection.Provider;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Common SQL functions offered by completion, with signatures and short summaries, filtered by
  * database provider.
  */
 public final class Functions {
+
+  private static final Pattern PARAM_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
   /** One SQL function with its display name, parameter signature, and one-line summary. */
   public record Function(String name, String signature, String summary) {}
@@ -150,12 +154,13 @@ public final class Functions {
     }
     var cleaned = inside.replace("[", "").replace("]", "");
     var parts = cleaned.split(",");
-    var names = new java.util.ArrayList<String>(parts.length);
+    var names = new ArrayList<String>(parts.length);
     for (var part : parts) {
       var trimmed = part.trim();
-      if (!trimmed.isEmpty()) {
-        names.add(trimmed);
+      if (!PARAM_NAME.matcher(trimmed).matches()) {
+        return List.of();
       }
+      names.add(trimmed);
     }
     return List.copyOf(names);
   }
@@ -165,7 +170,7 @@ public final class Functions {
   }
 
   private static List<Function> concat(List<Function> a, List<Function> b) {
-    var all = new java.util.ArrayList<Function>(a.size() + b.size());
+    var all = new ArrayList<Function>(a.size() + b.size());
     all.addAll(a);
     all.addAll(b);
     return List.copyOf(all);

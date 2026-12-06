@@ -3,6 +3,7 @@ package dev.hoori.db.core.sql;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Statements.Piece;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -125,31 +126,21 @@ public final class Hints {
       collectInsertHints(tokens, stmt.start(), hints);
       collectCallHints(tokens, stmt.start(), provider, routineParameters, hints);
     }
-    hints.sort(java.util.Comparator.comparingInt(Hint::at));
+    hints.sort(Comparator.comparingInt(Hint::at));
     return List.copyOf(hints);
   }
 
   private static void collectInsertHints(List<Tok> tokens, int offset, List<Hint> into) {
-    int n = tokens.size();
-    int i = 0;
-    int depth = 0;
-    while (i < n && !(depth == 0 && tokens.get(i).isWord("INSERT"))) {
-      if (tokens.get(i).kind() == Kind.OPEN) {
-        depth++;
-      } else if (tokens.get(i).kind() == Kind.CLOSE) {
-        depth = Math.max(0, depth - 1);
-      }
-      i++;
-    }
-    if (i >= n) {
+    int insert = findTopLevelInsert(tokens);
+    if (insert < 0) {
       return;
     }
-    i++;
-    if (i < n && tokens.get(i).isWord("INTO")) {
+    int i = insert + 1;
+    if (i < tokens.size() && tokens.get(i).isWord("INTO")) {
       i++;
     }
     i = skipTableName(tokens, i);
-    if (i >= n || tokens.get(i).kind() != Kind.OPEN) {
+    if (i >= tokens.size() || tokens.get(i).kind() != Kind.OPEN) {
       return;
     }
     int colClose = matchingClose(tokens, i);
@@ -157,14 +148,30 @@ public final class Hints {
       return;
     }
     var columns = extractColumnList(tokens, i + 1, colClose);
-    if (columns.size() < 2) {
-      return;
-    }
     int v = colClose + 1;
-    if (v >= n || !(tokens.get(v).isWord("VALUES") || tokens.get(v).isWord("VALUE"))) {
-      return;
+    if (columns.size() >= 2 && isValuesWord(tokens, v)) {
+      collectValuesTuples(tokens, v + 1, columns, offset, into);
     }
-    collectValuesTuples(tokens, v + 1, columns, offset, into);
+  }
+
+  private static int findTopLevelInsert(List<Tok> tokens) {
+    int depth = 0;
+    for (int i = 0; i < tokens.size(); i++) {
+      var tok = tokens.get(i);
+      if (depth == 0 && tok.isWord("INSERT")) {
+        return i;
+      }
+      if (tok.kind() == Kind.OPEN) {
+        depth++;
+      } else if (tok.kind() == Kind.CLOSE) {
+        depth = Math.max(0, depth - 1);
+      }
+    }
+    return -1;
+  }
+
+  private static boolean isValuesWord(List<Tok> tokens, int i) {
+    return i < tokens.size() && (tokens.get(i).isWord("VALUES") || tokens.get(i).isWord("VALUE"));
   }
 
   private static int skipTableName(List<Tok> tokens, int i) {
@@ -231,22 +238,32 @@ public final class Hints {
       List<Hint> into) {
     int n = tokens.size();
     for (int i = 0; i + 1 < n; i++) {
-      var tok = tokens.get(i);
-      if (!isCallName(tokens, i, tok)) {
-        continue;
-      }
-      int close = matchingClose(tokens, i + 1);
-      if (close < 0) {
-        continue;
-      }
-      var args = splitArgs(tokens, i + 2, close);
-      if (args.size() < 2) {
-        continue;
-      }
-      var params = resolveParameters(provider, tok.name(), args.size(), routineParameters);
-      if (params.size() >= 2) {
-        addTupleHints(tokens, i + 2, close, params, offset, into);
-      }
+      collectCallHintAt(tokens, i, offset, provider, routineParameters, into);
+    }
+  }
+
+  private static void collectCallHintAt(
+      List<Tok> tokens,
+      int i,
+      int offset,
+      Provider provider,
+      BiFunction<String, Integer, List<String>> routineParameters,
+      List<Hint> into) {
+    var tok = tokens.get(i);
+    if (!isCallName(tokens, i, tok)) {
+      return;
+    }
+    int close = matchingClose(tokens, i + 1);
+    if (close < 0) {
+      return;
+    }
+    var args = splitArgs(tokens, i + 2, close);
+    if (args.size() < 2) {
+      return;
+    }
+    var params = resolveParameters(provider, tok.name(), args.size(), routineParameters);
+    if (params.size() >= 2) {
+      addTupleHints(tokens, i + 2, close, params, offset, into);
     }
   }
 
@@ -257,8 +274,14 @@ public final class Hints {
     if (tok.kind() == Kind.WORD && NON_CALLS.contains(tok.text().toUpperCase(Locale.ROOT))) {
       return false;
     }
-    if (i > 0 && tokens.get(i - 1).kind() == Kind.WORD) {
-      var prev = tokens.get(i - 1).text().toUpperCase(Locale.ROOT);
+    int head = i;
+    while (head >= 2
+        && tokens.get(head - 1).kind() == Kind.DOT
+        && tokens.get(head - 2).isName()) {
+      head -= 2;
+    }
+    if (head > 0 && tokens.get(head - 1).kind() == Kind.WORD) {
+      var prev = tokens.get(head - 1).text().toUpperCase(Locale.ROOT);
       if (DECLARATIONS.contains(prev)) {
         return false;
       }

@@ -1,97 +1,68 @@
 package dev.hoori.db.core.sql;
 
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.dialect.SyntaxDialect;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Common SQL data types offered by completion after {@code ::} or inside {@code CAST(… AS …)},
- * filtered by database provider.
+ * SQL data types offered by completion after {@code ::} or inside {@code CAST(… AS …)}, driven by
+ * {@link SyntaxDialect#castTypes()}.
  */
 public final class DataTypes {
 
   /** One SQL data type with its name and a concise one-line summary. */
   public record DataType(String name, String summary) {}
 
-  private static final List<DataType> STANDARD = List.of(
-      dt("bigint", "64-bit signed integer."),
-      dt("boolean", "Logical true or false."),
-      dt("char", "Fixed-length character string."),
-      dt("date", "Calendar date (year, month, day)."),
-      dt("decimal", "Exact fixed-point numeric value."),
-      dt("double precision", "Double-precision floating-point number."),
-      dt("integer", "32-bit signed integer."),
-      dt("numeric", "Exact numeric value of selectable precision."),
-      dt("real", "Single-precision floating-point number."),
-      dt("smallint", "16-bit signed integer."),
-      dt("text", "Variable-length character string."),
-      dt("time", "Time of day without time zone."),
-      dt("timestamp", "Date and time without time zone."),
-      dt("varchar", "Variable-length character string with limit."));
-
-  private static final List<DataType> POSTGRESQL = concat(
-      STANDARD,
-      List.of(
-          dt("bigserial", "Auto-incrementing 64-bit integer."),
-          dt("bytea", "Binary string (byte array)."),
-          dt("cidr", "IPv4 or IPv6 network address."),
-          dt("inet", "IPv4 or IPv6 host address."),
-          dt("int", "Alias for integer (32-bit signed)."),
-          dt("interval", "Time span."),
-          dt("json", "Textual JSON data."),
-          dt("jsonb", "Decomposed binary JSON data, indexable."),
-          dt("regclass", "Object identifier referencing a relation."),
-          dt("serial", "Auto-incrementing 32-bit integer."),
-          dt("timestamptz", "Date and time with time zone."),
-          dt("timetz", "Time of day with time zone."),
-          dt("tsquery", "Full-text search query."),
-          dt("tsvector", "Full-text search document vector."),
-          dt("uuid", "Universally unique identifier.")));
-
-  private static final List<DataType> MYSQL_FAMILY = List.of(
-      dt("bigint", "64-bit signed integer."),
-      dt("binary", "Fixed-length binary byte string."),
-      dt("boolean", "Alias for tinyint(1)."),
-      dt("char", "Fixed-length character string."),
-      dt("date", "Calendar date (YYYY-MM-DD)."),
-      dt("datetime", "Date and time (YYYY-MM-DD hh:mm:ss)."),
-      dt("decimal", "Exact fixed-point numeric value."),
-      dt("double", "Double-precision floating-point number."),
-      dt("float", "Single-precision floating-point number."),
-      dt("int", "32-bit signed integer."),
-      dt("json", "JSON document."),
-      dt("mediumint", "24-bit signed integer."),
-      dt("signed", "Signed 64-bit integer (used in CAST)."),
-      dt("smallint", "16-bit signed integer."),
-      dt("text", "Variable-length text up to 65,535 bytes."),
-      dt("time", "Time of day or elapsed time."),
-      dt("timestamp", "UTC timestamp."),
-      dt("tinyint", "8-bit signed integer."),
-      dt("unsigned", "Unsigned 64-bit integer (used in CAST)."),
-      dt("varbinary", "Variable-length binary byte string."),
-      dt("varchar", "Variable-length character string with limit."));
+  private static final Map<String, String> SUMMARIES = Map.ofEntries(
+      Map.entry("bigint", "64-bit signed integer."),
+      Map.entry("bigserial", "Auto-incrementing 64-bit integer."),
+      Map.entry("binary", "Fixed-length binary byte string."),
+      Map.entry("boolean", "Logical true or false."),
+      Map.entry("bytea", "Binary string (byte array)."),
+      Map.entry("char", "Fixed-length character string."),
+      Map.entry("cidr", "IPv4 or IPv6 network address."),
+      Map.entry("date", "Calendar date (year, month, day)."),
+      Map.entry("datetime", "Date and time (YYYY-MM-DD hh:mm:ss)."),
+      Map.entry("decimal", "Exact fixed-point numeric value."),
+      Map.entry("double", "Double-precision floating-point number."),
+      Map.entry("double precision", "Double-precision floating-point number."),
+      Map.entry("float", "Single-precision floating-point number."),
+      Map.entry("inet", "IPv4 or IPv6 host address."),
+      Map.entry("int", "Alias for integer (32-bit signed)."),
+      Map.entry("integer", "32-bit signed integer."),
+      Map.entry("interval", "Time span."),
+      Map.entry("json", "JSON document."),
+      Map.entry("jsonb", "Decomposed binary JSON data, indexable."),
+      Map.entry("numeric", "Exact numeric value of selectable precision."),
+      Map.entry("real", "Single-precision floating-point number."),
+      Map.entry("regclass", "Object identifier referencing a relation."),
+      Map.entry("serial", "Auto-incrementing 32-bit integer."),
+      Map.entry("signed", "Signed 64-bit integer."),
+      Map.entry("smallint", "16-bit signed integer."),
+      Map.entry("text", "Variable-length character string."),
+      Map.entry("time", "Time of day without time zone."),
+      Map.entry("timestamp", "Date and time without time zone."),
+      Map.entry("timestamptz", "Date and time with time zone."),
+      Map.entry("timetz", "Time of day with time zone."),
+      Map.entry("tsquery", "Full-text search query."),
+      Map.entry("tsvector", "Full-text search document vector."),
+      Map.entry("unsigned", "Unsigned 64-bit integer."),
+      Map.entry("uuid", "Universally unique identifier."),
+      Map.entry("varchar", "Variable-length character string with limit."),
+      Map.entry("year", "Four-digit year value."));
 
   private DataTypes() {}
 
-  /** Data types available on {@code provider}, or the standard subset when null. */
+  /** Data types valid in type casts for {@code provider}, or standard SQL when null. */
   public static List<DataType> of(Provider provider) {
-    if (provider == null) {
-      return STANDARD;
-    }
-    return switch (provider) {
-      case POSTGRESQL -> POSTGRESQL;
-      case MYSQL, MARIADB -> MYSQL_FAMILY;
-      default -> STANDARD;
-    };
+    return of(provider == null ? SyntaxDialect.STANDARD : provider.dialect().syntax());
   }
 
-  private static DataType dt(String name, String summary) {
-    return new DataType(name, summary);
-  }
-
-  private static List<DataType> concat(List<DataType> a, List<DataType> b) {
-    var all = new java.util.ArrayList<DataType>(a.size() + b.size());
-    all.addAll(a);
-    all.addAll(b);
-    return List.copyOf(all);
+  /** Data types valid in type casts for {@code syntax}. */
+  public static List<DataType> of(SyntaxDialect syntax) {
+    return syntax.castTypes().stream()
+        .map(name -> new DataType(name, SUMMARIES.getOrDefault(name, "SQL data type.")))
+        .toList();
   }
 }

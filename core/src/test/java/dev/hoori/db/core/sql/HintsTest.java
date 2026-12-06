@@ -65,4 +65,14 @@ class HintsTest {
         List.of(new Hints.Hint(sql.indexOf("1"), "a:"), new Hints.Hint(sql.indexOf("2"), "b:")),
         hints);
   }
+
+  @Test
+  void avoidsFalsePositivesOnInsertSelectQualifiedDdlAndNonIdentifierParams() {
+    assertEquals(List.of(), Hints.of("INSERT INTO orders (a, b) SELECT 1, 2", POSTGRESQL, null));
+    assertEquals(
+        List.of(), Hints.of("CREATE TABLE public.replace (a int, b int)", POSTGRESQL, null));
+    assertEquals(
+        List.of(),
+        Hints.of("SELECT date_add(created_at, INTERVAL 1 DAY) FROM orders", MYSQL, null));
+  }
 }

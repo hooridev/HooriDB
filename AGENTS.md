@@ -77,14 +77,21 @@ idle or at 100,000 rows, a
 count for a change, and a log of what ran in Messages, a gutter marker on each statement's first
 line (before it ran, to run it; after, its last outcome with time and rows or count to run it again,
 moving with edits), an error at the place the server names in its own markup layer so it moves with
-edits and shows its message after its line with the caret there, quick documentation on hover or
-Control+Q for a table's kind, schema, columns, foreign keys and indexes or a column's type, table and
-foreign key references (reading what the
-tree lacks for the next hover), Control+B and Control+click on a table or column name to open its
-table in a tab (or the referenced table where the column is in one outgoing foreign key), Control+Alt+L to lay its SQL out, changing only white space, and completions of
-keywords, foreign-key joins and ON conditions, and the schemas, tables and columns the tree read or
-reads for it, the list waiting on its loading row while it reads, with the quick documentation of
-the table or column highlighted beside it, and a column's table or a table's schema after a name
+edits and shows its message after its line with the caret there, live client-side checks with quick
+fixes (replacing misspelled qualified columns and adding a missing `WHERE`), inline inlay hints
+for `INSERT … VALUES` column names and multi-argument function or routine parameters, quick
+documentation on hover or
+Control+Q for a table's kind, schema, columns, foreign keys and indexes, a column's type, table and
+foreign key references, or a cached stored routine (reading what the
+tree lacks for the next hover), Control+B and Control+click on a table, column or routine name to
+open its table or routine in a tab (or the referenced table where the column is in one outgoing
+foreign key), Control+Alt+L to lay its SQL out, changing only white space, and completions of
+keywords, functions, stored routines (including procedures after `CALL`), dialect cast data types
+after `::` or `CAST(… AS …)`, `SELECT` aliases in `ORDER BY`/`GROUP BY` (and `HAVING` on
+MySQL/MariaDB), foreign-key joins and ON conditions, and the schemas, tables and columns the tree
+read or reads for it (with `PK`/FK/`not null` badges, caret placement inside `()`, live-refreshed
+documentation beside the list, and the same SQL assist shared with view and routine tabs), the list
+waiting on its loading row while it reads, and a column's table or a table's schema after a name
 that two of them share; it switches
 databases and cancels what runs. It commits each statement by itself in Auto, and in Manual Commit
 and Rollback end the transaction, whose state it
@@ -153,7 +160,10 @@ its cursor's calls, `aggregate`, counts, `distinct`, the writes, indexes, `runCo
 the same three ways, marks where a statement goes wrong in its own markup layer with its message
 after its line, puts run and last-outcome markers in the gutter on each statement's first line, lays
 its statements out with
-Control+Alt+L, changing only white space, completes collections, methods, operators and fields, and
+Control+Alt+L, changing only white space, completes collections, methods, context-scoped operators
+(query, update, aggregation stage, and expression, with signatures and documentation beside the
+list) and fields including lazily sampled nested paths in quoted keys and `"$field"` aggregation
+references, and
 asks before an update or delete of every document; it has no transactions. "Server monitor", in a
 connection's menu, the File menu or the palette, opens a tab with the server's sessions, variables,
 status counters and who blocks whom, read on a session of its own at an interval that can be

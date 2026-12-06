@@ -91,6 +91,9 @@ final class SqlAssist {
   private Provider checkedProvider;
   private long checkedCatalog = -1;
   private String checkedDatabase;
+  private String splitText;
+  private Provider splitProvider;
+  private Statements splitStatements;
 
   SqlAssist(
       Tab owner,
@@ -210,6 +213,9 @@ final class SqlAssist {
     clearLiveChecks();
     navigable.clear();
     described = null;
+    splitText = null;
+    splitProvider = null;
+    splitStatements = null;
     completion.close();
     suggestions.close();
     suggestions.forget();
@@ -326,6 +332,9 @@ final class SqlAssist {
     }
   }
 
+  private static final Routine AMBIGUOUS_ROUTINE =
+      new Routine(null, "", "", Routine.Kind.FUNCTION, "", List.of());
+
   // Looks up parameter names of an already-cached routine matching name and argument count,
   // without starting any background read.
   private static List<String> cachedRoutineParams(
@@ -336,28 +345,48 @@ final class SqlAssist {
     boolean exact = provider.dialect().syntax().caseSensitiveNames();
     Routine matched = null;
     for (var entry : live.levels.entrySet()) {
-      if (!(entry.getKey() instanceof Node.OfRoutines(var _, var container))
-          || !(entry.getValue() instanceof CatalogTree.Read(var children))) {
-        continue;
+      var found = matchingRoutine(entry, database, name, argCount, exact);
+      if (found == AMBIGUOUS_ROUTINE) {
+        return List.of();
       }
-      if (database != null
-          && !database.isEmpty()
-          && !container.database().name().equalsIgnoreCase(database)) {
-        continue;
-      }
-      for (var child : children) {
-        if (child instanceof Node.OfRoutine(var _, var routine)
-            && routineMatches(routine, name, argCount, exact)) {
-          if (matched != null) {
-            return List.of(); // ambiguous across overloads/schemas
-          }
-          matched = routine;
+      if (found != null) {
+        if (matched != null) {
+          return List.of(); // ambiguous across schemas
         }
+        matched = found;
       }
     }
     return matched == null
         ? List.of()
         : matched.arguments().stream().map(Routine.Parameter::name).toList();
+  }
+
+  private static Routine matchingRoutine(
+      Map.Entry<Node, CatalogTree.Level> entry,
+      String database,
+      String name,
+      int argCount,
+      boolean exact) {
+    if (!(entry.getKey() instanceof Node.OfRoutines(var _, var container))
+        || !(entry.getValue() instanceof CatalogTree.Read(var children))) {
+      return null;
+    }
+    if (database != null
+        && !database.isEmpty()
+        && !container.database().name().equalsIgnoreCase(database)) {
+      return null;
+    }
+    Routine matched = null;
+    for (var child : children) {
+      if (child instanceof Node.OfRoutine(var _, var routine)
+          && routineMatches(routine, name, argCount, exact)) {
+        if (matched != null) {
+          return AMBIGUOUS_ROUTINE;
+        }
+        matched = routine;
+      }
+    }
+    return matched;
   }
 
   private static boolean routineMatches(Routine routine, String name, int argCount, boolean exact) {
@@ -373,17 +402,13 @@ final class SqlAssist {
     }
     boolean exact = provider.dialect().syntax().caseSensitiveNames();
     Table matched = null;
-    for (var entry : live.levels.entrySet()) {
-      if (!(entry.getKey() instanceof Node.OfTable(var _, var table))) {
-        continue;
+    for (var node : live.levels.keySet()) {
+      if (node instanceof Node.OfTable(var _, var table) && refersTo(ref, table, exact, database)) {
+        if (matched != null) {
+          return List.of(); // ambiguous across multiple cached schemas; do not guess
+        }
+        matched = table;
       }
-      if (!refersTo(ref, table, exact, database)) {
-        continue;
-      }
-      if (matched != null) {
-        return List.of(); // ambiguous across multiple cached schemas; do not guess
-      }
-      matched = table;
     }
     if (matched == null) {
       return List.of();
@@ -487,6 +512,31 @@ final class SqlAssist {
     }
   }
 
+  /** Cached statement split for {@code text} and {@code provider} so hover does not re-split. */
+  private Statements statements(String text, Provider provider) {
+    if (!text.equals(splitText) || provider != splitProvider) {
+      splitText = text;
+      splitProvider = provider;
+      splitStatements = Statements.of(text, provider);
+    }
+    return splitStatements;
+  }
+
+  private Slice sliceCached(String text, Provider provider, int offset) {
+    int clamped = Math.clamp(offset, 0, text.length());
+    if (routineBody && provider != null && provider.dialect().syntax().dollarQuotedStrings()) {
+      var unwrapped = dollarQuotedBody(text, provider, clamped);
+      if (unwrapped != null) {
+        var around = Statements.of(unwrapped.text(), provider).around(clamped - unwrapped.start());
+        int start = unwrapped.start() + around.start();
+        int end = unwrapped.start() + around.end();
+        return new Slice(start, end, text.substring(start, end));
+      }
+    }
+    var around = statements(text, provider).around(clamped);
+    return new Slice(around.start(), around.end(), text.substring(around.start(), around.end()));
+  }
+
   /**
    * The statement slice around {@code offset}. When {@code routineBody} is true and {@code offset}
    * lies inside a PostgreSQL dollar-quoted body ({@code $tag$…$tag$}), the inner SQL body is
@@ -534,7 +584,7 @@ final class SqlAssist {
     if (offset < 0 || offset >= text.length()) {
       return null;
     }
-    var slice = slice(text, provider, offset, routineBody);
+    var slice = sliceCached(text, provider, offset);
     var found = Context.symbol(slice.text(), provider, offset - slice.start());
     if (found.isEmpty()) {
       return null;
@@ -837,7 +887,7 @@ final class SqlAssist {
     return "t\0"
         + container.database().name()
         + "\0"
-        + (container instanceof Schema x ? x.name() : "")
+        + (container instanceof Schema(var _, var name, var _) ? name : "")
         + "\0"
         + table.name();
   }
@@ -847,7 +897,7 @@ final class SqlAssist {
     return "r\0"
         + container.database().name()
         + "\0"
-        + (container instanceof Schema x ? x.name() : "")
+        + (container instanceof Schema(var _, var name, var _) ? name : "")
         + "\0"
         + routine.kind()
         + "\0"

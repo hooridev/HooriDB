@@ -4,6 +4,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Statements.Piece;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -244,7 +245,7 @@ public final class Checks {
         matches.add(new Scored(col, dist));
       }
     }
-    matches.sort(java.util.Comparator.comparingInt(Scored::distance)
+    matches.sort(Comparator.comparingInt(Scored::distance)
         .thenComparing(Scored::name, String.CASE_INSENSITIVE_ORDER));
     var fixes = new ArrayList<Fix>(Math.min(3, matches.size()));
     for (int i = 0; i < matches.size() && i < 3; i++) {

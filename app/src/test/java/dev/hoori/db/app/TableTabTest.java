@@ -2493,8 +2493,8 @@ class TableTabTest {
             + "type \"$\"\nframe\nadvance 1\nframe\nsnap op-complete\n"
             + "type \"g\"\nframe\nsnap gt-complete\n");
     var opOptions = ConsoleEditorTest.options(c.tree("op-complete"));
-    assertTrue(
-        opOptions.containsAll(List.of("$addFields", "$eq", "$exists")), opOptions.toString());
+    assertTrue(opOptions.containsAll(List.of("$and", "$eq", "$exists")), opOptions.toString());
+    assertFalse(opOptions.contains("$addFields"), opOptions.toString());
     var gtOptions = ConsoleEditorTest.options(c.tree("gt-complete"));
     assertTrue(gtOptions.containsAll(List.of("$gt", "$gte")), gtOptions.toString());
     c.run(

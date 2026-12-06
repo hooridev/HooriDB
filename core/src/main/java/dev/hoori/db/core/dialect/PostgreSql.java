@@ -932,6 +932,50 @@ public final class PostgreSql implements Dialect {
     }
 
     @Override
+    public boolean aliasesInHaving() {
+      return false;
+    }
+
+    @Override
+    public boolean doubleColonCast() {
+      return true;
+    }
+
+    @Override
+    public List<String> castTypes() {
+      return List.of(
+          "bigint",
+          "bigserial",
+          "boolean",
+          "bytea",
+          "char",
+          "cidr",
+          "date",
+          "decimal",
+          "double precision",
+          "inet",
+          "int",
+          "integer",
+          "interval",
+          "json",
+          "jsonb",
+          "numeric",
+          "real",
+          "regclass",
+          "serial",
+          "smallint",
+          "text",
+          "time",
+          "timestamp",
+          "timestamptz",
+          "timetz",
+          "tsquery",
+          "tsvector",
+          "uuid",
+          "varchar");
+    }
+
+    @Override
     public Set<String> reservedWords() {
       return RESERVED;
     }

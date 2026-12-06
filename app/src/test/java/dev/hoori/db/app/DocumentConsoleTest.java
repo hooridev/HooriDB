@@ -198,10 +198,14 @@ class DocumentConsoleTest {
             "address",
             Document.of("city", "Berlin", "zip", "10115"))));
     var app = console();
-    // Quoted document key completes nested path without duplicating the prefix.
+    // Opening a collection in the tree must not trigger a second $sample for nested paths.
+    assertFalse(
+        c.servers.calls.contains("paths " + MONGO + "/hoori.orders"), c.servers.calls.toString());
+    // Quoted document key lazily loads nested paths and completes without duplicating the prefix.
     c.run(
         app,
-        "press #sql\nkey A control\nkey Delete\n" + type("db.orders.find({ \"address.ci") + COMPLETE
+        "press #sql\nkey A control\nkey Delete\n" + type("db.orders.find({ \"address.ci")
+            + ConsoleEditorTest.READ
             + "snap nested-key\nkey Enter\nframe\n");
     assertEquals("address.city", options(c.tree("nested-key")).getFirst());
     assertEquals("db.orders.find({ \"address.city", tab(app).text);

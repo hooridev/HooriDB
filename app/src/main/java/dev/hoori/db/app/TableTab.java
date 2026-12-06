@@ -1104,6 +1104,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
           readingPaths = null;
           if (!closed && s.catalog.live(id) == live) {
             documentPaths = paths;
+            s.catalog.pathsRead(id, of, paths);
           }
         },
         error -> {

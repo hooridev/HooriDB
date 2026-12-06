@@ -14,7 +14,6 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -36,10 +35,6 @@ record ShellCompletion() implements Suggestions.Strategy {
   }
 
   private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_$][\\w$]*");
-
-  /** Shell methods that take no arguments, so the caret lands after {@code ()}. */
-  private static final Set<String> ZERO_ARG_METHODS =
-      Set.of("pretty", "toArray", "getCollectionNames", "getName", "stats");
 
   /** The methods of a cursor that find gives. */
   static final List<String> CURSOR_METHODS = List.of(
@@ -243,18 +238,9 @@ record ShellCompletion() implements Suggestions.Strategy {
     for (var method : methods) {
       var help = ShellHelp.method(method);
       var target = help == null ? null : new Suggestions.Target.OfShell(help);
+      boolean takesArgs = help == null || !help.signature().endsWith("()");
       into.add(Suggestions.callCandidate(
-          method,
-          method,
-          method,
-          symbol,
-          "method",
-          0,
-          target,
-          !ZERO_ARG_METHODS.contains(method),
-          statement,
-          caret,
-          word));
+          method, method, method, symbol, "method", 0, target, takesArgs, statement, caret, word));
     }
     return into;
   }

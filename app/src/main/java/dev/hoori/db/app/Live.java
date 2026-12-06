@@ -59,6 +59,8 @@ final class Live {
   // The background reads of go to table and of completions: a database's tables, a table's
   // columns.
   final Map<Node, CatalogTree.Scan> scans = new HashMap<>();
+  // Lazy background reads of MongoDB nested field paths, triggered only by shell completions.
+  final Map<Table, CatalogTree.Scan> pathScans = new HashMap<>();
   // The password dialog; the kit's field holds a String, which goes with the dialog.
   String typed = "";
   boolean revealed;

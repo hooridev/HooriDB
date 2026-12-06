@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.document.ShellHelp.OperatorScope;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** Context-scoped MongoDB shell operators and method metadata. */
@@ -26,6 +27,12 @@ class ShellHelpTest {
     assertEquals(
         OperatorScope.EXPRESSION,
         ShellHelp.operatorScope("db.orders.aggregate([{ $group: { _id: '$c', s: { "));
+    assertEquals(
+        OperatorScope.STAGE,
+        ShellHelp.operatorScope("db.orders.aggregate([{ $lookup: { from: 'c', pipeline: [{ "));
+    assertEquals(
+        OperatorScope.STAGE,
+        ShellHelp.operatorScope("db.orders.aggregate([{ $facet: { recent: [{ "));
     assertEquals(OperatorScope.ALL, ShellHelp.operatorScope("db.runCommand({ "));
   }
 
@@ -41,19 +48,24 @@ class ShellHelpTest {
     var updateOps = ShellHelp.operators(OperatorScope.UPDATE).stream()
         .map(ShellHelp.Entry::name)
         .toList();
-    assertTrue(updateOps.contains("$set"));
+    assertTrue(updateOps.containsAll(List.of("$set", "$unset", "$min", "$max", "$push")));
     assertFalse(updateOps.contains("$gt"));
     assertFalse(updateOps.contains("$group"));
 
     var stageOps = ShellHelp.operators(OperatorScope.STAGE).stream()
         .map(ShellHelp.Entry::name)
         .toList();
-    assertTrue(stageOps.contains("$match"));
-    assertTrue(stageOps.contains("$group"));
+    assertTrue(stageOps.containsAll(List.of("$match", "$group", "$set", "$unset")));
     assertFalse(stageOps.contains("$gt"));
+
+    var exprOps = ShellHelp.operators(OperatorScope.EXPRESSION).stream()
+        .map(ShellHelp.Entry::name)
+        .toList();
+    assertTrue(exprOps.containsAll(List.of("$sum", "$avg", "$min", "$max", "$push", "$addToSet")));
 
     assertNotNull(ShellHelp.method("find"));
     assertNotNull(ShellHelp.method("aggregate"));
     assertNotNull(ShellHelp.method("sort"));
+    assertTrue(ShellHelp.method("getIndexes").signature().endsWith("()"));
   }
 }

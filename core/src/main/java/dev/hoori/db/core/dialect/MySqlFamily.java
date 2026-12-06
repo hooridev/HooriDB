@@ -751,11 +751,17 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     private final Set<String> reserved;
     private final Set<String> offered;
     private final List<String> executableComments;
+    private final List<String> castTypes;
 
-    Syntax(Set<String> reserved, Set<String> offered, List<String> executableComments) {
+    Syntax(
+        Set<String> reserved,
+        Set<String> offered,
+        List<String> executableComments,
+        List<String> castTypes) {
       this.reserved = reserved;
       this.offered = offered;
       this.executableComments = executableComments;
+      this.castTypes = castTypes;
     }
 
     @Override
@@ -844,6 +850,21 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     @Override
     public Set<String> offeredWords() {
       return offered;
+    }
+
+    @Override
+    public boolean aliasesInHaving() {
+      return true;
+    }
+
+    @Override
+    public boolean doubleColonCast() {
+      return false;
+    }
+
+    @Override
+    public List<String> castTypes() {
+      return castTypes;
     }
 
     /**
