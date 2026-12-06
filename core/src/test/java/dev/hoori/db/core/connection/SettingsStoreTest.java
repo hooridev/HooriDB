@@ -349,9 +349,9 @@ class SettingsStoreTest {
     assertThrows(IllegalArgumentException.class, () -> Settings.DEFAULT.withBatchSize(100_001));
     assertThrows(
         IllegalArgumentException.class, () -> Settings.DEFAULT.withDelimited(Format.Delimited.TSV));
+    var invalidSqlExport = Dump.Options.DEFAULT.withRowsPerInsert(100_001);
     assertThrows(
-        IllegalArgumentException.class,
-        () -> Settings.DEFAULT.withSqlExport(Dump.Options.DEFAULT.withRowsPerInsert(100_001)));
+        IllegalArgumentException.class, () -> Settings.DEFAULT.withSqlExport(invalidSqlExport));
     assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withLook(null));
     assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withAccent(null));
     assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withOpenInConsole(null));

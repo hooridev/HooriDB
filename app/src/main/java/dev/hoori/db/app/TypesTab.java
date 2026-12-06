@@ -535,18 +535,26 @@ final class TypesTab implements Tab {
   /** The tab's content: its toolbar, its options, the declarations and its status line. */
   El view(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
+    El line = ConnectionColors.line(s.color(id));
+    El content = col().grow(1).minSize(0, 0).child(toolbar(s, t));
+    content.child(line == null ? Divider.divider() : line);
+    El note = note(s);
+    if (note != null) {
+      content.child(col().padding(t.space().m()).shrink(0).child(note).key("note"));
+    }
+    content.child(body(s, app));
+    El count = Label.label(Label.Variant.MUTED, said != null ? said : summary(s))
+        .key("count")
+        .ellipsis();
+    El progress = progress(t);
+    return content.child(
+        (progress == null ? Card.footer(count) : Card.footer(count, progress)).key("footer"));
+  }
+
+  private El toolbar(State s, Theme t) {
     var profile = s.profile(id);
     String where = profile == null ? place() : State.name(profile) + ": " + place();
     boolean ready = found != null && !found.isEmpty();
-    El refresh;
-    if (asked != null && documents(s)) {
-      refresh = button(SECONDARY, "Stop", () -> stop(s), Button.options().icon(Symbol.STOP))
-          .key("types-stop");
-    } else {
-      Runnable reads = asked == null && s.catalog.connected(id) ? () -> read(s) : null;
-      refresh = button(SECONDARY, "Refresh", reads, Button.options().icon(Symbol.ARROW_CLOCKWISE))
-          .key("types-refresh");
-    }
     var actions = new ArrayList<El>(5);
     if (documents(s)) {
       actions.add(row()
@@ -558,7 +566,7 @@ final class TypesTab implements Tab {
               .label("Documents")
               .w(4 * t.size().control())));
     }
-    actions.add(refresh);
+    actions.add(refreshButton(s));
     actions.add(
         button(SECONDARY, "Copy", ready ? () -> copy(s) : null, Button.options().icon(Symbol.COPY))
             .key("types-copy"));
@@ -578,21 +586,17 @@ final class TypesTab implements Tab {
                     : () -> SettingsWindow.open(s, SettingsWindow.Page.TYPESCRIPT))
             .key("types-settings"),
         "TypeScript settings"));
-    El top = Card.toolbar(where, null, actions.toArray(El[]::new));
-    El line = ConnectionColors.line(s.color(id));
-    El content = col().grow(1).minSize(0, 0).child(top);
-    content.child(line == null ? Divider.divider() : line);
-    El note = note(s);
-    if (note != null) {
-      content.child(col().padding(t.space().m()).shrink(0).child(note).key("note"));
+    return Card.toolbar(where, null, actions.toArray(El[]::new));
+  }
+
+  private El refreshButton(State s) {
+    if (asked != null && documents(s)) {
+      return button(SECONDARY, "Stop", () -> stop(s), Button.options().icon(Symbol.STOP))
+          .key("types-stop");
     }
-    content.child(body(s, app));
-    El count = Label.label(Label.Variant.MUTED, said != null ? said : summary(s))
-        .key("count")
-        .ellipsis();
-    El progress = progress(t);
-    return content.child(
-        (progress == null ? Card.footer(count) : Card.footer(count, progress)).key("footer"));
+    Runnable reads = asked == null && s.catalog.connected(id) ? () -> read(s) : null;
+    return button(SECONDARY, "Refresh", reads, Button.options().icon(Symbol.ARROW_CLOCKWISE))
+        .key("types-refresh");
   }
 
   static String shown(Form form) {

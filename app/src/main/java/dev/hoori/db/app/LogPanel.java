@@ -350,21 +350,21 @@ final class LogPanel {
           button(SECONDARY, "Clear filters", () -> filter = LogFilter.ALL)
               .key("statement-log-unfilter"));
     }
+    if (log.on()) {
+      return EmptyState.emptyState(
+          Symbol.TEXT_BULLET_LIST_LTR,
+          "Nothing sent yet",
+          "What HooriDB sends to a server, from the tree, a table or a console, is listed here.",
+          null);
+    }
+    Runnable openSettings = s.guard.exiting()
+        ? null
+        : () -> SettingsWindow.open(s, SettingsWindow.Page.HISTORY_AND_LOG);
     return EmptyState.emptyState(
         Symbol.TEXT_BULLET_LIST_LTR,
-        log.on() ? "Nothing sent yet" : "Logging is off",
-        log.on()
-            ? "What HooriDB sends to a server, from the tree, a table or a console, is listed here."
-            : "Turn on Statement log in Settings to record what HooriDB sends to a server.",
-        log.on()
-            ? null
-            : button(
-                    SECONDARY,
-                    "Open settings",
-                    s.guard.exiting()
-                        ? null
-                        : () -> SettingsWindow.open(s, SettingsWindow.Page.HISTORY_AND_LOG))
-                .key("statement-log-empty-settings"));
+        "Logging is off",
+        "Turn on Statement log in Settings to record what HooriDB sends to a server.",
+        button(SECONDARY, "Open settings", openSettings).key("statement-log-empty-settings"));
   }
 
   /** Copies the chosen entry's statement, whole. */

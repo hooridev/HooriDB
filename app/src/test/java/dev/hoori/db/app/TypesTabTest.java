@@ -135,17 +135,33 @@ class TypesTabTest {
   @Test
   void theOptionsInSettingsApplyAtOnceAndAreKept() throws Exception {
     var app = types();
-    c.run(
-        app,
-        "press #types-settings\nframe\nadvance 1\nframe\n"
-            + "window \"Settings\"\nframe\n"
-            + "press role=radio label=\"type\"\nframe\n"
-            + "press role=switch label=\"Export declarations\"\nframe\n"
-            + "press role=radio label=\"?\"\nframe\n"
-            + "press role=radio label=\"bigint\"\nframe\n"
-            + "wheel #page-TYPESCRIPT 0 400\nframe\n"
-            + "press role=radio label=\"Date\"\nframe\n"
-            + "window main\nframe\nadvance 2\nframe\nawait\nframe\nsnap options\n");
+    c.run(app, """
+        press #types-settings
+        frame
+        advance 1
+        frame
+        window "Settings"
+        frame
+        press role=radio label="type"
+        frame
+        press role=switch label="Export declarations"
+        frame
+        press role=radio label="?"
+        frame
+        press role=radio label="bigint"
+        frame
+        wheel #page-TYPESCRIPT 0 400
+        frame
+        press role=radio label="Date"
+        frame
+        window main
+        frame
+        advance 2
+        frame
+        await
+        frame
+        snap options
+        """);
     var text = text(app);
     assertTrue(text.contains("""
             type Orders = {

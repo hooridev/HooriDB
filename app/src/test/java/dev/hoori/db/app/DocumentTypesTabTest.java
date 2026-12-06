@@ -180,12 +180,19 @@ class DocumentTypesTabTest {
     assertEquals(100, tab(app).step.read());
     assertFalse(text(app).contains("note"), text(app));
 
-    c.run(
-        app,
-        "press #types-settings\nframe\nadvance 1\nframe\n"
-            + "window \"Settings\"\nframe\n"
-            + "press role=radio label=\"ObjectId\"\nframe\n"
-            + "window main\nframe\nsnap ids\n");
+    c.run(app, """
+        press #types-settings
+        frame
+        advance 1
+        frame
+        window "Settings"
+        frame
+        press role=radio label="ObjectId"
+        frame
+        window main
+        frame
+        snap ids
+        """);
     assertTrue(text(app).startsWith("""
         import type { ObjectId } from "mongodb";
 

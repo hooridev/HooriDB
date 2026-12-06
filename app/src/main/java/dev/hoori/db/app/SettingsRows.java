@@ -50,18 +50,10 @@ import java.util.function.UnaryOperator;
  */
 final class SettingsRows {
 
-  private static final String CONNECTIONS = "Connections";
-  private static final String DATA = "Data";
   private static final String CONSOLE = "console";
-  private static final String SERVER = "Server";
   private static final String AGENTS_KEYWORD = "agents";
   private static final String TYPESCRIPT_KEYWORD = "typescript";
   private static final String TYPES_KEYWORD = "types";
-  private static final String DECLARATIONS = "Declarations";
-  private static final String MONGODB_SECTION = "MongoDB";
-  private static final String DELIMITED_SECTION = "Delimited files (CSV / TSV)";
-  private static final String BATCHING_SECTION = "Batching";
-  private static final String SQL_EXPORT_SECTION = "SQL export";
   private static final String EXPORT_KEYWORD = "export";
   private static final String IMPORT_KEYWORD = "import";
   private static final String CSV_KEYWORD = "csv";
@@ -127,10 +119,39 @@ final class SettingsRows {
     }
   }
 
+  /** Context passed to a row's control builder. */
+  record Context<T>(
+      SettingsWindow window, State state, Row<T> row, T value, Consumer<T> write, El reset) {}
+
   /** How a row's control is built from its current value and change handler. */
   @FunctionalInterface
   interface Control<T> {
-    El build(SettingsWindow window, State s, Row<T> row, T value, Consumer<T> write, El reset);
+    El build(Context<T> ctx);
+  }
+
+  /** Helper for registering {@link Settings}-backed rows in one page section. */
+  private record Section(List<Row<?>> rows, SettingsWindow.Page page, String name) {
+    <T> void add(
+        String title,
+        String description,
+        List<String> keywords,
+        Function<Settings, T> getter,
+        BiFunction<Settings, T, Settings> wither,
+        Control<T> control) {
+      T fallback = getter.apply(Settings.DEFAULT);
+      rows.add(new Row<>(
+          page,
+          name,
+          title,
+          description,
+          keywords,
+          s -> getter.apply(s.settings),
+          (s, v) -> s.choose(wither.apply(s.settings, v)),
+          s -> Objects.equals(getter.apply(s.settings), fallback),
+          s -> s.choose(wither.apply(s.settings, fallback)),
+          settings -> wither.apply(settings, fallback),
+          control));
+    }
   }
 
   /**
@@ -158,7 +179,7 @@ final class SettingsRows {
           ? null
           : Button.icon(GHOST, Symbol.ARROW_UNDO, "Reset " + title, resetAction).key("reset");
       Consumer<T> writer = locked ? null : next -> write.accept(s, next);
-      return control.build(window, s, this, value, writer, resetButton);
+      return control.build(new Context<>(window, s, this, value, writer, resetButton));
     }
 
     boolean matches(List<String> tokens) {
@@ -194,15 +215,14 @@ final class SettingsRows {
   }
 
   private static void addGeneralAndAppearance(List<Row<?>> rows) {
-    rows.add(setting(
-        SettingsWindow.Page.GENERAL,
-        "Updates",
+    var updates = new Section(rows, SettingsWindow.Page.GENERAL, "Updates");
+    updates.add(
         "Check for updates at start",
         "Look for a newer release each time HooriDB starts",
         List.of("updates", "startup", "release", "check", "github"),
         Settings::checkForUpdates,
         Settings::withCheckForUpdates,
-        SettingsRows::toggleRow));
+        SettingsRows::toggleRow);
     rows.add(new Row<>(
         SettingsWindow.Page.GENERAL,
         "Updates",
@@ -218,9 +238,8 @@ final class SettingsRows {
             List.of(Channel.STABLE, Channel.NIGHTLY),
             c -> c == Channel.NIGHTLY ? "Nightly" : "Stable")));
 
-    rows.add(setting(
-        SettingsWindow.Page.APPEARANCE,
-        "Colors",
+    var colors = new Section(rows, SettingsWindow.Page.APPEARANCE, "Colors");
+    colors.add(
         "Theme",
         "System follows the operating system's light or dark setting",
         List.of("theme", "look", "light", "dark", "system", "scheme", "appearance"),
@@ -228,43 +247,39 @@ final class SettingsRows {
         Settings::withLook,
         segmentedRow(
             List.of(Settings.Look.SYSTEM, Settings.Look.LIGHT, Settings.Look.DARK),
-            SettingsRows::lookLabel)));
-    rows.add(setting(
-        SettingsWindow.Page.APPEARANCE,
-        "Colors",
+            SettingsRows::lookLabel));
+    colors.add(
         "Accent",
         "Buttons, switches and selections",
         List.of("accent", "color", "hue", "theme"),
         Settings::accent,
         Settings::withAccent,
-        SettingsRows::accentRow));
-    rows.add(setting(
-        SettingsWindow.Page.APPEARANCE,
-        "Layout",
-        "Row density",
-        "Space between the rows of trees and grids",
-        List.of("density", "spacing", "compact", "comfortable", "rows", "height"),
-        Settings::density,
-        Settings::withDensity,
-        segmentedRow(
-            List.of(
-                Settings.Density.COMPACT, Settings.Density.DEFAULT, Settings.Density.COMFORTABLE),
-            SettingsRows::densityLabel)));
+        SettingsRows::accentRow);
+    new Section(rows, SettingsWindow.Page.APPEARANCE, "Layout")
+        .add(
+            "Row density",
+            "Space between the rows of trees and grids",
+            List.of("density", "spacing", "compact", "comfortable", "rows", "height"),
+            Settings::density,
+            Settings::withDensity,
+            segmentedRow(
+                List.of(
+                    Settings.Density.COMPACT,
+                    Settings.Density.DEFAULT,
+                    Settings.Density.COMFORTABLE),
+                SettingsRows::densityLabel));
   }
 
   private static void addEditorAndTypeScript(List<Row<?>> rows) {
-    rows.add(setting(
-        SettingsWindow.Page.EDITOR,
-        "Editing",
+    var editing = new Section(rows, SettingsWindow.Page.EDITOR, "Editing");
+    editing.add(
         "Highlight matching words",
         "Mark other occurrences of the word at the caret",
         List.of("highlight", "matching", "words", "occurrences", "editor", "caret"),
         Settings::highlightOccurrences,
         Settings::withHighlightOccurrences,
-        SettingsRows::toggleRow));
-    rows.add(setting(
-        SettingsWindow.Page.EDITOR,
-        "Editing",
+        SettingsRows::toggleRow);
+    editing.add(
         "SQL keywords in completions",
         "Letter case used when inserting a completed SQL keyword",
         List.of(SQL_KEYWORD, "keywords", "completions", "case", "upper", "lower", "autocomplete"),
@@ -272,86 +287,71 @@ final class SettingsRows {
         Settings::withKeywordCase,
         segmentedRow(
             List.of(Settings.KeywordCase.UPPER, Settings.KeywordCase.LOWER),
-            k -> k == Settings.KeywordCase.UPPER ? "UPPER" : "lower")));
+            k -> k == Settings.KeywordCase.UPPER ? "UPPER" : "lower"));
 
-    rows.add(setting(
-        SettingsWindow.Page.TYPESCRIPT,
-        DECLARATIONS,
+    var declarations = new Section(rows, SettingsWindow.Page.TYPESCRIPT, "Declarations");
+    declarations.add(
         "Declare as",
         "Generate TypeScript interfaces or type aliases for tables and collections",
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, "interface", "type", "alias"),
         s -> s.typeScript().form(),
         (s, v) -> s.withTypeScript(s.typeScript().withForm(v)),
-        segmentedRow(TypesTab.FORMS, TypesTab::shown)));
-    rows.add(setting(
-        SettingsWindow.Page.TYPESCRIPT,
-        DECLARATIONS,
+        segmentedRow(TypesTab.FORMS, TypesTab::shown));
+    declarations.add(
         "Export declarations",
         "Prefix generated declarations with export",
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, EXPORT_KEYWORD, "module"),
         s -> s.typeScript().export(),
         (s, v) -> s.withTypeScript(s.typeScript().withExport(v)),
-        SettingsRows::toggleRow));
-    rows.add(setting(
-        SettingsWindow.Page.TYPESCRIPT,
-        DECLARATIONS,
+        SettingsRows::toggleRow);
+    declarations.add(
         "NULL as",
         "Represent nullable columns as | null or optional properties (?)",
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, NULL_KEYWORD, "nullable", "optional", "union"),
         s -> s.typeScript().nullable(),
         (s, v) -> s.withTypeScript(s.typeScript().withNullable(v)),
-        segmentedRow(TypesTab.NULLABLES, TypesTab::shown)));
-    rows.add(setting(
-        SettingsWindow.Page.TYPESCRIPT,
-        DECLARATIONS,
+        segmentedRow(TypesTab.NULLABLES, TypesTab::shown));
+    declarations.add(
         "bigint as",
         "TypeScript type used for 64-bit integer columns",
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, "bigint", "int64", "number", STRING_KEYWORD),
         s -> s.typeScript().bigIntegers(),
         (s, v) -> s.withTypeScript(s.typeScript().withBigIntegers(v)),
-        segmentedRow(TypesTab.BIG_INTEGERS, TypesTab::shown)));
-    rows.add(setting(
-        SettingsWindow.Page.TYPESCRIPT,
-        DECLARATIONS,
+        segmentedRow(TypesTab.BIG_INTEGERS, TypesTab::shown));
+    declarations.add(
         "Decimals as",
         "TypeScript type used for fixed-point numeric and decimal columns",
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, "decimal", "numeric", "number", STRING_KEYWORD),
         s -> s.typeScript().decimals(),
         (s, v) -> s.withTypeScript(s.typeScript().withDecimals(v)),
-        segmentedRow(TypesTab.DECIMALS, TypesTab::shown)));
-    rows.add(setting(
-        SettingsWindow.Page.TYPESCRIPT,
-        DECLARATIONS,
+        segmentedRow(TypesTab.DECIMALS, TypesTab::shown));
+    declarations.add(
         "Dates as",
         "TypeScript type used for date and timestamp columns",
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, "date", "timestamp", "moment", STRING_KEYWORD),
         s -> s.typeScript().moments(),
         (s, v) -> s.withTypeScript(s.typeScript().withMoments(v)),
-        segmentedRow(TypesTab.MOMENTS, TypesTab::shown)));
-    rows.add(setting(
-        SettingsWindow.Page.TYPESCRIPT,
-        MONGODB_SECTION,
+        segmentedRow(TypesTab.MOMENTS, TypesTab::shown));
+    var mongo = new Section(rows, SettingsWindow.Page.TYPESCRIPT, "MongoDB");
+    mongo.add(
         "ObjectId as",
         "TypeScript type used for MongoDB ObjectId fields",
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, MONGODB_KEYWORD, "objectid", "bson", "id"),
         s -> s.typeScript().objectIds(),
         (s, v) -> s.withTypeScript(s.typeScript().withObjectIds(v)),
-        segmentedRow(TypesTab.OBJECT_IDS, TypesTab::shown)));
-    rows.add(setting(
-        SettingsWindow.Page.TYPESCRIPT,
-        MONGODB_SECTION,
+        segmentedRow(TypesTab.OBJECT_IDS, TypesTab::shown));
+    mongo.add(
         "Documents sample",
         "Default number of documents sampled per MongoDB collection when inferring types",
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, MONGODB_KEYWORD, "documents", "sample", "infer"),
         Settings::documentSample,
         Settings::withDocumentSample,
-        segmentedRow(Settings.DOCUMENT_SAMPLES, SettingsRows::documentSampleLabel)));
+        segmentedRow(Settings.DOCUMENT_SAMPLES, SettingsRows::documentSampleLabel));
   }
 
   private static void addDatabases(List<Row<?>> rows) {
-    rows.add(setting(
-        SettingsWindow.Page.DATABASES,
-        CONNECTIONS,
+    var connections = new Section(rows, SettingsWindow.Page.DATABASES, "Connections");
+    connections.add(
         "Connect timeout",
         "Seconds to wait when opening a connection ("
             + Settings.MIN_CONNECT_TIMEOUT_SECONDS
@@ -361,28 +361,22 @@ final class SettingsRows {
         List.of("connect", "timeout", "seconds", "network", CONNECTION_KEYWORD),
         settings -> (int) settings.connectTimeout().getSeconds(),
         (settings, seconds) -> settings.withConnectTimeout(Duration.ofSeconds(seconds)),
-        SettingsRows::timeoutRow));
-    rows.add(setting(
-        SettingsWindow.Page.DATABASES,
-        CONNECTIONS,
+        SettingsRows::timeoutRow);
+    connections.add(
         "New connections start read-only",
         "Pre-select read-only when creating a new connection",
         List.of("read-only", "readonly", "new", CONNECTION_KEYWORD, "safe"),
         Settings::newConnectionsReadOnly,
         Settings::withNewConnectionsReadOnly,
-        SettingsRows::toggleRow));
-    rows.add(setting(
-        SettingsWindow.Page.DATABASES,
-        CONNECTIONS,
+        SettingsRows::toggleRow);
+    connections.add(
         "Save new passwords in keyring",
         "Pre-select saving the password in the system keyring for new connections",
         List.of("password", "keyring", "secret", "credentials", CONNECTION_KEYWORD),
         Settings::savePasswordsInKeyring,
         Settings::withSavePasswordsInKeyring,
-        SettingsRows::toggleRow));
-    rows.add(setting(
-        SettingsWindow.Page.DATABASES,
-        CONNECTIONS,
+        SettingsRows::toggleRow);
+    connections.add(
         "Commit mode of new consoles",
         "Auto commits each statement by itself; Manual waits for Commit or Rollback",
         List.of("commit", "autocommit", "manual", "transaction", CONSOLE),
@@ -390,10 +384,8 @@ final class SettingsRows {
         Settings::withCommitMode,
         segmentedRow(
             List.of(Settings.CommitMode.AUTO, Settings.CommitMode.MANUAL),
-            m -> m == Settings.CommitMode.AUTO ? "Auto" : "Manual")));
-    rows.add(setting(
-        SettingsWindow.Page.DATABASES,
-        CONNECTIONS,
+            m -> m == Settings.CommitMode.AUTO ? "Auto" : "Manual"));
+    connections.add(
         "Open in console",
         "Append a table's SELECT to an open console on its database, or open a new console",
         List.of("open", CONSOLE, "reuse", "new", "table", "select"),
@@ -403,19 +395,16 @@ final class SettingsRows {
             List.of(Settings.OpenInConsole.REUSE, Settings.OpenInConsole.NEW),
             m -> m == Settings.OpenInConsole.REUSE
                 ? "Reuse an open console"
-                : "Always a new console")));
-    rows.add(setting(
-        SettingsWindow.Page.DATABASES,
-        DATA,
+                : "Always a new console"));
+    var data = new Section(rows, SettingsWindow.Page.DATABASES, "Data");
+    data.add(
         "Time zone of moments",
         "How timestamps with a time zone show",
         List.of("time", "zone", "timezone", "moments", "timestamp", "utc", "date"),
         Settings::timeZone,
         Settings::withTimeZone,
-        SettingsRows::timeZoneRow));
-    rows.add(setting(
-        SettingsWindow.Page.DATABASES,
-        DATA,
+        SettingsRows::timeZoneRow);
+    data.add(
         "Copy NULL as",
         "Text placed on the clipboard when copying a NULL cell",
         List.of("copy", NULL_KEYWORD, "clipboard", "empty", "backslash", "grid"),
@@ -423,10 +412,8 @@ final class SettingsRows {
         Settings::withCopyNull,
         segmentedRow(
             List.of(Settings.CopyNull.EMPTY, Settings.CopyNull.NULL, Settings.CopyNull.BACKSLASH_N),
-            SettingsRows::copyNullLabel)));
-    rows.add(setting(
-        SettingsWindow.Page.DATABASES,
-        DATA,
+            SettingsRows::copyNullLabel));
+    data.add(
         "First view of a MongoDB collection",
         "How a MongoDB collection or console result opens first",
         List.of(MONGODB_KEYWORD, "collection", "document", "view", "grid", "json", "tree"),
@@ -435,13 +422,13 @@ final class SettingsRows {
         segmentedRow(
             List.of(
                 Settings.DocumentView.GRID, Settings.DocumentView.JSON, Settings.DocumentView.TREE),
-            SettingsRows::documentViewLabel)));
+            SettingsRows::documentViewLabel));
   }
 
   private static void addImportExport(List<Row<?>> rows) {
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        DELIMITED_SECTION,
+    var delimited =
+        new Section(rows, SettingsWindow.Page.IMPORT_EXPORT, "Delimited files (CSV / TSV)");
+    delimited.add(
         "CSV delimiter",
         "Default field separator for CSV exports and imports",
         List.of(
@@ -455,28 +442,22 @@ final class SettingsRows {
             IMPORT_KEYWORD),
         s -> s.delimited().delimiter(),
         SettingsRows::withCsvDelimiter,
-        csvCharRow(Settings.CSV_DELIMITERS, SettingsRows::delimiterLabel, true)));
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        DELIMITED_SECTION,
+        csvCharRow(Settings.CSV_DELIMITERS, SettingsRows::delimiterLabel, true));
+    delimited.add(
         "Include header row",
         "First row names the columns by default in CSV and TSV files",
         List.of(CSV_KEYWORD, "tsv", "header", "columns", EXPORT_KEYWORD, IMPORT_KEYWORD),
         s -> s.delimited().header(),
         (s, v) -> s.withDelimited(s.delimited().withHeader(v)),
-        SettingsRows::toggleRow));
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        DELIMITED_SECTION,
+        SettingsRows::toggleRow);
+    delimited.add(
         "Quote character",
         "Default quote character for CSV and TSV files",
         List.of(CSV_KEYWORD, "tsv", "quote", "double", "single", EXPORT_KEYWORD, IMPORT_KEYWORD),
         s -> s.delimited().quote(),
         SettingsRows::withCsvQuote,
-        csvCharRow(Settings.CSV_QUOTES, c -> c == '"' ? "Double \"" : "Single '", false)));
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        DELIMITED_SECTION,
+        csvCharRow(Settings.CSV_QUOTES, c -> c == '"' ? "Double \"" : "Single '", false));
+    delimited.add(
         "Quoting",
         "When exported CSV and TSV values are wrapped in quotes",
         List.of(CSV_KEYWORD, "tsv", "quoting", "quotes", EXPORT_KEYWORD),
@@ -484,19 +465,15 @@ final class SettingsRows {
         (s, v) -> s.withDelimited(s.delimited().withQuoting(v)),
         segmentedRow(
             List.of(dev.hoori.db.core.file.Format.Quoting.values()),
-            q -> q == dev.hoori.db.core.file.Format.Quoting.ALL ? "Every value" : "Where needed")));
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        DELIMITED_SECTION,
+            q -> q == dev.hoori.db.core.file.Format.Quoting.ALL ? "Every value" : "Where needed"));
+    delimited.add(
         "NULL text",
         "Default text for NULL values in CSV and TSV files (empty if blank)",
         List.of(CSV_KEYWORD, "tsv", NULL_KEYWORD, "empty", EXPORT_KEYWORD, IMPORT_KEYWORD),
         s -> s.delimited().nullText(),
         (s, v) -> s.withDelimited(s.delimited().withNullText(v)),
-        SettingsRows::csvNullRow));
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        DELIMITED_SECTION,
+        SettingsRows::csvNullRow);
+    delimited.add(
         "Encoding",
         "Default character encoding for CSV and TSV files",
         List.of(
@@ -510,10 +487,8 @@ final class SettingsRows {
             IMPORT_KEYWORD),
         s -> s.delimited().encoding(),
         (s, v) -> s.withDelimited(s.delimited().withEncoding(v)),
-        SettingsRows::encodingRow));
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        DELIMITED_SECTION,
+        SettingsRows::encodingRow);
+    delimited.add(
         "Line ends",
         "Default line endings for exported CSV and TSV files",
         List.of(CSV_KEYWORD, "tsv", "line", "crlf", "lf", "newline", EXPORT_KEYWORD),
@@ -521,82 +496,69 @@ final class SettingsRows {
         (s, v) -> s.withDelimited(s.delimited().withLineEnd(v)),
         segmentedRow(
             List.of(LineEnd.CRLF, LineEnd.LF),
-            e -> e == LineEnd.CRLF ? "CRLF (Windows)" : "LF (Linux, macOS)")));
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        BATCHING_SECTION,
-        "Rows per batch",
-        "Default rows per batch for Copy tables and Import data (1–100,000)",
-        List.of("batch", "rows", "copy", "transfer", IMPORT_KEYWORD, "insert"),
-        Settings::batchSize,
-        Settings::withBatchSize,
-        SettingsRows::batchSizeRow));
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        SQL_EXPORT_SECTION,
+            e -> e == LineEnd.CRLF ? "CRLF (Windows)" : "LF (Linux, macOS)"));
+    new Section(rows, SettingsWindow.Page.IMPORT_EXPORT, "Batching")
+        .add(
+            "Rows per batch",
+            "Default rows per batch for Copy tables and Import data (1–100,000)",
+            List.of("batch", "rows", "copy", "transfer", IMPORT_KEYWORD, "insert"),
+            Settings::batchSize,
+            Settings::withBatchSize,
+            SettingsRows::batchSizeRow);
+    var sqlExport = new Section(rows, SettingsWindow.Page.IMPORT_EXPORT, "SQL export");
+    sqlExport.add(
         "Rows per INSERT",
         "Default rows per multi-row INSERT statement in SQL exports (1–100,000)",
         List.of(SQL_KEYWORD, "dump", "insert", "rows", "batch", EXPORT_KEYWORD),
         s -> s.sqlExport().rowsPerInsert(),
         (s, v) -> s.withSqlExport(s.sqlExport().withRowsPerInsert(v)),
-        SettingsRows::insertRowsRow));
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        SQL_EXPORT_SECTION,
+        SettingsRows::insertRowsRow);
+    sqlExport.add(
         "Indexes and foreign keys after rows",
         "Add indexes and foreign keys after INSERT statements by default for faster restores",
         List.of(SQL_KEYWORD, "dump", "indexes", "foreign", "keys", EXPORT_KEYWORD),
         s -> s.sqlExport().keysAfterData(),
         (s, v) -> s.withSqlExport(s.sqlExport().withKeysAfterData(v)),
-        SettingsRows::toggleRow));
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        SQL_EXPORT_SECTION,
+        SettingsRows::toggleRow);
+    sqlExport.add(
         "Drop each object first",
         "Pre-select DROP … IF EXISTS statements in Export to SQL",
         List.of(SQL_KEYWORD, "dump", "drop", EXPORT_KEYWORD),
         s -> s.sqlExport().drop(),
         (s, v) -> s.withSqlExport(s.sqlExport().withDrop(v)),
-        SettingsRows::toggleRow));
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        SQL_EXPORT_SECTION,
+        SettingsRows::toggleRow);
+    sqlExport.add(
         "Create schemas or database",
         "Pre-select CREATE SCHEMA / CREATE DATABASE in Export to SQL",
         List.of(SQL_KEYWORD, "dump", "create", "schema", "database", EXPORT_KEYWORD),
         s -> s.sqlExport().create(),
         (s, v) -> s.withSqlExport(s.sqlExport().withCreate(v)),
-        SettingsRows::toggleRow));
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        SQL_EXPORT_SECTION,
+        SettingsRows::toggleRow);
+    sqlExport.add(
         "One transaction around rows",
         "Pre-select wrapping exported rows in a single transaction",
         List.of(SQL_KEYWORD, "dump", "transaction", EXPORT_KEYWORD),
         s -> s.sqlExport().transaction(),
         (s, v) -> s.withSqlExport(s.sqlExport().withTransaction(v)),
-        SettingsRows::toggleRow));
-    rows.add(setting(
-        SettingsWindow.Page.IMPORT_EXPORT,
-        SQL_EXPORT_SECTION,
+        SettingsRows::toggleRow);
+    sqlExport.add(
         "Disable foreign key checks",
         "Pre-select FOREIGN_KEY_CHECKS = 0 on MySQL and MariaDB",
         List.of(SQL_KEYWORD, "dump", "foreign", "checks", "mysql", "mariadb", EXPORT_KEYWORD),
         s -> s.sqlExport().noForeignKeyChecks(),
         (s, v) -> s.withSqlExport(s.sqlExport().withNoForeignKeyChecks(v)),
-        SettingsRows::toggleRow));
+        SettingsRows::toggleRow);
   }
 
   private static void addHistoryAndAgents(List<Row<?>> rows) {
-    rows.add(setting(
-        SettingsWindow.Page.HISTORY_AND_LOG,
-        "Statements",
-        "Keep statement history",
-        "Remember statements run from consoles, up to 1,000 per connection",
-        List.of("history", "statements", CONSOLE, "remember", "keep"),
-        Settings::keepHistory,
-        Settings::withKeepHistory,
-        SettingsRows::toggleRow));
+    new Section(rows, SettingsWindow.Page.HISTORY_AND_LOG, "Statements")
+        .add(
+            "Keep statement history",
+            "Remember statements run from consoles, up to 1,000 per connection",
+            List.of("history", "statements", CONSOLE, "remember", "keep"),
+            Settings::keepHistory,
+            Settings::withKeepHistory,
+            SettingsRows::toggleRow);
     rows.add(new Row<>(
         SettingsWindow.Page.HISTORY_AND_LOG,
         "Statements",
@@ -609,52 +571,45 @@ final class SettingsRows {
         s -> s.statements.turn(true),
         null,
         SettingsRows::toggleRow));
-    rows.add(setting(
-        SettingsWindow.Page.HISTORY_AND_LOG,
-        "Server monitor",
-        "Interval of a new server monitor",
-        "How often a newly opened server monitor refreshes",
-        List.of("monitor", "server", "interval", "refresh", "seconds"),
-        Settings::monitorInterval,
-        Settings::withMonitorInterval,
-        segmentedRow(Settings.MONITOR_INTERVALS, seconds -> seconds + " s")));
+    new Section(rows, SettingsWindow.Page.HISTORY_AND_LOG, "Server monitor")
+        .add(
+            "Interval of a new server monitor",
+            "How often a newly opened server monitor refreshes",
+            List.of("monitor", "server", "interval", "refresh", "seconds"),
+            Settings::monitorInterval,
+            Settings::withMonitorInterval,
+            segmentedRow(Settings.MONITOR_INTERVALS, seconds -> seconds + " s"));
 
-    rows.add(setting(
-        SettingsWindow.Page.AGENTS,
-        SERVER,
+    var server = new Section(rows, SettingsWindow.Page.AGENTS, "Server");
+    server.add(
         "MCP server",
         "Accept local MCP connections on 127.0.0.1 for exposed databases",
         List.of(AGENTS_KEYWORD, "mcp", "server", "claude", "ai", "http"),
         Settings::mcpServer,
         Settings::withMcpServer,
-        SettingsRows::toggleRow));
-    rows.add(setting(
-        SettingsWindow.Page.AGENTS,
-        SERVER,
+        SettingsRows::toggleRow);
+    server.add(
         "Port",
         "Chosen free when the server first starts, then kept; Reset chooses another",
         List.of(AGENTS_KEYWORD, "mcp", "port", "localhost", "127.0.0.1"),
         Settings::mcpPort,
         Settings::withMcpPort,
-        SettingsRows::portRow));
-    rows.add(setting(
-        SettingsWindow.Page.AGENTS,
-        SERVER,
+        SettingsRows::portRow);
+    server.add(
         "Listen on all interfaces",
         "Accept connections from other hosts, as from WSL, guarded by the token alone",
         List.of(AGENTS_KEYWORD, "mcp", "wsl", "0.0.0.0", "interfaces", "network", "remote"),
         Settings::mcpAllInterfaces,
         Settings::withMcpAllInterfaces,
-        SettingsRows::toggleRow));
-    rows.add(setting(
-        SettingsWindow.Page.AGENTS,
-        "Client snippets",
-        "Add Claude Code globally",
-        "Include --scope user in the copied Claude Code command",
-        List.of(AGENTS_KEYWORD, "claude", "global", "scope", "user", "snippet", "command"),
-        Settings::claudeGlobal,
-        Settings::withClaudeGlobal,
-        SettingsRows::toggleRow));
+        SettingsRows::toggleRow);
+    new Section(rows, SettingsWindow.Page.AGENTS, "Client snippets")
+        .add(
+            "Add Claude Code globally",
+            "Include --scope user in the copied Claude Code command",
+            List.of(AGENTS_KEYWORD, "claude", "global", "scope", "user", "snippet", "command"),
+            Settings::claudeGlobal,
+            Settings::withClaudeGlobal,
+            SettingsRows::toggleRow);
   }
 
   private static Settings withCsvDelimiter(Settings s, char delimiter) {
@@ -669,30 +624,6 @@ final class SettingsRows {
     return s.withDelimited(d.withNullText(nextNull).withQuote(quote));
   }
 
-  private static <T> Row<T> setting(
-      SettingsWindow.Page page,
-      String section,
-      String title,
-      String description,
-      List<String> keywords,
-      Function<Settings, T> getter,
-      BiFunction<Settings, T, Settings> wither,
-      Control<T> control) {
-    T fallback = getter.apply(Settings.DEFAULT);
-    return new Row<>(
-        page,
-        section,
-        title,
-        description,
-        keywords,
-        s -> getter.apply(s.settings),
-        (s, v) -> s.choose(wither.apply(s.settings, v)),
-        s -> Objects.equals(getter.apply(s.settings), fallback),
-        s -> s.choose(wither.apply(s.settings, fallback)),
-        settings -> wither.apply(settings, fallback),
-        control);
-  }
-
   private static El withReset(El reset, El control) {
     Theme t = Theme.CURRENT.get();
     return row()
@@ -701,50 +632,37 @@ final class SettingsRows {
         .children(reset, control.key("control"));
   }
 
-  private static El toggleRow(
-      SettingsWindow window,
-      State s,
-      Row<Boolean> row,
-      Boolean value,
-      Consumer<Boolean> write,
-      El reset) {
-    boolean on = Boolean.TRUE.equals(value);
-    El control = toggle(on, write == null ? null : () -> write.accept(!on)).label(row.title());
-    return Group.row(row.title(), row.description(), withReset(reset, control));
+  private static El toggleRow(Context<Boolean> ctx) {
+    boolean on = Boolean.TRUE.equals(ctx.value());
+    var write = ctx.write();
+    El control = toggle(on, write == null ? null : () -> write.accept(!on))
+        .label(ctx.row().title());
+    return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), control));
   }
 
   private static <T> Control<T> segmentedRow(List<T> values, Function<T, String> text) {
-    return (window, s, row, value, write, reset) -> {
-      El control = segmented(values, value, text, write, LARGE).label(row.title());
-      return Group.row(row.title(), row.description(), withReset(reset, control));
+    return ctx -> {
+      El control = segmented(values, ctx.value(), text, ctx.write(), LARGE)
+          .label(ctx.row().title());
+      return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), control));
     };
   }
 
-  private static El accentRow(
-      SettingsWindow window,
-      State s,
-      Row<Color> row,
-      Color value,
-      Consumer<Color> write,
-      El reset) {
+  private static El accentRow(Context<Color> ctx) {
+    var write = ctx.write();
     El control = HuePicker.huePicker(
-            ConnectionColors.hue(value),
+            ConnectionColors.hue(ctx.value()),
             write == null ? null : hue -> write.accept(ConnectionColors.color(hue)))
-        .label(row.title());
-    return Group.row(row.title(), row.description(), withReset(reset, control));
+        .label(ctx.row().title());
+    return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), control));
   }
 
-  private static El timeoutRow(
-      SettingsWindow window,
-      State s,
-      Row<Integer> row,
-      Integer value,
-      Consumer<Integer> write,
-      El reset) {
-    var inputs = window.inputs;
-    int shown = inputs.timeoutTyped != null ? inputs.timeoutTyped : value;
+  private static El timeoutRow(Context<Integer> ctx) {
+    var inputs = ctx.window().inputs;
+    int shown = inputs.timeoutTyped != null ? inputs.timeoutTyped : ctx.value();
+    var write = ctx.write();
     El control = numberField(
-        row.title(),
+        ctx.row().title(),
         shown,
         Settings.MIN_CONNECT_TIMEOUT_SECONDS,
         Settings.MAX_CONNECT_TIMEOUT_SECONDS,
@@ -761,20 +679,15 @@ final class SettingsRows {
                 inputs.timeoutTyped = next;
               }
             });
-    return Group.row(row.title(), row.description(), withReset(reset, control));
+    return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), control));
   }
 
-  private static El batchSizeRow(
-      SettingsWindow window,
-      State s,
-      Row<Integer> row,
-      Integer value,
-      Consumer<Integer> write,
-      El reset) {
-    var inputs = window.inputs;
-    int shown = inputs.batchTyped != null ? inputs.batchTyped : value;
+  private static El batchSizeRow(Context<Integer> ctx) {
+    var inputs = ctx.window().inputs;
+    int shown = inputs.batchTyped != null ? inputs.batchTyped : ctx.value();
+    var write = ctx.write();
     El control = numberField(
-        row.title(),
+        ctx.row().title(),
         shown,
         Settings.MIN_BATCH_SIZE,
         Settings.MAX_BATCH_SIZE,
@@ -790,20 +703,15 @@ final class SettingsRows {
                 inputs.batchTyped = next;
               }
             });
-    return Group.row(row.title(), row.description(), withReset(reset, control));
+    return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), control));
   }
 
-  private static El insertRowsRow(
-      SettingsWindow window,
-      State s,
-      Row<Integer> row,
-      Integer value,
-      Consumer<Integer> write,
-      El reset) {
-    var inputs = window.inputs;
-    int shown = inputs.insertRowsTyped != null ? inputs.insertRowsTyped : value;
+  private static El insertRowsRow(Context<Integer> ctx) {
+    var inputs = ctx.window().inputs;
+    int shown = inputs.insertRowsTyped != null ? inputs.insertRowsTyped : ctx.value();
+    var write = ctx.write();
     El control = numberField(
-        row.title(),
+        ctx.row().title(),
         shown,
         Settings.MIN_BATCH_SIZE,
         Settings.MAX_BATCH_SIZE,
@@ -819,16 +727,18 @@ final class SettingsRows {
                 inputs.insertRowsTyped = next;
               }
             });
-    return Group.row(row.title(), row.description(), withReset(reset, control));
+    return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), control));
   }
 
   private static Control<Character> csvCharRow(
       List<Character> values, Function<Character, String> text, boolean isDelimiter) {
-    return (window, s, row, value, write, reset) -> {
-      Consumer<Character> onChoose =
-          write == null ? null : next -> applyCsvChar(window, s, next, isDelimiter);
-      El control = segmented(values, value, text, onChoose, LARGE).label(row.title());
-      return Group.row(row.title(), row.description(), withReset(reset, control));
+    return ctx -> {
+      Consumer<Character> onChoose = ctx.write() == null
+          ? null
+          : next -> applyCsvChar(ctx.window(), ctx.state(), next, isDelimiter);
+      El control =
+          segmented(values, ctx.value(), text, onChoose, LARGE).label(ctx.row().title());
+      return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), control));
     };
   }
 
@@ -857,18 +767,13 @@ final class SettingsRows {
     }
   }
 
-  private static El csvNullRow(
-      SettingsWindow window,
-      State s,
-      Row<String> row,
-      String value,
-      Consumer<String> write,
-      El reset) {
+  private static El csvNullRow(Context<String> ctx) {
     Theme t = Theme.CURRENT.get();
-    var inputs = window.inputs;
-    var d = s.settings.delimited();
-    String shown = inputs.csvNullTyped != null ? inputs.csvNullTyped : value;
+    var inputs = ctx.window().inputs;
+    var d = ctx.state().settings.delimited();
+    String shown = inputs.csvNullTyped != null ? inputs.csvNullTyped : ctx.value();
     boolean valid = validCsvNull(shown, d.delimiter(), d.quote());
+    var write = ctx.write();
     El field = TextField.textField(
             shown,
             "Empty",
@@ -882,12 +787,12 @@ final class SettingsRows {
                     inputs.csvNullTyped = next;
                   }
                 })
-        .label(row.title())
+        .label(ctx.row().title())
         .w(6 * t.size().control());
     if (!valid) {
       field.invalid(true).errorMessage("Cannot contain the delimiter, quote or a line break.");
     }
-    return Group.row(row.title(), row.description(), withReset(reset, field));
+    return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), field));
   }
 
   private static boolean validCsvNull(String text, char delimiter, char quote) {
@@ -897,61 +802,51 @@ final class SettingsRows {
         && text.indexOf('\n') < 0;
   }
 
-  private static El encodingRow(
-      SettingsWindow window,
-      State s,
-      Row<Encoding> row,
-      Encoding value,
-      Consumer<Encoding> write,
-      El reset) {
+  private static El encodingRow(Context<Encoding> ctx) {
     Theme t = Theme.CURRENT.get();
     El select = Select.select(
-            List.of(Encoding.values()), value, Encoding::label, window.inputs.encodingMenu, write)
-        .label(row.title())
+            List.of(Encoding.values()),
+            ctx.value(),
+            Encoding::label,
+            ctx.window().inputs.encodingMenu,
+            ctx.write())
+        .label(ctx.row().title())
         .w(6 * t.size().control());
-    return Group.row(row.title(), row.description(), withReset(reset, select));
+    return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), select));
   }
 
   // Shown, not typed: the server keeps the port it chose; Reset lets it choose a free one anew.
-  private static El portRow(
-      SettingsWindow window,
-      State s,
-      Row<Integer> row,
-      Integer value,
-      Consumer<Integer> write,
-      El reset) {
+  private static El portRow(Context<Integer> ctx) {
+    Integer value = ctx.value();
     El shown = label(Label.Variant.MONO, value == null ? "Automatic" : String.valueOf(value));
-    return Group.row(row.title(), row.description(), withReset(reset, shown));
+    return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), shown));
   }
 
-  private static El timeZoneRow(
-      SettingsWindow window,
-      State s,
-      Row<ZoneId> row,
-      ZoneId value,
-      Consumer<ZoneId> write,
-      El reset) {
+  private static El timeZoneRow(Context<ZoneId> ctx) {
     Theme t = Theme.CURRENT.get();
+    ZoneId value = ctx.value();
     var choices = zoneChoices(value);
     ZoneChoice selected = choices.stream()
         .filter(c -> Objects.equals(c.zone(), value))
         .findFirst()
         .orElse(choices.getFirst());
+    var write = ctx.write();
     El box = comboBox(
             choices,
             selected,
             ZoneChoice::label,
-            window.inputs.zoneBox,
+            ctx.window().inputs.zoneBox,
             write == null ? null : choice -> write.accept(choice.zone()))
-        .label(row.title())
+        .label(ctx.row().title())
         .w(8 * t.size().control());
-    String preview = MOMENT_FORMAT.text(SAMPLE_MOMENT.atZoneSameInstant(s.zone).toOffsetDateTime());
+    String preview =
+        MOMENT_FORMAT.text(SAMPLE_MOMENT.atZoneSameInstant(ctx.state().zone).toOffsetDateTime());
     El right = col()
         .gap(t.space().xs())
         .align(Style.Align.END)
-        .child(withReset(reset, box))
+        .child(withReset(ctx.reset(), box))
         .child(label(Label.Variant.MUTED, preview).key("timezone-preview"));
-    return Group.row(row.title(), row.description(), right);
+    return Group.row(ctx.row().title(), ctx.row().description(), right);
   }
 
   private static List<ZoneChoice> zoneChoices(ZoneId current) {

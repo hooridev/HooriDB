@@ -70,7 +70,7 @@ final class SettingsWindow {
     DATABASES(
         DATABASES_GROUP,
         Symbol.DATABASE,
-        "Databases",
+        DATABASES_GROUP,
         "Connection defaults, consoles and data display"),
     IMPORT_EXPORT(
         DATABASES_GROUP,
@@ -112,9 +112,7 @@ final class SettingsWindow {
           n++;
         }
       }
-      if (page == Page.DRIVERS && drivers) {
-        n++;
-      } else if (page == Page.AGENTS && agentsExtra) {
+      if ((page == Page.DRIVERS && drivers) || (page == Page.AGENTS && agentsExtra)) {
         n++;
       }
       return n;
@@ -479,7 +477,7 @@ final class SettingsWindow {
 
   private El groupedNav(State s) {
     var entries = new ArrayList<NavList.Entry>();
-    var targets = new ArrayList<Page>();
+    var targets = new ArrayList<NavTarget>();
     int selected = -1;
     String lastGroup = null;
     for (var p : Page.values()) {
@@ -497,15 +495,9 @@ final class SettingsWindow {
         selected = entries.size();
       }
       entries.add(item);
-      targets.add(p);
+      targets.add(new NavTarget.OfPage(p));
     }
-    return navList(entries, selected, i -> {
-          if (i >= 0 && i < targets.size() && targets.get(i) != null) {
-            select(s, targets.get(i), true);
-          }
-        })
-        .key("pages")
-        .label(TITLE);
+    return navOf(s, entries, selected, targets);
   }
 
   private static LinkedHashMap<Page, Integer> pageCounts(Hits hits) {
@@ -548,12 +540,16 @@ final class SettingsWindow {
       entries.add(NavList.item(p.icon, p.title).count(Integer.toString(entry.getValue())));
       targets.add(new NavTarget.OfPage(p));
     }
-    return navList(entries, selected, i -> selectFiltered(s, targets, i))
+    return navOf(s, entries, selected, targets);
+  }
+
+  private El navOf(State s, List<NavList.Entry> entries, int selected, List<NavTarget> targets) {
+    return navList(entries, selected, i -> selectTarget(s, targets, i))
         .key("pages")
         .label(TITLE);
   }
 
-  private void selectFiltered(State s, List<NavTarget> targets, int index) {
+  private void selectTarget(State s, List<NavTarget> targets, int index) {
     if (index < 0 || index >= targets.size() || targets.get(index) == null) {
       return;
     }
@@ -810,9 +806,10 @@ final class SettingsWindow {
     }
     if (showAll) {
       int total = hits.total();
-      return query.isBlank()
-          ? total + " modified of " + SettingsRows.ALL.size() + " settings"
-          : "Showing " + total + " matching " + (total == 1 ? "item" : "items");
+      if (query.isBlank()) {
+        return total + " modified of " + SettingsRows.ALL.size() + " settings";
+      }
+      return "Showing " + total + " matching " + (total == 1 ? "item" : "items");
     }
     if (page == Page.DRIVERS) {
       return "Drivers are downloaded from Maven Central when needed";
