@@ -30,7 +30,7 @@ running it asks for the target connection in a menu at the caret
 path and read-only note), silently re-running only when exactly one connection of that language is connected and is
 the last target, and switching targets asks via the console's existing question before ending the
 old session, clearing every result (pinned too) and resetting the database to the new target's
-default. File, Drivers… lists the versions downloaded of each kind with
+default. Settings, Drivers (also reachable via the palette as `Settings: Drivers`) lists the versions downloaded of each kind with
 their sizes, downloads one and deletes one that no open connection uses. Opening a connection in the
 tree connects and reads its databases, schemas, tables and views, and columns with their foreign
 keys and indexes (marking key columns, listing outgoing and incoming keys under a table's Foreign
@@ -316,11 +316,13 @@ placement, the sidebar's width and the statement log's open state, height and de
 (`ui-state.json`). The theme, System, Light or Dark, where System follows the
 computer's scheme, is kept in `settings.json`, read before the first frame, with the accent, the
 rows' density, whether a console marks the word at the caret, the case of SQL keywords it completes,
-whether Open in console reuses an open console
-and whether the start looks for an update. File, Settings… (Control+,, or the palette) opens or
-raises a modeless settings window over the shared state, with pages General, Appearance, Editor,
-Databases and History & log, where every change applies at once, a changed row can be reset and
-each page has Restore defaults. A console's result of a SELECT on one table that core finds
+whether Open in console reuses an open console, whether new connections save passwords in the
+keyring, TypeScript formatting and MongoDB sample defaults, CSV/TSV, batch size and SQL export
+defaults, Claude Code global scope, and whether the start looks for an update. File, Settings…
+(Control+,, or the palette) opens or raises a modeless settings window over the shared state, with
+search, modified-only filtering, back/forward history and grouped pages General, Appearance, Editor,
+TypeScript types, Databases, Import & export, Drivers, History & log and Agents, where every change
+applies at once, a changed row can be reset and each settings page has Restore defaults. A console's result of a SELECT on one table that core finds
 editable, and a SQL table's tab with a primary key, can be edited: changed cells are marked, a
 table's tab also stages new rows (with empty cells taking their server `DEFAULT`, distinct from
 `NULL`) and rows marked for deletion until committed, Revert takes back the selection or all, and
@@ -359,7 +361,7 @@ MySQL's and MariaDB's `enum` from `COLUMN_TYPE`, `unknown` for what it does not 
 JSDoc, read on a read-only session of its own and written by core's `types.TypeScript` behind a seam
 per language, in TypeScript's colors, to copy or save as a `.ts` file; its options (interface or
 type, export, NULL as `| null` or `?`, how `bigint`, decimals, dates and MongoDB's ids are written)
-apply at once and are kept per connection (`types.json`). On MongoDB, from a database's or a
+live in Settings (`settings.json`) and apply at once to open tabs. On MongoDB, from a database's or a
 collection's menu, the types of each collection are inferred by core's `types.DocumentTypes` from
 a sample of its documents (100 to 100,000 at random by `$sample`, or all), which
 `types.CollectionSample` reads in batches of 500 on the tab's own session, keeping the types and

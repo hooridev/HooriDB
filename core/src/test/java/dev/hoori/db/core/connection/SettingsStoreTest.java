@@ -8,6 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import dev.hoori.db.core.dump.Dump;
+import dev.hoori.db.core.file.Encoding;
+import dev.hoori.db.core.file.Format;
+import dev.hoori.db.core.file.LineEnd;
+import dev.hoori.db.core.types.TypeScript;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
@@ -51,7 +56,22 @@ class SettingsStoreTest {
         .withKeepHistory(false)
         .withMonitorInterval(30)
         .withMcpServer(true)
-        .withMcpPort(41234);
+        .withMcpPort(41234)
+        .withSavePasswordsInKeyring(false)
+        .withClaudeGlobal(true)
+        .withTypeScript(new TypeScript.Options(
+            TypeScript.Form.TYPE,
+            false,
+            TypeScript.Nullable.OPTIONAL,
+            TypeScript.BigIntegers.BIGINT,
+            TypeScript.Decimals.NUMBER,
+            TypeScript.Moments.DATE,
+            TypeScript.ObjectIds.OBJECT_ID))
+        .withDocumentSample(10_000)
+        .withDelimited(new Format.Delimited(
+            ';', '\'', Format.Quoting.ALL, false, "\\N", Encoding.UTF_8_BOM, LineEnd.LF))
+        .withBatchSize(500)
+        .withSqlExport(new Dump.Options(true, true, 250, true, true, false));
     store.save(changed);
     assertEquals(new SettingsStore.Loaded(changed, List.of()), new SettingsStore(folder).load());
     assertEquals("""
@@ -65,6 +85,7 @@ class SettingsStoreTest {
           "checkForUpdates" : false,
           "connectTimeoutSeconds" : 45,
           "newConnectionsReadOnly" : true,
+          "savePasswordsInKeyring" : false,
           "commitMode" : "manual",
           "openInConsole" : "new",
           "timeZone" : "Europe/Berlin",
@@ -73,7 +94,30 @@ class SettingsStoreTest {
           "keepHistory" : false,
           "monitorIntervalSeconds" : 30,
           "mcpServer" : true,
-          "mcpPort" : 41234
+          "mcpPort" : 41234,
+          "claudeGlobal" : true,
+          "typeScriptForm" : "type",
+          "typeScriptExport" : false,
+          "typeScriptNullable" : "optional",
+          "typeScriptBigIntegers" : "bigint",
+          "typeScriptDecimals" : "number",
+          "typeScriptMoments" : "date",
+          "typeScriptObjectIds" : "objectId",
+          "documentSample" : 10000,
+          "csvDelimiter" : ";",
+          "csvQuote" : "'",
+          "csvQuoting" : "all",
+          "csvHeader" : false,
+          "csvNullText" : "\\\\N",
+          "csvEncoding" : "utf8Bom",
+          "csvLineEnd" : "lf",
+          "batchSize" : 500,
+          "sqlExportDrop" : true,
+          "sqlExportCreate" : true,
+          "sqlExportRowsPerInsert" : 250,
+          "sqlExportTransaction" : true,
+          "sqlExportNoForeignKeyChecks" : true,
+          "sqlExportKeysAfterData" : false
         }""", readNormalized());
 
     var partial = Settings.DEFAULT
@@ -167,13 +211,79 @@ class SettingsStoreTest {
           "version": 1,
           "connectTimeoutSeconds": 10.0,
           "timeZone": null,
-          "monitorIntervalSeconds": 0
+          "monitorIntervalSeconds": 0,
+          "savePasswordsInKeyring": "yes",
+          "claudeGlobal": 1,
+          "typeScriptForm": "class",
+          "typeScriptExport": "no",
+          "typeScriptNullable": "undefined",
+          "typeScriptBigIntegers": "int",
+          "typeScriptDecimals": "float",
+          "typeScriptMoments": "instant",
+          "typeScriptObjectIds": "hex",
+          "documentSample": 500,
+          "csvDelimiter": "\\t",
+          "csvHeader": "true",
+          "csvQuote": "`",
+          "csvQuoting": "never",
+          "csvNullText": "a,b",
+          "csvEncoding": "latin1",
+          "csvLineEnd": "cr",
+          "batchSize": 0,
+          "sqlExportRowsPerInsert": 100001,
+          "sqlExportDrop": "yes",
+          "sqlExportCreate": 0,
+          "sqlExportTransaction": null,
+          "sqlExportNoForeignKeyChecks": [],
+          "sqlExportKeysAfterData": {}
         }
         """);
     var more = new SettingsStore(folder).load();
     assertEquals(Settings.DEFAULT, more.settings());
     assertEquals(
-        List.of("connectTimeoutSeconds", "timeZone", "monitorIntervalSeconds"), more.fellBack());
+        List.of(
+            "connectTimeoutSeconds",
+            "savePasswordsInKeyring",
+            "timeZone",
+            "monitorIntervalSeconds",
+            "claudeGlobal",
+            "typeScriptForm",
+            "typeScriptExport",
+            "typeScriptNullable",
+            "typeScriptBigIntegers",
+            "typeScriptDecimals",
+            "typeScriptMoments",
+            "typeScriptObjectIds",
+            "documentSample",
+            "csvDelimiter",
+            "csvQuote",
+            "csvQuoting",
+            "csvHeader",
+            "csvNullText",
+            "csvEncoding",
+            "csvLineEnd",
+            "batchSize",
+            "sqlExportDrop",
+            "sqlExportCreate",
+            "sqlExportRowsPerInsert",
+            "sqlExportTransaction",
+            "sqlExportNoForeignKeyChecks",
+            "sqlExportKeysAfterData"),
+        more.fellBack());
+
+    // A csvNullText valid under the default delimiter falls back when it conflicts with the stored
+    // delimiter or quote.
+    Files.writeString(folder.resolve(SettingsStore.FILE), """
+        {
+          "version": 1,
+          "csvDelimiter": ";",
+          "csvNullText": "a;b"
+        }
+        """);
+    var conflict = new SettingsStore(folder).load();
+    assertEquals(';', conflict.settings().delimited().delimiter());
+    assertEquals("", conflict.settings().delimited().nullText());
+    assertEquals(List.of("csvNullText"), conflict.fellBack());
   }
 
   @ParameterizedTest
@@ -234,6 +344,14 @@ class SettingsStoreTest {
     assertThrows(IllegalArgumentException.class, () -> Settings.DEFAULT.withMonitorInterval(3));
     assertThrows(IllegalArgumentException.class, () -> Settings.DEFAULT.withMcpPort(0));
     assertThrows(IllegalArgumentException.class, () -> Settings.DEFAULT.withMcpPort(65536));
+    assertThrows(IllegalArgumentException.class, () -> Settings.DEFAULT.withDocumentSample(500));
+    assertThrows(IllegalArgumentException.class, () -> Settings.DEFAULT.withBatchSize(0));
+    assertThrows(IllegalArgumentException.class, () -> Settings.DEFAULT.withBatchSize(100_001));
+    assertThrows(
+        IllegalArgumentException.class, () -> Settings.DEFAULT.withDelimited(Format.Delimited.TSV));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> Settings.DEFAULT.withSqlExport(Dump.Options.DEFAULT.withRowsPerInsert(100_001)));
     assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withLook(null));
     assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withAccent(null));
     assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withOpenInConsole(null));

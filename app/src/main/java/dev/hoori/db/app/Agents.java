@@ -400,9 +400,6 @@ final class Agents implements Guard.Guarded {
   private final TokenStore tokenStore;
   private final McpServer.Starter starter; // null in --script runs and default tests
 
-  /** Whether the Claude Code command adds the server for all projects ({@code --scope user}). */
-  boolean claudeGlobal;
-
   private final String serverVersion;
   Clock clock = Clock.systemUTC(); // replaceable in tests without Thread.sleep
   Duration waitBound = DEFAULT_WAIT_BOUND; // replaceable in tests for fast timeout coverage
@@ -2922,7 +2919,7 @@ final class Agents implements Guard.Guarded {
     String host =
         s.settings.mcpAllInterfaces() ? "$(ip route show default | awk '{print $3}')" : "127.0.0.1";
     return "claude mcp add --transport http "
-        + (claudeGlobal ? "--scope user " : "")
+        + (s.settings.claudeGlobal() ? "--scope user " : "")
         + "hooridb http://"
         + host
         + ":"

@@ -20,7 +20,6 @@ import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Form;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
-import com.rethinkj.ui.kit.NumberField;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Select;
@@ -93,9 +92,6 @@ final class TransferTab implements Tab, Guard.Guarded {
 
   /** What the run does with the target's tables, in the order offered. */
   static final List<Tables> TABLES = List.of(Tables.values());
-
-  /** The most rows a batch may hold here. */
-  static final int MOST_BATCH = 100_000;
 
   /** The most tables that the question before a drop names, the others counted. */
   static final int NAMED = 5;
@@ -179,7 +175,6 @@ final class TransferTab implements Tab, Guard.Guarded {
   final Menu.State allMenu = new Menu.State();
   Commit commit = Commit.TABLE;
   OnError onError = OnError.STOP;
-  int batch = Transfer.DEFAULT_BATCH;
   Work running; // the copy under way, or null
   private AtomicReference<Report> last = new AtomicReference<>(); // as the copy last told it
   Report report; // how far the copy is, or how the last ended; null before one
@@ -621,7 +616,7 @@ final class TransferTab implements Tab, Guard.Guarded {
         .map(t -> new Transfer.Copy(
             t, new Table(into, targetName(t.name()), Table.Kind.TABLE), existing(t.name())))
         .toList();
-    var transfer = new Transfer(copies, targetTables, commit, onError, batch);
+    var transfer = new Transfer(copies, targetTables, commit, onError, s.settings.batchSize());
     var targetId = target.id;
     var from = source(source.lane, provider);
     var to = target(target.lane, provider);
@@ -1310,7 +1305,6 @@ final class TransferTab implements Tab, Guard.Guarded {
   }
 
   private El optionsView() {
-    Theme t = Theme.CURRENT.get();
     var runs = running != null;
     return Form.form(
             Form.Labels.BESIDE,
@@ -1334,13 +1328,7 @@ final class TransferTab implements Tab, Guard.Guarded {
                 Segmented.segmented(
                         ON_ERRORS, onError, TransferTab::title, runs ? null : v -> onError = v)
                     .key("transfer-on-error")
-                    .label("At an error")),
-            Form.field(
-                "Rows per batch",
-                NumberField.numberField(batch, 1, MOST_BATCH, 100, runs ? null : v -> batch = v)
-                    .key("transfer-batch")
-                    .label("Rows per batch")
-                    .w(6 * t.size().control())))
+                    .label("At an error")))
         .key("transfer-options");
   }
 

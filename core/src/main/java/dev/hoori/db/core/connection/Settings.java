@@ -1,5 +1,8 @@
 package dev.hoori.db.core.connection;
 
+import dev.hoori.db.core.dump.Dump;
+import dev.hoori.db.core.file.Format;
+import dev.hoori.db.core.types.TypeScript;
 import java.time.Duration;
 import java.time.ZoneId;
 import java.util.List;
@@ -18,6 +21,7 @@ public record Settings(
     boolean checkForUpdates,
     Duration connectTimeout,
     boolean newConnectionsReadOnly,
+    boolean savePasswordsInKeyring,
     CommitMode commitMode,
     OpenInConsole openInConsole,
     ZoneId timeZone,
@@ -27,13 +31,27 @@ public record Settings(
     int monitorInterval,
     boolean mcpServer,
     Integer mcpPort,
-    boolean mcpAllInterfaces) {
+    boolean mcpAllInterfaces,
+    boolean claudeGlobal,
+    TypeScript.Options typeScript,
+    int documentSample,
+    Format.Delimited delimited,
+    int batchSize,
+    Dump.Options sqlExport) {
 
   public static final int MIN_CONNECT_TIMEOUT_SECONDS = 1;
   public static final int MAX_CONNECT_TIMEOUT_SECONDS = 300;
   public static final int MIN_MCP_PORT = 1;
   public static final int MAX_MCP_PORT = 65535;
+  public static final int MIN_BATCH_SIZE = 1;
+  public static final int DEFAULT_BATCH_SIZE = 1_000;
+  public static final int MAX_BATCH_SIZE = 100_000;
   public static final List<Integer> MONITOR_INTERVALS = List.of(1, 2, 5, 10, 30);
+  /** MongoDB sample sizes for TypeScript type inference; {@code 0} means all documents. */
+  public static final List<Integer> DOCUMENT_SAMPLES = List.of(100, 1_000, 10_000, 100_000, 0);
+
+  public static final List<Character> CSV_DELIMITERS = List.of(',', ';', '|');
+  public static final List<Character> CSV_QUOTES = List.of('"', '\'');
 
   public static final Settings DEFAULT = new Settings(
       Look.SYSTEM,
@@ -44,6 +62,7 @@ public record Settings(
       true,
       Duration.ofSeconds(10),
       false,
+      true,
       CommitMode.AUTO,
       OpenInConsole.REUSE,
       null,
@@ -53,7 +72,13 @@ public record Settings(
       5,
       false,
       null,
-      false);
+      false,
+      false,
+      TypeScript.Options.DEFAULT,
+      1_000,
+      Format.Delimited.CSV,
+      DEFAULT_BATCH_SIZE,
+      Dump.Options.DEFAULT);
 
   /** Which theme the windows wear: the operating system's, light or dark. */
   public enum Look {
@@ -111,6 +136,21 @@ public record Settings(
     Objects.requireNonNull(openInConsole, "openInConsole");
     Objects.requireNonNull(copyNull, "copyNull");
     Objects.requireNonNull(documentView, "documentView");
+    Objects.requireNonNull(typeScript, "typeScript");
+    Objects.requireNonNull(delimited, "delimited");
+    Objects.requireNonNull(sqlExport, "sqlExport");
+    validateBounds(
+        connectTimeout, monitorInterval, mcpPort, documentSample, delimited, batchSize, sqlExport);
+  }
+
+  private static void validateBounds(
+      Duration connectTimeout,
+      int monitorInterval,
+      Integer mcpPort,
+      int documentSample,
+      Format.Delimited delimited,
+      int batchSize,
+      Dump.Options sqlExport) {
     if (!validConnectTimeout(connectTimeout)) {
       throw new IllegalArgumentException("connectTimeout must be whole seconds from "
           + MIN_CONNECT_TIMEOUT_SECONDS
@@ -123,6 +163,17 @@ public record Settings(
     if (mcpPort != null && !validMcpPort(mcpPort)) {
       throw new IllegalArgumentException(
           "mcpPort must be from " + MIN_MCP_PORT + " to " + MAX_MCP_PORT);
+    }
+    if (!validDocumentSample(documentSample)) {
+      throw new IllegalArgumentException("documentSample must be one of " + DOCUMENT_SAMPLES);
+    }
+    if (!CSV_DELIMITERS.contains(delimited.delimiter())
+        || !CSV_QUOTES.contains(delimited.quote())) {
+      throw new IllegalArgumentException("delimited delimiter or quote is not supported");
+    }
+    if (!validBatchSize(batchSize) || !validBatchSize(sqlExport.rowsPerInsert())) {
+      throw new IllegalArgumentException(
+          "batchSize and rowsPerInsert must be from " + MIN_BATCH_SIZE + " to " + MAX_BATCH_SIZE);
     }
   }
 
@@ -140,6 +191,14 @@ public record Settings(
     return port >= MIN_MCP_PORT && port <= MAX_MCP_PORT;
   }
 
+  public static boolean validDocumentSample(int sample) {
+    return DOCUMENT_SAMPLES.contains(sample);
+  }
+
+  public static boolean validBatchSize(int rows) {
+    return rows >= MIN_BATCH_SIZE && rows <= MAX_BATCH_SIZE;
+  }
+
   public Settings withLook(Look look) {
     return new Settings(
         look,
@@ -150,6 +209,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -159,7 +219,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withAccent(Color accent) {
@@ -172,6 +238,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -181,7 +248,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withDensity(Density density) {
@@ -194,6 +267,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -203,7 +277,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withHighlightOccurrences(boolean highlightOccurrences) {
@@ -216,6 +296,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -225,7 +306,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withKeywordCase(KeywordCase keywordCase) {
@@ -238,6 +325,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -247,7 +335,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withCheckForUpdates(boolean checkForUpdates) {
@@ -260,6 +354,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -269,7 +364,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withConnectTimeout(Duration connectTimeout) {
@@ -282,6 +383,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -291,7 +393,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withNewConnectionsReadOnly(boolean newConnectionsReadOnly) {
@@ -304,6 +412,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -313,7 +422,42 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
+  }
+
+  public Settings withSavePasswordsInKeyring(boolean savePasswordsInKeyring) {
+    return new Settings(
+        look,
+        accent,
+        density,
+        highlightOccurrences,
+        keywordCase,
+        checkForUpdates,
+        connectTimeout,
+        newConnectionsReadOnly,
+        savePasswordsInKeyring,
+        commitMode,
+        openInConsole,
+        timeZone,
+        copyNull,
+        documentView,
+        keepHistory,
+        monitorInterval,
+        mcpServer,
+        mcpPort,
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withCommitMode(CommitMode commitMode) {
@@ -326,6 +470,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -335,7 +480,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withOpenInConsole(OpenInConsole openInConsole) {
@@ -348,6 +499,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -357,7 +509,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withTimeZone(ZoneId timeZone) {
@@ -370,6 +528,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -379,7 +538,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withCopyNull(CopyNull copyNull) {
@@ -392,6 +557,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -401,7 +567,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withDocumentView(DocumentView documentView) {
@@ -414,6 +586,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -423,7 +596,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withKeepHistory(boolean keepHistory) {
@@ -436,6 +615,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -445,7 +625,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withMonitorInterval(int monitorInterval) {
@@ -458,6 +644,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -467,7 +654,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withMcpServer(boolean mcpServer) {
@@ -480,6 +673,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -489,7 +683,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withMcpPort(Integer mcpPort) {
@@ -502,6 +702,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -511,7 +712,13 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 
   public Settings withMcpAllInterfaces(boolean mcpAllInterfaces) {
@@ -524,6 +731,7 @@ public record Settings(
         checkForUpdates,
         connectTimeout,
         newConnectionsReadOnly,
+        savePasswordsInKeyring,
         commitMode,
         openInConsole,
         timeZone,
@@ -533,6 +741,186 @@ public record Settings(
         monitorInterval,
         mcpServer,
         mcpPort,
-        mcpAllInterfaces);
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
+  }
+
+  public Settings withClaudeGlobal(boolean claudeGlobal) {
+    return new Settings(
+        look,
+        accent,
+        density,
+        highlightOccurrences,
+        keywordCase,
+        checkForUpdates,
+        connectTimeout,
+        newConnectionsReadOnly,
+        savePasswordsInKeyring,
+        commitMode,
+        openInConsole,
+        timeZone,
+        copyNull,
+        documentView,
+        keepHistory,
+        monitorInterval,
+        mcpServer,
+        mcpPort,
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
+  }
+
+  public Settings withTypeScript(TypeScript.Options typeScript) {
+    return new Settings(
+        look,
+        accent,
+        density,
+        highlightOccurrences,
+        keywordCase,
+        checkForUpdates,
+        connectTimeout,
+        newConnectionsReadOnly,
+        savePasswordsInKeyring,
+        commitMode,
+        openInConsole,
+        timeZone,
+        copyNull,
+        documentView,
+        keepHistory,
+        monitorInterval,
+        mcpServer,
+        mcpPort,
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
+  }
+
+  public Settings withDocumentSample(int documentSample) {
+    return new Settings(
+        look,
+        accent,
+        density,
+        highlightOccurrences,
+        keywordCase,
+        checkForUpdates,
+        connectTimeout,
+        newConnectionsReadOnly,
+        savePasswordsInKeyring,
+        commitMode,
+        openInConsole,
+        timeZone,
+        copyNull,
+        documentView,
+        keepHistory,
+        monitorInterval,
+        mcpServer,
+        mcpPort,
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
+  }
+
+  public Settings withDelimited(Format.Delimited delimited) {
+    return new Settings(
+        look,
+        accent,
+        density,
+        highlightOccurrences,
+        keywordCase,
+        checkForUpdates,
+        connectTimeout,
+        newConnectionsReadOnly,
+        savePasswordsInKeyring,
+        commitMode,
+        openInConsole,
+        timeZone,
+        copyNull,
+        documentView,
+        keepHistory,
+        monitorInterval,
+        mcpServer,
+        mcpPort,
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
+  }
+
+  public Settings withBatchSize(int batchSize) {
+    return new Settings(
+        look,
+        accent,
+        density,
+        highlightOccurrences,
+        keywordCase,
+        checkForUpdates,
+        connectTimeout,
+        newConnectionsReadOnly,
+        savePasswordsInKeyring,
+        commitMode,
+        openInConsole,
+        timeZone,
+        copyNull,
+        documentView,
+        keepHistory,
+        monitorInterval,
+        mcpServer,
+        mcpPort,
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
+  }
+
+  public Settings withSqlExport(Dump.Options sqlExport) {
+    return new Settings(
+        look,
+        accent,
+        density,
+        highlightOccurrences,
+        keywordCase,
+        checkForUpdates,
+        connectTimeout,
+        newConnectionsReadOnly,
+        savePasswordsInKeyring,
+        commitMode,
+        openInConsole,
+        timeZone,
+        copyNull,
+        documentView,
+        keepHistory,
+        monitorInterval,
+        mcpServer,
+        mcpPort,
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
   }
 }

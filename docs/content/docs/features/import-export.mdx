@@ -31,6 +31,8 @@ A file of the same name is replaced only once the new file is complete, in one s
 
 ### Options for CSV and TSV
 
+Default values for these options are configured in **Settings > Import & export**. In the export dialog, **Quote**, **Quoting**, **NULL as**, **Encoding**, and **Line ends** are grouped under **Advanced options**.
+
 | Option        | What it does                                                                                                                                                                                            |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Delimiter** | Comma, semicolon or pipe for CSV. TSV always uses a tab.                                                                                                                                                |
@@ -76,7 +78,7 @@ Each table is read with one statement whose rows are streamed from the server an
 5. Choose how rows are written:
    - **Before**: **Keep its rows** adds to the table. **Empty the table first** deletes all its rows in the same transaction as the first rows written.
    - **Transaction**: **All rows or none** writes everything in one transaction. **Commit each batch** commits after each batch, so rows that were committed stay if the import stops or you cancel it.
-   - **Batch**: how many rows each `INSERT` writes, from 1 to 100,000 (1,000 by default).
+   - **Advanced options → Batch**: how many rows each `INSERT` writes, from 1 to 100,000 (initialized from **Settings > Import & export > Rows per batch**, 1,000 by default).
    - **On error**: **Stop at the row**, or **Skip the row and go on**.
 6. Press **Import**.
 

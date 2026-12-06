@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
-import dev.hoori.db.core.connection.TypeOptionsStore;
+import dev.hoori.db.core.connection.SettingsStore;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.types.TypeScript;
@@ -92,9 +92,10 @@ class TypesTabTest {
     var tree = c.tree("types");
     assertTrue(tree.contains("label=\"shop-prod: Types of shop.public\""), tree);
     assertTrue(tree.contains("\"2 tables and 1 view · TypeScript\""), tree);
-    // What reads documents is not offered for tables of SQL.
+    // The permanent options bar is gone; TypeScript formatting lives in Settings.
+    assertFalse(tree.contains("#types-options"), tree);
+    assertTrue(tree.contains("#types-settings"), tree);
     assertFalse(tree.contains("label=\"Documents\""), tree);
-    assertFalse(tree.contains("label=\"ObjectId as\""), tree);
     assertEquals("""
         /** Everyone who ordered. */
         export interface Customers {
@@ -132,24 +133,26 @@ class TypesTabTest {
   }
 
   @Test
-  void theOptionsApplyAtOnceAndAreKeptForTheConnection() throws Exception {
+  void theOptionsInSettingsApplyAtOnceAndAreKept() throws Exception {
     var app = types();
     c.run(
         app,
-        "press role=radio label=\"type\"\nframe\n"
-            + "press role=checkbox label=\"export\"\nframe\n"
-            + choose("NULL as", "?")
-            + choose("bigint as", "bigint")
-            + choose("Decimals as", "number")
-            + choose("Dates as", "Date")
-            + "snap options\n");
+        "press #types-settings\nframe\nadvance 1\nframe\n"
+            + "window \"Settings\"\nframe\n"
+            + "press role=radio label=\"type\"\nframe\n"
+            + "press role=switch label=\"Export declarations\"\nframe\n"
+            + "press role=radio label=\"?\"\nframe\n"
+            + "press role=radio label=\"bigint\"\nframe\n"
+            + "wheel #page-TYPESCRIPT 0 400\nframe\n"
+            + "press role=radio label=\"Date\"\nframe\n"
+            + "window main\nframe\nadvance 2\nframe\nawait\nframe\nsnap options\n");
     var text = text(app);
     assertTrue(text.contains("""
             type Orders = {
               id: bigint;
               customer_id?: number;
               placed_at?: Date;
-              total?: number;
+              total?: string;
             };
             """), text);
     assertFalse(text.contains("export"), text);
@@ -158,12 +161,12 @@ class TypesTabTest {
         false,
         TypeScript.Nullable.OPTIONAL,
         TypeScript.BigIntegers.BIGINT,
-        TypeScript.Decimals.NUMBER,
+        TypeScript.Decimals.STRING,
         TypeScript.Moments.DATE);
-    assertEquals(options, app.state().keeping.typeOptions(SHOP.id()));
-    c.run(app, SETTLE);
-    assertEquals(options, new TypeOptionsStore(dir.resolve("config")).load().get(SHOP.id()));
-    // A table's types of the same connection are written so too.
+    assertEquals(options, app.state().settings.typeScript());
+    assertEquals(
+        options, new SettingsStore(dir.resolve("config")).load().settings().typeScript());
+    // A table's types are written with the same Settings too.
     c.run(app, open("public") + SETTLE + menu("customers", TYPES) + SETTLE + "snap table\n");
     var tree = c.tree("table");
     assertTrue(tree.contains("label=\"shop-prod: Types of customers\""), tree);

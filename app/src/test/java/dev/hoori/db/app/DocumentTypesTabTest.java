@@ -176,11 +176,16 @@ class DocumentTypesTabTest {
     var app = app();
     c.run(app, menu("orders", TYPES) + SETTLE + SETTLE);
     c.run(app, choose("Documents", "100") + SETTLE + "snap hundred\n");
-    assertEquals(TypesTab.Sample.HUNDRED, tab(app).sample);
+    assertEquals(TypesTab.Sample.of(100), tab(app).sample);
     assertEquals(100, tab(app).step.read());
     assertFalse(text(app).contains("note"), text(app));
 
-    c.run(app, choose("ObjectId as", "ObjectId") + "snap ids\n");
+    c.run(
+        app,
+        "press #types-settings\nframe\nadvance 1\nframe\n"
+            + "window \"Settings\"\nframe\n"
+            + "press role=radio label=\"ObjectId\"\nframe\n"
+            + "window main\nframe\nsnap ids\n");
     assertTrue(text(app).startsWith("""
         import type { ObjectId } from "mongodb";
 
@@ -190,7 +195,7 @@ class DocumentTypesTabTest {
         """), text(app));
     assertEquals(
         dev.hoori.db.core.types.TypeScript.ObjectIds.OBJECT_ID,
-        app.state().keeping.typeOptions(DOCS.id()).objectIds());
+        app.state().settings.typeScript().objectIds());
 
     c.run(app, choose("Documents", "All") + SETTLE + SETTLE);
     assertEquals(1_200, tab(app).step.read());

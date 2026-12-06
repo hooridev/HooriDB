@@ -10,7 +10,6 @@ import java.util.UUID;
 final class Dialogs {
 
   ConnectionDialog dialog; // the connection's, null while closed
-  DriversDialog driverList; // the Drivers dialog, null while closed
   ConnectionProfile deleting; // the connection the delete dialog asks about, or null
   FolderDialog folderDialog; // a folder's name or the question before its delete; null while closed
   QueryDialog queryDialog; // a query's name, save or delete dialog; null while closed
@@ -30,7 +29,6 @@ final class Dialogs {
         || folderDialog != null
         || queryDialog != null
         || about
-        || driverList != null
         || fileRun != null && fileRun.shown()
         || export != null
         || dataExport != null

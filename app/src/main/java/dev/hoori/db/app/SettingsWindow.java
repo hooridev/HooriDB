@@ -5,380 +5,151 @@ import static com.rethinkj.ui.El.row;
 import static com.rethinkj.ui.kit.Button.Variant.GHOST;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
-import static com.rethinkj.ui.kit.ComboBox.comboBox;
 import static com.rethinkj.ui.kit.Group.group;
 import static com.rethinkj.ui.kit.Label.label;
 import static com.rethinkj.ui.kit.NavList.navList;
-import static com.rethinkj.ui.kit.NumberField.numberField;
-import static com.rethinkj.ui.kit.Section.page;
 import static com.rethinkj.ui.kit.Section.section;
-import static com.rethinkj.ui.kit.Segmented.Size.LARGE;
-import static com.rethinkj.ui.kit.Segmented.segmented;
 import static com.rethinkj.ui.kit.TitleBar.titleBar;
-import static com.rethinkj.ui.kit.Toggle.toggle;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.kit.AppIcon;
+import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
-import com.rethinkj.ui.kit.ComboBox;
-import com.rethinkj.ui.kit.Form;
-import com.rethinkj.ui.kit.Format;
+import com.rethinkj.ui.kit.Divider;
+import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Group;
-import com.rethinkj.ui.kit.HuePicker;
+import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.NavList;
 import com.rethinkj.ui.kit.Symbol;
+import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
-import com.rethinkj.ui.kit.ValueField;
+import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.window.Window;
 import com.rethinkj.ui.window.Windows;
-import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.Settings;
-import dev.hoori.db.core.update.Channel;
-import java.time.Duration;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Objects;
-import java.util.function.BiConsumer;
-import java.util.function.BiFunction;
-import java.util.function.Consumer;
-import java.util.function.Function;
-import java.util.function.Predicate;
-import java.util.function.UnaryOperator;
+import java.util.Locale;
 
 /**
  * The modeless settings window over the shared {@link State}: one at a time, opened or raised by
- * File → Settings…, Control+, or the command palette. Every setting row is declared as data ({@link
- * Row}) so that search can be added later without changing the pages, and every change applies at
- * once.
+ * File → Settings…, Control+, or the command palette. Provides live cross-page search, a
+ * modified-only filter, grouped navigation with change counts, breadcrumb and back/forward page
+ * history, and immediate apply for every setting.
  */
 final class SettingsWindow {
 
   static final String TITLE = "Settings";
-  private static final String CONNECTIONS = "Connections";
-  private static final String DATA = "Data";
-  private static final String CONSOLE = "console";
-  private static final String SERVER = "Server";
-  private static final String AGENTS_KEYWORD = "agents";
+  private static final String APPLICATION = "Application";
+  private static final String EDITOR_GROUP = "Editor & Code";
+  private static final String DATABASES_GROUP = "Databases";
+  private static final String TOOLS_GROUP = "Tools";
+  private static final String SEARCH_KEY = "settings-search";
+  private static final String DRIVERS_SEARCH_TEXT =
+      "databases drivers jdbc postgresql mariadb mysql mongodb maven central download delete versions";
+  private static final String AGENTS_EXTRA_SEARCH_TEXT =
+      "tools agents mcp authentication bearer token regenerate claude code global json snippet";
 
-  // Sample moment for the time zone preview, formatted as the grid formats moments.
-  private static final OffsetDateTime SAMPLE_MOMENT =
-      OffsetDateTime.of(2026, 6, 15, 12, 0, 0, 0, ZoneOffset.UTC);
-  private static final Format<OffsetDateTime> MOMENT_FORMAT =
-      Format.offsetDateTime(0, Format.Offset.SHORT);
-
-  // All available zone choices sorted, after System and UTC.
-  private static final List<ZoneChoice> AVAILABLE_ZONES = buildAvailableZones();
-
-  private static List<ZoneChoice> buildAvailableZones() {
-    var ids = ZoneId.getAvailableZoneIds().stream()
-        .filter(id -> !id.equals("UTC"))
-        .sorted()
-        .toList();
-    var choices = new ArrayList<ZoneChoice>(ids.size() + 1);
-    choices.add(new ZoneChoice(ZoneId.of("UTC"), "UTC"));
-    for (String id : ids) {
-      choices.add(new ZoneChoice(ZoneId.of(id), id));
-    }
-    return List.copyOf(choices);
-  }
-
-  /** The pages in the order of the navigation list. */
+  /** The pages in the order of the grouped navigation sidebar. */
   enum Page {
-    GENERAL(Symbol.SETTINGS, "General"),
-    APPEARANCE(Symbol.WINDOW, "Appearance"),
-    EDITOR(Symbol.CODE, "Editor"),
-    DATABASES(Symbol.DATABASE, "Databases"),
-    HISTORY_AND_LOG(Symbol.HISTORY, "History & log"),
-    AGENTS(Symbol.PLUG_CONNECTED, "Agents");
+    GENERAL(APPLICATION, Symbol.SETTINGS, "General", "Updates and release channel"),
+    APPEARANCE(APPLICATION, Symbol.WINDOW, "Appearance", "Theme, accent color and row density"),
+    EDITOR(EDITOR_GROUP, Symbol.CODE, "Editor", "SQL editing and completion preferences"),
+    TYPESCRIPT(
+        EDITOR_GROUP,
+        Symbol.BRACES,
+        "TypeScript types",
+        "Code style and sampling defaults for generated TypeScript"),
+    DATABASES(
+        DATABASES_GROUP,
+        Symbol.DATABASE,
+        "Databases",
+        "Connection defaults, consoles and data display"),
+    IMPORT_EXPORT(
+        DATABASES_GROUP,
+        Symbol.ARROW_EXPORT_LTR,
+        "Import & export",
+        "CSV / TSV defaults, batch sizes and SQL dump options"),
+    DRIVERS(DATABASES_GROUP, Symbol.CUBE, "Drivers", "Manage downloaded JDBC and MongoDB drivers"),
+    HISTORY_AND_LOG(
+        TOOLS_GROUP,
+        Symbol.HISTORY,
+        "History & log",
+        "Console history, statement logging and server monitor"),
+    AGENTS(
+        TOOLS_GROUP,
+        Symbol.PLUG_CONNECTED,
+        "Agents",
+        "Local MCP server, authentication and client snippets");
 
+    final String group;
     final Symbol icon;
     final String title;
+    final String subtitle;
 
-    Page(Symbol icon, String title) {
+    Page(String group, Symbol icon, String title, String subtitle) {
+      this.group = group;
       this.icon = icon;
       this.title = title;
-    }
-
-    NavList.Item item() {
-      return NavList.item(icon, title);
+      this.subtitle = subtitle;
     }
   }
 
-  /** A choice in the time zone combo box: null for the computer's own zone. */
-  private record ZoneChoice(ZoneId zone, String label) {}
+  /** Matches for the current filter across all setting rows and the two non-row pages. */
+  private record Hits(List<SettingsRows.Row<?>> rows, boolean drivers, boolean agentsExtra) {
 
-  /** How a row's control is built from its current value and change handler. */
-  @FunctionalInterface
-  private interface Control<T> {
-    El build(SettingsWindow window, State s, Row<T> row, T value, Consumer<T> write, El reset);
-  }
+    int count(Page page) {
+      int n = 0;
+      for (var row : rows) {
+        if (row.page() == page) {
+          n++;
+        }
+      }
+      if (page == Page.DRIVERS && drivers) {
+        n++;
+      } else if (page == Page.AGENTS && agentsExtra) {
+        n++;
+      }
+      return n;
+    }
 
-  /**
-   * One setting row as data: where it lives, its title and description, words to find it by, how to
-   * read, write and reset it, and whether it is at its default.
-   */
-  record Row<T>(
-      Page page,
-      String section,
-      String title,
-      String description,
-      List<String> keywords,
-      Function<State, T> read,
-      BiConsumer<State, T> write,
-      Predicate<State> isDefault,
-      Consumer<State> reset,
-      UnaryOperator<Settings> restore, // the reset as a change of the settings; null for others
-      Control<T> control) {
+    boolean has(Page page) {
+      return count(page) > 0;
+    }
 
-    El view(SettingsWindow window, State s, boolean locked) {
-      T value = read.apply(s);
-      boolean atDefault = isDefault.test(s);
-      Runnable reset = locked ? null : () -> window.resetRow(s, this);
-      El resetButton = atDefault
-          ? null
-          : Button.icon(GHOST, Symbol.ARROW_UNDO, "Reset " + title, reset).key("reset");
-      Consumer<T> writer = locked ? null : next -> write.accept(s, next);
-      return control.build(window, s, this, value, writer, resetButton);
+    int total() {
+      return rows.size() + (drivers ? 1 : 0) + (agentsExtra ? 1 : 0);
+    }
+
+    List<SettingsRows.Row<?>> rowsOf(Page page) {
+      return rows.stream().filter(r -> r.page() == page).toList();
     }
   }
 
-  static final List<Row<?>> ROWS = List.of(
-      // General
-      setting(
-          Page.GENERAL,
-          "Updates",
-          "Check for updates at start",
-          "Look for a newer release each time HooriDB starts",
-          List.of("updates", "startup", "release", "check", "github"),
-          Settings::checkForUpdates,
-          Settings::withCheckForUpdates,
-          SettingsWindow::toggleRow),
-      new Row<>(
-          Page.GENERAL,
-          "Updates",
-          "Update channel",
-          "Stable releases, or nightly builds from main",
-          List.of("updates", "channel", "stable", "nightly", "release"),
-          s -> s.updates.channel(),
-          (s, v) -> s.updates.channel(s, v),
-          s -> s.updates.channel() == s.updates.defaultChannel(),
-          s -> s.updates.channel(s, s.updates.defaultChannel()),
-          null,
-          segmentedRow(
-              List.of(Channel.STABLE, Channel.NIGHTLY),
-              c -> c == Channel.NIGHTLY ? "Nightly" : "Stable")),
-      // Appearance
-      setting(
-          Page.APPEARANCE,
-          "Colors",
-          "Theme",
-          "System follows the operating system's light or dark setting",
-          List.of("theme", "look", "light", "dark", "system", "scheme", "appearance"),
-          Settings::look,
-          Settings::withLook,
-          segmentedRow(
-              List.of(Settings.Look.SYSTEM, Settings.Look.LIGHT, Settings.Look.DARK),
-              SettingsWindow::lookLabel)),
-      setting(
-          Page.APPEARANCE,
-          "Colors",
-          "Accent",
-          "Buttons, switches and selections",
-          List.of("accent", "color", "hue", "theme"),
-          Settings::accent,
-          Settings::withAccent,
-          SettingsWindow::accentRow),
-      setting(
-          Page.APPEARANCE,
-          "Layout",
-          "Row density",
-          "Space between the rows of trees and grids",
-          List.of("density", "spacing", "compact", "comfortable", "rows", "height"),
-          Settings::density,
-          Settings::withDensity,
-          segmentedRow(
-              List.of(
-                  Settings.Density.COMPACT, Settings.Density.DEFAULT, Settings.Density.COMFORTABLE),
-              SettingsWindow::densityLabel)),
-      // Editor
-      setting(
-          Page.EDITOR,
-          "Editing",
-          "Highlight matching words",
-          "Mark other occurrences of the word at the caret",
-          List.of("highlight", "matching", "words", "occurrences", "editor", "caret"),
-          Settings::highlightOccurrences,
-          Settings::withHighlightOccurrences,
-          SettingsWindow::toggleRow),
-      setting(
-          Page.EDITOR,
-          "Editing",
-          "SQL keywords in completions",
-          "Letter case used when inserting a completed SQL keyword",
-          List.of("sql", "keywords", "completions", "case", "upper", "lower", "autocomplete"),
-          Settings::keywordCase,
-          Settings::withKeywordCase,
-          segmentedRow(
-              List.of(Settings.KeywordCase.UPPER, Settings.KeywordCase.LOWER),
-              k -> k == Settings.KeywordCase.UPPER ? "UPPER" : "lower")),
-      // Databases
-      setting(
-          Page.DATABASES,
-          CONNECTIONS,
-          "Connect timeout",
-          "Seconds to wait when opening a connection ("
-              + Settings.MIN_CONNECT_TIMEOUT_SECONDS
-              + "–"
-              + Settings.MAX_CONNECT_TIMEOUT_SECONDS
-              + ")",
-          List.of("connect", "timeout", "seconds", "network", "connection"),
-          settings -> (int) settings.connectTimeout().getSeconds(),
-          (settings, seconds) -> settings.withConnectTimeout(Duration.ofSeconds(seconds)),
-          SettingsWindow::timeoutRow),
-      setting(
-          Page.DATABASES,
-          CONNECTIONS,
-          "New connections start read-only",
-          "Pre-select read-only when creating a new connection",
-          List.of("read-only", "readonly", "new", "connection", "safe"),
-          Settings::newConnectionsReadOnly,
-          Settings::withNewConnectionsReadOnly,
-          SettingsWindow::toggleRow),
-      setting(
-          Page.DATABASES,
-          CONNECTIONS,
-          "Commit mode of new consoles",
-          "Auto commits each statement by itself; Manual waits for Commit or Rollback",
-          List.of("commit", "autocommit", "manual", "transaction", CONSOLE),
-          Settings::commitMode,
-          Settings::withCommitMode,
-          segmentedRow(
-              List.of(Settings.CommitMode.AUTO, Settings.CommitMode.MANUAL),
-              m -> m == Settings.CommitMode.AUTO ? "Auto" : "Manual")),
-      setting(
-          Page.DATABASES,
-          CONNECTIONS,
-          "Open in console",
-          "Append a table's SELECT to an open console on its database, or open a new console",
-          List.of("open", CONSOLE, "reuse", "new", "table", "select"),
-          Settings::openInConsole,
-          Settings::withOpenInConsole,
-          segmentedRow(
-              List.of(Settings.OpenInConsole.REUSE, Settings.OpenInConsole.NEW),
-              m -> m == Settings.OpenInConsole.REUSE
-                  ? "Reuse an open console"
-                  : "Always a new console")),
-      setting(
-          Page.DATABASES,
-          DATA,
-          "Time zone of moments",
-          "How timestamps with a time zone show",
-          List.of("time", "zone", "timezone", "moments", "timestamp", "utc", "date"),
-          Settings::timeZone,
-          Settings::withTimeZone,
-          SettingsWindow::timeZoneRow),
-      setting(
-          Page.DATABASES,
-          DATA,
-          "Copy NULL as",
-          "Text placed on the clipboard when copying a NULL cell",
-          List.of("copy", "null", "clipboard", "empty", "backslash", "grid"),
-          Settings::copyNull,
-          Settings::withCopyNull,
-          segmentedRow(
-              List.of(
-                  Settings.CopyNull.EMPTY, Settings.CopyNull.NULL, Settings.CopyNull.BACKSLASH_N),
-              SettingsWindow::copyNullLabel)),
-      setting(
-          Page.DATABASES,
-          DATA,
-          "First view of a MongoDB collection",
-          "How a MongoDB collection or console result opens first",
-          List.of("mongodb", "collection", "document", "view", "grid", "json", "tree"),
-          Settings::documentView,
-          Settings::withDocumentView,
-          segmentedRow(
-              List.of(
-                  Settings.DocumentView.GRID,
-                  Settings.DocumentView.JSON,
-                  Settings.DocumentView.TREE),
-              SettingsWindow::documentViewLabel)),
-      // History & log
-      setting(
-          Page.HISTORY_AND_LOG,
-          "Statements",
-          "Keep statement history",
-          "Remember statements run from consoles, up to 1,000 per connection",
-          List.of("history", "statements", CONSOLE, "remember", "keep"),
-          Settings::keepHistory,
-          Settings::withKeepHistory,
-          SettingsWindow::toggleRow),
-      new Row<>(
-          Page.HISTORY_AND_LOG,
-          "Statements",
-          "Statement log",
-          "Record statements sent to servers in the statement log",
-          List.of("statement", "log", "logging", "record", "sql"),
-          s -> s.statements.on(),
-          (s, on) -> s.statements.turn(on),
-          s -> s.statements.on(),
-          s -> s.statements.turn(true),
-          null,
-          SettingsWindow::toggleRow),
-      setting(
-          Page.HISTORY_AND_LOG,
-          "Server monitor",
-          "Interval of a new server monitor",
-          "How often a newly opened server monitor refreshes",
-          List.of("monitor", "server", "interval", "refresh", "seconds"),
-          Settings::monitorInterval,
-          Settings::withMonitorInterval,
-          segmentedRow(Settings.MONITOR_INTERVALS, seconds -> seconds + " s")),
-      // Agents
-      setting(
-          Page.AGENTS,
-          SERVER,
-          "MCP server",
-          "Accept local MCP connections on 127.0.0.1 for exposed databases",
-          List.of(AGENTS_KEYWORD, "mcp", "server", "claude", "ai", "http"),
-          Settings::mcpServer,
-          Settings::withMcpServer,
-          SettingsWindow::toggleRow),
-      setting(
-          Page.AGENTS,
-          SERVER,
-          "Port",
-          "Chosen free when the server first starts, then kept; Reset chooses another",
-          List.of(AGENTS_KEYWORD, "mcp", "port", "localhost", "127.0.0.1"),
-          Settings::mcpPort,
-          Settings::withMcpPort,
-          SettingsWindow::portRow),
-      setting(
-          Page.AGENTS,
-          SERVER,
-          "Listen on all interfaces",
-          "Accept connections from other hosts, as from WSL, guarded by the token alone",
-          List.of(AGENTS_KEYWORD, "mcp", "wsl", "0.0.0.0", "interfaces", "network", "remote"),
-          Settings::mcpAllInterfaces,
-          Settings::withMcpAllInterfaces,
-          SettingsWindow::toggleRow));
+  /** A selectable entry in the sidebar navigation list: either All results or a specific page. */
+  private sealed interface NavTarget {
+    record AllResults() implements NavTarget {}
 
+    record OfPage(Page page) implements NavTarget {}
+  }
+
+  final SettingsRows.Inputs inputs = new SettingsRows.Inputs();
   private Windows.Handle handle;
+  private App<State> windowApp;
   private Page page = Page.GENERAL;
-  private final ComboBox.State zoneBox = new ComboBox.State();
-  private final ValueField.Draft timeoutDraft = new ValueField.Draft();
-  // An out-of-range timeout typed on the way to a valid one; null while the setting's value shows.
-  private Integer timeoutTyped;
+  private String query = "";
+  private boolean modifiedOnly;
+  private boolean allResults;
+  private final List<Page> history = new ArrayList<>(List.of(Page.GENERAL));
+  private int historyIndex;
+  private DriversPanel drivers;
 
   private SettingsWindow() {}
 
@@ -392,7 +163,7 @@ final class SettingsWindow {
     var open = s.dialogs.settings;
     if (open != null && open.handle != null && open.handle.isOpen()) {
       if (initial != null) {
-        open.select(initial);
+        open.jumpTo(s, initial);
       }
       open.handle.raise();
       return;
@@ -400,51 +171,168 @@ final class SettingsWindow {
     var window = new SettingsWindow();
     if (initial != null) {
       window.page = initial;
+      window.history.set(0, initial);
     }
     s.dialogs.settings = window;
+    if (window.page == Page.DRIVERS) {
+      window.openDrivers(s);
+    }
     window.launch(s);
   }
 
+  /**
+   * Cancels active driver downloads and version reads when HooriDB exits or the window closes.
+   * Keeps the panel while a driver deletion is still running so {@link #deletingDriver()} stays
+   * accurate.
+   */
+  void closeDrivers() {
+    if (drivers != null) {
+      drivers.close();
+      if (!drivers.deleting()) {
+        drivers = null;
+      }
+    }
+  }
+
+  /** Whether a driver deletion is currently running inside the Drivers page. */
+  boolean deletingDriver() {
+    return drivers != null && drivers.deleting();
+  }
+
+  private void openDrivers(State s) {
+    if (s.guard.exiting()) {
+      return;
+    }
+    if (drivers == null) {
+      drivers = DriversPanel.open(s);
+    } else {
+      drivers.refresh(s);
+    }
+  }
+
   private void launch(State s) {
-    App<State> window = new App<>(s, this::view).provide(Theme.CURRENT, st -> st.theme);
-    window.textRendering(s.app.textRendering());
-    // The minimum width fits the widest row, the accent's swatches beside its reset button.
+    windowApp = new App<>(s, this::view).provide(Theme.CURRENT, st -> st.theme);
+    windowApp.textRendering(s.app.textRendering());
     handle = s.app
         .windows()
         .open(
             TITLE,
-            880,
-            600,
-            Window.options().frameless().minimumSize(800, 400).icon(HooriDb.ICON),
-            window);
+            980,
+            660,
+            Window.options().frameless().minimumSize(820, 440).icon(HooriDb.ICON),
+            windowApp);
+    handle.onCloseRequest(() -> {
+      if (deletingDriver()) {
+        s.tell("Wait for the driver deletion to finish.");
+        return;
+      }
+      handle.close();
+    });
     handle.onClosed(() -> {
+      closeDrivers();
       if (s.dialogs.settings == this) {
         s.dialogs.settings = null;
       }
     });
   }
 
-  private void select(Page next) {
-    if (next == page) {
+  private boolean filtering() {
+    return !query.isBlank() || modifiedOnly;
+  }
+
+  private List<String> searchTokens() {
+    var trimmed = query.trim().toLowerCase(Locale.ROOT);
+    if (trimmed.isEmpty()) {
+      return List.of();
+    }
+    return List.of(trimmed.split("\\s+"));
+  }
+
+  private void searchChanged(String next) {
+    if (next.equals(query)) {
       return;
     }
-    zoneBox.close();
-    clearDraftInputs();
+    inputs.closeMenus();
+    query = next;
+    allResults = filtering();
+  }
+
+  private void modifiedChanged(boolean on) {
+    if (on == modifiedOnly) {
+      return;
+    }
+    inputs.closeMenus();
+    modifiedOnly = on;
+    allResults = filtering();
+  }
+
+  private void clearFilters() {
+    inputs.closeMenus();
+    query = "";
+    modifiedOnly = false;
+    allResults = false;
+  }
+
+  private void jumpTo(State s, Page target) {
+    clearFilters();
+    select(s, target, true);
+  }
+
+  private void select(State s, Page next, boolean recordHistory) {
+    allResults = false;
+    if (next == page) {
+      if (next == Page.DRIVERS) {
+        openDrivers(s);
+      }
+      return;
+    }
+    inputs.closeMenus();
+    if (drivers != null) {
+      drivers.closeMenus();
+    }
+    inputs.clearDrafts();
     page = next;
+    if (next == Page.DRIVERS) {
+      openDrivers(s);
+    }
+    if (recordHistory) {
+      while (history.size() > historyIndex + 1) {
+        history.removeLast();
+      }
+      history.add(next);
+      historyIndex = history.size() - 1;
+    }
   }
 
-  private void clearDraftInputs() {
-    timeoutTyped = null;
-    timeoutDraft.clear();
+  private boolean canBack() {
+    return !allResults && historyIndex > 0;
   }
 
-  private void resetRow(State s, Row<?> row) {
-    clearDraftInputs();
+  private boolean canForward() {
+    return !allResults && historyIndex < history.size() - 1;
+  }
+
+  private void goBack(State s) {
+    if (canBack()) {
+      historyIndex--;
+      select(s, history.get(historyIndex), false);
+    }
+  }
+
+  private void goForward(State s) {
+    if (canForward()) {
+      historyIndex++;
+      select(s, history.get(historyIndex), false);
+    }
+  }
+
+  void resetRow(State s, SettingsRows.Row<?> row) {
+    inputs.clearDrafts();
     row.reset().accept(s);
   }
 
   private void restorePage(State s) {
-    clearDraftInputs();
+    inputs.clearDrafts();
     s.choose(restore(s, page));
   }
 
@@ -468,46 +356,306 @@ final class SettingsWindow {
     return next;
   }
 
+  private static List<SettingsRows.Row<?>> rowsOf(Page page) {
+    return SettingsRows.ALL.stream().filter(r -> r.page() == page).toList();
+  }
+
+  private static int changedCount(State s, Page page) {
+    int count = 0;
+    for (var row : rowsOf(page)) {
+      if (!row.isDefault().test(s)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private List<SettingsRows.Row<?>> matchedRows(State s, List<String> tokens) {
+    var result = new ArrayList<SettingsRows.Row<?>>();
+    for (var row : SettingsRows.ALL) {
+      if (modifiedOnly && row.isDefault().test(s)) {
+        continue;
+      }
+      if (row.matches(tokens)) {
+        result.add(row);
+      }
+    }
+    return result;
+  }
+
+  private static boolean matchesExtra(List<String> tokens, String text) {
+    if (tokens.isEmpty()) {
+      return false;
+    }
+    for (String token : tokens) {
+      if (!text.contains(token)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private boolean onKey(State s, Key k) {
+    if (k.modifiers() == Key.CONTROL && k.name().equals(",")) {
+      if (handle != null && handle.isOpen()) {
+        handle.raise();
+      }
+      return true;
+    }
+    if (k.modifiers() == Key.CONTROL && k.name().equals("F")) {
+      focusSearch();
+      return true;
+    }
+    if (k.modifiers() == Key.ALT && k.name().equals("ArrowLeft")) {
+      goBack(s);
+      return true;
+    }
+    if (k.modifiers() == Key.ALT && k.name().equals("ArrowRight")) {
+      goForward(s);
+      return true;
+    }
+    if (k.modifiers() == 0 && k.name().equals("Escape") && filtering()) {
+      clearFilters();
+      return true;
+    }
+    return false;
+  }
+
+  private void focusSearch() {
+    if (windowApp == null) {
+      return;
+    }
+    El field = Frame.find(windowApp.tree(), SEARCH_KEY);
+    if (field != null) {
+      windowApp.focus(field);
+    }
+  }
+
   private El view(State s) {
     Theme t = Theme.CURRENT.get();
-    El pages = navList(List.of(Page.values()), page, Page::item, this::select)
-        .key("pages")
-        .label(TITLE)
-        .grow(1);
+    var tokens = searchTokens();
+    var hits = new Hits(
+        filtering() ? matchedRows(s, tokens) : SettingsRows.ALL,
+        !modifiedOnly && matchesExtra(tokens, DRIVERS_SEARCH_TEXT),
+        !modifiedOnly && matchesExtra(tokens, AGENTS_EXTRA_SEARCH_TEXT));
     return col()
         .wFull()
         .hFull()
         .fill(t.surface().window())
-        .onKey(k -> {
-          if (k.modifiers() == Key.CONTROL && k.name().equals(",")) {
-            if (handle != null && handle.isOpen()) {
-              handle.raise();
-            }
-            return true;
-          }
-          return false;
-        })
+        .onKey(k -> onKey(s, k))
         .child(titleBar(AppIcon.appIcon(16, HooriDb.COLOR, Symbol.SETTINGS), TITLE))
         .child(row()
             .grow(1)
             .minSize(0, 0)
             .padding(0, t.space().m(), t.space().m(), t.space().m())
             .gap(t.space().m())
-            .children(
-                Card.flush(Card.inset(pages)).w(t.size().field()).shrink(0),
-                pageView(s).key("page-" + page.name()).grow(1)));
+            .children(sidebarView(s, hits), contentPane(s, hits)));
   }
 
-  private El pageView(State s) {
-    boolean locked = s.keeping.settingsLoading || s.guard.exiting();
-    var pageRows = rowsOf(page);
-    var bySection = new LinkedHashMap<String, List<Row<?>>>();
-    boolean changed = false;
-    for (var row : pageRows) {
-      bySection.computeIfAbsent(row.section(), k -> new ArrayList<>()).add(row);
-      changed |= !row.isDefault().test(s);
+  private El sidebarView(State s, Hits hits) {
+    Theme t = Theme.CURRENT.get();
+    El searchRow = row()
+        .padding(t.space().s())
+        .gap(t.space().xs())
+        .align(Style.Align.CENTER)
+        .child(TextField.searchField(query, "Search settings…", this::searchChanged)
+            .key(SEARCH_KEY)
+            .label("Search settings")
+            .grow(1))
+        .child(Tooltip.tooltip(
+            Button.toggleIcon(
+                    Symbol.FILTER, "Show modified only", modifiedOnly, this::modifiedChanged)
+                .key("settings-modified-only"),
+            "Show modified settings only"));
+    El nav = filtering() ? filteredNav(s, hits) : groupedNav(s);
+    El sidebar = col()
+        .wFull()
+        .hFull()
+        .child(searchRow)
+        .child(Divider.divider())
+        .child(nav.grow(1).minSize(0, 0));
+    return Card.flush(Card.inset(sidebar)).w(t.size().field() + t.space().xl()).shrink(0);
+  }
+
+  private El groupedNav(State s) {
+    var entries = new ArrayList<NavList.Entry>();
+    var targets = new ArrayList<Page>();
+    int selected = -1;
+    String lastGroup = null;
+    for (var p : Page.values()) {
+      if (!p.group.equals(lastGroup)) {
+        entries.add(NavList.heading(p.group));
+        targets.add(null);
+        lastGroup = p.group;
+      }
+      int changed = changedCount(s, p);
+      var item = NavList.item(p.icon, p.title);
+      if (changed > 0) {
+        item = item.count(Integer.toString(changed));
+      }
+      if (p == page) {
+        selected = entries.size();
+      }
+      entries.add(item);
+      targets.add(p);
     }
-    var parts = new ArrayList<El>(bySection.size() + 4);
+    return navList(entries, selected, i -> {
+          if (i >= 0 && i < targets.size() && targets.get(i) != null) {
+            select(s, targets.get(i), true);
+          }
+        })
+        .key("pages")
+        .label(TITLE);
+  }
+
+  private static LinkedHashMap<Page, Integer> pageCounts(Hits hits) {
+    var counts = new LinkedHashMap<Page, Integer>();
+    for (var p : Page.values()) {
+      int n = hits.count(p);
+      if (n > 0) {
+        counts.put(p, n);
+      }
+    }
+    return counts;
+  }
+
+  private El filteredNav(State s, Hits hits) {
+    Theme t = Theme.CURRENT.get();
+    var counts = pageCounts(hits);
+    if (counts.isEmpty()) {
+      return col()
+          .padding(t.space().l())
+          .align(Style.Align.CENTER)
+          .child(label(Label.Variant.MUTED, "No matching pages"));
+    }
+    var entries = new ArrayList<NavList.Entry>();
+    var targets = new ArrayList<NavTarget>();
+    Symbol allIcon = modifiedOnly && query.isBlank() ? Symbol.FILTER : Symbol.SEARCH;
+    entries.add(NavList.item(allIcon, "All results").count(Integer.toString(hits.total())));
+    targets.add(new NavTarget.AllResults());
+    int selected = allResults || !counts.containsKey(page) ? 0 : -1;
+    String lastGroup = null;
+    for (var entry : counts.entrySet()) {
+      var p = entry.getKey();
+      if (!p.group.equals(lastGroup)) {
+        entries.add(NavList.heading(p.group));
+        targets.add(null);
+        lastGroup = p.group;
+      }
+      if (!allResults && p == page) {
+        selected = entries.size();
+      }
+      entries.add(NavList.item(p.icon, p.title).count(Integer.toString(entry.getValue())));
+      targets.add(new NavTarget.OfPage(p));
+    }
+    return navList(entries, selected, i -> selectFiltered(s, targets, i))
+        .key("pages")
+        .label(TITLE);
+  }
+
+  private void selectFiltered(State s, List<NavTarget> targets, int index) {
+    if (index < 0 || index >= targets.size() || targets.get(index) == null) {
+      return;
+    }
+    switch (targets.get(index)) {
+      case NavTarget.AllResults _ -> {
+        inputs.closeMenus();
+        allResults = true;
+      }
+      case NavTarget.OfPage(var p) -> select(s, p, true);
+    }
+  }
+
+  private El contentPane(State s, Hits hits) {
+    boolean locked = s.keeping.settingsLoading || s.guard.exiting();
+    boolean showAll = filtering() && (allResults || !hits.has(page));
+    El header = headerView(s, showAll, hits);
+    El body = (showAll ? allResultsBody(s, locked, hits) : pageBody(s, locked, hits))
+        .key(showAll ? "page-search" : "page-" + page.name());
+    El footer = footerView(s, locked, showAll, hits);
+    return Card.flush(header, Divider.divider(), body, Divider.divider(), footer)
+        .key("settings-content")
+        .grow(1)
+        .minSize(0, 0);
+  }
+
+  private El headerView(State s, boolean showAll, Hits hits) {
+    Theme t = Theme.CURRENT.get();
+    El trail = showAll ? allResultsTrail(t, hits) : pageTrail(t, hits);
+    El navButtons = row()
+        .gap(t.space().xs())
+        .align(Style.Align.CENTER)
+        .child(Tooltip.tooltip(
+            Button.icon(GHOST, Symbol.ARROW_LEFT, "Back", canBack() ? () -> goBack(s) : null)
+                .key("settings-back"),
+            "Back (Alt+Left)"))
+        .child(Tooltip.tooltip(
+            Button.icon(
+                    GHOST, Symbol.ARROW_RIGHT, "Forward", canForward() ? () -> goForward(s) : null)
+                .key("settings-forward"),
+            "Forward (Alt+Right)"));
+    return row()
+        .wFull()
+        .padding(t.space().m(), t.space().xl())
+        .gap(t.space().m())
+        .align(Style.Align.CENTER)
+        .fill(t.surface().band())
+        .child(trail)
+        .child(navButtons);
+  }
+
+  private El allResultsTrail(Theme t, Hits hits) {
+    int total = hits.total();
+    String heading = query.isBlank() ? "Modified settings" : "Search results";
+    return row()
+        .gap(t.space().s())
+        .align(Style.Align.CENTER)
+        .grow(1)
+        .minSize(0, 0)
+        .child(label(Label.Variant.STRONG, heading))
+        .child(Badge.badge(matchLabel(total)));
+  }
+
+  private El pageTrail(Theme t, Hits hits) {
+    El trail = row().gap(t.space().s()).align(Style.Align.CENTER).grow(1).minSize(0, 0);
+    if (!page.group.equals(page.title)) {
+      trail
+          .child(label(Label.Variant.MUTED, page.group))
+          .child(Icon.icon(Symbol.CHEVRON_RIGHT, Icon.Variant.MUTED));
+    }
+    trail.child(label(Label.Variant.STRONG, page.title));
+    if (filtering()) {
+      trail
+          .child(Badge.badge(matchLabel(hits.count(page))))
+          .child(button(GHOST, "Show all", this::clearFilters).key("settings-show-all"));
+    }
+    return trail;
+  }
+
+  private static String matchLabel(int count) {
+    return count == 1 ? "1 match" : count + " matches";
+  }
+
+  private El pageBody(State s, boolean locked, Hits hits) {
+    Theme t = Theme.CURRENT.get();
+    var parts = new ArrayList<El>();
+    parts.add(col()
+        .gap(t.space().xs())
+        .child(label(Label.Variant.TITLE, page.title).role("heading").level(1))
+        .child(label(Label.Variant.MUTED, page.subtitle).wrapText()));
+    if (page == Page.DRIVERS) {
+      if (drivers != null) {
+        parts.addAll(drivers.sections(s, locked));
+      } else {
+        parts.add(Group.box(Skeletons.rowPlaceholder("Drivers")));
+      }
+    } else {
+      addPageContent(s, locked, hits, parts);
+    }
+    return scrollableBody(t, parts);
+  }
+
+  private void addPageContent(State s, boolean locked, Hits hits, List<El> parts) {
     if (page == Page.AGENTS && s.agents.error() != null) {
       parts.add(Callout.callout(
           Callout.Kind.DANGER,
@@ -518,20 +666,162 @@ final class SettingsWindow {
               "Try again",
               !locked && !s.agents.busy() ? () -> s.agents.retry(s) : null)));
     }
+    var pageRows = filtering() ? hits.rowsOf(page) : rowsOf(page);
+    addGroupedRows(s, locked, pageRows, parts);
+    if (page == Page.AGENTS && (!filtering() || hits.agentsExtra())) {
+      addAgentsSections(s, locked, parts);
+    }
+  }
+
+  private El allResultsBody(State s, boolean locked, Hits hits) {
+    Theme t = Theme.CURRENT.get();
+    if (hits.total() == 0) {
+      return emptySearchView();
+    }
+    var parts = new ArrayList<El>();
+    for (var p : Page.values()) {
+      if (!hits.has(p)) {
+        continue;
+      }
+      if (!parts.isEmpty()) {
+        parts.add(Divider.divider());
+      }
+      parts.add(searchPageBlock(s, locked, p, hits));
+    }
+    return scrollableBody(t, parts);
+  }
+
+  private El emptySearchView() {
+    String title =
+        query.isBlank() ? "No modified settings" : "No settings match \"" + query.trim() + "\"";
+    String desc = query.isBlank()
+        ? "Every setting is currently at its default value."
+        : "Try another keyword such as theme, timeout, csv, batch, or typescript.";
+    return col()
+        .grow(1)
+        .minSize(0, 0)
+        .center()
+        .child(EmptyState.emptyState(
+                Symbol.SEARCH,
+                title,
+                desc,
+                button(SECONDARY, "Clear filters", this::clearFilters).key("settings-empty-clear"))
+            .key("settings-empty"));
+  }
+
+  private El searchPageBlock(State s, boolean locked, Page p, Hits hits) {
+    Theme t = Theme.CURRENT.get();
+    var groupParts = new ArrayList<El>();
+    groupParts.add(searchPageHeader(s, p));
+    var pageRows = hits.rowsOf(p);
+    if (!pageRows.isEmpty()) {
+      addGroupedRows(s, locked, pageRows, groupParts);
+    }
+    if (p == Page.DRIVERS && hits.drivers()) {
+      groupParts.add(group(Group.linkRow(
+          Symbol.CUBE,
+          "Manage database drivers",
+          "View downloaded versions, download from Maven Central, or remove unused drivers",
+          "Open",
+          () -> jumpTo(s, Page.DRIVERS))));
+    }
+    if (p == Page.AGENTS && hits.agentsExtra()) {
+      groupParts.add(group(Group.linkRow(
+          Symbol.PLUG_CONNECTED,
+          "Authentication & client snippets",
+          "Copy or regenerate the bearer token and Claude Code / JSON snippets",
+          "Open",
+          () -> jumpTo(s, Page.AGENTS))));
+    }
+    return col().gap(t.space().m()).children(groupParts.toArray(El[]::new));
+  }
+
+  private El searchPageHeader(State s, Page p) {
+    Theme t = Theme.CURRENT.get();
+    El header = row()
+        .wFull()
+        .gap(t.space().s())
+        .align(Style.Align.CENTER)
+        .child(Icon.icon(p.icon, Icon.Variant.MUTED));
+    if (!p.group.equals(p.title)) {
+      header
+          .child(label(Label.Variant.MUTED, p.group))
+          .child(Icon.icon(Symbol.CHEVRON_RIGHT, Icon.Variant.MUTED));
+    }
+    return header
+        .child(label(Label.Variant.HEADING, p.title).grow(1))
+        .child(button(GHOST, "Open page", () -> jumpTo(s, p)).key("open-" + p.name()));
+  }
+
+  private void addGroupedRows(
+      State s, boolean locked, List<SettingsRows.Row<?>> rows, List<El> parts) {
+    var bySection = new LinkedHashMap<String, List<SettingsRows.Row<?>>>();
+    for (var row : rows) {
+      bySection.computeIfAbsent(row.section(), _ -> new ArrayList<>()).add(row);
+    }
     for (var entry : bySection.entrySet()) {
       El[] built = entry.getValue().stream().map(r -> r.view(this, s, locked)).toArray(El[]::new);
       parts.add(section(entry.getKey(), null, group(built)));
     }
-    if (page == Page.AGENTS) {
-      addAgentsSections(s, locked, parts);
+  }
+
+  private static El scrollableBody(Theme t, List<El> parts) {
+    return col()
+        .scroll()
+        .scrollbars(t.scrollbars())
+        .grow(1)
+        .minSize(0, 0)
+        .padding(t.space().xl())
+        .gap(t.space().xl())
+        .children(parts.toArray(El[]::new));
+  }
+
+  private El footerView(State s, boolean locked, boolean showAll, Hits hits) {
+    Theme t = Theme.CURRENT.get();
+    El status =
+        label(Label.Variant.MUTED, footerStatus(s, showAll, hits)).grow(1).ellipsis();
+    El action;
+    if (showAll) {
+      action = button(SECONDARY, "Clear filters", this::clearFilters).key("clear-filters");
+    } else if (page == Page.DRIVERS) {
+      action = null;
+    } else {
+      boolean changed = changedCount(s, page) > 0;
+      action = button(
+              SECONDARY,
+              Symbol.ARROW_UNDO,
+              "Restore defaults",
+              !locked && changed ? () -> restorePage(s) : null)
+          .key("restore-defaults");
     }
-    parts.add(Form.buttons(button(
-            SECONDARY,
-            Symbol.ARROW_UNDO,
-            "Restore defaults",
-            !locked && changed ? () -> restorePage(s) : null)
-        .key("restore-defaults")));
-    return page(page.title, parts.toArray(El[]::new));
+    return row()
+        .wFull()
+        .padding(t.space().m(), t.space().xl())
+        .gap(t.space().m())
+        .align(Style.Align.CENTER)
+        .fill(t.surface().band())
+        .child(status)
+        .child(action);
+  }
+
+  private String footerStatus(State s, boolean showAll, Hits hits) {
+    if (deletingDriver()) {
+      return "Deleting a driver… Wait for it to finish before closing Settings.";
+    }
+    if (showAll) {
+      int total = hits.total();
+      return query.isBlank()
+          ? total + " modified of " + SettingsRows.ALL.size() + " settings"
+          : "Showing " + total + " matching " + (total == 1 ? "item" : "items");
+    }
+    if (page == Page.DRIVERS) {
+      return "Drivers are downloaded from Maven Central when needed";
+    }
+    int changed = changedCount(s, page);
+    if (changed > 0) {
+      return changed + " modified on this page · Changes apply immediately";
+    }
+    return "Changes apply immediately";
   }
 
   private static void addAgentsSections(State s, boolean locked, List<El> parts) {
@@ -567,25 +857,17 @@ final class SettingsWindow {
                 s.agents.claudeCommandDisplay(s),
                 "Copy command",
                 "copy-claude-command",
-                canCopy ? () -> s.agents.copyClaudeCommand(s) : null,
-                row()
-                    .gap(t.space().s())
-                    .align(Style.Align.CENTER)
-                    .child(label("Global"))
-                    .child(toggle(s.agents.claudeGlobal, () -> s.agents.claudeGlobal ^= true)
-                        .label("Global")
-                        .key("claude-global"))),
+                canCopy ? () -> s.agents.copyClaudeCommand(s) : null),
             snippetRow(
                 "JSON configuration",
                 s.agents.jsonConfigDisplay(s),
                 "Copy JSON",
                 "copy-json-config",
-                canCopy ? () -> s.agents.copyJsonConfig(s) : null,
-                null))));
+                canCopy ? () -> s.agents.copyJsonConfig(s) : null))));
   }
 
   private static El snippetRow(
-      String title, String displayed, String copyLabel, String copyKey, Runnable onCopy, El extra) {
+      String title, String displayed, String copyLabel, String copyKey, Runnable onCopy) {
     Theme t = Theme.CURRENT.get();
     return col()
         .wFull()
@@ -596,7 +878,6 @@ final class SettingsWindow {
             .align(Style.Align.CENTER)
             .gap(t.space().m())
             .child(label(Label.Variant.STRONG, title).grow(1))
-            .children(extra == null ? new El[0] : new El[] {extra})
             .child(button(SECONDARY, Symbol.COPY, copyLabel, onCopy).key(copyKey)))
         .child(col()
             .wFull()
@@ -605,187 +886,5 @@ final class SettingsWindow {
             .fill(t.surface().band())
             .border(t.size().stroke(), t.border().subtle())
             .child(label(Label.Variant.MONO, displayed).wrapText()));
-  }
-
-  private static List<Row<?>> rowsOf(Page page) {
-    return ROWS.stream().filter(r -> r.page() == page).toList();
-  }
-
-  private static <T> Row<T> setting(
-      Page page,
-      String section,
-      String title,
-      String description,
-      List<String> keywords,
-      Function<Settings, T> getter,
-      BiFunction<Settings, T, Settings> wither,
-      Control<T> control) {
-    T fallback = getter.apply(Settings.DEFAULT);
-    return new Row<>(
-        page,
-        section,
-        title,
-        description,
-        keywords,
-        s -> getter.apply(s.settings),
-        (s, v) -> s.choose(wither.apply(s.settings, v)),
-        s -> Objects.equals(getter.apply(s.settings), fallback),
-        s -> s.choose(wither.apply(s.settings, fallback)),
-        settings -> wither.apply(settings, fallback),
-        control);
-  }
-
-  private static El withReset(El reset, El control) {
-    Theme t = Theme.CURRENT.get();
-    return row()
-        .gap(t.space().s())
-        .align(Style.Align.CENTER)
-        .children(reset, control.key("control"));
-  }
-
-  private static El toggleRow(
-      SettingsWindow window,
-      State s,
-      Row<Boolean> row,
-      Boolean value,
-      Consumer<Boolean> write,
-      El reset) {
-    boolean on = Boolean.TRUE.equals(value);
-    El control = toggle(on, write == null ? null : () -> write.accept(!on)).label(row.title());
-    return Group.row(row.title(), row.description(), withReset(reset, control));
-  }
-
-  private static <T> Control<T> segmentedRow(List<T> values, Function<T, String> text) {
-    return (window, s, row, value, write, reset) -> {
-      El control = segmented(values, value, text, write, LARGE).label(row.title());
-      return Group.row(row.title(), row.description(), withReset(reset, control));
-    };
-  }
-
-  private static El accentRow(
-      SettingsWindow window,
-      State s,
-      Row<Color> row,
-      Color value,
-      Consumer<Color> write,
-      El reset) {
-    El control = HuePicker.huePicker(
-            ConnectionColors.hue(value),
-            write == null ? null : hue -> write.accept(ConnectionColors.color(hue)))
-        .label(row.title());
-    return Group.row(row.title(), row.description(), withReset(reset, control));
-  }
-
-  private static El timeoutRow(
-      SettingsWindow window,
-      State s,
-      Row<Integer> row,
-      Integer value,
-      Consumer<Integer> write,
-      El reset) {
-    int shown = window.timeoutTyped != null ? window.timeoutTyped : value;
-    El control = numberField(
-        row.title(),
-        shown,
-        Settings.MIN_CONNECT_TIMEOUT_SECONDS,
-        Settings.MAX_CONNECT_TIMEOUT_SECONDS,
-        1,
-        window.timeoutDraft,
-        write == null
-            ? null
-            : next -> {
-              if (next >= Settings.MIN_CONNECT_TIMEOUT_SECONDS
-                  && next <= Settings.MAX_CONNECT_TIMEOUT_SECONDS) {
-                window.timeoutTyped = null;
-                write.accept(next);
-              } else {
-                window.timeoutTyped = next;
-              }
-            });
-    return Group.row(row.title(), row.description(), withReset(reset, control));
-  }
-
-  // Shown, not typed: the server keeps the port it chose; Reset lets it choose a free one anew.
-  private static El portRow(
-      SettingsWindow window,
-      State s,
-      Row<Integer> row,
-      Integer value,
-      Consumer<Integer> write,
-      El reset) {
-    El shown = label(Label.Variant.MONO, value == null ? "Automatic" : String.valueOf(value));
-    return Group.row(row.title(), row.description(), withReset(reset, shown));
-  }
-
-  private static El timeZoneRow(
-      SettingsWindow window,
-      State s,
-      Row<ZoneId> row,
-      ZoneId value,
-      Consumer<ZoneId> write,
-      El reset) {
-    Theme t = Theme.CURRENT.get();
-    var choices = zoneChoices(value);
-    ZoneChoice selected = choices.stream()
-        .filter(c -> Objects.equals(c.zone(), value))
-        .findFirst()
-        .orElse(choices.getFirst());
-    El box = comboBox(
-            choices,
-            selected,
-            ZoneChoice::label,
-            window.zoneBox,
-            write == null ? null : choice -> write.accept(choice.zone()))
-        .label(row.title())
-        .w(8 * t.size().control());
-    String preview = MOMENT_FORMAT.text(SAMPLE_MOMENT.atZoneSameInstant(s.zone).toOffsetDateTime());
-    El right = col()
-        .gap(t.space().xs())
-        .align(Style.Align.END)
-        .child(withReset(reset, box))
-        .child(label(Label.Variant.MUTED, preview).key("timezone-preview"));
-    return Group.row(row.title(), row.description(), right);
-  }
-
-  private static List<ZoneChoice> zoneChoices(ZoneId current) {
-    var list = new ArrayList<ZoneChoice>(AVAILABLE_ZONES.size() + 2);
-    list.add(new ZoneChoice(null, "System (" + ZoneId.systemDefault().getId() + ")"));
-    list.addAll(AVAILABLE_ZONES);
-    if (current != null && AVAILABLE_ZONES.stream().noneMatch(c -> current.equals(c.zone()))) {
-      list.add(2, new ZoneChoice(current, current.getId()));
-    }
-    return list;
-  }
-
-  private static String lookLabel(Settings.Look look) {
-    return switch (look) {
-      case SYSTEM -> "System";
-      case LIGHT -> "Light";
-      case DARK -> "Dark";
-    };
-  }
-
-  private static String densityLabel(Settings.Density density) {
-    return switch (density) {
-      case COMPACT -> "Compact";
-      case DEFAULT -> "Default";
-      case COMFORTABLE -> "Comfortable";
-    };
-  }
-
-  private static String copyNullLabel(Settings.CopyNull copyNull) {
-    return switch (copyNull) {
-      case EMPTY -> "Empty";
-      case NULL -> "NULL";
-      case BACKSLASH_N -> "\\N";
-    };
-  }
-
-  private static String documentViewLabel(Settings.DocumentView view) {
-    return switch (view) {
-      case GRID -> "Grid";
-      case JSON -> "JSON";
-      case TREE -> "Tree";
-    };
   }
 }

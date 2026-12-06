@@ -4,7 +4,7 @@ import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.El.row;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
-import static com.rethinkj.ui.kit.Label.label;
+import static com.rethinkj.ui.kit.Section.section;
 
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Style;
@@ -12,9 +12,8 @@ import com.rethinkj.ui.Work;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.ComboBox;
-import com.rethinkj.ui.kit.Dialog;
+import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Group;
-import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
@@ -26,11 +25,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The Drivers dialog: per kind of database the versions of its driver that are downloaded, with
- * their sizes; a download of the recommended version or a chosen one; and deleting a version that
- * no open connection uses.
+ * The Drivers page inside {@link SettingsWindow}: per kind of database the versions of its driver
+ * that are downloaded, with their sizes; a download of the recommended version or a chosen one; and
+ * deleting a version that no open connection uses.
  */
-final class DriversDialog {
+final class DriversPanel {
 
   /** How far a download is: bytes so far and in all, or -1 while that is not known. */
   record Download(String version, long done, long total) {}
@@ -66,31 +65,58 @@ final class DriversDialog {
   final List<Kind> kinds = new ArrayList<>();
   private final Button.Confirm deleteConfirm = new Button.Confirm();
 
-  private DriversDialog() {}
+  private DriversPanel() {}
 
   /** Opens it and reads what is downloaded and what the repository has, of every kind. */
-  static DriversDialog open(State s) {
-    var dialog = new DriversDialog();
+  static DriversPanel open(State s) {
+    var panel = new DriversPanel();
+    if (s.drivers == null) {
+      return panel;
+    }
     for (var provider : Provider.values()) {
       var kind = new Kind(provider);
       kind.versions.read(s);
-      dialog.kinds.add(kind);
+      panel.kinds.add(kind);
     }
-    return dialog;
+    return panel;
+  }
+
+  /** Re-reads versions for every kind that has no active download or delete. */
+  void refresh(State s) {
+    if (s.drivers == null) {
+      return;
+    }
+    for (var kind : kinds) {
+      if (kind.work == null) {
+        kind.versions.read(s);
+      }
+    }
+  }
+
+  /** Whether any driver version is currently being deleted. */
+  boolean deleting() {
+    return kinds.stream().anyMatch(k -> k.deleting != null);
   }
 
   /**
-   * Close and Escape: a download is cancelled, as it can be done again; a delete runs to its end,
-   * which gives the version free again.
+   * Closes any open combo boxes and cancels active downloads (which can be done again); a delete
+   * runs to its end, which gives the version free again.
    */
-  void close(State s) {
+  void close() {
     for (var kind : kinds) {
+      kind.box.close();
       kind.versions.close();
       if (kind.download != null) {
         cancel(kind);
       }
     }
-    s.dialogs.driverList = null;
+  }
+
+  /** Closes any open version combo boxes when switching pages inside Settings. */
+  void closeMenus() {
+    for (var kind : kinds) {
+      kind.box.close();
+    }
   }
 
   /** The version Download would download, or null while it is not known. */
@@ -201,66 +227,62 @@ final class DriversDialog {
     return Fetch.text(error, s.drivers);
   }
 
-  El view(State s) {
-    Theme t = Theme.CURRENT.get();
-    El content = col().w(ConnectionDialog.width()).gap(t.space().xl());
-    for (var kind : kinds) {
-      content.child(kind(s, kind));
+  /** Sections for every provider, or an empty state when drivers are unavailable. */
+  List<El> sections(State s, boolean locked) {
+    if (s.drivers == null) {
+      return List.of(EmptyState.emptyState(
+          Symbol.CUBE,
+          "Drivers are unavailable",
+          "Driver downloads are disabled in this run.",
+          null));
     }
-    // A delete keeps the dialog open until it ends: a new dialog would let the version go again.
-    Runnable close = () -> {
-      if (kinds.stream().noneMatch(k -> k.deleting != null)) {
-        close(s);
-      }
-    };
-    boolean deleting = kinds.stream().anyMatch(k -> k.deleting != null);
-    return Dialog.dialog(
-        "Drivers", content, List.of(button(SECONDARY, "Close", deleting ? null : close)), close);
+    var sections = new ArrayList<El>(kinds.size());
+    for (var kind : kinds) {
+      sections.add(kind(s, kind, locked));
+    }
+    return sections;
   }
 
-  private El kind(State s, Kind kind) {
-    Theme t = Theme.CURRENT.get();
+  private El kind(State s, Kind kind, boolean locked) {
     var versions = kind.versions;
     var read = versions.last;
     var rows = new ArrayList<El>();
     if (read == null && versions.failed == null) {
       rows.add(
           Group.box(Skeletons.rowPlaceholder("Reading the downloaded versions of " + kind.name())));
-    } else if (read == null) {
-      // The callout below says why.
-    } else if (read.sizes().isEmpty()) {
+    } else if (read != null && read.sizes().isEmpty()) {
       rows.add(Group.row(
           "None downloaded", "A connection downloads the version it needs, after asking.", null));
-    } else {
-      read.sizes().forEach((version, size) -> rows.add(version(s, kind, version, size)));
+    } else if (read != null) {
+      read.sizes().forEach((version, size) -> rows.add(version(s, kind, version, size, locked)));
     }
-    rows.add(kind.download != null ? downloading(kind) : downloadRow(s, kind));
-    El section = col()
-        .wFull()
-        .gap(t.space().s())
-        .child(label(Label.Variant.STRONG, kind.name()).role("heading").label(kind.name()))
-        .child(Group.group(rows.toArray(El[]::new)));
+    rows.add(kind.download != null ? downloading(kind, locked) : downloadRow(s, kind, locked));
+    var parts = new ArrayList<El>(3);
+    parts.add(Group.group(rows.toArray(El[]::new)));
     var problem = versions.failed != null ? versions.problem(s.drivers) : null;
     if (problem != null) {
-      section.child(
+      parts.add(
           Callout.callout(Callout.Kind.DANGER, kind.name() + " could not be listed", problem));
     }
     var p = kind.problem;
     if (p != null) {
-      section.child(
+      Runnable retry = locked
+          ? null
+          : () -> {
+            kind.pick = p.download();
+            download(s, kind);
+          };
+      parts.add(
           p.download() == null
               ? Callout.callout(Callout.Kind.DANGER, p.title(), p.text())
               : Callout.callout(
-                  Callout.Kind.DANGER, p.title(), p.text(), button(SECONDARY, "Try again", () -> {
-                    kind.pick = p.download();
-                    download(s, kind);
-                  })));
+                  Callout.Kind.DANGER, p.title(), p.text(), button(SECONDARY, "Try again", retry)));
     }
-    return section;
+    return section(kind.name(), null, parts.toArray(El[]::new));
   }
 
   /** A downloaded version: its size, what it is to HooriDB, and Delete. */
-  private El version(State s, Kind kind, String version, long size) {
+  private El version(State s, Kind kind, String version, long size, boolean locked) {
     var notes = new ArrayList<String>();
     notes.add(Fetch.size(size));
     if (version.equals(kind.versions.recommended())) {
@@ -279,7 +301,7 @@ final class DriversDialog {
       }
     }
     boolean deletingThis = version.equals(kind.deleting);
-    boolean free = users.isEmpty() && kind.work == null;
+    boolean free = !locked && users.isEmpty() && kind.work == null;
     return Group.row(
         version,
         String.join(", ", notes),
@@ -295,7 +317,7 @@ final class DriversDialog {
   }
 
   /** The version to download, Recommended or one of the list, and Download. */
-  private El downloadRow(State s, Kind kind) {
+  private El downloadRow(State s, Kind kind, boolean locked) {
     Theme t = Theme.CURRENT.get();
     var versions = kind.versions;
     var target = target(kind);
@@ -310,14 +332,21 @@ final class DriversDialog {
     } else {
       note = null;
     }
-    El box = ComboBox.items(versions.values(kind.pick), kind.pick, versions::item, kind.box, v -> {
-          kind.pick = v;
-          versions.date(s, v);
-        })
+    El box = ComboBox.items(
+            versions.values(kind.pick),
+            kind.pick,
+            versions::item,
+            kind.box,
+            locked
+                ? null
+                : v -> {
+                  kind.pick = v;
+                  versions.date(s, v);
+                })
         .key("version-" + kind.provider.name())
         .label(kind.name() + " version")
         .w(t.size().field());
-    boolean can = target != null && !downloaded(kind, target) && kind.work == null;
+    boolean can = !locked && target != null && !downloaded(kind, target) && kind.work == null;
     El download = button(SECONDARY, "Download", can ? () -> download(s, kind) : null)
         .label("Download " + kind.name());
     El controls = row().gap(t.space().s()).align(Style.Align.CENTER);
@@ -331,9 +360,12 @@ final class DriversDialog {
     return Group.row("Download", note, controls);
   }
 
-  private El downloading(Kind kind) {
+  private El downloading(Kind kind, boolean locked) {
     var d = kind.download;
     return Group.box(Fetch.downloading(
-        "Downloading " + kind.name() + " " + d.version(), d.done(), d.total(), () -> cancel(kind)));
+        "Downloading " + kind.name() + " " + d.version(),
+        d.done(),
+        d.total(),
+        locked ? null : () -> cancel(kind)));
   }
 }

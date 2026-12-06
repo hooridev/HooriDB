@@ -15,6 +15,7 @@ import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Form;
+import com.rethinkj.ui.kit.Group;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
@@ -77,6 +78,7 @@ final class ImportDialog {
 
   Inserts.Options writing = Inserts.Options.DEFAULT;
   final ValueField.Draft batchDraft = new ValueField.Draft();
+  boolean advancedOpen;
 
   private Lane.Stoppable running;
   Inserts.Count count = Inserts.Count.NONE;
@@ -104,6 +106,8 @@ final class ImportDialog {
   static ImportDialog open(State s, UUID id, Table table) {
     var profile = s.profile(id);
     var dialog = new ImportDialog(id, table, profile != null && profile.readOnly());
+    dialog.options.apply(s.settings.delimited());
+    dialog.writing = dialog.writing.withBatch(s.settings.batchSize());
     if (dialog.readOnly) {
       return dialog;
     }
@@ -446,6 +450,7 @@ final class ImportDialog {
       content.child(label("Columns of " + table.name()));
       content.child(Form.form(Form.Labels.BESIDE, labels, mapped));
       content.child(Form.form(Form.Labels.BESIDE, labels, written));
+      content.child(advancedWriting(busy));
     }
     var missing = missing();
     El start = button(PRIMARY, "Import", missing == null && !busy ? () -> start(s) : null)
@@ -664,22 +669,6 @@ final class ImportDialog {
                   busy ? null : c -> writing = writing.withCommit(c))
               .key("transaction")),
       Form.field(
-              "Batch",
-              ValueField.valueField(
-                      com.rethinkj.ui.kit.Format.INTEGER,
-                      writing.batch(),
-                      batchDraft,
-                      busy
-                          ? null
-                          : (Integer n) -> {
-                            if (n != null && n >= 1 && n <= 100_000) {
-                              writing = writing.withBatch(n);
-                            }
-                          })
-                  .key("batch")
-                  .label("Batch"))
-          .help("Rows of each INSERT, from 1 to 100,000."),
-      Form.field(
           "On error",
           Radio.radioGroup(
                   List.of(Inserts.OnError.values()),
@@ -688,6 +677,35 @@ final class ImportDialog {
                   busy ? null : e -> writing = writing.withOnError(e))
               .key("on-error"))
     };
+  }
+
+  private El advancedWriting(boolean busy) {
+    String summary = String.format(Locale.US, "%,d rows per INSERT", writing.batch());
+    El field = Form.form(
+        Form.Labels.BESIDE,
+        Form.field(
+                "Batch",
+                ValueField.valueField(
+                        com.rethinkj.ui.kit.Format.INTEGER,
+                        writing.batch(),
+                        batchDraft,
+                        busy
+                            ? null
+                            : (Integer n) -> {
+                              if (n != null && n >= 1 && n <= 100_000) {
+                                writing = writing.withBatch(n);
+                              }
+                            })
+                    .key("batch")
+                    .label("Batch"))
+            .help("Rows of each INSERT, from 1 to 100,000."));
+    return Group.group(Group.expander(
+            "Advanced options",
+            summary,
+            advancedOpen,
+            () -> advancedOpen = !advancedOpen,
+            Group.box(field))
+        .key("import-advanced"));
   }
 
   private El progress(State s, float unit) {

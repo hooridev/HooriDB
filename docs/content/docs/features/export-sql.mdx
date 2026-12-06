@@ -22,14 +22,14 @@ The dialog reads what the database or schema holds and lists it by kind, every o
 - **Structure only**: the objects without rows.
 - **Data only, of the tables**: the rows of the tables and the values of sequences.
 
-Options:
+Options (defaults are configured in **Settings > Import & export**):
 
 - **Drop each object first**: the statement that drops each object comes before the one that creates it.
 - **Create the schemas** (on MySQL and MariaDB, **Create the database**): the statements that create them come first.
-- **Indexes and foreign keys after the rows**: tables are created without them, and they are added once the rows are in, which loads faster.
 - **One transaction around the rows**: where the file is run, a failure undoes the rows it wrote.
-- **Rows per INSERT**: how many rows each `INSERT` holds.
 - **No foreign key checks** (MySQL and MariaDB): the file sets `FOREIGN_KEY_CHECKS = 0` while it runs, so rows load in any order.
+- **Advanced options → Rows per INSERT**: how many rows each `INSERT` holds.
+- **Advanced options → Indexes and foreign keys after the rows**: tables are created without them, and they are added once the rows are in, which loads faster.
 
 On MySQL and MariaDB, a view's `DEFINER` is left out, so that the view belongs to whoever runs the file.
 

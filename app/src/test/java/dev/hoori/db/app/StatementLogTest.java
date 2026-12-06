@@ -334,13 +334,23 @@ class StatementLogTest {
   @Test
   void turnedOffNothingIsLoggedAndTheChoiceIsKept() throws Exception {
     var app = ran();
-    c.run(app, "press #statement-log-on\nframe\n" + SETTLE + "snap off\n");
-    assertTrue(c.tree("off").contains("\"Logging is off\""), c.tree("off"));
+    c.run(
+        app,
+        "key , control\nframe\nwindow \"Settings\"\npress role=option label=\"History & log\"\n"
+            + "frame\npress role=switch label=\"Statement log\"\nframe\n" + SETTLE
+            + "window main\nframe\nadvance 1\nframe\nsnap off\n");
+    var off = c.tree("off");
+    assertFalse(off.contains("#statement-log-on"), "duplicate Logging toggle was removed: " + off);
+    assertTrue(off.contains("\"Logging is off\""), off);
+    assertTrue(off.contains("#statement-log-settings"), off);
     int before = app.state().statements.entries().size();
     c.run(app, open("public") + SETTLE);
     assertEquals(before, app.state().statements.entries().size());
     assertFalse(new StatementLogStore(dir.resolve("config")).enabled());
-    c.run(app, "press #statement-log-on\nframe\n" + SETTLE + open("sales") + SETTLE);
+    c.run(
+        app,
+        "window \"Settings\"\npress role=switch label=\"Statement log\"\nframe\n" + SETTLE
+            + "window main\nframe\n" + open("sales") + SETTLE);
     assertTrue(app.state().statements.entries().size() > before);
   }
 

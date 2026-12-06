@@ -133,6 +133,36 @@ public final class Dump {
         throw new IllegalArgumentException("At least one row per INSERT: " + rowsPerInsert);
       }
     }
+
+    public Options withDrop(boolean drop) {
+      return new Options(
+          drop, create, rowsPerInsert, transaction, noForeignKeyChecks, keysAfterData);
+    }
+
+    public Options withCreate(boolean create) {
+      return new Options(
+          drop, create, rowsPerInsert, transaction, noForeignKeyChecks, keysAfterData);
+    }
+
+    public Options withRowsPerInsert(int rowsPerInsert) {
+      return new Options(
+          drop, create, rowsPerInsert, transaction, noForeignKeyChecks, keysAfterData);
+    }
+
+    public Options withTransaction(boolean transaction) {
+      return new Options(
+          drop, create, rowsPerInsert, transaction, noForeignKeyChecks, keysAfterData);
+    }
+
+    public Options withNoForeignKeyChecks(boolean noForeignKeyChecks) {
+      return new Options(
+          drop, create, rowsPerInsert, transaction, noForeignKeyChecks, keysAfterData);
+    }
+
+    public Options withKeysAfterData(boolean keysAfterData) {
+      return new Options(
+          drop, create, rowsPerInsert, transaction, noForeignKeyChecks, keysAfterData);
+    }
   }
 
   /**
