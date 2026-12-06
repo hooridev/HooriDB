@@ -211,6 +211,22 @@ class ConnectionsTest {
       frame
       """;
 
+  /** Switches to the General tab of the connection dialog. */
+  static final String GENERAL_TAB = """
+      press role=tab label="General"
+      frame
+      advance 1
+      frame
+      """;
+
+  /** Switches to the Security &amp; access tab of the connection dialog. */
+  static final String SECURITY_TAB = """
+      press role=tab label="Security & access"
+      frame
+      advance 1
+      frame
+      """;
+
   /** Chooses the kind of server from the connection dialog's Type. */
   static String provider(String name) {
     return """
@@ -278,12 +294,17 @@ class ConnectionsTest {
   @Test
   void aConnectionCanBeReadOnly() throws IOException {
     App<State> app = app();
-    run(app, NEW_SHOP + provider("MongoDB") + """
+    run(
+        app,
+        NEW_SHOP + provider("MongoDB") + """
+        snap mongo-general
+        """ + SECURITY_TAB + """
         snap mongo
-        press role=checkbox label="Read-only"
+        press role=switch label="Read-only"
         frame
         snap checked
-        """ + provider("PostgreSQL") + """
+        """ + GENERAL_TAB
+            + provider("PostgreSQL") + SECURITY_TAB + """
         snap sql
         press role=button label="Save"
         frame
@@ -292,14 +313,15 @@ class ConnectionsTest {
         frame
         snap saved
         """);
+    String mongoGeneral = tree("mongo-general");
+    assertTrue(line(mongoGeneral, "#port").contains("\"27017\""), mongoGeneral);
     String mongo = tree("mongo");
-    assertTrue(line(mongo, "#port").contains("\"27017\""), mongo);
-    assertTrue(line(mongo, "role=checkbox label=\"Read-only\"").contains("checked=false"), mongo);
+    assertTrue(line(mongo, "role=switch label=\"Read-only\"").contains("checked=false"), mongo);
     String checked = tree("checked");
     assertFalse(
-        line(checked, "role=checkbox label=\"Read-only\"").contains("checked=false"), checked);
+        line(checked, "role=switch label=\"Read-only\"").contains("checked=false"), checked);
     String sql = tree("sql");
-    assertFalse(line(sql, "role=checkbox label=\"Read-only\"").contains("checked=false"), sql);
+    assertFalse(line(sql, "role=switch label=\"Read-only\"").contains("checked=false"), sql);
     assertTrue(sql.contains("The server keeps the session read-only"), sql);
     assertFalse(tree("saved").contains("role=dialog"), tree("saved"));
     var saved = stored().getFirst();
@@ -322,6 +344,9 @@ class ConnectionsTest {
         type "localhost"
         frame
         snap local
+        """ + SECURITY_TAB + """
+        snap local-tls
+        """ + GENERAL_TAB + """
         press role=textbox label="Port"
         key A control
         key Backspace
@@ -331,11 +356,17 @@ class ConnectionsTest {
         advance 1
         frame
         snap srv
-        """ + provider("PostgreSQL") + """
-        snap sql
-        """ + provider("MongoDB")
+        """ + SECURITY_TAB
             + """
+        snap srv-tls
+        """ + GENERAL_TAB + provider("PostgreSQL") + """
+        snap sql
+        """ + provider("MongoDB") + """
         snap again
+        """
+            + SECURITY_TAB + """
+        snap again-tls
+        """ + GENERAL_TAB + """
         press role=checkbox label="Servers from DNS"
         frame
         advance 1
@@ -349,18 +380,20 @@ class ConnectionsTest {
         """);
     String local = tree("local");
     assertTrue(line(local, "#port").contains("\"27017\""), local);
-    assertTrue(line(local, "#tls").contains("label=\"Off\""), local);
+    assertTrue(line(tree("local-tls"), "#tls").contains("label=\"Off\""), tree("local-tls"));
     String srv = tree("srv");
     assertFalse(srv.contains("#port"), srv);
     assertFalse(line(srv, "role=checkbox label=\"Servers from DNS\"").contains("checked=false"));
-    assertTrue(line(srv, "#tls").contains("label=\"Encrypted, any certificate\""), srv);
+    assertTrue(
+        line(tree("srv-tls"), "#tls").contains("label=\"Encrypted, any certificate\""),
+        tree("srv-tls"));
     // The port cleared before is hidden now and keeps nothing back.
     assertFalse(line(srv, "label=\"Save\"").contains("disabled"), srv);
     assertFalse(tree("sql").contains("Servers from DNS"), tree("sql"));
     assertTrue(tree("sql").contains("#port"), tree("sql"));
     String again = tree("again");
     assertTrue(line(again, "role=checkbox label=\"Servers from DNS\"").contains("checked=false"));
-    assertTrue(line(again, "#tls").contains("label=\"Off\""), again);
+    assertTrue(line(tree("again-tls"), "#tls").contains("label=\"Off\""), tree("again-tls"));
     assertFalse(tree("saved").contains("role=dialog"), tree("saved"));
     var saved = stored().getFirst();
     assertTrue(saved.srv());
@@ -427,9 +460,7 @@ class ConnectionsTest {
     // It fits, also with the checkbox at its end: no scrollbar.
     assertFalse(line(typed, "#dialog-content").contains("thumb-y"), typed);
     assertFalse(typed.contains("role=heading \"Server\""), "no headings: " + typed);
-    assertTrue(
-        line(typed, "#tls").contains("label=\"Encrypted, any certificate\""),
-        "TLS followed the host");
+    assertTrue(typed.contains("label=\"TLS unverified\""), "TLS followed the host: " + typed);
     assertTrue(line(tree("saving"), "label=\"Save\"").contains("busy"), "the keyring answers");
     assertFalse(tree.contains("role=dialog"), tree);
     assertTrue(line(tree, "role=treeitem").contains("label=\"shop-prod\""), tree);
@@ -542,11 +573,14 @@ class ConnectionsTest {
   /** TLS off is warned of only where the host would have it on: on a network, not this machine. */
   @Test
   void tlsOffIsWarnedOfOnARemoteHostOnly() throws IOException {
-    run(app(), """
+    run(
+        app(),
+        """
         press role=button label="New connection"
         frame
         advance 1
         frame
+        """ + SECURITY_TAB + """
         press role=combobox label="Encrypted, any certificate"
         frame
         advance 1
@@ -556,14 +590,19 @@ class ConnectionsTest {
         advance 1
         frame
         snap empty
+        """ + GENERAL_TAB + """
         press role=textbox label="Host"
         type "db.example.com"
         frame
+        """ + SECURITY_TAB + """
         snap remote
+        """ + GENERAL_TAB + """
         press role=textbox label="Host"
         key A control
         type "localhost"
         frame
+        """
+            + SECURITY_TAB + """
         snap local
         """);
     var warning = "warning=\"Password and data go over the network unencrypted.\"";
@@ -575,7 +614,9 @@ class ConnectionsTest {
 
   @Test
   void thePortFollowsTheProviderAndTheTlsTheHostUntilSetByHand() throws IOException {
-    run(app(), """
+    run(
+        app(),
+        """
         press role=button label="New connection"
         frame
         advance 1
@@ -590,6 +631,7 @@ class ConnectionsTest {
         press role=textbox label="Host"
         type "localhost"
         frame
+        """ + SECURITY_TAB + """
         snap local
         press role=combobox label="Off"
         frame
@@ -597,10 +639,13 @@ class ConnectionsTest {
         frame
         press role=menuitem label="Encrypted and verified"
         frame
+        """ + GENERAL_TAB
+            + """
         press role=textbox label="Host"
         key A control
         type "db.example.com"
         frame
+        """ + SECURITY_TAB + """
         snap end
         """);
     assertTrue(line(tree("mysql"), "#port").contains("\"3306\""));
@@ -627,6 +672,9 @@ class ConnectionsTest {
         await
         frame
         snap edit
+        """ + SECURITY_TAB + """
+        snap edit-tls
+        """ + GENERAL_TAB + """
         press role=textbox label="Name"
         key A control
         type "shop"
@@ -640,7 +688,7 @@ class ConnectionsTest {
     String edit = tree("edit");
     assertTrue(line(edit, "role=dialog").contains("label=\"Edit connection\""), edit);
     assertTrue(line(edit, "#host").contains("\"db.example.com\""), edit);
-    assertTrue(line(edit, "#tls").contains("label=\"Encrypted and verified\""));
+    assertTrue(line(tree("edit-tls"), "#tls").contains("label=\"Encrypted and verified\""));
     // The placeholder says that an empty field keeps it.
     assertTrue(
         line(edit, "#password").contains("placeholder=\"Unchanged, saved in the keyring\""), edit);
@@ -1295,11 +1343,15 @@ class ConnectionsTest {
     new SettingsStore(dir.resolve("config"))
         .save(Settings.DEFAULT.withNewConnectionsReadOnly(true));
     App<State> app = app();
-    run(app, ADD_CONNECTION + """
+    run(
+        app,
+        ADD_CONNECTION + """
         frame
         advance 1
         frame
+        """ + SECURITY_TAB + """
         snap created
+        """ + GENERAL_TAB + """
         press role=textbox label="Host"
         type "ro.example.com"
         frame
@@ -1308,7 +1360,8 @@ class ConnectionsTest {
         """ + SETTLE + """
         advance 1
         frame
-        """ + EDIT_SHOP + """
+        """ + EDIT_SHOP
+            + SECURITY_TAB + """
         snap edited
         key Escape
         frame
@@ -1323,10 +1376,10 @@ class ConnectionsTest {
         """ + SETTLE);
     String created = tree("created");
     assertFalse(
-        line(created, "role=checkbox label=\"Read-only\"").contains("checked=false"), created);
-    assertTrue(line(created, "role=checkbox label=\"Read-only\"").contains("checked"), created);
+        line(created, "role=switch label=\"Read-only\"").contains("checked=false"), created);
+    assertTrue(line(created, "role=switch label=\"Read-only\"").contains("checked"), created);
     String edited = tree("edited");
-    assertTrue(line(edited, "role=checkbox label=\"Read-only\"").contains("checked=false"), edited);
+    assertTrue(line(edited, "role=switch label=\"Read-only\"").contains("checked=false"), edited);
     var saved = stored();
     assertEquals(3, saved.size());
     assertFalse(saved.get(0).readOnly(), "existing stayed read-write");
@@ -1342,7 +1395,9 @@ class ConnectionsTest {
   @Test
   void aMongoDbConnectionStringPastedIntoHostFillsTheDialog() throws IOException {
     App<State> app = app();
-    run(app, """
+    run(
+        app,
+        """
         press role=button label="New connection"
         frame
         advance 1
@@ -1355,6 +1410,9 @@ class ConnectionsTest {
         advance 1
         frame
         snap srv
+        """ + SECURITY_TAB + """
+        snap srv-tls
+        """ + GENERAL_TAB + """
         press role=textbox label="Host"
         key A control
         clipboard "mongodb://bob:pw%2F2@a.example.net:27018,b.example.net:27017/shop?tls=true&tlsInsecure=true"
@@ -1363,6 +1421,9 @@ class ConnectionsTest {
         advance 1
         frame
         snap hosts
+        """ + SECURITY_TAB + """
+        snap hosts-tls
+        """ + GENERAL_TAB + """
         press role=textbox label="Host"
         key A control
         type "db.mongo.example.net"
@@ -1382,7 +1443,8 @@ class ConnectionsTest {
         snap edited
         press role=button label="Save"
         frame
-        """ + SETTLE + """
+        """
+            + SETTLE + """
         advance 1
         frame
         snap saved
@@ -1396,7 +1458,9 @@ class ConnectionsTest {
     assertTrue(line(srv, "#user").contains("\"ann\""), srv);
     assertTrue(line(srv, "#database").contains("\"app\""), srv);
     assertTrue(line(srv, "#auth-database").contains("\"app\""), srv);
-    assertTrue(line(srv, "#tls").contains("label=\"Encrypted and verified\""), srv);
+    assertTrue(
+        line(tree("srv-tls"), "#tls").contains("label=\"Encrypted and verified\""),
+        tree("srv-tls"));
     assertTrue(line(srv, "#password").contains("\"" + "•".repeat(6) + "\""), srv);
     assertTrue(
         line(srv, "#host").contains("warning=\"Not used: replicaSet, readPreference\""), srv);
@@ -1411,7 +1475,9 @@ class ConnectionsTest {
     assertTrue(line(hosts, "#database").contains("\"shop\""), hosts);
     assertTrue(line(hosts, "#password").contains("\"" + "•".repeat(4) + "\""), hosts);
     assertFalse(hosts.contains("pw/2"), hosts);
-    assertTrue(line(hosts, "#tls").contains("label=\"Encrypted, any certificate\""), hosts);
+    assertTrue(
+        line(tree("hosts-tls"), "#tls").contains("label=\"Encrypted, any certificate\""),
+        tree("hosts-tls"));
     assertTrue(
         line(hosts, "#host").contains("warning=\"Other hosts not used: b.example.net:27017\""),
         hosts);

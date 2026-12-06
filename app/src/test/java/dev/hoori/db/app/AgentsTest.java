@@ -528,10 +528,10 @@ class AgentsTest {
         press #host
         type "localhost"
         frame
-        press #agents
+        press role=tab label="Security & access"
         """ + OPENED + """
-        press role=menuitem label="Read and write"
-        """ + OPENED + """
+        press role=radio label="Read and write"
+        frame
         press #read-only
         frame
         press role=button label="Save"
@@ -565,11 +565,13 @@ class AgentsTest {
         press #host
         type "localhost"
         frame
+        press role=tab label="Security & access"
+        """ + OPENED + """
         snap yolo-agents-off
-        press #agents
-        """ + OPENED + """
-        press role=menuitem label="Read only"
-        """ + OPENED + """
+        press role=radio label="Read only"
+        frame
+        advance 1
+        frame
         snap yolo-off
         press #agents-auto-approve
         frame
@@ -2436,12 +2438,11 @@ class AgentsTest {
       assertEquals(1, s.agents.openTransactionCount());
       s.edit(pg);
       rig.app.invalidate();
-      Script.run(
-          AWAIT_FRAME + OPENED + """
-          press #agents
+      Script.run(AWAIT_FRAME + OPENED + """
+          press role=tab label="Security & access"
           """ + OPENED + """
-          press role=menuitem label="Read only"
-          """ + OPENED + """
+          press role=radio label="Read only"
+          frame
           press role=button label="Save"
           """ + OPENED, rig.app, rig.out);
       assertTrue(s.agents.isPaused(s, pg.id()), "lowering Agents pauses connection while asking");

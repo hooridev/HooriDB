@@ -182,7 +182,7 @@ class TestConnectionTest {
         advance 1
         frame
         snap form
-        press role=button label="Driver"
+        press role=tab label="Driver"
         frame
         advance 1
         frame
@@ -316,7 +316,7 @@ class TestConnectionTest {
         new Case(
             Failure.NO_SUCH_DATABASE,
             "#database",
-            "#tls",
+            "#user",
             "The server has no database named shop, or this user may not open it.",
             "No such database",
             null),
@@ -365,7 +365,13 @@ class TestConnectionTest {
         assertTrue(line(tree, c.marked()).contains("invalid"), c.marked() + " in\n" + tree);
       }
       if (c.field() != null) {
-        at(tree, c.field(), c.next(), c.note());
+        if (c.field().equals("#tls")) {
+          assertTrue(line(tree, "role=tab label=\"Security & access\"").contains("selected"), tree);
+          assertTrue(line(tree, "#tls").contains("invalid"), tree);
+          assertTrue(tree.contains("\"" + c.note() + "\""), tree);
+        } else {
+          at(tree, c.field(), c.next(), c.note());
+        }
         assertEquals(c.marked() == null ? 1 : 2, tree.split(" invalid").length - 1, tree);
       } else {
         assertFalse(tree.contains("invalid"), tree);
