@@ -957,4 +957,32 @@ class ContextTest {
         List.of(ref(null, "only", "o")),
         at("SELECT * FROM only o JOIN |", MYSQL).left());
   }
+
+  @Test
+  void typeCastAndProcedureAndSelectAliasContextsAreDetected() {
+    assertEquals(Asked.TYPE, at("SELECT id::|", POSTGRESQL).asked());
+    assertEquals(Asked.TYPE, at("SELECT id::te|", POSTGRESQL).asked());
+    assertEquals(Asked.TYPE, at("SELECT CAST(id AS |)", POSTGRESQL).asked());
+    assertEquals(Asked.TYPE, at("SELECT CAST(id AS var|)", MYSQL).asked());
+    assertEquals(Asked.ANY, at("SELECT id AS | FROM orders", POSTGRESQL).asked());
+    assertEquals(Asked.ANY, at("SELECT :param|", POSTGRESQL).asked());
+
+    assertEquals(Asked.PROCEDURE, at("CALL |", POSTGRESQL).asked());
+    assertEquals(Asked.PROCEDURE, at("CALL re|", MYSQL).asked());
+
+    var orderBy = at(
+        "SELECT o.id, sum(o.total) AS revenue, count(*) cnt FROM orders o GROUP BY o.id ORDER BY |",
+        POSTGRESQL);
+    assertEquals(List.of("revenue", "cnt"), orderBy.selectAliases());
+    assertEquals(
+        List.of("revenue", "cnt"),
+        at("SELECT sum(total) AS revenue, count(*) cnt FROM orders GROUP BY |", POSTGRESQL)
+            .selectAliases());
+    assertEquals(
+        List.of("revenue"),
+        at("SELECT sum(total) AS revenue FROM orders HAVING |", POSTGRESQL).selectAliases());
+    assertEquals(
+        List.of(),
+        at("SELECT sum(total) AS revenue FROM orders WHERE |", POSTGRESQL).selectAliases());
+  }
 }

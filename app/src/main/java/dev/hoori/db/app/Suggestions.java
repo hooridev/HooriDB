@@ -4,11 +4,16 @@ import com.rethinkj.ui.TextEdit;
 import com.rethinkj.ui.kit.Completion;
 import com.rethinkj.ui.kit.Icon;
 import dev.hoori.db.core.catalog.Column;
+import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.ForeignKey;
 import dev.hoori.db.core.catalog.Index;
+import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
+import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.document.ShellHelp;
+import dev.hoori.db.core.sql.DataTypes;
 import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Ranking;
 import java.util.ArrayList;
@@ -28,13 +33,19 @@ import java.util.UUID;
  */
 final class Suggestions {
 
-  /** What a SQL name stands for: a table or view, a column, or a SQL function. */
+  /** What a completed name stands for: a table, column, function, routine, type, or shell item. */
   sealed interface Target {
     record OfTable(Table table) implements Target {}
 
     record OfColumn(Column column) implements Target {}
 
     record OfFunction(Functions.Function function) implements Target {}
+
+    record OfRoutine(Routine routine) implements Target {}
+
+    record OfDataType(DataTypes.DataType dataType) implements Target {}
+
+    record OfShell(ShellHelp.Entry entry) implements Target {}
   }
 
   /**
@@ -396,12 +407,18 @@ final class Suggestions {
   // Where a repeated name comes from, unless its entry already says so, as audit.orders does;
   // for a single column, its key, foreign-key target, or nullability where known.
   private static String detail(Candidate c, Map<String, Integer> named, Known known) {
-    if (c.target() == null) {
-      return c.label();
-    }
-    if (c.target() instanceof Target.OfFunction(var fn)) {
-      return fn.signature();
-    }
+    return switch (c.target()) {
+      case null -> c.label();
+      case Target.OfFunction(var fn) -> fn.signature();
+      case Target.OfRoutine(var r) ->
+        r.returns().isEmpty() ? r.label() : r.label() + " → " + r.returns();
+      case Target.OfDataType _ -> null;
+      case Target.OfShell(var entry) -> entry.signature();
+      case Target.OfTable _, Target.OfColumn _ -> tableOrColumnDetail(c, named, known);
+    };
+  }
+
+  private static String tableOrColumnDetail(Candidate c, Map<String, Integer> named, Known known) {
     if (named.getOrDefault(repeats(c), 0) >= 2) {
       var whose = c.label() != null ? c.label() : whose(c.target());
       return c.shown().startsWith(whose + ".") ? null : whose;
@@ -437,7 +454,7 @@ final class Suggestions {
     return switch (c.target()) {
       case Target.OfColumn _ -> "column\0" + c.shown();
       case Target.OfTable _ -> "table\0" + c.name();
-      case Target.OfFunction _ -> "\0";
+      case Target.OfFunction _, Target.OfRoutine _, Target.OfDataType _, Target.OfShell _ -> "\0";
       case null -> "\0";
     };
   }
@@ -447,7 +464,7 @@ final class Suggestions {
     return switch (target) {
       case Target.OfColumn(var column) -> column.table().name();
       case Target.OfTable(var table) -> table.container().name();
-      case Target.OfFunction _ -> "";
+      case Target.OfFunction _, Target.OfRoutine _, Target.OfDataType _, Target.OfShell _ -> "";
     };
   }
 
@@ -523,9 +540,12 @@ final class Suggestions {
         return;
       }
       catalog = s.catalog;
-      var scan = node instanceof Node.OfTable t
-          ? catalog.scan(s, t)
-          : catalog.scan(s, (Node.OfDatabase) node);
+      var scan = switch (node) {
+        case Node.OfTable t -> catalog.scan(s, t);
+        case Node.OfRoutines r -> catalog.scan(s, r);
+        case Node.OfDatabase d -> catalog.scan(s, d);
+        default -> null;
+      };
       if (scan != null) {
         asked.put(node, new Asked(scan, live, live.forgetting));
       }
@@ -761,6 +781,101 @@ final class Suggestions {
         return List.of();
       }
       return indexes;
+    }
+
+    /** Sampled nested field paths of a MongoDB collection; starts reading the table if unread. */
+    List<Field> paths(Table table) {
+      var paths = s.catalog.paths(connection, table);
+      if (paths != null) {
+        return paths;
+      }
+      if (s.catalog.columns(connection, table) == null && live != null) {
+        want(new Node.OfTable(connection, table));
+      }
+      return List.of();
+    }
+
+    /**
+     * Routines of the current database's non-system schemas (or of the database where there are no
+     * schemas). Starts background reads for unread containers only when {@code load} is true.
+     */
+    List<Routine> routines(boolean load) {
+      var database = database();
+      if (database == null || live == null) {
+        return List.of();
+      }
+      var all = new ArrayList<Routine>();
+      if (!schemas) {
+        addRoutines(database.database(), load, all);
+        return all;
+      }
+      if (load && CatalogTree.unread(live.levels.get(database))) {
+        want(database);
+      }
+      for (var node : read(database)) {
+        if (node instanceof Node.OfSchema(var _, var schema) && !schema.system()) {
+          addRoutines(schema, load, all);
+        }
+      }
+      return all;
+    }
+
+    /** Routines of the named schema (or database where there are no schemas). */
+    Optional<List<Routine>> routinesIn(String name, boolean load) {
+      var database = database();
+      Node node = !schemas ? database(name) : schema(database, name);
+      Container container = switch (node) {
+        case Node.OfSchema(var _, var x) -> x;
+        case Node.OfDatabase(var _, var d) -> d;
+        case null, default -> null;
+      };
+      if (container == null) {
+        return Optional.empty();
+      }
+      var list = new ArrayList<Routine>();
+      addRoutines(container, load, list);
+      return Optional.of(list);
+    }
+
+    /** Resolves a cached routine by optional schema and name, preferring the search path. */
+    Routine routine(String schema, String name) {
+      if (schema != null) {
+        var in = routinesIn(schema, false);
+        return in.map(rs -> matchRoutine(rs, name)).orElse(null);
+      }
+      var all = routines(false);
+      if (schemas) {
+        for (var first : path) {
+          var found = matchRoutine(
+              all.stream().filter(r -> same(r.container().name(), first)).toList(), name);
+          if (found != null) {
+            return found;
+          }
+        }
+      }
+      return matchRoutine(all, name);
+    }
+
+    private Routine matchRoutine(List<Routine> list, String name) {
+      Routine fallback = null;
+      for (var r : list) {
+        if (r.name().equals(name)) {
+          return r;
+        }
+        if (fallback == null && same(r.name(), name)) {
+          fallback = r;
+        }
+      }
+      return fallback;
+    }
+
+    private void addRoutines(Container container, boolean load, List<Routine> into) {
+      var found = s.catalog.routines(connection, container);
+      if (found != null) {
+        into.addAll(found);
+      } else if (load && live != null) {
+        want(new Node.OfRoutines(connection, container));
+      }
     }
   }
 }

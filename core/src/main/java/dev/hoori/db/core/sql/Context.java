@@ -35,6 +35,8 @@ import java.util.Set;
  *     columns and any wildcard source tables
  * @param usedColumns for {@link Clause#INSERT_COLUMNS}, column names already listed in the
  *     parenthesized column list
+ * @param selectAliases aliases defined in the active scope's {@code SELECT} list (for {@code ORDER
+ *     BY}, {@code GROUP BY}, and {@code HAVING})
  */
 public record Context(
     Asked asked,
@@ -45,7 +47,8 @@ public record Context(
     List<Reference> left,
     List<Reference> parenthesized,
     List<Virtual> virtuals,
-    Set<String> usedColumns) {
+    Set<String> usedColumns,
+    List<String> selectAliases) {
 
   /** What kind of name fits at the caret. */
   public enum Asked {
@@ -66,7 +69,11 @@ public record Context(
     /** Right after the {@code ON} of a conditional {@code JOIN}, where no condition follows. */
     ON,
     /** What is in the thing the path names: a schema's tables, or a table's or alias's columns. */
-    MEMBER
+    MEMBER,
+    /** A SQL data type: after PostgreSQL {@code ::} or inside {@code CAST(… AS …)}. */
+    TYPE,
+    /** A stored procedure or schema: right after {@code CALL}. */
+    PROCEDURE
   }
 
   /** The active SQL clause at the caret within the innermost query scope. */
@@ -193,7 +200,8 @@ public record Context(
       List.of(),
       List.of(),
       List.of(),
-      Set.of());
+      Set.of(),
+      List.of());
 
   /**
    * What the caret, an offset in the statement's text, asks for. The text may hold comments
@@ -230,6 +238,9 @@ public record Context(
         : -1;
     var resolved = resolveScope(tokens, reserved, null, cursor, skip);
     var clauseInfo = activeClause(tokens, resolved.scopeStart, resolved.scopeEnd, cursor);
+    var aliases = aliasClause(clauseInfo.clause)
+        ? selectAliases(tokens, resolved.scopeStart, resolved.scopeEnd)
+        : List.<String>of();
     if (!path.isEmpty()) {
       return new Context(
           Asked.MEMBER,
@@ -240,7 +251,8 @@ public record Context(
           resolved.left,
           resolved.parenthesized,
           resolved.virtuals,
-          clauseInfo.usedColumns);
+          clauseInfo.usedColumns,
+          aliases);
     }
     var asked = asked(tokens, reserved, n, resolved.joinOn && free(statement, tokens, at));
     return new Context(
@@ -252,17 +264,54 @@ public record Context(
         resolved.left,
         resolved.parenthesized,
         resolved.virtuals,
-        clauseInfo.usedColumns);
+        clauseInfo.usedColumns,
+        aliases);
+  }
+
+  private static boolean aliasClause(Clause clause) {
+    return clause == Clause.ORDER_BY || clause == Clause.GROUP_BY || clause == Clause.HAVING;
   }
 
   // What the word after the n tokens asks for, where no dot comes before it.
   private static Asked asked(List<Token> tokens, Set<String> reserved, int n, boolean on) {
+    if (isTypeContext(tokens, n)) {
+      return Asked.TYPE;
+    }
+    if (n > 0 && word(tokens, n - 1, "CALL")) {
+      return Asked.PROCEDURE;
+    }
     if (n > 0 && introduces(tokens, n - 1)) {
       return conditionalJoin(tokens, n - 1) && !conditioned(tokens, reserved, n)
           ? Asked.JOIN
           : Asked.TABLE;
     }
     return on ? Asked.ON : Asked.ANY;
+  }
+
+  // Right after "::" (adjacent colons) or after "AS" inside CAST(… AS …).
+  private static boolean isTypeContext(List<Token> tokens, int n) {
+    if (n >= 2
+        && tokens.get(n - 1).text().equals(":")
+        && tokens.get(n - 2).text().equals(":")
+        && tokens.get(n - 2).end() == tokens.get(n - 1).start()) {
+      return true;
+    }
+    if (n < 3 || !word(tokens, n - 1, "AS")) {
+      return false;
+    }
+    int depth = 0;
+    for (int i = n - 2; i >= 0; i--) {
+      var tok = tokens.get(i);
+      if (tok.text().equals(")")) {
+        depth++;
+      } else if (tok.kind() == Kind.OPEN) {
+        if (depth == 0) {
+          return i > 0 && word(tokens, i - 1, "CAST");
+        }
+        depth--;
+      }
+    }
+    return false;
   }
 
   // Whether the table named at the index already has its alias, ON or USING, or a leading ONLY,
@@ -718,6 +767,61 @@ public record Context(
       List<Token> tokens, int a, int b, List<String> wildcardQualifiers) {
     if (b >= a + 3 && tokens.get(b - 2).kind() == Kind.DOT && tokens.get(b - 3).name()) {
       wildcardQualifiers.add(tokens.get(b - 3).identifier());
+    }
+  }
+
+  // Aliases defined in the SELECT list of [from, to): explicit "AS alias" or implicit "expr alias"
+  // (excluding bare column references like "col" or "t.col" which are already offered as columns).
+  private static List<String> selectAliases(List<Token> tokens, int from, int to) {
+    int start = from;
+    while (start < to && tokens.get(start).kind() == Kind.OPEN) {
+      start++;
+    }
+    if (start >= to || !word(tokens, start, SELECT)) {
+      return List.of();
+    }
+    int i = selectListStart(tokens, start + 1, to);
+    var aliases = new LinkedHashSet<String>();
+    int itemStart = i;
+    int depth = 0;
+    int selectEnd = to;
+    for (int k = i; k < to; k++) {
+      var token = tokens.get(k);
+      if (depth == 0 && (token.kind() == Kind.COMMA || isSelectEnder(token))) {
+        collectSelectAlias(tokens, itemStart, k, aliases);
+        if (token.kind() == Kind.COMMA) {
+          itemStart = k + 1;
+        } else {
+          selectEnd = k;
+          break;
+        }
+      } else {
+        depth = Math.max(0, depth + nesting(token));
+      }
+    }
+    if (selectEnd == to && itemStart < to) {
+      collectSelectAlias(tokens, itemStart, to, aliases);
+    }
+    return List.copyOf(aliases);
+  }
+
+  private static void collectSelectAlias(List<Token> tokens, int a, int b, Set<String> aliases) {
+    if (b < a + 2) {
+      return;
+    }
+    var last = tokens.get(b - 1);
+    if (!last.name()) {
+      return;
+    }
+    if (word(tokens, b - 2, "AS")) {
+      aliases.add(last.identifier());
+      return;
+    }
+    var prev = tokens.get(b - 2);
+    if (prev.kind() != Kind.DOT
+        && (prev.name() || prev.text().equals(")") || prev.text().equals("]"))
+        && columnName(last)) {
+      aliases.add(last.identifier());
     }
   }
 

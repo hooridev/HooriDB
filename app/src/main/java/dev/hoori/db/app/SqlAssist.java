@@ -15,8 +15,10 @@ import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.document.ShellHelp;
 import dev.hoori.db.core.sql.Checks;
 import dev.hoori.db.core.sql.Context;
+import dev.hoori.db.core.sql.DataTypes;
 import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Hints;
 import dev.hoori.db.core.sql.Keywords;
@@ -63,8 +65,17 @@ final class SqlAssist {
         case Target.OfTable(var table) -> tableDoc(table, columns, keys, indexes, provider);
         case Target.OfColumn(var column) -> columnDoc(column, keys, provider);
         case Target.OfFunction(var fn) -> functionDoc(fn);
+        case Target.OfRoutine(var routine) -> routineDoc(routine);
+        case Target.OfDataType(var dataType) -> dataTypeDoc(dataType);
+        case Target.OfShell(var entry) -> shellDoc(entry);
       };
     }
+  }
+
+  private sealed interface NavTarget {
+    record OfTable(Table table) implements NavTarget {}
+
+    record OfRoutine(Routine routine) implements NavTarget {}
   }
 
   private final Tab owner;
@@ -73,7 +84,7 @@ final class SqlAssist {
   final Suggestions suggestions;
   final Completion.State completion = new Completion.State().openAfter(".");
   private final boolean routineBody;
-  private final Map<String, Table> navigable = new HashMap<>();
+  private final Map<String, NavTarget> navigable = new HashMap<>();
   private final Map<String, List<Checks.Finding>> columnFindings = new HashMap<>();
   private Described described;
   private String checkedText;
@@ -132,7 +143,7 @@ final class SqlAssist {
       completion.loading(false);
     }
     completion.openAfter(language.opensCompletion());
-    boolean documented = provider != null && language instanceof Language.Sql;
+    boolean documented = provider != null;
     if (documented) {
       completion.documentation(DOCUMENTATION, described == null ? _ -> null : described::of);
     } else {
@@ -141,6 +152,9 @@ final class SqlAssist {
     }
     El completing =
         Completion.completeWithContext(app, code, editor.caret(), completion, context -> {
+          if (suppressTrigger(context)) {
+            return List.of();
+          }
           List<Completion.Entry> entries;
           if (standalone) {
             var slice = slice(context.text(), provider, context.caret(), routineBody);
@@ -171,6 +185,18 @@ final class SqlAssist {
       }
       return false;
     });
+  }
+
+  /**
+   * Suppresses automatic completion on a single {@code :} so only PostgreSQL's {@code ::} cast
+   * triggers type completions automatically.
+   */
+  static boolean suppressTrigger(Completion.Context ctx) {
+    if (ctx.trigger() != Completion.Trigger.OPEN_AFTER || !":".equals(ctx.character())) {
+      return false;
+    }
+    int at = ctx.caret();
+    return at < 2 || ctx.text().charAt(at - 1) != ':' || ctx.text().charAt(at - 2) != ':';
   }
 
   /** Closes any open completion list and gives up pending background catalog reads. */
@@ -222,7 +248,7 @@ final class SqlAssist {
             List.copyOf(known.foreignKeys(column.table())),
             List.of(),
             provider);
-      case Target.OfFunction _ ->
+      case Target.OfFunction _, Target.OfRoutine _, Target.OfDataType _, Target.OfShell _ ->
         new Described(entry, target, List.of(), List.of(), List.of(), provider);
     };
   }
@@ -403,10 +429,13 @@ final class SqlAssist {
       case Target.OfColumn(var column) ->
         columnDoc(column, known.foreignKeys(column.table()), provider);
       case Target.OfFunction(var fn) -> functionDoc(fn);
+      case Target.OfRoutine(var routine) -> routineDoc(routine);
+      case Target.OfDataType(var dataType) -> dataTypeDoc(dataType);
+      case Target.OfShell(var entry) -> shellDoc(entry);
     };
   }
 
-  /** Go-to-table location for a SQL table or column at the character offset, or null. */
+  /** Go-to-table or go-to-routine location for a SQL symbol at the character offset, or null. */
   private CodeEditor.Location declaration(
       State s, Provider provider, String database, String text, int offset) {
     var known = suggestions.known(s, provider, database);
@@ -414,32 +443,48 @@ final class SqlAssist {
     if (target == null) {
       return null;
     }
+    if (target instanceof Target.OfRoutine(var routine)) {
+      String key = routineKey(routine);
+      navigable.put(key, new NavTarget.OfRoutine(routine));
+      return new CodeEditor.Location(key, 0, 0, routine.label());
+    }
     Table table = switch (target) {
       case Target.OfTable(var t) -> t;
       case Target.OfColumn(var c) -> {
         var outgoing = ForeignKeys.outgoing(c.table(), c.name(), known.foreignKeys(c.table()));
         yield outgoing.size() == 1 ? outgoing.getFirst().referenced() : c.table();
       }
-      case Target.OfFunction _ -> null;
+      case Target.OfFunction _, Target.OfRoutine _, Target.OfDataType _, Target.OfShell _ -> null;
     };
     if (table == null) {
       return null;
     }
     String key = tableKey(table);
-    navigable.put(key, table);
+    navigable.put(key, new NavTarget.OfTable(table));
     return new CodeEditor.Location(key, 0, 0, table.name());
   }
 
-  /** Opens the table a navigation {@code Location} points to, in the owner tab's window. */
+  /** Opens the table or routine a navigation {@code Location} points to. */
   private void open(State s, CodeEditor.Location location) {
     var id = connection.get();
-    Table table = navigable.get(location.document());
-    if (table == null || id == null || s.profile(id) == null) {
+    var target = navigable.get(location.document());
+    if (target == null || id == null || s.profile(id) == null) {
       return;
     }
-    var group = s.tabs.groupOf(owner);
-    Frame.focusContentSoon(
-        s, s.openTable(id, table, group == null ? s.tabs.main().active() : group));
+    switch (target) {
+      case NavTarget.OfTable(var table) -> {
+        var group = s.tabs.groupOf(owner);
+        Frame.focusContentSoon(
+            s, s.openTable(id, table, group == null ? s.tabs.main().active() : group));
+      }
+      case NavTarget.OfRoutine(var routine) -> {
+        var opened = s.openRoutine(id, routine);
+        var group = s.tabs.groupOf(opened);
+        if (group != null) {
+          Frame.focusContentSoon(s, group);
+        }
+      }
+    }
   }
 
   /**
@@ -527,12 +572,16 @@ final class SqlAssist {
     if (table != null || sym.table()) {
       return ofTable(table);
     }
+    var routine = known.routine(prefix, sym.name());
+    if (routine != null) {
+      return new Target.OfRoutine(routine);
+    }
     var direct = known.table(null, prefix);
     return direct == null ? null : findColumn(known, direct, sym.name());
   }
 
   // A name without a prefix: an alias or table before a dot, a table where one is named, else a
-  // column of the statement's tables, an alias, or a table of that name.
+  // column of the statement's tables, an alias, a table, or a cached routine of that name.
   private static Target bare(Suggestions.Known known, Context.Symbol sym) {
     if (sym.qualifier()) {
       var refTable = referenced(known, sym.tables(), sym.name());
@@ -559,7 +608,12 @@ final class SqlAssist {
         }
       }
     }
-    return ofTable(known.table(null, sym.name()));
+    var table = known.table(null, sym.name());
+    if (table != null) {
+      return new Target.OfTable(table);
+    }
+    var routine = known.routine(null, sym.name());
+    return routine == null ? null : new Target.OfRoutine(routine);
   }
 
   private static Target.OfColumn columnOfTables(Suggestions.Known known, Context.Symbol sym) {
@@ -604,6 +658,51 @@ final class SqlAssist {
 
   private static MarkdownDocument functionDoc(Functions.Function fn) {
     return Markdown.parse("**Function** `" + fn.signature() + "`\n\n" + fn.summary());
+  }
+
+  private static MarkdownDocument routineDoc(Routine routine) {
+    var kind = switch (routine.kind()) {
+      case FUNCTION -> "Function";
+      case PROCEDURE -> "Procedure";
+      case AGGREGATE -> "Aggregate";
+      case WINDOW -> "Window function";
+    };
+    var md = new StringBuilder();
+    md.append("**")
+        .append(kind)
+        .append("** ")
+        .append(code(routine.container().name() + "." + routine.label()));
+    if (!routine.returns().isEmpty()) {
+      md.append("\n\nReturns ").append(code(routine.returns()));
+    }
+    if (!routine.parameters().isEmpty()) {
+      md.append("\n\n**Parameters**\n\n");
+      for (int i = 0; i < routine.parameters().size(); i++) {
+        if (i > 0) {
+          md.append('\n');
+        }
+        var p = routine.parameters().get(i);
+        md.append("- ");
+        if (p.mode() != Routine.Mode.IN) {
+          md.append(p.mode().name()).append(' ');
+        }
+        if (!p.name().isEmpty()) {
+          md.append(code(p.name())).append(' ');
+        }
+        md.append(code(p.type()));
+      }
+    }
+    return Markdown.parse(md.toString());
+  }
+
+  private static MarkdownDocument dataTypeDoc(DataTypes.DataType dataType) {
+    return Markdown.parse("**Type** " + code(dataType.name()) + "\n\n" + dataType.summary());
+  }
+
+  private static MarkdownDocument shellDoc(ShellHelp.Entry entry) {
+    var heading = entry.name().startsWith("$") ? "Operator" : "Method";
+    return Markdown.parse(
+        "**" + heading + "** " + code(entry.signature()) + "\n\n" + entry.summary());
   }
 
   private static MarkdownDocument tableDoc(
@@ -735,11 +834,24 @@ final class SqlAssist {
 
   private static String tableKey(Table table) {
     var container = table.container();
-    return container.database().name()
+    return "t\0"
+        + container.database().name()
         + "\0"
         + (container instanceof Schema x ? x.name() : "")
         + "\0"
         + table.name();
+  }
+
+  private static String routineKey(Routine routine) {
+    var container = routine.container();
+    return "r\0"
+        + container.database().name()
+        + "\0"
+        + (container instanceof Schema x ? x.name() : "")
+        + "\0"
+        + routine.kind()
+        + "\0"
+        + routine.label();
   }
 
   /** Wraps text in a Markdown inline code span, choosing enough backticks to escape any inside. */

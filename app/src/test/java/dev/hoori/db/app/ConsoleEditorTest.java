@@ -23,6 +23,9 @@ import com.rethinkj.ui.El;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.catalog.CatalogException;
+import dev.hoori.db.core.catalog.Database;
+import dev.hoori.db.core.catalog.Routine;
+import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
@@ -1664,6 +1667,98 @@ class ConsoleEditorTest {
     assertTrue(whereMenu.contains("Add WHERE clause"), whereMenu);
     console.c.run(app, "key Enter\nframe\n");
     assertEquals("DELETE FROM orders WHERE ", console.tab(app).text);
+  }
+
+  @Test
+  void completesDataTypesAfterDoubleColonAndCastAndSelectAliasesInOrderBy() throws Exception {
+    var app = console.console(SHOP);
+    // Single colon does not auto-open completion; second colon (::) opens PostgreSQL types.
+    console.c.run(
+        app,
+        "press #sql\n" + type("SELECT id") + "type \":\"\nframe\nadvance 1\nframe\nsnap single\n");
+    assertFalse(console.c.tree("single").contains("#completions"), console.c.tree("single"));
+    console.c.run(app, "type \":\"\nframe\nadvance 1\nframe\nsnap cast-types\n");
+    var castTypes = options(console.c.tree("cast-types"));
+    assertTrue(castTypes.containsAll(List.of("bigint", "boolean", "bytea")), castTypes.toString());
+    console.c.run(app, "type \"js\"\nframe\nsnap cast-json\n");
+    assertTrue(options(console.c.tree("cast-json")).contains("jsonb"));
+
+    // CAST(id AS ...) offers types too.
+    console.c.run(
+        app,
+        "key Escape\nkey A control\nkey Delete\n" + type("SELECT CAST(id AS time") + COMPLETE
+            + "snap cast-as\n");
+    var castAs = options(console.c.tree("cast-as"));
+    assertTrue(castAs.containsAll(List.of("time", "timestamp", "timestamptz")), castAs.toString());
+
+    // SELECT aliases are offered in ORDER BY.
+    console.c.run(
+        app,
+        "key Escape\nkey A control\nkey Delete\n"
+            + type("SELECT sum(total) AS revenue FROM orders ORDER BY rev")
+            + COMPLETE
+            + "snap alias-order\n");
+    assertEquals("revenue", options(console.c.tree("alias-order")).getFirst());
+  }
+
+  @Test
+  void completesDocumentsAndNavigatesToStoredRoutines() throws Exception {
+    var pub = new Schema(new Database("shop", false), "public", false);
+    var addFn = new Routine(
+        pub,
+        "calc_tax",
+        "amount numeric",
+        Routine.Kind.FUNCTION,
+        "numeric",
+        List.of(new Routine.Parameter("amount", "numeric", Routine.Mode.IN)));
+    var archiveProc = new Routine(
+        pub,
+        "archive_orders",
+        "days integer",
+        Routine.Kind.PROCEDURE,
+        "",
+        List.of(new Routine.Parameter("days", "integer", Routine.Mode.IN)));
+    servers.routine(
+        PG,
+        addFn,
+        "CREATE FUNCTION public.calc_tax(amount numeric) RETURNS numeric AS $$ SELECT amount * 0.2 $$ LANGUAGE sql");
+    servers.routine(
+        PG,
+        archiveProc,
+        "CREATE PROCEDURE public.archive_orders(days integer) LANGUAGE sql AS $$ SELECT 1 $$");
+
+    var app = console.console(SHOP);
+    // CALL triggers loading procedures and completes archive_orders with caret inside ().
+    console.c.run(
+        app,
+        open("shop-prod")
+            + SETTLE
+            + open("shop")
+            + SETTLE
+            + type("CALL arch")
+            + READ
+            + "snap call-proc\nkey Enter\nframe\nsnap called\n");
+    assertEquals("archive_orders", options(console.c.tree("call-proc")).getFirst());
+    assertEquals("CALL archive_orders()", console.tab(app).text);
+    assertEquals(String.valueOf("CALL archive_orders(".length()), caret(console.c.tree("called")));
+
+    // Once routines are loaded, functions complete in SELECT, show Quick Doc, and open on Ctrl+B.
+    console.c.run(
+        app,
+        "key A control\nkey Delete\n" + type("SELECT calc_") + COMPLETE + DOCUMENTED
+            + "snap fn-comp\nkey Enter\nframe\n");
+    var fnComp = console.c.tree("fn-comp");
+    assertEquals("calc_tax", options(fnComp).getFirst());
+    assertTrue(fnComp.contains("Returns"), fnComp);
+    assertEquals("SELECT calc_tax()", console.tab(app).text);
+
+    // Ctrl+B on calc_tax opens its RoutineTab.
+    int fnAt = console.tab(app).text.indexOf("calc_tax") + 2;
+    console.tab(app).editor.select(fnAt, fnAt);
+    app.invalidate();
+    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap routine-opened\n");
+    assertEquals(1, app.state().routines(null).size(), console.c.tree("routine-opened"));
+    assertEquals("calc_tax", app.state().routines(null).getFirst().routine.name());
   }
 
   /**

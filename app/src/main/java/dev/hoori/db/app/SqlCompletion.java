@@ -3,12 +3,14 @@ package dev.hoori.db.app;
 import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Symbol;
 import dev.hoori.db.core.catalog.ForeignKey;
+import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.dialect.SyntaxDialect;
 import dev.hoori.db.core.sql.Context;
+import dev.hoori.db.core.sql.DataTypes;
 import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Keywords;
 import dev.hoori.db.core.sql.Names;
@@ -73,7 +75,9 @@ record SqlCompletion() implements Suggestions.Strategy {
     var candidates = new ArrayList<Suggestions.Candidate>();
     if (provider == null) { // a workspace query before its target: the words all servers share
       var context = Context.at(statement, SyntaxDialect.STANDARD, caret);
-      if (context.asked() == Context.Asked.ANY || context.asked() == Context.Asked.ON) {
+      if (context.asked() == Context.Asked.TYPE) {
+        dataTypes(null, candidates);
+      } else if (context.asked() == Context.Asked.ANY || context.asked() == Context.Asked.ON) {
         keywords(known, SyntaxDialect.STANDARD.offeredWords(), context.clause(), candidates);
         functions(null, statement, caret, word, candidates);
       }
@@ -88,7 +92,12 @@ record SqlCompletion() implements Suggestions.Strategy {
       return deduplicate(candidates);
     }
     switch (context.asked()) {
-      case MEMBER -> member(known, context, candidates);
+      case MEMBER -> member(known, context, statement, caret, word, candidates);
+      case TYPE -> dataTypes(provider, candidates);
+      case PROCEDURE -> {
+        routines(known, true, true, statement, caret, word, candidates);
+        schemas(known, candidates);
+      }
       case TABLE -> {
         virtualTables(known, context, candidates);
         schemas(known, candidates);
@@ -110,16 +119,17 @@ record SqlCompletion() implements Suggestions.Strategy {
   }
 
   // A name of several tables or schemas is put in once for each kind of thing; a column's once
-  // for each table and each name the statement gives it, which its entry names.
+  // for each table and each name the statement gives it, which its entry names; a routine's once
+  // per overload.
   private static List<Suggestions.Candidate> deduplicate(List<Suggestions.Candidate> candidates) {
     var once = new LinkedHashMap<String, Suggestions.Candidate>();
     for (var c : candidates) {
-      String of;
-      if (c.target() instanceof Suggestions.Target.OfColumn(var column)) {
-        of = column.table() + "\0" + c.label();
-      } else {
-        of = c.label() != null ? c.label() : "";
-      }
+      String of = switch (c.target()) {
+        case Suggestions.Target.OfColumn(var column) -> column.table() + "\0" + c.label();
+        case Suggestions.Target.OfRoutine(var routine) ->
+          routine.container() + "\0" + routine.label();
+        case null, default -> c.label() != null ? c.label() : "";
+      };
       once.putIfAbsent(c.text() + "\0" + c.symbol() + "\0" + of, c);
     }
     return List.copyOf(once.values());
@@ -164,6 +174,8 @@ record SqlCompletion() implements Suggestions.Strategy {
     }
     keywords(known, Keywords.offered(provider), context.clause(), candidates);
     functions(provider, statement, caret, word, candidates);
+    routines(known, false, false, statement, caret, word, candidates);
+    selectAliases(known, context, candidates);
     virtualTables(known, context, candidates);
     schemas(known, candidates);
     tables(known, candidates);
@@ -781,9 +793,94 @@ record SqlCompletion() implements Suggestions.Strategy {
     }
   }
 
-  /** After {@code name.}: the columns of the table, CTE or alias, or else the tables of the schema. */
+  private static void dataTypes(Provider provider, List<Suggestions.Candidate> candidates) {
+    for (var dt : DataTypes.of(provider)) {
+      candidates.add(new Suggestions.Candidate(
+          dt.name(),
+          dt.name(),
+          dt.name(),
+          Symbol.CODE,
+          "type",
+          CLAUSE_KEYWORD_PRIORITY,
+          new Suggestions.Target.OfDataType(dt)));
+    }
+  }
+
+  private static void selectAliases(
+      Suggestions.Known known, Context context, List<Suggestions.Candidate> candidates) {
+    for (var alias : context.selectAliases()) {
+      candidates.add(new Suggestions.Candidate(
+          alias,
+          alias,
+          Names.quoted(alias, known.provider),
+          Symbol.COLUMN_SINGLE,
+          "alias",
+          COLUMN_PRIORITY));
+    }
+  }
+
+  private static void routines(
+      Suggestions.Known known,
+      boolean proceduresOnly,
+      boolean load,
+      String statement,
+      int caret,
+      String word,
+      List<Suggestions.Candidate> candidates) {
+    for (var r : known.routines(load)) {
+      if (proceduresOnly != (r.kind() == Routine.Kind.PROCEDURE)) {
+        continue;
+      }
+      boolean onPath = !(r.container() instanceof Schema x) || known.path.contains(x.name());
+      var insertName = onPath
+          ? Names.quoted(r.name(), known.provider)
+          : Names.quoted(r.container().name(), known.provider) + "."
+              + Names.quoted(r.name(), known.provider);
+      var shown = onPath ? r.name() : r.container().name() + "." + r.name();
+      addRoutine(
+          r,
+          shown,
+          insertName,
+          proceduresOnly ? COLUMN_PRIORITY : 0,
+          statement,
+          caret,
+          word,
+          candidates);
+    }
+  }
+
+  private static void addRoutine(
+      Routine routine,
+      String shown,
+      String insertName,
+      int priority,
+      String statement,
+      int caret,
+      String word,
+      List<Suggestions.Candidate> candidates) {
+    var kind = routine.kind() == Routine.Kind.PROCEDURE ? "procedure" : "function";
+    candidates.add(Suggestions.callCandidate(
+        routine.name(),
+        shown,
+        insertName,
+        Symbol.CODE,
+        kind,
+        priority,
+        new Suggestions.Target.OfRoutine(routine),
+        !routine.arguments().isEmpty(),
+        statement,
+        caret,
+        word));
+  }
+
+  /** After {@code name.}: the columns of the table, CTE or alias, or else the tables and routines of the schema. */
   private static void member(
-      Suggestions.Known known, Context context, List<Suggestions.Candidate> into) {
+      Suggestions.Known known,
+      Context context,
+      String statement,
+      int caret,
+      String word,
+      List<Suggestions.Candidate> into) {
     var path = context.path();
     var last = path.getLast();
     if (path.size() >= 2) {
@@ -805,6 +902,12 @@ record SqlCompletion() implements Suggestions.Strategy {
     var schema = known.tablesIn(last);
     if (schema.isPresent()) {
       tables(known, schema.get(), into);
+      known.routinesIn(last, false).ifPresent(rs -> {
+        for (var r : rs) {
+          addRoutine(
+              r, r.name(), Names.quoted(r.name(), known.provider), 0, statement, caret, word, into);
+        }
+      });
       return;
     }
     var table = known.table(null, last);

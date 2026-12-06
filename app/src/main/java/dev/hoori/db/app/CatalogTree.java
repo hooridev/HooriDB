@@ -26,6 +26,7 @@ import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.connection.Workspace;
+import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.driver.LoadedDriver;
 import dev.hoori.db.core.query.QueryException;
@@ -408,10 +409,11 @@ final class CatalogTree {
   }
 
   /**
-   * A table's columns and, unless either read failed alone, its foreign keys in both directions
-   * and its indexes.
+   * A table's columns and, unless either read failed alone, its foreign keys in both directions,
+   * its indexes, and (for document collections) its sampled nested field paths.
    */
-  private record TableRead(List<Column> columns, List<ForeignKey> keys, List<Index> indexes) {}
+  private record TableRead(
+      List<Column> columns, List<ForeignKey> keys, List<Index> indexes, List<Field> paths) {}
 
   private static TableRead readTable(Servers.Link link, Table table) throws CatalogException {
     var columns = link.columns(table);
@@ -431,7 +433,15 @@ final class CatalogTree {
         throw e;
       }
     }
-    return new TableRead(columns, keys, indexes);
+    List<Field> paths = null;
+    try {
+      paths = link.paths(table);
+    } catch (CatalogException e) {
+      if (!readAlone(e) || Thread.currentThread().isInterrupted()) {
+        throw e;
+      }
+    }
+    return new TableRead(columns, keys, indexes, paths);
   }
 
   private static List<Node> columnNodes(UUID id, List<Column> columns) {
@@ -461,6 +471,9 @@ final class CatalogTree {
         // Forgetting a table's keys leaves its indexes: they follow its columns.
         if (found.indexes() != null) {
           live.indexes.put(table, found.indexes());
+        }
+        if (found.paths() != null && !found.paths().isEmpty()) {
+          live.paths.put(table, found.paths());
         }
       });
       return;
@@ -620,6 +633,41 @@ final class CatalogTree {
           }
           if (found.indexes() != null && (columnsUnread || !live.indexes.containsKey(table))) {
             live.indexes.put(table, found.indexes());
+          }
+          if (found.paths() != null
+              && !found.paths().isEmpty()
+              && (columnsUnread || !live.paths.containsKey(table))) {
+            live.paths.put(table, found.paths());
+          }
+        });
+  }
+
+  /**
+   * Reads a schema's or database's routines where the tree has not, for completions and quick
+   * documentation of a console, which {@link #stop}s it as it closes.
+   */
+  Scan scan(State s, Node.OfRoutines node) {
+    var live = lives.get(node.id());
+    if (live == null
+        || !(live.phase instanceof Live.Connected)
+        || live.levels.get(node) instanceof Reading
+        || live.levels.get(node) instanceof Read) {
+      return null;
+    }
+    var id = live.id();
+    var container = node.container();
+    return scan(
+        s,
+        live,
+        node,
+        "read the routines of " + container.name(),
+        link -> link.routines(container),
+        found -> {
+          if (unread(live.levels.get(node))) {
+            live.levels.put(
+                node,
+                new Read(
+                    found.stream().map(r -> (Node) new Node.OfRoutine(id, r)).toList()));
           }
         });
   }
@@ -1072,6 +1120,22 @@ final class CatalogTree {
     return live == null ? null : live.indexes.get(table);
   }
 
+  /** The collection's sampled nested field paths as read, or null where none were cached. */
+  List<Field> paths(UUID id, Table table) {
+    var live = lives.get(id);
+    return live == null ? null : live.paths.get(table);
+  }
+
+  /** The container's routines as the tree read them, or null where it has not. */
+  List<Routine> routines(UUID id, Container container) {
+    var live = lives.get(id);
+    if (live != null
+        && live.levels.get(new Node.OfRoutines(id, container)) instanceof Read(var children)) {
+      return children.stream().map(n -> ((Node.OfRoutine) n).routine()).toList();
+    }
+    return null;
+  }
+
   /**
    * The table's foreign keys as read elsewhere, cached for the tree, consoles and table tabs
    * unless they were forgotten after the read was asked, at {@code asked}, a {@link
@@ -1285,6 +1349,7 @@ final class CatalogTree {
     }
     live.keys.keySet().removeIf(t -> new Node.OfTable(node.id(), t).within(node));
     live.indexes.keySet().removeIf(t -> new Node.OfTable(node.id(), t).within(node));
+    live.paths.keySet().removeIf(t -> new Node.OfTable(node.id(), t).within(node));
     forget(live, node);
     Lane.cancel(gone);
     if (node instanceof Node.Connection) {
@@ -1402,6 +1467,7 @@ final class CatalogTree {
     live.levels.clear();
     live.keys.clear();
     live.indexes.clear();
+    live.paths.clear();
     if (live.lane != null) {
       live.lane.close();
       live.lane = null;

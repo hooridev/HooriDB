@@ -159,12 +159,24 @@ class DocumentConsoleTest {
     var set = offered(app, "db.orders.updateOne({}, { $set");
     assertEquals("$set", set.getFirst(), set.toString());
     assertTrue(set.containsAll(List.of("$addToSet", "$unset")), set.toString());
-    // A dollar typed opens them at once.
+    // A dollar typed opens context-scoped operators at once (query operators inside find).
     c.run(
         app,
         "press #sql\nkey A control\nkey Delete\n" + type("db.orders.find({ total: { ")
             + "type \"$\"\nframe\nadvance 1\nframe\nsnap dollar\n");
-    assertEquals("$addFields", options(c.tree("dollar")).getFirst(), c.tree("dollar"));
+    var queryOps = options(c.tree("dollar"));
+    assertEquals("$all", queryOps.getFirst(), queryOps.toString());
+    assertFalse(queryOps.contains("$addFields"), queryOps.toString());
+    assertFalse(queryOps.contains("$set"), queryOps.toString());
+    c.run(app, "key Escape\nframe\nadvance 1\nframe\n");
+    // In aggregate([...]), stage operators are offered with documentation beside the list.
+    c.run(
+        app,
+        "press #sql\nkey A control\nkey Delete\n" + type("db.orders.aggregate([{ $ma") + COMPLETE
+            + ConsoleEditorTest.DOCUMENTED + "snap stage\n");
+    var stageTree = c.tree("stage");
+    assertEquals("$match", options(stageTree).getFirst(), stageTree);
+    assertTrue(stageTree.contains("Filters documents"), stageTree);
     c.run(app, "key Escape\nframe\nadvance 1\nframe\n");
     // The dollar belongs to the word: the operator takes its place whole.
     c.run(
@@ -172,6 +184,37 @@ class DocumentConsoleTest {
         "press #sql\nkey A control\nkey Delete\n" + type("db.orders.find({ total: { $gt") + COMPLETE
             + "key Enter\nframe\n");
     assertEquals("db.orders.find({ total: { $gt", app.state().consoles(null).getFirst().text);
+  }
+
+  @Test
+  void completesNestedFieldPathsInQuotedKeysAndAggregationFieldReferences() throws Exception {
+    c.servers.documents(
+        MONGO + "/hoori.orders",
+        List.of(Document.of(
+            "_id",
+            1,
+            "customer",
+            "Ada",
+            "address",
+            Document.of("city", "Berlin", "zip", "10115"))));
+    var app = console();
+    // Quoted document key completes nested path without duplicating the prefix.
+    c.run(
+        app,
+        "press #sql\nkey A control\nkey Delete\n" + type("db.orders.find({ \"address.ci") + COMPLETE
+            + "snap nested-key\nkey Enter\nframe\n");
+    assertEquals("address.city", options(c.tree("nested-key")).getFirst());
+    assertEquals("db.orders.find({ \"address.city", tab(app).text);
+
+    // Aggregation field reference "$address.zi" completes to "$address.zip".
+    c.run(
+        app,
+        "key A control\nkey Delete\n"
+            + type("db.orders.aggregate([{ $group: { _id: \"$address.zi")
+            + COMPLETE
+            + "snap nested-ref\nkey Enter\nframe\n");
+    assertEquals("$address.zip", options(c.tree("nested-ref")).getFirst());
+    assertEquals("db.orders.aggregate([{ $group: { _id: \"$address.zip", tab(app).text);
   }
 
   @Test
