@@ -153,6 +153,10 @@ class DriversTest {
     return Files.readString(dir.resolve("out").resolve(snap + ".tree.txt"));
   }
 
+  String settingsTree(String snap) throws IOException {
+    return Files.readString(dir.resolve("out").resolve("settings-" + snap + ".tree.txt"));
+  }
+
   /** Switches to the Driver tab and waits for its versions read. */
   static final String DRIVER = """
       press role=tab label="Driver"
@@ -194,15 +198,12 @@ class DriversTest {
   }
 
   static final String OPEN_DRIVERS = """
-      press #main-menu
+      window main
+      key , control
       frame
-      advance 1
+      window "Settings"
       frame
-      press role=menuitem label="File"
-      frame
-      advance 1
-      frame
-      press role=menuitem label="Drivers…"
+      press role=option label="Drivers"
       frame
       advance 1
       frame
@@ -379,14 +380,14 @@ class DriversTest {
   @Test
   void theDriversDialogListsWhatIsDownloaded() throws Exception {
     var app = app();
-    run(app, START + OPEN_DRIVERS + "snap empty\nkey Escape\nframe\nadvance 1\nframe\n");
-    String empty = tree("empty");
-    assertTrue(line(empty, "role=dialog").contains("label=\"Drivers\""), empty);
+    run(app, START + OPEN_DRIVERS + "snap empty\nclose\nframe\n");
+    String empty = settingsTree("empty");
+    assertTrue(line(empty, "role=heading").contains("\"Drivers\""), empty);
     int kinds = Provider.values().length;
     assertEquals(kinds, empty.split("\"None downloaded\"").length - 1, empty);
     downloaded(FakeDrivers.VERSION, OLD);
     run(app, OPEN_DRIVERS + "snap listed\n");
-    String listed = tree("listed");
+    String listed = settingsTree("listed");
     assertTrue(
         block(listed, "\"42.7.14\"").contains("\"" + FakeDrivers.SIZE + ", recommended\""), listed);
     assertTrue(block(listed, "\"" + OLD + "\"").contains("\"" + FakeDrivers.SIZE + "\""), listed);
@@ -402,32 +403,29 @@ class DriversTest {
     run(app, START);
     repository.opening = new CountDownLatch(1);
     run(app, """
-        press #main-menu
+        window main
+        key , control
         frame
-        advance 1
+        window "Settings"
         frame
-        press role=menuitem label="File"
-        frame
-        advance 1
-        frame
-        press role=menuitem label="Drivers…"
+        press role=option label="Drivers"
         frame
         advance 1
         frame
         """);
     app.await("read the downloaded versions of a driver", Duration.ofSeconds(10));
     CatalogTreeTest.eventually(() -> repository.listings(Provider.POSTGRESQL) == 1);
-    run(app, "frame\nadvance 1\nframe\nsnap held\n");
+    run(app, "window \"Settings\"\nframe\nadvance 1\nframe\nsnap held\n");
     assertEquals(1, repository.opening.getCount(), "the repository read is still held");
-    String held = tree("held");
+    String held = settingsTree("held");
     assertTrue(block(held, "\"42.7.14\"").contains("\"" + FakeDrivers.SIZE + "\""), held);
     assertTrue(block(held, "\"" + OLD + "\"").contains("\"" + FakeDrivers.SIZE + "\""), held);
     assertTrue(
         held.contains("role=status label=\"Reading the versions of PostgreSQL JDBC\""), held);
     assertFalse(held.contains("Reading the downloaded versions of"), held);
     repository.opening.countDown();
-    run(app, SETTLE + "snap loaded\n");
-    String loaded = tree("loaded");
+    run(app, "window \"Settings\"\n" + SETTLE + "snap loaded\n");
+    String loaded = settingsTree("loaded");
     assertTrue(
         block(loaded, "\"42.7.14\"").contains("\"" + FakeDrivers.SIZE + ", recommended\""), loaded);
     assertFalse(loaded.contains("Reading the versions of"), loaded);
@@ -442,23 +440,25 @@ class DriversTest {
         frame
         """);
     assertTrue(repository.halfway.await(10, TimeUnit.SECONDS), "the transfer began");
-    run(app, "frame\nadvance 1\nframe\nsnap downloading\n");
-    String downloading = tree("downloading");
+    run(app, "window \"Settings\"\nframe\nadvance 1\nframe\nsnap downloading\n");
+    String downloading = settingsTree("downloading");
     assertTrue(
         downloading.contains("role=progressbar label=\"Downloading PostgreSQL JDBC 42.7.14\""),
         downloading);
     run(app, """
+        window "Settings"
         press role=button label="Cancel download"
         frame
         """ + SETTLE + "snap cancelled\n");
-    assertFalse(tree("cancelled").contains("role=progressbar label=\"Downloading"));
+    assertFalse(settingsTree("cancelled").contains("role=progressbar label=\"Downloading"));
     TestConnectionTest.assertNothingIn(drivers());
     repository.reading = null;
     run(app, """
+        window "Settings"
         press role=button label="Download PostgreSQL JDBC"
         frame
         """ + SETTLE + SETTLE + "snap done\n");
-    String done = tree("done");
+    String done = settingsTree("done");
     assertTrue(
         block(done, "\"42.7.14\"").contains("\"" + FakeDrivers.SIZE + ", recommended\""), done);
     assertEquals(List.of(FakeDrivers.VERSION), store().downloaded(FakeDrivers.DRIVER));
@@ -472,19 +472,21 @@ class DriversTest {
         press role=button label="Download PostgreSQL JDBC"
         frame
         """ + SETTLE + "snap mismatch\n");
-    String mismatch = tree("mismatch");
+    String mismatch = settingsTree("mismatch");
     assertTrue(
         mismatch.contains("role=note label=\"PostgreSQL JDBC 42.7.14 could not be downloaded\""),
         mismatch);
     assertTrue(mismatch.contains("\"The file does not match its checksum"), mismatch);
     repository.offline = true;
     run(app, """
+        window "Settings"
         press role=button label="Try again"
         frame
         """ + SETTLE + "snap offline\n");
     assertTrue(
-        tree("offline").contains("Maven Central cannot be reached. Check the network connection."),
-        tree("offline"));
+        settingsTree("offline")
+            .contains("Maven Central cannot be reached. Check the network connection."),
+        settingsTree("offline"));
     var drivers = app.state().drivers;
     assertTrue(Fetch.text(failure(DriverException.Failure.NO_SPACE), drivers)
         .contains("Free some space and try again."));
@@ -513,21 +515,21 @@ class DriversTest {
     run(
         app,
         START + OPEN_DRIVERS + DELETE_OLD + "snap asked\n" + """
-        press role=dialog at top+4
+        press #settings-search
         frame
         snap disarmed
         """ + DELETE_OLD + CONFIRM_DELETE_OLD
             + SETTLE + SETTLE + "snap deleted\n");
-    String asked = tree("asked");
+    String asked = settingsTree("asked");
     assertTrue(
         asked.contains("role=button label=\"Confirm Delete PostgreSQL JDBC 42.7.10\""), asked);
     assertTrue(asked.contains("\"Delete?\""), asked);
-    String disarmed = tree("disarmed");
+    String disarmed = settingsTree("disarmed");
     assertTrue(disarmed.contains("role=button label=\"Delete PostgreSQL JDBC 42.7.10\""), disarmed);
     assertEquals(List.of(FakeDrivers.VERSION), store().downloaded(FakeDrivers.DRIVER));
-    String deleted = tree("deleted");
+    String deleted = settingsTree("deleted");
     assertFalse(deleted.contains("\"" + OLD + "\""), deleted);
-    assertTrue(deleted.contains("\"PostgreSQL JDBC 42.7.10 deleted\""), deleted);
+    assertTrue(tree("deleted").contains("\"PostgreSQL JDBC 42.7.10 deleted\""), tree("deleted"));
   }
 
   /** A version used since HooriDB started is closed as it is deleted, as Windows needs it. */
@@ -571,14 +573,12 @@ class DriversTest {
     run(app, OPEN_DRIVERS + DELETE_OLD + CONFIRM_DELETE_OLD);
     Thread.sleep(500);
     assertEquals(List.of(FakeDrivers.VERSION, OLD), store().downloaded(FakeDrivers.DRIVER));
-    // The dialog stays until the delete ends, so that no new one lets the version go again.
-    run(app, "key Escape\nframe\nadvance 1\nframe\nsnap waiting\n");
-    assertNotNull(s.dialogs.driverList, "Escape left the dialog open");
-    String waiting = tree("waiting");
-    assertTrue(
-        waiting.matches("(?s).*role=button label=\"Close\" [0-9,]+ [0-9x]+ disabled\n.*"), waiting);
+    // Closing Settings stays blocked until the delete ends, so no new window lets it go again.
+    run(app, "window \"Settings\"\nclose\nframe\nsnap waiting\n");
+    assertNotNull(s.dialogs.settings, "close left the Settings window open while deleting");
+    assertTrue(s.dialogs.settings.deletingDriver());
     gate.countDown();
-    run(app, SETTLE + SETTLE + "snap deleted\n");
+    run(app, "window \"Settings\"\n" + SETTLE + SETTLE + "snap deleted\n");
     assertTrue(servers.closed.contains(CatalogTreeTest.PG + "/shop"), servers.closed.toString());
     assertTrue(tree("deleted").contains("\"PostgreSQL JDBC 42.7.10 deleted\""), tree("deleted"));
     assertEquals(List.of(FakeDrivers.VERSION), store().downloaded(FakeDrivers.DRIVER));
@@ -606,9 +606,9 @@ class DriversTest {
     run(
         app,
         OPEN_DRIVERS + DELETE_OLD + CONFIRM_DELETE_OLD + SETTLE + SETTLE + """
-        press role=button label="Close" in role=dialog
+        close
         frame
-        advance 1
+        window main
         frame
         press role=button label="Enter password…"
         frame
@@ -639,7 +639,7 @@ class DriversTest {
     run(app, START);
     app.state().rememberPassword(shop.id(), ConnectionsTest.PASSWORD.toCharArray());
     run(app, CatalogTreeTest.open("shop-prod") + SETTLE + SETTLE + OPEN_DRIVERS + "snap used\n");
-    String used = tree("used");
+    String used = settingsTree("used");
     assertTrue(
         block(used, "\"" + OLD + "\"")
             .contains(
@@ -671,7 +671,7 @@ class DriversTest {
     s.catalog.lost(s, s.catalog.live(shop.id()), "gone", false);
     assertTrue(s.catalog.users(s, FakeDrivers.DRIVER, OLD).isEmpty());
     run(app, OPEN_DRIVERS + "snap used\n");
-    String used = tree("used");
+    String used = settingsTree("used");
     assertTrue(
         block(used, "\"" + OLD + "\"")
             .contains(
@@ -716,12 +716,12 @@ class DriversTest {
     } finally {
       FakeDrivers.unlock(drivers(), OLD);
     }
-    String loaded = tree("loaded");
+    String loaded = settingsTree("loaded");
     assertTrue(
         block(loaded, "role=note label=\"PostgreSQL JDBC 42.7.14 could not be deleted\"")
             .contains("Check that HooriDB may write to it, then try again."),
         loaded);
-    String failed = tree("failed");
+    String failed = settingsTree("failed");
     assertTrue(
         block(failed, "role=note label=\"PostgreSQL JDBC 42.7.10 could not be deleted\"")
             .contains("Check that HooriDB may write to it, then try again."),
@@ -798,10 +798,10 @@ class DriversTest {
         press role=button label="Confirm Delete PostgreSQL JDBC 42.7.14"
         frame
         """ + SETTLE + SETTLE + "snap gone\n");
-    String gone = tree("gone");
+    String gone = settingsTree("gone");
     assertFalse(gone.contains("could not be deleted"), gone);
     assertFalse(gone.contains("\"42.7.14\"\n"), gone);
-    assertTrue(gone.contains("\"PostgreSQL JDBC 42.7.14 deleted\""), gone);
+    assertTrue(tree("gone").contains("\"PostgreSQL JDBC 42.7.14 deleted\""), tree("gone"));
     assertEquals(List.of(OLD), store().downloaded(FakeDrivers.DRIVER));
     assertEquals(null, s.drivers.loaded(FakeDrivers.DRIVER, FakeDrivers.VERSION));
   }
@@ -817,7 +817,7 @@ class DriversTest {
     Files.setPosixFilePermissions(artifact, PosixFilePermissions.fromString("---------"));
     assumeTrue(!Files.isReadable(artifact), "not as root");
     run(app, OPEN_DRIVERS + "snap unreadable\n");
-    String unreadable = tree("unreadable");
+    String unreadable = settingsTree("unreadable");
     assertTrue(
         block(unreadable, "role=note label=\"PostgreSQL JDBC could not be listed\"")
             .contains(

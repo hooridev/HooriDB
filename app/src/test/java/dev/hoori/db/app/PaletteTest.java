@@ -573,21 +573,21 @@ class PaletteTest {
         app,
         ConnectionsTest.ADD_CONNECTION + SHOWN
             + "press role=textbox label=\"Name\"\ntype \"half done\"\nframe\n"
-            // Drivers comes after the rows that fit: found by its name.
-            + "window \"customers\"\n" + PALETTE + "type \"drivers\"\nframe\nsnap all\n"
+            // About comes after the rows that fit: found by its name.
+            + "window \"customers\"\n" + PALETTE + "type \"about\"\nframe\nsnap all\n"
             + "key A control\ntype \"new connection\"\nframe\n"
             + "snap asked\nkey Enter\n" + SHOWN + "window main\nframe\nsnap main\n");
     var dialog = app.state().dialogs.dialog;
     var asked = c.tree("customers-asked");
     assertTrue(line(asked, "label=\"File: New connection…\"").contains("disabled"), asked);
     var all = c.tree("customers-all");
-    assertTrue(line(all, "label=\"File: Drivers…\"").contains("disabled"), all);
+    assertTrue(line(all, "label=\"Help: About HooriDB\"").contains("disabled"), all);
     assertTrue(c.tree("main").contains("\"half done\""), "the dialog is as it was");
     assertSame(dialog, app.state().dialogs.dialog);
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"New connection", "Drivers", "About HooriDB"})
+  @ValueSource(strings = {"New connection", "About HooriDB"})
   void aDialogOfTheMainWindowChosenInAnotherBringsTheMainWindowForward(String title)
       throws Exception {
     var app = torn();
@@ -615,13 +615,10 @@ class PaletteTest {
                 ? ConsoleHistoryTest.HISTORY
                 : ConsoleTest.type(ConsoleConfirmationTest.WIPE) + ConsoleTest.RUN + SHOWN)
             + "window \"customers\"\n" + PALETTE + "snap palette\n"
-            // Drivers and About come after the rows that fit: found by their names.
-            + "type \"drivers\"\nframe\nsnap drivers\nkey A control\n"
+            // About comes after the rows that fit: found by its name.
             + "type \"About\"\nframe\nsnap about\nwindow main\nframe\nsnap main\n");
     var palette = c.tree("customers-palette");
     assertTrue(line(palette, "label=\"File: New connection…\"").contains("disabled"), palette);
-    var drivers = c.tree("customers-drivers");
-    assertTrue(line(drivers, "label=\"File: Drivers…\"").contains("disabled"), drivers);
     var about = c.tree("customers-about");
     assertTrue(line(about, "label=\"Help: About HooriDB\"").contains("disabled"), about);
     var main = c.tree("main");

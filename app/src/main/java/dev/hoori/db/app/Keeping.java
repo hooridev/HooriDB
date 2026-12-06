@@ -14,18 +14,14 @@ import dev.hoori.db.core.connection.HistoryStore;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.SettingsStore;
 import dev.hoori.db.core.connection.StoredConsole;
-import dev.hoori.db.core.connection.TypeOptionsStore;
 import dev.hoori.db.core.connection.UiState;
 import dev.hoori.db.core.connection.UiStateStore;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
-import dev.hoori.db.core.types.TypeScript;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -52,13 +48,7 @@ final class Keeping {
   private final HistoryStore historyStore;
   private final SettingsStore settingsStore;
   private final UiStateStore uiStateStore;
-  private final TypeOptionsStore typesStore;
   final Kept consolesKept;
-  final Kept typesKept;
-  // How each connection's tables are declared in TypeScript, where it was ever changed.
-  private Map<UUID, TypeScript.Options> typeOptions = Map.of();
-  // Connections deleted: their type options loaded after that go too.
-  private final Set<UUID> typesForgotten = new HashSet<>();
   final Kept historyKept;
   final Kept settingsKept;
   private boolean preloaded; // the settings were already read before the first frame
@@ -91,7 +81,6 @@ final class Keeping {
     this.historyStore = new HistoryStore(folder);
     this.settingsStore = new SettingsStore(folder);
     this.uiStateStore = new UiStateStore(folder);
-    this.typesStore = new TypeOptionsStore(folder);
     this.uiState = uiStateStore.load();
     consolesKept = new Kept("consoles", () -> {
       var list = new ArrayList<StoredConsole>();
@@ -111,7 +100,6 @@ final class Keeping {
     });
     historyKept = new Kept("history", () -> Kept.writing(history, historyStore::save));
     settingsKept = new Kept("settings", () -> Kept.writing(s.settings, settingsStore::save));
-    typesKept = new Kept("type options", () -> Kept.writing(typeOptions, typesStore::save));
   }
 
   /**
@@ -456,40 +444,6 @@ final class Keeping {
           loadFailed(historyKept, error);
           historyLoaded(error instanceof WorkspaceStore.UnreadableException);
         });
-    // A file not understood holds nothing to keep: the options are the defaults then.
-    s.app.background(
-        "load type options",
-        typesStore::load,
-        loaded -> {
-          var all = new HashMap<>(loaded);
-          if (all.keySet().removeAll(typesForgotten)) {
-            // A connection deleted before the load: the file still holds its options.
-            typesKept.unsaved = true;
-          }
-          all.putAll(typeOptions); // changed before the load
-          typeOptions = Map.copyOf(all);
-          typesKept.canSave = true;
-          if (typesKept.unsaved) {
-            save(typesKept);
-          }
-        },
-        error -> typesKept.canSave = true);
-  }
-
-  /** How the connection's tables are declared in TypeScript. */
-  TypeScript.Options typeOptions(UUID id) {
-    return typeOptions.getOrDefault(id, TypeScript.Options.DEFAULT);
-  }
-
-  /** Keeps how the connection's tables are declared in TypeScript. */
-  void typeOptions(UUID id, TypeScript.Options options) {
-    if (options.equals(typeOptions(id))) {
-      return;
-    }
-    var all = new HashMap<>(typeOptions);
-    all.put(id, options);
-    typeOptions = Map.copyOf(all);
-    persist(typesKept);
   }
 
   private void settingsLoaded(SettingsStore.Loaded loaded) {
@@ -667,17 +621,6 @@ final class Keeping {
     persist(historyKept);
   }
 
-  /** Deletes how the connection's types are generated, as the connection is deleted. */
-  void forgetTypes(UUID id) {
-    typesForgotten.add(id);
-    if (typeOptions.containsKey(id)) {
-      var all = new HashMap<>(typeOptions);
-      all.remove(id);
-      typeOptions = Map.copyOf(all);
-      persist(typesKept);
-    }
-  }
-
   /**
    * Writes the file as the state is now, off the app's thread, as {@link State#persist()} writes
    * the profiles; a failure goes to the notices once, until a save succeeds.
@@ -752,7 +695,7 @@ final class Keeping {
    * as the file was not read, stop Exit once; a failure to save the layout never stops it.
    */
   boolean waits() {
-    for (var each : List.of(consolesKept, historyKept, settingsKept, typesKept, s.updates.kept)) {
+    for (var each : List.of(consolesKept, historyKept, settingsKept, s.updates.kept)) {
       if (each.waits()) {
         if (each.saving == null) {
           save(each);

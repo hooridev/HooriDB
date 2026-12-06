@@ -1,5 +1,10 @@
 package dev.hoori.db.core.connection;
 
+import dev.hoori.db.core.dump.Dump;
+import dev.hoori.db.core.file.Encoding;
+import dev.hoori.db.core.file.Format;
+import dev.hoori.db.core.file.LineEnd;
+import dev.hoori.db.core.types.TypeScript;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.DateTimeException;
@@ -17,13 +22,8 @@ import tools.jackson.databind.node.ObjectNode;
  * on the disk, so none of them belongs on the app's thread.
  *
  * <p>The file is a JSON object in UTF-8 with a {@code version} and only the keys whose values
- * differ from {@link Settings#DEFAULT}: {@code theme}, {@code accent}, {@code density}, {@code
- * highlightOccurrences}, {@code keywordCase}, {@code checkForUpdates}, {@code
- * connectTimeoutSeconds}, {@code newConnectionsReadOnly}, {@code commitMode}, {@code
- * openInConsole}, {@code timeZone}, {@code copyNull}, {@code documentView}, {@code keepHistory} and
- * {@code monitorIntervalSeconds}.
- * Unknown keys are ignored; a key whose value is of the wrong type, unknown or out of range falls
- * back to its default and is reported by its name alone.
+ * differ from {@link Settings#DEFAULT}. Unknown keys are ignored; a key whose value is of the wrong
+ * type, unknown or out of range falls back to its default and is reported by its name alone.
  */
 public final class SettingsStore {
 
@@ -46,6 +46,7 @@ public final class SettingsStore {
   private static final String CHECK_FOR_UPDATES = "checkForUpdates";
   private static final String CONNECT_TIMEOUT_SECONDS = "connectTimeoutSeconds";
   private static final String NEW_CONNECTIONS_READ_ONLY = "newConnectionsReadOnly";
+  private static final String SAVE_PASSWORDS_IN_KEYRING = "savePasswordsInKeyring";
   private static final String COMMIT_MODE = "commitMode";
   private static final String OPEN_IN_CONSOLE = "openInConsole";
   private static final String TIME_ZONE = "timeZone";
@@ -56,6 +57,32 @@ public final class SettingsStore {
   private static final String MCP_SERVER = "mcpServer";
   private static final String MCP_PORT = "mcpPort";
   private static final String MCP_ALL_INTERFACES = "mcpAllInterfaces";
+  private static final String CLAUDE_GLOBAL = "claudeGlobal";
+  private static final String TS_FORM = "typeScriptForm";
+  private static final String TS_EXPORT = "typeScriptExport";
+  private static final String TS_NULLABLE = "typeScriptNullable";
+  private static final String TS_BIG_INTEGERS = "typeScriptBigIntegers";
+  private static final String TS_DECIMALS = "typeScriptDecimals";
+  private static final String TS_MOMENTS = "typeScriptMoments";
+  private static final String TS_OBJECT_IDS = "typeScriptObjectIds";
+  private static final String DOCUMENT_SAMPLE = "documentSample";
+  private static final String CSV_DELIMITER = "csvDelimiter";
+  private static final String CSV_QUOTE = "csvQuote";
+  private static final String CSV_QUOTING = "csvQuoting";
+  private static final String CSV_HEADER = "csvHeader";
+  private static final String CSV_NULL_TEXT = "csvNullText";
+  private static final String CSV_ENCODING = "csvEncoding";
+  private static final String CSV_LINE_END = "csvLineEnd";
+  private static final String BATCH_SIZE = "batchSize";
+  private static final String SQL_EXPORT_DROP = "sqlExportDrop";
+  private static final String SQL_EXPORT_CREATE = "sqlExportCreate";
+  private static final String SQL_EXPORT_ROWS_PER_INSERT = "sqlExportRowsPerInsert";
+  private static final String SQL_EXPORT_TRANSACTION = "sqlExportTransaction";
+  private static final String SQL_EXPORT_NO_FK_CHECKS = "sqlExportNoForeignKeyChecks";
+  private static final String SQL_EXPORT_KEYS_AFTER_DATA = "sqlExportKeysAfterData";
+
+  private static final String STRING_LABEL = "string";
+  private static final String NUMBER_LABEL = "number";
 
   private final JsonFile json;
 
@@ -90,52 +117,37 @@ public final class SettingsStore {
   private Loaded parse(byte[] bytes) throws WorkspaceStore.UnreadableException {
     var root = json.root(bytes, VERSION);
     var fellBack = new ArrayList<String>();
+    var d = Settings.DEFAULT;
     var settings = new Settings(
+        choice(root, THEME, Settings.Look.values(), SettingsStore::stored, d.look(), fellBack),
+        choice(root, ACCENT, Color.values(), WorkspaceStore::stored, d.accent(), fellBack),
         choice(
-            root,
-            THEME,
-            Settings.Look.values(),
-            SettingsStore::stored,
-            Settings.DEFAULT.look(),
-            fellBack),
-        choice(
-            root,
-            ACCENT,
-            Color.values(),
-            WorkspaceStore::stored,
-            Settings.DEFAULT.accent(),
-            fellBack),
-        choice(
-            root,
-            DENSITY,
-            Settings.Density.values(),
-            SettingsStore::stored,
-            Settings.DEFAULT.density(),
-            fellBack),
-        bool(root, HIGHLIGHT_OCCURRENCES, Settings.DEFAULT.highlightOccurrences(), fellBack),
+            root, DENSITY, Settings.Density.values(), SettingsStore::stored, d.density(), fellBack),
+        bool(root, HIGHLIGHT_OCCURRENCES, d.highlightOccurrences(), fellBack),
         choice(
             root,
             KEYWORD_CASE,
             Settings.KeywordCase.values(),
             SettingsStore::stored,
-            Settings.DEFAULT.keywordCase(),
+            d.keywordCase(),
             fellBack),
-        bool(root, CHECK_FOR_UPDATES, Settings.DEFAULT.checkForUpdates(), fellBack),
+        bool(root, CHECK_FOR_UPDATES, d.checkForUpdates(), fellBack),
         connectTimeout(root, fellBack),
-        bool(root, NEW_CONNECTIONS_READ_ONLY, Settings.DEFAULT.newConnectionsReadOnly(), fellBack),
+        bool(root, NEW_CONNECTIONS_READ_ONLY, d.newConnectionsReadOnly(), fellBack),
+        bool(root, SAVE_PASSWORDS_IN_KEYRING, d.savePasswordsInKeyring(), fellBack),
         choice(
             root,
             COMMIT_MODE,
             Settings.CommitMode.values(),
             SettingsStore::stored,
-            Settings.DEFAULT.commitMode(),
+            d.commitMode(),
             fellBack),
         choice(
             root,
             OPEN_IN_CONSOLE,
             Settings.OpenInConsole.values(),
             SettingsStore::stored,
-            Settings.DEFAULT.openInConsole(),
+            d.openInConsole(),
             fellBack),
         timeZone(root, fellBack),
         choice(
@@ -143,21 +155,96 @@ public final class SettingsStore {
             COPY_NULL,
             Settings.CopyNull.values(),
             SettingsStore::stored,
-            Settings.DEFAULT.copyNull(),
+            d.copyNull(),
             fellBack),
         choice(
             root,
             DOCUMENT_VIEW,
             Settings.DocumentView.values(),
             SettingsStore::stored,
-            Settings.DEFAULT.documentView(),
+            d.documentView(),
             fellBack),
-        bool(root, KEEP_HISTORY, Settings.DEFAULT.keepHistory(), fellBack),
+        bool(root, KEEP_HISTORY, d.keepHistory(), fellBack),
         monitorInterval(root, fellBack),
-        bool(root, MCP_SERVER, Settings.DEFAULT.mcpServer(), fellBack),
+        bool(root, MCP_SERVER, d.mcpServer(), fellBack),
         mcpPort(root, fellBack),
-        bool(root, MCP_ALL_INTERFACES, Settings.DEFAULT.mcpAllInterfaces(), fellBack));
+        bool(root, MCP_ALL_INTERFACES, d.mcpAllInterfaces(), fellBack),
+        bool(root, CLAUDE_GLOBAL, d.claudeGlobal(), fellBack),
+        readTypeScript(root, fellBack),
+        documentSample(root, fellBack),
+        readDelimited(root, fellBack),
+        batchSize(root, BATCH_SIZE, d.batchSize(), fellBack),
+        readSqlExport(root, fellBack));
     return new Loaded(settings, fellBack);
+  }
+
+  private static TypeScript.Options readTypeScript(JsonNode root, List<String> fellBack) {
+    var d = TypeScript.Options.DEFAULT;
+    return new TypeScript.Options(
+        choice(root, TS_FORM, TypeScript.Form.values(), SettingsStore::stored, d.form(), fellBack),
+        bool(root, TS_EXPORT, d.export(), fellBack),
+        choice(
+            root,
+            TS_NULLABLE,
+            TypeScript.Nullable.values(),
+            SettingsStore::stored,
+            d.nullable(),
+            fellBack),
+        choice(
+            root,
+            TS_BIG_INTEGERS,
+            TypeScript.BigIntegers.values(),
+            SettingsStore::stored,
+            d.bigIntegers(),
+            fellBack),
+        choice(
+            root,
+            TS_DECIMALS,
+            TypeScript.Decimals.values(),
+            SettingsStore::stored,
+            d.decimals(),
+            fellBack),
+        choice(
+            root,
+            TS_MOMENTS,
+            TypeScript.Moments.values(),
+            SettingsStore::stored,
+            d.moments(),
+            fellBack),
+        choice(
+            root,
+            TS_OBJECT_IDS,
+            TypeScript.ObjectIds.values(),
+            SettingsStore::stored,
+            d.objectIds(),
+            fellBack));
+  }
+
+  private static Format.Delimited readDelimited(JsonNode root, List<String> fellBack) {
+    var d = Format.Delimited.CSV;
+    char delimiter =
+        singleChar(root, CSV_DELIMITER, Settings.CSV_DELIMITERS, d.delimiter(), fellBack);
+    char quote = singleChar(root, CSV_QUOTE, Settings.CSV_QUOTES, d.quote(), fellBack);
+    var quoting = choice(
+        root, CSV_QUOTING, Format.Quoting.values(), SettingsStore::stored, d.quoting(), fellBack);
+    boolean header = bool(root, CSV_HEADER, d.header(), fellBack);
+    String nullText = csvNullText(root, delimiter, quote, fellBack);
+    var encoding = choice(
+        root, CSV_ENCODING, Encoding.values(), SettingsStore::stored, d.encoding(), fellBack);
+    var lineEnd =
+        choice(root, CSV_LINE_END, LineEnd.values(), SettingsStore::stored, d.lineEnd(), fellBack);
+    return new Format.Delimited(delimiter, quote, quoting, header, nullText, encoding, lineEnd);
+  }
+
+  private static Dump.Options readSqlExport(JsonNode root, List<String> fellBack) {
+    var d = Dump.Options.DEFAULT;
+    return new Dump.Options(
+        bool(root, SQL_EXPORT_DROP, d.drop(), fellBack),
+        bool(root, SQL_EXPORT_CREATE, d.create(), fellBack),
+        batchSize(root, SQL_EXPORT_ROWS_PER_INSERT, d.rowsPerInsert(), fellBack),
+        bool(root, SQL_EXPORT_TRANSACTION, d.transaction(), fellBack),
+        bool(root, SQL_EXPORT_NO_FK_CHECKS, d.noForeignKeyChecks(), fellBack),
+        bool(root, SQL_EXPORT_KEYS_AFTER_DATA, d.keysAfterData(), fellBack));
   }
 
   private static <E extends Enum<E>> E choice(
@@ -194,6 +281,41 @@ public final class SettingsStore {
     }
     fellBack.add(field);
     return fallback;
+  }
+
+  private static char singleChar(
+      JsonNode root, String field, List<Character> allowed, char fallback, List<String> fellBack) {
+    var node = root.get(field);
+    if (node == null) {
+      return fallback;
+    }
+    if (node.isString() && node.stringValue().length() == 1) {
+      char c = node.stringValue().charAt(0);
+      if (allowed.contains(c)) {
+        return c;
+      }
+    }
+    fellBack.add(field);
+    return fallback;
+  }
+
+  private static String csvNullText(
+      JsonNode root, char delimiter, char quote, List<String> fellBack) {
+    var node = root.get(CSV_NULL_TEXT);
+    if (node == null) {
+      return Format.Delimited.CSV.nullText();
+    }
+    if (node.isString()) {
+      var text = node.stringValue();
+      if (text.indexOf(delimiter) < 0
+          && text.indexOf(quote) < 0
+          && text.indexOf('\r') < 0
+          && text.indexOf('\n') < 0) {
+        return text;
+      }
+    }
+    fellBack.add(CSV_NULL_TEXT);
+    return Format.Delimited.CSV.nullText();
   }
 
   private static Duration connectTimeout(JsonNode root, List<String> fellBack) {
@@ -251,6 +373,30 @@ public final class SettingsStore {
     return Settings.DEFAULT.mcpPort();
   }
 
+  private static int documentSample(JsonNode root, List<String> fellBack) {
+    var node = root.get(DOCUMENT_SAMPLE);
+    if (node == null) {
+      return Settings.DEFAULT.documentSample();
+    }
+    if (node.isInt() && Settings.validDocumentSample(node.intValue())) {
+      return node.intValue();
+    }
+    fellBack.add(DOCUMENT_SAMPLE);
+    return Settings.DEFAULT.documentSample();
+  }
+
+  private static int batchSize(JsonNode root, String field, int fallback, List<String> fellBack) {
+    var node = root.get(field);
+    if (node == null) {
+      return fallback;
+    }
+    if (node.isInt() && Settings.validBatchSize(node.intValue())) {
+      return node.intValue();
+    }
+    fellBack.add(field);
+    return fallback;
+  }
+
   /**
    * Replaces the file with the settings that differ from {@link Settings#DEFAULT}, as {@link
    * WorkspaceStore#save} replaces its own.
@@ -260,64 +406,164 @@ public final class SettingsStore {
   public void save(Settings settings) throws IOException {
     Objects.requireNonNull(settings);
     var root = JsonFile.newRoot(VERSION);
-    if (settings.look() != Settings.DEFAULT.look()) {
+    putGeneralAndAppearance(root, settings);
+    putDatabases(root, settings);
+    putHistoryAndAgents(root, settings);
+    putTypeScript(root, settings);
+    putImportExport(root, settings);
+    json.save(JsonFile.bytes(root), this::parse);
+  }
+
+  private static void putGeneralAndAppearance(ObjectNode root, Settings settings) {
+    var d = Settings.DEFAULT;
+    if (settings.look() != d.look()) {
       root.put(THEME, stored(settings.look()));
     }
-    if (settings.accent() != Settings.DEFAULT.accent()) {
+    if (settings.accent() != d.accent()) {
       root.put(ACCENT, WorkspaceStore.stored(settings.accent()));
     }
-    if (settings.density() != Settings.DEFAULT.density()) {
+    if (settings.density() != d.density()) {
       root.put(DENSITY, stored(settings.density()));
     }
-    if (settings.highlightOccurrences() != Settings.DEFAULT.highlightOccurrences()) {
+    if (settings.highlightOccurrences() != d.highlightOccurrences()) {
       root.put(HIGHLIGHT_OCCURRENCES, settings.highlightOccurrences());
     }
-    if (settings.keywordCase() != Settings.DEFAULT.keywordCase()) {
+    if (settings.keywordCase() != d.keywordCase()) {
       root.put(KEYWORD_CASE, stored(settings.keywordCase()));
     }
-    if (settings.checkForUpdates() != Settings.DEFAULT.checkForUpdates()) {
+    if (settings.checkForUpdates() != d.checkForUpdates()) {
       root.put(CHECK_FOR_UPDATES, settings.checkForUpdates());
     }
-    if (!settings.connectTimeout().equals(Settings.DEFAULT.connectTimeout())) {
+  }
+
+  private static void putDatabases(ObjectNode root, Settings settings) {
+    var d = Settings.DEFAULT;
+    if (!settings.connectTimeout().equals(d.connectTimeout())) {
       root.put(CONNECT_TIMEOUT_SECONDS, (int) settings.connectTimeout().getSeconds());
     }
-    if (settings.newConnectionsReadOnly() != Settings.DEFAULT.newConnectionsReadOnly()) {
+    if (settings.newConnectionsReadOnly() != d.newConnectionsReadOnly()) {
       root.put(NEW_CONNECTIONS_READ_ONLY, settings.newConnectionsReadOnly());
     }
-    if (settings.commitMode() != Settings.DEFAULT.commitMode()) {
+    if (settings.savePasswordsInKeyring() != d.savePasswordsInKeyring()) {
+      root.put(SAVE_PASSWORDS_IN_KEYRING, settings.savePasswordsInKeyring());
+    }
+    if (settings.commitMode() != d.commitMode()) {
       root.put(COMMIT_MODE, stored(settings.commitMode()));
     }
-    if (settings.openInConsole() != Settings.DEFAULT.openInConsole()) {
+    if (settings.openInConsole() != d.openInConsole()) {
       root.put(OPEN_IN_CONSOLE, stored(settings.openInConsole()));
     }
     if (settings.timeZone() != null) {
       root.put(TIME_ZONE, settings.timeZone().getId());
     }
-    if (settings.copyNull() != Settings.DEFAULT.copyNull()) {
+    if (settings.copyNull() != d.copyNull()) {
       root.put(COPY_NULL, stored(settings.copyNull()));
     }
-    if (settings.documentView() != Settings.DEFAULT.documentView()) {
+    if (settings.documentView() != d.documentView()) {
       root.put(DOCUMENT_VIEW, stored(settings.documentView()));
     }
-    if (settings.keepHistory() != Settings.DEFAULT.keepHistory()) {
-      root.put(KEEP_HISTORY, settings.keepHistory());
-    }
-    if (settings.monitorInterval() != Settings.DEFAULT.monitorInterval()) {
-      root.put(MONITOR_INTERVAL_SECONDS, settings.monitorInterval());
-    }
-    putAgents(root, settings);
-    json.save(JsonFile.bytes(root), this::parse);
   }
 
-  private static void putAgents(ObjectNode root, Settings settings) {
-    if (settings.mcpServer() != Settings.DEFAULT.mcpServer()) {
+  private static void putHistoryAndAgents(ObjectNode root, Settings settings) {
+    var d = Settings.DEFAULT;
+    if (settings.keepHistory() != d.keepHistory()) {
+      root.put(KEEP_HISTORY, settings.keepHistory());
+    }
+    if (settings.monitorInterval() != d.monitorInterval()) {
+      root.put(MONITOR_INTERVAL_SECONDS, settings.monitorInterval());
+    }
+    if (settings.mcpServer() != d.mcpServer()) {
       root.put(MCP_SERVER, settings.mcpServer());
     }
     if (settings.mcpPort() != null) {
       root.put(MCP_PORT, settings.mcpPort());
     }
-    if (settings.mcpAllInterfaces() != Settings.DEFAULT.mcpAllInterfaces()) {
+    if (settings.mcpAllInterfaces() != d.mcpAllInterfaces()) {
       root.put(MCP_ALL_INTERFACES, settings.mcpAllInterfaces());
+    }
+    if (settings.claudeGlobal() != d.claudeGlobal()) {
+      root.put(CLAUDE_GLOBAL, settings.claudeGlobal());
+    }
+  }
+
+  private static void putTypeScript(ObjectNode root, Settings settings) {
+    var ts = settings.typeScript();
+    var d = TypeScript.Options.DEFAULT;
+    if (ts.form() != d.form()) {
+      root.put(TS_FORM, stored(ts.form()));
+    }
+    if (ts.export() != d.export()) {
+      root.put(TS_EXPORT, ts.export());
+    }
+    if (ts.nullable() != d.nullable()) {
+      root.put(TS_NULLABLE, stored(ts.nullable()));
+    }
+    if (ts.bigIntegers() != d.bigIntegers()) {
+      root.put(TS_BIG_INTEGERS, stored(ts.bigIntegers()));
+    }
+    if (ts.decimals() != d.decimals()) {
+      root.put(TS_DECIMALS, stored(ts.decimals()));
+    }
+    if (ts.moments() != d.moments()) {
+      root.put(TS_MOMENTS, stored(ts.moments()));
+    }
+    if (ts.objectIds() != d.objectIds()) {
+      root.put(TS_OBJECT_IDS, stored(ts.objectIds()));
+    }
+    if (settings.documentSample() != Settings.DEFAULT.documentSample()) {
+      root.put(DOCUMENT_SAMPLE, settings.documentSample());
+    }
+  }
+
+  private static void putImportExport(ObjectNode root, Settings settings) {
+    var csv = settings.delimited();
+    var dc = Format.Delimited.CSV;
+    if (csv.delimiter() != dc.delimiter()) {
+      root.put(CSV_DELIMITER, String.valueOf(csv.delimiter()));
+    }
+    if (csv.quote() != dc.quote()) {
+      root.put(CSV_QUOTE, String.valueOf(csv.quote()));
+    }
+    if (csv.quoting() != dc.quoting()) {
+      root.put(CSV_QUOTING, stored(csv.quoting()));
+    }
+    if (csv.header() != dc.header()) {
+      root.put(CSV_HEADER, csv.header());
+    }
+    if (!csv.nullText().equals(dc.nullText())) {
+      root.put(CSV_NULL_TEXT, csv.nullText());
+    }
+    if (csv.encoding() != dc.encoding()) {
+      root.put(CSV_ENCODING, stored(csv.encoding()));
+    }
+    if (csv.lineEnd() != dc.lineEnd()) {
+      root.put(CSV_LINE_END, stored(csv.lineEnd()));
+    }
+    if (settings.batchSize() != Settings.DEFAULT.batchSize()) {
+      root.put(BATCH_SIZE, settings.batchSize());
+    }
+    putSqlExport(root, settings.sqlExport());
+  }
+
+  private static void putSqlExport(ObjectNode root, Dump.Options sql) {
+    var ds = Dump.Options.DEFAULT;
+    if (sql.drop() != ds.drop()) {
+      root.put(SQL_EXPORT_DROP, sql.drop());
+    }
+    if (sql.create() != ds.create()) {
+      root.put(SQL_EXPORT_CREATE, sql.create());
+    }
+    if (sql.rowsPerInsert() != ds.rowsPerInsert()) {
+      root.put(SQL_EXPORT_ROWS_PER_INSERT, sql.rowsPerInsert());
+    }
+    if (sql.transaction() != ds.transaction()) {
+      root.put(SQL_EXPORT_TRANSACTION, sql.transaction());
+    }
+    if (sql.noForeignKeyChecks() != ds.noForeignKeyChecks()) {
+      root.put(SQL_EXPORT_NO_FK_CHECKS, sql.noForeignKeyChecks());
+    }
+    if (sql.keysAfterData() != ds.keysAfterData()) {
+      root.put(SQL_EXPORT_KEYS_AFTER_DATA, sql.keysAfterData());
     }
   }
 
@@ -372,6 +618,74 @@ public final class SettingsStore {
       case GRID -> "grid";
       case JSON -> "json";
       case TREE -> "tree";
+    };
+  }
+
+  private static String stored(TypeScript.Form form) {
+    return switch (form) {
+      case INTERFACE -> "interface";
+      case TYPE -> "type";
+    };
+  }
+
+  private static String stored(TypeScript.Nullable nullable) {
+    return switch (nullable) {
+      case UNION -> "union";
+      case OPTIONAL -> "optional";
+    };
+  }
+
+  private static String stored(TypeScript.BigIntegers bigIntegers) {
+    return switch (bigIntegers) {
+      case NUMBER -> NUMBER_LABEL;
+      case STRING -> STRING_LABEL;
+      case BIGINT -> "bigint";
+    };
+  }
+
+  private static String stored(TypeScript.Decimals decimals) {
+    return switch (decimals) {
+      case NUMBER -> NUMBER_LABEL;
+      case STRING -> STRING_LABEL;
+    };
+  }
+
+  private static String stored(TypeScript.Moments moments) {
+    return switch (moments) {
+      case STRING -> STRING_LABEL;
+      case DATE -> "date";
+    };
+  }
+
+  private static String stored(TypeScript.ObjectIds objectIds) {
+    return switch (objectIds) {
+      case STRING -> STRING_LABEL;
+      case OBJECT_ID -> "objectId";
+    };
+  }
+
+  private static String stored(Format.Quoting quoting) {
+    return switch (quoting) {
+      case AS_NEEDED -> "asNeeded";
+      case ALL -> "all";
+    };
+  }
+
+  private static String stored(Encoding encoding) {
+    return switch (encoding) {
+      case UTF_8 -> "utf8";
+      case UTF_8_BOM -> "utf8Bom";
+      case UTF_16LE -> "utf16Le";
+      case UTF_16BE -> "utf16Be";
+      case ISO_8859_1 -> "iso88591";
+      case WINDOWS_1252 -> "windows1252";
+    };
+  }
+
+  private static String stored(LineEnd lineEnd) {
+    return switch (lineEnd) {
+      case LF -> "lf";
+      case CRLF -> "crlf";
     };
   }
 }

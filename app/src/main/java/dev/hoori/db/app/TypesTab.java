@@ -15,21 +15,21 @@ import com.rethinkj.ui.javascript.TypeScript;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
-import com.rethinkj.ui.kit.Checkbox;
 import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
-import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Select;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Toasts;
+import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
+import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.types.CollectionSample;
 import dev.hoori.db.core.types.TableType;
@@ -55,8 +55,8 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * The TypeScript declarations of a schema's tables and views, or of a database's where the server
  * has no schemas, or of one table or view: read on a session of the tab's own, read-only at the
- * server as the tree's, written as the connection's options say, which apply at once and are kept
- * for it, and shown in TypeScript's colors to copy or to save as a {@code .ts} file.
+ * server as the tree's, written as the settings say, which apply at once, and shown in
+ * TypeScript's colors to copy or to save as a {@code .ts} file.
  *
  * <p>On a server of documents, of a database's collections and views or of one of them: their
  * types are inferred from a sample of each one's documents, of the size chosen, which is read a
@@ -79,26 +79,23 @@ final class TypesTab implements Tab {
   static final List<ObjectIds> OBJECT_IDS = List.of(ObjectIds.values());
 
   /** How many documents of each collection its types are inferred from. */
-  enum Sample {
-    HUNDRED(100),
-    THOUSAND(1_000),
-    TEN_THOUSAND(10_000),
-    HUNDRED_THOUSAND(100_000),
-    ALL(0);
-
-    private final long documents;
-
-    Sample(long documents) {
-      this.documents = documents;
-    }
+  record Sample(int documents) {
 
     /** The number of documents, or none for all of them. */
     OptionalLong size() {
       return documents == 0 ? OptionalLong.empty() : OptionalLong.of(documents);
     }
+
+    static Sample of(int documents) {
+      if (!Settings.DOCUMENT_SAMPLES.contains(documents)) {
+        throw new IllegalArgumentException("Unsupported sample size: " + documents);
+      }
+      return new Sample(documents);
+    }
   }
 
-  static final List<Sample> SAMPLES = List.of(Sample.values());
+  static final List<Sample> SAMPLES =
+      Settings.DOCUMENT_SAMPLES.stream().map(Sample::new).toList();
 
   private static final String READ_FAILED = "The types could not be read";
 
@@ -115,17 +112,12 @@ final class TypesTab implements Tab {
   private String text = ""; // the declarations of what was read, as the options say
   private Options written; // the options the text was written with, or null before it was
   final CodeEditor.State editor = new CodeEditor.State().readOnly(true);
-  private final Menu.State nullableMenu = new Menu.State();
-  private final Menu.State bigIntegersMenu = new Menu.State();
-  private final Menu.State decimalsMenu = new Menu.State();
-  private final Menu.State momentsMenu = new Menu.State();
-  private final Menu.State objectIdsMenu = new Menu.State();
   private final Menu.State sampleMenu = new Menu.State();
 
   // On a server of documents: how many documents of each collection are read, the collections
   // to read in turn and the one read now, the sample of it under way, the types read so far, and
   // how far its sample is.
-  Sample sample = Sample.THOUSAND;
+  Sample sample = Sample.of(Settings.DEFAULT.documentSample());
   private List<Table> queue; // null while none are read
   private int sampled;
   private Servers.Sampling sampling; // null while no sample is open
@@ -152,6 +144,7 @@ final class TypesTab implements Tab {
     this.id = id;
     this.container = container;
     this.table = table;
+    this.sample = Sample.of(state.settings.documentSample());
   }
 
   /** Whether it shows the declarations of this container, or of this table or view of it. */
@@ -396,19 +389,14 @@ final class TypesTab implements Tab {
         });
   }
 
-  /** The declarations as the connection's options write them now; empty before the read. */
+  /** The declarations as the user's TypeScript settings write them now; empty before the read. */
   String text(State s) {
-    var options = s.keeping.typeOptions(id);
+    var options = s.settings.typeScript();
     if (found != null && !options.equals(written)) {
       text = new dev.hoori.db.core.types.TypeScript(options).declare(found);
       written = options;
     }
     return found == null ? "" : text;
-  }
-
-  /** Changes how the connection's types are written, in every tab of it, and keeps that. */
-  void options(State s, Options options) {
-    s.keeping.typeOptions(id, options);
   }
 
   /** Copy: the declarations go to the clipboard. */
@@ -547,33 +535,8 @@ final class TypesTab implements Tab {
   /** The tab's content: its toolbar, its options, the declarations and its status line. */
   El view(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
-    var profile = s.profile(id);
-    String where = profile == null ? place() : State.name(profile) + ": " + place();
-    boolean ready = found != null && !found.isEmpty();
-    El refresh;
-    if (asked != null && documents(s)) {
-      refresh = button(SECONDARY, "Stop", () -> stop(s), Button.options().icon(Symbol.STOP))
-          .key("types-stop");
-    } else {
-      Runnable reads = asked == null && s.catalog.connected(id) ? () -> read(s) : null;
-      refresh = button(SECONDARY, "Refresh", reads, Button.options().icon(Symbol.ARROW_CLOCKWISE))
-          .key("types-refresh");
-    }
-    El top = Card.toolbar(
-        where,
-        null,
-        refresh,
-        button(SECONDARY, "Copy", ready ? () -> copy(s) : null, Button.options().icon(Symbol.COPY))
-            .key("types-copy"),
-        button(
-                SECONDARY,
-                "Save as…",
-                ready && saving == null ? () -> save(s) : null,
-                Button.options().icon(Symbol.SAVE))
-            .key("types-save"));
     El line = ConnectionColors.line(s.color(id));
-    El content = col().grow(1).minSize(0, 0).child(top);
-    content.child(Card.filters(options(s, t)).shrink(0));
+    El content = col().grow(1).minSize(0, 0).child(toolbar(s, t));
     content.child(line == null ? Divider.divider() : line);
     El note = note(s);
     if (note != null) {
@@ -588,94 +551,52 @@ final class TypesTab implements Tab {
         (progress == null ? Card.footer(count) : Card.footer(count, progress)).key("footer"));
   }
 
-  // How the declarations are written: the connection's options; on a server of documents, also
-  // how ids are written and how many documents are read.
-  private El options(State s, Theme t) {
-    var o = s.keeping.typeOptions(id);
-    El options = writing(s, t, o);
+  private El toolbar(State s, Theme t) {
+    var profile = s.profile(id);
+    String where = profile == null ? place() : State.name(profile) + ": " + place();
+    boolean ready = found != null && !found.isEmpty();
+    var actions = new ArrayList<El>(5);
     if (documents(s)) {
-      options
-          .child(choice(
-              t,
-              "ObjectId as",
-              Select.select(
-                  OBJECT_IDS,
-                  o.objectIds(),
-                  TypesTab::shown,
-                  objectIdsMenu,
-                  x -> options(s, o.withObjectIds(x))),
-              "types-object-ids"))
-          .child(choice(
-              t,
-              "Documents",
-              Select.select(SAMPLES, sample, TypesTab::shown, sampleMenu, x -> resample(s, x)),
-              "types-sample"));
+      actions.add(row()
+          .gap(t.space().s())
+          .align(Style.Align.CENTER)
+          .child(Label.label(Label.Variant.MUTED, "Documents"))
+          .child(Select.select(SAMPLES, sample, TypesTab::shown, sampleMenu, x -> resample(s, x))
+              .key("types-sample")
+              .label("Documents")
+              .w(4 * t.size().control())));
     }
-    return options;
+    actions.add(refreshButton(s));
+    actions.add(
+        button(SECONDARY, "Copy", ready ? () -> copy(s) : null, Button.options().icon(Symbol.COPY))
+            .key("types-copy"));
+    actions.add(button(
+            SECONDARY,
+            "Save as…",
+            ready && saving == null ? () -> save(s) : null,
+            Button.options().icon(Symbol.SAVE))
+        .key("types-save"));
+    actions.add(Tooltip.tooltip(
+        Button.icon(
+                Button.Variant.GHOST,
+                Symbol.SETTINGS,
+                "TypeScript settings",
+                s.guard.exiting()
+                    ? null
+                    : () -> SettingsWindow.open(s, SettingsWindow.Page.TYPESCRIPT))
+            .key("types-settings"),
+        "TypeScript settings"));
+    return Card.toolbar(where, null, actions.toArray(El[]::new));
   }
 
-  private El writing(State s, Theme t, Options o) {
-    return row()
-        .key("types-options")
-        .wrap()
-        .grow(1)
-        .minSize(0, 0)
-        .gap(t.space().m())
-        .align(Style.Align.CENTER)
-        .child(Segmented.segmented(FORMS, o.form(), TypesTab::shown, f -> options(s, o.withForm(f)))
-            .key("types-form")
-            .label("Declare as"))
-        .child(Checkbox.checkbox(o.export(), "export", () -> options(s, o.withExport(!o.export())))
-            .key("types-export"))
-        .child(choice(
-            t,
-            "NULL as",
-            Select.select(
-                NULLABLES,
-                o.nullable(),
-                TypesTab::shown,
-                nullableMenu,
-                n -> options(s, o.withNullable(n))),
-            "types-nullable"))
-        .child(choice(
-            t,
-            "bigint as",
-            Select.select(
-                BIG_INTEGERS,
-                o.bigIntegers(),
-                TypesTab::shown,
-                bigIntegersMenu,
-                b -> options(s, o.withBigIntegers(b))),
-            "types-big-integers"))
-        .child(choice(
-            t,
-            "Decimals as",
-            Select.select(
-                DECIMALS,
-                o.decimals(),
-                TypesTab::shown,
-                decimalsMenu,
-                d -> options(s, o.withDecimals(d))),
-            "types-decimals"))
-        .child(choice(
-            t,
-            "Dates as",
-            Select.select(
-                MOMENTS,
-                o.moments(),
-                TypesTab::shown,
-                momentsMenu,
-                m -> options(s, o.withMoments(m))),
-            "types-moments"));
-  }
-
-  // A choice with its words before it, which also label it.
-  private static El choice(Theme t, String words, El select, String key) {
-    return row()
-        .gap(t.space().s())
-        .align(Style.Align.CENTER)
-        .child(Label.label(Label.Variant.MUTED, words))
-        .child(select.key(key).label(words).w(4 * t.size().control()));
+  private El refreshButton(State s) {
+    if (asked != null && documents(s)) {
+      return button(SECONDARY, "Stop", () -> stop(s), Button.options().icon(Symbol.STOP))
+          .key("types-stop");
+    }
+    Runnable reads = asked == null && s.catalog.connected(id) ? () -> read(s) : null;
+    return button(SECONDARY, "Refresh", reads, Button.options().icon(Symbol.ARROW_CLOCKWISE))
+        .key("types-refresh");
   }
 
   static String shown(Form form) {
@@ -722,7 +643,7 @@ final class TypesTab implements Tab {
   }
 
   static String shown(Sample sample) {
-    return sample == Sample.ALL ? "All" : String.format(Locale.US, "%,d", sample.documents);
+    return sample.documents() == 0 ? "All" : String.format(Locale.US, "%,d", sample.documents());
   }
 
   /** Why it cannot read, or what failed, with what the user can do; null where nothing did. */

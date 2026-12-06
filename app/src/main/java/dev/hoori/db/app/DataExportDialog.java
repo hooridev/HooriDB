@@ -15,6 +15,7 @@ import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Form;
+import com.rethinkj.ui.kit.Group;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
@@ -93,6 +94,8 @@ final class DataExportDialog {
 
   Kind kind = Kind.CSV;
   final Options options = new Options();
+  private LineEnd delimitedLineEnd = LineEnd.CRLF;
+  boolean advancedOpen;
   Path folder;
 
   // The columns of the one table checked, and those chosen, in the table's order; null while not
@@ -129,6 +132,8 @@ final class DataExportDialog {
    */
   static DataExportDialog open(State s, UUID id, Container container, Table first) {
     var dialog = new DataExportDialog(id, container, first);
+    dialog.options.apply(s.settings.delimited());
+    dialog.delimitedLineEnd = s.settings.delimited().lineEnd();
     var session = s.catalog.session(s, id, container.database().name(), true);
     if (session == null) {
       dialog.problem = "The connection is not connected.";
@@ -450,6 +455,15 @@ final class DataExportDialog {
     }
     content.child(tablesList(s, unit));
     content.child(Form.form(Form.Labels.BESIDE, entries(s, busy)));
+    if (kind.delimited()) {
+      content.child(Group.group(Group.expander(
+              "Advanced options",
+              options.summary(),
+              advancedOpen || !formatValid(),
+              () -> advancedOpen = !advancedOpen,
+              Group.box(Form.form(Form.Labels.BESIDE, options.advancedFields(this, busy))))
+          .key("export-advanced")));
+    }
     var missing = missing();
     El export = button(PRIMARY, "Export", missing == null && !busy ? () -> export(s) : null)
         .key("export");
@@ -522,7 +536,7 @@ final class DataExportDialog {
             .key("format")
             .label("Format")));
     if (kind.delimited()) {
-      entries.addAll(options.delimitedFields(this, busy, kind == Kind.CSV));
+      entries.addAll(options.primaryDelimitedFields(this, busy, kind == Kind.CSV));
     } else {
       entries.add(options.lineEndField(this, busy));
     }
@@ -531,10 +545,22 @@ final class DataExportDialog {
     return entries.toArray(Form.Entry[]::new);
   }
 
+  private boolean formatValid() {
+    try {
+      format();
+      return true;
+    } catch (IllegalArgumentException _) {
+      return false;
+    }
+  }
+
   // A new format takes the line ends its files usually have.
   private void kind(Kind k) {
     if (k.delimited() != kind.delimited()) {
-      options.lineEnd = k.delimited() ? LineEnd.CRLF : LineEnd.LF;
+      if (kind.delimited()) {
+        delimitedLineEnd = options.lineEnd;
+      }
+      options.lineEnd = k.delimited() ? delimitedLineEnd : LineEnd.LF;
     }
     kind = k;
   }
@@ -681,6 +707,15 @@ final class DataExportDialog {
         this.character = character;
         this.label = label;
       }
+
+      static Delimiter of(char character) {
+        for (var d : values()) {
+          if (d.character == character) {
+            return d;
+          }
+        }
+        return COMMA;
+      }
     }
 
     Delimiter delimiter = Delimiter.COMMA;
@@ -691,12 +726,28 @@ final class DataExportDialog {
     Encoding encoding = Encoding.UTF_8;
     LineEnd lineEnd = LineEnd.CRLF;
 
+    void apply(Format.Delimited defaults) {
+      delimiter = Delimiter.of(defaults.delimiter());
+      quote = defaults.quote();
+      quoting = defaults.quoting();
+      header = defaults.header();
+      nullText = defaults.nullText();
+      encoding = defaults.encoding();
+      lineEnd = defaults.lineEnd();
+    }
+
     Format.Delimited delimited(char delimiter) {
       return new Format.Delimited(delimiter, quote, quoting, header, nullText, encoding, lineEnd);
     }
 
-    private List<Form.Entry> delimitedFields(DataExportDialog d, boolean busy, boolean csv) {
-      var fields = new ArrayList<Form.Entry>();
+    String summary() {
+      String nullLabel = nullText.isEmpty() ? "NULL empty" : "NULL \"" + nullText + "\"";
+      String line = lineEnd == LineEnd.CRLF ? "CRLF" : "LF";
+      return encoding.label() + " · " + line + " · " + quote + " · " + nullLabel;
+    }
+
+    private List<Form.Entry> primaryDelimitedFields(DataExportDialog d, boolean busy, boolean csv) {
+      var fields = new ArrayList<Form.Entry>(2);
       if (csv) {
         fields.add(Form.field(
             "Delimiter",
@@ -713,45 +764,50 @@ final class DataExportDialog {
           "Header",
           checkbox(header, "First row names the columns", busy ? null : () -> header = !header)
               .key("header")));
-      fields.add(Form.field(
-          "Quote",
-          Select.select(
-                  List.of('"', '\''),
-                  quote,
-                  c -> c == '"' ? "Double quote \"" : "Single quote '",
-                  d.quoteMenu,
-                  busy ? null : c -> quote = c)
-              .key("quote")
-              .label("Quote")));
-      fields.add(Form.field(
-          "Quoting",
-          Select.select(
-                  List.of(Format.Quoting.values()),
-                  quoting,
-                  q -> q == Format.Quoting.ALL ? "Every value but NULL" : "Where needed",
-                  d.quotingMenu,
-                  busy ? null : q -> quoting = q)
-              .key("quoting")
-              .label("Quoting")));
-      fields.add(Form.field(
-              "NULL as",
-              TextField.textField(nullText, "Empty", busy ? null : v -> nullText = v)
-                  .key("null-text")
-                  .label("NULL as")
-                  .wFull())
-          .help("An unquoted value of this text is NULL; a text equal to it is quoted."));
-      fields.add(Form.field(
-          "Encoding",
-          Select.select(
-                  List.of(Encoding.values()),
-                  encoding,
-                  Encoding::label,
-                  d.encodingMenu,
-                  busy ? null : e -> encoding = e)
-              .key("encoding")
-              .label("Encoding")));
-      fields.add(lineEndField(d, busy));
       return fields;
+    }
+
+    private Form.Entry[] advancedFields(DataExportDialog d, boolean busy) {
+      return new Form.Entry[] {
+        Form.field(
+            "Quote",
+            Select.select(
+                    List.of('"', '\''),
+                    quote,
+                    c -> c == '"' ? "Double quote \"" : "Single quote '",
+                    d.quoteMenu,
+                    busy ? null : c -> quote = c)
+                .key("quote")
+                .label("Quote")),
+        Form.field(
+            "Quoting",
+            Select.select(
+                    List.of(Format.Quoting.values()),
+                    quoting,
+                    q -> q == Format.Quoting.ALL ? "Every value but NULL" : "Where needed",
+                    d.quotingMenu,
+                    busy ? null : q -> quoting = q)
+                .key("quoting")
+                .label("Quoting")),
+        Form.field(
+                "NULL as",
+                TextField.textField(nullText, "Empty", busy ? null : v -> nullText = v)
+                    .key("null-text")
+                    .label("NULL as")
+                    .wFull())
+            .help("An unquoted value of this text is NULL; a text equal to it is quoted."),
+        Form.field(
+            "Encoding",
+            Select.select(
+                    List.of(Encoding.values()),
+                    encoding,
+                    Encoding::label,
+                    d.encodingMenu,
+                    busy ? null : e -> encoding = e)
+                .key("encoding")
+                .label("Encoding")),
+        lineEndField(d, busy)
+      };
     }
 
     private Form.Field lineEndField(DataExportDialog d, boolean busy) {

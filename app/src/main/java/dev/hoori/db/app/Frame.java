@@ -24,6 +24,7 @@ import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.CommandPalette;
 import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Divider;
+import com.rethinkj.ui.kit.FilterList;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Kbd;
@@ -80,11 +81,7 @@ final class Frame {
     // One dialog at a time: what the catalog asks waits for the others to close.
     El asked = ownDialog(s) ? null : s.catalog.dialog(s, main);
     El question = question(s, main);
-    boolean before = ownDialog(s)
-        || asked != null
-        || s.dialogs.driverList != null
-        || s.dialogs.export != null
-        || question != null;
+    boolean before = ownDialog(s) || asked != null || s.dialogs.export != null || question != null;
     El confirmation = before ? null : confirmation(s, main);
     boolean modal = before || confirmation != null;
     closePalette(s, main, modal);
@@ -132,9 +129,6 @@ final class Frame {
     root.overlay(asked);
     root.overlay(question);
     root.overlay(confirmation);
-    if (s.dialogs.driverList != null && !ownDialog(s) && asked == null) {
-      root.overlay(s.dialogs.driverList.view(s));
-    }
     root.overlay(exportDialog(s, asked, question));
     root.overlay(s.toasts.view(StatusBar.height() + t.space().m() + 2 * Card.footerHeight()));
     return root.overlay(modal ? null : palette(s, main, menus));
@@ -211,8 +205,14 @@ final class Frame {
 
   /** The window's command palette, over the commands of its menus and its tables after @. */
   private static El palette(State s, TabGroups.Group<Tab> group, List<Menu.Item> menus) {
-    return CommandPalette.palette(
-        s.palette(group), CommandPalette.commands(menus), List.of(GoTo.source(s, group)));
+    var commands = new ArrayList<>(CommandPalette.commands(menus));
+    commands.add(FilterList.entry(
+            "Settings: Drivers",
+            s.drivers == null || s.guard.exiting()
+                ? null
+                : () -> SettingsWindow.open(s, SettingsWindow.Page.DRIVERS))
+        .symbol(Symbol.CUBE));
+    return CommandPalette.palette(s.palette(group), commands, List.of(GoTo.source(s, group)));
   }
 
   /** The tabs of a window, each with its content; the main window's empty one says what goes in. */
@@ -690,10 +690,7 @@ final class Frame {
       return true;
     }
     return group == s.tabs.main().active()
-        && (ownDialog(s)
-            || s.dialogs.driverList != null
-            || s.dialogs.export != null
-            || s.catalog.dialog(s, group) != null);
+        && (ownDialog(s) || s.dialogs.export != null || s.catalog.dialog(s, group) != null);
   }
 
   /**
@@ -1366,11 +1363,6 @@ final class Frame {
                             ? c::openHistory
                             : null)
                     .icon(Symbol.HISTORY),
-                Menu.item(
-                    "Drivers…",
-                    s.drivers == null || !free
-                        ? null
-                        : inMain(s, () -> s.dialogs.driverList = DriversDialog.open(s))),
                 Menu.item("Settings…", s.guard.exiting() ? null : () -> SettingsWindow.open(s))
                     .icon(Symbol.SETTINGS)
                     .shortcut(Key.CONTROL, ","),
@@ -1439,7 +1431,6 @@ final class Frame {
         || s.dialogs.folderDialog != null
         || s.dialogs.queryDialog != null
         || s.dialogs.about
-        || s.dialogs.driverList != null
         || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
         || s.dialogs.export != null
         || s.dialogs.dataExport != null
@@ -1485,7 +1476,7 @@ final class Frame {
   }
 
   /** The element at or below this one with the key, in tree order; or null. */
-  private static El find(El el, String key) {
+  static El find(El el, String key) {
     if (el == null || key.equals(el.key())) {
       return el;
     }

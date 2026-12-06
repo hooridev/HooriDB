@@ -113,7 +113,7 @@ The sample is read on a connection of the tab's own, with `aggregate` (`$sample`
 
 ## Options
 
-The options above the declarations apply at once. HooriDB keeps them for each connection, so its other type tabs and the next start use them too.
+Formatting options live in **Settings > TypeScript types** (reachable directly from the settings icon in the tab's toolbar) and apply immediately to all open TypeScript tabs:
 
 <Shot
   name="typescript-types-options"
@@ -128,7 +128,7 @@ The options above the declarations apply at once. HooriDB keeps them for each co
 - **Dates as**: `string` (the default) or `Date`, for dates and timestamps.
 - **ObjectId as** (MongoDB): `string` (the default, the id's 24 hex digits) or `ObjectId`.
 
-The options are kept in `types.json` beside the workspace. Deleting a connection deletes its options.
+The options are kept in `settings.json` beside the workspace. On MongoDB, the tab's toolbar keeps a **Documents** picker to resample the current collection on demand; the default sample size is also set in **Settings > TypeScript types**.
 
 ## Not yet
 

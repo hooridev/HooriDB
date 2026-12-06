@@ -1322,14 +1322,19 @@ class DocsShotsTest {
   @ValueSource(strings = {"dark", "light"})
   void typescriptTypeOptions(String look) throws Exception {
     var app = app(look);
+    app.state()
+        .choose(app.state()
+            .settings
+            .withTypeScript(new dev.hoori.db.core.types.TypeScript.Options(
+                dev.hoori.db.core.types.TypeScript.Form.TYPE,
+                true,
+                dev.hoori.db.core.types.TypeScript.Nullable.OPTIONAL,
+                dev.hoori.db.core.types.TypeScript.BigIntegers.BIGINT,
+                dev.hoori.db.core.types.TypeScript.Decimals.NUMBER,
+                dev.hoori.db.core.types.TypeScript.Moments.DATE)));
     shot(
         app,
-        START + SHOP_TREE + menu("public", TypesTab.TITLE) + SETTLE
-            + "press role=radio label=\"type\"\nframe\n"
-            + TypesTabTest.choose("NULL as", "?")
-            + TypesTabTest.choose("bigint as", "bigint")
-            + TypesTabTest.choose("Decimals as", "number")
-            + TypesTabTest.choose("Dates as", "Date"),
+        START + SHOP_TREE + menu("public", TypesTab.TITLE) + SETTLE,
         "typescript-types-options",
         look);
   }

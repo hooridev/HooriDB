@@ -211,6 +211,7 @@ final class ConnectionDialog {
     var profile =
         ConnectionProfile.of(Provider.POSTGRESQL).withReadOnly(s.settings.newConnectionsReadOnly());
     var dialog = new ConnectionDialog(profile, true);
+    dialog.savePassword = s.settings.savePasswordsInKeyring();
     dialog.driver(s);
     return dialog;
   }

@@ -20,6 +20,7 @@ import com.rethinkj.ui.kit.Checkbox;
 import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Form;
 import com.rethinkj.ui.kit.Format;
+import com.rethinkj.ui.kit.Group;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.NumberField;
 import com.rethinkj.ui.kit.Progress;
@@ -95,6 +96,7 @@ final class ExportDialog {
   boolean transaction;
   boolean noForeignKeyChecks;
   int rowsPerInsert = Dump.ROWS_PER_INSERT;
+  boolean advancedOpen;
   Path file; // the file chosen, or null
   Replacing replacing; // the file chosen whose replacement the system's dialog did not ask, or null
   private Work looking; // the look for it, or null
@@ -140,6 +142,13 @@ final class ExportDialog {
       return null;
     }
     var dialog = new ExportDialog(id, on, profile.provider(), session.lane(), session.password());
+    var defaults = s.settings.sqlExport();
+    dialog.drop = defaults.drop();
+    dialog.create = defaults.create();
+    dialog.rowsPerInsert = defaults.rowsPerInsert();
+    dialog.transaction = defaults.transaction();
+    dialog.noForeignKeyChecks = defaults.noForeignKeyChecks();
+    dialog.keysAfterData = defaults.keysAfterData();
     dialog.list(s);
     return dialog;
   }
@@ -689,6 +698,7 @@ final class ExportDialog {
   }
 
   private El optionsView(State s, float unit, boolean running) {
+    Theme t = Theme.CURRENT.get();
     var what = Form.field(
         EXPORT,
         Radio.radioGroup(
@@ -698,6 +708,18 @@ final class ExportDialog {
                 running ? null : v -> content = v)
             .key("export-content")
             .label(EXPORT));
+    return col()
+        .w(18 * unit)
+        .gap(t.space().m())
+        .child(Form.form(
+            Form.Labels.ABOVE, Form.group(null, what, howField(running), fileField(s, running))))
+        .child(advancedOptionsView(running));
+  }
+
+  private El advancedOptionsView(boolean running) {
+    Theme t = Theme.CURRENT.get();
+    boolean structure = content.structure();
+    boolean data = content.data();
     var rows = Form.field(
         "Rows per INSERT",
         NumberField.numberField(
@@ -705,14 +727,32 @@ final class ExportDialog {
                 1,
                 MOST_ROWS_PER_INSERT,
                 10,
-                running || !content.data() ? null : v -> rowsPerInsert = v)
+                running || !data ? null : v -> rowsPerInsert = v)
             .key("export-rows-per-insert")
             .label("Rows per INSERT"));
-    return col()
-        .w(18 * unit)
-        .child(Form.form(
-            Form.Labels.ABOVE,
-            Form.group(null, what, howField(running), rows, fileField(s, running))));
+    var keysAfter = Checkbox.checkbox(
+            keysAfterData && structure && data,
+            "Indexes and foreign keys after the rows",
+            running || !(structure && data) ? null : () -> keysAfterData = !keysAfterData)
+        .key("export-keys-after");
+    var summaryParts = new ArrayList<String>(2);
+    if (data) {
+      summaryParts.add(rowsPerInsert + " rows/INSERT");
+    }
+    if (keysAfterData && structure && data) {
+      summaryParts.add("Keys after rows");
+    }
+    String summary =
+        summaryParts.isEmpty() ? "None apply for structure only" : String.join(" · ", summaryParts);
+    El inner =
+        col().gap(t.space().s()).child(Form.form(Form.Labels.ABOVE, rows)).child(keysAfter);
+    return Group.group(Group.expander(
+            "Advanced options",
+            summary,
+            advancedOpen,
+            () -> advancedOpen = !advancedOpen,
+            Group.box(inner))
+        .key("export-sql-advanced"));
   }
 
   // The options, each of them disabled where what goes has no use for it.
@@ -731,11 +771,6 @@ final class ExportDialog {
             schemas() ? "Create the schemas" : "Create the database",
             running ? null : () -> create = !create)
         .key("export-create"));
-    options.add(Checkbox.checkbox(
-            keysAfterData && structure && data,
-            "Indexes and foreign keys after the rows",
-            running || !(structure && data) ? null : () -> keysAfterData = !keysAfterData)
-        .key("export-keys-after"));
     options.add(Checkbox.checkbox(
             transaction && data,
             "One transaction around the rows",

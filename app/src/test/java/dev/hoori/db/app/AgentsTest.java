@@ -128,8 +128,7 @@ class AgentsTest {
         "claude mcp add --transport http hooridb http://127.0.0.1:41239/mcp"
             + " --header \"Authorization: Bearer <token>\"",
         s.agents.claudeCommandDisplay(s));
-    s.agents.claudeGlobal = true;
-    s.settings = s.settings.withMcpAllInterfaces(true);
+    s.settings = s.settings.withClaudeGlobal(true).withMcpAllInterfaces(true);
     assertEquals(
         "claude mcp add --transport http --scope user hooridb"
             + " http://$(ip route show default | awk '{print $3}'):41239/mcp"
@@ -217,7 +216,11 @@ class AgentsTest {
 
     Script.run("""
         window "Settings"
+        wheel #page-AGENTS 0 400
+        frame
         press #copy-json-config
+        frame
+        wheel #page-AGENTS 0 -400
         frame
         """, app, out);
     var copiedJson = app.clipboard().read();

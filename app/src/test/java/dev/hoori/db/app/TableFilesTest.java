@@ -347,6 +347,12 @@ class TableFilesTest {
     var app = importing(file, """
         press role=radio label="Commit each batch"
         frame
+        press role=button label="Advanced options"
+        frame
+        advance 1
+        frame
+        wheel #import-advanced 0 400
+        frame
         press #batch
         key A control
         type "1"
@@ -375,6 +381,12 @@ class TableFilesTest {
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Dan\n5,Eve\n");
     var app = importing(file, """
         press role=radio label="Commit each batch"
+        frame
+        press role=button label="Advanced options"
+        frame
+        advance 1
+        frame
+        wheel #import-advanced 0 400
         frame
         press #batch
         key A control

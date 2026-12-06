@@ -1020,7 +1020,6 @@ final class State {
     catalog.drop(this, profile.id());
     closeTabs(profile.id()); // its consoles, and with them their texts
     keeping.forget(profile.id());
-    keeping.forgetTypes(profile.id());
     change(workspace.remove(profile.id()));
     if (selected != null && selected.id().equals(profile.id())) {
       selected = null;
@@ -1197,8 +1196,8 @@ final class State {
       // A test or a download can always be done again: closing cancels them instead of waiting.
       dialogs.dialog.probe.stop();
     }
-    if (dialogs.driverList != null) {
-      dialogs.driverList.close(this); // a download can be done again
+    if (dialogs.settings != null) {
+      dialogs.settings.closeDrivers(); // a download can be done again
     }
     if (dialogs.export != null) {
       dialogs.export.close(this); // an export can be done again, and leaves no file

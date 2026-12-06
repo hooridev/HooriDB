@@ -15,7 +15,9 @@ import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.SettingsStore;
 import dev.hoori.db.core.connection.StatementLogStore;
 import dev.hoori.db.core.connection.UpdateStore;
+import dev.hoori.db.core.file.LineEnd;
 import dev.hoori.db.core.secret.Keyring;
+import dev.hoori.db.core.types.TypeScript;
 import dev.hoori.db.core.update.Channel;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -265,6 +267,8 @@ class SettingsWindowTest {
         frame
         press role=option label="UTC"
         """ + OPENED + """
+        wheel #page-DATABASES 0 400
+        frame
         press role=radio label="NULL"
         frame
         press role=radio label="JSON"
@@ -426,6 +430,16 @@ class SettingsWindowTest {
         press role=option label="Databases"
         """ + OPENED + """
         snap databases-dark
+        press role=option label="Import & export"
+        """ + OPENED + """
+        snap import-export-dark
+        press #settings-search
+        type "null"
+        """ + OPENED + """
+        snap search-dark
+        key Escape
+        """ + OPENED
+            + """
         press role=option label="Appearance"
         """ + OPENED + """
         press role=radio label="Light"
@@ -435,6 +449,10 @@ class SettingsWindowTest {
         """ + OPENED
             + """
         snap databases-light
+        press #settings-search
+        type "null"
+        """ + OPENED + """
+        snap search-light
         """,
         app,
         out);
@@ -443,5 +461,134 @@ class SettingsWindowTest {
     assertTrue(Files.size(out.resolve("settings-appearance-light.png")) > 0);
     assertTrue(Files.size(out.resolve("settings-databases-dark.png")) > 0);
     assertTrue(Files.size(out.resolve("settings-databases-light.png")) > 0);
+  }
+
+  /**
+   * Search finds matching rows across every page, lets the user edit them directly in search
+   * results, filters modified-only settings, and supports Back/Forward page history.
+   */
+  @Test
+  void searchModifiedFilterAndHistoryWorkAcrossPages(@TempDir Path dir) throws IOException {
+    var config = Files.createDirectories(dir.resolve("config"));
+    var out = dir.resolve("out");
+    var app = app(config);
+    app.state().zone = ZoneId.of("Europe/Berlin");
+
+    Script.run("""
+        size 1200 760
+        frame
+        await
+        frame
+        key , control
+        frame
+        window "Settings"
+        frame
+        press role=option label="Appearance"
+        frame
+        press role=option label="TypeScript types"
+        frame
+        press #settings-back
+        frame
+        snap back
+        press #settings-forward
+        frame
+        snap forward
+        """, app, out);
+    assertTrue(
+        Files.readString(out.resolve("settings-back.tree.txt")).contains("\"Appearance\""),
+        "Back returned to Appearance");
+    assertTrue(
+        Files.readString(out.resolve("settings-forward.tree.txt")).contains("\"TypeScript types\""),
+        "Forward returned to TypeScript types");
+
+    // Search "null": finds Copy NULL as (Databases), NULL as (TypeScript types), and NULL text
+    // (Import & export) in one unified view, and lets the user edit right in search results!
+    Script.run("""
+        window "Settings"
+        key F control
+        frame
+        type "null"
+        frame
+        snap search-null
+        press role=radio label="?"
+        """ + SAVE + """
+        key Escape
+        frame
+        press #settings-modified-only
+        frame
+        snap modified-only
+        """, app, out);
+    var searchNull = Files.readString(out.resolve("settings-search-null.tree.txt"));
+    assertTrue(searchNull.contains("\"All results\""), searchNull);
+    assertTrue(searchNull.contains("\"Copy NULL as\""), searchNull);
+    assertTrue(searchNull.contains("\"NULL as\""), searchNull);
+    assertTrue(searchNull.contains("\"NULL text\""), searchNull);
+    assertEquals(TypeScript.Nullable.OPTIONAL, app.state().settings.typeScript().nullable());
+    assertEquals(
+        TypeScript.Nullable.OPTIONAL,
+        new SettingsStore(config).load().settings().typeScript().nullable());
+
+    var modified = Files.readString(out.resolve("settings-modified-only.tree.txt"));
+    assertTrue(modified.contains("\"Modified settings\""), modified);
+    assertTrue(modified.contains("\"NULL as\""), modified);
+    assertFalse(modified.contains("\"Check for updates at start\""), modified);
+
+    // Search for a non-existent word shows empty state; Clear filters restores normal view.
+    Script.run("""
+        window "Settings"
+        press #settings-search
+        type "zzzz-no-such-setting"
+        frame
+        snap search-empty
+        press #settings-empty-clear
+        frame
+        snap cleared
+        """, app, out);
+    assertTrue(
+        Files.readString(out.resolve("settings-search-empty.tree.txt"))
+            .contains("No settings match"),
+        "Empty state shown for non-matching query");
+    assertFalse(
+        Files.readString(out.resolve("settings-cleared.tree.txt")).contains("\"All results\""),
+        "Clear filters exited search mode");
+  }
+
+  /** Import and export settings persist and initialize CSV, batch and SQL export defaults. */
+  @Test
+  void importExportAndConnectionDefaultsWriteAndRestore(@TempDir Path dir) throws IOException {
+    var config = Files.createDirectories(dir.resolve("config"));
+    var out = dir.resolve("out");
+    var app = app(config);
+
+    Script.run("""
+        size 1200 760
+        frame
+        await
+        frame
+        key , control
+        frame
+        window "Settings"
+        frame
+        press role=option label="Import & export"
+        frame
+        press role=radio label="Semicolon ;"
+        frame
+        press role=radio label="LF (Linux, macOS)"
+        frame
+        wheel #page-IMPORT_EXPORT 0 600
+        frame
+        press role=switch label="Drop each object first"
+        """ + SAVE + """
+        snap import-export
+        """, app, out);
+    var saved = new SettingsStore(config).load().settings();
+    assertEquals(';', saved.delimited().delimiter());
+    assertEquals(LineEnd.LF, saved.delimited().lineEnd());
+    assertTrue(saved.sqlExport().drop());
+
+    // New connections honor savePasswordsInKeyring from Settings.
+    app.state().choose(app.state().settings.withSavePasswordsInKeyring(false));
+    var dialog = ConnectionDialog.create(app.state());
+    assertFalse(dialog.savePassword);
   }
 }

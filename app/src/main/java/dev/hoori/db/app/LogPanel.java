@@ -24,7 +24,6 @@ import com.rethinkj.ui.kit.StatusBar;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
-import com.rethinkj.ui.kit.Toggle;
 import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.UiState;
@@ -155,7 +154,6 @@ final class LogPanel {
         filter.narrows()
             ? entries.size() + " of " + all.size()
             : all.size() == 1 ? "1 entry" : all.size() + " entries",
-        Toggle.toggle(log.on(), "Logging", () -> log.turn(!log.on())).key("statement-log-on"),
         Tooltip.tooltip(
             Button.icon(
                     Button.Variant.GHOST,
@@ -175,7 +173,7 @@ final class LogPanel {
         Button.close(() -> toggle(s)).key("statement-log-close"));
     El body;
     if (entries.isEmpty()) {
-      body = empty(log, all.isEmpty());
+      body = empty(s, log, all.isEmpty());
     } else {
       body = Split.split(
           Split.Direction.ROW,
@@ -187,7 +185,11 @@ final class LogPanel {
           statement(s),
           6 * t.size().control());
     }
-    return Card.flush(top, Card.filters(filters(s, all)), said(s), body.grow(1).minSize(0, 0))
+    return Card.flush(
+            top,
+            Card.filters(filters(s, all)),
+            said(s, all.isEmpty()),
+            body.grow(1).minSize(0, 0))
         .key("statement-log")
         .label(TITLE)
         .minSize(0, 0);
@@ -306,21 +308,29 @@ final class LogPanel {
 
   // What the panel has to say above the entries: that logging is off, or that the file could not
   // be read or written; null for nothing.
-  private El said(State s) {
+  private El said(State s, boolean emptyLog) {
     Theme t = Theme.CURRENT.get();
     var log = s.statements;
-    if (log.on() && log.problem() == null) {
+    boolean showOff = !log.on() && !emptyLog;
+    if (!showOff && log.problem() == null) {
       return null;
     }
     // That logging is off, and also why the file could not be written, as the choice itself.
     var said = col().padding(t.space().s()).gap(t.space().s());
-    if (!log.on()) {
+    if (showOff) {
       said.child(Callout.callout(
               Callout.Kind.INFO,
               "Logging is off",
               Callout.options()
                   .variant(Callout.Variant.NEUTRAL)
-                  .text("Nothing that is sent now is logged."))
+                  .text("Nothing that is sent now is logged.")
+                  .actions(button(
+                          SECONDARY,
+                          "Open settings",
+                          s.guard.exiting()
+                              ? null
+                              : () -> SettingsWindow.open(s, SettingsWindow.Page.HISTORY_AND_LOG))
+                      .key("statement-log-settings")))
           .key("statement-log-off"));
     }
     if (log.problem() != null) {
@@ -331,7 +341,7 @@ final class LogPanel {
     return said;
   }
 
-  private El empty(StatementLog log, boolean none) {
+  private El empty(State s, StatementLog log, boolean none) {
     if (!none) {
       return EmptyState.emptyState(
           Symbol.FILTER,
@@ -340,13 +350,21 @@ final class LogPanel {
           button(SECONDARY, "Clear filters", () -> filter = LogFilter.ALL)
               .key("statement-log-unfilter"));
     }
+    if (log.on()) {
+      return EmptyState.emptyState(
+          Symbol.TEXT_BULLET_LIST_LTR,
+          "Nothing sent yet",
+          "What HooriDB sends to a server, from the tree, a table or a console, is listed here.",
+          null);
+    }
+    Runnable openSettings = s.guard.exiting()
+        ? null
+        : () -> SettingsWindow.open(s, SettingsWindow.Page.HISTORY_AND_LOG);
     return EmptyState.emptyState(
         Symbol.TEXT_BULLET_LIST_LTR,
-        log.on() ? "Nothing sent yet" : "Logging is off",
-        log.on()
-            ? "What HooriDB sends to a server, from the tree, a table or a console, is listed here."
-            : "Turned on, what HooriDB sends to a server is listed here.",
-        null);
+        "Logging is off",
+        "Turn on Statement log in Settings to record what HooriDB sends to a server.",
+        button(SECONDARY, "Open settings", openSettings).key("statement-log-empty-settings"));
   }
 
   /** Copies the chosen entry's statement, whole. */
