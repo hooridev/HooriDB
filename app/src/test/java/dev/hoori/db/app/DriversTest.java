@@ -7,7 +7,6 @@ import static dev.hoori.db.app.TestConnectionTest.START;
 import static dev.hoori.db.app.TestConnectionTest.TEST;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -154,9 +153,9 @@ class DriversTest {
     return Files.readString(dir.resolve("out").resolve(snap + ".tree.txt"));
   }
 
-  /** Driver…: the driver's dialog over the connection's, its versions read. */
+  /** Switches to the Driver tab and waits for its versions read. */
   static final String DRIVER = """
-      press role=button label="Driver"
+      press role=tab label="Driver"
       frame
       advance 1
       frame
@@ -166,8 +165,9 @@ class DriversTest {
       frame
       """;
 
+  /** Switches back to the General tab, leaving the Driver tab. */
   static final String CLOSE_DRIVER = """
-      press role=button label="Close"
+      press role=tab label="General"
       frame
       advance 1
       frame
@@ -231,7 +231,7 @@ class DriversTest {
         frame
         advance 1
         frame
-        press role=button label="Driver"
+        press role=tab label="Driver"
         frame
         advance 1
         frame
@@ -312,7 +312,8 @@ class DriversTest {
     var app = app();
     run(
         app,
-        START + NEW_SHOP + choose(YOUNG) + "await\nframe\nsnap young\n" + pick("Recommended")
+        START + NEW_SHOP + choose(YOUNG) + "await\nframe\nsnap young\n" + CLOSE_DRIVER
+            + "snap young-general\n" + DRIVER + pick("Recommended")
             + "await\nframe\nsnap recommended\n");
     String young = tree("young");
     // The field's warning, which stays valid: the driver's line and the age, under the field.
@@ -322,13 +323,14 @@ class DriversTest {
     var box = line(young, "#driver-version");
     assertTrue(box.contains("warning=\"" + said), box);
     assertFalse(box.contains("invalid"), box);
-    // Under the box in the driver's dialog, and under the type in the form beneath it too.
-    var dialog = young.substring(young.indexOf("role=dialog label=\"PostgreSQL driver\""));
+    // Under the box on the Driver tab, and under Type on General too.
+    var dialog = young.substring(young.indexOf("role=dialog label=\"New connection\""));
     float text = TestConnectionTest.top(dialog, "text \"" + said);
     assertTrue(TestConnectionTest.top(dialog, "#driver-version") < text, young);
     assertTrue(
-        line(young, "#type").contains("warning=\"Only 1 day old: recommended after 3 days.\""),
-        young);
+        line(tree("young-general"), "#type")
+            .contains("warning=\"Only 1 day old: recommended after 3 days.\""),
+        tree("young-general"));
     assertFalse(young.contains("role=note"), young);
     var recommended = tree("recommended");
     assertFalse(line(recommended, "#driver-version").contains("warning="), recommended);
@@ -884,6 +886,7 @@ class DriversTest {
             type "db.example.com"
             press role=textbox label="User"
             type "app"
+            """ + ConnectionsTest.SECURITY_TAB + """
             press role=combobox label="Encrypted, any certificate"
             frame
             advance 1
@@ -892,7 +895,8 @@ class DriversTest {
             frame
             advance 1
             frame
-            """ + "snap c-remote-off-" + look + "\n",
+            """
+            + "snap c-remote-off-" + look + "\n",
         app,
         out);
     var young = app();
@@ -905,20 +909,12 @@ class DriversTest {
     var pinned = local(FakeDrivers.VERSION);
     pinned.state().theme = theme;
     Script.run(START + EDIT_LOCAL + "snap d-pinned-" + look + "\n", pinned, out);
-    var longVersion = local("1.0.0-" + "a".repeat(58));
-    longVersion.state().theme = theme;
-    Script.run(
-        START + EDIT_LOCAL + "snap f-long-version-" + look + "\n"
-            + "move role=button label=\"Driver\"\nframe\nadvance 1\nframe\nadvance 1\nframe\n"
-            + "snap f-long-version-tip-" + look + "\n",
-        longVersion,
-        out);
   }
 
   /**
    * The versions are read once, with the connection's dialog, and name the recommended version for
-   * the list and a test alike, also where a newer one comes out meanwhile. Close and Escape close
-   * the driver's dialog alone, after the list in it.
+   * the list and a test alike, also where a newer one comes out meanwhile. Escape closes the list
+   * while keeping the dialog open.
    */
   @Test
   void theListAndATestAgreeOnTheRecommendedVersion() throws Exception {
@@ -928,28 +924,23 @@ class DriversTest {
     assertEquals(1, repository.listings(Provider.POSTGRESQL), repository.calls.toString());
     assertFalse(form.contains("#driver-version"), form);
     assertFalse(form.contains("PostgreSQL JDBC"), "nothing said of a driver that is well");
-    assertTrue(block(form, "role=button label=\"Driver\"").contains("\"Driver…\""), form);
+    assertTrue(form.contains("role=tab label=\"Driver\""), form);
     // Out since the dialog opened, and old enough to be recommended: neither takes it now.
     repository.publish("42.7.16", FakeDrivers.NOW.minus(Duration.ofDays(10)));
     run(
         app,
-        VERSIONS + "snap listed\nkey Escape\nframe\nadvance 1\nframe\nsnap kept\n"
-            + "key Escape\nframe\nadvance 1\nframe\nsnap closed\n" + DRIVER + CLOSE_DRIVER
+        VERSIONS + "snap listed\nkey Escape\nframe\nadvance 1\nframe\nsnap kept\n" + CLOSE_DRIVER
             + "snap end\n" + TEST + "snap asked\n");
     assertEquals(1, repository.listings(Provider.POSTGRESQL), repository.calls.toString());
     String listed = tree("listed");
-    assertTrue(line(listed, "role=dialog label=\"PostgreSQL driver\"").contains("#driver"), listed);
+    assertTrue(listed.contains("#driver-version"), listed);
     assertTrue(block(listed, "role=option label=\"Recommended\"").contains("\"42.7.14\""));
     assertFalse(listed.contains("role=option label=\"42.7.16\""), listed);
     String kept = tree("kept");
     assertFalse(kept.contains("role=option"), kept);
-    assertTrue(kept.contains("role=dialog label=\"PostgreSQL driver\""), "Escape closed the list");
-    for (var closed : List.of(tree("closed"), tree("end"))) {
-      assertFalse(closed.contains("PostgreSQL driver"), closed);
-      assertFalse(closed.contains("Discard changes?"), closed);
-      assertTrue(closed.contains("role=dialog label=\"New connection\""), closed);
-    }
-    assertNotEquals(ConnectionDialog.Over.CHOOSING_DRIVER, app.state().dialogs.dialog.over);
+    assertTrue(kept.contains("#driver-version"), "Escape closed the list");
+    assertFalse(tree("end").contains("Discard changes?"), tree("end"));
+    assertTrue(tree("end").contains("role=dialog label=\"New connection\""), tree("end"));
     String asked = tree("asked");
     assertTrue(line(asked, "role=note").contains("\"Download PostgreSQL JDBC 42.7.14?\""), asked);
   }
@@ -1065,7 +1056,7 @@ class DriversTest {
         frame
         advance 1
         frame
-        press role=button label="Driver"
+        press role=tab label="Driver"
         frame
         advance 1
         frame
@@ -1080,25 +1071,6 @@ class DriversTest {
     assertEquals(1, repository.opening.getCount(), "the gate stayed shut");
   }
 
-  /** Enter in the driver's dialog goes to neither Save nor the form under it. */
-  @Test
-  void enterInTheDriversDialogSavesNothing() throws Exception {
-    var app = app();
-    run(app, START + NEW_SHOP + DRIVER + "key Enter\nframe\nawait\nframe\nsnap entered\n");
-    assertNotNull(app.state().dialogs.dialog, tree("entered"));
-    assertTrue(new WorkspaceStore(dir.resolve("config")).load().connections().isEmpty());
-    var empty = app();
-    run(empty, START + """
-        press role=button label="New connection"
-        frame
-        advance 1
-        frame
-        await
-        frame
-        """ + DRIVER + "key Enter\nframe\n");
-    assertFalse(empty.state().dialogs.dialog.triedToSave, "the empty host is not shown as missing");
-  }
-
   /** A saved young version is warned of under Type, without reading the list of versions. */
   @Test
   void aSavedYoungVersionIsWarnedOfWithoutTheList() throws Exception {
@@ -1107,11 +1079,10 @@ class DriversTest {
         .withDriverVersion(YOUNG));
     run(app, START + edit("db.example.com") + SETTLE + "snap edit\n");
     String edit = tree("edit");
-    assertTrue(block(edit, "role=button label=\"Driver\"").contains("\"Driver " + YOUNG + "…\""));
     var warning = "warning=\"Only 1 day old: recommended after 3 days.\"";
     assertTrue(line(edit, "#type").contains(warning), edit);
     assertEquals(0, repository.listings(Provider.POSTGRESQL), repository.calls.toString());
-    // The list, read as the driver's dialog opens, fails without a network: the age is known from
+    // The list, read as the Driver tab opens, fails without a network: the age is known from
     // the date all the same.
     repository.offline = true;
     run(app, DRIVER + "snap failed\n" + CLOSE_DRIVER + "snap closed\n");
@@ -1121,8 +1092,8 @@ class DriversTest {
   }
 
   /**
-   * Where the lookup has no list, as it ran without a network, the driver's dialog reads one itself.
-   * Closed while that read is held, it cancels it; and the read changes neither the recommendation
+   * Where the lookup has no list, as it ran without a network, the Driver tab reads one itself.
+   * Leaving it while that read is held cancels it; and the read changes neither the recommendation
    * nor a test's outcome.
    */
   @Test
@@ -1137,7 +1108,7 @@ class DriversTest {
     repository.offline = false;
     repository.opening = new CountDownLatch(1);
     long before = repository.listings(Provider.POSTGRESQL);
-    run(app, "press role=button label=\"Driver\"\nframe\nadvance 1\nframe\n");
+    run(app, "press role=tab label=\"Driver\"\nframe\nadvance 1\nframe\n");
     CatalogTreeTest.eventually(() -> repository.listings(Provider.POSTGRESQL) == before + 1);
     run(app, CLOSE_DRIVER);
     // Cancelled work counts as ended at once: its thread sees the interrupt a moment later.
@@ -1191,50 +1162,22 @@ class DriversTest {
         app,
         START + edit("db.example.com") + SETTLE + "snap edit\n" + DRIVER + "snap driver\n"
             + CLOSE_DRIVER + "snap closed\n");
-    for (var snap : List.of("edit", "driver", "closed")) {
+    for (var snap : List.of("edit", "closed")) {
       assertFalse(line(tree(snap), "#type").contains("warning="), tree(snap));
     }
     assertFalse(line(tree("driver"), "#driver-version").contains("warning="), tree("driver"));
     assertFalse(tree("driver").contains("Very new"), tree("driver"));
   }
 
-  /** A version too long for the button is cut short there, so that the Type row fits. */
+  /** A young version chosen on the Driver tab is warned of under Type on General. */
   @Test
-  void aLongVersionFitsBesideType() throws Exception {
-    var version = "1.0.0-" + "a".repeat(58);
-    var app = app(ConnectionProfile.of(Provider.POSTGRESQL)
-        .withHost("db.example.com")
-        .withDriverVersion(version));
-    run(
-        app,
-        START + edit("db.example.com") + SETTLE + "snap long\nmove role=button label=\"Driver\"\n"
-            + "frame\nadvance 1\nframe\nframe\nsnap tip\n");
-    String tree = tree("long");
-    var button = line(tree, "role=button label=\"Driver\"");
-    assertTrue(right(button) <= right(line(tree, "#tls")), "the Type row fits: " + tree);
-    // The kit cuts the text short and shows it whole in a tooltip.
-    assertTrue(
-        line(tree("tip"), "role=tooltip").contains("label=\"Driver " + version + "…\""),
-        tree("tip"));
-  }
-
-  /** Where an element of the tree ends on the right. */
-  static float right(String line) {
-    var m = java.util.regex.Pattern.compile(" (-?[\\d.]+),-?[\\d.]+ ([\\d.]+)x").matcher(line);
-    assertTrue(m.find(), line);
-    return Float.parseFloat(m.group(1)) + Float.parseFloat(m.group(2));
-  }
-
-  /** A version chosen by hand is named on Driver…, and a young one is warned of under Type. */
-  @Test
-  void aChosenVersionIsNamedOnTheButton() throws Exception {
+  void aYoungChosenVersionWarnsUnderType() throws Exception {
     var app = app();
     run(
         app,
         START + NEW_SHOP + choose(OLD) + CLOSE_DRIVER + "snap old\n" + choose(YOUNG) + CLOSE_DRIVER
             + "await\nframe\nsnap young\n");
     String old = tree("old");
-    assertTrue(block(old, "role=button label=\"Driver\"").contains("\"Driver " + OLD + "…\""));
     assertFalse(line(old, "#type").contains("warning="), old);
     String young = tree("young");
     assertTrue(
@@ -1258,7 +1201,7 @@ class DriversTest {
     Script.run(
         START + NEW_SHOP + VERSIONS + "frame\nframe\nsnap connection-versions-" + look + "\n"
             + close
-            + pick(YOUNG) + "await\nframe\nsnap connection-young-" + look + "\n" + close + close
+            + pick(YOUNG) + "await\nframe\nsnap connection-young-" + look + "\n" + close
             + "press role=button label=\"Discard\"\nframe\nadvance 1\nframe\n" + OPEN_DRIVERS
             + "snap drivers-empty-" + look + "\n" + close,
         app,

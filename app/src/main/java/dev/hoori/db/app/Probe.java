@@ -189,7 +189,9 @@ final class Probe {
         case CANCELLED -> step = null;
         case UNFIT -> dialog.triedToSave = true; // the fields say why, as for Save
         default -> {
-          // The outcome says what was refused.
+          if (at(r.failure(), done.profile()) == At.TLS && holds(done.tried())) {
+            dialog.showSecurity();
+          }
         }
       }
     }

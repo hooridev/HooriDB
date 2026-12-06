@@ -126,9 +126,7 @@ final class Frame {
                     .key("version"))));
     closeOnRequest(s);
     if (s.dialogs.dialog != null) {
-      root.overlay(s.dialogs.dialog.view(s))
-          .overlay(s.dialogs.dialog.driverDialog(s))
-          .overlay(s.dialogs.dialog.question(s));
+      root.overlay(s.dialogs.dialog.view(s)).overlay(s.dialogs.dialog.question(s));
     }
     overlayDialogs(s, root);
     root.overlay(asked);

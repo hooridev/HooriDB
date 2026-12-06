@@ -16,7 +16,6 @@ import static dev.hoori.db.app.ConsoleTest.type;
 import static dev.hoori.db.app.TableTabTest.tabs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.catalog.CatalogException;
@@ -648,22 +647,22 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
         app,
         in("main") + "press role=textbox label=\"User\"\ntype \"2\"\n"
             + "press role=button label=\"Save\"\nframe\n" + OPENED + "snap waiting\n"
-            + "press role=button label=\"Driver\"\nframe\n" + OPENED);
+            + "press role=tab label=\"Driver\"\nframe\n" + OPENED);
     assertTrue(app.state().guard.pending != null, "the console asks");
     String waiting = c.tree("waiting");
-    assertTrue(line(waiting, "role=button label=\"Driver\"").endsWith("disabled"), waiting);
+    assertTrue(line(waiting, "role=tab label=\"Driver\"").contains("disabled"), waiting);
     assertTrue(line(waiting, "role=textbox label=\"User\"").contains("disabled"), waiting);
     assertFalse(line(waiting, "role=button label=\"Cancel\"").contains("disabled"), waiting);
-    assertNotEquals(
-        ConnectionDialog.Over.CHOOSING_DRIVER,
-        app.state().dialogs.dialog.over,
-        "Driver… opens nothing");
+    assertEquals(
+        ConnectionDialog.Page.GENERAL,
+        app.state().dialogs.dialog.page,
+        "Driver tab does not switch");
     // Cancel gives the Save up, and the form is open to changes again.
     c.run(app, in(window) + "press #answer-cancel\nframe\n" + OPENED + SETTLE);
     c.run(app, in("main") + "frame\nsnap open\n");
     assertEquals(null, app.state().guard.pending);
     String open = c.tree("open");
-    assertFalse(line(open, "role=button label=\"Driver\"").contains("disabled"), open);
+    assertFalse(line(open, "role=tab label=\"Driver\"").contains("disabled"), open);
     assertFalse(line(open, "role=textbox label=\"User\"").contains("disabled"), open);
     c.run(
         app,

@@ -433,9 +433,10 @@ warnings, repeat notice where the same statement ran earlier in the session, on 
 a function a `SELECT` calls may still act, and "Allow reads of this connection for this session"
 (which on MongoDB covers what `Commands.reads` lets through), ending with the session or revocation.
 A connection of SQL exposed to agents may approve their plain `SELECT`s without asking, its YOLO, a
-check box in the connection dialog below Agents (`agentsAutoApprove` in `workspace.json`, off with
-Agents) marked in the theme's danger colors while on: a `query` that core's `Reads.select` finds a
-`SELECT` itself, with its joins, subqueries and set operations, and without `INTO`, a locking clause
+switch in the connection dialog's Security & access tab below Agents (`agentsAutoApprove` in
+`workspace.json`, off with Agents) marked in the theme's danger colors while on: a `query` that
+core's `Reads.select` finds a `SELECT` itself, with its joins, subqueries and set operations, and
+without `INTO`, a locking clause
 (`FOR UPDATE`, `FOR SHARE`, `LOCK IN SHARE MODE`), an assignment or a leading `WITH`, `SHOW`,
 `VALUES`, `TABLE` or parenthesis, runs as an Approve would, also one waiting as YOLO is turned on,
 and its action and the session's connection carry a YOLO badge; every other query, MongoDB's, the

@@ -25,16 +25,18 @@ import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Editing;
 import com.rethinkj.ui.kit.Form;
 import com.rethinkj.ui.kit.Format;
+import com.rethinkj.ui.kit.Group;
 import com.rethinkj.ui.kit.HuePicker;
 import com.rethinkj.ui.kit.Icon;
-import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Part;
 import com.rethinkj.ui.kit.Popover;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Prop;
+import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Select;
 import com.rethinkj.ui.kit.Symbol;
+import com.rethinkj.ui.kit.Tabs;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.AgentAccess;
@@ -93,6 +95,21 @@ final class ConnectionDialog {
       Part.of(ConnectionProfile::agentAutoApprove, ConnectionProfile::withAgentAutoApprove);
 
   private static final List<Provider> PROVIDERS = List.of(Provider.values());
+  private static final List<Tabs.Tab> TABS =
+      Arrays.stream(Page.values()).map(p -> new Tabs.Tab(p.title, false, false)).toList();
+
+  /** The tabs of the dialog, in the order shown. */
+  enum Page {
+    GENERAL("General"),
+    SECURITY("Security & access"),
+    DRIVER("Driver");
+
+    final String title;
+
+    Page(String title) {
+      this.title = title;
+    }
+  }
 
   final boolean isNew;
   final Editing<ConnectionProfile> editing;
@@ -114,8 +131,10 @@ final class ConnectionDialog {
   private Change change = new Change.None();
   private final Guard.Act act = new Guard.Act("save", this);
   Over over = Over.NONE;
+  Page page = Page.GENERAL;
+  // Name takes the focus as the dialog opens, never again: back on General the tab bar keeps it.
+  private boolean switched;
   final Menu.State tlsMenu = new Menu.State();
-  final Menu.State agentsMenu = new Menu.State();
   final Popover.State colorPopover = new Popover.State();
   final ComboBox.State providerBox = new ComboBox.State();
   final ComboBox.State versionBox = new ComboBox.State();
@@ -174,8 +193,7 @@ final class ConnectionDialog {
   /** What is open over the dialog. */
   enum Over {
     NONE,
-    DISCARDING, // the question whether to throw the changes away
-    CHOOSING_DRIVER // the dialog of the driver's version
+    DISCARDING // the question whether to throw the changes away
   }
 
   private ConnectionDialog(ConnectionProfile profile, boolean isNew) {
@@ -226,20 +244,41 @@ final class ConnectionDialog {
   }
 
   /**
-   * Driver…: opens the driver's dialog. It reads what is downloaded, and the repository's list only
-   * where the lookup has none: that read changes nothing of the lookup's.
+   * Switches to another tab: leaving Driver cancels its version read, and opening Driver reads what
+   * is downloaded and the repository's list where the lookup has none.
    */
-  private void chooseDriver(State s) {
-    over = Over.CHOOSING_DRIVER;
-    if ((versions.last == null || versions.choices() == null) && !versions.reading()) {
+  private void selectPage(State s, Page next) {
+    if (page == next) {
+      return;
+    }
+    leave();
+    page = next;
+    if (page == Page.DRIVER
+        && (versions.last == null || versions.choices() == null)
+        && !versions.reading()) {
       versions.read(s);
     }
   }
 
-  /** Close and Escape of the driver's dialog: what it reads is cancelled. */
-  private void closeDriver() {
-    over = Over.NONE;
-    versions.stop();
+  /** Shows Security &amp; access, as when a test fails at TLS. */
+  void showSecurity() {
+    if (page == Page.SECURITY) {
+      return; // a list open there stays, as the user opened it
+    }
+    leave();
+    page = Page.SECURITY;
+  }
+
+  /** Leaving a tab closes its lists and pickers; leaving Driver also cancels its version read. */
+  private void leave() {
+    switched = true;
+    colorPopover.close();
+    providerBox.close();
+    tlsMenu.close();
+    versionBox.close();
+    if (page == Page.DRIVER) {
+      versions.stop();
+    }
   }
 
   private void version(State s, String version) {
@@ -834,17 +873,25 @@ final class ConnectionDialog {
     El save = button(
         PRIMARY, "Save", () -> save(s), Button.options().state(buttonState(changing(), ready())));
     El cancel = button(SECONDARY, "Cancel", cancelAction(s));
-    // What it is, where it connects, and who logs in: groups without headings.
-    El form = Form.form(
-        Form.Labels.BESIDE,
-        Form.group(null, nameRow(open)),
-        Form.group(null, where(s, open)),
-        Form.group(null, login(s, open)).divided());
+    El tabContent = switch (page) {
+      case GENERAL -> generalTab(s, open);
+      case SECURITY -> securityTab(open);
+      case DRIVER -> driverTab(s, open);
+    };
+    El tabs = Tabs.tabs(
+            TABS,
+            page.ordinal(),
+            open ? i -> selectPage(s, Page.values()[i]) : null,
+            null,
+            tabContent,
+            Tabs.options().variant(Tabs.Variant.LINE))
+        .key("pages")
+        .wFull()
+        .minSize(0, 12 * t.size().control());
     El content = col()
-        .w(formWidth())
+        .w(width())
         .gap(t.space().l())
-        .child(preview(p))
-        .child(form)
+        .child(tabs)
         // Enter while Save cannot go shows what keeps it, the empty host too.
         .onKey(k -> {
           if (k.name().equals("Enter") && k.modifiers() == 0 && !ready()) {
@@ -859,7 +906,7 @@ final class ConnectionDialog {
         "Test connection",
         () -> probe.test(s),
         Button.options().state(buttonState(probe.running(), probe.canTest(s))));
-    var options = Dialog.options().start(test).defaultButton(save);
+    var options = Dialog.options().start(test).trailing(badges(p)).defaultButton(save);
     if (p.color() != null) {
       options = options.leading(ConnectionColors.mark(p.color()));
     }
@@ -871,59 +918,115 @@ final class ConnectionDialog {
         options);
   }
 
-  /** A live summary banner of the connection being edited: provider logo, endpoint and badges. */
-  private static El preview(ConnectionProfile p) {
+  /** Title badges for TLS, Read-only and YOLO while each is on. */
+  private static El[] badges(ConnectionProfile p) {
+    El tlsBadge = switch (p.tls()) {
+      case OFF -> null;
+      case VERIFIED -> Badge.badge(Badge.Kind.SUCCESS, "TLS");
+      case ENCRYPTED -> Badge.badge(Badge.Kind.WARNING, "TLS unverified");
+    };
+    El readOnlyBadge = p.readOnly() ? Badge.badge(Badge.Kind.NEUTRAL, "Read-only") : null;
+    El yoloBadge = p.agentAccess() != AgentAccess.OFF && p.agentAutoApprove()
+        ? Badge.badge(Badge.Kind.DANGER, "YOLO")
+        : null;
+    return new El[] {tlsBadge, readOnlyBadge, yoloBadge};
+  }
+
+  /** What it is, where it connects, and who logs in: groups without headings. */
+  private El generalTab(State s, boolean open) {
     Theme t = Theme.CURRENT.get();
-    String title = !p.name().isBlank()
-        ? p.name().strip()
-        : !p.host().isBlank() ? p.host().strip() : p.provider().displayName();
-    String host = p.host().isBlank() ? "localhost" : p.host().strip();
-    String endpoint;
-    if (p.srv()) {
-      endpoint = "mongodb+srv://" + host
-          + (p.database().isBlank() ? "" : "/" + p.database().strip());
-    } else {
-      StringBuilder sb = new StringBuilder();
-      if (!p.user().isBlank()) {
-        sb.append(p.user().strip()).append('@');
-      }
-      sb.append(host);
-      if (p.port() > 0) {
-        sb.append(':').append(p.port());
-      }
-      if (!p.database().isBlank()) {
-        sb.append('/').append(p.database().strip());
-      }
-      endpoint = sb.toString();
+    El form = Form.form(
+        Form.Labels.BESIDE,
+        Form.group(null, nameRow(open)),
+        Form.group(null, where(s, open)),
+        Form.group(null, login(s, open)).divided());
+    return col().wFull().key("page-general").padding(t.space().l(), 0, 0, 0).child(form);
+  }
+
+  /** TLS, Read-only, Agents and YOLO in one settings group. */
+  private El securityTab(boolean open) {
+    Theme t = Theme.CURRENT.get();
+    var p = editing.value();
+    String tlsError = probe.error(Probe.At.TLS);
+    String tlsWarn = tlsError == null ? tlsWarning(p) : null;
+    El tlsControl = Select.select(
+            List.of(Tls.values()),
+            p.tls(),
+            ConnectionDialog::tlsLabel,
+            tlsMenu,
+            open ? this::tls : null)
+        .key("tls");
+    if (tlsError != null) {
+      tlsControl.invalid(true).errorMessage(tlsError);
+    } else if (tlsWarn != null) {
+      tlsControl.warningMessage(tlsWarn);
     }
-    El badges = row().gap(t.space().xs()).align(Style.Align.CENTER).shrink(0);
-    if (p.tls() != Tls.OFF) {
-      badges.child(Badge.badge(
-          p.tls() == Tls.VERIFIED ? Badge.Kind.SUCCESS : Badge.Kind.WARNING,
-          p.tls() == Tls.VERIFIED ? "TLS" : "TLS unverified"));
-    }
-    if (p.readOnly()) {
-      badges.child(Badge.badge(Badge.Kind.NEUTRAL, "Read-only"));
-    }
-    return row()
+    String readOnlyHelp = switch (p.provider().traits()) {
+      case Dialect _ ->
+        "The server keeps the session read-only and refuses writes or schema changes.";
+      case DocumentDialect _ ->
+        "Only read commands are sent; inserts, updates and deletes are refused.";
+    };
+    El readOnly = Group.switchRow(
+            "Read-only",
+            readOnlyHelp,
+            Prop.of(() -> p.readOnly(), open ? v -> editing.at(READ_ONLY).set(v) : null))
+        .key("read-only");
+    var choices = p.readOnly()
+        ? List.of(AgentAccess.OFF, AgentAccess.READ_ONLY)
+        : List.of(AgentAccess.values());
+    El agentsControl = Segmented.segmented(
+            choices,
+            p.agentAccess(),
+            ConnectionDialog::agentAccessLabel,
+            open ? v -> editing.at(AGENT_ACCESS).set(v) : null)
+        .key("agents")
+        .label("Agents");
+    El body = col()
         .wFull()
-        .padding(t.space().m(), t.space().l())
+        .key("page-security")
+        .padding(t.space().l(), 0, 0, 0)
         .gap(t.space().m())
-        .align(Style.Align.CENTER)
-        .radius(t.radius().medium())
-        .fill(t.surface().band())
-        .border(t.size().stroke(), t.border().subtle())
-        .child(Icon.icon(Logos.of(p.provider()), Icon.Variant.NORMAL, 24).shrink(0))
-        .child(col()
-            .grow(1)
-            .minSize(0, 0)
-            .gap(t.space().xs())
-            .child(label(Label.Variant.STRONG, title).ellipsis())
-            .child(label(Label.Variant.SMALL, endpoint)
-                .font(t.type().mono().font().get())
-                .fontSize(t.type().small().size())
-                .ellipsis()))
-        .child(badges);
+        .child(Group.group(
+            Group.row("TLS", null, tlsControl),
+            readOnly,
+            Group.row("Agents", null, agentsControl),
+            yoloRow(p, open)));
+    return body;
+  }
+
+  /**
+   * YOLO: an agent's query that is a plain {@code SELECT} runs without asking. Marked in the
+   * theme's danger colors while on, as it lets an agent read every row unasked.
+   */
+  private El yoloRow(ConnectionProfile p, boolean open) {
+    if (p.agentAccess() == AgentAccess.OFF) {
+      return null;
+    }
+    Theme t = Theme.CURRENT.get();
+    boolean on = p.agentAutoApprove();
+    // One structure on and off, so that the switch keeps its focus as it is pressed.
+    El sw = Group.switchRow(
+            "YOLO: approve agents' SELECTs",
+            on
+                ? "An agent's plain SELECT runs unasked; SELECT … INTO, locking reads and"
+                    + " everything else still ask."
+                : null,
+            Prop.of(() -> on, open ? v -> editing.at(AGENT_AUTO_APPROVE).set(v) : null))
+        .key("agents-auto-approve");
+    if (on) {
+      sw.fill(t.callout().danger().fill()).border(t.size().stroke(), t.danger().edge());
+    }
+    return col().key("agents-yolo").child(sw);
+  }
+
+  /** The driver's version, its help and its warnings inline. */
+  private El driverTab(State s, boolean open) {
+    Theme t = Theme.CURRENT.get();
+    El form = Form.form(
+        Form.Labels.BESIDE,
+        field("Version", driverVersion(s, open)).help(driverHelp(s)).warning(youngWarning(s)));
+    return col().wFull().key("page-driver").padding(t.space().l(), 0, 0, 0).child(form);
   }
 
   /** A button's state: busy while its work runs, and else ready where it can go. */
@@ -951,6 +1054,7 @@ final class ConnectionDialog {
                 "Name",
                 textField(locked(open, e.at(NAME)), p.host().isBlank() ? "Optional" : p.host())
                     .key("name")
+                    .autofocus(switched ? null : Boolean.TRUE)
                     .wFull())
             .grow(),
         field(
@@ -976,23 +1080,9 @@ final class ConnectionDialog {
                 .wFull())
         .error(
             or(error(problems, ConnectionProfile.Field.DATABASE), probe.error(Probe.At.DATABASE)));
-    var tls = field(
-            "TLS",
-            Select.select(
-                    List.of(Tls.values()),
-                    p.tls(),
-                    ConnectionDialog::tlsLabel,
-                    tlsMenu,
-                    open ? this::tls : null)
-                .key("tls")
-                .wFull())
-        .warning(tlsWarning(p))
-        .error(probe.error(Probe.At.TLS));
-    var readOnly = readOnlyField(open);
     return switch (p.provider().traits()) {
-      case Dialect _ -> new Form.Entry[] {type, address, database, tls, readOnly};
-      case DocumentDialect _ ->
-        new Form.Entry[] {type, address, srvField(open), database, tls, readOnly};
+      case Dialect _ -> new Form.Entry[] {type, address, database};
+      case DocumentDialect _ -> new Form.Entry[] {type, address, srvField(open), database};
     };
   }
 
@@ -1007,33 +1097,20 @@ final class ConnectionDialog {
             + " lists the servers and their ports.");
   }
 
-  /** The kind of database, with the driver's button beside it. */
+  /** The kind of database; a driver problem warns here so it stays visible on General. */
   private Form.Field typeField(State s, boolean open) {
-    Theme t = Theme.CURRENT.get();
     var p = editing.value();
-    var chosen = p.driverVersion();
     return field(
             "Type",
-            row()
-                .wFull()
-                .gap(t.space().s())
-                .child(ComboBox.items(
-                        PROVIDERS,
-                        p.provider(),
-                        ConnectionDialog::type,
-                        providerBox,
-                        open ? v -> provider(s, v) : null)
-                    .key("type")
-                    .label("Type")
-                    .grow(1))
-                .child(button(
-                        SECONDARY,
-                        chosen == null ? "Driver…" : "Driver " + chosen + "…",
-                        open ? () -> chooseDriver(s) : null)
-                    .key("driver")
-                    .label("Driver")
-                    // A long version is cut short by the kit, which shows it whole in a tooltip.
-                    .maxSize(6 * t.size().control(), Float.POSITIVE_INFINITY)))
+            ComboBox.items(
+                    PROVIDERS,
+                    p.provider(),
+                    ConnectionDialog::type,
+                    providerBox,
+                    open ? v -> provider(s, v) : null)
+                .key("type")
+                .label("Type")
+                .wFull())
         .warning(driverWarning(s));
   }
 
@@ -1074,83 +1151,6 @@ final class ConnectionDialog {
                     .w(3 * t.size().control()))
             .required()
             .error(or(error(problems, ConnectionProfile.Field.PORT), probe.error(Probe.At.PORT))));
-  }
-
-  /** Read-only and Agents access on one row so the help text keeps its full width. */
-  private Form.Field readOnlyField(boolean open) {
-    Theme t = Theme.CURRENT.get();
-    var p = editing.value();
-    var choices = p.readOnly()
-        ? List.of(AgentAccess.OFF, AgentAccess.READ_ONLY)
-        : List.of(AgentAccess.values());
-    El agents = Select.select(
-            choices,
-            p.agentAccess(),
-            ConnectionDialog::agentAccessLabel,
-            agentsMenu,
-            open ? v -> editing.at(AGENT_ACCESS).set(v) : null)
-        .key("agents")
-        .label("Agents")
-        .grow(1);
-    El controls = row()
-        .wFull()
-        .gap(t.space().m())
-        .align(Style.Align.CENTER)
-        .child(checkbox(
-                Prop.of(() -> p.readOnly(), open ? v -> editing.at(READ_ONLY).set(v) : null),
-                "Read-only")
-            .key("read-only")
-            .shrink(0))
-        .child(row()
-            .grow(1)
-            .minSize(0, 0)
-            .gap(t.space().s())
-            .align(Style.Align.CENTER)
-            .child(label(Label.Variant.MUTED, "Agents").shrink(0))
-            .child(agents));
-    El access = p.agentAccess() == AgentAccess.OFF
-        ? controls
-        : col().wFull().gap(t.space().s()).child(controls).child(yolo(p, open));
-    return field("Access", access)
-        .help(
-            switch (p.provider().traits()) {
-              case Dialect _ ->
-                "The server keeps the session read-only and refuses writes or schema changes.";
-              case DocumentDialect _ ->
-                "Only read commands are sent; inserts, updates and deletes are refused.";
-            });
-  }
-
-  /**
-   * YOLO: an agent's query that is a plain {@code SELECT} runs without asking. Marked in the theme's
-   * danger colors while on, as it lets an agent read every row unasked.
-   */
-  private El yolo(ConnectionProfile p, boolean open) {
-    Theme t = Theme.CURRENT.get();
-    // One structure on and off, so that the check box keeps its focus as it is pressed.
-    El box = col()
-        .wFull()
-        .gap(t.space().xs())
-        .key("agents-yolo")
-        .child(checkbox(
-                Prop.of(
-                    () -> p.agentAutoApprove(),
-                    open ? v -> editing.at(AGENT_AUTO_APPROVE).set(v) : null),
-                "YOLO: approve agents' SELECTs")
-            .key("agents-auto-approve"));
-    if (!p.agentAutoApprove()) {
-      return box;
-    }
-    return box.padding(t.space().s())
-        .radius(t.radius().small())
-        .fill(t.callout().danger().fill())
-        .border(1, t.danger().edge())
-        .child(label(
-                Label.Variant.SMALL,
-                "An agent's plain SELECT runs unasked; SELECT … INTO, locking reads and everything"
-                    + " else still ask.")
-            .color(t.danger().text())
-            .wrapText());
   }
 
   private static String agentAccessLabel(AgentAccess access) {
@@ -1235,6 +1235,11 @@ final class ConnectionDialog {
     if (keyringError != null) {
       content.child(Callout.callout(
           Callout.Kind.DANGER, "The system keyring reported a problem", keyringError));
+    }
+    // Below the tabs, as Save sends the password unencrypted whichever tab is in front.
+    String tlsWarn = probe.error(Probe.At.TLS) == null ? tlsWarning(editing.value()) : null;
+    if (tlsWarn != null) {
+      content.child(Callout.callout(Callout.Kind.WARNING, tlsWarn, null));
     }
     El tried = probe.view(s);
     if (tried != null) {
@@ -1351,36 +1356,9 @@ final class ConnectionDialog {
     return 2 * t.size().field() + 3 * t.size().control();
   }
 
-  /**
-   * The width of this dialog's content and its driver's: as narrow as keeps the Type row with a
-   * version on Driver…, the host with its port, TLS's longest choice and the buttons on one line.
-   */
-  private static float formWidth() {
-    Theme t = Theme.CURRENT.get();
-    return t.size().field() + 7 * t.size().control();
-  }
-
   /** The prop, or one that cannot be written while the form is not open to changes. */
   private static <T> Prop<T> locked(boolean open, Prop<T> prop) {
     return open ? prop : Prop.of(prop::get, null);
-  }
-
-  /** The dialog of the driver's version, over this one, or null while it is closed. */
-  El driverDialog(State s) {
-    if (over != Over.CHOOSING_DRIVER) {
-      return null;
-    }
-    El form = Form.form(
-        Form.Labels.BESIDE,
-        field("Version", driverVersion(s, !changing()))
-            .help(driverHelp(s))
-            .warning(youngWarning(s)));
-    return Dialog.dialog(
-            editing.value().provider().displayName() + " driver",
-            col().w(formWidth()).child(form),
-            List.of(button(PRIMARY, "Close", this::closeDriver)),
-            this::closeDriver)
-        .key("driver");
   }
 
   /** The question whether to throw the changes away, or null while it is not asked. */
