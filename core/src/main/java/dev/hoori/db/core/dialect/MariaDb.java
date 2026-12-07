@@ -19,6 +19,8 @@ import dev.hoori.db.core.definition.ViewDialect;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.dump.DumpDialect;
 import dev.hoori.db.core.dump.MySqlFamilyDump;
+import dev.hoori.db.core.nullability.MySqlFamilyNullability;
+import dev.hoori.db.core.nullability.NullabilityDialect;
 import dev.hoori.db.core.sql.Statements;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -101,6 +103,7 @@ public final class MariaDb extends MySqlFamily {
   private final DefinitionDialect definitions = new MySqlFamilyDefinitions(true);
   private final ViewDialect views = new MySqlFamilyViews();
   private final DumpDialect dump = new MySqlFamilyDump();
+  private final NullabilityDialect nullability = MySqlFamilyNullability.mariadb();
   private final MonitorDialect monitor = new MySqlFamily.Monitor(
       "TIME_MS / 1000",
       "SELECT LOWER(VARIABLE_NAME), GLOBAL_VALUE, GLOBAL_VALUE_ORIGIN"
@@ -190,6 +193,11 @@ public final class MariaDb extends MySqlFamily {
   @Override
   public DumpDialect dump() {
     return dump;
+  }
+
+  @Override
+  public NullabilityDialect nullability() {
+    return nullability;
   }
 
   // MariaDB's plan gives only the rows read of each table: the product over the tables of each

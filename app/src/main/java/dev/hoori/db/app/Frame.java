@@ -287,6 +287,11 @@ final class Frame {
                 .icon(Symbol.SHAPES)
                 .hue(ConnectionColors.hue(s.color(x.id)))
                 .busy(x.busy());
+          case NullabilityTab x ->
+            new Tabs.Tab(x.tabTitle(s))
+                .icon(Symbol.CHECKMARK_CIRCLE)
+                .hue(ConnectionColors.hue(s.color(x.id)))
+                .busy(x.busy());
           case AgentsTab x -> new Tabs.Tab(x.tabTitle(s)).icon(Symbol.PLUG_CONNECTED);
         },
         tab -> switch (tab) {
@@ -301,6 +306,7 @@ final class Frame {
           case FindTab x -> x.view(s, app);
           case TypesTab x -> x.view(s, app);
           case DiagramTab x -> x.view(s);
+          case NullabilityTab x -> x.view(s, app);
           case AgentsTab x -> x.view(s, modal);
         });
   }
@@ -466,6 +472,7 @@ final class Frame {
       case FindTab x -> s.title(x);
       case TypesTab x -> s.title(x);
       case DiagramTab x -> x.tabTitle(s);
+      case NullabilityTab x -> x.tabTitle(s);
       case AgentsTab x -> x.tabTitle(s);
     };
   }
@@ -522,6 +529,7 @@ final class Frame {
       case FindTab x -> x.id;
       case TypesTab x -> x.id;
       case DiagramTab x -> x.id;
+      case NullabilityTab x -> x.id;
       case AgentsTab _ -> null;
     };
   }
@@ -1261,6 +1269,7 @@ final class Frame {
     var viewed = s.viewFor(group);
     var typed = s.typesFor(group);
     var diagram = DiagramTab.targetFor(s, group);
+    var nullability = NullabilityTab.targetFor(s, group);
     var compare = modal ? null : s.compareFor(group);
     // What opens a dialog of the main window waits for the one open there, from every window.
     boolean free = !mainDialog(s);
@@ -1336,6 +1345,12 @@ final class Frame {
                         DiagramTab.TITLE,
                         diagram == null ? null : () -> DiagramTab.open(s, diagram, group))
                     .icon(Symbol.SHAPES),
+                Menu.item(
+                        NullabilityTab.TITLE,
+                        nullability == null
+                            ? null
+                            : () -> NullabilityTab.open(s, nullability, group))
+                    .icon(Symbol.CHECKMARK_CIRCLE),
                 Menu.item(
                         "View definition",
                         viewed == null

@@ -4,6 +4,7 @@ import dev.hoori.db.core.data.RowsDialect;
 import dev.hoori.db.core.definition.DefinitionDialect;
 import dev.hoori.db.core.definition.ViewDialect;
 import dev.hoori.db.core.dump.DumpDialect;
+import dev.hoori.db.core.nullability.NullabilityDialect;
 import dev.hoori.db.core.types.TypesDialect;
 
 /**
@@ -59,4 +60,7 @@ public non-sealed interface Dialect extends Traits {
 
   /** How its columns' types are read and named, for declarations in a programming language. */
   TypesDialect types();
+
+  /** How nullable columns that hold no {@code NULL} values are inspected and checked. */
+  NullabilityDialect nullability();
 }

@@ -66,6 +66,11 @@ import dev.hoori.db.core.monitor.Credentials;
 import dev.hoori.db.core.monitor.Monitor;
 import dev.hoori.db.core.monitor.ServerSession;
 import dev.hoori.db.core.monitor.ServerVariable;
+import dev.hoori.db.core.nullability.CheckOptions;
+import dev.hoori.db.core.nullability.ColumnInfo;
+import dev.hoori.db.core.nullability.TableCandidate;
+import dev.hoori.db.core.nullability.TableOutcome;
+import dev.hoori.db.core.nullability.Verdict;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.routine.Routines;
 import dev.hoori.db.core.sql.EditableQuery;
@@ -85,6 +90,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -236,8 +242,36 @@ final class FakeServers implements Servers {
   private final Map<String, ViewDefinition> views = new ConcurrentHashMap<>();
   private final java.util.Set<String> keepingColumns = ConcurrentHashMap.newKeySet();
   private final Map<String, String> staling = new ConcurrentHashMap<>();
+  private final Map<String, ColumnInfo.StatsEvidence> nullabilityStats = new ConcurrentHashMap<>();
+  private final java.util.Set<String> nullabilityBlockedFk = ConcurrentHashMap.newKeySet();
+  private final java.util.Set<String> nullabilityIndexed = ConcurrentHashMap.newKeySet();
+  private final Map<String, String> nullabilityDefaults = new ConcurrentHashMap<>();
   /** The changes of views made, in order. */
   final List<ViewChange> viewChanges = new CopyOnWriteArrayList<>();
+
+  /** Marks a column as already ruled out by statistics in {@code nullabilityCandidates}. */
+  FakeServers nullabilityStats(String columnPath, Optional<Instant> analyzedAt) {
+    nullabilityStats.put(columnPath, new ColumnInfo.StatsEvidence(analyzedAt));
+    return this;
+  }
+
+  /** Marks a column as blocked by an {@code ON DELETE/UPDATE SET NULL} foreign key. */
+  FakeServers nullabilityBlockedFk(String columnPath) {
+    nullabilityBlockedFk.add(columnPath);
+    return this;
+  }
+
+  /** Marks a column as leading a usable B-tree index. */
+  FakeServers nullabilityIndexed(String columnPath) {
+    nullabilityIndexed.add(columnPath);
+    return this;
+  }
+
+  /** Sets a column's catalog default expression for {@code nullabilityCandidates}. */
+  FakeServers nullabilityDefault(String columnPath, String defaultValue) {
+    nullabilityDefaults.put(columnPath, defaultValue);
+    return this;
+  }
 
   /**
    * The view at the path, as of {@code columns}, reads as these statements, with what it uses and
@@ -3800,6 +3834,124 @@ final class FakeServers implements Servers {
         }
         return List.copyOf(tables);
       });
+    }
+
+    @Override
+    public List<TableCandidate> nullabilityCandidates(Container container, Optional<String> table)
+        throws QueryException {
+      var key = "nullability list " + place(container) + table.map(t -> "." + t).orElse("");
+      return searching(key, container.database(), () -> {
+        var outline = container(container);
+        if (outline == null) {
+          throw new IllegalStateException(key);
+        }
+        var result = new ArrayList<TableCandidate>();
+        for (var line : outline.children()) {
+          if (line.text().startsWith("@") || line.text().startsWith("%")) {
+            continue;
+          }
+          var name = name(line);
+          if (table.isPresent() && !table.get().equals(name)) {
+            continue;
+          }
+          var tbl = new Table(container, name, Table.Kind.TABLE);
+          var path = host + "/" + FakeServers.path(container) + "." + name;
+          var rows = estimates.getOrDefault(path, OptionalLong.of(counts.getOrDefault(path, 3L)));
+          var cols = new ArrayList<ColumnInfo>();
+          for (var col : tableColumns(tbl, line)) {
+            if (!col.nullable()) {
+              continue;
+            }
+            var colPath = path + "." + col.name();
+            cols.add(new ColumnInfo(
+                col.name(),
+                col.type(),
+                Optional.ofNullable(nullabilityDefaults.get(colPath)),
+                nullabilityBlockedFk.contains(colPath),
+                nullabilityIndexed.contains(colPath),
+                Optional.ofNullable(nullabilityStats.get(colPath))));
+          }
+          result.add(new TableCandidate(tbl, rows, OptionalLong.of(8192), cols));
+        }
+        return List.copyOf(result);
+      });
+    }
+
+    @Override
+    public TableOutcome checkNullability(TableCandidate candidate, CheckOptions options)
+        throws QueryException {
+      var path = path(candidate.table());
+      return searching(
+          "nullability check " + path, candidate.table().container().database(), () -> {
+            var given = values.get(path);
+            long total = given != null ? given.size() : counts.getOrDefault(path, 3L);
+            var outline =
+                find(container(candidate.table().container()), candidate.table().name());
+            var outlineCols =
+                outline == null ? List.<Column>of() : tableColumns(candidate.table(), outline);
+            var out = new ArrayList<TableOutcome.ColumnResult>();
+            for (var col : candidate.columns()) {
+              var verdict = total == 0
+                  ? new Verdict.EmptyTable()
+                  : fakeVerdict(col, total, countNulls(given, outlineCols, col.name()));
+              out.add(new TableOutcome.ColumnResult(
+                  candidate.table(), col, settled(col, options).orElse(verdict)));
+            }
+            return new TableOutcome(candidate.table(), out, Optional.empty());
+          });
+    }
+
+    // What core settles from the catalog alone, before any row is read.
+    private static Optional<Verdict> settled(ColumnInfo col, CheckOptions options) {
+      if (col.blockedByForeignKey()) {
+        return Optional.of(new Verdict.BlockedByForeignKey());
+      }
+      if (!options.ignoreStatistics()
+          && !col.hasUsableIndex()
+          && col.statsNulls().isPresent()) {
+        return Optional.of(new Verdict.HasNulls(
+            Verdict.HasNulls.Evidence.STATISTICS,
+            OptionalLong.empty(),
+            col.statsNulls().get().analyzedAt()));
+      }
+      return Optional.empty();
+    }
+
+    // As core's index lookup or scan of a table with rows finds the column.
+    private static Verdict fakeVerdict(ColumnInfo col, long total, long nulls) {
+      if (col.hasUsableIndex()) {
+        return nulls > 0
+            ? new Verdict.HasNulls(
+                Verdict.HasNulls.Evidence.INDEX, OptionalLong.empty(), Optional.empty())
+            : new Verdict.CouldBeNotNull(Verdict.CouldBeNotNull.Source.INDEX, OptionalLong.empty());
+      }
+      return nulls > 0
+          ? new Verdict.HasNulls(
+              Verdict.HasNulls.Evidence.SCAN, OptionalLong.of(nulls), Optional.empty())
+          : new Verdict.CouldBeNotNull(Verdict.CouldBeNotNull.Source.SCAN, OptionalLong.of(total));
+    }
+
+    private long countNulls(List<List<Object>> given, List<Column> outlineCols, String colName) {
+      if (given == null) {
+        return 0;
+      }
+      int idx = -1;
+      for (int i = 0; i < outlineCols.size(); i++) {
+        if (outlineCols.get(i).name().equals(colName)) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx < 0) {
+        return 0;
+      }
+      long nulls = 0;
+      for (var row : given) {
+        if (idx < row.size() && row.get(idx) == null) {
+          nulls++;
+        }
+      }
+      return nulls;
     }
 
     @Override

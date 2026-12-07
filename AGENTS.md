@@ -403,6 +403,22 @@ per diagram; open saved diagram tabs are kept in `consoles.json` and reopened un
 next start), Rename…, Duplicate, Move to…, Delete…, dragging, folder delete counts and tab closing,
 and palette lookup, while a deleted connection leaves its diagrams whose tabs say the connection is
 gone.
+"Check NOT NULL", in the tree's menu of a SQL table, a schema or a database without schemas, the
+File menu or the palette, opens a tab that finds the nullable columns that hold no NULL and so could
+be made `NOT NULL`: on a read-only session of its own it lists the regular and partitioned tables
+with their estimated rows and size and their nullable columns, without generated ones and, on
+PostgreSQL, those a domain keeps from NULL, each with its default, and leaves a table unchecked by
+default above 1,000,000 estimated rows or, where the server has no estimate of its rows, 256 MiB.
+It checks the tables chosen one after another and settles each column as cheaply as it can: a
+foreign key with `SET NULL` blocks it, statistics that saw NULLs rule it out (unless asked to check
+anyway, or an index answers), a valid, visible, non-partial B-tree index that it leads answers
+`IS NULL` at once, a probe of the first 10,000 rows that reads only whether each value is NULL
+rules out more, and one `SELECT count(*), count(c1), …` reads a table at most once for all columns
+left. Each statement has the time limit chosen in the tab (`statement_timeout`,
+`MAX_EXECUTION_TIME`, `max_statement_time`), past which the table's columns are not checked; it
+shows its progress, cancels at any point, and each column ends as could be NOT NULL (by scan or by
+index), empty table, blocked by a foreign key, has NULLs (their count, or as the probe, an index or
+the statistics found them), or not checked, as of the check. It writes no `ALTER`.
 An MCP server for agents, off until Settings' Agents page turns it on, listens on `127.0.0.1` at
 `/mcp` on a port it keeps (or, where that page asks, on every interface with any host, for a client
 in WSL, whose Claude Code command then names WSL's default gateway; a switch adds that command for
@@ -829,6 +845,14 @@ start, not fixed in a review round after it:
   its trial, a name of its own (`hooridb_check_…`), is keyed by that name.
   Core's `RoutinesTest` checks what Save, Drop and a call send, and `RoutinesServerTest` lists,
   reads, saves, drops and calls routines on each `TestServer` of SQL.
+- A NOT NULL check runs against `FakeServers` too: its tables, listed keyed
+  `nullability list <host>/<path>` (with `.<table>` where one is named), are the outline's tables
+  with their nullable columns and the estimates `rows` gives, to which `nullabilityDefault`,
+  `nullabilityBlockedFk`, `nullabilityIndexed` and `nullabilityStats` add; a table's check, keyed
+  `nullability check <host>/<path>`, settles each column as core does, from the rows `values`
+  gives. Core's `NullabilityServerTest` checks each `TestServer` of SQL: domains, generated and
+  expression-default columns, partitions, `SET NULL` keys, usable and unusable indexes, statistics,
+  the probe, the scan, empty tables and the time limit.
 - So do Find's: a search of objects, keyed `objects <host>/<path>` with the path of its schema or
   database, finds the outline's tables, views and columns by name, and the routines, triggers and
   views' texts that `defined` gives, a view by its text alone; the tables to search are keyed
