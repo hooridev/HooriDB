@@ -20,21 +20,24 @@ public final class PostgreSqlNullability extends NullabilityDialect {
 
   private static final String FILTER_TABLE = " AND c.relname OPERATOR(pg_catalog.=) ?";
 
+  // A partitioned table's estimates are its leaf partitions' together, at any depth: its rows only
+  // where every leaf has an estimate of its own.
   private static final String TABLES = """
       SELECT c.relname,
         CASE WHEN c.relkind OPERATOR(pg_catalog.=) 'p' THEN (
-            SELECT CAST(SUM(p.reltuples) AS pg_catalog.int8)
-            FROM pg_catalog.pg_inherits i
-            JOIN pg_catalog.pg_class p ON p.oid OPERATOR(pg_catalog.=) i.inhrelid
-            WHERE i.inhparent OPERATOR(pg_catalog.=) c.oid
-              AND p.reltuples OPERATOR(pg_catalog.>=) 0 AND p.relpages OPERATOR(pg_catalog.>) 0)
+            SELECT CASE WHEN pg_catalog.bool_and(p.reltuples OPERATOR(pg_catalog.>=) 0
+                AND p.relpages OPERATOR(pg_catalog.>) 0)
+              THEN CAST(pg_catalog.sum(p.reltuples) AS pg_catalog.int8) END
+            FROM pg_catalog.pg_partition_tree(c.oid) t
+            JOIN pg_catalog.pg_class p ON p.oid OPERATOR(pg_catalog.=) t.relid
+            WHERE t.isleaf)
           WHEN c.reltuples OPERATOR(pg_catalog.>=) 0 AND c.relpages OPERATOR(pg_catalog.>) 0
             THEN CAST(c.reltuples AS pg_catalog.int8) END,
         CASE WHEN c.relkind OPERATOR(pg_catalog.=) 'p' THEN (
-            SELECT CAST(SUM(pg_catalog.pg_table_size(p.oid)) AS pg_catalog.int8)
-            FROM pg_catalog.pg_inherits i
-            JOIN pg_catalog.pg_class p ON p.oid OPERATOR(pg_catalog.=) i.inhrelid
-            WHERE i.inhparent OPERATOR(pg_catalog.=) c.oid)
+            SELECT CAST(COALESCE(pg_catalog.sum(pg_catalog.pg_table_size(t.relid)), 0)
+              AS pg_catalog.int8)
+            FROM pg_catalog.pg_partition_tree(c.oid) t
+            WHERE t.isleaf)
           ELSE pg_catalog.pg_table_size(c.oid) END
       FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace

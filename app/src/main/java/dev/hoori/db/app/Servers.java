@@ -560,6 +560,8 @@ interface Servers {
       AtomicBoolean gone)
       implements Link {
 
+    private static final String NO_FIXED_COLUMNS = "A collection has no fixed columns";
+
     /**
      * @param database the database the profile names, or null for none
      * @param otherwise the database a run is on where the profile names none
@@ -979,19 +981,19 @@ interface Servers {
     @Override
     public List<TableType> types(Container container, Optional<String> table)
         throws QueryException {
-      throw QueryException.of(QueryException.Failure.OTHER, "A collection has no fixed columns");
+      throw QueryException.of(QueryException.Failure.OTHER, NO_FIXED_COLUMNS);
     }
 
     @Override
     public List<TableCandidate> nullabilityCandidates(Container container, Optional<String> table)
         throws QueryException {
-      throw QueryException.of(QueryException.Failure.OTHER, "A collection has no fixed columns");
+      throw QueryException.of(QueryException.Failure.OTHER, NO_FIXED_COLUMNS);
     }
 
     @Override
     public TableOutcome checkNullability(TableCandidate candidate, CheckOptions options)
         throws QueryException {
-      throw QueryException.of(QueryException.Failure.OTHER, "A collection has no fixed columns");
+      throw QueryException.of(QueryException.Failure.OTHER, NO_FIXED_COLUMNS);
     }
 
     @Override

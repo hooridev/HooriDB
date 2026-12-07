@@ -129,54 +129,22 @@ class NullabilityServerTest {
           "CREATE TABLE " + q + ".events (id int NOT NULL, tag text) PARTITION BY RANGE (id)",
           "CREATE TABLE " + q + ".events_p1 PARTITION OF " + q
               + ".events FOR VALUES FROM (1) TO (10)",
-          "INSERT INTO " + q + ".events VALUES (1, 'x'), (2, 'y')");
+          // A partition that is partitioned itself: its rows live one level further down.
+          "CREATE TABLE " + q + ".events_p2 PARTITION OF " + q
+              + ".events FOR VALUES FROM (10) TO (20) PARTITION BY RANGE (id)",
+          "CREATE TABLE " + q + ".events_p2a PARTITION OF " + q
+              + ".events_p2 FOR VALUES FROM (10) TO (20)",
+          "INSERT INTO " + q + ".events VALUES (1, 'x'), (2, 'y'), (11, 'z')",
+          "ANALYZE " + q + ".events");
       try {
         var tables = Nullability.list(conn, provider, schema, Optional.empty());
-        assertEquals(
-            List.of("empty_tbl", "events", "items", "parents"),
-            tables.stream().map(t -> t.table().name()).toList());
-
         var items = candidate(tables, "items");
-        var colNames = items.columns().stream().map(ColumnInfo::name).toList();
-        assertFalse(colNames.contains("id"));
-        assertFalse(colNames.contains("domain_nn"));
-        assertFalse(colNames.contains("gen_col"));
-
-        assertTrue(column(items, "parent_id").blockedByForeignKey());
-        assertTrue(column(items, "idx_clean").hasUsableIndex());
-        assertEquals(Optional.of("'ok'::text"), column(items, "idx_clean").defaultValue());
-        assertTrue(column(items, "idx_dirty").hasUsableIndex());
-        assertFalse(column(items, "partial_col").hasUsableIndex());
-        assertFalse(column(items, "hash_col").hasUsableIndex());
-        assertFalse(column(items, "expr_col").hasUsableIndex());
-        assertTrue(column(items, "stats_col").statsNulls().isPresent());
+        assertPostgreSqlCatalog(tables, items);
 
         // Check with probeLimit = 3 so probe sees rows 1..3 (catches probe_dirty) while
-        // last_row_null (NULL only in row 6) must be caught by the single-pass scan.
+        // last_row_null (NULL only in row 7) must be caught by the single-pass scan.
         var options = new CheckOptions(Duration.ofSeconds(10), false, 3);
-        var outcome = Nullability.check(conn, provider, items, options);
-        assertTrue(outcome.error().isEmpty());
-        assertInstanceOf(Verdict.BlockedByForeignKey.class, verdict(outcome, "parent_id"));
-        assertEquals(
-            new Verdict.CouldBeNotNull(Verdict.CouldBeNotNull.Source.INDEX, OptionalLong.empty()),
-            verdict(outcome, "idx_clean"));
-        assertEquals(
-            Verdict.HasNulls.Evidence.INDEX,
-            assertInstanceOf(Verdict.HasNulls.class, verdict(outcome, "idx_dirty"))
-                .evidence());
-        var statsVerdict = assertInstanceOf(Verdict.HasNulls.class, verdict(outcome, "stats_col"));
-        assertEquals(Verdict.HasNulls.Evidence.STATISTICS, statsVerdict.evidence());
-        assertTrue(statsVerdict.analyzedAt().isPresent());
-        assertEquals(
-            Verdict.HasNulls.Evidence.PROBE,
-            assertInstanceOf(Verdict.HasNulls.class, verdict(outcome, "probe_dirty"))
-                .evidence());
-        var lastNull = assertInstanceOf(Verdict.HasNulls.class, verdict(outcome, "last_row_null"));
-        assertEquals(Verdict.HasNulls.Evidence.SCAN, lastNull.evidence());
-        assertEquals(OptionalLong.of(1), lastNull.nullCount());
-        assertEquals(
-            new Verdict.CouldBeNotNull(Verdict.CouldBeNotNull.Source.SCAN, OptionalLong.of(7)),
-            verdict(outcome, "clean_scan"));
+        assertPostgreSqlVerdicts(Nullability.check(conn, provider, items, options));
 
         // Backfill stats_col without re-running ANALYZE: ignoreStatistics = true proves NOT NULL.
         execute(conn, "UPDATE " + q + ".items SET stats_col = 'filled' WHERE stats_col IS NULL");
@@ -192,33 +160,79 @@ class NullabilityServerTest {
         assertInstanceOf(Verdict.EmptyTable.class, verdict(emptyOutcome, "a"));
         assertInstanceOf(Verdict.EmptyTable.class, verdict(emptyOutcome, "b"));
 
-        // Partitioned table checked once; probe reads all 2 rows (< probeLimit) and proves SCAN.
-        var eventsOutcome =
-            Nullability.check(conn, provider, candidate(tables, "events"), CheckOptions.DEFAULT);
+        // A partitioned table is checked once, its estimates of its leaves at any depth; the
+        // probe reads all 3 rows (< probeLimit) and proves SCAN.
+        var events = candidate(tables, "events");
+        assertEquals(OptionalLong.of(3), events.estimatedRows());
+        assertTrue(events.estimatedBytes().orElse(0) > 0, events.toString());
+        var eventsOutcome = Nullability.check(conn, provider, events, CheckOptions.DEFAULT);
         assertEquals(
-            new Verdict.CouldBeNotNull(Verdict.CouldBeNotNull.Source.SCAN, OptionalLong.of(2)),
+            new Verdict.CouldBeNotNull(Verdict.CouldBeNotNull.Source.SCAN, OptionalLong.of(3)),
             verdict(eventsOutcome, "tag"));
 
-        // Per-statement timeout via PostgreSqlNullability.queryWithTimeout and clean reset after.
-        var sql = new Sql(conn, provider, Purpose.SEARCH);
-        var timedOut = assertThrows(
-            QueryException.class,
-            () -> provider
-                .dialect()
-                .nullability()
-                .queryWithTimeout(
-                    sql, "SELECT pg_sleep(5)", Duration.ofMillis(100), rs -> rs.getObject(1)));
-        assertTrue(Nullability.isTimeout(provider, timedOut));
-        assertEquals(
-            List.of(1),
-            provider
-                .dialect()
-                .nullability()
-                .queryWithTimeout(sql, "SELECT 1", Duration.ZERO, rs -> rs.getInt(1)));
+        assertPostgreSqlTimeout(conn, provider);
       } finally {
         execute(conn, "DROP SCHEMA " + q + " CASCADE");
       }
     }
+  }
+
+  private static void assertPostgreSqlCatalog(List<TableCandidate> tables, TableCandidate items) {
+    assertEquals(
+        List.of("empty_tbl", "events", "items", "parents"),
+        tables.stream().map(t -> t.table().name()).toList());
+    var colNames = items.columns().stream().map(ColumnInfo::name).toList();
+    assertFalse(colNames.contains("id"));
+    assertFalse(colNames.contains("domain_nn"));
+    assertFalse(colNames.contains("gen_col"));
+
+    assertTrue(column(items, "parent_id").blockedByForeignKey());
+    assertTrue(column(items, "idx_clean").hasUsableIndex());
+    assertEquals(Optional.of("'ok'::text"), column(items, "idx_clean").defaultValue());
+    assertTrue(column(items, "idx_dirty").hasUsableIndex());
+    assertFalse(column(items, "partial_col").hasUsableIndex());
+    assertFalse(column(items, "hash_col").hasUsableIndex());
+    assertFalse(column(items, "expr_col").hasUsableIndex());
+    assertTrue(column(items, "stats_col").statsNulls().isPresent());
+  }
+
+  private static void assertPostgreSqlVerdicts(TableOutcome outcome) {
+    assertTrue(outcome.error().isEmpty());
+    assertInstanceOf(Verdict.BlockedByForeignKey.class, verdict(outcome, "parent_id"));
+    assertEquals(
+        new Verdict.CouldBeNotNull(Verdict.CouldBeNotNull.Source.INDEX, OptionalLong.empty()),
+        verdict(outcome, "idx_clean"));
+    assertEquals(
+        Verdict.HasNulls.Evidence.INDEX,
+        assertInstanceOf(Verdict.HasNulls.class, verdict(outcome, "idx_dirty")).evidence());
+    var statsVerdict = assertInstanceOf(Verdict.HasNulls.class, verdict(outcome, "stats_col"));
+    assertEquals(Verdict.HasNulls.Evidence.STATISTICS, statsVerdict.evidence());
+    assertTrue(statsVerdict.analyzedAt().isPresent());
+    assertEquals(
+        Verdict.HasNulls.Evidence.PROBE,
+        assertInstanceOf(Verdict.HasNulls.class, verdict(outcome, "probe_dirty"))
+            .evidence());
+    var lastNull = assertInstanceOf(Verdict.HasNulls.class, verdict(outcome, "last_row_null"));
+    assertEquals(Verdict.HasNulls.Evidence.SCAN, lastNull.evidence());
+    assertEquals(OptionalLong.of(1), lastNull.nullCount());
+    assertEquals(
+        new Verdict.CouldBeNotNull(Verdict.CouldBeNotNull.Source.SCAN, OptionalLong.of(7)),
+        verdict(outcome, "clean_scan"));
+  }
+
+  // The per-statement time limit ends a statement, and the next one runs without it.
+  private static void assertPostgreSqlTimeout(Connection conn, Provider provider)
+      throws QueryException {
+    var sql = new Sql(conn, provider, Purpose.SEARCH);
+    var nullability = provider.dialect().nullability();
+    var timedOut = assertThrows(
+        QueryException.class,
+        () -> nullability.queryWithTimeout(
+            sql, "SELECT pg_sleep(5)", Duration.ofMillis(100), rs -> rs.getObject(1)));
+    assertTrue(Nullability.isTimeout(provider, timedOut));
+    assertEquals(
+        List.of(1),
+        nullability.queryWithTimeout(sql, "SELECT 1", Duration.ZERO, rs -> rs.getInt(1)));
   }
 
   @Test

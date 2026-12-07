@@ -74,8 +74,8 @@ class NullabilityTest {
 
   @Test
   void validatesCheckOptions() {
-    assertThrows(
-        IllegalArgumentException.class, () -> new CheckOptions(Duration.ofSeconds(-1), false, 100));
+    var negative = Duration.ofSeconds(-1);
+    assertThrows(IllegalArgumentException.class, () -> new CheckOptions(negative, false, 100));
     assertThrows(IllegalArgumentException.class, () -> new CheckOptions(Duration.ZERO, false, -1));
     assertFalse(CheckOptions.DEFAULT.ignoreStatistics());
     assertEquals(10_000, CheckOptions.DEFAULT.probeLimit());
