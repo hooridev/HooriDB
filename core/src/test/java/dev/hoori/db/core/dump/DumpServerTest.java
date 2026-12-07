@@ -361,22 +361,34 @@ class DumpServerTest {
       assertEquals(List.of("55P03", "55P03"), refused);
       databases.run(Files.readString(file));
       databases.assertSame();
-      // One that holds a table already makes the export fail, and says why.
-      execute(other, "BEGIN");
-      execute(other, "LOCK TABLE parent IN ACCESS EXCLUSIVE MODE");
-      try (var connection = databases.open(databases.source)) {
-        var choice = new Dump.Choice(
-            new Database(databases.source, false),
-            List.of(Item.of(databases.container(), Item.Kind.TABLE, "parent")),
-            Dump.Content.STRUCTURE_AND_DATA,
-            Dump.Options.DEFAULT);
-        var failed = assertThrows(
-            QueryException.class,
-            () -> Dump.write(connection, provider, choice, file, (item, rows) -> {}));
-        assertTrue(failed.detail().contains("Another session"), failed.detail());
+      // One that holds a table already makes the export fail, and says why, after a wait
+      // shortened from the ten seconds the app ships.
+      PostgreSqlDump.lockWait = Duration.ofSeconds(1);
+      try {
+        heldTableFailsTheExport(databases, other, provider, file);
       } finally {
-        execute(other, "ROLLBACK");
+        PostgreSqlDump.lockWait = PostgreSqlDump.LOCK_WAIT;
       }
+    }
+  }
+
+  private static void heldTableFailsTheExport(
+      Databases databases, Connection other, Provider provider, Path file) throws Exception {
+    execute(other, "BEGIN");
+    execute(other, "LOCK TABLE parent IN ACCESS EXCLUSIVE MODE");
+    try (var connection = databases.open(databases.source)) {
+      var choice = new Dump.Choice(
+          new Database(databases.source, false),
+          List.of(Item.of(databases.container(), Item.Kind.TABLE, "parent")),
+          Dump.Content.STRUCTURE_AND_DATA,
+          Dump.Options.DEFAULT);
+      var failed = assertThrows(
+          QueryException.class,
+          () -> Dump.write(connection, provider, choice, file, (item, rows) -> {}));
+      assertTrue(failed.detail().contains("Another session"), failed.detail());
+      assertTrue(failed.detail().contains("within 1 seconds"), failed.detail());
+    } finally {
+      execute(other, "ROLLBACK");
     }
   }
 
