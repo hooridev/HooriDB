@@ -210,6 +210,15 @@ class DocumentConsoleTest {
     assertEquals("address.city", options(c.tree("nested-key")).getFirst());
     assertEquals("db.orders.find({ \"address.city", tab(app).text);
 
+    // Within a closed key, the rest of the name after the caret is replaced too.
+    c.run(
+        app,
+        "key A control\nkey Delete\n" + type("db.orders.find({ \"address.city\" })")
+            + "key ArrowLeft\n".repeat(6)
+            + COMPLETE
+            + "key Enter\nframe\n");
+    assertEquals("db.orders.find({ \"address.city\" })", tab(app).text);
+
     // Aggregation field reference "$address.zi" completes to "$address.zip".
     c.run(
         app,

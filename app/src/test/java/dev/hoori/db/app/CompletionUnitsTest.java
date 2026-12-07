@@ -107,4 +107,11 @@ class CompletionUnitsTest {
     assertFalse(SqlAssist.suppressTrigger(
         new Completion.Context("SELECT :", 8, 8, 8, Completion.Trigger.INVOKED, ":")));
   }
+
+  @Test
+  void shellFieldNamesAreEscapedForTheirQuote() {
+    assertEquals("customer\\'s", ShellCompletion.escaped("customer's", '\''));
+    assertEquals("customer's", ShellCompletion.escaped("customer's", '"'));
+    assertEquals("a\\\\b\\\"c", ShellCompletion.escaped("a\\b\"c", '"'));
+  }
 }

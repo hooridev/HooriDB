@@ -141,6 +141,9 @@ record ShellCompletion() implements Suggestions.Strategy {
     var typedPath = fieldRef ? inner.substring(1) : inner;
     var prefix = fieldRef ? "$" : "";
     int replaceFrom = stringToken.start() + 1;
+    // Through the string's contents, keeping its closing quote: the whole field name is replaced.
+    int replaceTo = stringToken.open() ? stringToken.end() : stringToken.end() - 1;
+    char quote = statement.charAt(stringToken.start());
     var allFields = allFields(known, table);
     var into = new ArrayList<Suggestions.Candidate>();
     var lowerTyped = typedPath.toLowerCase(Locale.ROOT);
@@ -153,7 +156,7 @@ record ShellCompletion() implements Suggestions.Strategy {
       into.add(new Suggestions.Candidate(
           field,
           shown,
-          shown,
+          escaped(shown, quote),
           Symbol.COLUMN_SINGLE,
           entry.getValue(),
           FIELD_PRIORITY,
@@ -161,9 +164,14 @@ record ShellCompletion() implements Suggestions.Strategy {
           null,
           null,
           replaceFrom,
-          caret));
+          replaceTo));
     }
     return into;
+  }
+
+  /** {@code text} as the contents of a string between {@code quote}s. */
+  static String escaped(String text, char quote) {
+    return text.replace("\\", "\\\\").replace(String.valueOf(quote), "\\" + quote);
   }
 
   private static boolean isObjectKeyPosition(String text, List<Lexer.Token> code) {
