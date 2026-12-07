@@ -117,4 +117,33 @@ final class StandardSql implements SyntaxDialect {
   public Set<String> passwordWords() {
     return Set.of();
   }
+
+  @Override
+  public boolean aliasesInHaving() {
+    return false;
+  }
+
+  @Override
+  public boolean doubleColonCast() {
+    return false;
+  }
+
+  @Override
+  public List<String> castTypes() {
+    return List.of(
+        "bigint",
+        "boolean",
+        "char",
+        "date",
+        "decimal",
+        "double precision",
+        "integer",
+        "numeric",
+        "real",
+        "smallint",
+        "text",
+        "time",
+        "timestamp",
+        "varchar");
+  }
 }

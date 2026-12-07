@@ -976,6 +976,14 @@ final class SyncTab implements Tab {
                 : null);
   }
 
+  private boolean compareOnEnter(State s, Key k) {
+    if (k.modifiers() == 0 && k.name().equals("Enter") && target != null) {
+      compare(s);
+      return true;
+    }
+    return false;
+  }
+
   // The condition that limits the rows compared, of both tables, as SQL that the source's
   // connection completes; Enter compares.
   private El condition(State s, App<State> app, Theme t) {
@@ -1010,29 +1018,28 @@ final class SyncTab implements Tab {
     if (!connected || running != null) {
       return field;
     }
-    field.onKey(k -> {
-      if (k.modifiers() == 0 && k.name().equals("Enter") && target != null) {
-        compare(s);
-        return true;
-      }
-      return false;
-    });
+    field.onKey(k -> compareOnEnter(s, k));
     var provider = profile.provider();
     whereCompletion.openAfter(Language.of(provider).opensCompletion());
     var prefix =
         "SELECT * FROM " + Rows.qualified(provider, table) + " AS " + Rows.ALIAS + " WHERE ";
     var database = database(table);
-    El completing = Completion.complete(app, field, whereCaret, whereCompletion, word -> {
-      var entries = suggestions.at(
-          s,
-          provider,
-          database,
-          prefix + where,
-          prefix.length() + Math.min(whereCaret, where.length()),
-          word);
-      whereCompletion.loading(suggestions.loading(s));
-      return entries;
-    });
+    El completing =
+        Completion.completeWithContext(app, field, whereCaret, whereCompletion, context -> {
+          if (SqlAssist.suppressTrigger(context)) {
+            return List.of();
+          }
+          var entries = suggestions.at(
+              s,
+              provider,
+              database,
+              prefix + where,
+              prefix.length() + Math.min(whereCaret, where.length()),
+              context.word(),
+              -prefix.length());
+          whereCompletion.loading(suggestions.loading(s));
+          return entries;
+        });
     return completing.onKeyFirst(k -> {
       if (k.name().equals("Space") && k.modifiers() == Key.CONTROL) {
         suggestions.forget();

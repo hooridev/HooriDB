@@ -60,7 +60,7 @@ sealed interface Language {
 
     @Override
     public String opensCompletion() {
-      return ".";
+      return ".:";
     }
 
     @Override

@@ -1104,6 +1104,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
           readingPaths = null;
           if (!closed && s.catalog.live(id) == live) {
             documentPaths = paths;
+            s.catalog.pathsRead(id, of, paths);
           }
         },
         error -> {
@@ -1763,17 +1764,22 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     clause.completion.openAfter(Language.of(provider).opensCompletion());
     var prefix = completionPrefix(provider, clause);
     var database = table.container().database().name();
-    El completing = Completion.complete(app, field, clause.caret, clause.completion, word -> {
-      var entries = clause.suggestions.at(
-          s,
-          provider,
-          database,
-          prefix + clause.text,
-          prefix.length() + Math.min(clause.caret, clause.text.length()),
-          word);
-      clause.completion.loading(clause.suggestions.loading(s));
-      return entries;
-    });
+    El completing =
+        Completion.completeWithContext(app, field, clause.caret, clause.completion, context -> {
+          if (SqlAssist.suppressTrigger(context)) {
+            return List.of();
+          }
+          var entries = clause.suggestions.at(
+              s,
+              provider,
+              database,
+              prefix + clause.text,
+              prefix.length() + Math.min(clause.caret, clause.text.length()),
+              context.word(),
+              -prefix.length());
+          clause.completion.loading(clause.suggestions.loading(s));
+          return entries;
+        });
     return completing.onKeyFirst(k -> {
       if (k.name().equals("Space") && k.modifiers() == Key.CONTROL) {
         clause.suggestions.forget();

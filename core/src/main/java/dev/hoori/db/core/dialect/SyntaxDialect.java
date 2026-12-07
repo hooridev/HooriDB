@@ -76,4 +76,13 @@ public interface SyntaxDialect {
    * names one of them with a value, as {@code 'password=…'}.
    */
   Set<String> passwordWords();
+
+  /** Whether {@code SELECT} output aliases may be referenced in a {@code HAVING} clause. */
+  boolean aliasesInHaving();
+
+  /** Whether {@code ::type} is a type-cast operator. */
+  boolean doubleColonCast();
+
+  /** Data type names valid in type casts ({@code CAST(… AS …)} or {@code ::}). */
+  List<String> castTypes();
 }

@@ -765,4 +765,22 @@ class SyncTabTest {
         app.state().syncs(null).getFirst().problem.text().contains("swap a unique value"), tree);
     assertEquals(4, c.servers.rowsOf(COPY).size());
   }
+
+  @Test
+  void whereFieldCompletesFunctionAtFieldOffsetWithoutOverflow() throws Exception {
+    var app = compared(SHOP);
+    c.run(app, """
+        press role=textbox label="Where"
+        frame
+        type "low"
+        frame
+        advance 1
+        frame
+        key Enter
+        frame
+        """);
+    var tab = app.state().syncs(null).getFirst();
+    assertEquals("lower()", tab.where);
+    assertEquals("lower(".length(), tab.whereCaret);
+  }
 }

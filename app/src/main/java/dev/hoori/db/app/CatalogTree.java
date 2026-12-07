@@ -26,6 +26,7 @@ import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.connection.Workspace;
+import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.driver.LoadedDriver;
 import dev.hoori.db.core.query.QueryException;
@@ -624,6 +625,100 @@ final class CatalogTree {
         });
   }
 
+  /**
+   * Lazily samples a MongoDB collection's nested field paths in the background, only when shell
+   * completions ask for them, avoiding a second {@code $sample} during ordinary tree browsing.
+   */
+  Scan scanPaths(State s, UUID id, Table table) {
+    var live = lives.get(id);
+    if (live == null
+        || !(live.phase instanceof Live.Connected)
+        || !live.profile.provider().keepsDocuments()
+        || live.paths.containsKey(table)) {
+      return null;
+    }
+    if (live.pathScans.get(table) instanceof Scan x && x.asked != null) {
+      return null;
+    }
+    var database = table.container().database().name();
+    var lane = lane(s, live, database);
+    var scan = new Scan();
+    live.pathScans.put(table, scan);
+    scan.asked = lane.ask(
+        s.app,
+        "read the field paths of " + table.name(),
+        Lane.Priority.AHEAD,
+        link -> link.paths(table),
+        found -> {
+          if (live.pathScans.get(table) == scan) {
+            live.pathScans.remove(table);
+            live.paths.put(table, found == null ? List.of() : List.copyOf(found));
+          }
+        },
+        error -> {
+          if (live.pathScans.get(table) != scan) {
+            return;
+          }
+          scan.asked = null;
+          if (checked(live, error) instanceof ConnectionException) {
+            if (live.lanes.remove(database, lane)) {
+              lane.close();
+            }
+          }
+        });
+    return scan;
+  }
+
+  /** Stops a lazy nested-path scan if it is still the active one for {@code table}. */
+  void stopPathScan(UUID id, Table table, Scan scan) {
+    var live = lives.get(id);
+    if (live != null && live.pathScans.get(table) == scan) {
+      live.pathScans.remove(table);
+      if (scan.asked != null) {
+        scan.asked.cancel();
+        scan.asked = null;
+      }
+    }
+  }
+
+  /** Caches nested field paths sampled elsewhere (e.g. a table tab's condition builder). */
+  void pathsRead(UUID id, Table table, List<Field> paths) {
+    var live = lives.get(id);
+    if (live != null && paths != null) {
+      live.paths.put(table, List.copyOf(paths));
+    }
+  }
+
+  /**
+   * Reads a schema's or database's routines where the tree has not, for completions and quick
+   * documentation of a console, which {@link #stop}s it as it closes.
+   */
+  Scan scan(State s, Node.OfRoutines node) {
+    var live = lives.get(node.id());
+    if (live == null
+        || !(live.phase instanceof Live.Connected)
+        || live.levels.get(node) instanceof Reading
+        || live.levels.get(node) instanceof Read) {
+      return null;
+    }
+    var id = live.id();
+    var container = node.container();
+    return scan(
+        s,
+        live,
+        node,
+        "read the routines of " + container.name(),
+        link -> link.routines(container),
+        found -> {
+          if (unread(live.levels.get(node))) {
+            live.levels.put(
+                node,
+                new Read(
+                    found.stream().map(r -> (Node) new Node.OfRoutine(id, r)).toList()));
+          }
+        });
+  }
+
   private <T> Scan scan(
       State s, Live live, Node node, String name, Lane.Call<T> call, Consumer<T> fill) {
     if (live.scans.get(node) instanceof Scan x && x.asked != null) {
@@ -1072,6 +1167,22 @@ final class CatalogTree {
     return live == null ? null : live.indexes.get(table);
   }
 
+  /** The collection's sampled nested field paths as read, or null where none were cached. */
+  List<Field> paths(UUID id, Table table) {
+    var live = lives.get(id);
+    return live == null ? null : live.paths.get(table);
+  }
+
+  /** The container's routines as the tree read them, or null where it has not. */
+  List<Routine> routines(UUID id, Container container) {
+    var live = lives.get(id);
+    if (live != null
+        && live.levels.get(new Node.OfRoutines(id, container)) instanceof Read(var children)) {
+      return children.stream().map(n -> ((Node.OfRoutine) n).routine()).toList();
+    }
+    return null; // not read, which differs from a container without routines
+  }
+
   /**
    * The table's foreign keys as read elsewhere, cached for the tree, consoles and table tabs
    * unless they were forgotten after the read was asked, at {@code asked}, a {@link
@@ -1285,6 +1396,16 @@ final class CatalogTree {
     }
     live.keys.keySet().removeIf(t -> new Node.OfTable(node.id(), t).within(node));
     live.indexes.keySet().removeIf(t -> new Node.OfTable(node.id(), t).within(node));
+    live.paths.keySet().removeIf(t -> new Node.OfTable(node.id(), t).within(node));
+    live.pathScans.entrySet().removeIf(e -> {
+      if (new Node.OfTable(node.id(), e.getKey()).within(node)) {
+        if (e.getValue().asked != null) {
+          gone.add(e.getValue().asked);
+        }
+        return true;
+      }
+      return false;
+    });
     forget(live, node);
     Lane.cancel(gone);
     if (node instanceof Node.Connection) {
@@ -1402,6 +1523,13 @@ final class CatalogTree {
     live.levels.clear();
     live.keys.clear();
     live.indexes.clear();
+    live.paths.clear();
+    live.pathScans.values().forEach(scan -> {
+      if (scan.asked != null) {
+        gone.add(scan.asked);
+      }
+    });
+    live.pathScans.clear();
     if (live.lane != null) {
       live.lane.close();
       live.lane = null;

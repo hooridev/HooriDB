@@ -8,6 +8,7 @@ import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.ServerVersion;
+import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.driver.LoadedDriver;
 import java.time.Duration;
 import java.util.Arrays;
@@ -49,6 +50,8 @@ final class Live {
   final Map<Table, List<ForeignKey>> keys = new HashMap<>();
   // Indexes of each table, read lazily with its columns.
   final Map<Table, List<Index>> indexes = new HashMap<>();
+  // Sampled nested field paths of each MongoDB collection, read lazily with its columns.
+  final Map<Table, List<Field>> paths = new HashMap<>();
   // When the keys of a table, or of the tables below a node, were last forgotten, by a count that
   // rises with each forgetting; a read asked before then must not put the old keys back.
   final Map<Node, Long> forgotten = new HashMap<>();
@@ -56,6 +59,8 @@ final class Live {
   // The background reads of go to table and of completions: a database's tables, a table's
   // columns.
   final Map<Node, CatalogTree.Scan> scans = new HashMap<>();
+  // Lazy background reads of MongoDB nested field paths, triggered only by shell completions.
+  final Map<Table, CatalogTree.Scan> pathScans = new HashMap<>();
   // The password dialog; the kit's field holds a String, which goes with the dialog.
   String typed = "";
   boolean revealed;

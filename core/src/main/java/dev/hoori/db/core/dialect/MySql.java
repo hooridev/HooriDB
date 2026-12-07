@@ -79,7 +79,22 @@ public final class MySql extends MySqlFamily {
       new Driver("com.mysql", "mysql-connector-j", "com.mysql.cj.jdbc.Driver");
   private final ConnectDialect connecting = new Connect();
   private final SyntaxDialect syntax = new MySqlFamily.Syntax(
-      RESERVED, Words.union(RESERVED, Words.TYPED, Syntax.TYPED), List.of("/*!"));
+      RESERVED,
+      Words.union(RESERVED, Words.TYPED, Syntax.TYPED),
+      List.of("/*!"),
+      List.of(
+          "binary",
+          "char",
+          "date",
+          "datetime",
+          "decimal",
+          "double",
+          "float",
+          "json",
+          "signed",
+          "time",
+          "unsigned",
+          "year"));
   private final PlanDialect planning = new Plan();
   private final RoutineDialect routines = new MySqlFamilyRoutines(() -> Provider.MYSQL, false);
   private final SessionDialect session = new Session();

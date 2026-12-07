@@ -79,7 +79,21 @@ public final class MariaDb extends MySqlFamily {
   private final SyntaxDialect syntax = new MySqlFamily.Syntax(
       RESERVED,
       Words.union(RESERVED, Words.TYPED, Syntax.TYPED, Set.of("SEQUENCE")),
-      List.of("/*!", "/*M!"));
+      List.of("/*!", "/*M!"),
+      List.of(
+          "binary",
+          "char",
+          "date",
+          "datetime",
+          "decimal",
+          "double",
+          "float",
+          "integer",
+          "json",
+          "signed",
+          "time",
+          "unsigned",
+          "year"));
   private final PlanDialect planning = new Plan();
   private final RoutineDialect routines = new MySqlFamilyRoutines(() -> Provider.MARIADB, true);
   private final SessionDialect session = new Session();

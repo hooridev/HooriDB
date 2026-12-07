@@ -555,6 +555,46 @@ class RoutineTabTest {
     assertTrue(rows(c.tree("saved")).contains("        new_function(integer, integer)"));
   }
 
+  @Test
+  void routineEditorCompletesColumnsAndShowsQuickDocsInsideDollarQuotedBody() throws Exception {
+    var body = """
+        CREATE OR REPLACE FUNCTION public.order_sum()
+        RETURNS numeric
+        LANGUAGE sql
+        AS $$
+        SELECT o.total FROM orders o
+        $$""";
+    var fn = new Routine(PUBLIC, "order_sum", "", Kind.FUNCTION, "numeric", List.of());
+    c.servers.routine(PG, fn, body);
+    var app = shop();
+    c.run(
+        app,
+        open("orders")
+            + SETTLE
+            + "press role=treeitem label=\"order_sum()\"\nkey Enter\n"
+            + SETTLE
+            + "press role=button label=\"Edit\"\nframe\n");
+    var tab = app.state().routines(null).getFirst();
+    // Quick documentation via Ctrl+Q works inside the dollar-quoted routine body.
+    c.run(app, "press #source\nframe\n");
+    int ordersAt = tab.text.indexOf("orders") + 2;
+    tab.editor.select(ordersAt, ordersAt);
+    app.invalidate();
+    c.run(app, "frame\nkey Q control\nframe\nadvance 1\nframe\nsnap routine-doc\n");
+    var doc = c.tree("routine-doc");
+    assertTrue(doc.contains("#documentation"), doc);
+    assertTrue(doc.contains("Table public.orders"), doc);
+
+    // Completions after "o." inside the dollar-quoted body offer columns of orders.
+    int afterDot = tab.text.indexOf("o.") + 2;
+    c.run(app, "key Escape\nframe\n");
+    tab.editor.select(afterDot, afterDot);
+    app.invalidate();
+    c.run(app, "frame\nkey Space control\nframe\nadvance 1\nframe\nsnap routine-comp\n");
+    var offered = ConsoleEditorTest.options(c.tree("routine-comp"));
+    assertTrue(offered.containsAll(List.of("id", "total")), offered.toString());
+  }
+
   // The line of the element tree that holds the text.
   private static String line(String tree, String text) {
     return tree.lines().filter(l -> l.contains(text)).findFirst().orElse("");

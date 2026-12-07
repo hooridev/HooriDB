@@ -23,6 +23,9 @@ import com.rethinkj.ui.El;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.catalog.CatalogException;
+import dev.hoori.db.core.catalog.Database;
+import dev.hoori.db.core.catalog.Routine;
+import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
@@ -37,7 +40,6 @@ import java.util.List;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -410,7 +412,6 @@ class ConsoleEditorTest {
   }
 
   @Test
-  @Disabled("The documentation of an unchanged entry is not asked again: rethinkj/ui#947")
   void theDocumentationOfATableWhoseColumnsWereUnreadShowsThemWhileTheHighlightStays()
       throws Exception {
     var app = console.console(SHOP);
@@ -706,7 +707,6 @@ class ConsoleEditorTest {
   }
 
   @Test
-  @Disabled("The documentation of an unchanged entry is not asked again: rethinkj/ui#947")
   void aBareTableNameIsDocumentedOnceAnEarlierSchemaOnTheSearchPathIsReadEmpty() throws Exception {
     servers.serve(PATHS, Provider.POSTGRESQL, "16.4", """
         shop
@@ -1574,6 +1574,191 @@ class ConsoleEditorTest {
     assertTrue(console.tab(app).text.startsWith("-- SELECT id"), console.tab(app).text);
     console.c.run(app, "key / control\nframe\n");
     assertTrue(console.tab(app).text.startsWith("SELECT id"), console.tab(app).text);
+  }
+
+  @Test
+  void functionCompletionPlacesCaretInsideParensAndAvoidsDoublingExistingParens() throws Exception {
+    var app = console.console(SHOP);
+    console.c.run(
+        app, "press #sql\n" + type("SELECT cou") + COMPLETE + "key Enter\nframe\nsnap with-args\n");
+    assertEquals("SELECT count()", console.tab(app).text);
+    assertEquals(
+        String.valueOf("SELECT count(".length()),
+        caret(console.c.tree("with-args")),
+        line(console.c.tree("with-args"), "#sql"));
+
+    // Zero-arg function places caret after the closing parenthesis.
+    console.c.run(
+        app,
+        "key A control\nkey Delete\n" + type("SELECT now") + COMPLETE
+            + "key Enter\nframe\nsnap zero-arg\n");
+    assertEquals("SELECT now()", console.tab(app).text);
+    assertEquals(
+        String.valueOf("SELECT now()".length()),
+        caret(console.c.tree("zero-arg")),
+        line(console.c.tree("zero-arg"), "#sql"));
+
+    // Existing opening parenthesis is not doubled when replacing the function name.
+    console.c.run(
+        app,
+        "key A control\nkey Delete\n" + type("SELECT cou(id)") + "key Home\n"
+            + "key ArrowRight\n".repeat("SELECT cou".length()) + COMPLETE + "key Enter\nframe\n");
+    assertEquals("SELECT count(id)", console.tab(app).text);
+  }
+
+  @Test
+  void columnCompletionDetailShowsPrimaryKeyAndForeignKeyTarget() throws Exception {
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", """
+        shop
+          public
+            customers
+              *id: integer
+              email: text
+            orders
+              *id: bigint
+              customer_id: integer > customers.id
+              total: numeric(12,2)
+        """);
+    var app = console.console(SHOP);
+    console.c.run(
+        app,
+        TREE + type("SELECT o. FROM orders o") + "key Home\n"
+            + "key ArrowRight\n".repeat("SELECT o.".length()) + COMPLETE + "snap cols\n");
+    var cols = console.c.tree("cols");
+    var list = cols.substring(cols.indexOf("#completions"));
+    assertTrue(list.contains("text \"PK\""), list);
+    assertTrue(list.contains("text \"→ customers.id\""), list);
+  }
+
+  @Test
+  void inlayHintsShowInsertColumnNamesAndFunctionParametersInConsole() throws Exception {
+    var app = console.console(SHOP);
+    var sql = "INSERT INTO orders (customer_id, total) VALUES (42, 99.5);\n"
+        + "SELECT date_trunc('day', created_at) FROM orders";
+    console.c.run(app, type(sql) + "frame\nsnap hints\n");
+    var tree = console.c.tree("hints");
+    assertTrue(tree.contains("customer_id:"), tree);
+    assertTrue(tree.contains("total:"), tree);
+    assertTrue(tree.contains("field:"), tree);
+    assertTrue(tree.contains("source:"), tree);
+  }
+
+  @Test
+  void liveChecksAttachQuickFixesForColumnTypoAndMissingWhere() throws Exception {
+    var app = console.console(SHOP);
+    var typo = "SELECT o.totla FROM orders o";
+    console.c.run(app, TREE + type(typo) + "frame\n");
+    int at = typo.indexOf("totla") + 2;
+    console.tab(app).editor.select(at, at);
+    app.invalidate();
+    console.c.run(app, "frame\nkey Enter alt\nframe\nadvance 1\nframe\nsnap typo-fix\n");
+    var fixMenu = console.c.tree("typo-fix");
+    assertTrue(fixMenu.contains("Replace with 'total'"), fixMenu);
+    console.c.run(app, "key Enter\nframe\n");
+    assertEquals("SELECT o.total FROM orders o", console.tab(app).text);
+
+    // UPDATE without WHERE offers Add WHERE clause quick fix.
+    var del = "DELETE FROM orders";
+    console.c.run(app, "key A control\nkey Delete\n" + type(del) + "frame\n");
+    console.tab(app).editor.select(2, 2);
+    app.invalidate();
+    console.c.run(app, "frame\nkey Enter alt\nframe\nadvance 1\nframe\nsnap where-fix\n");
+    var whereMenu = console.c.tree("where-fix");
+    assertTrue(whereMenu.contains("Add WHERE clause"), whereMenu);
+    console.c.run(app, "key Enter\nframe\n");
+    assertEquals("DELETE FROM orders WHERE ", console.tab(app).text);
+  }
+
+  @Test
+  void completesDataTypesAfterDoubleColonAndCastAndSelectAliasesInOrderBy() throws Exception {
+    var app = console.console(SHOP);
+    // Single colon does not auto-open completion; second colon (::) opens PostgreSQL types.
+    console.c.run(
+        app,
+        "press #sql\n" + type("SELECT id") + "type \":\"\nframe\nadvance 1\nframe\nsnap single\n");
+    assertFalse(console.c.tree("single").contains("#completions"), console.c.tree("single"));
+    console.c.run(app, "type \":\"\nframe\nadvance 1\nframe\nsnap cast-types\n");
+    var castTypes = options(console.c.tree("cast-types"));
+    assertTrue(castTypes.containsAll(List.of("bigint", "boolean", "bytea")), castTypes.toString());
+    console.c.run(app, "type \"js\"\nframe\nsnap cast-json\n");
+    assertTrue(options(console.c.tree("cast-json")).contains("jsonb"));
+
+    // CAST(id AS ...) offers types too.
+    console.c.run(
+        app,
+        "key Escape\nkey A control\nkey Delete\n" + type("SELECT CAST(id AS time") + COMPLETE
+            + "snap cast-as\n");
+    var castAs = options(console.c.tree("cast-as"));
+    assertTrue(castAs.containsAll(List.of("time", "timestamp", "timestamptz")), castAs.toString());
+
+    // SELECT aliases are offered in ORDER BY.
+    console.c.run(
+        app,
+        "key Escape\nkey A control\nkey Delete\n"
+            + type("SELECT sum(total) AS revenue FROM orders ORDER BY rev")
+            + COMPLETE
+            + "snap alias-order\n");
+    assertEquals("revenue", options(console.c.tree("alias-order")).getFirst());
+  }
+
+  @Test
+  void completesDocumentsAndNavigatesToStoredRoutines() throws Exception {
+    var pub = new Schema(new Database("shop", false), "public", false);
+    var addFn = new Routine(
+        pub,
+        "calc_tax",
+        "amount numeric",
+        Routine.Kind.FUNCTION,
+        "numeric",
+        List.of(new Routine.Parameter("amount", "numeric", Routine.Mode.IN)));
+    var archiveProc = new Routine(
+        pub,
+        "archive_orders",
+        "days integer",
+        Routine.Kind.PROCEDURE,
+        "",
+        List.of(new Routine.Parameter("days", "integer", Routine.Mode.IN)));
+    servers.routine(
+        PG,
+        addFn,
+        "CREATE FUNCTION public.calc_tax(amount numeric) RETURNS numeric AS $$ SELECT amount * 0.2 $$ LANGUAGE sql");
+    servers.routine(
+        PG,
+        archiveProc,
+        "CREATE PROCEDURE public.archive_orders(days integer) LANGUAGE sql AS $$ SELECT 1 $$");
+
+    var app = console.console(SHOP);
+    // CALL triggers loading procedures and completes archive_orders with caret inside ().
+    console.c.run(
+        app,
+        open("shop-prod")
+            + SETTLE
+            + open("shop")
+            + SETTLE
+            + type("CALL arch")
+            + READ
+            + "snap call-proc\nkey Enter\nframe\nsnap called\n");
+    assertEquals("archive_orders", options(console.c.tree("call-proc")).getFirst());
+    assertEquals("CALL archive_orders()", console.tab(app).text);
+    assertEquals(String.valueOf("CALL archive_orders(".length()), caret(console.c.tree("called")));
+
+    // Once routines are loaded, functions complete in SELECT, show Quick Doc, and open on Ctrl+B.
+    console.c.run(
+        app,
+        "key A control\nkey Delete\n" + type("SELECT calc_") + COMPLETE + DOCUMENTED
+            + "snap fn-comp\nkey Enter\nframe\n");
+    var fnComp = console.c.tree("fn-comp");
+    assertEquals("calc_tax", options(fnComp).getFirst());
+    assertTrue(fnComp.contains("Returns"), fnComp);
+    assertEquals("SELECT calc_tax()", console.tab(app).text);
+
+    // Ctrl+B on calc_tax opens its RoutineTab.
+    int fnAt = console.tab(app).text.indexOf("calc_tax") + 2;
+    console.tab(app).editor.select(fnAt, fnAt);
+    app.invalidate();
+    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap routine-opened\n");
+    assertEquals(1, app.state().routines(null).size(), console.c.tree("routine-opened"));
+    assertEquals("calc_tax", app.state().routines(null).getFirst().routine.name());
   }
 
   /**

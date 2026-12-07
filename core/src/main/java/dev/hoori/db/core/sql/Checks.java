@@ -4,6 +4,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Statements.Piece;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -30,8 +31,19 @@ public final class Checks {
     WARNING
   }
 
-  /** One finding on a span of the input text. */
-  public record Finding(int start, int end, Level level, String message) {}
+  /** One quick fix that replaces {@code [from, to)} with {@code text}. */
+  public record Fix(String label, int from, int to, String text) {}
+
+  /** One finding on a span of the input text, with optional quick fixes. */
+  public record Finding(int start, int end, Level level, String message, List<Fix> fixes) {
+    public Finding {
+      fixes = fixes == null ? List.of() : List.copyOf(fixes);
+    }
+
+    public Finding(int start, int end, Level level, String message) {
+      this(start, end, level, message, List.of());
+    }
+  }
 
   private Checks() {}
 
@@ -77,8 +89,16 @@ public final class Checks {
           return List.copyOf(found);
         });
         for (var f : columns) {
+          var shiftedFixes = f.fixes().stream()
+              .map(fix -> new Fix(
+                  fix.label(), fix.from() + stmt.start(), fix.to() + stmt.start(), fix.text()))
+              .toList();
           findings.add(new Finding(
-              f.start() + stmt.start(), f.end() + stmt.start(), f.level(), f.message()));
+              f.start() + stmt.start(),
+              f.end() + stmt.start(),
+              f.level(),
+              f.message(),
+              shiftedFixes));
         }
       }
     }
@@ -146,14 +166,31 @@ public final class Checks {
     var tokens = Tokens.of(sql, provider, reading);
     for (var token : tokens) {
       if (token.depth() == 0 && token.is(verb)) {
+        var fix = addWhereFix(tokens, sql.length(), offset);
         into.add(new Finding(
             offset + token.start(),
             offset + token.end(),
             Level.WARNING,
-            verb + " without WHERE affects every row"));
+            verb + " without WHERE affects every row",
+            List.of(fix)));
         return;
       }
     }
+  }
+
+  private static Fix addWhereFix(List<Tokens.Token> tokens, int length, int offset) {
+    for (int i = 0; i < tokens.size(); i++) {
+      var token = tokens.get(i);
+      if (token.depth() == 0 && endsWhereSlot(token)) {
+        int pos = i > 0 ? tokens.get(i - 1).end() : token.start();
+        return new Fix("Add WHERE clause", offset + pos, offset + pos, " WHERE");
+      }
+    }
+    return new Fix("Add WHERE clause", offset + length, offset + length, " WHERE ");
+  }
+
+  private static boolean endsWhereSlot(Tokens.Token token) {
+    return token.is("RETURNING") || token.is("ORDER") || token.is("LIMIT");
   }
 
   private static void checkUnknownColumns(
@@ -184,13 +221,69 @@ public final class Checks {
       boolean found =
           cols.stream().anyMatch(c -> exact ? c.equals(colName) : c.equalsIgnoreCase(colName));
       if (!found) {
+        var fixes = suggestColumnFixes(
+            colName, cols, provider, offset + right.start(), offset + right.end());
         into.add(new Finding(
             offset + right.start(),
             offset + right.end(),
             Level.WARNING,
-            "Unknown column '" + colName + "' in '" + ref.name() + "'"));
+            "Unknown column '" + colName + "' in '" + ref.name() + "'",
+            fixes));
       }
     }
+  }
+
+  private static List<Fix> suggestColumnFixes(
+      String wrong, List<String> columns, Provider provider, int from, int to) {
+    int maxDist = wrong.length() <= 3 ? 1 : Math.min(3, (wrong.length() + 1) / 3);
+    var lowerWrong = wrong.toLowerCase(Locale.ROOT);
+    record Scored(String name, int distance) {}
+    var matches = new ArrayList<Scored>();
+    for (var col : columns) {
+      int dist = editDistance(lowerWrong, col.toLowerCase(Locale.ROOT), maxDist);
+      if (dist <= maxDist) {
+        matches.add(new Scored(col, dist));
+      }
+    }
+    matches.sort(Comparator.comparingInt(Scored::distance)
+        .thenComparing(Scored::name, String.CASE_INSENSITIVE_ORDER));
+    var fixes = new ArrayList<Fix>(Math.min(3, matches.size()));
+    for (int i = 0; i < matches.size() && i < 3; i++) {
+      var col = matches.get(i).name();
+      fixes.add(new Fix("Replace with '" + col + "'", from, to, Names.quoted(col, provider)));
+    }
+    return List.copyOf(fixes);
+  }
+
+  /** Bounded Levenshtein distance, returning {@code limit + 1} as soon as the minimum exceeds it. */
+  private static int editDistance(String a, String b, int limit) {
+    int n = a.length();
+    int m = b.length();
+    if (Math.abs(n - m) > limit) {
+      return limit + 1;
+    }
+    int[] prev = new int[m + 1];
+    int[] curr = new int[m + 1];
+    for (int j = 0; j <= m; j++) {
+      prev[j] = j;
+    }
+    for (int i = 1; i <= n; i++) {
+      curr[0] = i;
+      int rowMin = curr[0];
+      char ca = a.charAt(i - 1);
+      for (int j = 1; j <= m; j++) {
+        int cost = ca == b.charAt(j - 1) ? 0 : 1;
+        curr[j] = Math.min(Math.min(prev[j] + 1, curr[j - 1] + 1), prev[j - 1] + cost);
+        rowMin = Math.min(rowMin, curr[j]);
+      }
+      if (rowMin > limit) {
+        return limit + 1;
+      }
+      int[] swap = prev;
+      prev = curr;
+      curr = swap;
+    }
+    return prev[m];
   }
 
   /** Whether the token at {@code i} is the dot of a two-part name, as {@code t.c}. */

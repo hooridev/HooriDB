@@ -957,4 +957,57 @@ class ContextTest {
         List.of(ref(null, "only", "o")),
         at("SELECT * FROM only o JOIN |", MYSQL).left());
   }
+
+  @Test
+  void typeCastAndProcedureAndSelectAliasContextsAreDetected() {
+    assertEquals(Asked.TYPE, at("SELECT id::|", POSTGRESQL).asked());
+    assertEquals(Asked.TYPE, at("SELECT id::te|", POSTGRESQL).asked());
+    assertEquals(Asked.ANY, at("SELECT id::|", MYSQL).asked());
+    assertEquals(Asked.TYPE, at("SELECT CAST(id AS |)", POSTGRESQL).asked());
+    assertEquals(Asked.TYPE, at("SELECT CAST(id AS si|)", MYSQL).asked());
+    assertEquals(Asked.ANY, at("SELECT id AS | FROM orders", POSTGRESQL).asked());
+    assertEquals(Asked.ANY, at("SELECT :param|", POSTGRESQL).asked());
+
+    assertEquals(Asked.PROCEDURE, at("CALL |", POSTGRESQL).asked());
+    assertEquals(Asked.PROCEDURE, at("CALL re|", MYSQL).asked());
+    var callMember = at("CALL public.|", POSTGRESQL);
+    assertEquals(Asked.MEMBER, callMember.asked());
+    assertEquals(Context.Clause.CALL, callMember.clause());
+
+    var orderBy = at(
+        "SELECT o.id, sum(o.total) AS revenue, count(*) cnt FROM orders o GROUP BY o.id ORDER BY |",
+        POSTGRESQL);
+    assertEquals(List.of("revenue", "cnt"), orderBy.selectAliases());
+    assertEquals(
+        List.of("revenue", "cnt"),
+        at("SELECT sum(total) AS revenue, count(*) cnt FROM orders GROUP BY |", POSTGRESQL)
+            .selectAliases());
+    // PostgreSQL does not allow output aliases in HAVING; MySQL does.
+    assertEquals(
+        List.of(),
+        at("SELECT sum(total) AS revenue FROM orders HAVING |", POSTGRESQL).selectAliases());
+    assertEquals(
+        List.of("revenue"),
+        at("SELECT sum(total) AS revenue FROM orders HAVING |", MYSQL).selectAliases());
+    assertEquals(
+        List.of(),
+        at("SELECT sum(total) AS revenue FROM orders WHERE |", POSTGRESQL).selectAliases());
+
+    // Reserved-word expression tails are never mistaken for implicit SELECT aliases.
+    var falsePositives = at(
+        "SELECT CASE WHEN a THEN 1 END, a IS NULL, NOT flag, a COLLATE \"C\", sum(x) total"
+            + " FROM orders ORDER BY |",
+        POSTGRESQL);
+    assertEquals(List.of("total"), falsePositives.selectAliases());
+
+    // MySQL and MariaDB CAST types exclude invalid types like varchar/bigint/boolean.
+    var mysqlTypes = DataTypes.of(MYSQL).stream().map(DataTypes.DataType::name).toList();
+    assertTrue(mysqlTypes.containsAll(List.of("signed", "unsigned", "char", "decimal")));
+    assertFalse(mysqlTypes.contains("varchar"));
+    assertFalse(mysqlTypes.contains("bigint"));
+    var mariaTypes =
+        DataTypes.of(Provider.MARIADB).stream().map(DataTypes.DataType::name).toList();
+    assertTrue(mariaTypes.contains("integer"));
+    assertFalse(mariaTypes.contains("varchar"));
+  }
 }

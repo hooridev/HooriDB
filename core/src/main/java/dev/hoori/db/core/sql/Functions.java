@@ -1,13 +1,17 @@
 package dev.hoori.db.core.sql;
 
 import dev.hoori.db.core.connection.Provider;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Common SQL functions offered by completion, with signatures and short summaries, filtered by
  * database provider.
  */
 public final class Functions {
+
+  private static final Pattern PARAM_NAME = Pattern.compile("[A-Za-z_]\\w*");
 
   /** One SQL function with its display name, parameter signature, and one-line summary. */
   public record Function(String name, String signature, String summary) {}
@@ -122,12 +126,51 @@ public final class Functions {
     };
   }
 
+  /**
+   * Positional parameter names for a known built-in function on {@code provider}, or empty for
+   * unknown, variadic, or special-syntax functions.
+   */
+  public static List<String> parameterNames(Provider provider, String name) {
+    for (var fn : of(provider)) {
+      if (fn.name().equalsIgnoreCase(name)) {
+        return parseParameters(fn.signature());
+      }
+    }
+    return List.of();
+  }
+
+  private static List<String> parseParameters(String signature) {
+    int open = signature.indexOf('(');
+    int close = signature.indexOf(')', open + 1);
+    if (open < 0 || close <= open + 1) {
+      return List.of();
+    }
+    var inside = signature.substring(open + 1, close);
+    if (inside.contains("…")
+        || inside.contains("|")
+        || inside.contains(" AS ")
+        || inside.contains(" FROM ")) {
+      return List.of();
+    }
+    var cleaned = inside.replace("[", "").replace("]", "");
+    var parts = cleaned.split(",");
+    var names = new ArrayList<String>(parts.length);
+    for (var part : parts) {
+      var trimmed = part.trim();
+      if (!PARAM_NAME.matcher(trimmed).matches()) {
+        return List.of();
+      }
+      names.add(trimmed);
+    }
+    return List.copyOf(names);
+  }
+
   private static Function fn(String name, String signature, String summary) {
     return new Function(name, signature, summary);
   }
 
   private static List<Function> concat(List<Function> a, List<Function> b) {
-    var all = new java.util.ArrayList<Function>(a.size() + b.size());
+    var all = new ArrayList<Function>(a.size() + b.size());
     all.addAll(a);
     all.addAll(b);
     return List.copyOf(all);

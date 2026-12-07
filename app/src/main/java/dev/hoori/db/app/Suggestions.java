@@ -1,13 +1,19 @@
 package dev.hoori.db.app;
 
+import com.rethinkj.ui.TextEdit;
 import com.rethinkj.ui.kit.Completion;
 import com.rethinkj.ui.kit.Icon;
 import dev.hoori.db.core.catalog.Column;
+import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.ForeignKey;
 import dev.hoori.db.core.catalog.Index;
+import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
+import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.document.ShellHelp;
+import dev.hoori.db.core.sql.DataTypes;
 import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Ranking;
 import java.util.ArrayList;
@@ -27,13 +33,19 @@ import java.util.UUID;
  */
 final class Suggestions {
 
-  /** What a SQL name stands for: a table or view, a column, or a SQL function. */
+  /** What a completed name stands for: a table, column, function, routine, type, or shell item. */
   sealed interface Target {
     record OfTable(Table table) implements Target {}
 
     record OfColumn(Column column) implements Target {}
 
     record OfFunction(Functions.Function function) implements Target {}
+
+    record OfRoutine(Routine routine) implements Target {}
+
+    record OfDataType(DataTypes.DataType dataType) implements Target {}
+
+    record OfShell(ShellHelp.Entry entry) implements Target {}
   }
 
   /**
@@ -53,7 +65,28 @@ final class Suggestions {
       String label,
       String qualifier,
       int from,
-      int to) {
+      int to,
+      List<TextEdit> additionalEdits) {
+    Candidate {
+      additionalEdits = additionalEdits == null ? List.of() : List.copyOf(additionalEdits);
+    }
+
+    Candidate(
+        String name,
+        String shown,
+        String text,
+        Icon symbol,
+        String kind,
+        int priority,
+        Target target,
+        String label,
+        String qualifier,
+        int from,
+        int to) {
+      this(
+          name, shown, text, symbol, kind, priority, target, label, qualifier, from, to, List.of());
+    }
+
     Candidate(
         String name,
         String shown,
@@ -63,7 +96,7 @@ final class Suggestions {
         int priority,
         Target target,
         String label) {
-      this(name, shown, text, symbol, kind, priority, target, label, null, -1, -1);
+      this(name, shown, text, symbol, kind, priority, target, label, null, -1, -1, List.of());
     }
 
     Candidate(
@@ -74,26 +107,100 @@ final class Suggestions {
         String kind,
         int priority,
         Target target) {
-      this(name, shown, text, symbol, kind, priority, target, null, null, -1, -1);
+      this(name, shown, text, symbol, kind, priority, target, null, null, -1, -1, List.of());
     }
 
     Candidate(String name, String shown, String text, Icon symbol, String kind, int priority) {
-      this(name, shown, text, symbol, kind, priority, null, null, null, -1, -1);
+      this(name, shown, text, symbol, kind, priority, null, null, null, -1, -1, List.of());
     }
 
     Candidate(String name, String shown, String text, Icon symbol, String kind, boolean own) {
-      this(name, shown, text, symbol, kind, own ? 1 : 0, null, null, null, -1, -1);
+      this(name, shown, text, symbol, kind, own ? 1 : 0, null, null, null, -1, -1, List.of());
     }
+  }
+
+  /**
+   * A callable completion candidate (SQL function, routine, or shell method): replaces the entire
+   * word including any tail past the caret, omits parentheses if {@code (} already follows the
+   * word, puts the caret inside {@code ()} via an additional edit when the call takes arguments
+   * and a non-empty prefix is being replaced, and otherwise inserts {@code ()} with the caret
+   * after it.
+   */
+  static Candidate callCandidate(
+      String name,
+      String shown,
+      String insertName,
+      Icon symbol,
+      String kind,
+      int priority,
+      Target target,
+      boolean takesArgs,
+      String statement,
+      int caret,
+      String word) {
+    int wordEnd = caret;
+    while (wordEnd < statement.length() && isWordTail(statement.charAt(wordEnd))) {
+      wordEnd++;
+    }
+    int wordStart = Math.max(0, caret - word.length());
+    if (wordEnd < statement.length() && statement.charAt(wordEnd) == '(') {
+      return new Candidate(
+          name, shown, insertName, symbol, kind, priority, target, null, null, wordStart, wordEnd);
+    }
+    if (takesArgs && !word.isEmpty() && caret >= word.length()) {
+      return new Candidate(
+          name,
+          shown,
+          insertName + "(",
+          symbol,
+          kind,
+          priority,
+          target,
+          null,
+          null,
+          wordStart,
+          wordEnd,
+          List.of(new TextEdit(wordEnd, wordEnd, ")")));
+    }
+    if (wordEnd > caret) {
+      return new Candidate(
+          name,
+          shown,
+          insertName + "()",
+          symbol,
+          kind,
+          priority,
+          target,
+          null,
+          null,
+          wordStart,
+          wordEnd);
+    }
+    return new Candidate(name, shown, insertName + "()", symbol, kind, priority, target);
+  }
+
+  private static boolean isWordTail(char c) {
+    return Character.isLetterOrDigit(c) || c == '_';
   }
 
   private record Asked(CatalogTree.Scan scan, Live live, long forgetting) {}
 
-  /** A read that the entries wait for: a scan under way, or the tree's own read of the node. */
-  private record Wait(Live live, Node node, Object read) {
+  /** A read that the entries wait for: a scan under way, a path scan, or the tree's own read. */
+  private record Wait(Live live, Node node, Object read, boolean pathScan) {
+    Wait(Live live, Node node, Object read) {
+      this(live, node, read, false);
+    }
+
     boolean pending(State s) {
-      var now = read instanceof CatalogTree.Scan x
-          ? live.scans.get(node) == x && x.asked != null
-          : live.levels.get(node) == read;
+      boolean now;
+      if (pathScan && node instanceof Node.OfTable(var _, var table)) {
+        now =
+            read instanceof CatalogTree.Scan x && live.pathScans.get(table) == x && x.asked != null;
+      } else if (read instanceof CatalogTree.Scan x) {
+        now = live.scans.get(node) == x && x.asked != null;
+      } else {
+        now = live.levels.get(node) == read;
+      }
       return now && s.catalog.live(node.id()) == live;
     }
   }
@@ -124,6 +231,7 @@ final class Suggestions {
   // with less than it wanted, is not asked again until the user types, the list opens anew or the
   // tree forgets what it read, so that no read repeats by itself.
   private final Map<Node, Asked> asked = new HashMap<>();
+  private final Map<Table, Asked> askedPaths = new HashMap<>();
   private CatalogTree catalog; // where they were asked, once they are
   // The last entries, and what they were made for: the list keeps them while only its highlight
   // moves, and until it closes.
@@ -193,41 +301,6 @@ final class Suggestions {
     return entries;
   }
 
-  /**
-   * The entries for the word before the caret in one statement on the database, such as the
-   * {@code SELECT} a table tab's clause field is a part of.
-   */
-  List<Completion.Entry> at(
-      State s, Provider provider, String database, String statement, int caret, String word) {
-    int at = Math.min(caret, statement.length());
-    var keywordCase = s.settings.keywordCase();
-    boolean same = entries != null
-        && statement.equals(madeFor)
-        && at == madeAt
-        && word.equals(madeOf)
-        && keywordCase == madeCase;
-    if (same && !arrived(s)) {
-      return entries;
-    }
-    if (!same) {
-      askAgain();
-    }
-    var language = Language.of(provider);
-    entries = make(
-        language,
-        new Known(s, provider, database, language.completion().exactNames(provider)),
-        statement,
-        at,
-        word,
-        0);
-    made++;
-    madeFor = statement;
-    madeAt = at;
-    madeOf = word;
-    madeCase = keywordCase;
-    return entries;
-  }
-
   /** The list closed: the next one is made anew, with what was read meanwhile. */
   void forget() {
     entries = null;
@@ -248,6 +321,10 @@ final class Suggestions {
     asked
         .entrySet()
         .removeIf(e -> e.getValue().live().scans.get(e.getKey()) != e.getValue().scan());
+    askedPaths
+        .entrySet()
+        .removeIf(
+            e -> e.getValue().live().pathScans.get(e.getKey()) != e.getValue().scan());
   }
 
   // Whether a read the last entries waited for has ended since, which makes them again.
@@ -265,10 +342,51 @@ final class Suggestions {
     return targets == null || index >= targets.size() ? null : targets.get(index);
   }
 
-  /** What the tree has read of the console's connection and database, asking for what it lacks. */
-  Known known(State s, Provider provider) {
+  /** What the tree has read of the connection and database, asking for what it lacks. */
+  Known known(State s, Provider provider, String database) {
     var strategy = Language.of(provider).completion();
-    return new Known(s, provider, tab.database, strategy.exactNames(provider));
+    return new Known(s, provider, database == null ? "" : database, strategy.exactNames(provider));
+  }
+
+  /**
+   * The entries for the word before the caret in one statement at {@code offset} in the editor's
+   * text, such as a view definition or routine body.
+   */
+  List<Completion.Entry> at(
+      State s,
+      Provider provider,
+      String database,
+      String statement,
+      int caret,
+      String word,
+      int offset) {
+    int at = Math.min(caret, statement.length());
+    var keywordCase = s.settings.keywordCase();
+    boolean same = entries != null
+        && statement.equals(madeFor)
+        && at == madeAt
+        && word.equals(madeOf)
+        && keywordCase == madeCase;
+    if (same && !arrived(s)) {
+      return entries;
+    }
+    if (!same) {
+      askAgain();
+    }
+    var language = Language.of(provider);
+    entries = make(
+        language,
+        new Known(s, provider, database, language.completion().exactNames(provider)),
+        statement,
+        at,
+        word,
+        offset);
+    made++;
+    madeFor = statement;
+    madeAt = at;
+    madeOf = word;
+    madeCase = keywordCase;
+    return entries;
   }
 
   private List<Completion.Entry> make(
@@ -289,27 +407,71 @@ final class Suggestions {
           boolean repeated = c.target() != null && named.getOrDefault(repeats(c), 0) >= 2;
           String insert =
               repeated && c.qualifier() != null ? c.qualifier() + "." + c.text() : c.text();
-          int from = c.from() >= 0 ? offset + c.from() : -1;
-          int to = c.to() >= 0 ? offset + c.to() : -1;
+          int from = c.from() >= 0 && offset + c.from() >= 0 ? offset + c.from() : -1;
+          int to = from >= 0 && c.to() >= 0 ? offset + c.to() : -1;
+          var extra = shiftEdits(c.additionalEdits(), offset);
           return new Completion.Entry(
-              c.shown(), c.symbol(), c.kind(), insert, detail(c, named), from, to, List.of());
+              c.shown(), c.symbol(), c.kind(), insert, detail(c, named, known), from, to, extra);
         })
         .toList();
   }
 
-  // Where a repeated name comes from, unless its entry already says so, as audit.orders does.
-  private static String detail(Candidate c, Map<String, Integer> named) {
-    if (c.target() == null) {
-      return c.label();
+  private static List<TextEdit> shiftEdits(List<TextEdit> edits, int offset) {
+    if (edits.isEmpty() || offset == 0) {
+      return edits;
     }
-    if (c.target() instanceof Target.OfFunction(var fn)) {
-      return fn.signature();
+    var shifted = new ArrayList<TextEdit>(edits.size());
+    for (var e : edits) {
+      if (offset + e.from() >= 0 && offset + e.to() >= 0) {
+        shifted.add(new TextEdit(offset + e.from(), offset + e.to(), e.text()));
+      }
     }
-    if (named.getOrDefault(repeats(c), 0) < 2) {
-      return null;
+    return List.copyOf(shifted);
+  }
+
+  // Where a repeated name comes from, unless its entry already says so, as audit.orders does;
+  // for a single column, its key, foreign-key target, or nullability where known.
+  private static String detail(Candidate c, Map<String, Integer> named, Known known) {
+    return switch (c.target()) {
+      case null -> c.label();
+      case Target.OfFunction(var fn) -> fn.signature();
+      case Target.OfRoutine(var r) ->
+        r.returns().isEmpty() ? r.label() : r.label() + " → " + r.returns();
+      case Target.OfDataType _ -> null;
+      case Target.OfShell(var entry) -> entry.signature();
+      case Target.OfTable _, Target.OfColumn _ -> tableOrColumnDetail(c, named, known);
+    };
+  }
+
+  private static String tableOrColumnDetail(Candidate c, Map<String, Integer> named, Known known) {
+    if (named.getOrDefault(repeats(c), 0) >= 2) {
+      var whose = c.label() != null ? c.label() : whose(c.target());
+      return c.shown().startsWith(whose + ".") ? null : whose;
     }
-    var whose = c.label() != null ? c.label() : whose(c.target());
-    return c.shown().startsWith(whose + ".") ? null : whose;
+    if (c.target() instanceof Target.OfColumn(var column)) {
+      return columnDetail(column, known);
+    }
+    return null;
+  }
+
+  private static String columnDetail(Column column, Known known) {
+    var parts = new ArrayList<String>(2);
+    if (column.keyPosition() > 0) {
+      parts.add("PK");
+    }
+    var keys = known.cachedForeignKeys(column.table());
+    if (!keys.isEmpty()) {
+      var targets = ForeignKeys.columnTargets(column, keys, known.provider);
+      if (targets.size() == 1) {
+        parts.add("→ " + targets.getFirst().target());
+      } else if (targets.size() > 1) {
+        parts.add("FK");
+      }
+    }
+    if (parts.isEmpty() && !column.nullable()) {
+      parts.add("not null");
+    }
+    return parts.isEmpty() ? null : String.join(" · ", parts);
   }
 
   // The key that tells a name repeated: a column's or a table's name as it is shown, or none.
@@ -317,7 +479,7 @@ final class Suggestions {
     return switch (c.target()) {
       case Target.OfColumn _ -> "column\0" + c.shown();
       case Target.OfTable _ -> "table\0" + c.name();
-      case Target.OfFunction _ -> "\0";
+      case Target.OfFunction _, Target.OfRoutine _, Target.OfDataType _, Target.OfShell _ -> "\0";
       case null -> "\0";
     };
   }
@@ -327,7 +489,7 @@ final class Suggestions {
     return switch (target) {
       case Target.OfColumn(var column) -> column.table().name();
       case Target.OfTable(var table) -> table.container().name();
-      case Target.OfFunction _ -> "";
+      case Target.OfFunction _, Target.OfRoutine _, Target.OfDataType _, Target.OfShell _ -> "";
     };
   }
 
@@ -335,8 +497,11 @@ final class Suggestions {
   void close() {
     if (catalog != null) {
       asked.forEach((node, read) -> catalog.stop(node, read.scan()));
+      askedPaths.forEach(
+          (table, read) -> catalog.stopPathScan(read.live().id(), table, read.scan()));
     }
     asked.clear();
+    askedPaths.clear();
   }
 
   /** What the tree has read of the connection, and what it asks for of what it lacks. */
@@ -403,9 +568,12 @@ final class Suggestions {
         return;
       }
       catalog = s.catalog;
-      var scan = node instanceof Node.OfTable t
-          ? catalog.scan(s, t)
-          : catalog.scan(s, (Node.OfDatabase) node);
+      var scan = switch (node) {
+        case Node.OfTable t -> catalog.scan(s, t);
+        case Node.OfRoutines r -> catalog.scan(s, r);
+        case Node.OfDatabase d -> catalog.scan(s, d);
+        default -> null;
+      };
       if (scan != null) {
         asked.put(node, new Asked(scan, live, live.forgetting));
       }
@@ -613,6 +781,12 @@ final class Suggestions {
       return columns;
     }
 
+    /** The table's already-cached foreign keys, without starting any background read. */
+    List<ForeignKey> cachedForeignKeys(Table table) {
+      var keys = connection == null ? null : s.catalog.foreignKeys(connection, table);
+      return keys == null ? List.of() : keys;
+    }
+
     /** The table's foreign keys in both directions; none yet where it reads them now. */
     List<ForeignKey> foreignKeys(Table table) {
       var keys = s.catalog.foreignKeys(connection, table);
@@ -635,6 +809,127 @@ final class Suggestions {
         return List.of();
       }
       return indexes;
+    }
+
+    /**
+     * Sampled nested field paths of a MongoDB collection; starts a lazy background path scan if
+     * not yet cached.
+     */
+    List<Field> paths(Table table) {
+      var paths = s.catalog.paths(connection, table);
+      if (paths != null) {
+        return paths;
+      }
+      if (live != null) {
+        wantPaths(table);
+      }
+      return List.of();
+    }
+
+    private void wantPaths(Table table) {
+      var node = new Node.OfTable(connection, table);
+      var mine = askedPaths.get(table);
+      if (mine != null
+          && (live.pathScans.get(table) == mine.scan()
+              || mine.live() == live && mine.forgetting() == live.forgetting)) {
+        waitForPaths(node, table);
+        return;
+      }
+      catalog = s.catalog;
+      var scan = catalog.scanPaths(s, connection, table);
+      if (scan != null) {
+        askedPaths.put(table, new Asked(scan, live, live.forgetting));
+      }
+      waitForPaths(node, table);
+    }
+
+    private void waitForPaths(Node.OfTable node, Table table) {
+      if (live.pathScans.get(table) instanceof CatalogTree.Scan x && x.asked != null) {
+        waited.add(new Wait(live, node, x, true));
+      }
+    }
+
+    /**
+     * Routines of the current database's non-system schemas (or of the database where there are no
+     * schemas). Starts background reads for unread containers only when {@code load} is true.
+     */
+    List<Routine> routines(boolean load) {
+      var database = database();
+      if (database == null || live == null) {
+        return List.of();
+      }
+      var all = new ArrayList<Routine>();
+      if (!schemas) {
+        addRoutines(database.database(), load, all);
+        return all;
+      }
+      if (load && CatalogTree.unread(live.levels.get(database))) {
+        want(database);
+      }
+      for (var node : read(database)) {
+        if (node instanceof Node.OfSchema(var _, var schema) && !schema.system()) {
+          addRoutines(schema, load, all);
+        }
+      }
+      return all;
+    }
+
+    /** Routines of the named schema (or database where there are no schemas). */
+    Optional<List<Routine>> routinesIn(String name, boolean load) {
+      var database = database();
+      Node node = !schemas ? database(name) : schema(database, name);
+      Container container = switch (node) {
+        case Node.OfSchema(var _, var x) -> x;
+        case Node.OfDatabase(var _, var d) -> d;
+        case null, default -> null;
+      };
+      if (container == null) {
+        return Optional.empty();
+      }
+      var list = new ArrayList<Routine>();
+      addRoutines(container, load, list);
+      return Optional.of(list);
+    }
+
+    /** Resolves a cached routine by optional schema and name, preferring the search path. */
+    Routine routine(String schema, String name) {
+      if (schema != null) {
+        var in = routinesIn(schema, false);
+        return in.map(rs -> matchRoutine(rs, name)).orElse(null);
+      }
+      var all = routines(false);
+      if (schemas) {
+        for (var first : path) {
+          var found = matchRoutine(
+              all.stream().filter(r -> same(r.container().name(), first)).toList(), name);
+          if (found != null) {
+            return found;
+          }
+        }
+      }
+      return matchRoutine(all, name);
+    }
+
+    private Routine matchRoutine(List<Routine> list, String name) {
+      Routine fallback = null;
+      for (var r : list) {
+        if (r.name().equals(name)) {
+          return r;
+        }
+        if (fallback == null && same(r.name(), name)) {
+          fallback = r;
+        }
+      }
+      return fallback;
+    }
+
+    private void addRoutines(Container container, boolean load, List<Routine> into) {
+      var found = s.catalog.routines(connection, container);
+      if (found != null) {
+        into.addAll(found);
+      } else if (load && live != null) {
+        want(new Node.OfRoutines(connection, container));
+      }
     }
   }
 }

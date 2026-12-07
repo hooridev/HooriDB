@@ -520,4 +520,27 @@ class ViewTabTest {
     c.run(app, SETTLE);
     assertEquals(List.of(), app.state().views(null), "Its Save would change the other's view");
   }
+
+  @Test
+  void viewEditorShowsQuickDocumentationAndNavigatesToReferencedTable() throws Exception {
+    var app = opened(SHOP);
+    c.run(app, open("orders") + SETTLE + menu("order_totals", "Definition") + SETTLE);
+    var tab = tab(app);
+    int ordersAt = tab.text.indexOf("orders") + 2;
+    tab.editor.select(ordersAt, ordersAt);
+    app.invalidate();
+    c.run(app, "frame\npress #definition\nframe\n");
+    tab.editor.select(ordersAt, ordersAt);
+    app.invalidate();
+    c.run(app, "frame\nkey Q control\nframe\nadvance 1\nframe\nsnap view-doc\n");
+    var doc = c.tree("view-doc");
+    assertTrue(doc.contains("#documentation"), doc);
+    assertTrue(doc.contains("Table public.orders"), doc);
+
+    // Ctrl+B opens the referenced table even while the view definition is read-only.
+    c.run(app, "key Escape\nframe\nkey B control\nframe\n" + SETTLE + "snap view-goto\n");
+    assertTrue(
+        line(c.tree("view-goto"), "role=tab label=\"orders\"").contains("selected"),
+        c.tree("view-goto"));
+  }
 }

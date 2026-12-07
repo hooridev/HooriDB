@@ -15,7 +15,6 @@ import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.Checkbox;
-import com.rethinkj.ui.kit.Completion;
 import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.Icon;
@@ -42,7 +41,6 @@ import dev.hoori.db.core.definition.ViewDefinition;
 import dev.hoori.db.core.definition.Views;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.Layout;
-import dev.hoori.db.core.sql.Statements;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -97,10 +95,9 @@ final class ViewTab implements Tab, Guard.Guarded {
   ViewDefinition definition; // null until read
   boolean editing; // whether the editor takes edits
   boolean concurrently = true; // a refresh's choice, where the view allows it
-  final CodeEditor.State editor = new CodeEditor.State().readOnly(true);
+  final CodeEditor.State editor = new CodeEditor.State().readOnly(true).inlineDiagnostics(true);
   private final CodeEditor.State previewEditor = new CodeEditor.State().readOnly(true);
-  private final Completion.State completion = new Completion.State().openAfter(".");
-  private final Suggestions suggestions;
+  private final SqlAssist assist;
   final Menu.State containers = new Menu.State();
   Split.Position split = INITIAL_SPLIT;
   Lane.Asked reading; // the definition being read, or null
@@ -122,7 +119,7 @@ final class ViewTab implements Tab, Guard.Guarded {
     this.view = view;
     this.container = container;
     this.creating = creating;
-    this.suggestions = new Suggestions(id);
+    this.assist = new SqlAssist(this, () -> id, editor, new Suggestions(id), false);
     if (creating) {
       editing = true;
       editor.readOnly(false);
@@ -199,8 +196,7 @@ final class ViewTab implements Tab, Guard.Guarded {
     closed = true;
     asked = null;
     end();
-    completion.close();
-    suggestions.close();
+    assist.close();
   }
 
   // Reading
@@ -810,6 +806,8 @@ final class ViewTab implements Tab, Guard.Guarded {
     // Nothing is edited while a change runs, nor while what it made is read, which replaces the
     // text: an edit then would be lost.
     editor.readOnly(!editing || busy());
+    boolean connected = provider != null && s.catalog.connected(id);
+    assist.prepare(s, provider, database(), text, connected, connected && editing);
     El code = CodeEditor.codeEditor(
             app, text, editor, provider == null ? null : Syntax.of(provider), v -> {
               if (editing && !busy()) {
@@ -821,17 +819,11 @@ final class ViewTab implements Tab, Guard.Guarded {
         .wFull()
         .grow(1);
     // Before the editor's own keys: Control+S is Save, as its button, and asks what it asks.
-    code.onKeyFirst(k -> {
-      if (k.name().equals("S") && k.modifiers() == Key.CONTROL) {
-        save(s);
-        return true;
-      }
-      return false;
-    });
-    if (editing && provider != null && s.catalog.connected(id)) {
-      code = completing(s, app, provider, code);
-    } else if (completion.isOpen()) {
-      completion.close();
+    code.onKeyFirst(k -> saveOnControlS(s, k));
+    if (editing && connected) {
+      code = assist.complete(s, app, Language.of(provider), provider, database(), code, true);
+    } else if (assist.completion.isOpen()) {
+      assist.completion.close();
     }
     El embedded = CodeEditor.embedded(code).grow(1).wFull();
     if (reading != null && definition == null) {
@@ -840,29 +832,12 @@ final class ViewTab implements Tab, Guard.Guarded {
     return col().grow(1).minSize(0, 0).padding(t.space().s()).child(embedded).key("editor");
   }
 
-  // The console's completions, for the statement the caret is in, on the view's database: the
-  // text is split only while the list asks for them.
-  private El completing(State s, App<State> app, Provider provider, El code) {
-    if (!completion.isOpen()) {
-      suggestions.forget();
-      completion.loading(false);
+  private boolean saveOnControlS(State s, Key k) {
+    if (k.name().equals("S") && k.modifiers() == Key.CONTROL) {
+      save(s);
+      return true;
     }
-    var database = database();
-    El completing =
-        Completion.completeWithContext(app, code, editor.caret(), completion, context -> {
-          var around = Statements.of(context.text(), provider).around(context.caret());
-          var statement = context.text().substring(around.start(), around.end());
-          int caret = context.caret() - around.start();
-          var entries = suggestions.at(s, provider, database, statement, caret, context.word());
-          completion.loading(suggestions.loading(s));
-          return entries;
-        });
-    return completing.onKeyFirst(k -> {
-      if (k.name().equals("Space") && k.modifiers() == Key.CONTROL) {
-        suggestions.forget();
-      }
-      return false;
-    });
+    return false;
   }
 
   // What the view uses and what uses it, each opened by a press where it is a table or view.
