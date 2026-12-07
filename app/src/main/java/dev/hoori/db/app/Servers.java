@@ -56,6 +56,10 @@ import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.monitor.DocumentMonitor;
 import dev.hoori.db.core.monitor.Monitor;
 import dev.hoori.db.core.monitor.SqlMonitor;
+import dev.hoori.db.core.nullability.CheckOptions;
+import dev.hoori.db.core.nullability.Nullability;
+import dev.hoori.db.core.nullability.TableCandidate;
+import dev.hoori.db.core.nullability.TableOutcome;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.routine.Routines;
@@ -441,6 +445,24 @@ interface Servers {
      * @throws QueryException {@link QueryException.Failure#OTHER} on a server of documents
      */
     List<TableType> types(Container container, Optional<String> table) throws QueryException;
+
+    /**
+     * Regular and partitioned tables of the schema or schemaless database (or the named table)
+     * with their nullable non-generated columns and metadata, as {@link Nullability#list} says.
+     *
+     * @throws QueryException {@link QueryException.Failure#OTHER} on a server of documents
+     */
+    List<TableCandidate> nullabilityCandidates(Container container, Optional<String> table)
+        throws QueryException;
+
+    /**
+     * Checks one candidate table for nullable columns holding no {@code NULL} values, as {@link
+     * Nullability#check} says.
+     *
+     * @throws QueryException {@link QueryException.Failure#OTHER} on a server of documents
+     */
+    TableOutcome checkNullability(TableCandidate candidate, CheckOptions options)
+        throws QueryException;
 
     /**
      * Opens a sample of the collection's documents for their types, of the size or of all where it
@@ -961,6 +983,18 @@ interface Servers {
     }
 
     @Override
+    public List<TableCandidate> nullabilityCandidates(Container container, Optional<String> table)
+        throws QueryException {
+      throw QueryException.of(QueryException.Failure.OTHER, "A collection has no fixed columns");
+    }
+
+    @Override
+    public TableOutcome checkNullability(TableCandidate candidate, CheckOptions options)
+        throws QueryException {
+      throw QueryException.of(QueryException.Failure.OTHER, "A collection has no fixed columns");
+    }
+
+    @Override
     public Sampling sample(Table collection, OptionalLong size) throws QueryException {
       usable();
       CollectionSample sample;
@@ -1432,6 +1466,20 @@ interface Servers {
         throws QueryException {
       usable();
       return Types.read(connection, provider, container, table);
+    }
+
+    @Override
+    public List<TableCandidate> nullabilityCandidates(Container container, Optional<String> table)
+        throws QueryException {
+      usable();
+      return Nullability.list(connection, provider, container, table);
+    }
+
+    @Override
+    public TableOutcome checkNullability(TableCandidate candidate, CheckOptions options)
+        throws QueryException {
+      usable();
+      return Nullability.check(connection, provider, candidate, options);
     }
 
     @Override

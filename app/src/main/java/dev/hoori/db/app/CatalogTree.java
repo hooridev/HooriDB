@@ -2074,6 +2074,17 @@ final class CatalogTree {
               DiagramTab.TITLE,
               connected ? () -> DiagramTab.open(s, n.id(), table, s.tabs.main().active()) : null)
           .icon(Symbol.SHAPES));
+      items.add(Menu.item(
+              NullabilityTab.TITLE,
+              connected
+                  ? () -> NullabilityTab.open(
+                      s,
+                      n.id(),
+                      table.container(),
+                      Optional.of(table),
+                      s.tabs.main().active())
+                  : null)
+          .icon(Symbol.CHECKMARK_CIRCLE));
     }
     items.add(Menu.item(
             IMPORT,
@@ -2324,6 +2335,13 @@ final class CatalogTree {
               DiagramTab.TITLE,
               connected ? () -> DiagramTab.open(s, id, container, s.tabs.main().active()) : null)
           .icon(Symbol.SHAPES));
+      items.add(Menu.item(
+              NullabilityTab.TITLE,
+              connected
+                  ? () -> NullabilityTab.open(
+                      s, id, container, Optional.empty(), s.tabs.main().active())
+                  : null)
+          .icon(Symbol.CHECKMARK_CIRCLE));
     }
     items.add(Menu.item(
             "New view…", connected && !profile.readOnly() ? () -> s.newView(id, container) : null)

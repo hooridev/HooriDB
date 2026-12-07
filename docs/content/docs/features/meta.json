@@ -8,6 +8,7 @@
     "views",
     "typescript-types",
     "er-diagrams",
+    "not-null-check",
     "import-export",
     "compare-data",
     "console",

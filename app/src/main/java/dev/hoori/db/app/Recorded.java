@@ -52,6 +52,9 @@ import dev.hoori.db.core.monitor.Counter;
 import dev.hoori.db.core.monitor.Monitor;
 import dev.hoori.db.core.monitor.ServerSession;
 import dev.hoori.db.core.monitor.ServerVariable;
+import dev.hoori.db.core.nullability.CheckOptions;
+import dev.hoori.db.core.nullability.TableCandidate;
+import dev.hoori.db.core.nullability.TableOutcome;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.routine.Routines;
 import dev.hoori.db.core.sync.Generated;
@@ -844,6 +847,18 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     public List<TableType> types(Container container, Optional<String> table)
         throws QueryException {
       return recorded(of(container), () -> link.types(container, table));
+    }
+
+    @Override
+    public List<TableCandidate> nullabilityCandidates(Container container, Optional<String> table)
+        throws QueryException {
+      return recorded(of(container), () -> link.nullabilityCandidates(container, table));
+    }
+
+    @Override
+    public TableOutcome checkNullability(TableCandidate candidate, CheckOptions options)
+        throws QueryException {
+      return recorded(of(candidate.table()), () -> link.checkNullability(candidate, options));
     }
 
     @Override

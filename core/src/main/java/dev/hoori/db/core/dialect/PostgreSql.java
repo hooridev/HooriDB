@@ -37,6 +37,8 @@ import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.monitor.ServerSession;
+import dev.hoori.db.core.nullability.NullabilityDialect;
+import dev.hoori.db.core.nullability.PostgreSqlNullability;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.types.PostgreSqlTypes;
@@ -95,6 +97,7 @@ public final class PostgreSql implements Dialect {
   private final TransferDialect transfer = new Transfer();
   private final FindDialect find = new Find();
   private final TypesDialect types = new PostgreSqlTypes();
+  private final NullabilityDialect nullability = new PostgreSqlNullability();
 
   private PostgreSql() {}
 
@@ -296,6 +299,11 @@ public final class PostgreSql implements Dialect {
   @Override
   public TypesDialect types() {
     return types;
+  }
+
+  @Override
+  public NullabilityDialect nullability() {
+    return nullability;
   }
 
   // pgjdbc.

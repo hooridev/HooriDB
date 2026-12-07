@@ -19,7 +19,8 @@ sealed interface Tab
         TransferTab,
         TypesTab,
         DiagramTab,
-        AgentsTab {
+        AgentsTab,
+        NullabilityTab {
 
   /** The tab was closed: what it has under way ends, and nothing of it arrives any more. */
   void close();

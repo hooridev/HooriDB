@@ -22,6 +22,8 @@ import dev.hoori.db.core.dump.DumpDialect;
 import dev.hoori.db.core.dump.MySqlFamilyDump;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
+import dev.hoori.db.core.nullability.MySqlFamilyNullability;
+import dev.hoori.db.core.nullability.NullabilityDialect;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -102,6 +104,7 @@ public final class MySql extends MySqlFamily {
   private final DefinitionDialect definitions = new MySqlFamilyDefinitions(false);
   private final ViewDialect views = new MySqlFamilyViews();
   private final DumpDialect dump = new MySqlFamilyDump();
+  private final NullabilityDialect nullability = MySqlFamilyNullability.mysql();
   private final MonitorDialect monitor = new MySqlFamily.Monitor(
       "TIME",
       "SELECT g.VARIABLE_NAME, g.VARIABLE_VALUE, i.VARIABLE_SOURCE"
@@ -195,6 +198,11 @@ public final class MySql extends MySqlFamily {
   @Override
   public DumpDialect dump() {
     return dump;
+  }
+
+  @Override
+  public NullabilityDialect nullability() {
+    return nullability;
   }
 
   static final class Plan extends MySqlFamily.Plan {

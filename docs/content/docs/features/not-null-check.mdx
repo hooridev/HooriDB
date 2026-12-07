@@ -1,0 +1,43 @@
+---
+title: Check NOT NULL
+description: Find the nullable columns that hold no NULL, so you can make them NOT NULL, without scanning a table once per column.
+---
+
+Older schemas often leave columns nullable that never hold a NULL. **Check NOT NULL** finds them: for each nullable column it tells you whether the column holds a NULL today, so you know which ones you could make `NOT NULL`. This works on PostgreSQL, MySQL and MariaDB.
+
+## Open the check
+
+- Right-click a table, a schema (PostgreSQL), or a database (MySQL, MariaDB) in Workspace and choose **Check NOT NULL**.
+- Select one of them, or have a table's rows tab in front, and choose **File > Check NOT NULL**, or run **Check NOT NULL** from the [command palette](/docs/features/command-palette).
+
+The tab first lists the tables with their nullable columns and the server's estimate of their rows and size. This reads only the catalog, never a row. Views, foreign tables, generated columns, and on PostgreSQL columns whose domain is `NOT NULL` already are left out.
+
+## Choose the tables
+
+Check the tables to look at, or use **All** and **None**. A table with more than 1,000,000 estimated rows starts unchecked, and so does one the server has not estimated yet that is larger than 256 MiB, so a large table is read only when you choose it. The line above the list adds up the rows and size of what you chose.
+
+Choose a **Timeout** per statement (30 s at first, or **No limit**) and press **Check**. The tables are checked one after another on a connection of their own, which only reads. The footer shows how far it is, and **Cancel** stops the statement that runs at once.
+
+## How it stays fast
+
+Proving that a column holds no NULL takes every row or an index. So HooriDB starts with what costs nothing and reads each table at most once, however many columns it checks:
+
+1. A foreign key with `ON DELETE SET NULL` or `ON UPDATE SET NULL` blocks the column: it must stay nullable.
+2. Statistics that saw NULLs rule the column out, without reading the table. They come from a sample and may be old, as after a backfill before `ANALYZE`: turn on **Re-check statistics** to check those columns anyway.
+3. A column that leads a valid, visible B-tree index is answered by the index at once.
+4. A probe of the first 10,000 rows, which reads only whether each value is NULL, rules out more columns. A table smaller than that is settled by the probe alone.
+5. One statement counts the NULLs of all columns left in a single pass over the table.
+
+Every statement goes into the [statement log](/docs/features/statement-log).
+
+## Read the results
+
+Each column ends as one of these:
+
+- **Could be NOT NULL**, found by a scan of all rows or by an index. A warning icon beside **Default** marks a column without a default: an `INSERT` that leaves it out writes NULL today and would fail once the column is `NOT NULL`.
+- **Has NULLs**, with their count from the scan, or as the probe, an index or the statistics found them.
+- **Blocked by FK (SET NULL)**.
+- **Empty table (0 rows)**: an empty table proves nothing.
+- **Timed out**, **Cancelled**, **Failed** or **Not checked**.
+
+Filter the list by **Could be NOT NULL**, **Has NULLs** or **Blocked / Empty**. A result holds as of the check: HooriDB cannot see whether an application still writes NULL. It writes no `ALTER` statement.
