@@ -911,8 +911,9 @@ start, not fixed in a review round after it:
   its JUnit temporary folder, and the drivers copied into `target/jdbc-drivers` are only read. A
   test that changes static state puts it back, so that no class depends on another or on its order.
 - A test of a give-up that is never answered waits out a bound of one second, core's
-  `ShortEnding`, in place of `Execution.ENDING`, and fails where it lasts as long as that; one
-  test, in `AbandonBoundTest`, waits out the ten seconds as shipped.
+  `ShortEnding`, in place of `Execution.ENDING`, and fails where it lasts as long as that;
+  `AbandonBoundTest` checks that the app ships `Execution.ENDING` as the bound. So an export's wait
+  for a table that another session holds is a second in `DumpServerTest`, not ten.
 - Tests open no real windows and need no display, except the opt-in measurement of the performance
   budget below. Tests of `core` need neither the UI framework nor a database that is not started by
   the test itself.

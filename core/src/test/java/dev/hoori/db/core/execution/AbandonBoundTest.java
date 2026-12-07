@@ -13,9 +13,6 @@ import org.junit.jupiter.api.Test;
 /** Giving up a statement ends within its bound, also where a driver call never returns. */
 class AbandonBoundTest {
 
-  /** The bound the app ships, which every other test of a give-up shortens. */
-  static final Duration SHIPPED = Duration.ofSeconds(10);
-
   @Test
   void aGiveUpWhoseDriverCallNeverReturnsEndsWithinItsBound() throws Exception {
     var stuck = new Stuck();
@@ -26,16 +23,13 @@ class AbandonBoundTest {
     }
   }
 
-  /** As the app ships it: the give-up waits out the ten seconds, and not much more. */
+  /**
+   * As the app ships it, a give-up waits out {@link Execution#ENDING}; the test above shows that it
+   * ends at whatever bound it is given, without waiting out the ten seconds here.
+   */
   @Test
-  void aGiveUpWhoseDriverCallNeverReturnsEndsAtTheShippedBound() throws Exception {
+  void theAppShipsTheEndingAsTheBound() {
     assertEquals(Execution.ENDING, Execution.giveUpBound, "no shorter bound left behind");
-    var stuck = new Stuck();
-    try {
-      givenUpStuck(stuck, SHIPPED, Query.GRACE.multipliedBy(2));
-    } finally {
-      stuck.release();
-    }
   }
 
   // Gives up a read whose driver call hangs: it ends as the bound passes, within the slack after.

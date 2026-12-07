@@ -49,6 +49,9 @@ public final class PostgreSqlDump extends DumpDialect {
   /** How long an export waits for another session to let go of a table it holds. */
   static final Duration LOCK_WAIT = Duration.ofSeconds(10);
 
+  // LOCK_WAIT but where a test of a table that another session holds waits out a shorter one.
+  static volatile Duration lockWait = LOCK_WAIT;
+
   // The state of a lock that could not be had in time.
   private static final String LOCKED = "55P03";
 
@@ -81,7 +84,8 @@ public final class PostgreSqlDump extends DumpDialect {
         .map(t -> "ONLY " + Rows.qualified(provider, t.container(), t.name()))
         .collect(Collectors.joining(", "));
     var was = sql.one(LOCK_TIMEOUT, "SHOW " + LOCK_TIMEOUT, rows -> rows.getString(1));
-    sql.execute("SET LOCAL " + LOCK_TIMEOUT + " = '" + LOCK_WAIT.toMillis() + "ms'");
+    var wait = lockWait;
+    sql.execute("SET LOCAL " + LOCK_TIMEOUT + " = '" + wait.toMillis() + "ms'");
     try {
       sql.execute("LOCK TABLE " + names + " IN ACCESS SHARE MODE");
     } catch (QueryException e) {
@@ -89,7 +93,7 @@ public final class PostgreSqlDump extends DumpDialect {
         throw QueryException.of(
             QueryException.Failure.OTHER,
             "Another session holds a table to export, as while it changes the table, and did not"
-                + " let go of it within " + LOCK_WAIT.toSeconds() + " seconds: try again once it"
+                + " let go of it within " + wait.toSeconds() + " seconds: try again once it"
                 + " has. " + e.detail());
       }
       throw e;
