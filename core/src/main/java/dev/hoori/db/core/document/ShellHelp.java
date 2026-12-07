@@ -50,7 +50,7 @@ public final class ShellHelp {
       Set.of("$group", "$project", "$addFields", "$set", "$bucket", "$replaceRoot");
 
   /** Operators offered after {@code $}, tagged with their valid contexts and summary. */
-  public static final List<Entry> OPERATORS = List.of(
+  private static final List<Entry> KNOWN_OPERATORS = List.of(
       // Query operators
       op("$eq", "$eq: value", "Matches values equal to a specified value.", OperatorScope.QUERY),
       op(
@@ -368,9 +368,9 @@ public final class ShellHelp {
   /** Operators matching {@code scope}. */
   public static List<Entry> operators(OperatorScope scope) {
     if (scope == OperatorScope.ALL) {
-      return OPERATORS;
+      return KNOWN_OPERATORS;
     }
-    return OPERATORS.stream().filter(e -> matchesScope(e.scopes(), scope)).toList();
+    return KNOWN_OPERATORS.stream().filter(e -> matchesScope(e.scopes(), scope)).toList();
   }
 
   private static boolean matchesScope(Set<OperatorScope> opScopes, OperatorScope active) {
@@ -407,20 +407,18 @@ public final class ShellHelp {
     switch (c) {
       case '(' -> stack.push(new Frame('(', callBefore(before, tokens, i), 0, ""));
       case '{', '[' -> stack.push(new Frame(c, "", 0, keyBeforeValue(before, tokens, i)));
-      case ')', '}', ']' -> {
-        if (!stack.isEmpty()) {
-          stack.pop();
-        }
-      }
-      case ',' -> {
-        if (!stack.isEmpty()) {
-          var top = stack.pop();
-          stack.push(new Frame(top.open(), top.call(), top.argIndex() + 1, top.lastKey()));
-        }
-      }
+      case ')', '}', ']' -> stack.poll();
+      case ',' -> nextArgument(stack);
       default -> {
         // other punctuation does not change nesting
       }
+    }
+  }
+
+  private static void nextArgument(ArrayDeque<Frame> stack) {
+    var top = stack.poll();
+    if (top != null) {
+      stack.push(new Frame(top.open(), top.call(), top.argIndex() + 1, top.lastKey()));
     }
   }
 

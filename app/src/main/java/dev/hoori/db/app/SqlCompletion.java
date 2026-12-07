@@ -831,8 +831,8 @@ record SqlCompletion() implements Suggestions.Strategy {
       if (proceduresOnly != (r.kind() == Routine.Kind.PROCEDURE)) {
         continue;
       }
-      boolean onPath = !(r.container() instanceof Schema(var _, var schemaName, var _))
-          || known.path.contains(schemaName);
+      boolean onPath = !(r.container() instanceof Schema)
+          || known.path.contains(r.container().name());
       var insertName = onPath
           ? Names.quoted(r.name(), known.provider)
           : Names.quoted(r.container().name(), known.provider) + "."
@@ -902,30 +902,49 @@ record SqlCompletion() implements Suggestions.Strategy {
     }
     var schema = known.tablesIn(last);
     if (schema.isPresent()) {
-      boolean call = context.clause() == Context.Clause.CALL;
-      if (!call) {
-        tables(known, schema.get(), into);
-      }
-      known.routinesIn(last, call).ifPresent(rs -> {
-        for (var r : rs) {
-          if (call == (r.kind() == Routine.Kind.PROCEDURE)) {
-            addRoutine(
-                r,
-                r.name(),
-                Names.quoted(r.name(), known.provider),
-                call ? COLUMN_PRIORITY : 0,
-                statement,
-                caret,
-                word,
-                into);
-          }
-        }
-      });
+      schemaMembers(
+          known,
+          context.clause() == Context.Clause.CALL,
+          last,
+          schema.get(),
+          statement,
+          caret,
+          word,
+          into);
       return;
     }
     var table = known.table(null, last);
     if (table != null) {
       columns(known, table, into);
+    }
+  }
+
+  /** The tables and functions of a schema, or after {@code CALL} its procedures alone. */
+  private static void schemaMembers(
+      Suggestions.Known known,
+      boolean call,
+      String schemaName,
+      List<Table> tables,
+      String statement,
+      int caret,
+      String word,
+      List<Suggestions.Candidate> into) {
+    if (!call) {
+      tables(known, tables, into);
+    }
+    var routines = known.routinesIn(schemaName, call).orElse(List.of());
+    for (var r : routines) {
+      if (call == (r.kind() == Routine.Kind.PROCEDURE)) {
+        addRoutine(
+            r,
+            r.name(),
+            Names.quoted(r.name(), known.provider),
+            call ? COLUMN_PRIORITY : 0,
+            statement,
+            caret,
+            word,
+            into);
+      }
     }
   }
 

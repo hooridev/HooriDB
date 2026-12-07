@@ -819,13 +819,7 @@ final class ViewTab implements Tab, Guard.Guarded {
         .wFull()
         .grow(1);
     // Before the editor's own keys: Control+S is Save, as its button, and asks what it asks.
-    code.onKeyFirst(k -> {
-      if (k.name().equals("S") && k.modifiers() == Key.CONTROL) {
-        save(s);
-        return true;
-      }
-      return false;
-    });
+    code.onKeyFirst(k -> saveOnControlS(s, k));
     if (editing && connected) {
       code = assist.complete(s, app, Language.of(provider), provider, database(), code, true);
     } else if (assist.completion.isOpen()) {
@@ -836,6 +830,14 @@ final class ViewTab implements Tab, Guard.Guarded {
       return Skeletons.code("Reading the definition").key("reading");
     }
     return col().grow(1).minSize(0, 0).padding(t.space().s()).child(embedded).key("editor");
+  }
+
+  private boolean saveOnControlS(State s, Key k) {
+    if (k.name().equals("S") && k.modifiers() == Key.CONTROL) {
+      save(s);
+      return true;
+    }
+    return false;
   }
 
   // What the view uses and what uses it, each opened by a press where it is a table or view.

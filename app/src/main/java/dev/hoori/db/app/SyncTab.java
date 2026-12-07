@@ -976,6 +976,14 @@ final class SyncTab implements Tab {
                 : null);
   }
 
+  private boolean compareOnEnter(State s, Key k) {
+    if (k.modifiers() == 0 && k.name().equals("Enter") && target != null) {
+      compare(s);
+      return true;
+    }
+    return false;
+  }
+
   // The condition that limits the rows compared, of both tables, as SQL that the source's
   // connection completes; Enter compares.
   private El condition(State s, App<State> app, Theme t) {
@@ -1010,13 +1018,7 @@ final class SyncTab implements Tab {
     if (!connected || running != null) {
       return field;
     }
-    field.onKey(k -> {
-      if (k.modifiers() == 0 && k.name().equals("Enter") && target != null) {
-        compare(s);
-        return true;
-      }
-      return false;
-    });
+    field.onKey(k -> compareOnEnter(s, k));
     var provider = profile.provider();
     whereCompletion.openAfter(Language.of(provider).opensCompletion());
     var prefix =

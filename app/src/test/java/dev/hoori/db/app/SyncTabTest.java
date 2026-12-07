@@ -769,10 +769,16 @@ class SyncTabTest {
   @Test
   void whereFieldCompletesFunctionAtFieldOffsetWithoutOverflow() throws Exception {
     var app = compared(SHOP);
-    c.run(
-        app,
-        "press role=textbox label=\"Where\"\nframe\ntype \"low\"\nframe\nadvance 1\nframe\n"
-            + "key Enter\nframe\n");
+    c.run(app, """
+        press role=textbox label="Where"
+        frame
+        type "low"
+        frame
+        advance 1
+        frame
+        key Enter
+        frame
+        """);
     var tab = app.state().syncs(null).getFirst();
     assertEquals("lower()", tab.where);
     assertEquals("lower(".length(), tab.whereCaret);

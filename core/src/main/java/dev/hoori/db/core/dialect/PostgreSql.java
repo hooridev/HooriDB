@@ -65,6 +65,10 @@ public final class PostgreSql implements Dialect {
 
   public static final PostgreSql INSTANCE = new PostgreSql();
 
+  private static final String DOUBLE_PRECISION = "double precision";
+  private static final String VARCHAR = "varchar";
+  private static final String TIMESTAMP = "timestamp";
+
   private final Map<Capability, Since> capabilities = Map.of(
       SCHEMAS, always(),
       CONNECTION_PER_DATABASE, always(),
@@ -644,10 +648,10 @@ public final class PostgreSql implements Dialect {
     }
 
     private static String shortenBase(String base) {
-      if (base.equals("double precision")) {
+      if (base.equals(DOUBLE_PRECISION)) {
         return "float8";
       }
-      var prefixed = replaceType(base, "character varying", "varchar");
+      var prefixed = replaceType(base, "character varying", VARCHAR);
       if (prefixed == null) {
         prefixed = replaceType(base, "character", "char");
       }
@@ -659,12 +663,12 @@ public final class PostgreSql implements Dialect {
       }
       if (base.endsWith(WITH_TZ)) {
         var head = base.substring(0, base.length() - WITH_TZ.length());
-        var tz = replaceType(head, "timestamp", "timestamptz");
+        var tz = replaceType(head, TIMESTAMP, "timestamptz");
         return tz != null ? tz : replaceType(head, "time", "timetz");
       }
       if (base.endsWith(WITHOUT_TZ)) {
         var head = base.substring(0, base.length() - WITHOUT_TZ.length());
-        return matchesType(head, "timestamp") || matchesType(head, "time") ? head : null;
+        return matchesType(head, TIMESTAMP) || matchesType(head, "time") ? head : null;
       }
       return null;
     }
@@ -952,7 +956,7 @@ public final class PostgreSql implements Dialect {
           "cidr",
           "date",
           "decimal",
-          "double precision",
+          DOUBLE_PRECISION,
           "inet",
           "int",
           "integer",
@@ -966,13 +970,13 @@ public final class PostgreSql implements Dialect {
           "smallint",
           "text",
           "time",
-          "timestamp",
+          TIMESTAMP,
           "timestamptz",
           "timetz",
           "tsquery",
           "tsvector",
           "uuid",
-          "varchar");
+          VARCHAR);
     }
 
     @Override
@@ -1519,14 +1523,7 @@ public final class PostgreSql implements Dialect {
     }
 
     private static final Set<String> TEXTS = Set.of(
-        "text",
-        "character varying",
-        "character",
-        "name",
-        "\"char\"",
-        "citext",
-        "bpchar",
-        "varchar");
+        "text", "character varying", "character", "name", "\"char\"", "citext", "bpchar", VARCHAR);
     private static final String OID = "oid";
     private static final String REAL = "real";
     private static final Set<String> NUMBERS =
@@ -1546,7 +1543,7 @@ public final class PostgreSql implements Dialect {
         return Holds.NUMBER;
       }
       return switch (base) {
-        case "double precision" -> Holds.DOUBLE;
+        case DOUBLE_PRECISION -> Holds.DOUBLE;
         case REAL -> Holds.FLOAT;
         default -> Holds.OTHER;
       };

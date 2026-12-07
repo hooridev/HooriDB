@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
  */
 public final class Functions {
 
-  private static final Pattern PARAM_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+  private static final Pattern PARAM_NAME = Pattern.compile("[A-Za-z_]\\w*");
 
   /** One SQL function with its display name, parameter signature, and one-line summary. */
   public record Function(String name, String signature, String summary) {}
