@@ -57,6 +57,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -437,6 +438,98 @@ class AgentsTest {
     app.state().choose(app.state().settings.withMcpServer(false));
     Script.run("frame\nawait\nframe\n", app, dir.resolve("out"));
     exit(app, dir.resolve("out"));
+  }
+
+  @Test
+  void aRestartWhileRegenerateWritesTheTokenServesOnlyTheNewOne(@TempDir Path dir)
+      throws Exception {
+    var config = Files.createDirectories(dir.resolve("config"));
+    var out = dir.resolve("out");
+    var restarted = restartedWhileRegenerating(config, out, null);
+    var app = restarted.app();
+    var s = app.state();
+    assertTrue(s.agents.running());
+    var fresh = new TokenStore(config).loadExisting();
+    assertNotEquals(restarted.retired(), fresh);
+    var http = HttpClient.newHttpClient();
+    int port = s.agents.activePort(s);
+    assertEquals(401, statusOfGet(http, port, restarted.retired()), "the retired token is refused");
+    assertEquals(405, statusOfGet(http, port, fresh), "the new token is let in");
+    exit(app, out);
+  }
+
+  @Test
+  void aRestartWhileRegenerateFailsStaysOff(@TempDir Path dir) throws Exception {
+    var config = Files.createDirectories(dir.resolve("config"));
+    var out = dir.resolve("out");
+    var app =
+        restartedWhileRegenerating(config, out, new IOException("disk full")).app();
+    var s = app.state();
+    assertFalse(s.agents.running(), "no start takes the retired token back into use");
+    assertFalse(s.agents.busy());
+    assertTrue(s.agents.error().contains("disk full"), s.agents.error());
+    exit(app, out);
+  }
+
+  private record Restarted(App<State> app, String retired) {}
+
+  // Starts the server, holds Regenerate's write at a gate, restarts the server on all interfaces
+  // meanwhile, checks that no start reads the token file before the write ends, then lets it end
+  // with a new token, or with the failure given.
+  private static Restarted restartedWhileRegenerating(Path config, Path out, IOException failure)
+      throws Exception {
+    new SettingsStore(config).save(Settings.DEFAULT.withMcpServer(true));
+    var secondStart = new CountDownLatch(1);
+    var starts = new AtomicInteger();
+    McpServer.Starter starter = (port, allInterfaces, token, protocol) -> {
+      if (starts.incrementAndGet() == 2) {
+        secondStart.countDown();
+      }
+      return McpServer.start(0, false, token, protocol);
+    };
+    var app = appWithStarter(config, starter);
+    Script.run("size 800 600\nframe\nawait\nframe\nawait\nframe\n", app, out);
+    var s = app.state();
+    assertTrue(s.agents.running());
+    var retired = new TokenStore(config).loadExisting();
+    var entered = new CountDownLatch(1);
+    var gate = new CountDownLatch(1);
+    var write = s.agents.rotate;
+    s.agents.rotate = () -> {
+      entered.countDown();
+      if (!gate.await(10, TimeUnit.SECONDS)) {
+        throw new IllegalStateException("the gate was not opened");
+      }
+      if (failure != null) {
+        throw failure;
+      }
+      return write.call();
+    };
+    try {
+      s.agents.regenerateToken(s);
+      assertTrue(entered.await(10, TimeUnit.SECONDS));
+      s.choose(s.settings.withMcpAllInterfaces(true));
+      app.frame();
+      assertFalse(
+          secondStart.await(500, TimeUnit.MILLISECONDS),
+          "a start while the token is rewritten would read the retired one");
+    } finally {
+      gate.countDown();
+    }
+    Script.run("await\nframe\nawait\nframe\nawait\nframe\n", app, out);
+    assertEquals(failure == null ? 2 : 1, starts.get());
+    return new Restarted(app, retired);
+  }
+
+  private static int statusOfGet(HttpClient http, int port, String token) throws Exception {
+    var uri = URI.create("http://127.0.0.1:" + port + McpServer.PATH);
+    return http.send(
+            HttpRequest.newBuilder(uri)
+                .header("Authorization", "Bearer " + token)
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.discarding())
+        .statusCode();
   }
 
   @Test
