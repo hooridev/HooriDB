@@ -609,7 +609,9 @@ public record Context(
     if (cursor >= queryStart && cursor <= end) {
       var sub = enclosingSubquery(tokens, queryStart, end, cursor);
       if (sub.length == 2) {
-        var outerScan = scan(tokens, reserved, null, queryStart, end, -1, -1);
+        // Of the outer scope's arm the caret is in, without the derived table whose body holds it.
+        var bounds = arm(tokens, queryStart, end, cursor);
+        var outerScan = scan(tokens, reserved, null, bounds[0], bounds[1], -1, sub[0] - 1);
         var nextOuter = new ArrayList<Reference>(outerScan.tables.size() + outerTables.size());
         nextOuter.addAll(outerScan.tables);
         nextOuter.addAll(outerTables);
@@ -1670,6 +1672,7 @@ public record Context(
       depth = Math.max(0, depth + nesting(tokens.get(i)));
       inFrom = inFrom(tokens, reserved, i, depth, inFrom);
       if (startsItem(tokens, i, depth, inFrom)
+          && !skipped(tokens, i + 1, skip)
           && !tryDerived(tokens, reserved, i + 1, end, i, found, spans, derived)) {
         var parsed = readTable(tokens, reserved, i + 1, end, i, skip, found, spans, tableTokens);
         if (parsed != null) {
@@ -1719,6 +1722,12 @@ public record Context(
   }
 
   // Whether a table may follow the token: it introduces one, or is a comma of a FROM list.
+  // Whether the FROM item at j, past a LATERAL, begins at skip, as the subquery whose body holds
+  // the caret, which is no source within itself.
+  private static boolean skipped(List<Token> tokens, int j, int skip) {
+    return skip >= 0 && (word(tokens, j, LATERAL) ? j + 1 : j) == skip;
+  }
+
   private static boolean startsItem(List<Token> tokens, int i, int depth, boolean inFrom) {
     return introduces(tokens, i) || depth == 0 && inFrom && tokens.get(i).kind() == Kind.COMMA;
   }

@@ -478,6 +478,43 @@ class ContextTest {
   }
 
   @Test
+  void aDerivedTableIsNoSourceWithinItsOwnBody() {
+    var own = at("SELECT * FROM orders o CROSS JOIN LATERAL (SELECT i|d) AS v(id)", POSTGRESQL);
+    assertEquals(List.of(ref(null, "orders", "o")), own.tables());
+    assertTrue(own.virtuals().stream().noneMatch(v -> v.name().equals("v")));
+    // Without LATERAL too, and one nested deeper still sees the others of the outer scope.
+    var nested =
+        at("SELECT * FROM (SELECT 1 AS a) d, (SELECT * FROM (SELECT d.|) x) v", POSTGRESQL);
+    assertEquals(List.of(derived("d", null)), nested.tables());
+    assertEquals(
+        List.of("a"),
+        nested.virtual(derived("d", null), String::equals).orElseThrow().columns());
+    // A subquery that is no FROM item still sees the derived table around it.
+    var where = at("SELECT * FROM (SELECT 1 AS a) d WHERE EXISTS (SELECT d.|)", POSTGRESQL);
+    assertEquals(List.of(derived("d", null)), where.tables());
+    // Parentheses around a join group are no body of their own: what is beside the group stays.
+    var group = at(
+        "SELECT * FROM (SELECT 1 AS id) v CROSS JOIN (orders o CROSS JOIN LATERAL (SELECT v.|) q)",
+        POSTGRESQL);
+    assertEquals(List.of(derived("v", null)), group.tables());
+    // Only the caret's arm of the outer scope is read.
+    var arm = at(
+        "SELECT * FROM (SELECT 1 AS id) v, LATERAL (SELECT * FROM (SELECT 2 AS bogus) v"
+            + " UNION ALL SELECT * FROM LATERAL (SELECT v.|id) v) q",
+        POSTGRESQL);
+    assertEquals(List.of(derived("v", null)), arm.tables());
+    assertEquals(
+        List.of("id"),
+        arm.virtual(derived("v", null), String::equals).orElseThrow().columns());
+    // A group of queries is the body too, and so is a VALUES list.
+    var queries = at("SELECT * FROM ((SELECT 1 AS a) UNION (SELECT d.|)) d", POSTGRESQL);
+    assertTrue(queries.tables().isEmpty(), queries.tables().toString());
+    var values =
+        at("SELECT * FROM orders o CROSS JOIN LATERAL (VALUES (i|d)) AS v(id)", POSTGRESQL);
+    assertEquals(List.of(ref(null, "orders", "o")), values.tables());
+  }
+
+  @Test
   void aValuesListInFromIsADerivedTableOfItsListsNames() {
     var sql = "SELECT orders.id FROM (VALUES (1, 'a')) AS orders(id, name)";
     var symbol = Context.symbol(sql, POSTGRESQL, sql.indexOf("id")).orElseThrow();
@@ -948,7 +985,7 @@ class ContextTest {
         Asked.TABLE,
         at("SELECT * FROM orders o WHERE EXISTS (SELECT 1 FROM |)", POSTGRESQL).asked());
     assertEquals(
-        List.of(ref(null, "items", "i"), derived("d", null)),
+        List.of(ref(null, "items", "i")),
         at("SELECT * FROM (SELECT * FROM items i WHERE i.|) d", POSTGRESQL).tables());
     assertEquals(
         List.of(ref(null, "items", null)),
