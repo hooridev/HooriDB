@@ -1,10 +1,12 @@
 package dev.hoori.db.core.connection;
 
 import com.rethinkj.updater.Version;
+import dev.hoori.db.core.update.Changes;
 import dev.hoori.db.core.update.Channel;
 import java.io.IOException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Locale;
 import tools.jackson.databind.JsonNode;
 
@@ -14,7 +16,9 @@ import tools.jackson.databind.JsonNode;
  *
  * <p>The file is a JSON object in UTF-8 with a {@code version}, and where there is one each: the
  * {@code channel} ({@code "stable"} or {@code "nightly"}), the version {@code skipped}, and the
- * {@code attempt} as an object of {@code version}, {@code file} and {@code sha256}.
+ * {@code attempt} as an object of {@code version}, {@code file} and {@code sha256}, and where known
+ * {@code published}, a moment, and {@code changes}, an object of its {@code highlights}, an array
+ * of text, and of the {@code count} of changes and of {@code contributors}.
  */
 public final class UpdateStore {
 
@@ -27,8 +31,14 @@ public final class UpdateStore {
   private static final String CHANNEL = "channel";
   private static final String SKIPPED = "skipped";
   private static final String ATTEMPT = "attempt";
+  private static final String PUBLISHED = "published";
+  private static final String CHANGES = "changes";
+  private static final String HIGHLIGHTS = "highlights";
+  private static final String COUNT = "count";
+  private static final String CONTRIBUTORS = "contributors";
   private static final String THE_FILE = "the file";
   private static final String THE_ATTEMPT = "the attempt";
+  private static final String THE_CHANGES = "the attempt's changes";
 
   private final JsonFile json;
 
@@ -78,7 +88,25 @@ public final class UpdateStore {
       throw json.unreadable("in the attempt, \"file\" is not a path");
     }
     return new StoredUpdates.Attempt(
-        version(node, THE_ATTEMPT, "version"), path, json.text(node, THE_ATTEMPT, "sha256"));
+        version(node, THE_ATTEMPT, "version"),
+        path,
+        json.text(node, THE_ATTEMPT, "sha256"),
+        node.has(PUBLISHED) ? json.time(node, THE_ATTEMPT, PUBLISHED) : null,
+        node.has(CHANGES) ? changes(json.object(node, THE_ATTEMPT, CHANGES)) : null);
+  }
+
+  private Changes changes(JsonNode node) throws WorkspaceStore.UnreadableException {
+    var highlights = new ArrayList<String>();
+    for (var highlight : json.array(node, THE_CHANGES, HIGHLIGHTS)) {
+      if (!highlight.isString()) {
+        throw json.unreadable("in " + THE_CHANGES + ", a highlight is not text");
+      }
+      highlights.add(highlight.stringValue());
+    }
+    return new Changes(
+        highlights,
+        json.integer(node, THE_CHANGES, COUNT),
+        json.integer(node, THE_CHANGES, CONTRIBUTORS));
   }
 
   private Version version(JsonNode node, String where, String field)
@@ -105,10 +133,19 @@ public final class UpdateStore {
     }
     if (updates.attempt() != null) {
       var attempt = updates.attempt();
-      root.putObject(ATTEMPT)
+      var node = root.putObject(ATTEMPT)
           .put("version", attempt.version().toString())
           .put("file", attempt.file().toString())
           .put("sha256", attempt.sha256());
+      if (attempt.published() != null) {
+        node.put(PUBLISHED, attempt.published().toString());
+      }
+      var changes = attempt.changes();
+      if (changes != null) {
+        var written = node.putObject(CHANGES);
+        changes.highlights().forEach(written.putArray(HIGHLIGHTS)::add);
+        written.put(COUNT, changes.count()).put(CONTRIBUTORS, changes.contributors());
+      }
     }
     json.save(JsonFile.bytes(root), this::parse);
   }

@@ -247,7 +247,8 @@ public final class Shell {
   /**
    * Reads a document as {@link #document(String)} does, where a date without an argument, as
    * {@code ISODate()} or {@code new Date()}, is the instant given, or the moment of reading where
-   * that is null.
+   * that is null; and where that is not null, an {@code ObjectId()} is the one of that instant's
+   * second with its other bytes zero, rather than a new one.
    */
   public static Document document(String text, Instant now) throws SyntaxException {
     var reader = new Reader(text, 0, now);
@@ -277,7 +278,7 @@ public final class Shell {
     final String text;
     int at;
     private int nesting;
-    private final Instant now; // what a date without an argument is, or null for the moment
+    private final Instant now; // what a date or id without an argument is, or null for new ones
 
     Reader(String text, int at) {
       this(text, at, null);
@@ -699,6 +700,9 @@ public final class Shell {
       if (args.isEmpty() && constructor.maker() == DATE) {
         return now == null ? Instant.now() : now;
       }
+      if (args.isEmpty() && constructor.maker() == OBJECT_ID && now != null) {
+        return Bson.ObjectId.of(now);
+      }
       try {
         return constructor.maker().make(args);
       } catch (IllegalArgumentException | DateTimeParseException e) {
@@ -761,6 +765,13 @@ public final class Shell {
     /** Makes a date of its argument; without one, the reader gives its now. */
     private static final Maker DATE = args -> instant(args.getFirst());
 
+    /**
+     * Makes an id of its argument, or a new one without; where the reader has a now, it makes one of
+     * that.
+     */
+    private static final Maker OBJECT_ID =
+        args -> args.isEmpty() ? Bson.ObjectId.next() : Bson.ObjectId.of(text(args, 0));
+
     /** The constructors of values, by their names. */
     static final Map<String, Constructor> MAKERS = makers();
 
@@ -777,11 +788,7 @@ public final class Shell {
       Maker regex =
           args -> new Bson.Regex(text(args, 0), args.size() > 1 ? sorted(text(args, 1)) : "");
       Maker symbol = args -> new Bson.Symbol(text(args, 0));
-      put(
-          makers,
-          "ObjectId",
-          true,
-          args -> args.isEmpty() ? Bson.ObjectId.next() : Bson.ObjectId.of(text(args, 0)));
+      put(makers, "ObjectId", true, OBJECT_ID);
       put(makers, "ISODate", true, DATE);
       put(makers, "Date", false, DATE);
       put(makers, "NumberLong", true, whole);

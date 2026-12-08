@@ -1,8 +1,10 @@
 package dev.hoori.db.core.connection;
 
 import com.rethinkj.updater.Version;
+import dev.hoori.db.core.update.Changes;
 import dev.hoori.db.core.update.Channel;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.Objects;
 
 /**
@@ -14,12 +16,22 @@ public record StoredUpdates(Channel channel, Version skipped, Attempt attempt) {
 
   public static final StoredUpdates NONE = new StoredUpdates(null, null, null);
 
-  /** The update handed to the helper: the version, the downloaded file and its checksum. */
-  public record Attempt(Version version, Path file, String sha256) {
+  /**
+   * The update handed to the helper: the version, the downloaded file and its checksum, and when it
+   * was published and what it brings, which a Try again shows again; each of those two null where
+   * unknown.
+   */
+  public record Attempt(
+      Version version, Path file, String sha256, Instant published, Changes changes) {
     public Attempt {
       Objects.requireNonNull(version, "version");
       Objects.requireNonNull(file, "file");
       Objects.requireNonNull(sha256, "sha256");
+    }
+
+    /** One of which it is not known when it was published nor what it brings. */
+    public Attempt(Version version, Path file, String sha256) {
+      this(version, file, sha256, null, null);
     }
   }
 

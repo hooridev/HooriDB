@@ -2774,7 +2774,7 @@ class TableTabTest {
             + SETTLE
             + table("orders")
             + SETTLE
-            + clause("Filter", "{ createdAt: { $lt: ISODate() } }")
+            + clause("Filter", "{ createdAt: { $lt: ISODate() }, _id: { $lt: ObjectId() } }")
             + "key Enter\nframe\n"
             + SETTLE);
     var applied = tab(app).filter.now();
@@ -2793,12 +2793,7 @@ class TableTabTest {
         assertInstanceOf(ConsoleTab.class, app.state().tabs.main().active().activeTab());
     assertEquals(
         Document.of(
-            "find",
-            "orders",
-            "filter",
-            Document.of("createdAt", Document.of("$lt", applied)),
-            "sort",
-            Document.of("createdAt", -1)),
+            "find", "orders", "filter", filterAt(applied), "sort", Document.of("createdAt", -1)),
         Script.parse(console.text).command());
 
     // Refresh reads as of its own moment.
@@ -2813,12 +2808,17 @@ class TableTabTest {
     assertReadAt(refreshed);
   }
 
-  /** Every Filter the server was given reads its date as the moment given, and one did. */
+  /** Every Filter the server was given reads its date and id as of the moment, and one did. */
   private void assertReadAt(Instant now) {
-    var expected = Document.of("createdAt", Document.of("$lt", now));
+    var expected = filterAt(now);
     var read = servers.filtered.stream().filter(d -> !d.isEmpty()).toList();
     assertFalse(read.isEmpty());
     read.forEach(d -> assertEquals(expected, d));
+  }
+
+  private static Document filterAt(Instant now) {
+    return Document.of(
+        "createdAt", Document.of("$lt", now), "_id", Document.of("$lt", Bson.ObjectId.of(now)));
   }
 
   @Test

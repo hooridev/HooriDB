@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Context.Asked;
+import dev.hoori.db.core.sql.Context.Clause;
 import dev.hoori.db.core.sql.Context.Reference;
 import dev.hoori.db.core.sql.Context.Symbol;
 import java.util.ArrayList;
@@ -484,6 +485,65 @@ class ContextTest {
         symbolAt("SELECT * FROM orders WHERE SUBSTRING(na|me FROM 2) = 'x'", MYSQL)
             .orElseThrow()
             .table());
+  }
+
+  @Test
+  void theFromFirstOfNthValueNamesNoTable() {
+    var orders = List.of(ref(null, "orders", "o"));
+    assertEquals(
+        orders,
+        Context.tables(
+            "SELECT NTH_VALUE(total, 2) FROM FIRST OVER w FROM orders o WINDOW w AS (ORDER BY id)",
+            MYSQL));
+    assertEquals(
+        orders,
+        Context.tables(
+            "SELECT nth_value(total, 2) FROM LAST IGNORE NULLS OVER (ORDER BY id) FROM orders o",
+            POSTGRESQL));
+    // Completion offers no table after it, nor takes FIRST for one, and the clause stays SELECT.
+    assertEquals(Asked.ANY, at("SELECT NTH_VALUE(total, 2) FROM |", MYSQL).asked());
+    var after = at("SELECT NTH_VALUE(o.total, 2) FROM FIRST OVER w FROM orders o WHERE o.|", MYSQL);
+    assertEquals(orders, after.tables());
+    assertEquals(
+        Clause.SELECT, at("SELECT NTH_VALUE(total, 2) FROM FIRST|", MYSQL).clause());
+    assertEquals(
+        Asked.TABLE,
+        at("SELECT NTH_VALUE(total, 2) FROM FIRST OVER w FROM |", MYSQL).asked());
+    // Nor does it end the SELECT list, whose aliases ORDER BY and a CTE's columns take.
+    assertEquals(
+        List.of("second_total", "n"),
+        at(
+                "SELECT NTH_VALUE(total, 2) FROM FIRST OVER (ORDER BY id) AS second_total,"
+                    + " id AS n FROM orders ORDER BY |",
+                MYSQL)
+            .selectAliases());
+    assertEquals(
+        List.of(new Context.Virtual("x", List.of("second_total"), List.of())),
+        at(
+                "WITH x AS (SELECT NTH_VALUE(total, 2) FROM FIRST OVER (ORDER BY id) AS"
+                    + " second_total FROM orders) SELECT * FROM x WHERE |",
+                MYSQL)
+            .virtuals());
+    assertEquals(
+        List.of("changed"),
+        at("SELECT a IS DISTINCT FROM b AS changed FROM t ORDER BY |", POSTGRESQL)
+            .selectAliases());
+    assertEquals(
+        false,
+        symbolAt("SELECT NTH_VALUE(total, 2) FROM FI|RST OVER w FROM orders", MYSQL)
+            .orElseThrow()
+            .table());
+    // A table named first or last after an ordinary FROM, also one after a call or a window.
+    assertEquals(
+        List.of(ref(null, "first", null)), Context.tables("SELECT count(*) FROM first", MYSQL));
+    assertEquals(
+        List.of(ref(null, "last", "l")), Context.tables("SELECT max(a) FROM `last` l", MARIADB));
+    assertEquals(
+        List.of(ref(null, "first", null)),
+        Context.tables("SELECT NTH_VALUE(a, 2) OVER (ORDER BY id) FROM first", MYSQL));
+    assertEquals(Asked.TABLE, at("SELECT count(*) FROM |", MYSQL).asked());
+    assertEquals(
+        true, symbolAt("SELECT count(*) FROM fi|rst", MYSQL).orElseThrow().table());
   }
 
   @Test

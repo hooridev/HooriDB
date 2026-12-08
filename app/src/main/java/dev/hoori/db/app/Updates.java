@@ -51,8 +51,9 @@ final class Updates {
    * published, its changes, and the highlights parsed once for Markdown.
    */
   record Details(Version version, Instant published, Changes changes, MarkdownDocument highlights) {
-    static Details of(Release release, Changes changes) {
-      if (changes.isEmpty()) {
+    /** What the update brings, or null for nothing to show, where the changes are none or unknown. */
+    static Details of(Version version, Instant published, Changes changes) {
+      if (published == null || changes == null || changes.isEmpty()) {
         return null;
       }
       MarkdownDocument doc = null;
@@ -63,12 +64,28 @@ final class Updates {
         }
         doc = Markdown.parse(md.toString());
       }
-      return new Details(release.version(), release.published(), changes, doc);
+      return new Details(version, published, changes, doc);
     }
   }
 
   /** An update downloaded and verified: its version, its file, and what it brings (or null). */
-  record Ready(Version version, Download download, Details details) {}
+  record Ready(Version version, Download download, Details details) {
+    /** The update of the attempt, with what it brings as the attempt kept it. */
+    static Ready of(StoredUpdates.Attempt attempt) {
+      return new Ready(
+          attempt.version(),
+          new Download(attempt.file(), attempt.sha256()),
+          Details.of(attempt.version(), attempt.published(), attempt.changes()));
+    }
+
+    /** The attempt of restarting with it, which keeps what it brings for a Try again. */
+    StoredUpdates.Attempt attempt() {
+      return details == null
+          ? new StoredUpdates.Attempt(version, download.file(), download.sha256())
+          : new StoredUpdates.Attempt(
+              version, download.file(), download.sha256(), details.published(), details.changes());
+    }
+  }
 
   /**
    * The notice of updates, above the tree, apart from those of the consoles' sessions: of a kind,
@@ -304,7 +321,7 @@ final class Updates {
   private void tryAgain(State s, StoredUpdates.Attempt attempt, boolean kept) {
     notice = null;
     if (kept) {
-      ready = new Ready(attempt.version(), new Download(attempt.file(), attempt.sha256()), null);
+      ready = Ready.of(attempt);
       notice = readyNotice(s, ready);
       s.restartToUpdate();
     } else {
@@ -366,8 +383,11 @@ final class Updates {
       // The same latest, with the versions skipped, which the update brings too.
       var update = channel.offer(installed, releases, null).orElseThrow();
       var asset = release.asset(Updater.ASSET);
-      return asset.map(
-          a -> new Offer(release, a, updater.writable(), Details.of(release, Changes.of(update))));
+      return asset.map(a -> new Offer(
+          release,
+          a,
+          updater.writable(),
+          Details.of(release.version(), release.published(), Changes.of(update))));
     };
   }
 
@@ -467,13 +487,11 @@ final class Updates {
    */
   void restartNow(State s) {
     var with = restartWith;
-    var download = with.download();
     var before = stored.attempt(); // one a helper may still be at work on
-    stored = stored.withAttempt(
-        new StoredUpdates.Attempt(with.version(), download.file(), download.sha256()));
+    stored = stored.withAttempt(with.attempt());
     restarting = s.app.background(
         "restart to update",
-        restart(updater, download, store, stored),
+        restart(updater, with.download(), store, stored),
         started -> {
           restarting = null;
           // Started: what came meanwhile is saved, then the windows close; no second restart.
