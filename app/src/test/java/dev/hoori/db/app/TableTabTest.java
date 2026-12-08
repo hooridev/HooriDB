@@ -1923,6 +1923,64 @@ class TableTabTest {
   }
 
   @Test
+  void whereKeepsItsUndoAcrossATabSwitchAndATearOff() throws Exception {
+    var app = shop();
+    c.run(app, table("orders") + SETTLE);
+    // Two steps of its history, then another tab and back.
+    c.run(app, """
+            press role=textbox label="WHERE"
+            clipboard "total > 1"
+            key V control
+            frame
+            key End
+            clipboard " AND id < 5"
+            key V control
+            frame
+            """ + table("big") + SETTLE + """
+            press #tab-0
+            frame
+            advance 1
+            frame
+            press role=textbox label="WHERE"
+            key Z control
+            frame
+            snap back
+            """);
+    String back = c.tree("back");
+    assertTrue(line(back, "#where").contains("\"total > 1\""), back);
+    c.run(app, """
+            press #tab-0 right
+            frame
+            advance 1
+            frame
+            press role=menuitem label="Move to new window"
+            frame
+            advance 1
+            frame
+            window "orders"
+            press role=textbox label="WHERE"
+            key Z control
+            frame
+            snap torn
+            """);
+    String torn = c.tree("orders-torn");
+    assertFalse(line(torn, "#where").contains("total"), torn);
+    // A header sort writes ORDER BY anew, which starts its history anew: its chips and arrows,
+    // not Control+Z, take back what it applied.
+    c.run(app, clause("ORDER BY", "id DESC") + """
+            press role=columnheader label="total"
+            frame
+            """ + SETTLE + """
+            press role=textbox label="ORDER BY"
+            key Z control
+            frame
+            snap sorted
+            """);
+    String sorted = c.tree("orders-sorted");
+    assertTrue(line(sorted, "#order").contains("\\\"total\\\" ASC"), sorted);
+  }
+
+  @Test
   void whereAndOrderByFilterAndOrderTheRowsAndCount() throws Exception {
     servers.values(
         ORDERS,
