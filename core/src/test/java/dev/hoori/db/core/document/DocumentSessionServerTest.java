@@ -15,6 +15,8 @@ import dev.hoori.db.core.catalog.Index;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.DocumentConnector;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.data.ColumnFilter;
+import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.data.Missing;
 import dev.hoori.db.core.log.Journal;
@@ -24,8 +26,10 @@ import dev.hoori.db.core.query.QueryException;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 /** The catalog and the documents of a real MongoDB, as the app reads them. */
@@ -230,6 +234,47 @@ class DocumentSessionServerTest {
       assertEquals(
           List.of(250, 244, 238),
           page.documents().stream().map(d -> d.get("_id")).toList());
+    }
+  }
+
+  /**
+   * A header filter on a field of longs and doubles keeps the long asked for beyond what a double
+   * holds, not its neighbor, and a double of the same number.
+   */
+  @Test
+  void aFilterOfLongsAndDoublesKeepsTheWholeNumberAsked() throws Exception {
+    var collection = new Table(
+        HOORI, "numbers_" + UUID.randomUUID().toString().substring(0, 8), Table.Kind.TABLE);
+    try (var session = session(false)) {
+      session.command(
+          HOORI.name(),
+          Document.of(
+              "insert",
+              collection.name(),
+              "documents",
+              Document.array(
+                  Document.of("_id", 1, "n", 9007199254740993L),
+                  Document.of("_id", 2, "n", 9007199254740992L),
+                  Document.of("_id", 3, "n", 9007199254740994.0),
+                  Document.of("_id", 4, "n", 1.5))));
+      try {
+        var fields = session.fields(collection);
+        var n = fields.get(1);
+        var field = new Field(n.name(), n.type(), Values.kind(n.type()));
+        var kept = new ArrayList<List<Object>>();
+        for (var spec : List.<ColumnFilter.Spec>of(
+            new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "9007199254740993"),
+            new ColumnFilter.Between("9007199254740993", "9007199254740994"),
+            new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "1.5"))) {
+          var text = DocumentFilters.filterText(
+              "", List.of(new ColumnFilter(field, spec)), ZoneOffset.UTC);
+          var page = session.read(collection, fields, 0, 10, Shell.document(text), Document.EMPTY);
+          kept.add(page.documents().stream().map(d -> d.get("_id")).toList());
+        }
+        assertEquals(List.of(List.of(1), List.of(1, 3), List.of(4)), kept);
+      } finally {
+        session.command(HOORI.name(), Document.of("drop", collection.name()));
+      }
     }
   }
 

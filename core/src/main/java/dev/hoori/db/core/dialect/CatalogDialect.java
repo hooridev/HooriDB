@@ -52,8 +52,9 @@ public interface CatalogDialect {
 
   /**
    * The columns of the table in the schema or database named, in their order: name, type, whether
-   * it may be NULL, its place in the primary key and its default expression (or NULL for none,
-   * generated or identity columns).
+   * it may be NULL, its place in the primary key, its default expression (or NULL for none,
+   * generated or identity columns) and whether its collation is nondeterministic ({@link
+   * dev.hoori.db.core.catalog.Column#nondeterministic}).
    */
   String columns();
 

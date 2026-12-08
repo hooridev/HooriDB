@@ -1347,7 +1347,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     var col = columns.get(c);
     var kind = Language.of(provider).documents() ? Values.kind(col.type()) : kinds.get(col.name());
-    return new Field(col.name(), col.type(), kind);
+    return new Field(col.name(), col.type(), kind, null, col.nondeterministic());
   }
 
   private static ColumnFilter.Spec specOf(DataGrid.Filter.Spec spec) {

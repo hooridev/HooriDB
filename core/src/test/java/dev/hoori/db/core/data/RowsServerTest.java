@@ -884,6 +884,72 @@ class RowsServerTest {
   }
 
   /**
+   * A header filter on a column of a nondeterministic collation, which takes accents and case for
+   * alike, keeps what it says, in the database's collation: Equals ignores case alone, and Contains,
+   * Starts with and a regular expression, which such a collation refuses, run. Elsewhere the text
+   * stays as it was.
+   */
+  @Test
+  void filtersOnANondeterministicCollationKeepWhatTheySay() throws Exception {
+    var provider = Provider.POSTGRESQL;
+    var zone = ZoneOffset.UTC;
+    try (var connection = open(provider)) {
+      execute(
+          connection,
+          "CREATE COLLATION loose (provider = icu, locale = 'und-u-ks-level1',"
+              + " deterministic = false)",
+          "CREATE TABLE loose (id integer PRIMARY KEY, t text COLLATE loose, plain text)",
+          "INSERT INTO loose VALUES (1, 'cafe', 'cafe'), (2, 'Cafe', 'Cafe'), (3, 'café', 'café'),"
+              + " (4, 'tea', 'tea')");
+      try {
+        var table = table(provider, "loose", Table.Kind.TABLE);
+        var columns = columns(connection, provider, table);
+        assertEquals(
+            List.of(false, true, false),
+            columns.stream().map(Column::nondeterministic).toList());
+        var fields = Rows.read(connection, provider, table, columns, 0, 10).fields();
+        var loose = fields.get(1);
+        assertTrue(loose.nondeterministic());
+        var equals = List.of(
+            new ColumnFilter(loose, new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "CAFE")));
+        assertEquals(
+            "LOWER(\"t\" COLLATE pg_catalog.\"default\") = LOWER('CAFE')",
+            Rows.where(provider, equals, zone));
+        assertEquals(
+            "LOWER(\"plain\") = LOWER('CAFE')",
+            Rows.where(
+                provider,
+                List.of(new ColumnFilter(
+                    fields.get(2), new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "CAFE"))),
+                zone));
+        var kept = new ArrayList<List<Object>>();
+        for (var spec : List.<ColumnFilter.Spec>of(
+            new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "CAFE"),
+            new ColumnFilter.Not(new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "cafe")),
+            new ColumnFilter.Text(ColumnFilter.Match.CONTAINS, "afé"),
+            new ColumnFilter.Text(ColumnFilter.Match.STARTS_WITH, "CAF"),
+            new ColumnFilter.Text(ColumnFilter.Match.EXACTLY, "cafe"),
+            new ColumnFilter.Regex("^caf"))) {
+          var where = Rows.where(provider, List.of(new ColumnFilter(loose, spec)), zone);
+          var filter = new Rows.Filter(where, "");
+          kept.add(ids(Rows.read(connection, provider, table, columns, 0, 10, filter, true)));
+        }
+        assertEquals(
+            List.of(
+                List.of(1L, 2L),
+                List.of(3L, 4L),
+                List.of(3L),
+                List.of(1L, 2L, 3L),
+                List.of(1L),
+                List.of(1L, 2L, 3L)),
+            kept);
+      } finally {
+        execute(connection, "DROP TABLE loose", "DROP COLLATION loose");
+      }
+    }
+  }
+
+  /**
    * Columns that changed since they were read are noticed by the read itself: one retyped, added,
    * dropped, renamed or moved, and a boolean that became a whole number holding 2. With the
    * columns read anew the table reads again.
