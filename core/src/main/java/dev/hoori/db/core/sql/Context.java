@@ -121,14 +121,26 @@ public record Context(
    * and references instead. A derived table is the source of its own FROM item alone. It is
    * {@code ordered} where its columns, then those of its wildcards' tables, are all of its output
    * in order: not where an item has no name, two have one, or a star covers a join's merged
-   * columns ({@code USING}, {@code NATURAL}).
+   * columns ({@code USING}, {@code NATURAL}). A table's column alias list, as in {@code orders AS
+   * o(n)}, {@code renames} the first columns of its one wildcard's table, which its own columns
+   * replace; else it is 0.
    */
   public record Virtual(
       String name,
       List<String> columns,
       List<Reference> wildcards,
       boolean derived,
-      boolean ordered) {}
+      boolean ordered,
+      int renames) {
+    public Virtual(
+        String name,
+        List<String> columns,
+        List<Reference> wildcards,
+        boolean derived,
+        boolean ordered) {
+      this(name, columns, wildcards, derived, ordered, 0);
+    }
+  }
 
   /**
    * The identifier at an offset in a statement, with any dot-separated qualifiers before it,
@@ -789,14 +801,15 @@ public record Context(
     var items = new ArrayList<Projected>();
     readProjection(tokens, selectListStart(tokens, start + 1, end), end, items);
     boolean stars = items.stream().anyMatch(Projected::star);
-    var inner =
-        stars ? scan(tokens, reserved, null, start, end, -1, -1).tables : List.<Reference>of();
+    var scanned = stars ? scan(tokens, reserved, null, start, end, -1, -1) : null;
+    var inner = scanned == null ? List.<Reference>of() : scanned.tables;
+    var sources = scanned == null ? List.<Virtual>of() : scanned.derived(seen);
     var columns = new LinkedHashSet<String>();
     var wildcards = new LinkedHashSet<Reference>();
     boolean ordered = !stars || !mergesColumns(tokens, start, end);
     for (var item : items) {
       if (item.star()) {
-        ordered &= starred(inner, item.name(), seen, columns, wildcards);
+        ordered &= starred(inner, sources, item.name(), seen, columns, wildcards);
       } else {
         ordered &= item.name() != null && columns.add(item.name());
       }
@@ -819,16 +832,17 @@ public record Context(
   }
 
   // A table's or CTE's columns, the first of them renamed by a column alias list: the list's
-  // names beside the source's own, in no order.
+  // names, then the table's columns after as many of its first, in order; a CTE's beside the
+  // list's names, in no order.
   private static Virtual renamed(Reference table, List<String> names, Ctes visible) {
-    var columns = new LinkedHashSet<>(names);
+    var source = new Reference(table.schema(), table.name(), null);
     var cte = table.schema() == null ? visible.latest(table.name()) : null;
-    List<Reference> wildcards = List.of(new Reference(table.schema(), table.name(), null));
-    if (cte != null) {
-      columns.addAll(cte.columns());
-      wildcards = cte.wildcards();
+    if (cte == null) {
+      return new Virtual(table.alias(), names, List.of(source), true, true, names.size());
     }
-    return new Virtual(table.alias(), List.copyOf(columns), wildcards, true, false);
+    var columns = new LinkedHashSet<>(names);
+    columns.addAll(cte.columns());
+    return new Virtual(table.alias(), List.copyOf(columns), cte.wildcards(), true, false);
   }
 
   // The CTEs that a body's own WITH adds to those visible, each seeing those before it.
@@ -870,10 +884,11 @@ public record Context(
   }
 
   // What a star takes of each table it covers, all of them for a bare one: the columns and
-  // references of a CTE of its name where one is visible, else the table. Whether what it adds
-  // keeps its order, each once.
+  // references of the body's derived source of its name for a derived one, else of a CTE of its
+  // name where one is visible, else the table. Whether what it adds keeps its order, each once.
   private static boolean starred(
       List<Reference> inner,
+      List<Virtual> sources,
       String qualifier,
       Ctes visible,
       Set<String> columns,
@@ -884,14 +899,35 @@ public record Context(
       var named = ref.alias() != null ? ref.alias() : ref.name();
       if (qualifier == null || visible.same(qualifier, named)) {
         covers = true;
-        // shortcut: a derived table's star within a body leaves its columns unknown, and one
-        // over a column alias list takes the source's names in no order. Upgrade by passing the
-        // body's derived sources here where nested stars need them.
-        boolean table = !ref.derived() || ref.alias() != null;
-        ordered &= table && starred(ref, visible, columns, wildcards) && !ref.derived();
+        ordered &= ref.derived()
+            ? starred(derivedOf(sources, named, visible), columns, wildcards)
+            : starred(ref, visible, columns, wildcards);
       }
     }
     return ordered && covers;
+  }
+
+  // The derived source of the name among a body's, or null.
+  private static Virtual derivedOf(List<Virtual> sources, String name, Ctes visible) {
+    return sources.stream()
+        .filter(v -> v.derived() && visible.same(v.name(), name))
+        .findFirst()
+        .orElse(null);
+  }
+
+  // Adds what a star over a derived source gives, and whether that keeps the order: not where it
+  // is unknown, or renames its table's first columns, which a body's columns cannot say.
+  private static boolean starred(Virtual source, Set<String> columns, Set<Reference> wildcards) {
+    if (source == null) {
+      return false;
+    }
+    int before = columns.size() + wildcards.size();
+    columns.addAll(source.columns());
+    wildcards.addAll(source.wildcards());
+    return source.ordered()
+        && source.renames() == 0
+        && columns.size() + wildcards.size()
+            == before + source.columns().size() + source.wildcards().size();
   }
 
   // Adds what a star over the table or CTE gives, and whether that keeps the order.
@@ -1399,8 +1435,10 @@ public record Context(
   // whether its columns are not the table's: renamed by a column alias list, or those of a call.
   private record Span(int introducer, int start, int end, boolean hidesColumns) {}
 
-  // A table's reference, and the names its column alias list gives its columns, else null.
-  private record Parsed(Reference reference, int end, boolean hidesColumns, List<String> renamed) {}
+  // A table's reference, the names its column alias list gives its columns, else null, and
+  // whether it is a call, as of a function that returns a table.
+  private record Parsed(
+      Reference reference, int end, boolean hidesColumns, List<String> renamed, boolean call) {}
 
   private static Scan scan(
       List<Token> tokens,
@@ -1466,7 +1504,13 @@ public record Context(
       if (startsItem(tokens, i, depth, inFrom)
           && !tryDerived(tokens, reserved, i + 1, end, i, found, spans, derived)) {
         var parsed = readTable(tokens, reserved, i + 1, end, i, skip, found, spans, tableTokens);
-        if (parsed != null && parsed.renamed() != null) {
+        if (parsed != null && parsed.call() && parsed.reference().derived()) {
+          // A call's columns are its list's names, the first of its result's, which it may have
+          // more of: in no order.
+          var call = parsed.reference();
+          var names = parsed.renamed() == null ? List.<String>of() : parsed.renamed();
+          derived.add(visible -> new Virtual(call.alias(), names, List.of(), true, false));
+        } else if (parsed != null && parsed.renamed() != null) {
           derived.add(visible -> renamed(parsed.reference(), parsed.renamed(), visible));
         }
         readParen(tokens, reserved, i + 1, end, skip, parenthesized);
@@ -1594,7 +1638,7 @@ public record Context(
       // An INSERT's list names the columns it fills, not new names of the table's.
       var ref = parsed.reference();
       var target = new Reference(ref.schema(), ref.name(), ref.alias());
-      parsed = new Parsed(target, parsed.end(), parsed.hidesColumns(), null);
+      parsed = new Parsed(target, parsed.end(), parsed.hidesColumns(), null, false);
     }
     if (parsed != null) {
       found.add(parsed.reference());
@@ -1702,8 +1746,12 @@ public record Context(
     if (j < end && tokens.get(j).text().equals("*")) {
       j++;
     }
-    // A call, as of a function that returns a table: customers() AS c.
-    boolean hidesColumns = j < end && tokens.get(j).kind() == Kind.OPEN;
+    // A call, as of a function that returns a table: customers() AS c, read past its arguments.
+    boolean call = j < end && tokens.get(j).kind() == Kind.OPEN;
+    boolean hidesColumns = call;
+    if (call) {
+      j = skipParens(tokens, j, end);
+    }
     String alias = null;
     int afterAlias = aliasAfter(tokens, reserved, j, end);
     if (afterAlias >= 0) {
@@ -1719,8 +1767,9 @@ public record Context(
     }
     var name = names.getLast();
     var schema = names.size() > 1 ? names.get(names.size() - 2) : null;
-    var reference = new Reference(schema, name, alias, renamed != null);
-    return new Parsed(reference, j, hidesColumns, renamed);
+    // A call's alias names a source of its own, not a table.
+    var reference = new Reference(schema, name, alias, renamed != null || call && alias != null);
+    return new Parsed(reference, j, hidesColumns, renamed, call);
   }
 
   /** Whether the code point belongs to a word as the kit's completion takes it. */

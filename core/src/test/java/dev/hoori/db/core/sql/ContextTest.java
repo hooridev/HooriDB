@@ -383,6 +383,36 @@ class ContextTest {
   }
 
   @Test
+  void aCallsAliasNamesItsListsColumns() {
+    var call = at("SELECT g.| FROM generate_series(1, 3) AS g(n)", POSTGRESQL);
+    assertEquals(List.of(derived("generate_series", "g")), call.tables());
+    // The list names the first of the result's columns, which may have more.
+    assertEquals(
+        new Context.Virtual("g", List.of("n"), List.of(), true, false),
+        call.virtual(call.tables().getFirst(), String::equals).orElseThrow());
+    // Without a list, the alias still names the call's source, whose columns are not known.
+    var bare = at("SELECT g.| FROM generate_series(1, 3) g", POSTGRESQL);
+    assertEquals(List.of(derived("generate_series", "g")), bare.tables());
+    assertEquals(
+        List.of(),
+        bare.virtual(bare.tables().getFirst(), String::equals).orElseThrow().columns());
+  }
+
+  @Test
+  void aStarOverANestedDerivedTableTakesItsColumns() {
+    var nested = at("WITH x AS (SELECT * FROM (SELECT 1 AS a) d) SELECT x.| FROM x", POSTGRESQL);
+    assertEquals(
+        new Context.Virtual("x", List.of("a"), List.of(), false, true),
+        nested.virtuals().getFirst());
+    // One over a renamed table takes the list's names and the table, in no order.
+    assertEquals(
+        new Context.Virtual("x", List.of("n"), List.of(ref(null, "orders", null)), false, false),
+        at("WITH x AS (SELECT * FROM orders AS o(n)) SELECT x.| FROM x", POSTGRESQL)
+            .virtuals()
+            .getFirst());
+  }
+
+  @Test
   void derivedSourcesAndColumnAliasListsGiveTheirOwnColumns() {
     // A derived table's alias is no source of a nested query's table of that name.
     var nested = at(
@@ -400,13 +430,13 @@ class ContextTest {
     assertEquals(
         new Context.Virtual("d", List.of("n"), List.of(), true, true),
         lateral.virtual(derived("d", null), String::equals).orElseThrow());
-    // A column alias list renames a table's first columns: its names beside the table's, in no
-    // known order; an INSERT's list names the columns it fills.
+    // A column alias list renames a table's first columns: its names, then the table's after as
+    // many; an INSERT's list names the columns it fills.
     var renamed = at("SELECT o.| FROM orders AS o(order_no)", POSTGRESQL);
     assertEquals(List.of(derived("orders", "o")), renamed.tables());
     assertEquals(
         new Context.Virtual(
-            "o", List.of("order_no"), List.of(ref(null, "orders", null)), true, false),
+            "o", List.of("order_no"), List.of(ref(null, "orders", null)), true, true, 1),
         renamed.virtual(renamed.tables().getFirst(), String::equals).orElseThrow());
     var insert = at("INSERT INTO orders AS o (id) VALUES (1) RETURNING o.|", POSTGRESQL);
     assertEquals(List.of(ref(null, "orders", "o")), insert.tables());

@@ -439,7 +439,8 @@ record SqlCompletion() implements Suggestions.Strategy {
     if (virtual.wildcards().isEmpty()) {
       return true;
     }
-    if (!virtual.columns().isEmpty()) {
+    // Its own columns before its wildcards' are known in order only where they rename the first.
+    if (!virtual.columns().isEmpty() && virtual.renames() == 0) {
       return false;
     }
     for (var wc : virtual.wildcards()) {
@@ -459,7 +460,7 @@ record SqlCompletion() implements Suggestions.Strategy {
       for (var wc : virtual.wildcards()) {
         var t = known.table(wc.schema(), wc.name());
         if (t != null) {
-          known.columns(t).forEach(c -> names.add(c.name()));
+          known.columns(t).stream().skip(virtual.renames()).forEach(c -> names.add(c.name()));
         }
       }
       return List.copyOf(names);
@@ -514,7 +515,8 @@ record SqlCompletion() implements Suggestions.Strategy {
       if (table == null) {
         continue;
       }
-      for (var column : known.columns(table)) {
+      // The first columns that a column alias list renames go by its names alone.
+      for (var column : known.columns(table).stream().skip(virtual.renames()).toList()) {
         if (seen.add(known.key(column.name()))) {
           var name = column.name();
           into.add(new Suggestions.Candidate(

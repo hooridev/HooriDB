@@ -1709,9 +1709,20 @@ class ConsoleEditorTest {
         "\"O\".*",
         "SELECT 1 FROM (SELECT 2 AS fake) \"O\" WHERE EXISTS (SELECT \"O\".id,"
             + " \"O\".customer_id, \"O\".placed_at, \"O\".total FROM orders \"O\")");
-    // A column alias list renames the table's columns, so its own are no expansion, and its
-    // alias is no table to join.
-    assertEquals(List.of(), expansions(app, "SELECT o.* FROM orders AS o(order_no)", "o.*"));
+    // A column alias list renames the table's first columns, which it completes and expands in
+    // their place, and its alias is no table to join.
+    var renamed = "SELECT o. FROM orders AS o(order_no)";
+    console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(renamed) + "frame\n");
+    caretAfter(app, renamed, "o.");
+    console.c.run(app, "frame\n" + COMPLETE + "snap renamed\n");
+    assertEquals(
+        List.of("customer_id", "order_no", "placed_at", "total"),
+        options(console.c.tree("renamed")).stream().sorted().toList());
+    assertExpands(
+        app,
+        "SELECT o.* FROM orders AS o(order_no)",
+        "o.*",
+        "SELECT o.order_no, o.customer_id, o.placed_at, o.total FROM orders AS o(order_no)");
     var join = "SELECT * FROM orders AS o(order_no) JOIN ";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(join) + "frame\n");
     caretAfter(app, join, join);
