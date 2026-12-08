@@ -96,12 +96,13 @@ class ExportTest {
     assertEquals(
         "INSERT INTO t (m) VALUES ('2026-01-15 10:30:00.123456+00:00');",
         Export.sqlInserts("t", POSTGRESQL, columns, row, shown));
-    for (var provider : List.of(MARIADB, MYSQL)) {
-      assertEquals(
-          "INSERT INTO t (m) VALUES (FROM_UNIXTIME(1768473000.123456000));",
-          Export.sqlInserts("t", provider, columns, row, shown),
-          provider.name());
-    }
+    // MySQL reads the offset as the moment, MariaDB the seconds since 1970 as it.
+    assertEquals(
+        "INSERT INTO t (m) VALUES ('2026-01-15 10:30:00.123456+00:00');",
+        Export.sqlInserts("t", MYSQL, columns, row, shown));
+    assertEquals(
+        "INSERT INTO t (m) VALUES (FROM_UNIXTIME(1768473000.123456000));",
+        Export.sqlInserts("t", MARIADB, columns, row, shown));
     assertEquals(
         "INSERT INTO t (m) VALUES ('2026-01-15 11:30:00.123456+01');",
         Export.sqlInserts("t", null, columns, row, shown));
