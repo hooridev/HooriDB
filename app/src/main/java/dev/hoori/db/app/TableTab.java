@@ -8,6 +8,7 @@ import static com.rethinkj.ui.kit.Button.button;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
+import com.rethinkj.ui.FieldState;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Len;
 import com.rethinkj.ui.Side;
@@ -208,6 +209,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     final String documentLabel;
     String text = "";
     int caret;
+    // Its caret, selection and undo history, kept with the tab when it is hidden or torn off.
+    FieldState field = new FieldState();
     final Completion.State completion = new Completion.State().openAfter(".");
     final Suggestions suggestions;
 
@@ -220,6 +223,17 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
 
     String label(boolean ofDocuments) {
       return ofDocuments ? documentLabel : sqlKeyword;
+    }
+
+    // The text as applied from elsewhere, with the caret at its end. Its undo history starts anew,
+    // also where the text is the one it held: what a header filter, the conditions or a key applied
+    // is taken back by their chips and arrows, which Control+Z would leave behind.
+    void set(String value) {
+      text = value;
+      caret = value.length();
+      field = new FieldState();
+      field.select(caret, caret);
+      completion.close();
     }
 
     void close() {
@@ -964,9 +978,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     if (!closed && s.catalog.connected(id) && s.profile(id) != null) {
       var locked = s.guard.locked(this);
       if (preview != null || documentDialog != null || locked != null) {
-        where.text = trimmed;
-        where.caret = where.text.length();
-        where.completion.close();
+        where.set(trimmed);
         refused = null;
         if (preview != null) {
           unapplied = "The filter was not applied while DML Preview is open. Press Enter in WHERE"
@@ -1262,15 +1274,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     if (checked.equals(filter) && failure == null) {
       if (syncWhere) {
-        where.text = checked.where();
-        where.caret = where.text.length();
-        where.completion.close();
+        where.set(checked.where());
         made(made);
       }
       if (syncOrder) {
-        order.text = checked.order();
-        order.caret = order.text.length();
-        order.completion.close();
+        order.set(checked.order());
         sorted = nextSorted;
       }
       settleUnapplied();
@@ -1286,14 +1294,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       return;
     }
     if (syncWhere) {
-      where.text = checked.where();
-      where.caret = where.text.length();
-      where.completion.close();
+      where.set(checked.where());
     }
     if (syncOrder) {
-      order.text = checked.order();
-      order.caret = order.text.length();
-      order.completion.close();
+      order.set(checked.order());
     }
     sorted = nextSorted;
     made(made);
@@ -1769,6 +1773,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .font(t.type().mono().font().get())
         .fontSize(t.type().mono().size())
         .codeWords()
+        .fieldState(clause.field)
         .onSelect((caret, anchor) -> clause.caret = caret)
         .grow(1)
         .basis(0)
