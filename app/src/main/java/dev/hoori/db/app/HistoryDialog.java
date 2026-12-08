@@ -112,11 +112,12 @@ final class HistoryDialog {
       var zone = s.zone;
       var columns = List.of(
           new DataGrid.Column(
-                  "Statement", 13 * unit, DataGrid.DataType.TEXT, row -> first(entries.get(row)))
+                  "Statement", 12 * unit, DataGrid.DataType.TEXT, row -> first(entries.get(row)))
               .sortable(false),
+          // Its date and time whole, in the grid's digits, without an ellipsis.
           new DataGrid.Column(
                   "Ran",
-                  6 * unit,
+                  7 * unit,
                   DataGrid.DataType.DATE_TIME,
                   row -> WHEN.text(LocalDateTime.ofInstant(entries.get(row).started(), zone)))
               .sortable(false),
