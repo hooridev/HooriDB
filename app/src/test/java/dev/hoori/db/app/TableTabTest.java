@@ -1978,6 +1978,20 @@ class TableTabTest {
             """);
     String sorted = c.tree("orders-sorted");
     assertTrue(line(sorted, "#order").contains("\\\"total\\\" ASC"), sorted);
+    // Also where it writes the text the field holds: ORDER BY cleared by hand, then the sort taken
+    // off by its header.
+    c.run(
+        app,
+        "press role=columnheader label=\"total\"\nframe\n" + SETTLE
+            + clause("ORDER BY", "")
+            + "press role=columnheader label=\"total\"\nframe\n" + SETTLE + """
+            press role=textbox label="ORDER BY"
+            key Z control
+            frame
+            snap unsorted
+            """);
+    String unsorted = c.tree("orders-unsorted");
+    assertFalse(line(unsorted, "#order").contains("total"), unsorted);
   }
 
   @Test

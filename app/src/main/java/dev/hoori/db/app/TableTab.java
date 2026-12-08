@@ -208,7 +208,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     String text = "";
     int caret;
     // Its caret, selection and undo history, kept with the tab when it is hidden or torn off.
-    final FieldState field = new FieldState();
+    FieldState field = new FieldState();
     final Completion.State completion = new Completion.State().openAfter(".");
     final Suggestions suggestions;
 
@@ -224,11 +224,12 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
 
     // The text as applied from elsewhere, with the caret at its end. Its undo history starts anew,
-    // as the field's does for a text it did not make: what a header filter, the conditions or a key
-    // applied is taken back by their chips and arrows, which Control+Z would leave behind.
+    // also where the text is the one it held: what a header filter, the conditions or a key applied
+    // is taken back by their chips and arrows, which Control+Z would leave behind.
     void set(String value) {
       text = value;
       caret = value.length();
+      field = new FieldState();
       field.select(caret, caret);
       completion.close();
     }
