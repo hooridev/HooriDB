@@ -82,7 +82,7 @@ final class Taskbar {
 
   /** Shows {@link #of} in the main window's taskbar button where it changed; once a frame. */
   static void show(State s) {
-    var window = window(main(s));
+    var window = window(mainWindow(s));
     if (window == null) {
       return; // a script's: it has no taskbar
     }
@@ -97,7 +97,7 @@ final class Taskbar {
   /** Asks for the attention of the tab's window until it is active, unless it is now. */
   static void attention(State s, Tab tab) {
     var group = s.tabs.groupOf(tab);
-    var handle = group == null || group.window() == null ? main(s) : group.window();
+    var handle = group == null || group.window() == null ? mainWindow(s) : group.window();
     var window = window(handle);
     if (window != null && !window.isFocused()) {
       window.attention(Window.Attention.UNTIL_FOCUSED);
@@ -106,7 +106,7 @@ final class Taskbar {
 
   /** Asks for the main window's attention until it is active. */
   static void attention(State s) {
-    var window = window(main(s));
+    var window = window(mainWindow(s));
     if (window != null) {
       window.attention(Window.Attention.UNTIL_FOCUSED);
     }
@@ -130,7 +130,7 @@ final class Taskbar {
     return any;
   }
 
-  private static Windows.Handle main(State s) {
+  private static Windows.Handle mainWindow(State s) {
     return s.app == null ? null : s.app.windows().of(s.app);
   }
 
