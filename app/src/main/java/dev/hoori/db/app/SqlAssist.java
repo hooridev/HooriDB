@@ -503,14 +503,14 @@ final class SqlAssist {
     switch (target) {
       case NavTarget.OfTable(var table) -> {
         var group = s.tabs.groupOf(owner);
-        Frame.focusContentSoon(
+        Frame.focusContent(
             s, s.openTable(id, table, group == null ? s.tabs.main().active() : group));
       }
       case NavTarget.OfRoutine(var routine) -> {
         var opened = s.openRoutine(id, routine);
         var group = s.tabs.groupOf(opened);
         if (group != null) {
-          Frame.focusContentSoon(s, group);
+          Frame.focusContent(s, group);
         }
       }
     }

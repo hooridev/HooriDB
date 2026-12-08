@@ -141,7 +141,7 @@ final class GoTo {
         var symbol = Glyphs.table(table.kind());
         var color = s.color(t.id());
         yield FilterList.entry(
-                table.name(), () -> Frame.focusContentSoon(s, s.openTable(t.id(), table, group)))
+                table.name(), () -> Frame.focusContent(s, s.openTable(t.id(), table, group)))
             .key(key(t.id(), table))
             .detail(t.where())
             .leading(() -> lead(color, Icon.icon(symbol, Icon.Variant.MUTED)));
@@ -151,7 +151,7 @@ final class GoTo {
         yield FilterList.entry(item.name(), () -> {
               var opened = s.openQuery(item.id(), group);
               if (opened != null) {
-                Frame.focusContentSoon(s, opened);
+                Frame.focusContent(s, opened);
               }
             })
             .key("query\0" + item.id())
@@ -165,7 +165,7 @@ final class GoTo {
         yield FilterList.entry(item.name(), () -> {
               var opened = DiagramTab.openSaved(s, item.id(), group);
               if (opened != null) {
-                Frame.focusContentSoon(s, opened);
+                Frame.focusContent(s, opened);
               }
             })
             .key("diagram\0" + item.id())
