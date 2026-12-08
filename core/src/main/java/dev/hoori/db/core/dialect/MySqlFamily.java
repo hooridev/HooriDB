@@ -632,7 +632,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     public String columnsOf(int tables) {
       return columnsQuery(
           "c.TABLE_NAME, ",
-          table -> "CAST(" + table + " AS BINARY) IN (" + binaryNames(tables) + ")",
+          table -> "CAST(%s AS BINARY) IN (%s)".formatted(table, binaryNames(tables)),
           "CAST(c.TABLE_NAME AS BINARY), c.ORDINAL_POSITION");
     }
 
