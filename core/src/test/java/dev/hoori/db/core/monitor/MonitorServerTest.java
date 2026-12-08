@@ -171,6 +171,51 @@ class MonitorServerTest {
     }
   }
 
+  /**
+   * A text that PostgreSQL clipped at track_activity_query_size may be the start of another
+   * statement in the same transaction, so it is the one read only by its start.
+   */
+  @Test
+  void postgreSqlTakesAClippedTextOnlyByItsStart() throws Exception {
+    var provider = Provider.POSTGRESQL;
+    var server = TestServer.of(provider);
+    var mark = "m" + UUID.randomUUID().toString().replace("-", "");
+    try (var connection = open(server);
+        var other = open(server)) {
+      var monitor = new SqlMonitor(connection, provider);
+      var sleeping = running(
+          other, provider, "SELECT pg_sleep(30)::text AS " + mark + ", '" + "x".repeat(2000) + "'");
+      try {
+        var found = settled(monitor, mark);
+        assertTrue(found.statement().length() < 2000, found.statement());
+        var earlier = "2000-01-01 00:00:00+00";
+        assertFalse(monitor.cancel(
+            with(found, found.started(), earlier, found.transaction(), found.digest())));
+        assertFalse(sleeping.isDone());
+        assertTrue(monitor.cancel(found));
+        sleeping.handle((done, failed) -> null).get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+      } finally {
+        sleeping.cancel(true);
+      }
+    }
+  }
+
+  /**
+   * The session of the mark once it sleeps, which it does only after the server set its statement's
+   * start for the run, past its Parse and Bind.
+   */
+  private static ServerSession settled(Monitor monitor, String mark) throws Exception {
+    long until = System.nanoTime() + TIMEOUT.toNanos();
+    var found = waitFor(monitor, mark);
+    while (!found.waiting().equals("Timeout: PgSleep")) {
+      if (System.nanoTime() > until) {
+        throw new AssertionError("Not asleep: " + found);
+      }
+      found = waitFor(monitor, mark);
+    }
+    return found;
+  }
+
   private static ServerSession with(
       ServerSession s, String started, String operation, String transaction, String digest) {
     return new ServerSession(
@@ -229,6 +274,11 @@ class MonitorServerTest {
     var sql = provider == Provider.POSTGRESQL
         ? "SELECT pg_sleep(" + seconds + ")::text, 'password=Pw-secret' AS " + mark
         : "SELECT SLEEP(" + seconds + "), 'password=Pw-secret' AS " + mark;
+    return running(connection, provider, sql);
+  }
+
+  /** Runs the statement on the connection until done or cancelled by the future's cancel. */
+  static CompletableFuture<Void> running(Connection connection, Provider provider, String sql) {
     var thread = new Thread[1];
     var done = new CompletableFuture<Void>() {
       @Override
