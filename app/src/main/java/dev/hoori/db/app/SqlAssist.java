@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -739,9 +740,9 @@ final class SqlAssist {
       return ofTable(known.table(prefix, sym.name()));
     }
     if (!sym.table()) {
-      var ref = named(known, sym.tables(), prefix);
-      if (ref != null && ref.derived()) {
-        return null; // its columns are a derived table's, or renamed by a column alias list
+      var ref = named(known, sym, prefix);
+      if (ref != null && (ref.derived() || !catalog(known, sym, ref))) {
+        return null; // its columns are a derived table's or a CTE's, or renamed by an alias list
       }
       var refTable = ref == null ? null : known.table(ref.schema(), ref.name());
       if (refTable != null) {
@@ -773,19 +774,11 @@ final class SqlAssist {
     if (column != null) {
       return column;
     }
-    var named = named(known, sym.tables(), sym.name());
-    if (named != null && named.derived()) {
-      return ofTable(tableOf(known, named));
+    if (ofVirtual(known, sym)) {
+      return null; // a column of a derived table or a CTE, not of a table of the catalog
     }
-    for (var ref : sym.tables()) {
-      if (ref.alias() != null && known.same(ref.alias(), sym.name())) {
-        var table = known.table(ref.schema(), ref.name());
-        if (table != null) {
-          return new Target.OfTable(table);
-        }
-      }
-    }
-    var table = known.table(null, sym.name());
+    var ref = named(known, sym, sym.name());
+    var table = ref == null ? known.table(null, sym.name()) : tableOf(known, sym, ref);
     if (table != null) {
       return new Target.OfTable(table);
     }
@@ -795,10 +788,13 @@ final class SqlAssist {
 
   // A name before a dot: an alias or table of the statement, a schema or database, else a table.
   private static Target qualifier(Suggestions.Known known, Context.Symbol sym) {
-    var ref = named(known, sym.tables(), sym.name());
-    var table = ref == null ? null : tableOf(known, ref);
-    if (table != null || ref != null && ref.derived()) {
-      return ofTable(table);
+    var ref = named(known, sym, sym.name());
+    if (ref != null && !catalog(known, sym, ref)) {
+      return null; // a derived table or a CTE
+    }
+    var table = ref == null ? null : known.table(ref.schema(), ref.name());
+    if (table != null) {
+      return new Target.OfTable(table);
     }
     if (known.tablesIn(sym.name()).isPresent()) {
       return null; // a schema or database qualifier, not a table
@@ -809,7 +805,7 @@ final class SqlAssist {
   private static Target.OfColumn columnOfTables(Suggestions.Known known, Context.Symbol sym) {
     for (var ref : sym.tables()) {
       // A derived source's columns are not those of the catalog's table of its name.
-      var table = ref.derived() ? null : known.table(ref.schema(), ref.name());
+      var table = ref.derived() ? null : tableOf(known, sym, ref);
       var column = table == null ? null : findColumn(known, table, sym.name());
       if (column != null) {
         return column;
@@ -818,27 +814,58 @@ final class SqlAssist {
     return null;
   }
 
+  // Whether the name is a column of a derived table or a CTE of the statement's.
+  private static boolean ofVirtual(Suggestions.Known known, Context.Symbol sym) {
+    return sym.tables().stream()
+        .map(ref -> sym.virtual(ref, known::same))
+        .flatMap(Optional::stream)
+        .anyMatch(v -> v.columns().stream().anyMatch(c -> known.same(c, sym.name())));
+  }
+
   private static Target ofTable(Table table) {
     return table == null ? null : new Target.OfTable(table);
   }
 
-  // The statement's table that the qualifier names by its alias, or by its name where it has none.
+  // The statement's table that the qualifier names by its alias, or by its name where it has none:
+  // one of the qualifier's own query scope first, as a set operation's arms and the outer scopes
+  // may name another the same; of those, one of the catalog first, as a parenthesized join hides
+  // the aliases within it.
   private static Context.Reference named(
-      Suggestions.Known known, List<Context.Reference> tables, String qualifier) {
-    for (var ref : tables) {
-      if (ref.alias() != null
-          ? known.same(ref.alias(), qualifier)
-          : known.same(ref.name(), qualifier)) {
-        return ref;
+      Suggestions.Known known, Context.Symbol sym, String qualifier) {
+    Context.Reference found = null;
+    for (var tables : List.of(sym.own(), sym.tables())) {
+      for (var ref : tables) {
+        if (names(known, ref, qualifier) && (found == null || found.derived() && !ref.derived())) {
+          found = ref;
+        }
+      }
+      if (found != null) {
+        return found;
       }
     }
     return null;
   }
 
-  // The catalog's table that a reference names: none for a derived table, whose name is its alias;
-  // a table whose column alias list renames its columns is still that table.
-  private static Table tableOf(Suggestions.Known known, Context.Reference ref) {
-    return ref.derived() && ref.alias() == null ? null : known.table(ref.schema(), ref.name());
+  private static boolean names(Suggestions.Known known, Context.Reference ref, String qualifier) {
+    return ref.alias() != null
+        ? known.same(ref.alias(), qualifier)
+        : known.same(ref.name(), qualifier);
+  }
+
+  // Whether a reference names a table of the catalog: not a derived table, whose name is its alias,
+  // nor a CTE; a table whose column alias list renames its columns is still that table.
+  private static boolean catalog(
+      Suggestions.Known known, Context.Symbol sym, Context.Reference ref) {
+    if (ref.derived() && ref.alias() == null) {
+      return false;
+    }
+    var source = new Context.Reference(ref.schema(), ref.name(), null);
+    return sym.virtual(source, known::same).isEmpty();
+  }
+
+  // The catalog's table that a reference names, or null for a derived table or a CTE.
+  private static Table tableOf(Suggestions.Known known, Context.Symbol sym, Context.Reference ref) {
+    return catalog(known, sym, ref) ? known.table(ref.schema(), ref.name()) : null;
   }
 
   private static Target.OfColumn findColumn(Suggestions.Known known, Table table, String name) {

@@ -1114,26 +1114,40 @@ class ConsoleEditorTest {
 
   /**
    * A derived source is not the catalog's table of its name: a column alias list renames the
-   * table's columns, and a derived table's alias names no table, so neither is described as one.
+   * table's columns, a derived table's alias or a CTE names no table, and a set operation's other
+   * arm may name the catalog's table the same, so neither is described as one.
    */
   @Test
   void quickDocumentationTakesNoDerivedSourceForTheTableOfItsName() throws Exception {
     var app = console.console(SHOP);
-    var sql = "SELECT o.customer_id, customers.id"
-        + " FROM orders AS o(customer_id, buyer_id), (SELECT 1 AS id) customers";
-    console.c.run(app, TREE + type(sql) + "frame\n");
-    for (int at : new int[] {
-      sql.indexOf("customer_id") + 2, sql.indexOf("customers.id") + 11, sql.indexOf("customers") + 2
-    }) {
-      String doc = quickDocAt(app, at);
-      assertFalse(doc.contains("#documentation"), doc);
+    console.c.run(app, TREE);
+    var union = "SELECT orders.id FROM (SELECT 1 AS id) orders"
+        + " UNION ALL SELECT orders.id FROM public.orders";
+    for (var marked : List.of(
+        "SELECT o.customer_|id FROM orders AS o(customer_id, buyer_id)",
+        "SELECT orders.i|d FROM (SELECT 1 AS id) orders",
+        "SELECT order|s.id FROM (SELECT 1 AS id) orders",
+        "SELECT ord|ers FROM (SELECT 1 AS orders) d",
+        "WITH orders AS (SELECT 1 AS id) SELECT |o.id FROM orders AS o(id)",
+        union.replaceFirst("orders\\.id", "orders.i|d"))) {
+      String doc = quickDocOf(app, marked);
+      assertFalse(doc.contains("#documentation"), marked + "\n" + doc);
     }
-    String table = quickDocAt(app, sql.indexOf("orders") + 2);
+    String column = quickDocOf(app, union.replaceFirst("(.*)orders\\.id", "$1orders.i|d"));
+    assertTrue(column.contains("Column id bigint"), column);
+    String table = quickDocOf(app, "SELECT o.customer_id FROM ord|ers AS o(customer_id, buyer_id)");
     assertTrue(table.contains("Table public.orders"), table);
   }
 
-  private String quickDocAt(App<State> app, int offset) throws IOException {
-    console.tab(app).editor.select(offset, offset);
+  // The documentation of the name at the mark | in the statement, which replaces the console's
+  // text.
+  private String quickDocOf(App<State> app, String marked) throws IOException {
+    int at = marked.indexOf('|');
+    console.c.run(
+        app,
+        "key Escape\npress #sql\nkey A control\nkey Delete\n" + type(marked.replace("|", ""))
+            + "frame\n");
+    console.tab(app).editor.select(at, at);
     app.invalidate();
     console.c.run(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap doc\n");
     return console.c.tree("doc");
