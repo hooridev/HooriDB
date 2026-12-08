@@ -20,9 +20,7 @@ import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.data.Missing;
-import java.time.ZoneId;
 import java.util.List;
-import java.util.Objects;
 
 /**
  * The value of a grid's current cell in a panel beside the grid, which follows the cell as the
@@ -50,7 +48,7 @@ final class ValuePanel {
   // The value the text was made of, compared by identity: a value of a row, or a whole text.
   private Object made = NOTHING;
   private Kind madeKind;
-  private ZoneId madeZone;
+  private Cells.Moments madeMoments;
   private String text = "";
 
   /** The button in a status line that opens and closes it. */
@@ -68,13 +66,14 @@ final class ValuePanel {
    * @param note what the panel says below the value, such as that it is cut short; or null
    * @param waiting whether the value is read still, which then shows in place of the cell's
    */
-  El around(App<State> app, ZoneId zone, El grid, Cell cell, String note, boolean waiting) {
+  El around(
+      App<State> app, Cells.Moments moments, El grid, Cell cell, String note, boolean waiting) {
     Theme t = Theme.CURRENT.get();
     float unit = t.size().control();
     El shown = grid;
     if (!open && made != NOTHING) { // what it showed, which may be long, goes with it
       made = NOTHING;
-      madeZone = null;
+      madeMoments = null;
       text = "";
       editor = new CodeEditor.State().readOnly(true).inlineDiagnostics(true);
     }
@@ -87,7 +86,7 @@ final class ValuePanel {
           p -> split = p,
           grid,
           8 * unit,
-          panel(app, zone, cell, note, waiting),
+          panel(app, moments, cell, note, waiting),
           6 * unit);
     }
     return col().grow(1).minSize(0, 0).onKey(this::key).child(shown.grow(1));
@@ -101,7 +100,7 @@ final class ValuePanel {
     return true;
   }
 
-  private El panel(App<State> app, ZoneId zone, Cell cell, String note, boolean waiting) {
+  private El panel(App<State> app, Cells.Moments moments, Cell cell, String note, boolean waiting) {
     Theme t = Theme.CURRENT.get();
     El close = Button.close(() -> open = false).key("value-close");
     El top = Card.toolbar(
@@ -119,7 +118,7 @@ final class ValuePanel {
     } else if (cell.value() == Missing.FIELD) {
       body = col().grow(1).center().child(Label.label(Label.Variant.MUTED, "No such field"));
     } else {
-      make(cell.value(), cell.kind(), zone);
+      make(cell.value(), cell.kind(), moments);
       body = CodeEditor.embedded(CodeEditor.codeEditor(
                   app, text, editor, cell.kind() == Kind.JSON ? Json.of() : null, null)
               .key("value")
@@ -143,13 +142,13 @@ final class ValuePanel {
   }
 
   /** The text of the value, made anew only where it changed: JSON formatted where it is valid. */
-  private void make(Object value, Kind kind, ZoneId zone) {
-    if (value == made && kind == madeKind && Objects.equals(zone, madeZone)) {
+  private void make(Object value, Kind kind, Cells.Moments moments) {
+    if (value == made && kind == madeKind && moments.equals(madeMoments)) {
       return;
     }
     made = value;
     madeKind = kind;
-    madeZone = zone;
+    madeMoments = moments;
     editor.noDiagnostics();
     editor.select(0, 0);
     if (kind == Kind.JSON && value instanceof String json) {
@@ -170,6 +169,6 @@ final class ValuePanel {
       return;
     }
     // A text cut short is not formatted: it would only end too early.
-    text = Cells.text(value, zone);
+    text = Cells.text(value, moments);
   }
 }

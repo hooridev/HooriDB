@@ -72,11 +72,16 @@ public final class TokenStore {
     return existing != null ? existing : regenerate();
   }
 
-  /** Generates a new 256-bit token and replaces the file atomically with owner-only permissions. */
+  /**
+   * Generates a new 256-bit token and writes it atomically with owner-only permissions, after
+   * deleting the file, so that a write that fails, as on a full disk, leaves no token to take back
+   * into use at the next start.
+   */
   public synchronized String regenerate() throws IOException {
     var bytes = new byte[TOKEN_BYTES];
     RANDOM.nextBytes(bytes);
     var token = HEX.formatHex(bytes);
+    Files.deleteIfExists(file);
     writeAtomically(token);
     return token;
   }

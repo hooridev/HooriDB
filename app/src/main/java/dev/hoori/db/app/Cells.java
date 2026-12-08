@@ -36,8 +36,9 @@ import java.util.function.IntFunction;
 /**
  * How the values of a table show in its grid: as a database writes them, not as a locale would.
  * Numbers without grouping and with all their digits, dates and times in ISO 8601's form with their
- * seconds, a moment in the computer's time zone with the offset it has there at that moment, NULL
- * as the grid's muted NULL, and a field a document does not have as an empty cell.
+ * seconds, a moment in the computer's time zone with the offset it has there at that moment, or as
+ * the server gave it where Settings asks for database time, NULL as the grid's muted NULL, and a
+ * field a document does not have as an empty cell.
  */
 final class Cells {
 
@@ -80,6 +81,44 @@ final class Cells {
   private static final BigInteger MAX_LONG = BigInteger.valueOf(Long.MAX_VALUE);
 
   private Cells() {}
+
+  /**
+   * How moments show and copy: in the zone, or, in database time, as the server gave them, with the
+   * offset it wrote; the tooltip of a moment's cell shows the other form.
+   */
+  record Moments(ZoneId zone, boolean served) {
+
+    /** As the state's settings ask. */
+    static Moments of(State s) {
+      return new Moments(s.zone, s.settings.momentTime() == Settings.MomentTime.DATABASE);
+    }
+
+    /** A moment as its cell shows it. */
+    String text(OffsetDateTime moment) {
+      return DATE_TIME_OFFSET.format(served ? moment : moment.atZoneSameInstant(zone));
+    }
+
+    /** A moment in the form its cell does not show; null for any other value. */
+    String other(Object value) {
+      if (!(value instanceof OffsetDateTime moment)) {
+        return null;
+      }
+      return served
+          ? "In " + zone.getId() + ": " + DATE_TIME_OFFSET.format(moment.atZoneSameInstant(zone))
+          : "As the server gave it: " + DATE_TIME_OFFSET.format(moment);
+    }
+  }
+
+  /**
+   * The moments a grid shows now; its find, which does not notice that cells show otherwise at the
+   * same rows, searches again where they showed otherwise before.
+   */
+  static Moments refreshed(DataGrid.Find find, Moments before, Moments now) {
+    if (before != null && !before.equals(now)) {
+      find.refresh();
+    }
+    return now;
+  }
 
   /** What copying a NULL cell puts on the clipboard. */
   static String nullText(Settings.CopyNull copyNull) {
@@ -129,13 +168,13 @@ final class Cells {
       float[] widths,
       int index,
       IntFunction<Object> valueAt,
-      ZoneId zone) {
+      Moments moments) {
     return column(
         new Header(column.name(), column.type(), kind, column.keyPosition() > 0),
         widths,
         index,
         valueAt,
-        zone);
+        moments);
   }
 
   /**
@@ -143,13 +182,17 @@ final class Cells {
    * user.
    */
   static DataGrid.Column column(
-      Field field, float[] widths, int index, IntFunction<Object> valueAt, ZoneId zone) {
+      Field field, float[] widths, int index, IntFunction<Object> valueAt, Moments moments) {
     return column(
-        new Header(field.name(), field.type(), field.kind(), false), widths, index, valueAt, zone);
+        new Header(field.name(), field.type(), field.kind(), false),
+        widths,
+        index,
+        valueAt,
+        moments);
   }
 
   private static DataGrid.Column column(
-      Header header, float[] widths, int index, IntFunction<Object> valueAt, ZoneId zone) {
+      Header header, float[] widths, int index, IntFunction<Object> valueAt, Moments moments) {
     Theme t = Theme.CURRENT.get();
     var kind = header.kind();
     var type = kind == null ? DataType.OTHER : type(kind);
@@ -157,7 +200,8 @@ final class Cells {
       widths[index] = width(kind) * t.size().control();
     }
     float w = widths[index] < 0 ? width(Kind.DECIMAL) * t.size().control() : widths[index];
-    var column = new DataGrid.Column(header.name(), w, type, row -> cell(valueAt.apply(row), zone))
+    var column = new DataGrid.Column(
+            header.name(), w, type, row -> cell(valueAt.apply(row), moments))
         .typeName(header.type())
         .sortable(false);
     if (header.key()) {
@@ -167,24 +211,17 @@ final class Cells {
       column = column.cellIcon(row -> icon(valueAt.apply(row)));
     }
     if (kind == Kind.DATE_TIME_ZONED) {
-      column = column.cellTooltip(row -> served(valueAt.apply(row)));
+      column = column.cellTooltip(row -> moments.other(valueAt.apply(row)));
     }
     return column;
-  }
-
-  /** A moment as the server gave it, with the offset it wrote; null for any other value. */
-  static String served(Object value) {
-    return value instanceof OffsetDateTime moment
-        ? "As the server gave it: " + DATE_TIME_OFFSET.format(moment)
-        : null;
   }
 
   /**
    * The text a grid cell shows: at most {@link Rows#LIMIT} code points of a string, so that
    * drawing and fitting columns stay fast while {@link #text} keeps the whole value.
    */
-  static String cell(Object value, ZoneId zone) {
-    return value instanceof String s ? preview(s) : text(value, zone);
+  static String cell(Object value, Moments moments) {
+    return value instanceof String s ? preview(s) : text(value, moments);
   }
 
   /** Whether a cell's string value is shortened for display by {@link #cell}. */
@@ -336,10 +373,10 @@ final class Cells {
 
   /**
    * The text of a value as core read it, or null for NULL and empty for a field a document does not
-   * have; a moment in the zone. A value that its
+   * have; a moment as {@code moments} says. A value that its
    * kind's type could not hold came as the server's own text, which shows as it is.
    */
-  static String text(Object value, ZoneId zone) {
+  static String text(Object value, Moments moments) {
     return switch (value) {
       case null -> null;
       case Missing.FIELD -> "";
@@ -355,7 +392,7 @@ final class Cells {
       case LocalTime t -> TIME.format(t);
       case OffsetTime t -> OFFSET.format(t);
       case LocalDateTime d -> DATE_TIME.format(d);
-      case OffsetDateTime d -> DATE_TIME_OFFSET.format(d.atZoneSameInstant(zone));
+      case OffsetDateTime d -> moments.text(d);
       case Binary b -> binary(b);
       default -> value.toString();
     };

@@ -11,6 +11,7 @@ import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -199,24 +200,48 @@ public final class PostgreSqlDump extends DumpDialect {
 
   // The table's constraints that are not valid, dropped before the rows and added again after
   // them, around what goes there already, and then the copies its partitions or children had
-  // validated of them validated again.
+  // validated of them validated again. A CHECK not enforced checks no row and stays, with the
+  // copies its partitions or children enforce, unless one of those is not valid, which the rows
+  // may break: dropped, which takes them, they go in again before it, of a child as its own.
   private static Around notValid(Sql sql, String name, Around around) throws QueryException {
     var provider = sql.provider();
     var before = new ArrayList<>(around.before());
     var after = new ArrayList<>(around.after());
+    var copies = PostgreSqlDefinitions.enforcedCopies(sql, name);
+    var dropped = new HashSet<String>();
+    for (var copy : copies) {
+      if (!copy.valid()) {
+        dropped.add(copy.constraint());
+      }
+    }
+    for (var copy : copies) {
+      if (dropped.contains(copy.constraint())) {
+        after.add(copy.added());
+      }
+    }
     var checks = sql.rows("""
         SELECT co.conname, pg_catalog.pg_get_constraintdef(co.oid)
         FROM pg_catalog.pg_constraint co
         WHERE co.conrelid = pg_catalog.to_regclass(?) AND NOT co.convalidated
         AND co.contype IN ('c', 'f', 'n') AND co.conislocal
         ORDER BY co.conname""", rows -> new NotValid(rows.getString(1), rows.getString(2)), name);
+    var kept = new HashSet<String>();
     for (var check : checks) {
+      if (check.definition().startsWith("CHECK ")
+          && check.definition().endsWith(" NOT ENFORCED")
+          && !dropped.contains(check.name())) {
+        kept.add(check.name());
+        continue;
+      }
       var constraint = provider.quote(check.name());
       before.add(ALTER + name + " DROP CONSTRAINT IF EXISTS " + constraint);
       after.add(ALTER + name + " ADD CONSTRAINT " + constraint + " " + check.definition());
     }
+    // The copies of one kept are as they were.
     for (var revalidation : PostgreSqlDefinitions.revalidations(sql, name)) {
-      after.add(revalidation.statement());
+      if (!kept.contains(revalidation.constraint())) {
+        after.add(revalidation.statement());
+      }
     }
     return new Around(before, after);
   }

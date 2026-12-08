@@ -16,6 +16,7 @@ import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Dialog;
+import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.GridChanges;
 import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
@@ -418,7 +419,7 @@ final class ResultEdits {
       @Override
       public String cell(int row, int column) {
         var values = t.rowAt(row);
-        return values != null ? Cells.cell(values.get(column), s.zone) : null;
+        return values != null ? Cells.cell(values.get(column), Cells.Moments.of(s)) : null;
       }
     });
   }
@@ -646,7 +647,7 @@ final class ResultEdits {
     }
     // Keep GridChanges and core Changes in agreement when a different spelling parses to the
     // original value (e.g. "+5" vs "5").
-    String stored = staged(field, parsed.value(), original, value, s.zone);
+    String stored = staged(field, parsed.value(), original, value, Cells.Moments.of(s));
     edits.committedHint = null;
     edits.pasteRefused = null;
     edits.writeProblem = null;
@@ -660,15 +661,17 @@ final class ResultEdits {
 
   /**
    * The text a valid edit is staged as: the original's where it parses to the original value, so
-   * that the grid and core agree that nothing changed; a moment with its offset, so that a later
-   * change of the zone does not move it; else as typed.
+   * that the grid and core agree that nothing changed; a moment in the zone with its offset, also in
+   * database time, as the server gave no text of it, and so that a later change of the zone does
+   * not move it; else as typed.
    */
-  static String staged(Field field, Object value, Object original, String text, ZoneId zone) {
+  static String staged(
+      Field field, Object value, Object original, String text, Cells.Moments moments) {
     if (Objects.equals(value, original)) {
-      return Cells.cell(value, zone);
+      return Cells.cell(value, moments);
     }
     return field.kind() == Kind.DATE_TIME_ZONED && value instanceof OffsetDateTime moment
-        ? Cells.moment(moment, zone)
+        ? Cells.moment(moment, moments.zone())
         : text;
   }
 
@@ -735,7 +738,7 @@ final class ResultEdits {
       var original = isNew ? null : t.rowAt((int) key).get(cell.column());
       var parsed = Cells.parse(field, column, cell.value(), original, s.zone);
       if (parsed.valid()) {
-        String stored = staged(field, parsed.value(), original, cell.value(), s.zone);
+        String stored = staged(field, parsed.value(), original, cell.value(), Cells.Moments.of(s));
         valid.add(new DataGrid.CellValue(cell.row(), cell.column(), stored));
       } else if (leftOut == null) {
         leftOut = "A pasted value was left out: " + parsed.error();
@@ -939,8 +942,8 @@ final class ResultEdits {
     var rowRanges = new ArrayList<DataGrid.Range>();
     var reverts = new ArrayList<DataGrid.CellValue>();
     for (var at : selectedChanges(t, rowRanges, false)) {
-      reverts.add(
-          new DataGrid.CellValue(at[0], at[1], Cells.cell(t.rowAt(at[2]).get(at[1]), s.zone)));
+      reverts.add(new DataGrid.CellValue(
+          at[0], at[1], Cells.cell(t.rowAt(at[2]).get(at[1]), Cells.Moments.of(s))));
     }
     // Revert cell edits before removing new rows so grid row indices stay valid for both steps.
     if (!reverts.isEmpty()) {
@@ -1044,7 +1047,8 @@ final class ResultEdits {
               values.put(tableCol, parsed.value());
             }
             // As the column holds it, which the grid shows until the rows are read again.
-            rowNew.put(resultCol, provider.dialect().rows().into(col, parsed.value()));
+            rowNew.put(
+                resultCol, inZone(provider.dialect().rows().into(col, parsed.value()), s.zone));
           }
           applied.put(pos, rowNew);
           if (!values.isEmpty()) {
@@ -1288,6 +1292,13 @@ final class ResultEdits {
     }
   }
 
+  // A moment the server gave no text of, in the zone, so that database time shows it there too.
+  private static Object inZone(Object value, ZoneId zone) {
+    return value instanceof OffsetDateTime moment
+        ? moment.atZoneSameInstant(zone).toOffsetDateTime()
+        : value;
+  }
+
   private static void handleFailure(
       State s, Host host, Target t, Live live, Lane lane, Exception error) {
     var edits = t.edits();
@@ -1367,6 +1378,28 @@ final class ResultEdits {
                     .text(edits.writeProblem.text())
                     .onClose(() -> edits.writeProblem = null))
             .key("write-problem"));
+  }
+
+  /**
+   * Whether a grid's edit actions take a line of their own: while there is something to commit,
+   * an open cell editor's text too, as a status line has no room for them beside its texts.
+   */
+  boolean barShown(Target t) {
+    return pendingCount(t) > 0 || writing != null;
+  }
+
+  /** Adds the edit actions to {@code content} on their line, above its footer. */
+  static void addBar(El content, List<El> actions) {
+    Theme t = Theme.CURRENT.get();
+    content
+        .child(Divider.divider())
+        .child(row()
+            .key("edit-bar")
+            .padding(t.space().s(), t.space().xl())
+            .gap(t.space().s())
+            .align(Style.Align.CENTER)
+            .shrink(0)
+            .children(actions.toArray(El[]::new)));
   }
 
   /**
@@ -1456,8 +1489,13 @@ final class ResultEdits {
 
   /** Wires a grid column to staged values, editability, nullability, and warning icons. */
   static DataGrid.Column editedColumn(
-      Target target, DataGrid.Column col, int at, BooleanSupplier free, boolean markKey) {
-    return editedColumn(target, col, at, free, markKey, Map.of());
+      Target target,
+      DataGrid.Column col,
+      int at,
+      BooleanSupplier free,
+      boolean markKey,
+      Cells.Moments moments) {
+    return editedColumn(target, col, at, free, markKey, moments, Map.of());
   }
 
   /**
@@ -1470,6 +1508,7 @@ final class ResultEdits {
       int at,
       BooleanSupplier free,
       boolean markKey,
+      Cells.Moments moments,
       Map<Long, Set<Integer>> inserted) {
     Theme theme = Theme.CURRENT.get();
     var field = target.fields().get(at);
@@ -1490,7 +1529,7 @@ final class ResultEdits {
       col = col.cellIcon(row -> Cells.icon(asRead(target, row, at)));
     }
     if (field.kind() == Kind.DATE_TIME_ZONED) {
-      col = col.cellTooltip(row -> Cells.served(asRead(target, row, at)));
+      col = col.cellTooltip(row -> moments.other(asRead(target, row, at)));
     }
     if (!inserted.isEmpty()) {
       Theme.TextStyle style = col.mono() ? theme.type().mono() : theme.type().body();

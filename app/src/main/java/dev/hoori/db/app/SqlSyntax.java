@@ -6,14 +6,16 @@ import com.rethinkj.ui.Spans;
 import com.rethinkj.ui.sql.Sql;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Layout;
+import dev.hoori.db.core.sql.Quoting;
 import dev.hoori.db.core.sql.Statements;
 import java.util.function.Function;
 
 /**
  * Colors SQL as the framework's {@link Sql} does, and lays it out on Control+Alt+L with core's
- * {@link Layout} by the provider's lexical rules.
+ * {@link Layout} by the provider's lexical rules, for a session that reads strings and names as the
+ * quoting says, or as the dialect does by default where it is null.
  */
-record SqlSyntax(Sql sql, Provider provider) implements Highlighter {
+record SqlSyntax(Sql sql, Provider provider, Quoting quoting) implements Highlighter {
 
   @Override
   public Object line(String line, Object state, Spans out) {
@@ -37,13 +39,18 @@ record SqlSyntax(Sql sql, Provider provider) implements Highlighter {
 
   @Override
   public Function<String, Formatted> formatter() {
-    return text -> format(text, provider);
+    return text -> format(text, provider, quoting);
   }
 
   /** The text laid out, or where an unclosed string, quoted name or block comment starts. */
   static Formatted format(String text, Provider provider) {
+    return format(text, provider, null);
+  }
+
+  private static Formatted format(String text, Provider provider, Quoting quoting) {
     try {
-      return new Formatted(Layout.of(text, provider), null);
+      var laid = quoting == null ? Layout.of(text, provider) : Layout.of(text, provider, quoting);
+      return new Formatted(laid, null);
     } catch (Layout.UnclosedException e) {
       var kind = e.kind() == Statements.Piece.Kind.STRING
           ? Formatted.Kind.UNCLOSED_STRING

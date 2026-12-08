@@ -18,7 +18,6 @@ import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.ExtendedJson;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -201,7 +200,7 @@ final class DocumentPresentation {
 
     View render(
         App<State> app,
-        ZoneId zone,
+        Cells.Moments moments,
         Supplier<GridView> gridSource,
         Supplier<DocumentPage> documentsSource);
   }
@@ -217,12 +216,12 @@ final class DocumentPresentation {
     @Override
     public View render(
         App<State> app,
-        ZoneId zone,
+        Cells.Moments moments,
         Supplier<GridView> gridSource,
         Supplier<DocumentPage> documentsSource) {
       var g = gridSource.get();
       El built = g.grid().get();
-      El body = g.valuePanel().around(app, zone, built, g.cell(), g.note(), g.waiting());
+      El body = g.valuePanel().around(app, moments, built, g.cell(), g.note(), g.waiting());
       var footer = new ArrayList<El>(DataGrid.summaryGroups(g.summary().get()));
       if (g.range() != null) {
         footer.add(Label.label(Label.Variant.MUTED, g.range().get()).key("rows-in-view"));
@@ -255,7 +254,7 @@ final class DocumentPresentation {
     @Override
     public View render(
         App<State> app,
-        ZoneId zone,
+        Cells.Moments moments,
         Supplier<GridView> gridSource,
         Supplier<DocumentPage> documentsSource) {
       var page = documentsSource.get();
@@ -357,7 +356,7 @@ final class DocumentPresentation {
     @Override
     public View render(
         App<State> app,
-        ZoneId zone,
+        Cells.Moments moments,
         Supplier<GridView> gridSource,
         Supplier<DocumentPage> documentsSource) {
       var page = documentsSource.get();
@@ -372,7 +371,7 @@ final class DocumentPresentation {
           .grow(1)
           .minSize(0, 0)
           .child(documentTree
-              .view(zone, page.label(), page.treeMenu(), page.treeMenuItems())
+              .view(moments, page.label(), page.treeMenu(), page.treeMenuItems())
               .grow(1));
       return new View(body, footer);
     }
@@ -463,12 +462,12 @@ final class DocumentPresentation {
   /** Renders the active strategy, or Grid when the data is not a collection of documents. */
   View view(
       App<State> app,
-      ZoneId zone,
+      Cells.Moments moments,
       boolean ofDocuments,
       Supplier<GridView> gridSource,
       Supplier<DocumentPage> documentsSource) {
     Strategy active = ofDocuments ? strategy() : grid;
-    return active.render(app, zone, gridSource, documentsSource);
+    return active.render(app, moments, gridSource, documentsSource);
   }
 
   /** Rows or documents from first to last, counted from 1, as "Rows 201–223". */

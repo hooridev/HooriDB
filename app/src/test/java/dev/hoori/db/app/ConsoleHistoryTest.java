@@ -34,6 +34,7 @@ import dev.hoori.db.core.connection.SettingsStore;
 import dev.hoori.db.core.connection.StoredConsole;
 import dev.hoori.db.core.connection.WorkspaceStore;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.secret.Keyring;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -95,6 +96,34 @@ class ConsoleHistoryTest {
 
   List<StoredConsole> consoles() throws Exception {
     return new ConsoleStore(config()).load();
+  }
+
+  @Test
+  void aPasswordGivenAsAParameterIsTypedUnseenAndKeptAsTheTemplate() throws Exception {
+    var template = "ALTER ROLE shop PASSWORD :p";
+    var bound = "ALTER ROLE shop PASSWORD 's3cret'";
+    servers.statement(bound, List.of(new Result.Count(0)));
+    var app = k.console(SHOP);
+    c.run(
+        app,
+        type(template) + "key Enter control\nframe\nadvance 1\nframe\n"
+            + "press #param-p\nframe\ntype \"s3cret\"\nframe\nsnap typed\n");
+    var typed = c.tree("typed");
+    assertTrue(typed.contains("#param-p"), typed);
+    assertFalse(typed.contains("s3cret"), typed);
+    c.run(
+        app,
+        "press #parameters-run\nframe\nadvance 1\nframe\n" + SETTLE
+            + "press role=tab label=\"Messages\"\nframe\nsnap messages\n");
+    assertTrue(servers.calls.contains("run " + PG + " " + bound), servers.calls.toString());
+    var messages = c.tree("messages");
+    assertTrue(messages.contains(template), messages);
+    assertFalse(messages.contains("s3cret"), messages);
+    assertEquals(
+        List.of(template),
+        app.state().keeping.history.stream().map(HistoryEntry::statement).toList());
+    // Nor is it kept to fill in a later dialog, where it might stand in a field of plain text.
+    assertFalse(k.tab(app).lastParameters.containsKey("p"));
   }
 
   @Test
