@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 
 /**
@@ -286,9 +287,12 @@ public final class Checks {
     return prev[m];
   }
 
-  /** Whether the token at {@code i} is the dot of a two-part name, as {@code t.c}. */
+  /**
+   * Whether the token at {@code i} is the dot before the column of a name, as {@code t.c} or
+   * {@code s.t.c}.
+   */
   private static boolean qualifiedName(List<Tokens.Token> tokens, int i) {
-    if (!tokens.get(i).text().equals(".") || tokens.get(i).ident()) {
+    if (!dot(tokens.get(i))) {
       return false;
     }
     var left = tokens.get(i - 1);
@@ -296,11 +300,15 @@ public final class Checks {
     if (!left.name() || !right.name()) {
       return false;
     }
-    // Skip 3-part names (schema.table.col handled on the right dot; skip left dot) and function
-    // calls like pg_catalog.count().
-    if (i - 2 >= 0 && tokens.get(i - 2).text().equals(".") && !tokens.get(i - 2).ident()) {
+    // A schema's dot in s.t.c is none, nor are those of a name of four parts.
+    if (i >= 3 && dot(tokens.get(i - 2))) {
+      if (!tokens.get(i - 3).name() || i >= 4 && dot(tokens.get(i - 4))) {
+        return false;
+      }
+    } else if (i >= 2 && dot(tokens.get(i - 2))) {
       return false;
     }
+    // Nor that of a call like pg_catalog.count().
     if (i + 2 < tokens.size()) {
       var after = tokens.get(i + 2);
       return after.ident() || !after.text().equals(".") && !after.text().equals("(");
@@ -308,37 +316,53 @@ public final class Checks {
     return true;
   }
 
-  /** The table, not a CTE or derived table, whose member the name at {@code at} is, if any. */
-  private static Context.Reference memberOf(String sql, Provider provider, int at, boolean exact) {
-    var context = Context.at(sql, provider, at);
-    if (context.asked() != Context.Asked.MEMBER || context.path().size() != 1) {
-      return null;
-    }
-    var qual = context.path().getFirst();
-    var ref = resolveReference(context, qual, exact);
-    return ref == null || isVirtual(context, ref, exact) ? null : ref;
+  private static boolean dot(Tokens.Token token) {
+    return token.text().equals(".") && !token.ident();
   }
 
-  private static Context.Reference resolveReference(Context context, String qual, boolean exact) {
+  /**
+   * The table, not a CTE or derived table, whose member the name at {@code at} is, if any: not a
+   * table that a schema of the same name holds, as in {@code FROM orders.orders}.
+   */
+  private static Context.Reference memberOf(String sql, Provider provider, int at, boolean exact) {
+    var context = Context.at(sql, provider, at);
+    var path = context.path();
+    if (context.asked() != Context.Asked.MEMBER || path.isEmpty() || path.size() > 2) {
+      return null;
+    }
+    BiPredicate<String, String> same = (a, b) -> exact ? a.equals(b) : a.equalsIgnoreCase(b);
+    var ref = path.size() == 1
+        ? resolveReference(context, path.getFirst(), same)
+        : schemaTable(context, path, same);
+    if (ref == null || context.virtual(ref, same).isPresent()) {
+      return null;
+    }
+    var symbol = Context.symbol(sql, provider, at);
+    return symbol.isPresent() && symbol.get().table() ? null : ref;
+  }
+
+  private static Context.Reference resolveReference(
+      Context context, String qual, BiPredicate<String, String> same) {
     for (var ref : context.tables()) {
-      var target = ref.alias() != null ? ref.alias() : ref.name();
-      if (exact ? target.equals(qual) : target.equalsIgnoreCase(qual)) {
+      if (same.test(ref.alias() != null ? ref.alias() : ref.name(), qual)) {
         return ref;
       }
     }
     return null;
   }
 
-  private static boolean isVirtual(Context context, Context.Reference ref, boolean exact) {
-    if (ref.schema() != null) {
-      return false;
-    }
-    for (var v : context.virtuals()) {
-      if (exact ? v.name().equals(ref.name()) : v.name().equalsIgnoreCase(ref.name())) {
-        return true;
+  // The table that a name of a schema and a table refers to: one named so without an alias.
+  private static Context.Reference schemaTable(
+      Context context, List<String> path, BiPredicate<String, String> same) {
+    for (var ref : context.tables()) {
+      if (ref.alias() == null
+          && ref.schema() != null
+          && same.test(ref.schema(), path.getFirst())
+          && same.test(ref.name(), path.getLast())) {
+        return ref;
       }
     }
-    return false;
+    return null;
   }
 
   private static String unquote(String raw, boolean folds) {

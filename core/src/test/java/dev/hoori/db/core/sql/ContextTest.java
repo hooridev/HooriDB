@@ -197,7 +197,8 @@ class ContextTest {
     assertEquals(List.of("o"), cte.path());
     assertEquals(List.of(ref(null, "orders", "o")), cte.tables());
     assertEquals(
-        List.of(new Context.Virtual("orders", List.of("cte_only"), List.of())), cte.virtuals());
+        List.of(new Context.Virtual("orders", List.of("cte_only"), List.of(), false, true)),
+        cte.virtuals());
 
     // An outer query ignores inner subquery aliases, while a subquery sees its own and outer
     // tables.
@@ -218,22 +219,153 @@ class ContextTest {
     assertEquals(Asked.MEMBER, derived.asked());
     assertEquals(List.of("s"), derived.path());
     assertEquals(
-        List.of(new Context.Virtual("s", List.of("id", "rev"), List.of())), derived.virtuals());
+        List.of(new Context.Virtual("s", List.of("id", "rev"), List.of(), true, true)),
+        derived.virtuals());
 
     // CTEs with SELECT * retain wildcard references to their source tables.
     var wildcardCte = at(
         "WITH recent AS (SELECT * FROM orders WHERE total > 10) SELECT r.| FROM recent r",
         POSTGRESQL);
     assertEquals(
-        List.of(new Context.Virtual("recent", List.of(), List.of(ref(null, "orders", null)))),
+        List.of(new Context.Virtual(
+            "recent", List.of(), List.of(ref(null, "orders", null)), false, true)),
         wildcardCte.virtuals());
 
     // Explicit CTE column lists override SELECT projection names.
     var explicitCols =
         at("WITH totals(cid, amt) AS (SELECT 1, 2) SELECT t.| FROM totals t", POSTGRESQL);
     assertEquals(
-        List.of(new Context.Virtual("totals", List.of("cid", "amt"), List.of())),
+        List.of(new Context.Virtual("totals", List.of("cid", "amt"), List.of(), false, true)),
         explicitCols.virtuals());
+  }
+
+  @Test
+  void starsAndNamesFindTheSourceTheyMean() {
+    // A later CTE's star over an earlier CTE takes its columns, which shadows the table orders, in
+    // the order of its list; a CTE's own name in its body is still the table.
+    var later = at(
+        "WITH orders AS (SELECT 1 AS cte_only), later AS (SELECT 2 AS extra, * FROM orders)"
+            + " SELECT l.| FROM later l",
+        POSTGRESQL);
+    assertEquals(
+        new Context.Virtual("later", List.of("extra", "cte_only"), List.of(), false, true),
+        later.virtuals().getFirst());
+    assertEquals(
+        List.of(new Context.Virtual(
+            "orders", List.of(), List.of(ref(null, "orders", null)), false, true)),
+        at("WITH orders AS (SELECT * FROM orders) SELECT o.| FROM orders o", POSTGRESQL)
+            .virtuals());
+    // CTE names and a star's qualifier compare as the server compares them.
+    assertEquals(
+        List.of(ref(null, "orders", null)),
+        at(
+                "WITH \"Orders\" AS (SELECT 1 AS fake), x AS (SELECT * FROM orders)"
+                    + " SELECT x.| FROM x",
+                POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .wildcards());
+    assertEquals(
+        List.of("fake"),
+        at(
+                "WITH Orders AS (SELECT 1 AS fake), x AS (SELECT * FROM orders) SELECT x.| FROM x",
+                MYSQL)
+            .virtuals()
+            .getFirst()
+            .columns());
+    assertEquals(
+        List.of(ref(null, "orders", "a")),
+        at("WITH x AS (SELECT a.* FROM orders a, customers \"A\") SELECT x.| FROM x", POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .wildcards());
+    // A star twice over a CTE that does the same keeps each table once, not twice as many.
+    var chain = new StringBuilder("WITH c0 AS (SELECT * FROM orders)");
+    for (int i = 1; i <= 40; i++) {
+      chain
+          .append(", c")
+          .append(i)
+          .append(" AS (SELECT *, * FROM c")
+          .append(i - 1)
+          .append(')');
+    }
+    var last = at(chain + " SELECT c40.| FROM c40", POSTGRESQL).virtuals().getFirst();
+    assertEquals(List.of(ref(null, "orders", null)), last.wildcards());
+    assertEquals(false, last.ordered());
+    // Only a UNION's first arm names its columns.
+    assertEquals(
+        List.of(new Context.Virtual("x", List.of(), List.of(ref(null, "a", null)), false, true)),
+        at("WITH x AS (SELECT * FROM a UNION ALL SELECT * FROM b) SELECT x.| FROM x", POSTGRESQL)
+            .virtuals());
+
+    // A star over a join's merged columns, or a list with an item of no name or two of one name,
+    // does not give the columns in their order.
+    assertEquals(
+        false,
+        at(
+                "WITH a(total, id) AS (SELECT 1, 2), b(id) AS (SELECT 2),"
+                    + " x AS (SELECT * FROM a JOIN b USING (id)) SELECT x.| FROM x",
+                POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .ordered());
+    var unnamed = at("WITH x AS (SELECT 1 + 1, 2 AS id) SELECT x.| FROM x", POSTGRESQL);
+    assertEquals(
+        new Context.Virtual("x", List.of("id"), List.of(), false, false),
+        unnamed.virtuals().getFirst());
+    // A CTE's body sees the CTEs of its own WITH first, and a recursive one its first arm's.
+    assertEquals(
+        List.of("new_id"),
+        at(
+                "WITH x(old_id) AS (SELECT 1), y AS (WITH x(new_id) AS (SELECT 2) SELECT * FROM x)"
+                    + " SELECT y.| FROM y",
+                POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .columns());
+    var recursive = at(
+        "WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT r.| + 1 FROM r) SELECT * FROM r",
+        POSTGRESQL);
+    assertEquals(
+        List.of("n"),
+        recursive.virtual(ref(null, "r", null), String::equals).orElseThrow().columns());
+
+    // A bare star in a subquery, a CTE's body or an arm of a UNION takes the tables of its own
+    // query alone.
+    assertEquals(
+        List.of(ref(null, "a", null)),
+        at("WITH x AS (SELECT *| FROM a UNION ALL SELECT * FROM b) SELECT * FROM x", POSTGRESQL)
+            .own());
+    assertEquals(
+        List.of(ref(null, "b", null)),
+        at("SELECT * FROM a UNION SELECT *| FROM b", POSTGRESQL).own());
+    var sub = at("SELECT * FROM orders o WHERE EXISTS (SELECT *| FROM items i)", POSTGRESQL);
+    assertEquals(List.of(ref(null, "items", "i"), ref(null, "orders", "o")), sub.tables());
+    assertEquals(List.of(ref(null, "items", "i")), sub.own());
+    assertEquals(
+        List.of(ref(null, "a", null)),
+        at("WITH x AS (SELECT *| FROM a) SELECT * FROM x", POSTGRESQL).own());
+
+    // A derived table is the source of its own FROM item alone, not of a table of its name.
+    var derived = at("SELECT o.| FROM orders o, (SELECT 1 AS fake) orders", POSTGRESQL);
+    assertEquals(Optional.empty(), derived.virtual(ref(null, "orders", "o"), String::equals));
+    assertEquals(
+        List.of("fake"),
+        derived.virtual(ref(null, "orders", null), String::equals).orElseThrow().columns());
+    var cte = at("WITH orders AS (SELECT 1 AS c) SELECT o.| FROM orders o", POSTGRESQL);
+    assertEquals(
+        List.of("c"),
+        cte.virtual(ref(null, "orders", "o"), String::equals).orElseThrow().columns());
+    assertEquals(Optional.empty(), cte.virtual(ref("public", "orders", "o"), String::equals));
+
+    // A nested CTE shadows an outer one of its name.
+    var nested = at(
+        "WITH x(outer_id) AS (SELECT 1) SELECT EXISTS (WITH x(inner_id) AS (SELECT 2)"
+            + " SELECT x.| FROM x)",
+        POSTGRESQL);
+    assertEquals(
+        List.of("inner_id"),
+        nested.virtual(ref(null, "x", null), String::equals).orElseThrow().columns());
 
     // Keywords, plain tables and parenthesized IN lists still work.
     assertEquals(
@@ -536,7 +668,7 @@ class ContextTest {
                 MYSQL)
             .selectAliases());
     assertEquals(
-        List.of(new Context.Virtual("x", List.of("second_total"), List.of())),
+        List.of(new Context.Virtual("x", List.of("second_total"), List.of(), false, true)),
         at(
                 "WITH x AS (SELECT NTH_VALUE(total, 2) FROM FIRST OVER (ORDER BY id) AS"
                     + " second_total FROM orders) SELECT * FROM x WHERE |",
