@@ -673,7 +673,10 @@ public final class Script {
 
   private static Request aggregate(Call c) throws SyntaxException {
     var command = aggregation(c.on(), pipeline(c.args(), c.method(), c.r()));
-    if (c.has(1) && c.args().get(1) instanceof Document options) {
+    // Options only after an array: aggregate({ … }, { … }) takes its arguments as stages.
+    if (c.has(1)
+        && c.args().get(0) instanceof List<?>
+        && c.args().get(1) instanceof Document options) {
       command = merged(command, notReplacing(options, command, c.method(), c.at(1)));
     }
     return aggregate(c.r(), command);

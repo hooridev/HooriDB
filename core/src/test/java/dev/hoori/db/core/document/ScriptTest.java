@@ -438,12 +438,12 @@ class ScriptTest {
   @Test
   void stagesAsArgumentsAndAnAggregationOfTheDatabaseAreCutToo() {
     var arguments = "db.a.aggregate({ $match: {} }, { $skip: 1 }, { $limit: 2 })";
+    var stage = Script.Parsed.of(arguments).upTo(arguments.indexOf("$skip")).orElseThrow();
+    assertEquals("db.a.aggregate({ $match: {} }, { $skip: 1 })", stage.statement());
+    // Its second argument is a stage, not options of the command.
     assertEquals(
-        "db.a.aggregate({ $match: {} }, { $skip: 1 })",
-        Script.Parsed.of(arguments)
-            .upTo(arguments.indexOf("$skip"))
-            .orElseThrow()
-            .statement());
+        List.of("aggregate", "pipeline", "cursor"), stage.request().command().names());
+    assertEquals(2, stages(Optional.of(stage)));
     var database = "db.aggregate([{ $currentOp: {} }, { $match: {} }], { maxTimeMS: 5 })";
     var cut = Script.Parsed.of(database).upTo(database.indexOf("$currentOp")).orElseThrow();
     assertEquals("db.aggregate([{ $currentOp: {} }], { maxTimeMS: 5 })", cut.statement());
