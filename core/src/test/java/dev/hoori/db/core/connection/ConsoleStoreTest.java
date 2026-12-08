@@ -51,7 +51,8 @@ class ConsoleStoreTest {
     assertEquals(list, store.load());
     var json = Files.readString(folder.resolve(ConsoleStore.FILE));
     assertEquals(4, json.split("\"group\"", -1).length, "the first group is not written: " + json);
-    assertThrows(IllegalArgumentException.class, () -> CONSOLES.getFirst().inGroup(-1));
+    var first = CONSOLES.getFirst();
+    assertThrows(IllegalArgumentException.class, () -> first.inGroup(-1));
     Files.writeString(
         folder.resolve(ConsoleStore.FILE),
         json.replaceFirst("\"group\"\\s*:\\s*1", "\"group\" : -1"));

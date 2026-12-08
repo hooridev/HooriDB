@@ -1530,7 +1530,7 @@ final class Frame {
     if (node instanceof Node.OfTable table && s.catalog.connected(table.id())) {
       s.catalog.reveal(s, table, null);
     } else {
-      var at = node instanceof Node.OfTable(var id, var _) ? new Node.Connection(id) : node;
+      var at = node instanceof Node.OfTable ? new Node.Connection(node.id()) : node;
       for (var folder : s.workspace().path(at.id())) {
         s.openFolder(folder.id(), true);
       }

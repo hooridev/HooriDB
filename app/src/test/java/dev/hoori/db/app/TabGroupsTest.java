@@ -112,10 +112,16 @@ class TabGroupsTest {
   void revealInWorkspaceSelectsTheConnectionOfATab() throws Exception {
     var app = k.console(SHOP);
     app.state().selected = null;
-    c.run(
-        app,
-        "press role=tab label=\"shop-prod: shop\" right\nframe\nadvance 1\nframe\n"
-            + "press role=menuitem label=\"Reveal in Workspace\"\nframe\nadvance 1\nframe\n");
+    c.run(app, """
+        press role=tab label="shop-prod: shop" right
+        frame
+        advance 1
+        frame
+        press role=menuitem label="Reveal in Workspace"
+        frame
+        advance 1
+        frame
+        """);
     assertEquals(new Node.Connection(SHOP.id()), app.state().selected);
   }
 
