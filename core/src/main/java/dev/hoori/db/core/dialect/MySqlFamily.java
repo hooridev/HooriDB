@@ -18,6 +18,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -27,6 +28,7 @@ import java.util.Set;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 
 /** What MariaDB and MySQL do alike; their drivers differ. */
 abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
@@ -819,16 +821,65 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     private final Set<String> offered;
     private final List<String> executableComments;
     private final List<String> castTypes;
+    private final UnaryOperator<List<String>> valuesColumns;
 
     Syntax(
         Set<String> reserved,
         Set<String> offered,
         List<String> executableComments,
-        List<String> castTypes) {
+        List<String> castTypes,
+        UnaryOperator<List<String>> valuesColumns) {
       this.reserved = reserved;
       this.offered = offered;
       this.executableComments = executableComments;
       this.castTypes = castTypes;
+      this.valuesColumns = valuesColumns;
+    }
+
+    // MySQL's names of a VALUES list's columns: column_0, column_1 and so on.
+    static List<String> numbered(List<String> firstRow) {
+      return IntStream.range(0, firstRow.size()).mapToObj(n -> "column_" + n).toList();
+    }
+
+    // MariaDB's: each its first row's value as written, a string's without its quotes, as a
+    // SELECT item without an alias is named; none where a string is of another form.
+    static List<String> byValue(List<String> firstRow) {
+      var names = new ArrayList<String>();
+      for (var value : firstRow) {
+        var name = valueName(value);
+        if (name == null) {
+          return List.of();
+        }
+        names.add(name);
+      }
+      return names;
+    }
+
+    // A value's name, or null for a string that the server names otherwise: one with a backslash,
+    // joined to another or after a prefix, as 'a' 'b', N'a' and _utf8mb4'a'.
+    private static String valueName(String value) {
+      int at = firstQuote(value);
+      if (at < 0) {
+        return value;
+      }
+      if (at > 0) {
+        char before = value.charAt(at - 1);
+        return Character.isLetterOrDigit(before) || before == '_' ? null : value;
+      }
+      var quote = value.substring(0, 1);
+      if (value.length() < 2 || !value.endsWith(quote)) {
+        return null;
+      }
+      var inner = value.substring(1, value.length() - 1);
+      boolean plain =
+          inner.indexOf('\\') < 0 && inner.replace(quote + quote, "").indexOf(quote.charAt(0)) < 0;
+      return plain ? inner.replace(quote + quote, quote) : null;
+    }
+
+    private static int firstQuote(String value) {
+      int single = value.indexOf('\'');
+      int dual = value.indexOf('"');
+      return single < 0 || dual >= 0 && dual < single ? dual : single;
     }
 
     @Override
@@ -1001,6 +1052,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     @Override
     public boolean caseSensitiveNames() {
       return false;
+    }
+
+    @Override
+    public List<String> valuesColumns(List<String> firstRow) {
+      return valuesColumns.apply(firstRow);
     }
 
     @Override

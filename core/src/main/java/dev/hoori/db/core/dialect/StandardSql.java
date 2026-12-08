@@ -114,6 +114,12 @@ final class StandardSql implements SyntaxDialect {
     return false;
   }
 
+  // The standard leaves them to each server.
+  @Override
+  public List<String> valuesColumns(List<String> firstRow) {
+    return List.of();
+  }
+
   @Override
   public Set<String> reservedWords() {
     return Kept.RESERVED;
