@@ -236,25 +236,36 @@ public final class Shell {
 
   /** Reads one value, and nothing but space and comments around it. */
   public static Object parse(String text) throws SyntaxException {
-    var reader = new Reader(text, 0);
+    return alone(new Reader(text, 0));
+  }
+
+  /** Reads a document, and nothing but space and comments around it. */
+  public static Document document(String text) throws SyntaxException {
+    return document(text, null);
+  }
+
+  /**
+   * Reads a document as {@link #document(String)} does, where a date without an argument, as
+   * {@code ISODate()} or {@code new Date()}, is the instant given, or the moment of reading where
+   * that is null.
+   */
+  public static Document document(String text, Instant now) throws SyntaxException {
+    var reader = new Reader(text, 0, now);
+    reader.space();
+    int at = reader.at;
+    if (!(alone(reader) instanceof Document d)) {
+      throw new SyntaxException("A document in braces is needed: { … }", at);
+    }
+    return d;
+  }
+
+  private static Object alone(Reader reader) throws SyntaxException {
     var value = reader.value();
     reader.space();
     if (!reader.end()) {
       throw reader.error("Nothing more was expected here");
     }
     return value;
-  }
-
-  /** Reads a document, and nothing but space and comments around it. */
-  public static Document document(String text) throws SyntaxException {
-    var reader = new Reader(text, 0);
-    reader.space();
-    int at = reader.at;
-    var value = parse(text);
-    if (!(value instanceof Document d)) {
-      throw new SyntaxException("A document in braces is needed: { … }", at);
-    }
-    return d;
   }
 
   /** Reads the values of a text, one after another. Used by {@link Script}. */
@@ -266,10 +277,16 @@ public final class Shell {
     final String text;
     int at;
     private int nesting;
+    private final Instant now; // what a date without an argument is, or null for the moment
 
     Reader(String text, int at) {
+      this(text, at, null);
+    }
+
+    Reader(String text, int at, Instant now) {
       this.text = text;
       this.at = at;
+      this.now = now;
     }
 
     boolean end() {
@@ -679,6 +696,9 @@ public final class Shell {
       if (constructor == null) {
         throw new SyntaxException("Unknown name " + type + ": a value is needed here", start);
       }
+      if (args.isEmpty() && constructor.maker() == DATE) {
+        return now == null ? Instant.now() : now;
+      }
       try {
         return constructor.maker().make(args);
       } catch (IllegalArgumentException | DateTimeParseException e) {
@@ -738,6 +758,9 @@ public final class Shell {
      */
     record Constructor(Maker maker, boolean offered) {}
 
+    /** Makes a date of its argument; without one, the reader gives its now. */
+    private static final Maker DATE = args -> instant(args.getFirst());
+
     /** The constructors of values, by their names. */
     static final Map<String, Constructor> MAKERS = makers();
 
@@ -748,7 +771,6 @@ public final class Shell {
 
     private static Map<String, Constructor> makers() {
       var makers = new TreeMap<String, Constructor>();
-      Maker date = args -> args.isEmpty() ? Instant.now() : instant(args.getFirst());
       Maker whole = args -> Long.parseLong(digits(args));
       Maker integer = args -> Integer.parseInt(digits(args));
       Maker decimal = args -> new Bson.Decimal128(digits(args));
@@ -760,8 +782,8 @@ public final class Shell {
           "ObjectId",
           true,
           args -> args.isEmpty() ? Bson.ObjectId.next() : Bson.ObjectId.of(text(args, 0)));
-      put(makers, "ISODate", true, date);
-      put(makers, "Date", false, date);
+      put(makers, "ISODate", true, DATE);
+      put(makers, "Date", false, DATE);
       put(makers, "NumberLong", true, whole);
       put(makers, "Long", false, whole);
       put(makers, "NumberInt", true, integer);

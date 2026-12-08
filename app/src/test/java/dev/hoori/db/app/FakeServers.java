@@ -226,6 +226,7 @@ final class FakeServers implements Servers {
   final List<String> interrupted = new CopyOnWriteArrayList<>();
   final List<String> failed = new CopyOnWriteArrayList<>(); // the calls that failed as set
   final List<Duration> timeouts = new CopyOnWriteArrayList<>(); // the timeouts given to open
+  final List<Document> filtered = new CopyOnWriteArrayList<>(); // documents' Filters as read
   volatile boolean overlapped; // two calls ran at once on one connection
   volatile boolean dead; // a gate ignores interrupts, as a server that no longer answers
   private final Map<String, Long> counts = new ConcurrentHashMap<>();
@@ -1449,7 +1450,7 @@ final class FakeServers implements Servers {
         return;
       }
       if (made.provider().keepsDocuments()) {
-        Servers.Documents.parse(filter);
+        filtered.add(Servers.Documents.parse(filter).filter());
         return;
       }
       Rows.check(made.provider(), filter, readOnly);

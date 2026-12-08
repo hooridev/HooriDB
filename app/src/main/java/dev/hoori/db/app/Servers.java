@@ -75,6 +75,7 @@ import java.io.IOException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -702,20 +703,25 @@ interface Servers {
     /** Parsed filter and sort documents of a {@link Rows.Filter}. */
     record Parsed(Document filter, Document sort) {}
 
-    /** Parses the filter and sort documents, refusing invalid syntax before anything is sent. */
+    /**
+     * Parses the filter and sort documents, refusing invalid syntax before anything is sent; a date
+     * without an argument is the filter's now.
+     */
     static Parsed parse(Rows.Filter filter) throws QueryException {
       if (filter == null || filter.empty()) {
         return new Parsed(Document.EMPTY, Document.EMPTY);
       }
-      return new Parsed(document(filter.where(), "Filter"), document(filter.order(), "Sort"));
+      return new Parsed(
+          document(filter.where(), "Filter", filter.now()),
+          document(filter.order(), "Sort", filter.now()));
     }
 
-    private static Document document(String text, String field) throws QueryException {
+    private static Document document(String text, String field, Instant now) throws QueryException {
       if (text == null || text.isBlank()) {
         return Document.EMPTY;
       }
       try {
-        return Shell.document(text);
+        return Shell.document(text, now);
       } catch (SyntaxException e) {
         throw QueryException.of(
             QueryException.Failure.CLAUSE_REFUSED, field + ": " + e.getMessage());

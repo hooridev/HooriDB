@@ -133,6 +133,21 @@ class ShellTest {
   }
 
   @Test
+  void aDateWithoutArgumentIsTheNowGiven() throws Exception {
+    var now = Instant.parse("2026-11-24T10:57:08.123Z");
+    var text = "{ t: { $lt: ISODate() }, u: new Date(), v: ISODate('2024-01-02') }";
+    var expected = Document.of(
+        "t", Document.of("$lt", now), "u", now, "v", Instant.parse("2024-01-02T00:00:00Z"));
+    assertEquals(expected, Shell.document(text, now));
+    assertEquals(expected, Shell.document(text, now));
+
+    long before = Instant.now().toEpochMilli();
+    var read = Shell.document("{ u: new Date() }");
+    long at = assertInstanceOf(Instant.class, read.get("u")).toEpochMilli();
+    assertTrue(before <= at && at <= Instant.now().toEpochMilli(), read.toString());
+  }
+
+  @Test
   void anArrayIsCopiedWholeAndHoldsOnlyValuesOfDocuments() {
     var inner = new java.util.ArrayList<Object>(List.of(1));
     var outer = new java.util.ArrayList<Object>(List.of(inner));
