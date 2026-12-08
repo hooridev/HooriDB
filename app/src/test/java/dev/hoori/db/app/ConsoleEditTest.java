@@ -460,13 +460,20 @@ class ConsoleEditTest {
     assertFalse(Cells.parse(field, column, "2026-11-01 01:30:00", null, york).valid());
     // A time without an offset is staged with the one it has now, so another zone keeps it.
     var parsed = Cells.parse(field, column, "2026-01-15 12:00:00", null, york);
-    var staged = ResultEdits.staged(field, parsed.value(), null, "2026-01-15 12:00:00", york);
+    var staged = ResultEdits.staged(
+        field, parsed.value(), null, "2026-01-15 12:00:00", new Cells.Moments(york, false));
     var again = Cells.parse(field, column, staged, null, java.time.ZoneOffset.UTC);
     assertEquals(parsed.value(), again.value(), staged);
     // With the offset's minutes, which the grid's editor takes back (rethinkj/ui#510).
     assertEquals("2026-01-15 12:00:00-05:00", staged);
-    var utc = ResultEdits.staged(field, parsed.value(), null, "x", java.time.ZoneOffset.UTC);
+    var utc = ResultEdits.staged(
+        field, parsed.value(), null, "x", new Cells.Moments(java.time.ZoneOffset.UTC, false));
     assertEquals("2026-01-15 17:00:00+00:00", utc);
+    // In database time too, as the server gave no text of it.
+    assertEquals(
+        staged,
+        ResultEdits.staged(
+            field, parsed.value(), null, "2026-01-15 12:00:00", new Cells.Moments(york, true)));
   }
 
   @Test
@@ -479,9 +486,15 @@ class ConsoleEditTest {
         2026, 1, 15, 22, 30, 0, 0, java.time.ZoneOffset.ofHoursMinutes(5, 30));
     var parsed = Cells.parse(field, column, "2026-01-15 12:00:00", read, york);
     assertSame(read, parsed.value());
+    var local = new Cells.Moments(york, false);
     assertEquals(
-        Cells.cell(read, york),
-        ResultEdits.staged(field, parsed.value(), read, "2026-01-15 12:00:00", york));
+        Cells.cell(read, local),
+        ResultEdits.staged(field, parsed.value(), read, "2026-01-15 12:00:00", local));
+    // In database time, as the cell shows it: the server's text.
+    var database = new Cells.Moments(york, true);
+    assertEquals(
+        "2026-01-15 22:30:00+05:30",
+        ResultEdits.staged(field, parsed.value(), read, "2026-01-15 12:00:00", database));
     // Another moment is one of its own.
     var other = Cells.parse(field, column, "2026-01-15 12:00:01", read, york);
     assertFalse(read.isEqual((java.time.OffsetDateTime) other.value()));

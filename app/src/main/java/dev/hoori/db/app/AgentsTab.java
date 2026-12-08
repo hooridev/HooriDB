@@ -832,7 +832,11 @@ final class AgentsTab implements Tab {
       for (int c = 0; c < data.fields.size(); c++) {
         int colIdx = c;
         columns.add(Cells.column(
-            data.fields.get(c), data.widths, c, row -> data.rows.get(row).get(colIdx), s.zone));
+            data.fields.get(c),
+            data.widths,
+            c,
+            row -> data.rows.get(row).get(colIdx),
+            Cells.Moments.of(s)));
       }
       var options = DataGrid.options()
           .select(data.selection)
