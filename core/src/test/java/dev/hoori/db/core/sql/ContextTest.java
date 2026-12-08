@@ -443,6 +443,20 @@ class ContextTest {
         .virtuals()
         .getFirst()
         .ordered());
+    // So does one of the query itself, not one of a query within it.
+    assertTrue(
+        at("SELECT *| FROM orders CROSS JOIN (SELECT 2 AS b)", POSTGRESQL).unnamed());
+    assertFalse(
+        at("SELECT *| FROM orders CROSS JOIN (SELECT 2 AS b) d", POSTGRESQL).unnamed());
+    assertFalse(at("SELECT * FROM (SELECT *| FROM orders) d CROSS JOIN (SELECT 2 AS b)", POSTGRESQL)
+        .unnamed());
+    // A star beside other items keeps the first columns its source renames, in no order.
+    assertEquals(
+        new Context.Virtual(
+            "x", List.of("k", "order_no"), List.of(ref(null, "orders", null)), false, false, 1),
+        at("WITH x AS (SELECT 1 AS k, * FROM orders AS o(order_no)) SELECT x.| FROM x", POSTGRESQL)
+            .virtuals()
+            .getFirst());
   }
 
   @Test

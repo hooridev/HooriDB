@@ -45,6 +45,8 @@ import java.util.function.Function;
  * @param bare whether a column at the caret goes in without its table, as SQL wants it in the list
  *     of a join's {@code USING} or of {@code ON CONFLICT}, and in a target of {@code UPDATE}'s
  *     {@code SET} where the server takes no table there
+ * @param unnamed whether the caret's query scope reads a subquery without an alias, as PostgreSQL
+ *     16 allows, whose columns a bare star takes beside those of {@code own}
  */
 public record Context(
     Asked asked,
@@ -58,7 +60,8 @@ public record Context(
     List<Virtual> virtuals,
     Set<String> usedColumns,
     List<String> selectAliases,
-    boolean bare) {
+    boolean bare,
+    boolean unnamed) {
 
   /** What kind of name fits at the caret. */
   public enum Asked {
@@ -237,6 +240,7 @@ public record Context(
       List.of(),
       Set.of(),
       List.of(),
+      false,
       false);
 
   /**
@@ -294,7 +298,8 @@ public record Context(
           resolved.virtuals,
           clauseInfo.usedColumns,
           aliases,
-          bare);
+          bare,
+          resolved.unnamed);
     }
     var asked = asked(tokens, syntax, n, resolved.joinOn && free(statement, tokens, at));
     return new Context(
@@ -309,7 +314,8 @@ public record Context(
         resolved.virtuals,
         clauseInfo.usedColumns,
         aliases,
-        bare);
+        bare,
+        resolved.unnamed);
   }
 
   private static boolean aliasClause(Clause clause, SyntaxDialect syntax) {
@@ -504,7 +510,8 @@ public record Context(
       List<Reference> left,
       List<Reference> parenthesized,
       List<Virtual> virtuals,
-      boolean joinOn) {}
+      boolean joinOn,
+      boolean unnamed) {}
 
   private static Resolved resolveScope(
       List<Token> tokens, SyntaxDialect syntax, Set<Integer> tableTokens, int cursor, int skip) {
@@ -624,7 +631,8 @@ public record Context(
         scan.left,
         scan.parenthesized,
         List.copyOf(virtuals),
-        scan.joinOn);
+        scan.joinOn,
+        anonymous(tokens, reserved, queryStart, end));
   }
 
   // What a CTE's body sees: the CTEs before it, and itself where they are recursive, with the
@@ -818,7 +826,7 @@ public record Context(
     // A subquery without an alias, as PostgreSQL 16 allows, gives a bare star columns unknown.
     boolean anonymous = stars && anonymous(tokens, reserved, start, end);
     var lone = lone(items, inner, sources, seen, anonymous);
-    if (lone != null) {
+    if (lone != null && items.size() == 1) {
       // A star alone over one derived source takes it whole, the columns it renames too.
       return new Virtual(
           name, lone.columns(), lone.wildcards(), derived, lone.ordered(), lone.renames());
@@ -834,20 +842,24 @@ public record Context(
         ordered &= item.name() != null && columns.add(item.name());
       }
     }
-    return new Virtual(name, List.copyOf(columns), List.copyOf(wildcards), derived, ordered);
+    // The table under the only star keeps the first columns that its source renames.
+    int renames = lone == null ? 0 : lone.renames();
+    return new Virtual(
+        name, List.copyOf(columns), List.copyOf(wildcards), derived, ordered, renames);
   }
 
-  // The derived source that a SELECT's only item, a star, covers alone, else null.
+  // The derived source or CTE that a SELECT's only star covers alone, else null.
   private static Virtual lone(
       List<Projected> items,
       List<Reference> inner,
       List<Virtual> sources,
       Ctes visible,
       boolean anonymous) {
-    if (items.size() != 1 || !items.getFirst().star()) {
+    var stars = items.stream().filter(Projected::star).toList();
+    if (stars.size() != 1) {
       return null;
     }
-    var qualifier = items.getFirst().name();
+    var qualifier = stars.getFirst().name();
     if (qualifier == null && anonymous) {
       return null;
     }

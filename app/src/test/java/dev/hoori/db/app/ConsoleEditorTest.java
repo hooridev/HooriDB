@@ -1792,6 +1792,17 @@ class ConsoleEditorTest {
         "x.*",
         "WITH x AS (SELECT * FROM orders AS o(order_no))"
             + " SELECT x.order_no, x.customer_id, x.placed_at, x.total FROM x");
+    // Beside other items, the star's renamed columns go by their new names alone.
+    var beside = "WITH x AS (SELECT 1 AS k, * FROM orders AS o(order_no)) SELECT x. FROM x";
+    console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(beside) + "frame\n");
+    caretAfter(app, beside, "SELECT x.");
+    console.c.run(app, "frame\n" + COMPLETE + "snap beside\n");
+    assertEquals(
+        List.of("customer_id", "k", "order_no", "placed_at", "total"),
+        options(console.c.tree("beside")).stream().sorted().toList());
+    // A bare star that also takes a subquery without an alias does not expand.
+    assertEquals(
+        List.of(), expansions(app, "SELECT * FROM orders CROSS JOIN (SELECT 2 AS b)", "SELECT *"));
     var join = "SELECT * FROM orders AS o(order_no) JOIN ";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(join) + "frame\n");
     caretAfter(app, join, join);

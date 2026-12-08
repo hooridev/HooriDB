@@ -243,7 +243,8 @@ record SqlCompletion() implements Suggestions.Strategy {
     // a qualified one the innermost source of its name.
     var refs = qualName == null ? context.own() : innermost(known, context.tables(), qualName);
     boolean multi = refs.size() > 1;
-    if (qualName == null && joinsShared(statement, multi)) {
+    // Nor one that also takes the columns of a subquery without an alias, which it cannot name.
+    if (qualName == null && (context.unnamed() || joinsShared(statement, multi))) {
       return;
     }
     var expanded = expandedColumns(known, context, refs, qualName, multi);
