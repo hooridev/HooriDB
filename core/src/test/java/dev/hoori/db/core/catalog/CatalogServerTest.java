@@ -1250,7 +1250,8 @@ class CatalogServerTest {
         var recorded = new CopyOnWriteArrayList<Sent>();
         var batchedColumns = Journal.recording(
             recorded::add, () -> Catalog.columns(connection, provider, container, tables));
-        assertEquals(1, recorded.size(), recorded.toString());
+        // MariaDB and MySQL read the indexes too, which tell a key that privileges cut short.
+        assertEquals(provider == Provider.POSTGRESQL ? 1 : 2, recorded.size(), recorded.toString());
 
         recorded.clear();
         var batchedKeys = Journal.recording(

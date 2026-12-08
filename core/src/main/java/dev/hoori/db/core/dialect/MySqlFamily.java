@@ -763,6 +763,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     public boolean restrictIsNoAction() {
       return true;
     }
+
+    @Override
+    public boolean listsPrivilegedColumnsOnly() {
+      return true;
+    }
   }
 
   // Their lexical rules alike, with each one's key words and kinds of executable comments.

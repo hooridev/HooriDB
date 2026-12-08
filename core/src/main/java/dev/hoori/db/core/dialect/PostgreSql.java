@@ -643,6 +643,12 @@ public final class PostgreSql implements Dialect {
       return false;
     }
 
+    // pg_attribute lists every column, whatever the user's privileges.
+    @Override
+    public boolean listsPrivilegedColumnsOnly() {
+      return false;
+    }
+
     @Override
     public String shortType(String type) {
       if (type == null || type.isEmpty()) {
