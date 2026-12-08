@@ -19,6 +19,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.OptionalLong;
 import java.util.TimeZone;
 import java.util.stream.Collectors;
@@ -84,6 +85,9 @@ class RowReaderServerTest {
             expected = expected instanceof String
                 ? expected
                 : LocalDateTime.of(2024, 3, 31, 7, 30, 0, 123_000_000);
+          } else if (!pg && typed.type().equals("float")) {
+            // The server's text of six digits is all a statement's result has.
+            expected = Float.valueOf(String.format(Locale.ROOT, "%.6g", expected));
           }
           assertEquals(expectedKind, query.fields().get(i + 1).kind(), label);
           var value = query.rows().getFirst().get(i + 1);

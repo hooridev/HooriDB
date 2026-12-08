@@ -997,15 +997,15 @@ public final class Rows {
   }
 
   // A value of a kind's Java type as the servers write it, which they read back as that value: a
-  // moment in UTC, with its offset; with eras, a year before the common era as PostgreSQL writes
-  // it, the year 0 as 1 BC.
+  // float as named() says, a moment in UTC, with its offset; with eras, a year before the common
+  // era as PostgreSQL writes it, the year 0 as 1 BC.
   static String text(Object value, boolean eras) {
     return switch (value) {
       case String text -> text;
       case Long number -> number.toString();
       case BigInteger number -> number.toString();
       case BigDecimal number -> number.toPlainString();
-      case Float number -> number.toString();
+      case Float number -> Double.toString(named(number));
       case Double number -> number.toString();
       case Boolean truth -> truth.toString();
       case LocalDate date -> date(date, eras) + era(date, eras);
@@ -1019,6 +1019,14 @@ public final class Rows {
         throw new IllegalArgumentException(
             "A value of " + value.getClass().getName() + " cannot be written");
     };
+  }
+
+  // The double of the float's shortest text, which names it also to a server that reads a number
+  // as a double and rounds that to a float, as MariaDB and MySQL do, but where that double rounds
+  // to the next float, as 7.038531E-26's does: then the float itself.
+  static double named(Float number) {
+    var shortest = Double.parseDouble(number.toString());
+    return (float) shortest == number ? shortest : number;
   }
 
   private static String dateTime(LocalDateTime moment, boolean eras, String offset) {

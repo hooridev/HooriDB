@@ -252,6 +252,11 @@ class RowsServerTest {
                 new BigDecimal(
                     "12345678901234567890123456789012345.123456789012345678901234567890")),
             typed("float", "0.1", Kind.DECIMAL, 0.1f),
+            typed("float", "1.2345678e20", Kind.DECIMAL, 1.2345678e20f),
+            // Its shortest text, 7.038531E-26, the servers read as the next float.
+            typed("float", "7.038530691851209E-26", Kind.DECIMAL, 7.038531E-26f),
+            typed("float(7,3)", "1234.567", Kind.DECIMAL, 1234.567f),
+            typed("float(30)", "0.1", Kind.DECIMAL, 0.1),
             typed("double", "0.1", Kind.DECIMAL, 0.1),
             typed("bit(1)", "b'1'", Kind.BOOLEAN, true),
             typed("bit(1)", "b'0'", Kind.BOOLEAN, false),
@@ -333,8 +338,8 @@ class RowsServerTest {
           "INSERT INTO typed (id) VALUES (2)");
       try {
         var table = table(provider, "typed", Table.Kind.TABLE);
-        var page =
-            Rows.read(connection, provider, table, columns(connection, provider, table), 0, 10);
+        var columns = columns(connection, provider, table);
+        var page = Rows.read(connection, provider, table, columns, 0, 10);
         for (var i = 0; i < types.size(); i++) {
           var expected = types.get(i);
           var label = expected.type() + " " + expected.literal();
@@ -343,6 +348,22 @@ class RowsServerTest {
           assertEquals(expected.value(), value, label);
           assertEquals(expected.value().getClass(), value.getClass(), label);
           assertNull(page.rows().get(1).get(i + 1), label);
+          if (!pg && value instanceof Float) {
+            // A header's filter finds a float as it shows.
+            var where = Rows.where(
+                provider,
+                List.of(new ColumnFilter(
+                    page.fields().get(i + 1),
+                    new ColumnFilter.Text(ColumnFilter.Match.EQUALS, value.toString()))),
+                ZoneOffset.UTC);
+            var filter = new Rows.Filter(where, "");
+            assertEquals(
+                1,
+                Rows.read(connection, provider, table, columns, 0, 10, filter, false)
+                    .rows()
+                    .size(),
+                label);
+          }
         }
       } finally {
         execute(connection, "DROP TABLE typed");
