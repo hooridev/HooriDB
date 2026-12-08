@@ -182,17 +182,22 @@ public final class Rows {
 
     Read withOrigin(Origin origin) {
       return new Read(
-          new Field(field.name(), field.type(), field.kind(), origin), column, sql, value, bytes);
+          new Field(field.name(), field.type(), field.kind(), origin, field.nondeterministic()),
+          column,
+          sql,
+          value,
+          bytes);
     }
   }
 
   // What a column is read from: the name and type its field shows, and its name through the alias,
-  // or null for a column of a statement's result; and whether a table's column is read whole, as
-  // a keyed read compares and writes it, rather than cut to LIMIT as a page shows it.
-  record Source(String name, String type, String sql, boolean whole) {
+  // or null for a column of a statement's result; whether a table's column is read whole, as a
+  // keyed read compares and writes it, rather than cut to LIMIT as a page shows it; and whether its
+  // collation is nondeterministic, as its field says.
+  record Source(String name, String type, String sql, boolean whole, boolean nondeterministic) {
 
     Source(String name, String type, String sql) {
-      this(name, type, sql, false);
+      this(name, type, sql, false, false);
     }
   }
 
@@ -769,7 +774,12 @@ public final class Rows {
   }
 
   static Source source(Provider provider, Column column, boolean whole) {
-    return new Source(column.name(), column.type(), column(provider, column.name()), whole);
+    return new Source(
+        column.name(),
+        column.type(),
+        column(provider, column.name()),
+        whole,
+        column.nondeterministic());
   }
 
   private static String column(Provider provider, String name) {
@@ -786,7 +796,7 @@ public final class Rows {
   }
 
   static Field field(Source source, Kind kind) {
-    return new Field(source.name(), source.type(), kind);
+    return new Field(source.name(), source.type(), kind, null, source.nondeterministic());
   }
 
   static Read plain(Source source, Kind kind, Function<String, Object> parse) {

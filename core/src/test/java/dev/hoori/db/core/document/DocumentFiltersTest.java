@@ -117,6 +117,30 @@ class DocumentFiltersTest {
   }
 
   @Test
+  void aWholeNumberThatADoubleWouldRoundGoesAsALong() throws Exception {
+    var mixed = new Field("n", "long | double | null", Kind.DECIMAL);
+    assertEquals(
+        "{ n: Long('9007199254740993') }",
+        DocumentFilters.filterText(
+            "",
+            List.of(new ColumnFilter(
+                mixed, new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "9007199254740993"))),
+            BERLIN));
+    // Up to 2^53 a double holds it; beyond 64 bits no long does; a fraction stays a double.
+    assertEquals(
+        "{ $and: [ { n: { $gte: Long('-9007199254740993'), $lte: 9.007199254740992e15 } },"
+            + " { n: { $in: [ 1.8446744073709552e19, 5.0, 1.5 ] } } ] }",
+        DocumentFilters.filterText(
+            "",
+            List.of(
+                new ColumnFilter(
+                    mixed, new ColumnFilter.Between("-9007199254740993", "9007199254740992")),
+                new ColumnFilter(
+                    mixed, new ColumnFilter.OneOf(List.of("18446744073709551617", "5", "1.5")))),
+            BERLIN));
+  }
+
+  @Test
   void joinsWithHandWrittenFilterUsingAndAndSkipsEmptyBraces() throws Exception {
     var customer = new Field("customer", "string", Kind.TEXT);
     var f = new ColumnFilter(customer, new ColumnFilter.Text(ColumnFilter.Match.CONTAINS, "Ada"));
