@@ -516,6 +516,13 @@ class ContextTest {
 
   @Test
   void aJoinGroupWithoutAnAliasNamesTablesOfItsScope() {
+    for (var q : List.of(
+        "SELECT * FROM customers o WHERE EXISTS (SELECT * FROM LATERAL (SELECT o.|id) q CROSS JOIN orders o)",
+        "SELECT * FROM customers c WHERE EXISTS (SELECT 1 FROM orders c CROSS JOIN (categories ca JOIN order_items i ON i.order_id = c.|id))",
+        "SELECT * FROM customers c WHERE EXISTS (SELECT 1 FROM orders c CROSS JOIN categories ca JOIN order_items i ON i.order_id = c.|id)",
+        "SELECT 0 FROM orders o UNION ALL SELECT o.|id FROM customers o")) {
+      var c = at(q, POSTGRESQL);
+    }
     // Its first table, also to a subquery within or after the group.
     assertEquals(
         List.of(ref(null, "orders", "o"), ref(null, "items", "i")),
@@ -1467,6 +1474,11 @@ class ContextTest {
             ref(null, "customers", "c"), ref(null, "categories", "ca"), ref(null, "orders", "o")),
         list.tables());
     assertEquals(List.of(), list.parenthesized());
+    // A JOIN within the group's list joins the item after its last comma alone.
+    assertEquals(
+        List.of(ref(null, "categories", "ca"), ref(null, "order_items", "oi")),
+        at("SELECT * FROM (orders o, categories ca JOIN order_items oi ON |)", MYSQL)
+            .left());
 
     // Nested parentheses, JOIN (, and a parenthesized FROM-list item after a comma.
     assertEquals(

@@ -1544,7 +1544,8 @@ public record Context(
   }
 
   // The index of the last FROM, or comma between the items of its list, or of the "(" still open
-  // before the cursor within [start, cursor): what a JOIN at the cursor joins comes after it.
+  // before the cursor within [start, cursor), or of the last comma within it: what a JOIN at the
+  // cursor joins comes after it.
   private static int item(List<Token> tokens, Set<String> reserved, int start, int cursor) {
     int item = start - 1;
     int depth = 0;
@@ -1557,6 +1558,10 @@ public record Context(
         open.push(i);
       } else if (nesting < 0 && !open.isEmpty()) {
         open.pop();
+      } else if (token.kind() == Kind.COMMA && !open.isEmpty()) {
+        // A comma of a group's own list, as MySQL's (a, b JOIN c ON …), begins another item.
+        open.pop();
+        open.push(i);
       }
       depth = Math.max(0, depth + nesting);
       if (token.upper().equals("FROM") && introduces(tokens, i) && depth == 0) {
