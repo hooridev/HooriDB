@@ -475,7 +475,18 @@ class ContextTest {
             "SELECT SUBSTR(name FROM 2), MID(name FROM 2), TRIM_ORACLE(BOTH FROM name)"
                 + " FROM orders o",
             MARIADB));
-    // Quick documentation and Ctrl+B take the name for a column.
+    // Quick documentation and Ctrl+B take the name for a column, and the field for no name, so
+    // that no table named so shows.
+    assertEquals(
+        Optional.empty(),
+        symbolAt("SELECT EXTRACT(YE|AR FROM created_at) FROM orders", POSTGRESQL));
+    assertEquals(
+        Optional.empty(), symbolAt("SELECT pg_catalog.extract(ye|ar FROM d) FROM t", POSTGRESQL));
+    assertEquals(
+        "year", symbolAt("SELECT ye|ar FROM t", POSTGRESQL).orElseThrow().name());
+    assertEquals(
+        "year",
+        symbolAt("SELECT extract_part(ye|ar) FROM t", POSTGRESQL).orElseThrow().name());
     var column = symbolAt("SELECT EXTRACT(YEAR FROM created|_at) FROM orders o", POSTGRESQL)
         .orElseThrow();
     assertEquals(false, column.table());
@@ -528,11 +539,10 @@ class ContextTest {
         List.of("changed"),
         at("SELECT a IS DISTINCT FROM b AS changed FROM t ORDER BY |", POSTGRESQL)
             .selectAliases());
+    // Quick documentation and Ctrl+B take FIRST for no name, so that no table named so shows.
     assertEquals(
-        false,
-        symbolAt("SELECT NTH_VALUE(total, 2) FROM FI|RST OVER w FROM orders", MYSQL)
-            .orElseThrow()
-            .table());
+        Optional.empty(),
+        symbolAt("SELECT NTH_VALUE(total, 2) FROM FI|RST OVER w FROM orders", MYSQL));
     // A table named first or last after an ordinary FROM, also one after a call or a window.
     assertEquals(
         List.of(ref(null, "first", null)), Context.tables("SELECT count(*) FROM first", MYSQL));

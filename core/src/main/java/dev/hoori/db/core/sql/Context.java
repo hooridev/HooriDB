@@ -389,7 +389,9 @@ public record Context(
   /**
    * The identifier at the character {@code offset} in the statement, or empty where the offset
    * lies outside an identifier (such as in whitespace, punctuation, a number, a comment or a
-   * string).
+   * string) or in a word that is a keyword where it stands, though the server does not reserve it:
+   * the field of {@code EXTRACT(YEAR FROM d)} and the {@code FIRST} of {@code NTH_VALUE(…) FROM
+   * FIRST}.
    */
   public static Optional<Symbol> symbol(String statement, Provider provider, int offset) {
     if (offset < 0 || offset >= statement.length()) {
@@ -403,7 +405,8 @@ public record Context(
     }
     var token = tokens.get(index);
     if (!token.name()
-        || token.kind() == Kind.WORD && Character.isDigit(token.text().charAt(0))) {
+        || token.kind() == Kind.WORD && Character.isDigit(token.text().charAt(0))
+        || keyword(tokens, index)) {
       return Optional.empty();
     }
     var tableTokens = new HashSet<Integer>();
@@ -1021,6 +1024,16 @@ public record Context(
     boolean distinct = word(tokens, i - 1, "DISTINCT")
         && (word(tokens, i - 2, "IS") || word(tokens, i - 2, "NOT") && word(tokens, i - 3, "IS"));
     return !distinct && fromCall(tokens, i) < 0 && !afterNthValue(tokens, i);
+  }
+
+  // Whether the word at i is a keyword where it stands: the field of EXTRACT(YEAR FROM d), or the
+  // FIRST or LAST after the FROM of NTH_VALUE(…) FROM FIRST.
+  private static boolean keyword(List<Token> tokens, int i) {
+    if (tokens.get(i).kind() != Kind.WORD) {
+      return false;
+    }
+    boolean field = word(tokens, i - 2, "EXTRACT") && tokens.get(i - 1).kind() == Kind.OPEN;
+    return field || word(tokens, i - 1, "FROM") && afterNthValue(tokens, i - 1);
   }
 
   // Whether the FROM at i follows the closing parenthesis of an NTH_VALUE call: its FROM FIRST or
