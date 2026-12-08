@@ -17,12 +17,14 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
 /** What MariaDB and MySQL do alike; their drivers differ. */
@@ -623,23 +625,35 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     // connection ever creates temporary tables.
     @Override
     public String columns() {
-      return columnsQuery("", "c.TABLE_NAME = CAST(? AS BINARY)", "c.ORDINAL_POSITION");
+      return columnsQuery("", table -> table + " = CAST(? AS BINARY)", "c.ORDINAL_POSITION");
     }
 
     @Override
     public String columnsOf(int tables) {
       return columnsQuery(
           "c.TABLE_NAME, ",
-          "CAST(c.TABLE_NAME AS BINARY) IN (" + binaryNames(tables) + ")",
+          table -> "CAST(" + table + " AS BINARY) IN (" + binaryNames(tables) + ")",
           "CAST(c.TABLE_NAME AS BINARY), c.ORDINAL_POSITION");
     }
 
-    private String columnsQuery(String prefix, String tableFilter, String order) {
+    // Twice: once for the key's columns, once for the columns.
+    @Override
+    public String[] columnsParameters(String... names) {
+      var twice = Arrays.copyOf(names, names.length * 2);
+      System.arraycopy(names, 0, twice, names.length, names.length);
+      return twice;
+    }
+
+    private String columnsQuery(String prefix, UnaryOperator<String> tables, String order) {
       // Generated columns carry their expression elsewhere, not as a default; MySQL's
       // DEFAULT_GENERATED marks an expression default and stays. MariaDB reports no default on a
       // nullable column as the text 'NULL' (while a string default 'NULL' is quoted as "'NULL'").
       var emptyDefault =
           nullDefaultAsText ? " OR CAST(c.COLUMN_DEFAULT AS BINARY) = CAST('NULL' AS BINARY)" : "";
+      // The key's columns filtered by the names themselves in a table of their own, which DISTINCT,
+      // of names in binary so that it keeps tables differing in case apart, keeps from being
+      // merged into the join: MariaDB reads information_schema narrowed only by constants in a
+      // WHERE, and joined by the columns' names it opens every table of the server.
       return """
           SELECT %sc.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE = 'YES', k.ORDINAL_POSITION,
             CASE WHEN UPPER(c.EXTRA) LIKE '%%VIRTUAL GENERATED%%'
@@ -648,14 +662,18 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
               THEN NULL ELSE c.COLUMN_DEFAULT END,
             FALSE
           FROM information_schema.COLUMNS c
-          LEFT JOIN information_schema.KEY_COLUMN_USAGE k
-            ON k.TABLE_SCHEMA = CAST(c.TABLE_SCHEMA AS BINARY)
-            AND k.TABLE_NAME = CAST(c.TABLE_NAME AS BINARY)
-            AND k.CONSTRAINT_NAME = CAST('PRIMARY' AS BINARY)
-            AND k.REFERENCED_TABLE_NAME IS NULL
+          LEFT JOIN (
+            SELECT DISTINCT CAST(u.TABLE_NAME AS BINARY) AS TABLE_NAME,
+              CAST(u.COLUMN_NAME AS BINARY) AS COLUMN_NAME, u.ORDINAL_POSITION
+            FROM information_schema.KEY_COLUMN_USAGE u
+            WHERE u.TABLE_SCHEMA = CAST(? AS BINARY) AND %s
+              AND u.CONSTRAINT_NAME = CAST('PRIMARY' AS BINARY)
+              AND u.REFERENCED_TABLE_NAME IS NULL) k
+            ON k.TABLE_NAME = CAST(c.TABLE_NAME AS BINARY)
             AND k.COLUMN_NAME = CAST(c.COLUMN_NAME AS BINARY)
           WHERE c.TABLE_SCHEMA = CAST(? AS BINARY) AND %s
-          ORDER BY %s""".formatted(prefix, emptyDefault, tableFilter, order);
+          ORDER BY %s""".formatted(
+          prefix, emptyDefault, tables.apply("u.TABLE_NAME"), tables.apply("c.TABLE_NAME"), order);
     }
 
     @Override
