@@ -226,6 +226,29 @@ class DumpServerTest {
 
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aPartitionsCopyOfACheckThatIsNotEnforcedIsNotValidatedAgain(Provider provider)
+      throws Exception {
+    assumeTrue(provider == Provider.POSTGRESQL, "Only PostgreSQL has partitions of tables");
+    try (var databases = new Databases(provider)) {
+      // The partition's own CHECK, enforced and valid, merged with its table's, which is not
+      // enforced, and so not valid: the file reads back, the copy as the table's.
+      databases.inSource("""
+          CREATE TABLE unenforced (v integer, at date NOT NULL) PARTITION BY RANGE (at);
+          ALTER TABLE unenforced ADD CONSTRAINT unenforced_positive CHECK (v > 0) NOT ENFORCED;
+          CREATE TABLE unenforced_2024 (v integer CONSTRAINT unenforced_positive CHECK (v > 0),
+            at date NOT NULL);
+          ALTER TABLE unenforced ATTACH PARTITION unenforced_2024
+            FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')""");
+      var file = folder.resolve("unenforced.sql");
+      export(databases, Dump.Content.STRUCTURE_AND_DATA, Dump.Options.DEFAULT, file, l -> true);
+      var text = Files.readString(file);
+      assertFalse(text.contains("unenforced_2024 VALIDATE"), text);
+      databases.run(text);
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
   void aFailedOrCancelledDumpLeavesTheChosenFileAsItWas(Provider provider) throws Exception {
     try (var databases = new Databases(provider)) {
       var file = folder.resolve("kept.sql");
@@ -901,6 +924,31 @@ class DumpServerTest {
             + " at date NOT NULL)",
         "INSERT INTO lax_2026 VALUES (3, 6, '2026-05-01')",
         "ALTER TABLE lax ATTACH PARTITION lax_2026 FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+        // A child's copy of two parents' NOT NULL, which takes the name of the first that reaches
+        // it, validated; a child's NOT NULL of its own that its parent's merged with; and a
+        // child's copy of a CHECK, each validated where the parent's is not.
+        "CREATE TABLE mother (v integer)",
+        "CREATE TABLE father (v integer)",
+        "CREATE TABLE twin () INHERITS (mother, father)",
+        "INSERT INTO mother VALUES (NULL)",
+        "INSERT INTO father VALUES (NULL)",
+        "INSERT INTO twin VALUES (1)",
+        "ALTER TABLE mother ADD CONSTRAINT mother_v NOT NULL v NOT VALID",
+        "ALTER TABLE father ADD CONSTRAINT father_v NOT NULL v NOT VALID",
+        "ALTER TABLE twin VALIDATE CONSTRAINT mother_v",
+        "CREATE TABLE elder (v integer)",
+        "CREATE TABLE younger () INHERITS (elder)",
+        "INSERT INTO elder VALUES (NULL)",
+        "INSERT INTO younger VALUES (1)",
+        "ALTER TABLE elder ADD CONSTRAINT elder_v NOT NULL v NOT VALID",
+        "ALTER TABLE ONLY younger ALTER COLUMN v SET NOT NULL",
+        "ALTER TABLE younger VALIDATE CONSTRAINT elder_v",
+        "CREATE TABLE checked (v integer)",
+        "CREATE TABLE checked_heir () INHERITS (checked)",
+        "INSERT INTO checked VALUES (-1)",
+        "INSERT INTO checked_heir VALUES (1)",
+        "ALTER TABLE checked ADD CONSTRAINT checked_positive CHECK (v > 0) NOT VALID",
+        "ALTER TABLE checked_heir VALIDATE CONSTRAINT checked_positive",
         // A circle of keys through a partitioned table, whose rows go in with its partition, after
         // those of the other table, which comes before the partition.
         "CREATE TABLE book (id integer, at date, entry_id integer, PRIMARY KEY (id, at))"
