@@ -181,10 +181,10 @@ public record Context(
   private static final String USING = "USING";
   private static final String NATURAL = "NATURAL";
   private static final String RETURNING = "RETURNING";
-  // What may follow a parenthesized query within its group: a set operation, or what orders and
-  // limits the group's result.
+  // What may follow a parenthesized query within its group: a set operation, what orders and
+  // limits the group's result, or a locking clause (FOR UPDATE, MySQL's LOCK IN SHARE MODE).
   private static final Set<String> QUERY_GOES_ON =
-      Set.of(UNION, EXCEPT, INTERSECT, ORDER, LIMIT, "OFFSET", FETCH);
+      Set.of(UNION, EXCEPT, INTERSECT, ORDER, LIMIT, "OFFSET", FETCH, "FOR", "LOCK");
   // Words that start a clause, so they are not taken for an alias without AS, nor for a condition
   // after ON.
   private static final Set<String> CLAUSES = Set.of(

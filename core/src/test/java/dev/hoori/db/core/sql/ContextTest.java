@@ -479,6 +479,9 @@ class ContextTest {
     assertEquals(
         List.of(derived("d", null)),
         at("SELECT d.| FROM ((VALUES (1)) ORDER BY 1) AS d(a)", POSTGRESQL).tables());
+    assertEquals(
+        List.of(derived("d", null)),
+        at("SELECT d.| FROM ((SELECT id FROM orders) FOR UPDATE) d", POSTGRESQL).tables());
   }
 
   @Test
