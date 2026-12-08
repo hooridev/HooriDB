@@ -61,6 +61,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 
 /** PostgreSQL, with pgjdbc. */
 public final class PostgreSql implements Dialect {
@@ -965,6 +966,13 @@ public final class PostgreSql implements Dialect {
     @Override
     public boolean caseSensitiveNames() {
       return true;
+    }
+
+    @Override
+    public List<String> valuesColumns(List<String> firstRow) {
+      return IntStream.rangeClosed(1, firstRow.size())
+          .mapToObj(n -> "column" + n)
+          .toList();
     }
 
     @Override

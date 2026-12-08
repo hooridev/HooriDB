@@ -771,14 +771,19 @@ final class SqlAssist {
     return direct == null ? null : findColumn(known, direct, sym.name());
   }
 
-  // A name without a prefix: an alias or table before a dot, a table where one is named, else a
-  // column of the statement's tables, an alias, a table, or a cached routine of that name.
+  // A name without a prefix: an alias or table before a dot, a table where one is named, a
+  // cached routine that it calls, else a column of the statement's tables, an alias, a table, or
+  // a cached routine of that name.
   private static Target bare(Suggestions.Known known, Context.Symbol sym) {
     if (sym.qualifier()) {
       return qualifier(known, sym);
     }
     if (sym.table()) {
       return ofTable(known.table(null, sym.name()));
+    }
+    var called = called(known, sym);
+    if (called != null) {
+      return new Target.OfRoutine(called);
     }
     var column = columnOfTables(known, sym);
     if (column != null) {
@@ -794,6 +799,20 @@ final class SqlAssist {
     }
     var routine = known.routine(null, sym.name());
     return routine == null ? null : new Target.OfRoutine(routine);
+  }
+
+  // The cached routine that a name followed by "(" calls, ahead of a column of its name, or null
+  // where the statement or the catalog has a table, alias or CTE of the name, which a column alias
+  // list or an index's columns may follow, as in orders(id).
+  private static Routine called(Suggestions.Known known, Context.Symbol sym) {
+    var name = sym.name();
+    if (!sym.call()
+        || named(known, sym, name) != null
+        || known.table(null, name) != null
+        || sym.virtuals().stream().anyMatch(virtual -> known.same(virtual.name(), name))) {
+      return null;
+    }
+    return known.routine(null, name);
   }
 
   // A name before a dot: an alias or table of the statement, a schema or database, else a table.

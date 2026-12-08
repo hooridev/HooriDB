@@ -150,9 +150,10 @@ public record Context(
 
   /**
    * The identifier at an offset in a statement, with any dot-separated qualifiers before it,
-   * whether it is quoted, whether it stands where a table is named, whether a dot follows it, the
-   * tables the statement names in the offset's scope, those of them that its own query scope names
-   * ({@link Context#own()}), and the CTEs and derived tables visible there.
+   * whether it is quoted, whether it stands where a table is named, whether a dot follows it,
+   * whether an opening parenthesis follows it, as a call's, the tables the statement names in the
+   * offset's scope, those of them that its own query scope names ({@link Context#own()}), and the
+   * CTEs and derived tables visible there.
    */
   public record Symbol(
       List<String> path,
@@ -160,6 +161,7 @@ public record Context(
       boolean quoted,
       boolean table,
       boolean qualifier,
+      boolean call,
       List<Reference> tables,
       List<Reference> own,
       List<Virtual> virtuals) {
@@ -294,7 +296,7 @@ public record Context(
     int skip = path.isEmpty() && !typed.isEmpty() && asked(tokens, syntax, n, false) == Asked.JOIN
         ? cursor
         : -1;
-    var resolved = resolveScope(tokens, syntax, null, cursor, skip);
+    var resolved = resolveScope(statement, tokens, syntax, null, cursor, skip);
     var clauseInfo = activeClause(tokens, resolved.scopeStart, resolved.scopeEnd, cursor);
     var aliases = aliasClause(clauseInfo.clause, syntax)
         ? selectAliases(tokens, resolved.scopeStart, resolved.scopeEnd, reserved)
@@ -467,7 +469,7 @@ public record Context(
   public static List<Reference> tables(String statement, Provider provider) {
     var syntax = provider.dialect().syntax();
     var tokens = tokens(statement, Statements.pieces(statement, provider), syntax);
-    var resolved = resolveScope(tokens, syntax, null, -1, -1);
+    var resolved = resolveScope(statement, tokens, syntax, null, -1, -1);
     return resolved.tables;
   }
 
@@ -496,7 +498,7 @@ public record Context(
     }
     var tableTokens = new HashSet<Integer>();
     var syntax = provider.dialect().syntax();
-    var resolved = resolveScope(tokens, syntax, tableTokens, index, -1);
+    var resolved = resolveScope(statement, tokens, syntax, tableTokens, index, -1);
     var path = new ArrayList<String>();
     int left = index;
     while (left >= 2
@@ -506,6 +508,7 @@ public record Context(
       left -= 2;
     }
     boolean qualifier = index + 1 < tokens.size() && tokens.get(index + 1).kind() == Kind.DOT;
+    boolean call = index + 1 < tokens.size() && tokens.get(index + 1).kind() == Kind.OPEN;
     boolean table =
         tableTokens.contains(index) || !qualifier && left > 0 && introduces(tokens, left - 1);
     return Optional.of(new Symbol(
@@ -514,6 +517,7 @@ public record Context(
         token.kind() == Kind.QUOTED,
         table,
         qualifier,
+        call,
         resolved.tables,
         resolved.own,
         resolved.virtuals));
@@ -537,8 +541,13 @@ public record Context(
       boolean unnamed) {}
 
   private static Resolved resolveScope(
-      List<Token> tokens, SyntaxDialect syntax, Set<Integer> tableTokens, int cursor, int skip) {
-    var ctes = new Ctes(List.of(), syntax.caseSensitiveNames());
+      String statement,
+      List<Token> tokens,
+      SyntaxDialect syntax,
+      Set<Integer> tableTokens,
+      int cursor,
+      int skip) {
+    var ctes = new Ctes(List.of(), statement, syntax);
     return resolveIn(
         tokens,
         syntax.reservedWords(),
@@ -551,10 +560,11 @@ public record Context(
         ctes);
   }
 
-  // The CTEs visible in a scope, the latest last, and whether their names tell case apart.
-  private record Ctes(List<Virtual> visible, boolean exact) {
+  // The CTEs visible in a scope, the latest last, with the statement and the rules its server
+  // reads it by: whether names tell case apart, and how a VALUES list names its columns.
+  private record Ctes(List<Virtual> visible, String statement, SyntaxDialect syntax) {
     Ctes with(List<Virtual> others) {
-      return new Ctes(others, exact);
+      return new Ctes(others, statement, syntax);
     }
 
     // The CTE of the name that is the innermost and latest of those visible, or null.
@@ -568,7 +578,14 @@ public record Context(
     }
 
     boolean same(String a, String b) {
-      return exact ? a.equals(b) : a.equalsIgnoreCase(b);
+      return syntax.caseSensitiveNames() ? a.equals(b) : a.equalsIgnoreCase(b);
+    }
+
+    // The text of the tokens from a to b, as the statement writes it.
+    String text(List<Token> tokens, int a, int b) {
+      return a < b
+          ? statement.substring(tokens.get(a).start(), tokens.get(b - 1).end())
+          : "";
     }
   }
 
@@ -771,10 +788,19 @@ public record Context(
 
   private static Virtual toVirtual(
       List<Token> tokens, CteDef cte, Set<String> reserved, Ctes visible) {
-    if (!cte.explicitColumns.isEmpty()) {
+    var body =
+        extractVirtual(tokens, cte.name, cte.bodyStart, cte.bodyEnd, reserved, visible, false);
+    if (cte.explicitColumns.isEmpty()) {
+      return body;
+    }
+    if (!body.ordered()) {
+      // The body's columns are not known by their place: the list alone names them.
       return new Virtual(cte.name, cte.explicitColumns, List.of(), false, true);
     }
-    return extractVirtual(tokens, cte.name, cte.bodyStart, cte.bodyEnd, reserved, visible, false);
+    // Its list renames the body's first columns; on PostgreSQL the list may name fewer.
+    var named = renamed(body, cte.explicitColumns);
+    return new Virtual(
+        cte.name, named.columns(), named.wildcards(), false, named.ordered(), named.renames());
   }
 
   // Finds the outermost parenthesized subquery (starting with SELECT or WITH) inside [start, end)
@@ -858,10 +884,47 @@ public record Context(
     while (start < to && tokens.get(start).kind() == Kind.OPEN) {
       start++;
     }
+    if (start < to && word(tokens, start, VALUES)) {
+      return valuesList(tokens, name, start + 1, to, seen, derived);
+    }
     if (start >= to || !word(tokens, start, SELECT)) {
       return new Virtual(name, List.of(), List.of(), derived, false);
     }
     return projected(tokens, name, start, armEnd(tokens, start, to), reserved, seen, derived);
+  }
+
+  // The columns of a VALUES list whose first row begins at from, as its server names them from
+  // that row; none known where the dialect does not say.
+  private static Virtual valuesList(
+      List<Token> tokens, String name, int from, int to, Ctes seen, boolean derived) {
+    int open = word(tokens, from, "ROW") ? from + 1 : from;
+    var row = open < to && tokens.get(open).kind() == Kind.OPEN
+        ? firstRow(tokens, open + 1, to, seen)
+        : List.<String>of();
+    var names = seen.syntax().valuesColumns(row);
+    var columns = List.copyOf(new LinkedHashSet<>(names));
+    boolean ordered = !names.isEmpty() && columns.size() == names.size();
+    return new Virtual(name, columns, List.of(), derived, ordered);
+  }
+
+  // The values of a VALUES list's first row, from its first token, as the statement writes them;
+  // none where one expands to several columns, as PostgreSQL's (ROW(1, 2)).* does.
+  private static List<String> firstRow(List<Token> tokens, int from, int to, Ctes seen) {
+    var row = new ArrayList<String>();
+    int item = from;
+    int depth = 0;
+    for (int k = from; k < to && depth >= 0; k++) {
+      var token = tokens.get(k);
+      depth += nesting(token);
+      if (depth < 0 || depth == 0 && token.kind() == Kind.COMMA) {
+        if (k > item && tokens.get(k - 1).text().equals("*")) {
+          return List.of();
+        }
+        row.add(seen.text(tokens, item, k));
+        item = k + 1;
+      }
+    }
+    return row;
   }
 
   // The columns and wildcard sources of the SELECT at start, to its arm's end.

@@ -95,7 +95,8 @@ public final class MariaDb extends MySqlFamily {
           "signed",
           "time",
           "unsigned",
-          "year"));
+          "year"),
+      Syntax::byValue);
   private final PlanDialect planning = new Plan();
   private final RoutineDialect routines = new MySqlFamilyRoutines(() -> Provider.MARIADB, true);
   private final SessionDialect session = new Session();

@@ -102,6 +102,12 @@ public interface SyntaxDialect {
   /** Whether the server tells names apart by case. */
   boolean caseSensitiveNames();
 
+  /**
+   * The names the server gives the columns of a {@code VALUES} list where nothing names them,
+   * from the values of its first row as the statement writes them; empty where they are not known.
+   */
+  List<String> valuesColumns(List<String> firstRow);
+
   /** The words its server reserves, in upper case, which a name must be quoted to be. */
   Set<String> reservedWords();
 

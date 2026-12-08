@@ -97,7 +97,8 @@ public final class MySql extends MySqlFamily {
           "signed",
           "time",
           "unsigned",
-          "year"));
+          "year"),
+      Syntax::numbered);
   private final PlanDialect planning = new Plan();
   private final RoutineDialect routines = new MySqlFamilyRoutines(() -> Provider.MYSQL, false);
   private final SessionDialect session = new Session();
