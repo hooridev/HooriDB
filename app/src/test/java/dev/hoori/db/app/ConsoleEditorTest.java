@@ -1112,6 +1112,55 @@ class ConsoleEditorTest {
     assertTrue(doc.contains("In table public.customers"), doc);
   }
 
+  /**
+   * A derived source is not the catalog's table of its name: a column alias list renames the
+   * table's columns, a derived table's alias or a CTE names no table, and a set operation's other
+   * arm may name the catalog's table the same, so neither is described as one.
+   */
+  @Test
+  void quickDocumentationTakesNoDerivedSourceForTheTableOfItsName() throws Exception {
+    var app = console.console(SHOP);
+    console.c.run(app, TREE);
+    var union = "SELECT orders.%s FROM (SELECT 1 AS id) orders"
+        + " UNION ALL SELECT orders.%s FROM public.orders";
+    for (var marked : List.of(
+        "SELECT o.customer_|id FROM orders AS o(customer_id, buyer_id)",
+        "SELECT orders.i|d FROM (SELECT 1 AS id) orders",
+        "SELECT order|s.id FROM (SELECT 1 AS id) orders",
+        "SELECT ord|ers FROM (SELECT 1 AS orders) d",
+        "WITH orders AS (SELECT 1 AS id) SELECT |o.id FROM orders AS o(id)",
+        union.formatted("i|d", "id"),
+        "SELECT 1 FROM public.orders AS x WHERE EXISTS"
+            + " (SELECT 1 FROM (SELECT 1 AS id) AS x WHERE EXISTS (SELECT x.i|d))")) {
+      String doc = quickDocOf(app, marked);
+      assertFalse(doc.contains("#documentation"), marked + "\n" + doc);
+    }
+    String column = quickDocOf(app, union.formatted("id", "i|d"));
+    assertTrue(column.contains("Column id bigint"), column);
+    // A parenthesized join hides the aliases within it.
+    String hidden = quickDocOf(
+        app,
+        "SELECT orders.i|d FROM (customers c CROSS JOIN LATERAL (SELECT c.id AS n) orders) j"
+            + " CROSS JOIN public.orders");
+    assertTrue(hidden.contains("Column id bigint"), hidden);
+    String table = quickDocOf(app, "SELECT o.customer_id FROM ord|ers AS o(customer_id, buyer_id)");
+    assertTrue(table.contains("Table public.orders"), table);
+  }
+
+  // The documentation of the name at the mark | in the statement, which replaces the console's
+  // text.
+  private String quickDocOf(App<State> app, String marked) throws IOException {
+    int at = marked.indexOf('|');
+    console.c.run(
+        app,
+        "key Escape\npress #sql\nkey A control\nkey Delete\n" + type(marked.replace("|", ""))
+            + "frame\n");
+    console.tab(app).editor.select(at, at);
+    app.invalidate();
+    console.c.run(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap doc\n");
+    return console.c.tree("doc");
+  }
+
   @Test
   void whatALookupReadOfATableRefreshedMeanwhileStaysOutOfTheTree() throws Exception {
     var app = console.console(SHOP);
@@ -2096,6 +2145,9 @@ class ConsoleEditorTest {
     assertEquals("calc_tax", options(fnComp).getFirst());
     assertTrue(fnComp.contains("Returns"), fnComp);
     assertEquals("SELECT calc_tax()", console.tab(app).text);
+    // A derived table of the routine's name does not hide it.
+    var call = quickDocOf(app, "SELECT calc_t|ax(100) FROM (SELECT 1) calc_tax");
+    assertTrue(call.contains("Function public.calc_tax(numeric)"), call);
 
     // Ctrl+B on calc_tax opens its RoutineTab.
     int fnAt = console.tab(app).text.indexOf("calc_tax") + 2;

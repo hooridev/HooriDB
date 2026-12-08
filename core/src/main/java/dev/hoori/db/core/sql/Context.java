@@ -144,8 +144,9 @@ public record Context(
 
   /**
    * The identifier at an offset in a statement, with any dot-separated qualifiers before it,
-   * whether it is quoted, whether it stands where a table is named, whether a dot follows it, and
-   * the tables the statement names in the offset's scope.
+   * whether it is quoted, whether it stands where a table is named, whether a dot follows it, the
+   * tables the statement names in the offset's scope, those of them that its own query scope names
+   * ({@link Context#own()}), and the CTEs and derived tables visible there.
    */
   public record Symbol(
       List<String> path,
@@ -153,7 +154,15 @@ public record Context(
       boolean quoted,
       boolean table,
       boolean qualifier,
-      List<Reference> tables) {}
+      List<Reference> tables,
+      List<Reference> own,
+      List<Virtual> virtuals) {
+
+    /** The CTE or derived table that a reference names, as {@link Context#virtual} finds it. */
+    public Optional<Virtual> virtual(Reference reference, BiPredicate<String, String> same) {
+      return Context.virtual(virtuals, reference, same);
+    }
+  }
 
   private static final String SELECT = "SELECT";
   private static final String WHERE = "WHERE";
@@ -422,6 +431,11 @@ public record Context(
    * @param same whether two names are the same as the server compares them
    */
   public Optional<Virtual> virtual(Reference reference, BiPredicate<String, String> same) {
+    return virtual(virtuals, reference, same);
+  }
+
+  private static Optional<Virtual> virtual(
+      List<Virtual> virtuals, Reference reference, BiPredicate<String, String> same) {
     if (reference.derived()) {
       var name = reference.alias() != null ? reference.alias() : reference.name();
       return virtuals.stream()
@@ -487,7 +501,9 @@ public record Context(
         token.kind() == Kind.QUOTED,
         table,
         qualifier,
-        resolved.tables));
+        resolved.tables,
+        resolved.own,
+        resolved.virtuals));
   }
 
   // Scope resolution: CTEs, nested subqueries, and derived tables.
