@@ -4,6 +4,7 @@ import dev.hoori.db.core.catalog.Neighborhood;
 import dev.hoori.db.core.driver.Maven;
 import java.io.IOException;
 import java.io.Serial;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -38,8 +39,8 @@ public final class WorkspaceStore {
   public static final String FILE = "workspace.json";
 
   /**
-   * Where {@link #save} keeps a copy of a file that {@link #load} could not understand, before it
-   * replaces it, so that what was in it is not lost.
+   * Where {@link #save} keeps a copy of a file that {@link #load} could not understand, or of any
+   * file after such a load, before it replaces it, so that what was in it is not lost.
    */
   public static final String UNREADABLE = JsonFile.setAside(FILE);
 
@@ -125,15 +126,15 @@ public final class WorkspaceStore {
    *     HooriDB's words, and its cause is what the file system threw
    */
   public Workspace load() throws IOException {
-    var bytes = json.load();
-    if (bytes != null) {
-      return parse(bytes);
+    var found = json.load(this::parse);
+    if (found != null) {
+      return found;
     }
     // Only where the workspace is missing: in place of one that is there but could not be read,
     // the older list would bring back connections deleted since, without their passwords, and lose
     // those added since.
-    var older = connectionsJson.load();
-    return older == null ? Workspace.EMPTY : older(older);
+    var older = connectionsJson.load(this::older);
+    return older == null ? Workspace.EMPTY : older;
   }
 
   // shortcut: folders nest some 248 deep, within the JSON parser's limit of 500, and a save of a
@@ -327,16 +328,23 @@ public final class WorkspaceStore {
 
   /**
    * Replaces the file with the workspace, creating the folder if it is missing. A crash leaves the
-   * old file or the new one, never a part of it. A file that {@link #load} cannot understand is
-   * kept as {@link #UNREADABLE} first, in place of an older copy. One save runs at a time; which of
-   * two saves lands last is for the caller to order.
+   * old file or the new one, never a part of it. A file that {@link #load} cannot understand, or
+   * any file after a load that failed, as one mended by hand since, is kept as {@link #UNREADABLE}
+   * first, in place of an older copy. One save runs at a time; which of two saves lands last is for
+   * the caller to order.
    *
+   * @return whether it kept a copy of the file it replaced as {@link #UNREADABLE}
    * @throws IOException if it could not be written, with a message as {@link #load} gives
    */
-  public void save(Workspace workspace) throws IOException {
+  public boolean save(Workspace workspace) throws IOException {
     var root = JsonFile.newRoot(VERSION);
     write(root.putArray(ENTRIES), workspace.entries());
-    json.save(JsonFile.bytes(root), this::parse);
+    return json.save(JsonFile.bytes(root), this::parse);
+  }
+
+  /** Whether {@value #CONNECTIONS} is still there, which no save writes. */
+  public boolean olderKept() {
+    return Files.isRegularFile(connectionsJson.file);
   }
 
   private static void write(ArrayNode list, List<Workspace.Entry> entries) {

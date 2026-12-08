@@ -44,8 +44,8 @@ public final class UpdateStore {
    */
   public StoredUpdates load() throws IOException {
     try {
-      var bytes = json.load();
-      return bytes == null ? StoredUpdates.NONE : parse(bytes);
+      var found = json.load(this::parse);
+      return found == null ? StoredUpdates.NONE : found;
     } catch (WorkspaceStore.UnreadableException _) {
       return StoredUpdates.NONE;
     }

@@ -76,8 +76,8 @@ public final class HistoryStore {
    * @throws IOException if it could not be read, with a message as {@link WorkspaceStore#load} gives
    */
   public List<HistoryEntry> load() throws IOException {
-    var bytes = json.load();
-    return bytes == null ? List.of() : parse(bytes);
+    var found = json.load(this::parse);
+    return found == null ? List.of() : found;
   }
 
   private List<HistoryEntry> parse(byte[] bytes) throws WorkspaceStore.UnreadableException {

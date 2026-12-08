@@ -1126,15 +1126,24 @@ final class State {
       saveAgain = true;
       return;
     }
+    var saved = workspace;
+    var to = store;
+    boolean older = WorkspaceStore.CONNECTIONS.equals(setAside);
     saving = app.background(
         "save connections",
-        Kept.writing(workspace, store::save),
-        done -> {
+        () -> {
+          boolean copied = to.save(saved);
+          // Only where it is: in the older list, which no save writes, or in this save's copy.
+          return older ? to.olderKept() : copied;
+        },
+        kept -> {
           saving = null;
           saveError = null;
-          if (loadError != null) { // the file is readable now
+          if (loadError != null) { // the file was replaced
             loadError = null;
-            tell("The connections that could not be read were kept in " + setAside);
+            if (Boolean.TRUE.equals(kept)) {
+              tell("The connections that could not be read were kept in " + setAside);
+            }
             keeping.restore();
           }
           if (saveAgain) {

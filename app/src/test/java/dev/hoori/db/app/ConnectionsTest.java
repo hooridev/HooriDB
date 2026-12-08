@@ -1,5 +1,6 @@
 package dev.hoori.db.app;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -965,6 +966,31 @@ class ConnectionsTest {
             .contains("The connections that could not be read were kept in connections.json"),
         tree("saved"));
     assertEquals("{", Files.readString(older));
+    assertEquals(
+        List.of("shop-prod"), stored().stream().map(ConnectionProfile::name).toList());
+  }
+
+  /** A file mended by hand after it could not be read is kept by the first save, which says so. */
+  @Test
+  void aFileMendedSinceTheLoadIsKeptByTheFirstSave() throws IOException {
+    var config = dir.resolve("config");
+    Files.createDirectories(config);
+    Files.writeString(config.resolve(WorkspaceStore.FILE), "{");
+    App<State> app = app();
+    run(app, "snap blocked\n");
+    assertTrue(line(tree("blocked"), "role=note").contains("\"Connections could not be read\""));
+    // Written by a store of another folder, so that this one's save does not count as a load.
+    var elsewhere = dir.resolve("mended");
+    new WorkspaceStore(elsewhere).save(new Workspace(List.of(shop().withName("mended"))));
+    var mended = Files.readAllBytes(elsewhere.resolve(WorkspaceStore.FILE));
+    Files.write(config.resolve(WorkspaceStore.FILE), mended);
+    more(app, viaAdd(NEW_SHOP) + "key Enter\nframe\n" + SETTLE + "snap saved\n");
+    assertTrue(
+        tree("saved")
+            .contains(
+                "The connections that could not be read were kept in " + WorkspaceStore.UNREADABLE),
+        tree("saved"));
+    assertArrayEquals(mended, Files.readAllBytes(config.resolve(WorkspaceStore.UNREADABLE)));
     assertEquals(
         List.of("shop-prod"), stored().stream().map(ConnectionProfile::name).toList());
   }

@@ -44,8 +44,8 @@ public final class ConsoleStore {
    * @throws IOException if it could not be read, with a message as {@link WorkspaceStore#load} gives
    */
   public List<StoredConsole> load() throws IOException {
-    var bytes = json.load();
-    return bytes == null ? List.of() : parse(bytes);
+    var found = json.load(this::parse);
+    return found == null ? List.of() : found;
   }
 
   private List<StoredConsole> parse(byte[] bytes) throws WorkspaceStore.UnreadableException {

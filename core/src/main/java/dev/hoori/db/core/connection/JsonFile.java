@@ -15,7 +15,9 @@ import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadFeature;
@@ -34,6 +36,10 @@ final class JsonFile {
 
   private static final Object SAVING = new Object();
 
+  // The files whose last load did not understand them, of any store that keeps them: what a save
+  // finds there may have been mended by hand since, and what it holds is not in what it writes.
+  private static final Set<Path> REFUSED = ConcurrentHashMap.newKeySet();
+
   // The tree model with the field names spelled out by each store, so that renaming a component of
   // a record cannot change a file. Each field's node type is checked, so nothing is coerced.
   // Made at the first load or save, which run off the app's thread: making it takes a few hundred
@@ -48,9 +54,9 @@ final class JsonFile {
     private Json() {}
   }
 
-  /** What a save checks an old file with before it replaces it: it throws where it cannot read it. */
-  interface Check {
-    void parse(byte[] bytes) throws UnreadableException;
+  /** What reads a file's bytes: it throws where it cannot understand them. */
+  interface Parse<T> {
+    T parse(byte[] bytes) throws UnreadableException;
   }
 
   private interface Content {
@@ -71,13 +77,28 @@ final class JsonFile {
     this.maxSize = maxSize;
   }
 
-  /** Where {@link #save} keeps a copy of a file that could not be understood, before it replaces it. */
+  /**
+   * Where {@link #save} keeps a copy of a file that could not be understood, by it or by the last
+   * load, before it replaces it.
+   */
   static String setAside(String name) {
     return name + ".unreadable";
   }
 
-  /** The file's bytes, or null when there is none; a failure says so in HooriDB's words. */
-  byte[] load() throws IOException {
+  /**
+   * What {@code parse} makes of the file, or null when there is none; a failure says so in
+   * HooriDB's words. Where it fails, the next save keeps a copy of whatever file it replaces.
+   */
+  <T> T load(Parse<T> parse) throws IOException {
+    REFUSED.add(file); // until it has been understood, whatever fails
+    var bytes = load();
+    var found = bytes == null ? null : parse.parse(bytes);
+    REFUSED.remove(file);
+    return found;
+  }
+
+  // The file's bytes, or null when there is none; a failure says so in HooriDB's words.
+  private byte[] load() throws IOException {
     try {
       return read();
     } catch (UnreadableException unreadable) {
@@ -168,13 +189,15 @@ final class JsonFile {
 
   /**
    * Replaces the file with the bytes, creating the folder if it is missing. A crash leaves the old
-   * file or the new one, never a part of it. A file that {@code check} cannot understand is kept as
-   * {@link #setAside} first, in place of an older copy. Both are readable and writable by their
-   * owner alone where the file system has POSIX permissions. Bytes beyond the size a load reads
-   * are refused, and the file stays. One save runs at a time; which of two saves lands last is for
-   * the caller to order.
+   * file or the new one, never a part of it. A file that {@code check} cannot understand, or any
+   * file after a {@link #load} that failed, is kept as {@link #setAside} first, in place of an
+   * older copy. Both are readable and writable by their owner alone where the file system has
+   * POSIX permissions. Bytes beyond the size a load reads are refused, and the file stays. One save
+   * runs at a time; which of two saves lands last is for the caller to order.
+   *
+   * @return whether it kept a copy of the file it replaced
    */
-  void save(ByteBuffer bytes, Check check) throws IOException {
+  boolean save(ByteBuffer bytes, Parse<?> check) throws IOException {
     if (bytes.remaining() > maxSize) { // a file that a load would refuse unread
       throw new IOException("Cannot save the " + what + " in " + file + ": it would be larger than "
           + (maxSize >> 20) + " MB.");
@@ -183,36 +206,45 @@ final class JsonFile {
     // one's new file over the copy of it.
     synchronized (SAVING) {
       try {
-        write(bytes, check);
+        return write(bytes, check);
       } catch (IOException e) {
         throw failed("save", e, bytes.capacity());
       }
     }
   }
 
-  private void write(ByteBuffer bytes, Check check) throws IOException {
+  private boolean write(ByteBuffer bytes, Parse<?> check) throws IOException {
     Files.createDirectories(folder);
-    byte[] old = null;
+    var copy = folder.resolve(setAside(name));
+    boolean kept = true;
     try {
-      old = read();
-      if (old != null) {
-        check.parse(old);
-      }
-    } catch (UnreadableException _) {
-      var copy = folder.resolve(setAside(name));
-      if (old == null) { // too large to have been read
-        replace(copy, channel -> {
-          try (var in = Files.newInputStream(file)) {
-            in.transferTo(Channels.newOutputStream(channel));
-          }
-        });
-      } else {
-        // The bytes that were refused, and not the file again, which may have changed since.
+      var old = read();
+      if (old != null && (REFUSED.contains(file) || !understood(check, old))) {
+        // The bytes that were checked, and not the file again, which may have changed since.
         var refused = ByteBuffer.wrap(old);
         replace(copy, channel -> all(channel, refused));
+      } else {
+        kept = false;
       }
+    } catch (UnreadableException _) { // too large to have been read
+      replace(copy, channel -> {
+        try (var in = Files.newInputStream(file)) {
+          in.transferTo(Channels.newOutputStream(channel));
+        }
+      });
     }
     replace(file, channel -> all(channel, bytes));
+    REFUSED.remove(file);
+    return kept;
+  }
+
+  private static boolean understood(Parse<?> check, byte[] bytes) {
+    try {
+      check.parse(bytes);
+      return true;
+    } catch (UnreadableException _) {
+      return false;
+    }
   }
 
   private static void all(FileChannel channel, ByteBuffer bytes) throws IOException {
