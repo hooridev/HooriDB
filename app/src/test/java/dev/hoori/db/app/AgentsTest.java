@@ -440,6 +440,49 @@ class AgentsTest {
   }
 
   @Test
+  void aCallLetInByAStoppedServerDoesNothingOnTheRestartedOne(@TempDir Path dir) throws Exception {
+    // Each server stays up when the app closes it, as a call that outlives its server's stop.
+    var listeners = new CopyOnWriteArrayList<McpServer.Handle>();
+    McpServer.Starter starter = (port, allInterfaces, token, protocol) -> {
+      var started = McpServer.start(0, false, token, protocol);
+      listeners.add(started);
+      return new McpServer.Handle() {
+        @Override
+        public int port() {
+          return started.port();
+        }
+
+        @Override
+        public void close() {
+          // the test closes it once it has called through it
+        }
+      };
+    };
+    var rig = rig(dir, starter, Settings.DEFAULT.withMcpServer(true));
+    try {
+      var s = rig.app.state();
+      var token = new TokenStore(rig.config).loadExisting();
+      var stopped = URI.create("http://127.0.0.1:" + listeners.getFirst().port() + McpServer.PATH);
+      s.choose(s.settings.withMcpServer(false));
+      Script.run("frame\nawait\nframe\n", rig.app, rig.out);
+      s.choose(s.settings.withMcpServer(true));
+      Script.run("frame\nawait\nframe\nawait\nframe\n", rig.app, rig.out);
+      assertTrue(s.agents.running(), "the server runs again");
+      assertEquals(2, listeners.size());
+      assertEquals(token, new TokenStore(rig.config).loadExisting(), "with the same token");
+
+      var call = CompletableFuture.supplyAsync(
+          () -> sendSocketTool(HttpClient.newHttpClient(), stopped, token, "open_session", "{}"));
+      pumpUntil(rig.app, call::isDone);
+      assertEquals(List.of(), s.agents.sessions(), "the stopped server's call opened nothing");
+      assertTrue(call.isCompletedExceptionally(), "and failed");
+    } finally {
+      listeners.forEach(McpServer.Handle::close);
+      closeRig(rig);
+    }
+  }
+
+  @Test
   void portTakenAtStartKeepsPortUnchangedAndReportsError(@TempDir Path dir) throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
     var out = dir.resolve("out");
