@@ -1234,7 +1234,7 @@ interface Servers {
     @Override
     public String plan(String database, String sql) throws QueryException {
       usable();
-      return Plan.text(connection, provider, database, sql);
+      return Plan.text(connection, provider, version, database, sql, readOnly);
     }
 
     @Override
