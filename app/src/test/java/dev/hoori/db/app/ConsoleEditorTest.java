@@ -1284,6 +1284,15 @@ class ConsoleEditorTest {
     console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap call-goto\n");
     var tree = console.c.tree("call-goto");
     assertFalse(tree.contains("role=tab label=\"orders\""), tree);
+    // An inner table behind an outer derived table's alias still opens.
+    var inner = "SELECT * FROM (SELECT 1 AS id) o WHERE EXISTS (SELECT o.total FROM orders o)";
+    console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(inner) + "frame\n");
+    int total = inner.indexOf("total") + 2;
+    console.tab(app).editor.select(total, total);
+    app.invalidate();
+    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap inner-goto\n");
+    var opened = console.c.tree("inner-goto");
+    assertTrue(line(opened, "role=tab label=\"orders\"").contains("selected"), opened);
   }
 
   @Test

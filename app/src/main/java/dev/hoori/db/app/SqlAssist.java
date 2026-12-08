@@ -823,12 +823,15 @@ final class SqlAssist {
     return table == null ? null : new Target.OfTable(table);
   }
 
-  // Whether the qualifier names a subquery's or a call's source, which no table stands behind.
+  // Whether the qualifier names a subquery's or a call's source, which no table stands behind:
+  // the innermost reference of its name, which comes first.
   private static boolean derived(
       Suggestions.Known known, List<Context.Reference> tables, String qualifier) {
     return tables.stream()
-        .anyMatch(ref ->
-            ref.derived() && known.same(ref.alias() != null ? ref.alias() : ref.name(), qualifier));
+        .filter(ref -> known.same(ref.alias() != null ? ref.alias() : ref.name(), qualifier))
+        .findFirst()
+        .map(Context.Reference::derived)
+        .orElse(false);
   }
 
   private static Table referenced(
