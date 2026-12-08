@@ -1118,12 +1118,13 @@ class McpServerTest {
             }
           }"""));
       assertTrue(entered.await(5, TimeUnit.SECONDS));
-      // Second request while limit is full gets 503, and takes no slot while its body stalls.
+      // Second request while limit is full gets 503 before its stale token is looked at, and
+      // takes no slot while its body stalls.
       try (var second = new Socket("127.0.0.1", server.port())) {
         var line = stall(
             second,
-            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + server.port() + "\r\nAuthorization: Bearer "
-                + TOKEN + "\r\nContent-Type: " + JSON_TYPE + "\r\n");
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + server.port()
+                + "\r\nAuthorization: Bearer stale\r\n");
         assertTrue(line.contains(" 503 "), line);
         release.countDown();
         assertEquals(200, first.get(5, TimeUnit.SECONDS).statusCode());
@@ -1149,7 +1150,9 @@ class McpServerTest {
   @Test
   void requestsRefusedByTheirHeadTakeNoSlotWhileTheirBodyStalls() throws Exception {
     var protocol = new McpProtocol("0.1.0", new FakeTools());
-    try (var server = McpServer.start(0, () -> TOKEN, protocol, 1, 150L)) {
+    // Slots to spare: a request that found one free may still hold it as the next comes, and a
+    // full server answers 503 before it looks at the head; the refusals still outnumber them.
+    try (var server = McpServer.start(0, () -> TOKEN, protocol, 4, 150L)) {
       var host = "Host: 127.0.0.1:" + server.port() + "\r\n";
       var auth = "Authorization: Bearer " + TOKEN + "\r\n";
       var refused = new LinkedHashMap<String, String>();
@@ -1576,7 +1579,7 @@ class McpServerTest {
     return readStatusLine(socket.getInputStream());
   }
 
-  // A request finds the only slot of the server free, if need be once the one before has ended.
+  // A request finds a slot of the server free, if need be once the one before has ended.
   private static void assertSlotFree(int port) throws IOException, InterruptedException {
     var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
     int status;

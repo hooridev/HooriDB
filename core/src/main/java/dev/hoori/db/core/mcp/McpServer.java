@@ -184,10 +184,11 @@ public final class McpServer {
   // finds no slot free, reads on from its unread body without a deadline.
   private void handle(HttpExchange exchange) throws IOException {
     var current = token.get(); // one token for the check and for the calls it lets in
-    var response = refusal(exchange, current);
+    // A full server says so before it looks at the head, as when it took a slot first.
+    var response = concurrency.availablePermits() == 0 ? busy() : refusal(exchange, current);
     boolean admitted = response == null && concurrency.tryAcquire();
     if (response == null && !admitted) {
-      response = McpResponse.empty(503, Map.of("Retry-After", "1"));
+      response = busy();
     }
     try {
       if (admitted) {
@@ -202,6 +203,10 @@ public final class McpServer {
         concurrency.release();
       }
     }
+  }
+
+  private static McpResponse busy() {
+    return McpResponse.empty(503, Map.of("Retry-After", "1"));
   }
 
   // What the request's head refuses, or null where it is let in.
