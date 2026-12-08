@@ -31,7 +31,7 @@ public final class DocumentFilters {
   private static final BigInteger MIN_LONG = BigInteger.valueOf(Long.MIN_VALUE);
   private static final BigInteger MAX_LONG = BigInteger.valueOf(Long.MAX_VALUE);
   // Every whole number up to 2^53 a double holds exactly; of those above, some round.
-  private static final BigInteger EXACT_DOUBLE = BigInteger.ONE.shiftLeft(53);
+  private static final BigDecimal EXACT_DOUBLE = BigDecimal.valueOf(1L << 53);
   private static final Set<String> NUMERIC_TYPES = Set.of("int", "long", "double", "decimal");
 
   private enum ValueType {
@@ -424,14 +424,16 @@ public final class DocumentFilters {
   // the server compares exactly with each type of number; a fraction, as a double.
   private static Object parseDouble(String name, String raw) throws QueryException {
     var s = raw.strip();
-    if (INTEGER.matcher(s).matches()) {
-      var n = new BigInteger(s);
-      if (n.abs().compareTo(EXACT_DOUBLE) > 0 && n.bitLength() < Long.SIZE) {
-        return n.longValueExact();
-      }
-    }
     if (!DECIMAL.matcher(s).matches()) {
       throw refused(name, "expects a number: " + raw);
+    }
+    try {
+      var exact = new BigDecimal(s);
+      if (exact.abs().compareTo(EXACT_DOUBLE) > 0) {
+        return exact.longValueExact();
+      }
+    } catch (NumberFormatException | ArithmeticException _) {
+      // A fraction, or a number beyond what a long holds.
     }
     double d = Double.parseDouble(s);
     if (!Double.isFinite(d)) {
