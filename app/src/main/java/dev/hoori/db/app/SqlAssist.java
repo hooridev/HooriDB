@@ -781,7 +781,7 @@ final class SqlAssist {
     if (sym.table()) {
       return ofTable(known.table(null, sym.name()));
     }
-    var called = sym.call() ? known.routine(null, sym.name()) : null;
+    var called = called(known, sym);
     if (called != null) {
       return new Target.OfRoutine(called);
     }
@@ -799,6 +799,20 @@ final class SqlAssist {
     }
     var routine = known.routine(null, sym.name());
     return routine == null ? null : new Target.OfRoutine(routine);
+  }
+
+  // The cached routine that a name followed by "(" calls, ahead of a column of its name, or null
+  // where the statement or the catalog has a table, alias or CTE of the name, which a column alias
+  // list or an index's columns may follow, as in orders(id).
+  private static Routine called(Suggestions.Known known, Context.Symbol sym) {
+    var name = sym.name();
+    if (!sym.call()
+        || named(known, sym, name) != null
+        || known.table(null, name) != null
+        || sym.virtuals().stream().anyMatch(virtual -> known.same(virtual.name(), name))) {
+      return null;
+    }
+    return known.routine(null, name);
   }
 
   // A name before a dot: an alias or table of the statement, a schema or database, else a table.
