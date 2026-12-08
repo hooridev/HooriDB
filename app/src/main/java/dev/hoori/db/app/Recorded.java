@@ -58,6 +58,7 @@ import dev.hoori.db.core.nullability.TableCandidate;
 import dev.hoori.db.core.nullability.TableOutcome;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.routine.Routines;
+import dev.hoori.db.core.sql.Quoting;
 import dev.hoori.db.core.sync.Generated;
 import dev.hoori.db.core.transfer.Batch;
 import dev.hoori.db.core.transfer.Selection;
@@ -890,6 +891,11 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     @Override
     public Status status() throws QueryException {
       return recorded(null, link::status);
+    }
+
+    @Override
+    public Quoting quoting() throws QueryException {
+      return recorded(null, link::quoting);
     }
 
     @Override

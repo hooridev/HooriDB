@@ -1,5 +1,6 @@
 package dev.hoori.db.core.dialect;
 
+import dev.hoori.db.core.sql.Quoting;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -21,6 +22,40 @@ public interface SyntaxDialect {
    * session, as the server then reads it; empty where it sets nothing of it.
    */
   Optional<Boolean> escapesAfter(CharSequence statement);
+
+  // Its default methods initialize it, and STANDARD with it, as each dialect is initialized; so
+  // StandardSql reads the dialects only once it is asked.
+
+  /** How a session reads strings and names unless a setting of the server says otherwise. */
+  default Quoting quoting() {
+    return new Quoting(backslashEscapes(), false);
+  }
+
+  /**
+   * How a session reads strings and names after the statement, which sets that for it; empty where
+   * it sets nothing of it.
+   */
+  default Optional<Quoting> quotingAfter(CharSequence statement) {
+    return escapesAfter(statement).map(escapes -> new Quoting(escapes, false));
+  }
+
+  /**
+   * The query whose one value is the setting of a session that says how it reads strings and names,
+   * which {@link #quotingOf} reads; empty where none is read.
+   */
+  default Optional<String> quotingQuery() {
+    return Optional.empty();
+  }
+
+  /** How a session reads strings and names whose setting {@link #quotingQuery} read as the value. */
+  default Quoting quotingOf(String setting) {
+    return quoting();
+  }
+
+  /** Whether a setting of a session may have brackets quote a name, as MariaDB's MSSQL mode. */
+  default boolean bracketNames() {
+    return false;
+  }
 
   /** Whether a double quote begins a string, as a single one does. */
   boolean doubleQuotedStrings();

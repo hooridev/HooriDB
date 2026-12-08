@@ -101,7 +101,7 @@ public final class Clauses {
   private static List<Tokens.Token> withStrings(
       String clause, Provider provider, Tokens.Reading reading) {
     var tokens = new ArrayList<>(Tokens.of(clause, provider, reading));
-    for (var piece : Statements.pieces(clause, provider, reading.escapes())) {
+    for (var piece : Statements.pieces(clause, provider, reading.quoting())) {
       if (piece.kind() == Statements.Piece.Kind.STRING) {
         tokens.add(new Tokens.Token(
             clause.substring(piece.start(), piece.end()), piece.start(), piece.end(), 0, true));
@@ -177,7 +177,7 @@ public final class Clauses {
   // Whether the clause leaves a string, quoted name or block comment open, or holds an executable
   // comment, whose code the server may run in part, by its version.
   private static boolean unclosed(String sql, Provider provider, Tokens.Reading reading) {
-    for (var piece : Statements.pieces(sql, provider, reading.escapes())) {
+    for (var piece : Statements.pieces(sql, provider, reading.quoting())) {
       var comment = piece.kind() == Statements.Piece.Kind.COMMENT;
       // A line comment is open at the end of the text, and ends at the line break after it.
       if (piece.open() && (!comment || sql.startsWith("/*", piece.start()))

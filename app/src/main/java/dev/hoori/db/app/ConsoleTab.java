@@ -42,6 +42,7 @@ import dev.hoori.db.core.sql.EditableQuery;
 import dev.hoori.db.core.sql.EveryRow;
 import dev.hoori.db.core.sql.Explain;
 import dev.hoori.db.core.sql.Parameters;
+import dev.hoori.db.core.sql.Quoting;
 import dev.hoori.db.core.sql.Reads;
 import dev.hoori.db.core.sql.Statement;
 import dev.hoori.db.core.sql.Statements;
@@ -393,6 +394,10 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   private String scannedText;
   private Language scannedLanguage;
   private Provider scannedProvider; // whose rules split it: the connection may change
+  private Quoting scannedQuoting;
+  // How the session reads strings and names, as it said once opened; null until then, while the
+  // dialect's default stands.
+  private Quoting quoting;
   final List<Output> outputs = new ArrayList<>(); // the pinned results first
   Output shown; // the results tab shown; null for Messages
   final List<Logged> log = new ArrayList<>();
@@ -871,8 +876,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       case PendingRun.Selection(var from, var to) -> {
         int end = Math.min(to, text.length());
         int start = Math.min(from, end);
-        var selected = text.substring(start, end);
-        yield new ResolvedRun(start, Statements.split(selected, provider), false, false);
+        yield new ResolvedRun(start, split(provider, start, end), false, false);
       }
       case PendingRun.Caret(var at) ->
         new ResolvedRun(
@@ -896,7 +900,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         if (from < to) {
           int end = Math.min(to, text.length());
           int start = Math.min(from, end);
-          var split = Statements.split(text.substring(start, end), provider);
+          var split = split(provider, start, end);
           yield new ResolvedRun(
               start, split.isEmpty() ? List.of() : List.of(split.getFirst()), true, analyze);
         }
@@ -976,8 +980,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       var secret = new HashSet<String>();
       for (var stmt : chosen) {
         var one = text.substring(from + stmt.start(), from + stmt.end());
-        names.addAll(Parameters.names(one, provider));
-        secret.addAll(Parameters.secret(one, provider));
+        var quoted = statements(provider).quotingAt(from + stmt.start());
+        names.addAll(Parameters.names(one, provider, quoted));
+        secret.addAll(Parameters.secret(one, provider, quoted));
       }
       if (!names.isEmpty()) {
         parameterPrompt = new ParameterPrompt(
@@ -1022,8 +1027,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   // The statement at the offset with its parameters' values, a backslash written as the session
   // reads one after what the text before it set; the editor keeps what it was bound from.
   private String bound(Provider provider, int at, String one, Map<String, String> params) {
-    boolean escapes = statements(provider).escapesAt(at);
-    return help.bind(one, provider, params, escapes);
+    return help.bind(one, provider, params, statements(provider).quotingAt(at));
   }
 
   private void startBound(
@@ -1463,6 +1467,16 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           sendFailed(s, sql, wasEmpty, error);
         }));
     open = held; // after ask, which gives up the one open before
+    if (setsQuoting(provider, sql)) {
+      readQuoting(s); // as it set the session, which its text may no longer say
+    }
+  }
+
+  // Whether the statement of SQL sets how the session reads strings and names, as sql_mode.
+  private boolean setsQuoting(Provider provider, String sql) {
+    return parsed == null
+        && !provider.keepsDocuments()
+        && provider.dialect().syntax().quotingAfter(sql).isPresent();
   }
 
   /**
@@ -1537,6 +1551,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         return null;
       }
       lane = session.lane();
+      // Read first on the session, before any statement; one split meanwhile reads by default.
+      readQuoting(s);
       sessionLive = s.catalog.live(id);
       driver = session.driver();
       password = session.password();
@@ -1549,6 +1565,34 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           this);
     }
     return lane;
+  }
+
+  /**
+   * Reads how the session reads strings and names, on its lane after what was asked of it before:
+   * when it opens, and after a statement that sets it. What it was before stands where the read
+   * fails, which the statement after says, and a read of a session since ended is dropped.
+   */
+  private void readQuoting(State s) {
+    var opened = lane;
+    opened.ask(
+        s.app,
+        "read how a console's session quotes",
+        Lane.Priority.VIEW,
+        Servers.Link::quoting,
+        read -> {
+          if (lane == opened) {
+            quoting = read;
+          }
+        },
+        _ -> {
+          // What it was before stands.
+        });
+  }
+
+  // The statements of the text between the offsets, read as the session reads them there.
+  private List<Statement> split(Provider provider, int start, int end) {
+    var at = statements(provider).quotingAt(start);
+    return Statements.of(text.substring(start, end), provider, at).statements();
   }
 
   /**
@@ -2795,6 +2839,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
               "close a console's session", reported::get, _ -> state.closed(), _ -> state.closed());
       lane = null;
     }
+    quoting = null;
     driver = null;
     if (password != null) {
       Arrays.fill(password, '\0');
@@ -3358,11 +3403,15 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     if (scanned == null
         || !Objects.equals(scannedText, text)
         || scannedProvider != provider
-        || !language.equals(scannedLanguage)) {
-      scanned = language.statements(text, provider);
+        || !language.equals(scannedLanguage)
+        || !Objects.equals(scannedQuoting, quoting)) {
+      scanned = quoting != null && provider != null
+          ? Statements.of(text, provider, quoting)
+          : language.statements(text, provider);
       scannedText = text;
       scannedLanguage = language;
       scannedProvider = provider;
+      scannedQuoting = quoting;
     }
     return scanned;
   }
@@ -3414,7 +3463,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   private El editor(
       State s, App<State> app, Language language, Provider provider, boolean hasColorLine) {
-    Highlighter syntax = provider != null ? Syntax.of(provider) : Syntax.of(language);
+    Highlighter syntax = provider != null ? Syntax.of(provider, quoting) : Syntax.of(language);
     var at = target(language, provider); // the lines of the statement Control+Enter runs
     this.editor.block(at == null ? 0 : at.start(), at == null ? 0 : at.end()).blockOutline(false);
     this.editor.occurrences(s.settings.highlightOccurrences());

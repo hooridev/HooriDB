@@ -8,6 +8,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.monitor.ServerSession;
+import dev.hoori.db.core.sql.Quoting;
 import dev.hoori.db.core.types.MySqlFamilyTypes;
 import dev.hoori.db.core.types.TypesDialect;
 import java.io.Reader;
@@ -161,13 +162,14 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     }
 
     // Whether the word at i is autocommit, unquoted or quoted by backticks or, as under
-    // ANSI_QUOTES, double quotes, as the target of = or :=.
+    // ANSI_QUOTES, double quotes, or as under MSSQL brackets, as the target of = or :=.
     private static boolean assigns(List<String> words, int i) {
       var word = words.get(i);
       var next = wordAt(words, i + 1);
       return (word.equals("autocommit")
               || word.equals("`autocommit`")
-              || word.equals("\"autocommit\""))
+              || word.equals("\"autocommit\"")
+              || word.equals("[autocommit]"))
           && (next.equals("=") || next.equals(COLON));
     }
 
@@ -807,6 +809,9 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         Pattern.compile("(?is)\\s*SET\\s+(?:SESSION\\s+|LOCAL\\s+|@@SESSION\\.|@@LOCAL\\.|@@)?"
             + "sql_mode\\s*:?=\\s*");
     private static final Pattern MODE_TEXT = Pattern.compile("(['\"])([^'\"\\\\]*)\\1");
+    // ANSI_QUOTES and the modes that set it.
+    private static final Set<String> QUOTED_NAMES =
+        Set.of("ANSI_QUOTES", "ANSI", "DB2", "MAXDB", "MSSQL", "ORACLE", "POSTGRESQL");
     // MariaDB takes executable comments of MySQL 5.7 and later for MySQL's alone.
     private static final int BOTH_RUN = 50700;
 
@@ -837,11 +842,16 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       return true;
     }
 
+    @Override
+    public Optional<Boolean> escapesAfter(CharSequence statement) {
+      return quotingAfter(statement).map(Quoting::escapes);
+    }
+
     // A SET of the session's sql_mode, also in an executable comment as mysqldump writes it: a
     // text of its words, or any other value, as a variable that puts the mode back as it was,
     // which is taken for the default.
     @Override
-    public Optional<Boolean> escapesAfter(CharSequence statement) {
+    public Optional<Quoting> quotingAfter(CharSequence statement) {
       var comment = EXECUTABLE.matcher(statement);
       var from = 0;
       if (comment.lookingAt()) {
@@ -854,16 +864,70 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       if (!set.lookingAt()) {
         return Optional.empty();
       }
-      var text = MODE_TEXT.matcher(statement).region(set.end(), statement.length());
-      if (!text.lookingAt()) {
-        return Optional.of(backslashEscapes());
+      var text = MODE_TEXT
+          .matcher(statement)
+          .region(afterComments(statement, set.end()), statement.length());
+      return Optional.of(text.lookingAt() ? quotingOf(text.group(2)) : quoting());
+    }
+
+    @Override
+    public Quoting quoting() {
+      return new Quoting(backslashEscapes(), false);
+    }
+
+    @Override
+    public Optional<String> quotingQuery() {
+      return Optional.of("SELECT @@SESSION.sql_mode");
+    }
+
+    // The words of an sql_mode as @@sql_mode lists them or a SET names them. MSSQL, which MySQL
+    // dropped in 8.0, quotes names in brackets on MariaDB.
+    @Override
+    public Quoting quotingOf(String setting) {
+      boolean escapes = true;
+      boolean brackets = false;
+      boolean names = false;
+      for (var word : setting.split(",")) {
+        var mode = word.strip().toUpperCase(Locale.ROOT);
+        escapes &= !mode.equals("NO_BACKSLASH_ESCAPES");
+        brackets |= mode.equals("MSSQL");
+        names |= QUOTED_NAMES.contains(mode);
       }
-      for (var word : text.group(2).split(",")) {
-        if (word.strip().equalsIgnoreCase("NO_BACKSLASH_ESCAPES")) {
-          return Optional.of(false);
+      return new Quoting(escapes, brackets, names);
+    }
+
+    // MariaDB's MSSQL mode; MySQL 5.7's, which had no brackets, is read so all the same.
+    @Override
+    public boolean bracketNames() {
+      return true;
+    }
+
+    // The offset after the white space and comments, but for an executable one, from the offset on.
+    private static int afterComments(CharSequence text, int from) {
+      int at = from;
+      int was = -1;
+      while (at != was) {
+        was = at;
+        while (at < text.length() && Character.isWhitespace(text.charAt(at))) {
+          at++;
         }
+        at = afterComment(text, at);
       }
-      return Optional.of(true);
+      return at;
+    }
+
+    // The offset after the comment at the offset, or the offset where none begins there.
+    private static int afterComment(CharSequence text, int at) {
+      var rest = text.subSequence(at, text.length()).toString();
+      if (rest.startsWith("/*") && !rest.startsWith("/*!")) {
+        int close = rest.indexOf("*/", 2);
+        return close < 0 ? at : at + close + 2;
+      }
+      if (rest.startsWith("#") || rest.startsWith("-- ") || rest.startsWith("--\t")) {
+        int end = rest.indexOf('\n');
+        return end < 0 ? text.length() : at + end + 1;
+      }
+      return at;
     }
 
     // Of an executable comment, whether MariaDB and MySQL both run it, as mysqldump's of 4.1 and
