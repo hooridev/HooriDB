@@ -52,7 +52,8 @@ to the header filters, which it shows beside its own clause where it can express
 sortable and filterable column headers (other than JSON and OTHER, and binary data for filters;
 Shift+press adds a sort column, and header filters with chips above the grid join their conditions
 into WHERE with AND while keeping hand-written text) that write their clauses into WHERE or ORDER
-BY and apply them after asking about pending edits,
+BY and apply them after asking about pending edits, a filter that keeps no row saying so under
+the header, whose filters stay usable, with a button that clears WHERE and them,
 grid context menu items to follow outgoing and incoming foreign keys from a row (opening or reusing
 the related table's tab filtered to its key values, keeping ORDER BY and asking about pending edits),
 and Open in console to add its SELECT and applied clauses to the end of a console open on its
