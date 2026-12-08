@@ -146,6 +146,42 @@ class DocumentFiltersTest {
   }
 
   @Test
+  void aFractionOfDecimalsAndDoublesThatADoubleRoundsGoesAsBoth() throws Exception {
+    var mixed = new Field("n", "double | decimal", Kind.DECIMAL);
+    var other = new Field("m", "decimal | int | double", Kind.DECIMAL);
+    var equals = new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "0.1");
+    // Each bound the lower or the higher of the two: 0.1 as a double is above it, 0.3 below.
+    assertEquals(
+        "{ $and: [ { n: { $in: [ 0.1, Decimal128('0.1') ] } },"
+            + " { n: { $not: { $in: [ 0.1, Decimal128('0.1') ] } } },"
+            + " { n: { $gte: Decimal128('0.1'), $lte: Decimal128('0.3') } },"
+            + " { n: { $gte: 0.3, $lte: 0.1 } } ] }",
+        DocumentFilters.filterText(
+            "",
+            List.of(
+                new ColumnFilter(mixed, equals),
+                new ColumnFilter(mixed, new ColumnFilter.Not(equals)),
+                new ColumnFilter(mixed, new ColumnFilter.Between("0.1", "0.3")),
+                new ColumnFilter(mixed, new ColumnFilter.Between("0.3", "0.1"))),
+            BERLIN));
+    // What a double holds exactly, and what a decimal cannot hold, goes as a double alone.
+    assertEquals(
+        "{ m: { $in: [ 1.5, 5.0, Long('9007199254740993'), 0.1, Decimal128('0.1'),"
+            + " 0.30000000000000004 ] } }",
+        DocumentFilters.filterText(
+            "",
+            List.of(new ColumnFilter(
+                other,
+                new ColumnFilter.OneOf(List.of(
+                    "1.5",
+                    "5",
+                    "9007199254740993",
+                    "0.1",
+                    "0.3000000000000000444089209850062616169452667236328125")))),
+            BERLIN));
+  }
+
+  @Test
   void joinsWithHandWrittenFilterUsingAndAndSkipsEmptyBraces() throws Exception {
     var customer = new Field("customer", "string", Kind.TEXT);
     var f = new ColumnFilter(customer, new ColumnFilter.Text(ColumnFilter.Match.CONTAINS, "Ada"));
