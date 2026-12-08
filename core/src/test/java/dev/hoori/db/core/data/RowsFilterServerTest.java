@@ -17,10 +17,13 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Sent;
 import dev.hoori.db.core.query.QueryException.Failure;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -114,6 +117,94 @@ class RowsFilterServerTest {
     }
   }
 
+  @Test
+  void postgreSqlTellsAColumnDroppedAfterItsColumnsWereDescribed() throws Exception {
+    var provider = Provider.POSTGRESQL;
+    try (var connection = open(provider);
+        var other = open(provider)) {
+      execute(
+          connection,
+          "CREATE TABLE f_race (id integer PRIMARY KEY, gone integer)",
+          "INSERT INTO f_race VALUES (1, 1)");
+      try {
+        var table = table(provider, "f_race", Table.Kind.TABLE);
+        var columns = columns(connection, provider, table);
+        var dropped = new AtomicBoolean();
+        // Another session drops it once the read compared the columns, before the page.
+        Journal.recording(
+            sent -> {
+              if (dropped.compareAndSet(false, true)) {
+                try {
+                  execute(other, "ALTER TABLE f_race DROP COLUMN gone");
+                } catch (SQLException e) {
+                  throw new IllegalStateException(e);
+                }
+              }
+            },
+            () -> {
+              assertFailure(
+                  Failure.COLUMNS_CHANGED,
+                  () -> Rows.read(
+                      connection,
+                      provider,
+                      table,
+                      columns,
+                      0,
+                      10,
+                      new Rows.Filter("id = 1", ""),
+                      false));
+              return null;
+            });
+        assertTrue(dropped.get());
+      } finally {
+        execute(connection, "DROP TABLE f_race");
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aUserOrderNamesTheTablesColumnsNotThePagesExpressions(Provider provider) throws Exception {
+    var moment = provider == Provider.POSTGRESQL ? "timestamptz" : "datetime";
+    try (var connection = open(provider)) {
+      // On PostgreSQL a page reads a text by octet_length() and a moment AT TIME ZONE, whose
+      // names are octet_length and timezone.
+      execute(
+          connection,
+          "CREATE TABLE f_names (id integer PRIMARY KEY, octet_length varchar(10), ts " + moment
+              + ", timezone integer)",
+          "INSERT INTO f_names VALUES (1, 'b', NULL, 3), (2, 'aa', NULL, 1), (3, 'c', NULL, 2)");
+      try {
+        var table = table(provider, "f_names", Table.Kind.TABLE);
+        var columns = columns(connection, provider, table);
+        assertEquals(
+            List.of(2L, 1L, 3L),
+            ids(Rows.read(
+                connection,
+                provider,
+                table,
+                columns,
+                0,
+                10,
+                new Rows.Filter("", "octet_length"),
+                false)));
+        assertEquals(
+            List.of(2L, 3L, 1L),
+            ids(Rows.read(
+                connection,
+                provider,
+                table,
+                columns,
+                0,
+                10,
+                new Rows.Filter("", "timezone"),
+                false)));
+      } finally {
+        execute(connection, "DROP TABLE f_names");
+      }
+    }
+  }
+
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void aFilteredEstimateIsOfTheRowsItKeeps(Provider provider) throws Exception {
@@ -127,11 +218,14 @@ class RowsFilterServerTest {
         var table = table(provider, "f_many", Table.Kind.TABLE);
         var all = Rows.estimate(connection, provider, table).orElseThrow();
         // A condition on a column without an index, which the server reads the whole table for.
-        var some = Rows.estimate(connection, provider, table, new Rows.Filter("grp = 7", ""), false)
-            .orElseThrow();
-        // MariaDB's EXPLAIN says nothing of a condition's selectivity without persistent
-        // statistics.
-        assertTrue(provider == Provider.MARIADB || some < all / 2, some + " of " + all);
+        var some =
+            Rows.estimate(connection, provider, table, new Rows.Filter("grp = 7", ""), false);
+        if (provider == Provider.MARIADB) {
+          // Its EXPLAIN says nothing of what a condition keeps of the rows a scan examines.
+          assertEquals(OptionalLong.empty(), some);
+        } else {
+          assertTrue(some.orElseThrow() < all / 2, some + " of " + all);
+        }
       } finally {
         execute(connection, "DROP TABLE f_many");
       }
@@ -252,23 +346,30 @@ class RowsFilterServerTest {
       var reading = table(provider, "reading", Table.Kind.TABLE);
       var columns = columns(connection, provider, reading);
       var sent = new CopyOnWriteArrayList<Sent>();
+      var filters = new ArrayList<Rows.Filter>();
       for (var bad : List.of("1=1; DROP TABLE x", "1) OR (1", "1=1 /*", "label = 'open")) {
-        for (var filter : List.of(new Rows.Filter(bad, ""), new Rows.Filter("", bad))) {
-          sent.clear();
-          Journal.recording(sent::add, () -> {
-            assertFailure(
-                Failure.CLAUSE_REFUSED,
-                () -> Rows.read(connection, provider, reading, columns, 0, 10, filter, false));
-            assertFailure(
-                Failure.CLAUSE_REFUSED,
-                () -> Rows.count(connection, provider, reading, filter, false));
-            assertFailure(
-                Failure.CLAUSE_REFUSED,
-                () -> Rows.estimate(connection, provider, reading, filter, false));
-            return null;
-          });
-          assertEquals(List.of(), sent, provider + " sent SQL for " + filter);
-        }
+        filters.add(new Rows.Filter(bad, ""));
+        filters.add(new Rows.Filter("", bad));
+      }
+      // A position, which the server would take in the page's select list, and a lock.
+      for (var bad : List.of("1 DESC", "id, (2)", "id FOR UPDATE")) {
+        filters.add(new Rows.Filter("", bad));
+      }
+      for (var filter : filters) {
+        sent.clear();
+        Journal.recording(sent::add, () -> {
+          assertFailure(
+              Failure.CLAUSE_REFUSED,
+              () -> Rows.read(connection, provider, reading, columns, 0, 10, filter, false));
+          assertFailure(
+              Failure.CLAUSE_REFUSED,
+              () -> Rows.count(connection, provider, reading, filter, false));
+          assertFailure(
+              Failure.CLAUSE_REFUSED,
+              () -> Rows.estimate(connection, provider, reading, filter, false));
+          return null;
+        });
+        assertEquals(List.of(), sent, provider + " sent SQL for " + filter);
       }
     }
   }

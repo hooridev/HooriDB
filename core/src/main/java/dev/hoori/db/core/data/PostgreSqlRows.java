@@ -71,7 +71,8 @@ public final class PostgreSqlRows extends RowsDialect {
 
   // The first line of the plan is its top: "Seq Scan on t  (cost=0.00..19.00 rows=900 ...".
   @Override
-  OptionalLong estimate(Connection connection, Provider provider, Table table, String select)
+  OptionalLong estimate(
+      Connection connection, Provider provider, Table table, String select, boolean narrowed)
       throws QueryException {
     var sql = "EXPLAIN " + select;
     return Journal.sql(

@@ -1,8 +1,10 @@
 package dev.hoori.db.core.sql;
 
 import dev.hoori.db.core.connection.Provider;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Whether a SQL clause typed by the user, such as a {@code WHERE} or {@code ORDER BY} clause, stays
@@ -12,6 +14,14 @@ import java.util.Optional;
  * connection holds nothing that {@link ReadWrite} refuses.
  */
 public final class Clauses {
+
+  // The words after an ORDER BY item's expression: its direction, and on PostgreSQL its NULLS
+  // FIRST or LAST and its USING operator.
+  private static final Set<String> DIRECTIONS = Set.of("ASC", "DESC", "NULLS", "USING");
+
+  // What may stand around a number that the servers still read as a position: parentheses, and on
+  // MariaDB and MySQL a unary plus; a minus makes no order either way.
+  private static final Set<String> AROUND = Set.of("(", ")", "+", "-");
 
   private Clauses() {}
 
@@ -27,7 +37,14 @@ public final class Clauses {
     /** A closing parenthesis without an opening one, or an opening one never closed. */
     PARENTHESES,
     /** On a read-only connection, what {@link ReadWrite} refuses. */
-    READ_ONLY
+    READ_ONLY,
+    /**
+     * Of an {@code ORDER BY} clause, a number as an item, which a server takes for a position in
+     * the select list of the statement around the clause, not among the table's columns.
+     */
+    POSITION,
+    /** Of an {@code ORDER BY} clause, a locking clause after it, as {@code FOR UPDATE}. */
+    LOCKING
   }
 
   /**
@@ -54,6 +71,54 @@ public final class Clauses {
       return Optional.of(Problem.READ_ONLY);
     }
     return Optional.empty();
+  }
+
+  /**
+   * As {@link #problem}, of the expressions of an {@code ORDER BY} clause, which also may not hold
+   * an item that is a number, read by any reading of the text, nor a locking clause.
+   */
+  public static Optional<Problem> orderProblem(String clause, Provider provider, boolean readOnly) {
+    var problem = problem(clause, provider, readOnly);
+    if (problem.isPresent() || clause == null || clause.isBlank()) {
+      return problem;
+    }
+    for (var reading : Tokens.readings(provider)) {
+      var found = order(Tokens.of(clause, provider, reading));
+      if (found != null) {
+        return Optional.of(found);
+      }
+    }
+    return Optional.empty();
+  }
+
+  // A number alone as an item of the order, or a FOR that begins a locking clause after it; null
+  // where neither.
+  private static Problem order(List<Tokens.Token> tokens) {
+    var item = new ArrayList<Tokens.Token>(); // the tokens of the item's expression
+    var directed = false; // past its expression
+    for (var token : tokens) {
+      var top = token.depth() == 0;
+      if (top && token.is(",")) {
+        if (position(item)) {
+          return Problem.POSITION;
+        }
+        item.clear();
+        directed = false;
+      } else if (top && token.is("FOR")) {
+        return Problem.LOCKING;
+      } else if (top && DIRECTIONS.stream().anyMatch(token::is)) {
+        directed = true;
+      } else if (!directed) {
+        item.add(token);
+      }
+    }
+    return position(item) ? Problem.POSITION : null;
+  }
+
+  // Whether the expression is a whole number, which the servers take for a position.
+  private static boolean position(List<Tokens.Token> expression) {
+    var rest = expression.stream().filter(t -> !AROUND.contains(t.text())).toList();
+    return rest.size() == 1 && rest.getFirst().text().chars().allMatch(c -> c >= '0' && c <= '9');
   }
 
   // A semicolon, or parentheses that do not balance, among the tokens; null where neither.
