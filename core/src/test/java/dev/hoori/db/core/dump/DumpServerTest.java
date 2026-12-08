@@ -226,29 +226,6 @@ class DumpServerTest {
 
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
-  void aPartitionsCopyOfACheckThatIsNotEnforcedIsNotValidatedAgain(Provider provider)
-      throws Exception {
-    assumeTrue(provider == Provider.POSTGRESQL, "Only PostgreSQL has partitions of tables");
-    try (var databases = new Databases(provider)) {
-      // The partition's own CHECK, enforced and valid, merged with its table's, which is not
-      // enforced, and so not valid: the file reads back, the copy as the table's.
-      databases.inSource("""
-          CREATE TABLE unenforced (v integer, at date NOT NULL) PARTITION BY RANGE (at);
-          ALTER TABLE unenforced ADD CONSTRAINT unenforced_positive CHECK (v > 0) NOT ENFORCED;
-          CREATE TABLE unenforced_2024 (v integer CONSTRAINT unenforced_positive CHECK (v > 0),
-            at date NOT NULL);
-          ALTER TABLE unenforced ATTACH PARTITION unenforced_2024
-            FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')""");
-      var file = folder.resolve("unenforced.sql");
-      export(databases, Dump.Content.STRUCTURE_AND_DATA, Dump.Options.DEFAULT, file, l -> true);
-      var text = Files.readString(file);
-      assertFalse(text.contains("unenforced_2024 VALIDATE"), text);
-      databases.run(text);
-    }
-  }
-
-  @ParameterizedTest
-  @MethodSource("dev.hoori.db.core.TestServer#sql")
   void aFailedOrCancelledDumpLeavesTheChosenFileAsItWas(Provider provider) throws Exception {
     try (var databases = new Databases(provider)) {
       var file = folder.resolve("kept.sql");
@@ -964,6 +941,38 @@ class DumpServerTest {
         "ALTER TABLE aunt ADD CONSTRAINT kin_positive CHECK (v > 0) NO INHERIT NOT VALID",
         "ALTER TABLE uncle ADD CONSTRAINT kin_positive CHECK (v > 0) NOT VALID",
         "ALTER TABLE cousin VALIDATE CONSTRAINT kin_positive",
+        // A partition's own CHECK, enforced, merged with its table's, which is not, also one not
+        // valid over a row it refuses now; another partition's copy of the table's; and a foreign
+        // key not enforced, to its own table, over a row it would refuse.
+        "CREATE TABLE unenforced (v integer, at date NOT NULL) PARTITION BY RANGE (at)",
+        "ALTER TABLE unenforced ADD CONSTRAINT unenforced_positive CHECK (v > 0) NOT ENFORCED",
+        "CREATE TABLE unenforced_2023 PARTITION OF unenforced"
+            + " FOR VALUES FROM ('2023-01-01') TO ('2024-01-01')",
+        "CREATE TABLE unenforced_2024 (v integer CONSTRAINT unenforced_positive CHECK (v > 0),"
+            + " at date NOT NULL)",
+        "ALTER TABLE unenforced ATTACH PARTITION unenforced_2024"
+            + " FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')",
+        "INSERT INTO unenforced VALUES (-1, '2023-05-01'), (1, '2024-05-01')",
+        "CREATE TABLE unenforced_2022 (v integer, at date NOT NULL)",
+        "INSERT INTO unenforced_2022 VALUES (-2, '2022-05-01')",
+        "ALTER TABLE unenforced_2022 ADD CONSTRAINT unenforced_positive CHECK (v > 0) NOT VALID",
+        "ALTER TABLE unenforced ATTACH PARTITION unenforced_2022"
+            + " FOR VALUES FROM ('2022-01-01') TO ('2023-01-01')",
+        "CREATE TABLE unbound (id integer PRIMARY KEY, up integer)",
+        "INSERT INTO unbound VALUES (1, 2)",
+        "ALTER TABLE unbound ADD CONSTRAINT unbound_up FOREIGN KEY (up) REFERENCES unbound (id)"
+            + " NOT ENFORCED",
+        // A child's CHECKs, one of a generated column, enforced as one parent's were, inherited
+        // now only from a parent that does not enforce them, not its own; and its child's copies.
+        "CREATE TABLE lax_parent (v integer CONSTRAINT kept CHECK (v > 0) NOT ENFORCED,"
+            + " g integer GENERATED ALWAYS AS (v * 2) STORED"
+            + " CONSTRAINT doubled CHECK (g > 0) NOT ENFORCED)",
+        "CREATE TABLE strict_parent (v integer CONSTRAINT kept CHECK (v > 0),"
+            + " g integer GENERATED ALWAYS AS (v * 2) STORED CONSTRAINT doubled CHECK (g > 0))",
+        "CREATE TABLE enforced_heir (w integer) INHERITS (lax_parent, strict_parent)",
+        "CREATE TABLE enforced_heir_child () INHERITS (enforced_heir)",
+        "INSERT INTO enforced_heir (v, w) VALUES (1, 1)",
+        "ALTER TABLE enforced_heir NO INHERIT strict_parent",
         // A circle of keys through a partitioned table, whose rows go in with its partition, after
         // those of the other table, which comes before the partition.
         "CREATE TABLE book (id integer, at date, entry_id integer, PRIMARY KEY (id, at))"

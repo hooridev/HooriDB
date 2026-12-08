@@ -126,6 +126,35 @@ class ConsoleEditorTest {
   }
 
   @Test
+  void anErrorOfAStatementWithParametersIsUnderlinedInTheTextTheyWereBoundInto() throws Exception {
+    var template = "SELECT id\nFROM orders\nWHERE status = :status WHERE id = 1";
+    var bound = "SELECT id\nFROM orders\nWHERE status = 'paid' WHERE id = 1";
+    servers.statement(
+        bound,
+        List.of(new Failure(
+            Failure.Kind.INVALID,
+            "syntax error at or near \"WHERE\"",
+            "42601",
+            0,
+            bound.indexOf("WHERE id") + 1,
+            "",
+            0,
+            0,
+            "",
+            "",
+            "",
+            "")));
+    var app = console.console(SHOP);
+    console.c.run(
+        app,
+        type(template) + "key Enter control\nframe\nadvance 1\nframe\n"
+            + "press #param-status\nframe\ntype \"paid\"\nframe\n"
+            + "press #parameters-run\nframe\nadvance 1\nframe\n" + SETTLE);
+    int at = template.indexOf("WHERE id");
+    assertEquals(new Failure.Place(at, at + 5), underlined(app));
+  }
+
+  @Test
   void anErrorInTheSecondStatementIsUnderlinedWhereTheServerSaysAndTheCaretGoesThere()
       throws Exception {
     var app = console.console(SHOP);
@@ -1112,6 +1141,56 @@ class ConsoleEditorTest {
     assertTrue(doc.contains("In table public.customers"), doc);
   }
 
+  /**
+   * A derived source is not the catalog's table of its name: a column alias list renames the
+   * table's columns, a derived table's alias or a CTE names no table, and a set operation's other
+   * arm may name the catalog's table the same, so neither is described as one.
+   */
+  @Test
+  void quickDocumentationTakesNoDerivedSourceForTheTableOfItsName() throws Exception {
+    var app = console.console(SHOP);
+    console.c.run(app, TREE);
+    var union = "SELECT orders.%s FROM (SELECT 1 AS id) orders"
+        + " UNION ALL SELECT orders.%s FROM public.orders";
+    for (var marked : List.of(
+        "SELECT o.customer_|id FROM orders AS o(customer_id, buyer_id)",
+        "SELECT orders.i|d FROM (SELECT 1 AS id) orders",
+        "SELECT orders.i|d FROM (VALUES (1)) AS orders(id)",
+        "SELECT order|s.id FROM (SELECT 1 AS id) orders",
+        "SELECT ord|ers FROM (SELECT 1 AS orders) d",
+        "WITH orders AS (SELECT 1 AS id) SELECT |o.id FROM orders AS o(id)",
+        union.formatted("i|d", "id"),
+        "SELECT 1 FROM public.orders AS x WHERE EXISTS"
+            + " (SELECT 1 FROM (SELECT 1 AS id) AS x WHERE EXISTS (SELECT x.i|d))")) {
+      String doc = quickDocOf(app, marked);
+      assertFalse(doc.contains("#documentation"), marked + "\n" + doc);
+    }
+    String column = quickDocOf(app, union.formatted("id", "i|d"));
+    assertTrue(column.contains("Column id bigint"), column);
+    // A parenthesized join hides the aliases within it.
+    String hidden = quickDocOf(
+        app,
+        "SELECT orders.i|d FROM (customers c CROSS JOIN LATERAL (SELECT c.id AS n) orders) j"
+            + " CROSS JOIN public.orders");
+    assertTrue(hidden.contains("Column id bigint"), hidden);
+    String table = quickDocOf(app, "SELECT o.customer_id FROM ord|ers AS o(customer_id, buyer_id)");
+    assertTrue(table.contains("Table public.orders"), table);
+  }
+
+  // The documentation of the name at the mark | in the statement, which replaces the console's
+  // text.
+  private String quickDocOf(App<State> app, String marked) throws IOException {
+    int at = marked.indexOf('|');
+    console.c.run(
+        app,
+        "key Escape\npress #sql\nkey A control\nkey Delete\n" + type(marked.replace("|", ""))
+            + "frame\n");
+    console.tab(app).editor.select(at, at);
+    app.invalidate();
+    console.c.run(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap doc\n");
+    return console.c.tree("doc");
+  }
+
   @Test
   void whatALookupReadOfATableRefreshedMeanwhileStaysOutOfTheTree() throws Exception {
     var app = console.console(SHOP);
@@ -1270,6 +1349,29 @@ class ConsoleEditorTest {
     console.c.run(app, "press " + customersPt + " control\nframe\n" + SETTLE + "snap click-tab\n");
     String clickTab = console.c.tree("click-tab");
     assertTrue(line(clickTab, "role=tab label=\"customers\"").contains("selected"), clickTab);
+  }
+
+  @Test
+  void aCallsSourceOpensNoTableOfTheCallsName() throws Exception {
+    var app = console.console(SHOP);
+    // The call orders() is no table orders: Control+B on a column of its alias opens nothing.
+    var sql = "SELECT g.total FROM orders(1) AS g(total)";
+    console.c.run(app, TREE + type(sql) + "frame\n");
+    int at = sql.indexOf("total") + 2;
+    console.tab(app).editor.select(at, at);
+    app.invalidate();
+    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap call-goto\n");
+    var tree = console.c.tree("call-goto");
+    assertFalse(tree.contains("role=tab label=\"orders\""), tree);
+    // An inner table behind an outer derived table's alias still opens.
+    var inner = "SELECT * FROM (SELECT 1 AS id) o WHERE EXISTS (SELECT o.total FROM orders o)";
+    console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(inner) + "frame\n");
+    int total = inner.indexOf("total") + 2;
+    console.tab(app).editor.select(total, total);
+    app.invalidate();
+    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap inner-goto\n");
+    var opened = console.c.tree("inner-goto");
+    assertTrue(line(opened, "role=tab label=\"orders\"").contains("selected"), opened);
   }
 
   @Test
@@ -1745,9 +1847,41 @@ class ConsoleEditorTest {
         "\"O\".*",
         "SELECT 1 FROM (SELECT 2 AS fake) \"O\" WHERE EXISTS (SELECT \"O\".id,"
             + " \"O\".customer_id, \"O\".placed_at, \"O\".total FROM orders \"O\")");
-    // A column alias list renames the table's columns, so its own are no expansion, and its
-    // alias is no table to join.
-    assertEquals(List.of(), expansions(app, "SELECT o.* FROM orders AS o(order_no)", "o.*"));
+    // A column alias list renames the table's first columns, which it completes and expands in
+    // their place, and its alias is no table to join.
+    var renamed = "SELECT o. FROM orders AS o(order_no)";
+    console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(renamed) + "frame\n");
+    caretAfter(app, renamed, "o.");
+    console.c.run(app, "frame\n" + COMPLETE + "snap renamed\n");
+    assertEquals(
+        List.of("customer_id", "order_no", "placed_at", "total"),
+        options(console.c.tree("renamed")).stream().sorted().toList());
+    assertExpands(
+        app,
+        "SELECT o.* FROM orders AS o(order_no)",
+        "o.*",
+        "SELECT o.order_no, o.customer_id, o.placed_at, o.total FROM orders AS o(order_no)");
+    // Not where the list gives a name twice, or more names than the table has columns.
+    assertEquals(List.of(), expansions(app, "SELECT o.* FROM orders AS o(customer_id)", "o.*"));
+    assertEquals(List.of(), expansions(app, "SELECT o.* FROM orders AS o(a, b, c, d, e)", "o.*"));
+    // A CTE's star alone over a renamed table keeps the names in their place.
+    assertExpands(
+        app,
+        "WITH x AS (SELECT * FROM orders AS o(order_no)) SELECT x.* FROM x",
+        "x.*",
+        "WITH x AS (SELECT * FROM orders AS o(order_no))"
+            + " SELECT x.order_no, x.customer_id, x.placed_at, x.total FROM x");
+    // Beside other items, the star's renamed columns go by their new names alone.
+    var beside = "WITH x AS (SELECT 1 AS k, * FROM orders AS o(order_no)) SELECT x. FROM x";
+    console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(beside) + "frame\n");
+    caretAfter(app, beside, "SELECT x.");
+    console.c.run(app, "frame\n" + COMPLETE + "snap beside\n");
+    assertEquals(
+        List.of("customer_id", "k", "order_no", "placed_at", "total"),
+        options(console.c.tree("beside")).stream().sorted().toList());
+    // A bare star that also takes a subquery without an alias does not expand.
+    assertEquals(
+        List.of(), expansions(app, "SELECT * FROM orders CROSS JOIN (SELECT 2 AS b)", "SELECT *"));
     var join = "SELECT * FROM orders AS o(order_no) JOIN ";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(join) + "frame\n");
     caretAfter(app, join, join);
@@ -2052,6 +2186,9 @@ class ConsoleEditorTest {
     assertEquals("calc_tax", options(fnComp).getFirst());
     assertTrue(fnComp.contains("Returns"), fnComp);
     assertEquals("SELECT calc_tax()", console.tab(app).text);
+    // A derived table of the routine's name does not hide it.
+    var call = quickDocOf(app, "SELECT calc_t|ax(100) FROM (SELECT 1) calc_tax");
+    assertTrue(call.contains("Function public.calc_tax(numeric)"), call);
 
     // Ctrl+B on calc_tax opens its RoutineTab.
     int fnAt = console.tab(app).text.indexOf("calc_tax") + 2;

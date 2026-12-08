@@ -34,13 +34,8 @@ public final class Secrets {
     var hidden = new boolean[sql.length()];
     boolean any = false;
     for (var reading : Tokens.readings(provider)) {
-      int after = Integer.MAX_VALUE;
-      for (var token : Tokens.of(sql, provider, reading)) {
-        if (words.stream().anyMatch(token::is) || namesOption(sql, token, words)) {
-          after = token.start();
-          break;
-        }
-      }
+      int after = after(sql, provider, reading, words);
+      any |= hideNumbers(sql, provider, reading, words, after, hidden);
       for (var piece : Statements.pieces(sql, provider, reading.quoting())) {
         var text = sql.substring(piece.start(), piece.end());
         if (piece.kind() == Statements.Piece.Kind.STRING
@@ -59,6 +54,67 @@ public final class Secrets {
       }
     }
     return any ? replaced(sql, hidden) : sql;
+  }
+
+  /**
+   * Where the first word that a password follows starts, by any way of reading the text, as
+   * {@link #masked} goes by it; {@link Integer#MAX_VALUE} where there is none.
+   */
+  static int passwordFrom(String sql, Provider provider) {
+    if (provider.keepsDocuments()) {
+      return Integer.MAX_VALUE;
+    }
+    var words = provider.dialect().syntax().passwordWords();
+    if (words.isEmpty() || !mentions(sql, words)) {
+      return Integer.MAX_VALUE;
+    }
+    int from = Integer.MAX_VALUE;
+    for (var reading : Tokens.readings(provider)) {
+      from = Math.min(from, after(sql, provider, reading, words));
+    }
+    return from;
+  }
+
+  // A number where a password stands, unquoted after PASSWORD, BY or =, as a server may refuse it
+  // and a log would keep it.
+  private static boolean hideNumbers(
+      String sql,
+      Provider provider,
+      Tokens.Reading reading,
+      Set<String> words,
+      int after,
+      boolean[] hidden) {
+    boolean any = false;
+    Tokens.Token before = null;
+    for (var token : Tokens.of(sql, provider, reading)) {
+      if (before != null
+          && token.start() > after
+          && number(token)
+          && takesPassword(before, words)) {
+        any |= hide(hidden, token.start(), token.end());
+      }
+      before = token;
+    }
+    return any;
+  }
+
+  private static boolean takesPassword(Tokens.Token token, Set<String> words) {
+    return words.stream().anyMatch(token::is) || token.is("BY") || token.text().equals("=");
+  }
+
+  private static boolean number(Tokens.Token token) {
+    return !token.ident() && Character.isDigit(token.text().charAt(0));
+  }
+
+  // Where the first word a password follows starts, as the text is read so.
+  private static int after(
+      String sql, Provider provider, Tokens.Reading reading, Set<String> words) {
+    for (var token : Tokens.of(sql, provider, reading)) {
+      if (words.stream().anyMatch(token::is) || namesOption(sql, token, words)) {
+        return token.start();
+      }
+    }
+    return Integer.MAX_VALUE;
   }
 
   // Whether a word is in the text, in any case, wherever it stands.
@@ -90,7 +146,8 @@ public final class Secrets {
     if (i < sql.length() - 1 && (sql.charAt(i) == 'E' || sql.charAt(i) == 'e')) {
       i++;
     }
-    return i < sql.length() && (sql.charAt(i) == '\'' || sql.charAt(i) == '$');
+    // A string, or a parameter that gives one: OPTIONS ("password" :p).
+    return i < sql.length() && "'$:".indexOf(sql.charAt(i)) >= 0;
   }
 
   // Whether a string names a password and gives it, as password=secret in a connection string.

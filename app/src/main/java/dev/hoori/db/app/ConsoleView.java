@@ -615,8 +615,8 @@ final class ConsoleView {
     if (waits) {
       // What it promises nothing of: no Rollback, which could not say what it undid.
       return new Wording(
-          "Waiting for " + ConsoleTab.brief(tab.running),
-          ConsoleTab.brief(tab.running) + " still runs on " + name
+          "Waiting for " + tab.briefOf(tab.running),
+          tab.briefOf(tab.running) + " still runs on " + name
               + ". Wait: once it has ended with nothing"
               + " left open, " + before + ". Or go on now: the connection ends, the server rolls"
               + " back what was not committed, and what it did with this statement will not be"
@@ -737,7 +737,9 @@ final class ConsoleView {
     boolean first = true;
     for (var name : prompt.names) {
       var val = prompt.draft.getOrDefault(name, "");
-      El input = TextField.textField(val, "NULL", v -> prompt.draft.put(name, v))
+      El input = (prompt.secret.contains(name)
+              ? TextField.passwordField(val, "NULL", v -> prompt.draft.put(name, v))
+              : TextField.textField(val, "NULL", v -> prompt.draft.put(name, v)))
           .key("param-" + name)
           .label(name)
           .font(t.type().mono().font().get())

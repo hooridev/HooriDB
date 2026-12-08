@@ -180,6 +180,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
   final DocumentPresentation.Summed summed = new DocumentPresentation.Summed();
   final DataGrid.Find find = new DataGrid.Find();
+  private Cells.Moments momentsShown; // as the grid last showed moments
   private final Breadcrumb.State breadcrumb = new Breadcrumb.State();
   final Menu.State menu = new Menu.State();
   final Menu.State treeMenu = new Menu.State();
@@ -1604,7 +1605,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     boolean readable = columns != null && (fields != null || failure == null);
     DocumentPresentation.View presented = readable
         ? presentation.view(
-            app, s.zone, ofDocuments, () -> gridView(s, app, ofDocuments), () -> documentPage(s))
+            app,
+            Cells.Moments.of(s),
+            ofDocuments,
+            () -> gridView(s, app, ofDocuments),
+            () -> documentPage(s))
         : null;
     El top = toolbar(s, connected, ofDocuments);
     El line = ConnectionColors.line(s.color(id));
@@ -2044,29 +2049,30 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     var cols =
         columns == null ? List.<String>of() : columns.stream().map(Column::name).toList();
     var target = provider == null ? table.name() : Rows.qualified(provider, table);
+    var moments = Cells.Moments.of(s);
     var items = ready
         ? List.of(
             Menu.item(
                 "Copy as CSV",
                 () -> copyExport(
-                    s, "CSV", loaded -> Export.csv(cols, loaded, v -> Cells.text(v, s.zone)))),
+                    s, "CSV", loaded -> Export.csv(cols, loaded, v -> Cells.text(v, moments)))),
             Menu.item(
                 "Copy as JSON",
                 () -> copyExport(
-                    s, "JSON", loaded -> Export.json(cols, loaded, v -> Cells.text(v, s.zone)))),
+                    s, "JSON", loaded -> Export.json(cols, loaded, v -> Cells.text(v, moments)))),
             Menu.item(
                 "Copy as Markdown",
                 () -> copyExport(
                     s,
                     "Markdown",
-                    loaded -> Export.markdown(cols, loaded, v -> Cells.text(v, s.zone)))),
+                    loaded -> Export.markdown(cols, loaded, v -> Cells.text(v, moments)))),
             Menu.item(
                 "Copy as SQL INSERT",
                 () -> copyExport(
                     s,
                     "SQL INSERT",
                     loaded -> Export.sqlInserts(
-                        target, provider, cols, loaded, v -> Cells.text(v, s.zone)))))
+                        target, provider, cols, loaded, v -> Cells.text(v, moments)))))
         : List.<Menu.Item>of();
     El trigger = Button.icon(
             GHOST, Symbol.ARROW_EXPORT_LTR, "Export", ready ? exportMenu::toggle : null)
@@ -2443,7 +2449,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
 
   /** The rows in the grid, late: a row not read yet shows the grid's loading cells. */
   private El grid(State s, App<State> app, boolean ofDocuments) {
-    var zone = s.zone;
+    var moments = Cells.Moments.of(s);
+    momentsShown = Cells.refreshed(find, momentsShown, moments);
     var editable = edits.editable;
     var changes = edits.changes;
     BooleanSupplier free = () ->
@@ -2453,8 +2460,9 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     var inserted = edited ? ResultEdits.insertedColumns(changes) : Map.<Long, Set<Integer>>of();
     var shown = new ArrayList<DataGrid.Column>();
     for (int c = 0; c < columns.size(); c++) {
-      var col = column(c, ofDocuments, zone);
-      shown.add(edited ? ResultEdits.editedColumn(this, col, c, free, false, inserted) : col);
+      var col = column(c, ofDocuments, moments);
+      shown.add(
+          edited ? ResultEdits.editedColumn(this, col, c, free, false, moments, inserted) : col);
     }
     keysFailed &= menu.isOpen();
     var options = DataGrid.options()
@@ -2544,9 +2552,9 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   }
 
   /** The grid's column c, sortable from its header where the language and column allow it. */
-  private DataGrid.Column column(int c, boolean ofDocuments, ZoneId zone) {
+  private DataGrid.Column column(int c, boolean ofDocuments, Cells.Moments moments) {
     var kind = fields == null ? null : fields.get(c).kind();
-    var col = Cells.column(columns.get(c), kind, widths, c, row -> value(row, c), zone);
+    var col = Cells.column(columns.get(c), kind, widths, c, row -> value(row, c), moments);
     return sortable(columns.get(c).name(), ofDocuments) ? col.sortable(true) : col;
   }
 

@@ -9,7 +9,6 @@ import dev.hoori.db.core.document.Bson;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.Shell;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -91,22 +90,22 @@ final class DocumentTree {
     selected = null;
   }
 
-  /** The tree of the documents, with dates in the zone. */
-  El view(ZoneId zone, String label) {
-    return view(zone, label, null, null);
+  /** The tree of the documents, with its dates shown as {@code moments} asks. */
+  El view(Cells.Moments moments, String label) {
+    return view(moments, label, null, null);
   }
 
   /** The tree of the documents, optionally wrapped in a context menu. */
-  El view(ZoneId zone, String label, Menu.State menu, Supplier<List<Menu.Item>> items) {
-    El view = tree(zone).key("documents").label(label);
+  El view(Cells.Moments moments, String label, Menu.State menu, Supplier<List<Menu.Item>> items) {
+    El view = tree(moments).key("documents").label(label);
     if (menu == null || items == null) {
       return view;
     }
     return Menu.contextMenu(view, menu, menu.isOpen() ? items.get() : List.of());
   }
 
-  /** The tree of the documents, with dates in the zone. */
-  private El tree(ZoneId zone) {
+  /** The tree of the documents, with its dates shown as {@code moments} asks. */
+  private El tree(Cells.Moments moments) {
     var model = new Tree.Model<Node>() {
       @Override
       public List<Node> roots() {
@@ -171,7 +170,7 @@ final class DocumentTree {
 
       @Override
       public String detail(Node node) {
-        return DocumentTree.detail(node.value(), zone);
+        return DocumentTree.detail(node.value(), moments);
       }
 
       @Override
@@ -206,11 +205,11 @@ final class DocumentTree {
   }
 
   /** What a value is, beside its name: a value itself, or what a document or array holds. */
-  static String detail(Object value, ZoneId zone) {
+  static String detail(Object value, Cells.Moments moments) {
     return switch (value) {
       case Document d -> d.size() == 1 ? "1 field" : d.size() + " fields";
       case List<?> list -> list.size() == 1 ? "1 item" : list.size() + " items";
-      case Instant i -> Cells.text(i.atOffset(ZoneOffset.UTC), zone) + " · date";
+      case Instant i -> Cells.text(i.atOffset(ZoneOffset.UTC), moments) + " · date";
       case String s -> Shell.quote(s.length() > 200 ? s.substring(0, 200) + "…" : s);
       case null -> "null";
       default -> Shell.scalar(value) + " · " + Bson.type(value);

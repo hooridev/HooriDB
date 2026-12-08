@@ -168,6 +168,14 @@ public abstract class RowsDialect {
   }
 
   /**
+   * The value as a literal of a copied {@code INSERT}, which may run in any session: as {@link
+   * #scriptLiteral} writes it, where nothing reads the value more exactly.
+   */
+  String copiedLiteral(Object value) {
+    return scriptLiteral(value);
+  }
+
+  /**
    * What a script of changes begins with, before its transaction, so that its literals read back
    * as {@link #scriptLiteral} wrote them whatever the session's settings; none where they do.
    */

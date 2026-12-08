@@ -327,8 +327,113 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     return new Defining(sql, Mode.EDIT, known, Set.of(table), found, placement).table();
   }
 
-  /** The statement that validates again a table's copy of a constraint, and that table. */
-  public record Revalidation(long relation, String statement) {}
+  /** A statement on a table's copy of a constraint, and that table. */
+  public record OnCopy(long relation, String statement) {}
+
+  /**
+   * A copy of a table's CHECK that is not enforced which a partition or child enforces: its table,
+   * the name of the CHECK, whether the copy is valid, the statement that adds it to its table, and
+   * the statements that add it as inherited, before the table's CHECK is added after the rows, and
+   * after it.
+   */
+  public record EnforcedCopy(
+      long relation,
+      String constraint,
+      boolean valid,
+      String added,
+      List<String> before,
+      List<String> after) {}
+
+  /**
+   * What adds again, around a table's CHECKs that are not enforced as they are added after the
+   * rows, the copies of them that its partitions or children, at any depth, enforce of their own,
+   * where no table they inherit from enforces it: added before, the table's merge with them, which
+   * keep being enforced, as they are valid or not. Added first, the table's would give them copies
+   * that are not enforced. A partition's copy, added to it, comes out of the merge as the table's;
+   * a child's comes from a parent of the moment, which it inherits from until the table's CHECK
+   * is added, so that it is the child's own no more than in the source.
+   *
+   * @param table the table's qualified name
+   */
+  public static List<EnforcedCopy> enforcedCopies(Sql sql, String table) throws QueryException {
+    var provider = sql.provider();
+    return sql.rows(
+        """
+        WITH RECURSIVE below (relid) AS (
+          SELECT h.inhrelid FROM pg_catalog.pg_inherits h
+          WHERE h.inhparent = pg_catalog.to_regclass(?)
+          UNION SELECT h.inhrelid FROM pg_catalog.pg_inherits h JOIN below b ON h.inhparent = b.relid)
+        SELECT b.relid::pg_catalog.int8,
+          pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(c.relname),
+          d.conname, pg_catalog.pg_get_constraintdef(d.oid), c.relispartition OR c.reloftype <> 0,
+          pg_catalog.quote_ident(n.nspname) || '.'
+            || pg_catalog.quote_ident('hooridb_inherit_' || pg_catalog.left(pg_catalog.md5(
+              pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(c.relname) || '.'
+              || pg_catalog.quote_ident(d.conname)), 16)),
+          (SELECT pg_catalog.string_agg(pg_catalog.quote_ident(a.attname) || ' '
+              || pg_catalog.format_type(a.atttypid, a.atttypmod)
+              || CASE WHEN a.attcollation <> ty.typcollation THEN ' COLLATE '
+                || pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(cl.collname)
+                ELSE '' END
+              -- generated as the child's, which may differ in its expression
+              || CASE a.attgenerated WHEN '' THEN '' ELSE ' GENERATED ALWAYS AS (NULL::'
+                || pg_catalog.format_type(a.atttypid, a.atttypmod) || ')'
+                || CASE a.attgenerated WHEN 's' THEN ' STORED' ELSE ' VIRTUAL' END END,
+              ', ' ORDER BY a.attnum)
+            FROM pg_catalog.pg_attribute a
+            JOIN pg_catalog.pg_type ty ON ty.oid = a.atttypid
+            LEFT JOIN pg_catalog.pg_collation cl ON cl.oid = a.attcollation
+            LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid = cl.collnamespace
+            WHERE a.attrelid = b.relid AND a.attnum > 0 AND a.attnum = ANY (d.conkey)),
+          d.convalidated
+        FROM pg_catalog.pg_constraint t
+        CROSS JOIN below b
+        JOIN pg_catalog.pg_class c ON c.oid = b.relid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_constraint d
+          ON d.conrelid = b.relid AND d.contype = 'c' AND d.conname = t.conname
+        WHERE t.conrelid = pg_catalog.to_regclass(?) AND t.contype = 'c' AND t.conislocal
+        AND NOT t.connoinherit AND pg_catalog.pg_get_constraintdef(t.oid) LIKE '% NOT ENFORCED'
+        AND NOT d.conislocal AND pg_catalog.pg_get_constraintdef(d.oid) NOT LIKE '% NOT ENFORCED'
+        AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits h
+          JOIN pg_catalog.pg_constraint p
+            ON p.conrelid = h.inhparent AND p.contype = 'c' AND p.conname = d.conname
+          WHERE h.inhrelid = b.relid AND NOT p.connoinherit
+          AND pg_catalog.pg_get_constraintdef(p.oid) NOT LIKE '% NOT ENFORCED')
+        ORDER BY 2, 3""",
+        rows -> {
+          var copy = rows.getString(2);
+          var constraint = rows.getString(3);
+          var add = " ADD CONSTRAINT " + provider.quote(constraint) + " " + rows.getString(4);
+          var added = ALTER + copy + add;
+          if (rows.getBoolean(5)) {
+            return new EnforcedCopy(
+                rows.getLong(1), constraint, rows.getBoolean(8), added, List.of(added), List.of());
+          }
+          var parent = rows.getString(6);
+          var columns = rows.getString(7);
+          var literals = provider.dialect().rows();
+          // Each a block that runs whole or not at all, so that a table that has the parent's name
+          // is neither changed nor dropped: the parent goes only where the copy inherits from it.
+          var inherit =
+              "BEGIN CREATE TABLE %s (%s); ALTER TABLE %s INHERIT %s; ALTER TABLE %s%s; END"
+                  .formatted(parent, columns == null ? "" : columns, copy, parent, parent, add);
+          var leave =
+              """
+              BEGIN IF EXISTS (SELECT FROM pg_catalog.pg_inherits
+                WHERE inhrelid = %s::pg_catalog.regclass AND inhparent = pg_catalog.to_regclass(%s))
+              THEN ALTER TABLE %s NO INHERIT %s; DROP TABLE %s; END IF; END""".formatted(literals.literal(copy), literals.literal(parent), copy, parent, parent);
+          return new EnforcedCopy(
+              rows.getLong(1),
+              constraint,
+              rows.getBoolean(8),
+              added,
+              List.of("DO " + literals.literal(inherit)),
+              List.of("DO " + literals.literal(leave)));
+        },
+        table,
+        table);
+  }
 
   /**
    * What validates again, once a table's NOT NULLs and CHECKs that are not valid are added after
@@ -340,7 +445,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
    *
    * @param table the table's qualified name
    */
-  public static List<Revalidation> revalidations(Sql sql, String table) throws QueryException {
+  public static List<OnCopy> revalidations(Sql sql, String table) throws QueryException {
     var provider = sql.provider();
     return sql.rows(
         """
@@ -372,7 +477,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           var statement = rows.getString(3).equals("n")
               ? validatedNotNull(provider, of, rows.getString(5))
               : ALTER + of + " VALIDATE CONSTRAINT " + provider.quote(rows.getString(4));
-          return new Revalidation(rows.getLong(1), statement);
+          return new OnCopy(rows.getLong(1), statement);
         },
         table,
         table);
@@ -529,11 +634,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       }
       statements.addAll(comments);
       statements.addAll(owned());
-      var afterRows = new ArrayList<>(constraints.notValid());
       var copied = placement != null;
-      if (!copied) {
-        afterRows.addAll(revalidated());
-      }
+      var afterRows = copied ? new ArrayList<>(constraints.notValid()) : afterRows(constraints);
       if (copied && relation.rowSecurity()) {
         // On before any row goes in, which without a policy yet lets no other role read the rows;
         // the policies follow them, and FORCE, which would hold the copy's own writes to them.
@@ -554,17 +656,28 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           copied ? Set.of() : constraints.refers());
     }
 
-    // Of the copies its partitions or children validated of its NOT NULLs and CHECKs that are not
-    // valid, those of the tables the export creates.
-    private List<String> revalidated() throws QueryException {
+    // Its constraints that are not valid, around them what adds again the copies that its
+    // partitions or children enforce, and after them what validates again those they validated,
+    // of the tables the export creates.
+    private List<String> afterRows(Constraints constraints) throws QueryException {
+      var copies = enforcedCopies(sql, name).stream()
+          .filter(copy -> isChosen(copy.relation()))
+          .toList();
       var statements = new ArrayList<String>();
+      copies.forEach(copy -> statements.addAll(copy.before()));
+      statements.addAll(constraints.notValid());
+      copies.forEach(copy -> statements.addAll(copy.after()));
       for (var revalidation : revalidations(sql, name)) {
-        var of = known.relations.get(revalidation.relation());
-        if (of != null && chosen.contains(of)) {
+        if (isChosen(revalidation.relation())) {
           statements.add(revalidation.statement());
         }
       }
       return statements;
+    }
+
+    private boolean isChosen(long relation) {
+      var of = known.relations.get(relation);
+      return of != null && chosen.contains(of);
     }
 
     // What the table needs before it: what its definition names, and the tables it inherits from.
