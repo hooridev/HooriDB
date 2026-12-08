@@ -1,6 +1,5 @@
 package dev.hoori.db.core.dialect;
 
-import dev.hoori.db.core.sql.Quoting;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -13,14 +12,19 @@ import java.util.Set;
  */
 final class StandardSql implements SyntaxDialect {
 
-  // The reserved words that PostgreSQL, MariaDB and MySQL all reserve, and those the SQL standard
-  // reserves that one of them takes as a name, such as END in CASE … END.
-  private static final Set<String> RESERVED = Words.union(shared(), Words.words("""
-      ANY ARRAY AUTHORIZATION CAST CURRENT_ROLE END LATERAL OFFSET ONLY OVER OVERLAPS SESSION_USER
-      SIMILAR SOME SYSTEM_USER USER WINDOW
-      """));
+  // Made once first asked for, from the dialects, which are initialized by then: SyntaxDialect,
+  // which holds this, is initialized with each of them.
+  private static final class Kept {
 
-  private static final Set<String> OFFERED = Words.union(RESERVED, Words.TYPED);
+    // The reserved words that PostgreSQL, MariaDB and MySQL all reserve, and those the SQL
+    // standard reserves that one of them takes as a name, such as END in CASE … END.
+    static final Set<String> RESERVED = Words.union(shared(), Words.words("""
+        ANY ARRAY AUTHORIZATION CAST CURRENT_ROLE END LATERAL OFFSET ONLY OVER OVERLAPS SESSION_USER
+        SIMILAR SOME SYSTEM_USER USER WINDOW
+        """));
+
+    static final Set<String> OFFERED = Words.union(RESERVED, Words.TYPED);
+  }
 
   private static Set<String> shared() {
     var all = new HashSet<>(PostgreSql.INSTANCE.syntax().reservedWords());
@@ -42,31 +46,6 @@ final class StandardSql implements SyntaxDialect {
   @Override
   public Optional<Boolean> escapesAfter(CharSequence statement) {
     return Optional.empty();
-  }
-
-  @Override
-  public Quoting quoting() {
-    return new Quoting(false, false);
-  }
-
-  @Override
-  public Optional<Quoting> quotingAfter(CharSequence statement) {
-    return Optional.empty();
-  }
-
-  @Override
-  public Optional<String> quotingQuery() {
-    return Optional.empty();
-  }
-
-  @Override
-  public Quoting quotingOf(String setting) {
-    return quoting();
-  }
-
-  @Override
-  public boolean bracketNames() {
-    return false;
   }
 
   @Override
@@ -137,12 +116,12 @@ final class StandardSql implements SyntaxDialect {
 
   @Override
   public Set<String> reservedWords() {
-    return RESERVED;
+    return Kept.RESERVED;
   }
 
   @Override
   public Set<String> offeredWords() {
-    return OFFERED;
+    return Kept.OFFERED;
   }
 
   @Override

@@ -23,29 +23,39 @@ public interface SyntaxDialect {
    */
   Optional<Boolean> escapesAfter(CharSequence statement);
 
-  // None of these is a default method, which would initialize this interface, and with it
-  // STANDARD, as each dialect is initialized: StandardSql needs the dialects done first.
+  // Its default methods initialize it, and STANDARD with it, as each dialect is initialized; so
+  // StandardSql reads the dialects only once it is asked.
 
   /** How a session reads strings and names unless a setting of the server says otherwise. */
-  Quoting quoting();
+  default Quoting quoting() {
+    return new Quoting(backslashEscapes(), false);
+  }
 
   /**
    * How a session reads strings and names after the statement, which sets that for it; empty where
    * it sets nothing of it.
    */
-  Optional<Quoting> quotingAfter(CharSequence statement);
+  default Optional<Quoting> quotingAfter(CharSequence statement) {
+    return escapesAfter(statement).map(escapes -> new Quoting(escapes, false));
+  }
 
   /**
    * The query whose one value is the setting of a session that says how it reads strings and names,
    * which {@link #quotingOf} reads; empty where none is read.
    */
-  Optional<String> quotingQuery();
+  default Optional<String> quotingQuery() {
+    return Optional.empty();
+  }
 
   /** How a session reads strings and names whose setting {@link #quotingQuery} read as the value. */
-  Quoting quotingOf(String setting);
+  default Quoting quotingOf(String setting) {
+    return quoting();
+  }
 
   /** Whether a setting of a session may have brackets quote a name, as MariaDB's MSSQL mode. */
-  boolean bracketNames();
+  default boolean bracketNames() {
+    return false;
+  }
 
   /** Whether a double quote begins a string, as a single one does. */
   boolean doubleQuotedStrings();

@@ -733,18 +733,29 @@ public final class Statements {
         i = at;
         skipQuoted('\'', true);
       }
-    } else if (c == syntax.identifierQuote() || c == '"' && quotedNames) {
-      kind = Piece.Kind.QUOTED;
-      skipQuoted(c, false);
-    } else if (c == '[' && brackets) {
-      kind = Piece.Kind.QUOTED;
-      skipQuoted(']', false);
-    } else if (!syntax.dollarQuotedStrings()
-        || c != '$'
-        || identifierBefore()
-        || !skipDollarQuoted()) {
+    } else if (!skipName(c)
+        && (!syntax.dollarQuotedStrings()
+            || c != '$'
+            || identifierBefore()
+            || !skipDollarQuoted())) {
       i++;
     }
+  }
+
+  // Skips a name in the quotes that the syntax and the session have for one, if one begins at i;
+  // whether one did.
+  private boolean skipName(char c) {
+    char close;
+    if (c == syntax.identifierQuote() || c == '"' && quotedNames) {
+      close = c;
+    } else if (c == '[' && brackets) {
+      close = ']';
+    } else {
+      return false;
+    }
+    kind = Piece.Kind.QUOTED;
+    skipQuoted(close, false);
+    return true;
   }
 
   // Where the quote of a string's continuation is, after white space with a line break; 0 if none.

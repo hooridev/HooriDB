@@ -808,10 +808,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     private static final Pattern SQL_MODE =
         Pattern.compile("(?is)\\s*SET\\s+(?:SESSION\\s+|LOCAL\\s+|@@SESSION\\.|@@LOCAL\\.|@@)?"
             + "sql_mode\\s*:?=\\s*");
-    // The value, after any comments, which a SET may have before it.
-    private static final Pattern MODE_TEXT =
-        Pattern.compile("(?:/\\*(?!!)(?:[^*]|\\*(?!/))*\\*/\\s*|(?:--[ \\t]|#)[^\\n]*\\n\\s*)*"
-            + "(['\"])([^'\"\\\\]*)\\1");
+    private static final Pattern MODE_TEXT = Pattern.compile("(['\"])([^'\"\\\\]*)\\1");
     // ANSI_QUOTES and the modes that set it.
     private static final Set<String> QUOTED_NAMES =
         Set.of("ANSI_QUOTES", "ANSI", "DB2", "MAXDB", "MSSQL", "ORACLE", "POSTGRESQL");
@@ -867,7 +864,9 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       if (!set.lookingAt()) {
         return Optional.empty();
       }
-      var text = MODE_TEXT.matcher(statement).region(set.end(), statement.length());
+      var text = MODE_TEXT
+          .matcher(statement)
+          .region(afterComments(statement, set.end()), statement.length());
       return Optional.of(text.lookingAt() ? quotingOf(text.group(2)) : quoting());
     }
 
@@ -901,6 +900,34 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     @Override
     public boolean bracketNames() {
       return true;
+    }
+
+    // The offset after the white space and comments, but for an executable one, from the offset on.
+    private static int afterComments(CharSequence text, int from) {
+      int at = from;
+      int was = -1;
+      while (at != was) {
+        was = at;
+        while (at < text.length() && Character.isWhitespace(text.charAt(at))) {
+          at++;
+        }
+        at = afterComment(text, at);
+      }
+      return at;
+    }
+
+    // The offset after the comment at the offset, or the offset where none begins there.
+    private static int afterComment(CharSequence text, int at) {
+      var rest = text.subSequence(at, text.length()).toString();
+      if (rest.startsWith("/*") && !rest.startsWith("/*!")) {
+        int close = rest.indexOf("*/", 2);
+        return close < 0 ? at : at + close + 2;
+      }
+      if (rest.startsWith("#") || rest.startsWith("-- ") || rest.startsWith("--\t")) {
+        int end = rest.indexOf('\n');
+        return end < 0 ? text.length() : at + end + 1;
+      }
+      return at;
     }
 
     // Of an executable comment, whether MariaDB and MySQL both run it, as mysqldump's of 4.1 and

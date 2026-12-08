@@ -41,7 +41,6 @@ import dev.hoori.db.core.nullability.NullabilityDialect;
 import dev.hoori.db.core.nullability.PostgreSqlNullability;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
-import dev.hoori.db.core.sql.Quoting;
 import dev.hoori.db.core.types.PostgreSqlTypes;
 import dev.hoori.db.core.types.TypesDialect;
 import java.io.IOException;
@@ -900,31 +899,6 @@ public final class PostgreSql implements Dialect {
     @Override
     public Optional<Boolean> escapesAfter(CharSequence statement) {
       return Optional.empty();
-    }
-
-    @Override
-    public Quoting quoting() {
-      return new Quoting(false, false);
-    }
-
-    @Override
-    public Optional<Quoting> quotingAfter(CharSequence statement) {
-      return Optional.empty();
-    }
-
-    @Override
-    public Optional<String> quotingQuery() {
-      return Optional.empty();
-    }
-
-    @Override
-    public Quoting quotingOf(String setting) {
-      return quoting();
-    }
-
-    @Override
-    public boolean bracketNames() {
-      return false;
     }
 
     @Override
