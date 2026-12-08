@@ -5,6 +5,7 @@ import dev.hoori.db.core.dialect.SyntaxDialect;
 import dev.hoori.db.core.sql.Statements.Piece;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -33,9 +34,10 @@ import java.util.function.Function;
  * @param left the tables of the FROM item the caret is in, named before its word: those a JOIN
  *     there joins to, the last of them the one an ON there joins; not one whose column alias list
  *     renames its columns, nor one in a parenthesized join that carries an alias
- * @param parenthesized the table right after the opening parenthesis of each parenthesized FROM
- *     item and the alias of each aliased one (with null {@code schema} and {@code name}), kept
- *     out of {@code tables} so that only alias generation sees them
+ * @param parenthesized the alias of each parenthesized FROM item that carries one (with null
+ *     {@code schema} and {@code name}) and the tables right after the opening parenthesis of such
+ *     an item or of a group within it, which its alias hides, kept out of {@code tables} so that
+ *     only alias generation sees them
  * @param virtuals CTEs and derived tables visible in the caret's scope, with their projected
  *     columns and any wildcard source tables
  * @param usedColumns for {@link Clause#INSERT_COLUMNS}, column names already listed in the
@@ -611,7 +613,7 @@ public record Context(
       if (sub.length == 2) {
         // Of the outer scope's arm the caret is in, without the derived table whose body holds it.
         var bounds = arm(tokens, queryStart, end, cursor);
-        var outerScan = scan(tokens, reserved, null, bounds[0], bounds[1], -1, sub[0] - 1);
+        var outerScan = scan(tokens, reserved, null, bounds[0], bounds[1], cursor, sub[0] - 1);
         var nextOuter = new ArrayList<Reference>(outerScan.tables.size() + outerTables.size());
         nextOuter.addAll(outerScan.tables);
         nextOuter.addAll(outerTables);
@@ -675,7 +677,7 @@ public record Context(
       return all;
     }
     var arm = arm(tokens, start, end, cursor);
-    return scan(tokens, reserved, null, arm[0], arm[1], -1, -1);
+    return scan(tokens, reserved, null, arm[0], arm[1], cursor, -1);
   }
 
   // Where the arm of a UNION, EXCEPT or INTERSECT that the cursor is in begins and ends.
@@ -1622,14 +1624,28 @@ public record Context(
     var spans = new ArrayList<Span>();
     var parenthesized = new ArrayList<Reference>();
     var derived = new ArrayList<Function<Ctes, Virtual>>();
-    named(tokens, reserved, tableTokens, start, end, skip, found, spans, parenthesized, derived);
+    named(
+        tokens,
+        reserved,
+        start,
+        end,
+        skip,
+        new Found(found, spans, parenthesized, derived, tableTokens, cursor));
     int item = cursor >= start ? item(tokens, reserved, start, cursor) : start - 1;
     var hidden =
         cursor > start ? aliasedGroups(tokens, reserved, start, cursor, end) : List.<int[]>of();
+    // In the order they are named, as a group's own list is read ahead of its JOINs.
+    var order = new ArrayList<Integer>();
+    for (int k = 0; k < found.size(); k++) {
+      order.add(k);
+    }
+    order.sort(Comparator.comparingInt(k -> spans.get(k).start()));
+    var tables = new ArrayList<Reference>(found.size());
     var left = new ArrayList<Reference>();
     boolean joinOn = false;
-    for (int k = 0; k < found.size(); k++) {
+    for (int k : order) {
       var span = spans.get(k);
+      tables.add(found.get(k));
       boolean usable = !span.hidesColumns() && !inside(hidden, span);
       if (cursor >= start && usable && span.start > item && span.end <= cursor) {
         left.add(found.get(k));
@@ -1640,7 +1656,7 @@ public record Context(
           && conditionalJoin(tokens, span.introducer);
     }
     return new Scan(
-        List.copyOf(found),
+        List.copyOf(tables),
         List.copyOf(left),
         List.copyOf(parenthesized),
         List.copyOf(derived),
@@ -1651,16 +1667,7 @@ public record Context(
   // nested subquery is jumped over, as its tables are not this scope's; an aliased derived table
   // is kept with its columns instead of read as a name.
   private static void named(
-      List<Token> tokens,
-      Set<String> reserved,
-      Set<Integer> tableTokens,
-      int start,
-      int end,
-      int skip,
-      List<Reference> found,
-      List<Span> spans,
-      List<Reference> parenthesized,
-      List<Function<Ctes, Virtual>> derived) {
+      List<Token> tokens, Set<String> reserved, int start, int end, int skip, Found into) {
     int depth = 0; // of parentheses and brackets, from start
     boolean inFrom = false; // in a FROM list at depth 0, where a comma starts another table
     int i = start;
@@ -1673,12 +1680,13 @@ public record Context(
       inFrom = inFrom(tokens, reserved, i, depth, inFrom);
       if (startsItem(tokens, i, depth, inFrom)
           && !skipped(tokens, i + 1, skip)
-          && !tryDerived(tokens, reserved, i + 1, end, i, found, spans, derived)) {
-        var parsed = readTable(tokens, reserved, i + 1, end, i, skip, found, spans, tableTokens);
+          && !tryDerived(tokens, reserved, i + 1, end, i, into.tables, into.spans, into.derived)) {
+        var parsed = readTable(
+            tokens, reserved, i + 1, end, i, skip, into.tables, into.spans, into.tableTokens);
         if (parsed != null) {
-          source(parsed, derived);
+          source(parsed, into.derived);
         }
-        readParen(tokens, reserved, i + 1, end, skip, parenthesized);
+        readParen(tokens, reserved, i + 1, end, skip, false, into);
       }
       i++;
     }
@@ -1721,13 +1729,13 @@ public record Context(
     return introduces(tokens, i) && tokens.get(i).upper().equals("FROM");
   }
 
-  // Whether a table may follow the token: it introduces one, or is a comma of a FROM list.
   // Whether the FROM item at j, past a LATERAL, begins at skip, as the subquery whose body holds
   // the caret, which is no source within itself.
   private static boolean skipped(List<Token> tokens, int j, int skip) {
     return skip >= 0 && (word(tokens, j, LATERAL) ? j + 1 : j) == skip;
   }
 
+  // Whether a table may follow the token: it introduces one, or is a comma of a FROM list.
   private static boolean startsItem(List<Token> tokens, int i, int depth, boolean inFrom) {
     return introduces(tokens, i) || depth == 0 && inFrom && tokens.get(i).kind() == Kind.COMMA;
   }
@@ -1768,38 +1776,74 @@ public record Context(
     return true;
   }
 
-  // Reads, for alias generation alone, what a parenthesized FROM item at from names that tables
-  // leaves out: each group's alias, the table after its opening parentheses, and the table after
-  // each comma of a group's own list, as MySQL's (a, b).
+  // What a scan reads into: the tables with where each is named, the names of parenthesized joins
+  // for alias generation alone, the derived sources, and the tokens that name tables; and the
+  // caret, inside whose group that group's alias hides nothing.
+  private record Found(
+      List<Reference> tables,
+      List<Span> spans,
+      List<Reference> parenthesized,
+      List<Function<Ctes, Virtual>> derived,
+      Set<Integer> tableTokens,
+      int caret) {}
+
+  // Reads what a parenthesized FROM item at from names that no introducer comes before: the table
+  // or derived table after its opening parentheses and after each comma of a group's own list, as
+  // MySQL's (a, b). Where a group around them carries an alias, which hides them outside it, they
+  // go to alias generation alone, as each group's alias does.
   private static void readParen(
       List<Token> tokens,
       Set<String> reserved,
       int from,
       int end,
       int skip,
-      List<Reference> parenthesized) {
+      boolean hidden,
+      Found into) {
     int j = from;
-    while (j < end && tokens.get(j).kind() == Kind.OPEN) {
-      if (startsQuery(tokens, j + 1, end)) {
-        return;
-      }
+    boolean inside = hidden;
+    while (j < end && tokens.get(j).kind() == Kind.OPEN && !startsQuery(tokens, j + 1, end)) {
       int close = skipParens(tokens, j, end);
       int after = aliasAfter(tokens, reserved, close, end);
       if (after >= 0) {
-        parenthesized.add(new Reference(null, null, tokens.get(after - 1).identifier()));
+        into.parenthesized.add(new Reference(null, null, tokens.get(after - 1).identifier()));
+        inside |= into.caret <= j || into.caret >= close;
       }
       int depth = 0;
       for (int k = j + 1; k < close && k < end; k++) {
         depth += nesting(tokens.get(k));
         if (depth == 0 && tokens.get(k).kind() == Kind.COMMA) {
-          readTable(tokens, reserved, k + 1, end, k, skip, parenthesized, new ArrayList<>(), null);
-          readParen(tokens, reserved, k + 1, end, skip, parenthesized);
+          readFirst(tokens, reserved, k + 1, end, skip, inside, into);
+          readParen(tokens, reserved, k + 1, end, skip, inside, into);
         }
       }
       j++;
     }
     if (j > from) {
-      readTable(tokens, reserved, j, end, j - 1, skip, parenthesized, new ArrayList<>(), null);
+      readFirst(tokens, reserved, j, end, skip, inside, into);
+    }
+  }
+
+  // Reads the table or derived table at j of a parenthesized join, as a source unless hidden.
+  private static void readFirst(
+      List<Token> tokens,
+      Set<String> reserved,
+      int j,
+      int end,
+      int skip,
+      boolean hidden,
+      Found into) {
+    if (hidden) {
+      readTable(tokens, reserved, j, end, j - 1, skip, into.parenthesized, new ArrayList<>(), null);
+      return;
+    }
+    if (skipped(tokens, j, skip)
+        || tryDerived(tokens, reserved, j, end, j - 1, into.tables, into.spans, into.derived)) {
+      return;
+    }
+    var parsed =
+        readTable(tokens, reserved, j, end, j - 1, skip, into.tables, into.spans, into.tableTokens);
+    if (parsed != null) {
+      source(parsed, into.derived);
     }
   }
 
