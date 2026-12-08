@@ -344,10 +344,10 @@ class DocumentEditTest {
             + SETTLE + OPENED);
     assertEquals("Grace Hopper", c.servers.documentsOf(ITEMS).get(1).get("name"));
 
-    // 2. Switch to Tree view, expand first document, select nested 'meta' node, open Edit.
+    // 2. Switch to Tree view, expand first document, select nested 'meta' node (row 6, as
+    // theTreeShowsFieldValueAndTypeAndCopiesAValue finds it), open Edit.
     c.run(
-        app,
-        TREE + OPEN_FIRST + "press #cell-6-0\nframe\n" + "press #edit-document\nframe\n" + OPENED);
+        app, TREE + OPEN_FIRST + "press #cell-6-0\nframe\npress #edit-document\nframe\n" + OPENED);
     assertNotNull(tab.documentDialog);
     assertTrue(tab.documentDialog.text.contains("Ada"), tab.documentDialog.text);
     c.run(
@@ -385,13 +385,22 @@ class DocumentEditTest {
     var out = Files.createDirectories(Path.of(review));
     var app = openItems(DOCS);
     app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
-    Script.run(
-        TREE + OPEN_FIRST + "press #cell-6-0\nkey ArrowRight\nframe\n"
-            + "press #cell-9-0\nkey ArrowRight\nframe\npress #cell-2-1\nframe\n"
-            + "advance 10\nframe\nadvance 1\nframe\n" // past the toast of the connection
-            + "snap document-tree-" + look + "\n",
-        app,
-        out);
+    // meta, then tags, open; then past the toast of the connection
+    var steps = """
+        press #cell-6-0
+        key ArrowRight
+        frame
+        press #cell-9-0
+        key ArrowRight
+        frame
+        press #cell-2-1
+        frame
+        advance 10
+        frame
+        advance 1
+        frame
+        """;
+    Script.run(TREE + OPEN_FIRST + steps + "snap document-tree-" + look + "\n", app, out);
   }
 
   /** A row's cells of the tree, as they read. */

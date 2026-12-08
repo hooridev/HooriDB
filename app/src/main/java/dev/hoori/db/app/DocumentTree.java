@@ -57,6 +57,7 @@ final class DocumentTree {
   private long offset; // 0-based start of these documents in the whole collection or result
   private List<Document> documents = List.of();
   private Tree.Rows<Node> rows; // as the grid last showed them
+  private Menu.State shownMenu; // the context menu the grid last showed, of a row's document
 
   /**
    * Shows the documents from {@code from} to before {@code to} of {@code of}, which only grow, as
@@ -79,6 +80,7 @@ final class DocumentTree {
         selection.clear();
       }
       find.refresh();
+      closeMenu();
     }
     this.scope = scope;
     this.of = of;
@@ -96,6 +98,14 @@ final class DocumentTree {
     documents = List.of();
     rows = null;
     selection.clear();
+    closeMenu();
+  }
+
+  // A menu opened on a row acts on its document, which the row no longer shows once they change.
+  private void closeMenu() {
+    if (shownMenu != null && shownMenu.isOpen()) {
+      shownMenu.close();
+    }
   }
 
   /**
@@ -127,6 +137,7 @@ final class DocumentTree {
         .nullText("null")
         .copy(app.clipboard())
         .find(app, find);
+    shownMenu = menu;
     if (menu != null && items != null) {
       options.contextMenu(menu, (row, _) -> items.apply(documentOf(row)));
     }
