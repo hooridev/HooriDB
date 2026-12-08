@@ -531,6 +531,10 @@ class ContextTest {
     assertEquals(
         List.of("first", "column2"),
         columnsOf(at("WITH v(first) AS (VALUES (1, 2)) SELECT v.| FROM v", POSTGRESQL)));
+    // A body whose columns are not known by their place leaves the list alone to name them.
+    assertEquals(
+        List.of("x", "y"),
+        columnsOf(at("WITH c(x, y) AS (SELECT 1 + 1, 2 AS old) SELECT c.| FROM c", POSTGRESQL)));
     // A row's value that expands to several columns leaves them unknown.
     assertEquals(
         List.of(), columnsOf(at("SELECT v.| FROM (VALUES ((ROW(1, 2)).*)) AS v", POSTGRESQL)));

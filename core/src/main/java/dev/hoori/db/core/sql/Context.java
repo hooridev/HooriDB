@@ -784,6 +784,10 @@ public record Context(
     if (cte.explicitColumns.isEmpty()) {
       return body;
     }
+    if (!body.ordered()) {
+      // The body's columns are not known by their place: the list alone names them.
+      return new Virtual(cte.name, cte.explicitColumns, List.of(), false, true);
+    }
     // Its list renames the body's first columns; on PostgreSQL the list may name fewer.
     var named = renamed(body, cte.explicitColumns);
     return new Virtual(
