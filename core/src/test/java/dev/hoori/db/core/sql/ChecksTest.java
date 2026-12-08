@@ -138,4 +138,17 @@ class ChecksTest {
     assertEquals(
         "fake", derived.substring(found.getFirst().start(), found.getFirst().end()));
   }
+
+  @Test
+  void aColumnAliasListsNamesAreNoUnknownColumns() {
+    Function<Context.Reference, List<String>> columns =
+        ref -> ref.name().equals("orders") ? List.of("id", "total") : null;
+    assertEquals(
+        List.of(),
+        Checks.check("SELECT o.order_no FROM orders AS o(order_no)", POSTGRESQL, columns));
+    // Without the list, the column is still checked against the table's.
+    assertEquals(
+        1,
+        Checks.check("SELECT o.order_no FROM orders AS o", POSTGRESQL, columns).size());
+  }
 }

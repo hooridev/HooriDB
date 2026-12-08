@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
+import java.util.function.Function;
 
 /**
  * What a caret in a statement asks for, the active SQL clause, and the tables and virtual sources
@@ -103,9 +104,15 @@ public record Context(
    * A table the statement names after {@code FROM}, {@code JOIN}, {@code INTO} or {@code UPDATE},
    * with its schema and alias where it has them, else null; in {@link Context#parenthesized()}, a
    * parenthesized group's alias has null {@code schema} and {@code name}. Names are as the server
-   * takes them: a quoted one as quoted, an unquoted one on PostgreSQL in lower case.
+   * takes them: a quoted one as quoted, an unquoted one on PostgreSQL in lower case. It is
+   * {@code derived} where its columns are a derived {@link Virtual}'s of its alias (or name): a
+   * derived table's, or those a column alias list gives a table, as in {@code orders AS o(n)}.
    */
-  public record Reference(String schema, String name, String alias) {}
+  public record Reference(String schema, String name, String alias, boolean derived) {
+    public Reference(String schema, String name, String alias) {
+      this(schema, name, alias, false);
+    }
+  }
 
   /**
    * A CTE or derived table visible in the current scope: its name (or derived-table alias), its
@@ -396,19 +403,24 @@ public record Context(
   }
 
   /**
-   * The CTE or derived table that a reference of {@link #tables()} names, if any: a derived table
-   * for its own FROM item alone, a CTE for a reference without a schema that has its name, the
+   * The CTE or derived table that a reference of {@link #tables()} names, if any: a derived one
+   * for a derived reference alone, a CTE for a reference without a schema that has its name, the
    * innermost first.
    *
    * @param same whether two names are the same as the server compares them
    */
   public Optional<Virtual> virtual(Reference reference, BiPredicate<String, String> same) {
+    if (reference.derived()) {
+      var name = reference.alias() != null ? reference.alias() : reference.name();
+      return virtuals.stream()
+          .filter(v -> v.derived() && same.test(v.name(), name))
+          .findFirst();
+    }
     if (reference.schema() != null) {
       return Optional.empty();
     }
     return virtuals.stream()
-        .filter(v ->
-            (!v.derived() || reference.alias() == null) && same.test(v.name(), reference.name()))
+        .filter(v -> !v.derived() && same.test(v.name(), reference.name()))
         .findFirst();
   }
 
@@ -563,7 +575,7 @@ public record Context(
         nextOuter.addAll(outerScan.tables);
         nextOuter.addAll(outerTables);
         var nextVirtuals = new ArrayList<>(visibleVirtuals);
-        nextVirtuals.addAll(outerScan.derived);
+        nextVirtuals.addAll(outerScan.derived(outer.with(visibleVirtuals)));
         return resolveIn(
             tokens,
             reserved,
@@ -584,7 +596,7 @@ public record Context(
     tables.addAll(scan.tables);
     tables.addAll(outerTables);
     var virtuals = new ArrayList<Virtual>(visibleVirtuals.size() + scan.derived.size());
-    virtuals.addAll(scan.derived);
+    virtuals.addAll(scan.derived(outer.with(visibleVirtuals)));
     // The innermost and latest first, as a name finds them.
     virtuals.addAll(visibleVirtuals.reversed());
     return new Resolved(
@@ -792,6 +804,23 @@ public record Context(
     return new Virtual(name, List.copyOf(columns), List.copyOf(wildcards), derived, ordered);
   }
 
+  // A derived table's columns as its column alias list, if any, renames the first of them: kept
+  // in order where they are all known, else only the list's names, in no order.
+  private static Virtual renamed(Virtual inner, List<String> names) {
+    if (names == null) {
+      return inner;
+    }
+    var columns = new LinkedHashSet<>(names);
+    boolean known = inner.ordered() && inner.wildcards().isEmpty();
+    if (known) {
+      var rest = inner.columns();
+      columns.addAll(rest.subList(Math.min(names.size(), rest.size()), rest.size()));
+    }
+    boolean ordered =
+        known && columns.size() == Math.max(names.size(), inner.columns().size());
+    return new Virtual(inner.name(), List.copyOf(columns), List.of(), true, ordered);
+  }
+
   // The CTEs that a body's own WITH adds to those visible, each seeing those before it.
   private static Ctes withCtes(
       List<Token> tokens, Set<String> reserved, Ctes visible, CteBlock block) {
@@ -842,19 +871,26 @@ public record Context(
     boolean ordered = true;
     for (var ref : inner) {
       var named = ref.alias() != null ? ref.alias() : ref.name();
-      if (qualifier != null && !visible.same(qualifier, named)) {
-        continue;
+      if (qualifier == null || visible.same(qualifier, named)) {
+        // shortcut: a derived table's star within a body leaves its columns unknown. Upgrade by
+        // passing the body's derived sources here where nested stars need them.
+        ordered &= !ref.derived() && starred(ref, visible, columns, wildcards);
       }
-      var cte = ref.schema() == null ? visible.latest(ref.name()) : null;
-      var columnsOf = cte == null ? List.<String>of() : cte.columns();
-      var tables = cte == null ? List.of(ref) : cte.wildcards();
-      int before = columns.size() + wildcards.size();
-      columns.addAll(columnsOf);
-      wildcards.addAll(tables);
-      ordered &= (cte == null || cte.ordered())
-          && columns.size() + wildcards.size() == before + columnsOf.size() + tables.size();
     }
     return ordered;
+  }
+
+  // Adds what a star over the table or CTE gives, and whether that keeps the order.
+  private static boolean starred(
+      Reference ref, Ctes visible, Set<String> columns, Set<Reference> wildcards) {
+    var cte = ref.schema() == null ? visible.latest(ref.name()) : null;
+    var columnsOf = cte == null ? List.<String>of() : cte.columns();
+    var tables = cte == null ? List.of(ref) : cte.wildcards();
+    int before = columns.size() + wildcards.size();
+    columns.addAll(columnsOf);
+    wildcards.addAll(tables);
+    return (cte == null || cte.ordered())
+        && columns.size() + wildcards.size() == before + columnsOf.size() + tables.size();
   }
 
   // Where a SELECT's list starts after its word at i - 1: past DISTINCT [ON (…)] or ALL.
@@ -1333,18 +1369,24 @@ public record Context(
     return token.text().equals(")") || token.text().equals("]") ? -1 : 0;
   }
 
+  // The derived sources come as what makes them from the CTEs that their scope sees.
   private record Scan(
       List<Reference> tables,
       List<Reference> left,
       List<Reference> parenthesized,
-      List<Virtual> derived,
-      boolean joinOn) {}
+      List<Function<Ctes, Virtual>> derived,
+      boolean joinOn) {
+    List<Virtual> derived(Ctes visible) {
+      return derived.stream().map(source -> source.apply(visible)).toList();
+    }
+  }
 
   // Where a table is named: the index of its introducer, of its first token, of the next, and
   // whether its columns are not the table's: renamed by a column alias list, or those of a call.
   private record Span(int introducer, int start, int end, boolean hidesColumns) {}
 
-  private record Parsed(Reference reference, int end, boolean hidesColumns) {}
+  // A table's reference, and the names its column alias list gives its columns, else null.
+  private record Parsed(Reference reference, int end, boolean hidesColumns, List<String> renamed) {}
 
   private static Scan scan(
       List<Token> tokens,
@@ -1357,7 +1399,7 @@ public record Context(
     var found = new ArrayList<Reference>();
     var spans = new ArrayList<Span>();
     var parenthesized = new ArrayList<Reference>();
-    var derived = new ArrayList<Virtual>();
+    var derived = new ArrayList<Function<Ctes, Virtual>>();
     named(tokens, reserved, tableTokens, start, end, skip, found, spans, parenthesized, derived);
     int item = cursor >= start ? item(tokens, reserved, start, cursor) : start - 1;
     var hidden =
@@ -1396,7 +1438,7 @@ public record Context(
       List<Reference> found,
       List<Span> spans,
       List<Reference> parenthesized,
-      List<Virtual> derived) {
+      List<Function<Ctes, Virtual>> derived) {
     int depth = 0; // of parentheses and brackets, from start
     boolean inFrom = false; // in a FROM list at depth 0, where a comma starts another table
     int i = start;
@@ -1409,7 +1451,12 @@ public record Context(
       inFrom = inFrom(tokens, reserved, i, depth, inFrom);
       if (startsItem(tokens, i, depth, inFrom)
           && !tryDerived(tokens, reserved, i + 1, end, i, found, spans, derived)) {
-        readTable(tokens, reserved, i + 1, end, i, skip, found, spans, tableTokens);
+        var parsed = readTable(tokens, reserved, i + 1, end, i, skip, found, spans, tableTokens);
+        if (parsed != null && parsed.renamed() != null) {
+          var renamed =
+              new Virtual(parsed.reference().alias(), parsed.renamed(), List.of(), true, false);
+          derived.add(_ -> renamed);
+        }
         readParen(tokens, reserved, i + 1, end, skip, parenthesized);
       }
       i++;
@@ -1453,7 +1500,7 @@ public record Context(
       int introducer,
       List<Reference> found,
       List<Span> spans,
-      List<Virtual> derived) {
+      List<Function<Ctes, Virtual>> derived) {
     int j = from;
     if (j < end && word(tokens, j, LATERAL)) {
       j++;
@@ -1468,12 +1515,13 @@ public record Context(
     int after = aliasAfter(tokens, reserved, close, end);
     if (after >= 0) {
       var alias = tokens.get(after - 1).identifier();
-      // shortcut: a derived table's body sees no CTEs and compares names ignoring case. Upgrade
-      // by passing the scope's CTEs through scan.
-      var virtual = extractVirtual(
-          tokens, alias, j + 1, innerEnd, reserved, new Ctes(List.of(), false), true);
-      derived.add(virtual);
-      found.add(new Reference(null, alias, null));
+      var renamed = after < end && tokens.get(after).kind() == Kind.OPEN
+          ? namesBetween(tokens, after + 1, skipParens(tokens, after, end))
+          : null;
+      int body = j + 1;
+      derived.add(visible ->
+          renamed(extractVirtual(tokens, alias, body, innerEnd, reserved, visible, true), renamed));
+      found.add(new Reference(null, alias, null, true));
       spans.add(new Span(introducer, j, after, true));
     }
     return true;
@@ -1515,7 +1563,7 @@ public record Context(
   }
 
   // Reads the table reference after an introducer or FROM-list comma, but not the one at skip.
-  private static void readTable(
+  private static Parsed readTable(
       List<Token> tokens,
       Set<String> reserved,
       int j,
@@ -1527,14 +1575,14 @@ public record Context(
       Set<Integer> tableTokens) {
     // LATERAL reads a subquery or a call, whose names are not a table's.
     if (j >= end || j == skip || !tokens.get(j).name() || word(tokens, j, LATERAL)) {
-      return;
+      return null;
     }
     var parsed = reference(tokens, reserved, j, end, tableTokens);
-    if (parsed == null) {
-      return;
+    if (parsed != null) {
+      found.add(parsed.reference());
+      spans.add(new Span(introducer, j, parsed.end(), parsed.hidesColumns()));
     }
-    found.add(parsed.reference());
-    spans.add(new Span(introducer, j, parsed.end(), parsed.hidesColumns()));
+    return parsed;
   }
 
   // Parenthesized groups closed before the cursor that carry an alias (") AS j" or ") j"), whose
@@ -1644,13 +1692,17 @@ public record Context(
       alias = tokens.get(afterAlias - 1).identifier();
       j = afterAlias;
     }
+    List<String> renamed = null;
     if (alias != null && j < end && tokens.get(j).kind() == Kind.OPEN) {
       hidesColumns = true;
-      j = skipParens(tokens, j, end);
+      int close = skipParens(tokens, j, end);
+      renamed = namesBetween(tokens, j + 1, close);
+      j = close;
     }
     var name = names.getLast();
     var schema = names.size() > 1 ? names.get(names.size() - 2) : null;
-    return new Parsed(new Reference(schema, name, alias), j, hidesColumns);
+    var reference = new Reference(schema, name, alias, renamed != null);
+    return new Parsed(reference, j, hidesColumns, renamed);
   }
 
   /** Whether the code point belongs to a word as the kit's completion takes it. */

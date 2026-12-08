@@ -226,7 +226,15 @@ record SqlCompletion() implements Suggestions.Strategy {
       return;
     }
     int replaceFrom = qualifierStart(statement, pos);
-    String qualName = replaceFrom < pos - 1 ? statement.substring(replaceFrom, pos - 2) : null;
+    String qualName = null;
+    if (replaceFrom < pos - 1) {
+      // The qualifier as the server reads it: folded where unquoted, else as quoted.
+      var path = Context.at(statement, known.provider, pos - 1).path();
+      if (path.size() != 1) {
+        return;
+      }
+      qualName = path.getFirst();
+    }
     var code = codeOnly(statement.substring(0, replaceFrom), known.provider);
     if (!startsProjectionItem(code)) {
       return;
@@ -242,7 +250,7 @@ record SqlCompletion() implements Suggestions.Strategy {
       return;
     }
     var joined = String.join(", ", expanded);
-    var shown = qualName != null ? qualName + ".* → expand columns" : "* → expand columns";
+    var shown = statement.substring(replaceFrom, pos) + " → expand columns";
     into.add(new Suggestions.Candidate(
         "*",
         shown,
@@ -257,12 +265,19 @@ record SqlCompletion() implements Suggestions.Strategy {
         pos));
   }
 
-  /** Where the name before a star at {@code pos - 1} starts, as in {@code alias.*}, or the star. */
+  /**
+   * Where the name before a star at {@code pos - 1} starts, as in {@code alias.*} or {@code
+   * "Alias".*}, or the star.
+   */
   private static int qualifierStart(String statement, int pos) {
     if (pos < 2 || statement.charAt(pos - 2) != '.') {
       return pos - 1;
     }
     int qEnd = pos - 2;
+    if (qEnd > 0 && (statement.charAt(qEnd - 1) == '"' || statement.charAt(qEnd - 1) == '`')) {
+      int open = quoteStart(statement, qEnd - 1);
+      return open >= 0 ? open : pos - 1;
+    }
     int qStart = qEnd;
     while (qStart > 0
         && (Character.isLetterOrDigit(statement.charAt(qStart - 1))
@@ -270,6 +285,22 @@ record SqlCompletion() implements Suggestions.Strategy {
       qStart--;
     }
     return qStart < qEnd ? qStart : pos - 1;
+  }
+
+  /** Where the quoted name whose closing quote is at {@code close} opens, or -1. */
+  private static int quoteStart(String statement, int close) {
+    char quote = statement.charAt(close);
+    int i = close - 1;
+    while (i >= 0) {
+      if (statement.charAt(i) != quote) {
+        i--;
+      } else if (i > 0 && statement.charAt(i - 1) == quote) {
+        i -= 2; // a doubled quote within the name
+      } else {
+        return i;
+      }
+    }
+    return -1;
   }
 
   /**

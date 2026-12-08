@@ -31,6 +31,11 @@ class ContextTest {
     return new Reference(schema, name, alias);
   }
 
+  /** A derived table's reference, or a table's whose column alias list renames its columns. */
+  static Reference derived(String name, String alias) {
+    return new Reference(null, name, alias, true);
+  }
+
   @Test
   void theTablesOfAStatementWithTheirSchemasAndAliases() {
     assertEquals(
@@ -351,7 +356,8 @@ class ContextTest {
     assertEquals(Optional.empty(), derived.virtual(ref(null, "orders", "o"), String::equals));
     assertEquals(
         List.of("fake"),
-        derived.virtual(ref(null, "orders", null), String::equals).orElseThrow().columns());
+        derived.virtual(derived("orders", null), String::equals).orElseThrow().columns());
+    assertEquals(Optional.empty(), derived.virtual(ref(null, "orders", null), String::equals));
     var cte = at("WITH orders AS (SELECT 1 AS c) SELECT o.| FROM orders o", POSTGRESQL);
     assertEquals(
         List.of("c"),
@@ -375,6 +381,41 @@ class ContextTest {
     assertEquals(
         Asked.MEMBER,
         at("SELECT o.| FROM orders o WHERE o.id IN (1, 2)", POSTGRESQL).asked());
+  }
+
+  @Test
+  void derivedSourcesAndColumnAliasListsGiveTheirOwnColumns() {
+    // A derived table's alias is no source of a nested query's table of that name.
+    var nested = at(
+        "SELECT 1 FROM (SELECT 2 AS fake) orders WHERE EXISTS (SELECT orders.| FROM orders)",
+        POSTGRESQL);
+    assertEquals(List.of(ref(null, "orders", null), derived("orders", null)), nested.tables());
+    assertEquals(Optional.empty(), nested.virtual(nested.tables().getFirst(), String::equals));
+    assertEquals(
+        List.of("fake"),
+        nested.virtual(nested.tables().getLast(), String::equals).orElseThrow().columns());
+    // A derived table's star takes a CTE of the name the body reads, as the server does.
+    var lateral = at(
+        "WITH orders AS (SELECT 1 AS n) SELECT d.| FROM LATERAL (SELECT * FROM orders) d",
+        POSTGRESQL);
+    assertEquals(
+        new Context.Virtual("d", List.of("n"), List.of(), true, true),
+        lateral.virtual(derived("d", null), String::equals).orElseThrow());
+    // A column alias list names a table's columns: those it lists, in no known order.
+    var renamed = at("SELECT o.| FROM orders AS o(order_no)", POSTGRESQL);
+    assertEquals(List.of(derived("orders", "o")), renamed.tables());
+    assertEquals(
+        new Context.Virtual("o", List.of("order_no"), List.of(), true, false),
+        renamed.virtual(renamed.tables().getFirst(), String::equals).orElseThrow());
+    // A derived table's list renames its first columns and keeps the rest.
+    assertEquals(
+        new Context.Virtual("d", List.of("x", "b"), List.of(), true, true),
+        at("SELECT d.| FROM (SELECT 1 AS a, 2 AS b) d(x)", POSTGRESQL)
+            .virtuals()
+            .getFirst());
+    assertEquals(
+        new Context.Virtual("d", List.of("x"), List.of(), true, false),
+        at("SELECT d.| FROM (SELECT * FROM orders) d(x)", POSTGRESQL).virtuals().getFirst());
   }
 
   @Test
@@ -729,7 +770,7 @@ class ContextTest {
         Asked.TABLE,
         at("SELECT * FROM orders o WHERE EXISTS (SELECT 1 FROM |)", POSTGRESQL).asked());
     assertEquals(
-        List.of(ref(null, "items", "i"), ref(null, "d", null)),
+        List.of(ref(null, "items", "i"), derived("d", null)),
         at("SELECT * FROM (SELECT * FROM items i WHERE i.|) d", POSTGRESQL).tables());
     assertEquals(
         List.of(ref(null, "items", null)),
@@ -1197,7 +1238,7 @@ class ContextTest {
     // a column alias list hides the table and a plain alias is kept.
     var colAlias = at("SELECT * FROM customers AS lock(customer_pk) JOIN |", POSTGRESQL);
     assertEquals(Asked.JOIN, colAlias.asked());
-    assertEquals(List.of(ref(null, "customers", "lock")), colAlias.tables());
+    assertEquals(List.of(new Reference(null, "customers", "lock", true)), colAlias.tables());
     assertEquals(List.of(), colAlias.left());
 
     var plainAlias = at("SELECT * FROM a JOIN b ON true, lock AS partition JOIN |", POSTGRESQL);

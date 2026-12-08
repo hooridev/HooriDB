@@ -1595,6 +1595,25 @@ class ConsoleEditorTest {
   }
 
   @Test
+  void aQualifiedStarExpandsByTheNameTheServerReads() throws Exception {
+    var app = console.console(SHOP);
+    console.c.run(app, TREE);
+    // PostgreSQL folds an unquoted qualifier and takes a quoted one as it is.
+    assertExpands(
+        app,
+        "SELECT O.* FROM orders O",
+        "O.*",
+        "SELECT o.id, o.customer_id, o.placed_at, o.total FROM orders O");
+    assertExpands(
+        app,
+        "SELECT \"O\".* FROM orders \"O\"",
+        "\"O\".*",
+        "SELECT \"O\".id, \"O\".customer_id, \"O\".placed_at, \"O\".total FROM orders \"O\"");
+    // A column alias list renames the table's columns, so its own are no expansion.
+    assertEquals(List.of(), expansions(app, "SELECT o.* FROM orders AS o(order_no)", "o.*"));
+  }
+
+  @Test
   void columnsOfDerivedTablesGoInByTheirFromItem() throws Exception {
     var app = console.console(SHOP);
     // A derived table named like the table does not take the place of the table behind o.
