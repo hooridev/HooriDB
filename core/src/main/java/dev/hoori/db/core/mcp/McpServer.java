@@ -402,9 +402,11 @@ public final class McpServer {
 
   // As the JDK frames a request it passes on: chunked, or a single valid length.
   private static boolean hasBody(Map<String, List<String>> headers) {
+    if (hasHeader(headers, "Transfer-Encoding")) {
+      return true;
+    }
     var length = McpProtocol.singleHeader(headers, HEADER_CONTENT_LENGTH);
-    return hasHeader(headers, "Transfer-Encoding")
-        || (length != null && Long.parseLong(length) > 0);
+    return length != null && Long.parseLong(length) > 0;
   }
 
   private static boolean hasHeader(Map<String, List<String>> headers, String name) {
