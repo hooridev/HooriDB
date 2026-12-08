@@ -68,6 +68,17 @@ class LayoutTest {
     return script.toString();
   }
 
+  /** Presses Enter on the focused divider, which collapses its pane or brings it back. */
+  private static String enter(String label) {
+    return """
+        focus role=separator label="%s"
+        key Enter
+        frame
+        advance 1
+        frame
+        """.formatted(label);
+  }
+
   static float widthOf(String tree, String match) {
     var line = line(tree, match);
     var matcher = BOX.matcher(line);
@@ -108,7 +119,7 @@ class LayoutTest {
     assertEquals(app.state().sidebar.value(), saved.sidebar());
     assertNotEquals(State.DEFAULT_SIDEBAR.value(), saved.sidebar());
     assertEquals(Boolean.TRUE, saved.logOpen());
-    assertEquals(app.state().statements.panel.split.value(), saved.logHeight());
+    assertEquals(app.state().statements.panel.pane.value(), saved.logHeight());
     assertNotEquals(LogPanel.SPLIT.value(), saved.logHeight());
     assertEquals(app.state().statements.panel.detail.value(), saved.logDetail());
     assertNotEquals(LogPanel.DETAIL_SHARE.value(), saved.logDetail());
@@ -123,27 +134,40 @@ class LayoutTest {
     assertEquals(logDetailValue, valueOf(restored, "label=\"Resize Statements sent\""));
     assertEquals(catalogWidth, widthOf(restored, "#catalog "));
 
-    // Closing the statement log is remembered too, without losing its height or the sidebar's
-    // width: it is collapsed at its height, which its divider brings back.
+    // Closing the statement log is remembered too, without losing the sidebar width.
     c.run(again, "press #statement-log-close\nframe\nadvance 1\nframe\n" + SAVED);
     assertEquals(Boolean.FALSE, stored().logOpen());
-    assertEquals(saved.logHeight(), stored().logHeight());
     var closed = c.restarted();
     c.run(closed, START + "snap closed\n");
     var closedTree = c.tree("closed");
     assertFalse(closedTree.contains("#statement-log "), closedTree);
-    assertEquals(logHeightValue + " collapsed second", valueOf(closedTree, "label=\"Resize\""));
     assertEquals(sidebarValue, valueOf(closedTree, "label=\"Resize Catalog\""));
+  }
 
-    c.run(
-        closed,
-        "focus role=separator label=\"Resize\"\nkey Enter\nframe\nadvance 1\nframe\n" + SAVED
-            + "snap reopened\n");
+  @Test
+  void aCollapsedStatementLogKeepsItsHeightAcrossARestart() throws Exception {
+    var app = c.app(SHOP);
+    c.run(app, START + TOGGLE + resize("Resize", "ArrowUp", 3) + SAVED + "snap open\n");
+    var heightValue = valueOf(c.tree("open"), "label=\"Resize\"");
+    var height = stored().logHeight();
+    assertNotEquals(LogPanel.SPLIT.value(), height);
+
+    // Collapsed, it keeps its height, also across a restart, and its divider brings it back.
+    c.run(app, "press #statement-log-close\nframe\nadvance 1\nframe\n" + SAVED);
+    assertEquals(Boolean.FALSE, stored().logOpen());
+    assertEquals(height, stored().logHeight());
+    var closed = c.restarted();
+    c.run(closed, START + "snap closed\n");
+    var closedTree = c.tree("closed");
+    assertFalse(closedTree.contains("#statement-log "), closedTree);
+    assertEquals(heightValue + " collapsed second", valueOf(closedTree, "label=\"Resize\""));
+
+    c.run(closed, enter("Resize") + SAVED + "snap reopened\n");
     var reopened = c.tree("reopened");
     assertTrue(reopened.contains("#statement-log "), reopened);
-    assertEquals(logHeightValue, valueOf(reopened, "label=\"Resize\""));
+    assertEquals(heightValue, valueOf(reopened, "label=\"Resize\""));
     assertEquals(Boolean.TRUE, stored().logOpen());
-    assertEquals(saved.logHeight(), stored().logHeight());
+    assertEquals(height, stored().logHeight());
   }
 
   @Test
@@ -160,21 +184,14 @@ class LayoutTest {
     var sidebarValue = valueOf(open, "label=\"Resize Notices\"");
     var width = stored().sidebar();
 
-    c.run(
-        app,
-        "focus role=separator label=\"Resize Notices\"\nkey Enter\nframe\nadvance 1\nframe\n"
-            + SAVED
-            + "snap collapsed\n");
+    c.run(app, enter("Resize Notices") + SAVED + "snap collapsed\n");
     var collapsed = c.tree("collapsed");
     assertEquals(-1, app.state().panel);
     assertFalse(collapsed.contains("#notices-panel "), collapsed);
     assertEquals(sidebarValue + " collapsed first", valueOf(collapsed, "label=\"Resize Sidebar\""));
     assertEquals(width, stored().sidebar());
 
-    c.run(
-        app,
-        "focus role=separator label=\"Resize Sidebar\"\nkey Enter\nframe\nadvance 1\nframe\n"
-            + "snap back\n");
+    c.run(app, enter("Resize Sidebar") + "snap back\n");
     var back = c.tree("back");
     assertEquals(Frame.NOTICES_PANEL, app.state().panel);
     assertTrue(back.contains("#notices-panel "), back);

@@ -63,7 +63,7 @@ final class LogPanel {
   private static final List<Purpose> PARTS = List.of(Purpose.values());
   private static final List<LogFilter.Ended> ENDINGS = List.of(LogFilter.Ended.values());
 
-  Split.Position split = COLLAPSE; // its height, collapsed while it is closed
+  Split.Position pane = COLLAPSE; // its height, collapsed while it is closed
   Split.Position detail = DETAIL_SHARE;
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.ROWS);
   final DataGrid.Find find = new DataGrid.Find();
@@ -87,7 +87,7 @@ final class LogPanel {
   /** Applies the open state, height and detail split kept from the last run. */
   void restore(UiState ui) {
     var height = ui.logHeight() == null ? SPLIT : Split.Position.second(ui.logHeight());
-    split = Boolean.TRUE.equals(ui.logOpen()) ? height : height.collapse(Split.Part.SECOND);
+    pane = Boolean.TRUE.equals(ui.logOpen()) ? height : height.collapse(Split.Part.SECOND);
     if (ui.logDetail() != null) {
       detail = Split.Position.share(ui.logDetail());
     }
@@ -95,20 +95,20 @@ final class LogPanel {
 
   /** Whether it is open, not collapsed. */
   boolean open() {
-    return !split.isCollapsed();
+    return !pane.isCollapsed();
   }
 
   /** Opens it, or closes it, at its height, and keeps the choice. */
   void toggle(State s) {
-    resize(s, open() ? split.collapse(Split.Part.SECOND) : split.restore());
+    resize(s, open() ? pane.collapse(Split.Part.SECOND) : pane.restore());
   }
 
   // Keeps whether it is open and its height, which collapsing it keeps.
   private void resize(State s, Split.Position position) {
-    if (position.equals(split)) {
+    if (position.equals(pane)) {
       return;
     }
-    split = position;
+    pane = position;
     var ui = s.keeping.uiState().withLogOpen(open());
     if (position.kind() == Split.Position.Kind.SECOND) {
       ui = ui.withLogHeight(position.value());
@@ -131,7 +131,7 @@ final class LogPanel {
     Theme t = Theme.CURRENT.get();
     return Split.split(
         Split.Direction.COLUMN,
-        split,
+        pane,
         COLLAPSE,
         p -> resize(s, p),
         work,
