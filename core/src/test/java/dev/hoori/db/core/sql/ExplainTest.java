@@ -727,6 +727,95 @@ class ExplainTest {
     assertEquals(0.0015, root.actualStartupTimeMs(), 0.0001);
   }
 
+  /** A tree line's estimates and actuals are those at its end, not the text of a literal. */
+  @Test
+  void aTreeLineReadsItsFiguresAtItsEndNotInALiteral() {
+    var tree = """
+        -> Filter: ((u.`User` = '(actual time=1..2 rows=3 loops=1)') and (u.`Host` = '(cost=9 rows=9)') and (u.`plugin` = '(never executed)'))  (cost=0.35 rows=1)
+            -> Table scan on u  (cost=0.35 rows=1)
+        """;
+    var plan = Explain.parse(List.of(List.of(tree))).orElseThrow();
+    assertFalse(plan.analyzed());
+    var filter = plan.root();
+    assertNull(filter.actualTimeMs());
+    assertNull(filter.actualLoops());
+    assertEquals(0.35, filter.totalCost(), 0.001);
+    assertEquals(1L, filter.planRows());
+    assertEquals(
+        "((u.`User` = '(actual time=1..2 rows=3 loops=1)') and (u.`Host` = '(cost=9 rows=9)')"
+            + " and (u.`plugin` = '(never executed)'))",
+        filter.detail());
+  }
+
+  /** MySQL writes a count from a million on with an exponent, also of loops. */
+  @Test
+  void aTreeLineReadsLoopsWrittenWithAnExponent() {
+    var tree = """
+        -> Nested loop inner join  (cost=1.1e+06 rows=1e+06) (actual time=0.05..900 rows=1e+06 loops=1)
+            -> Table scan on a  (cost=101e+03 rows=1e+06) (actual time=0.02..300 rows=1e+06 loops=1)
+            -> Single-row index lookup on b using PRIMARY (id=a.id)  (cost=0.25 rows=1) (actual time=250e-6..500e-6 rows=1 loops=1e+06)
+        """;
+    var join = Explain.parse(List.of(List.of(tree))).orElseThrow().root();
+    var lookup = join.children().get(1);
+    assertEquals(1_000_000L, lookup.actualLoops());
+    assertEquals(1_000_000L, lookup.totalActualRows());
+    assertEquals(500.0, lookup.actualTimeMs(), 0.001);
+    assertEquals(100.0, join.selfTimeMs(), 0.001);
+  }
+
+  /** A name holds white space, and one in angle brackets, as a temporary table's, is read whole. */
+  @Test
+  void aTreeLineReadsANameWithWhiteSpaceOrInAngleBrackets() {
+    var tree = """
+        -> Nested loop inner join  (cost=1.05 rows=2)
+            -> Table scan on a b  (cost=0.45 rows=2)
+            -> Single-row index lookup on c d using PRIMARY (id=`a b`.id)  (cost=0.3 rows=1)
+        """;
+    var join = Explain.parse(List.of(List.of(tree))).orElseThrow().root();
+    var scan = join.children().getFirst();
+    assertEquals("Table scan", scan.operation());
+    assertEquals("a b", scan.relation());
+    var lookup = join.children().get(1);
+    assertEquals("Single-row index lookup", lookup.operation());
+    assertEquals("c d", lookup.relation());
+    assertEquals("using PRIMARY (id=`a b`.id)", lookup.detail());
+
+    var union = """
+        -> Table scan on <union temporary>  (cost=2.5..2.5 rows=2)
+            -> Union materialize with deduplication  (cost=0.2..0.2 rows=2)
+                -> Rows fetched before execution  (cost=0..0 rows=1)
+                -> Rows fetched before execution  (cost=0..0 rows=1)
+        """;
+    var root = Explain.parse(List.of(List.of(union))).orElseThrow().root();
+    assertEquals("Table scan", root.operation());
+    assertEquals("<union temporary>", root.relation());
+  }
+
+  /** "Hash" has no cost of its own: it costs what it heads, so the shares add up to the whole. */
+  @Test
+  void aHashCostsWhatItHeads() {
+    var tree = """
+        -> Inner hash join (t2.a = t1.a)  (cost=10.5 rows=10) (actual time=0.5..4 rows=10 loops=1)
+            -> Table scan on t2  (cost=1.5 rows=10) (actual time=0.1..1 rows=10 loops=1)
+            -> Hash
+                -> Table scan on t1  (cost=2.5 rows=5) (actual time=0.1..2 rows=5 loops=1)
+        """;
+    var join = Explain.parse(List.of(List.of(tree))).orElseThrow().root();
+    var hash = join.children().get(1);
+    assertEquals("Hash", hash.operation());
+    assertEquals(2.5, hash.totalCost(), 0.001);
+    assertEquals(0.0, hash.selfCost(), 0.001);
+    assertEquals(2.0, hash.actualTimeMs(), 0.001);
+    assertEquals(6.5, join.selfCost(), 0.001);
+    assertEquals(1.0, join.selfTimeMs(), 0.001);
+    assertEquals(1.0, costShares(join), 0.001);
+  }
+
+  private static double costShares(Explain.Node node) {
+    double own = node.costShare() == null ? 0.0 : node.costShare();
+    return own + node.children().stream().mapToDouble(ExplainTest::costShares).sum();
+  }
+
   /** MariaDB's join buffer counts row combinations that came in, which are no loops. */
   @Test
   void aMariaDbJoinBuffersCombinationsAreNoLoops() {

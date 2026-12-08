@@ -69,13 +69,16 @@ final class ExplainParsers {
 
   private static final Pattern TREE_LINE = Pattern.compile("^(\\s*+)->\\s++(.*+)$");
   private static final String NUMBER = "([-+]?\\d+(?:\\.\\d+)?(?:[eE][-+]?\\d+)?)";
+  // A line's estimates and actuals are at its end, where the text of a condition cannot be.
   private static final Pattern TREE_COST =
-      Pattern.compile("\\(cost=" + NUMBER + "(?:\\.\\." + NUMBER + ")?\\s+rows=" + NUMBER + "\\)");
+      Pattern.compile("\\(cost=" + NUMBER + "(?:\\.\\." + NUMBER + ")?\\s+rows=" + NUMBER + "\\)$");
   private static final Pattern TREE_ACTUAL = Pattern.compile("\\(actual time=" + NUMBER + "\\.\\."
-      + NUMBER + "\\s+rows=" + NUMBER + "\\s+loops=(\\d+)\\)");
+      + NUMBER + "\\s+rows=" + NUMBER + "\\s+loops=" + NUMBER + "\\)$");
   // Matched from each "on" after white space: the operation is what comes before the first one.
   private static final Pattern TREE_RELATION =
-      Pattern.compile("on\\s++([\\w.$`\"-]++)(?:\\s++(.*+))?+");
+      Pattern.compile("on\\s++([^\\s('].*+)", Pattern.DOTALL);
+  // What MySQL puts after a name, which it writes unquoted, so that the name ends where it begins.
+  private static final Pattern AFTER_NAME = Pattern.compile(",\\s|\\s(?:using|over|in)\\s|\\s\\(");
 
   private ExplainParsers() {}
 
@@ -941,28 +944,44 @@ final class ExplainParsers {
       this.actual = actual;
     }
 
+    // A line of no figures of its own over one other, as "-> Hash", heads it and has its figures,
+    // as a heading of version 2's JSON, so that its parent's own share leaves out what is below.
+    private boolean heading() {
+      return cost.equals(TreeCost.NONE) && actual.equals(TreeActual.NONE) && children.size() == 1;
+    }
+
+    private TreeCost estimate() {
+      return heading() ? children.getFirst().estimate() : cost;
+    }
+
+    private TreeActual measured() {
+      return heading() ? children.getFirst().measured() : actual;
+    }
+
     Node toNode() {
       var allDetails = new ArrayList<>(label.details());
       if (!extraLines.isEmpty()) {
         allDetails.add(new Detail(GROUP_CONDITIONS, "Details", String.join(" ", extraLines)));
       }
       var kids = children.stream().map(MutableTreeNode::toNode).toList();
+      var estimated = estimate();
+      var ran = measured();
       var node = new Node(
           label.operation(),
           label.relation(),
           label.detail(),
-          cost.startup(),
-          cost.total(),
+          estimated.startup(),
+          estimated.total(),
           null,
           null,
-          cost.rows(),
+          estimated.rows(),
           null,
-          actual.startup(),
-          actual.total(),
+          ran.startup(),
+          ran.total(),
           null,
           null,
-          actual.rows(),
-          actual.loops(),
+          ran.rows(),
+          ran.loops(),
           null,
           null,
           null,
@@ -982,9 +1001,9 @@ final class ExplainParsers {
     if (actualMatcher.find()) {
       actual = treeActual(actualMatcher);
       desc = without(desc, actualMatcher);
-    } else if (desc.contains(NEVER_EXECUTED)) {
+    } else if (desc.endsWith(NEVER_EXECUTED)) {
       actual = new TreeActual(null, 0.0, 0.0, 0L);
-      desc = desc.replace(NEVER_EXECUTED, "").strip();
+      desc = desc.substring(0, desc.length() - NEVER_EXECUTED.length()).strip();
     }
     var cost = TreeCost.NONE;
     var costMatcher = TREE_COST.matcher(desc);
@@ -1004,7 +1023,7 @@ final class ExplainParsers {
     double startPerLoop = parseDoubleSafe(m.group(1));
     double totalPerLoop = parseDoubleSafe(m.group(2));
     var rows = parseDoubleSafe(m.group(3)); // an average, as 0.1 over 1000 loops
-    long loops = Long.parseLong(m.group(4));
+    long loops = Math.round(parseDoubleSafe(m.group(4))); // 1e+06 from a million on
     return new TreeActual(startPerLoop * loops, totalPerLoop * loops, rows, loops);
   }
 
@@ -1033,9 +1052,11 @@ final class ExplainParsers {
       return new TreeLabel(desc, null, null, List.of());
     }
     var operation = desc.substring(0, relMatcher.regionStart()).strip();
-    var relation = relMatcher.group(1).strip();
-    var access = relMatcher.group(2);
-    if (access == null || access.isBlank()) {
+    var named = relMatcher.group(1);
+    int end = nameEnd(named);
+    var relation = named.substring(0, end).strip();
+    var access = named.substring(end).replaceFirst("^[,\\s]++", "");
+    if (access.isBlank()) {
       return new TreeLabel(operation, relation, null, List.of());
     }
     var detail = access.strip();
@@ -1043,7 +1064,18 @@ final class ExplainParsers {
         operation, relation, detail, List.of(new Detail(GROUP_INDEX, "Access", detail)));
   }
 
-  // The first "on <name>" after white space that white space or the end follows, or null.
+  // Where a name ends: at its ">" where it is one of MySQL's own, as <temporary>, else where what
+  // MySQL puts after a name begins, or at the end.
+  private static int nameEnd(String named) {
+    int close = named.indexOf('>');
+    if (named.startsWith("<") && close > 0) {
+      return close + 1;
+    }
+    var after = AFTER_NAME.matcher(named);
+    return after.find() ? after.start() : named.length();
+  }
+
+  // The first "on <name>" after white space, or null.
   private static Matcher relation(String desc) {
     var matcher = TREE_RELATION.matcher(desc);
     for (int at = desc.indexOf("on", 1); at > 0; at = desc.indexOf("on", at + 1)) {
