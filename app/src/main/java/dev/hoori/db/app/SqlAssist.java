@@ -105,6 +105,8 @@ final class SqlAssist {
   // What lookups off the app's thread start from, taken anew where the tree read more or forgot.
   private Object snapshotStamp;
   private Suggestions.Snapshot snapshot;
+  // The connection and database whose catalog connection it opened ahead, or null.
+  private List<Object> openedAhead;
   private String checkedText;
   private Provider checkedProvider;
   private long checkedCatalog = -1;
@@ -133,6 +135,7 @@ final class SqlAssist {
       boolean checkLive) {
     if (navigate && provider != null) {
       var known = suggestions.known(s, provider, database);
+      openAhead(s, known.connection(), database);
       var stamp = known.stamp();
       if (stamp == null || !stamp.equals(snapshotStamp)) {
         snapshotStamp = stamp;
@@ -154,6 +157,25 @@ final class SqlAssist {
       updateLiveChecks(s, provider, database, text);
     } else {
       clearLiveChecks();
+    }
+  }
+
+  /**
+   * Opens the connection that reads the database's catalog where the tree has not, as on
+   * PostgreSQL for a database other than the first connection's, once the editor is on it and the
+   * tree lists it, so that its first lookup reads there; once for the database, so that one that
+   * fails is not opened anew on each build.
+   */
+  private void openAhead(State s, UUID id, String database) {
+    var live = id == null ? null : s.catalog.live(id);
+    if (live == null || database.isEmpty()) {
+      return; // the first connection's database, or not connected
+    }
+    var ahead = List.of(live, database);
+    if (!ahead.equals(openedAhead)
+        && s.catalog.databases(id).contains(database)
+        && s.catalog.lane(s, id, database) != null) {
+      openedAhead = ahead;
     }
   }
 
@@ -227,10 +249,14 @@ final class SqlAssist {
     return at < 2 || ctx.text().charAt(at - 1) != ':' || ctx.text().charAt(at - 2) != ':';
   }
 
-  /** Closes any open completion list and gives up pending background catalog reads. */
+  /**
+   * Closes any open completion list and gives up pending background catalog reads, a lookup's
+   * too: the kit cancels its work with its provider, which interrupts the read it waits for.
+   */
   void close() {
     completion.close();
     suggestions.close();
+    editor.documentation(null).declaration(null);
   }
 
   /** Resets navigation targets, live checks, documentation and scans (e.g. on target switch). */
@@ -493,10 +519,9 @@ final class SqlAssist {
   /**
    * Reads what the lookup lacked into the copy, and for the tree; whether it read anything. What
    * fails is left out, and the others read; what it has no lane for, as a database whose
-   * connection the tree has not opened, the tree reads for the next lookup, as for completions.
+   * connection failed to open ahead ({@link #openAhead}) or a refresh closed, the tree reads for
+   * the next lookup, as for completions, opening it anew.
    */
-  // shortcut: the first lookup in such a database shows what the tree had read; open its lane
-  // ahead once consoles there need the first one complete.
   private static boolean read(App<State> app, Live copy, Suggestions.Known known, Set<Node> failed)
       throws InterruptedException {
     boolean read = false;
