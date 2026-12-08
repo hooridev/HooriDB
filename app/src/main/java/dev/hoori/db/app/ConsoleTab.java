@@ -1622,6 +1622,10 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       "\\s*(COMMIT|END|ABORT|ROLLBACK)\\b(?!.*\\bTO\\b).*",
       Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
+  // A statement that commits the transaction when it ends well, as Commit does.
+  private static final Pattern COMMITS =
+      Pattern.compile("\\s*(COMMIT|END)\\b.*", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
   /**
    * Whether the statement, typed, ends the transaction as Commit and Rollback do, so that one the
    * server begins after it, as with chained completion, holds nothing.
@@ -1796,6 +1800,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       shown = outputs.get(before);
     }
     heard(failure == null ? Level.RAN : Level.ERROR, sql, portion.elapsed(), outcome(portion));
+    tookLong(s, portion.elapsed());
     messages(portion);
     if (incomplete(portion)) {
       partly(s, sql);
@@ -1804,6 +1809,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     if (failure != null) {
       queue.clear();
       failedRun = true;
+      notDone(s, sql);
       if (changes() && failure.kind() == Failure.Kind.CONNECTION_LOST) {
         doubt(sql, "the connection was lost while it ran");
       }
@@ -1928,8 +1934,26 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       default -> "The server did not say that a transaction is open.";
     };
     problem = new Problem("Not committed", why);
+    notDone(s, sql);
     log.add(new Logged(Level.WARNING, sql, null, "Not committed"));
     s.guard.drop(this);
+  }
+
+  /** A statement that ran long asks for its window's attention, which the user may have left. */
+  private void tookLong(State s, Duration elapsed) {
+    if (elapsed.compareTo(Taskbar.LONG) >= 0) {
+      Taskbar.attention(s, this);
+    }
+  }
+
+  /**
+   * A Commit or a typed COMMIT that did not commit asks for its window's attention, which the user
+   * may have left.
+   */
+  private void notDone(State s, String sql) {
+    if (COMMITS.matcher(sql).matches()) {
+      Taskbar.attention(s, this);
+    }
   }
 
   /** What Commit's or Rollback's statement did, as Messages and the status line say it. */
@@ -1952,6 +1976,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * ROLLBACK that lost it is what the server does anyway, and any other failure is said.
    */
   private void unended(State s, String sql, Portion portion, Failure failure) {
+    notDone(s, sql);
     if (failure.kind() == Failure.Kind.CONNECTION_LOST && sql.equals(COMMIT)) {
       doubt(sql, "the connection was lost while it committed");
       closeSession();
@@ -2456,6 +2481,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
               heard(Level.RAN, sql, portion.elapsed(), outcome(portion));
             }
           }
+          tookLong(s, portion.elapsed());
           if (transaction == Transaction.UNKNOWN && !portion.more() && lane != null) {
             check(s);
           }
@@ -3027,6 +3053,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           activity = new Idle();
           firm = null;
           failed(s, sql, error);
+          notDone(s, sql);
           endFailed = lane != null; // it failed, and the connection is still there
         }));
   }

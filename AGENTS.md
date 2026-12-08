@@ -14,7 +14,8 @@ where it is missing, and tested from their dialog, which downloads the JDBC driv
 Central after asking: the recommended version, or one the connection chose from the repository's
 list; a connection of MariaDB that reaches a server of MySQL, or the reverse, as their drivers can,
 is refused as it opens where the server surely is the other one (MariaDB by its version, MySQL by
-its `@@version_comment`), naming the server, as their SQL differs. The sidebar, Workspace, which the rail closes and opens again, shows folders, nested to any
+its `@@version_comment`), naming the server, as their SQL differs. The sidebar, Workspace, which the rail closes and opens again, as its divider does by a double
+press or a drag at the width it had, shows folders, nested to any
 depth up to 240, beside the connections and queries: its "+", the File menu and a folder's menu make a folder, named in a dialog, a connection,
 or a query (SQL or MongoDB shell, not bound to a connection), which go into the folder selected or
 that of the entry selected, and a duplicate goes right after its original; a folder or query is
@@ -33,7 +34,10 @@ path and read-only note), silently re-running only when exactly one connection o
 the last target, and switching targets asks via the console's existing question before ending the
 old session, clearing every result (pinned too) and resetting the database to the new target's
 default. Settings, Drivers (also reachable via the palette as `Settings: Drivers`) lists the versions downloaded of each kind with
-their sizes, downloads one and deletes one that no open connection uses. Opening a connection in the
+their sizes, downloads one and deletes one that no open connection uses. While a driver or an
+update downloads, the main window's taskbar button shows how far, on Windows, an update's as running
+as its size is not known; a console's statement that ran 10 s or longer and a Commit that did not
+commit ask for the attention of their window where it is not active, as an agent's request does. Opening a connection in the
 tree connects and reads its databases, schemas, tables and views, and columns with their foreign
 keys and indexes (marking key columns, listing outgoing and incoming keys under a table's Foreign
 keys node, where Enter or a double press opens the related table, and listing indexes with their
@@ -137,8 +141,8 @@ unconnected at the next start; each statement run from a console goes into its c
 (`history.json`, at most 1,000 a connection, owner-only), which History lists, searches, inserts
 from and clears; Save to workspace saves a console's selection, or else its whole text, as a query
 in its connection's folder in `workspace.json`. The
-statement log, a panel below the tabs that starts collapsed and that the status line, the View menu
-and the palette open, lists what every connection sent, from the tree, a table's grid, the
+statement log, a panel below the tabs that starts collapsed and that the status line, the View menu,
+the palette and its divider, by a double press or a drag, open at the height it had, lists what every connection sent, from the tree, a table's grid, the
 estimates, the transactions, the consoles, the searches, the files run and the server monitor's
 cancels and ends, with its time, connection, part, duration and outcome, and the chosen statement
 whole in its dialect's colors; it filters by connection, part and outcome, searches, copies a
@@ -908,6 +912,8 @@ start, not fixed in a review round after it:
   `sample <host>/<path> close`. Core's `DocumentTypesTest` infers types without a server,
   `CollectionSampleTest` reads batches from a made-up client, and `CollectionSampleServerTest`
   samples MongoDB's `TestServer` on a read-only session.
+- A script's windows have no taskbar button, so a test checks what `Taskbar.of` computes for it, as
+  a held download of `FakeDrivers` or `FakeUpdater` shows it.
 - Updates run against `FakeUpdater`: releases published by version, the helper's result given,
   downloads and restarts recorded, each failable and the download held at its gate `downloading`.
   `State.shown()`, which `main` hands the window's `onShown`, stands for the first frame shown,

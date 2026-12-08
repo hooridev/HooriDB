@@ -59,6 +59,8 @@ final class State {
 
   App<State> app; // runs the clock and the windows, and says whether the window is maximized
   Settings settings = Settings.DEFAULT;
+  Window.Progress taskbar = Window.Progress.NONE; // what the main window's taskbar button shows
+  float taskbarFraction; // and how far, from 0 to 1
   SystemAppearance appearance = new SystemAppearance(SystemAppearance.Scheme.UNKNOWN, 0, false);
   Theme theme = Keeping.DARK;
   ZoneId zone = ZoneId.systemDefault(); // the computer's, in which moments show
@@ -66,6 +68,7 @@ final class State {
   final Menu.State mainMenu = new Menu.State(); // the title bar's main menu
   final Rail.State rail = new Rail.State(); // the main window's tool windows
   int panel = Frame.WORKSPACE_PANEL; // the sidebar's open panel, -1 for none
+  private int closedPanel = Frame.WORKSPACE_PANEL; // the one the sidebar's divider brings back
   final Menu.State connectionMenu = new Menu.State(); // the title bar's switcher
   // The tabs of every window: the first window's, and those torn off into windows of their own.
   final TabGroups<Tab> tabs = new TabGroups<Tab>(List.of(), this::openWindow)
@@ -2736,13 +2739,28 @@ final class State {
     }
   }
 
-  /** Moves the sidebar divider and keeps its width. */
+  /** Opens the sidebar's panel, or closes the sidebar for -1, as the rail does. */
+  void showPanel(int shown) {
+    if (shown < 0 && panel >= 0) {
+      closedPanel = panel;
+    }
+    panel = shown;
+  }
+
+  /**
+   * Moves the sidebar divider and keeps its width; collapsing it closes the sidebar, and bringing
+   * it back opens the panel it last showed.
+   */
   void moveSidebar(Split.Position position) {
-    if (position.equals(sidebar)) {
+    if (position.isCollapsed() != (panel < 0)) {
+      showPanel(position.isCollapsed() ? -1 : closedPanel);
+    }
+    var width = position.restore();
+    if (width.equals(sidebar)) {
       return;
     }
-    sidebar = position;
-    keeping.sidebar(position);
+    sidebar = width;
+    keeping.sidebar(width);
   }
 
   /** Shows a temporary neutral toast notification. */

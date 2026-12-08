@@ -84,6 +84,7 @@ class UpdatesTest {
     assertTrue(
         line(tree("downloading"), "#downloading").contains("Downloading HooriDB 0.3.0…"),
         tree("downloading"));
+    assertEquals(Taskbar.Shown.UNKNOWN, Taskbar.of(app.state()), "an update of an unknown size");
     updater.downloading.countDown();
     Script.run(
         "await\nframe\n".repeat(2) + OPENED + "snap ready-dark\n" + HELP + "snap help-dark\n"
@@ -101,6 +102,7 @@ class UpdatesTest {
     assertTrue(line(ready, "#update-act").contains("label=\"Restart now\""), ready);
     assertTrue(line(ready, "#update-dismiss").contains("label=\"Later\""), ready);
     assertFalse(ready.contains("#downloading"), ready);
+    assertEquals(Taskbar.Shown.NONE, Taskbar.of(app.state()));
     var general = tree("settings-general");
     assertTrue(line(general, "role=radio label=\"Stable\"").endsWith(" checked"), general);
     assertTrue(line(general, "role=radio label=\"Nightly\"").contains("checked=false"), general);

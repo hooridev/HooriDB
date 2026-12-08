@@ -226,13 +226,22 @@ record SqlCompletion() implements Suggestions.Strategy {
       return;
     }
     int replaceFrom = qualifierStart(statement, pos);
-    String qualName = replaceFrom < pos - 1 ? statement.substring(replaceFrom, pos - 2) : null;
+    String qualName = null;
+    if (replaceFrom < pos - 1) {
+      // The qualifier as the server reads it: folded where unquoted, else as quoted.
+      var path = Context.at(statement, known.provider, pos - 1).path();
+      if (path.size() != 1) {
+        return;
+      }
+      qualName = path.getFirst();
+    }
     var code = codeOnly(statement.substring(0, replaceFrom), known.provider);
     if (!startsProjectionItem(code)) {
       return;
     }
-    // A bare star takes the tables of its own query alone, not those of the queries around it.
-    var refs = qualName == null ? context.own() : context.tables();
+    // A bare star takes the tables of its own query alone, not those of the queries around it, and
+    // a qualified one the innermost source of its name.
+    var refs = qualName == null ? context.own() : innermost(known, context.tables(), qualName);
     boolean multi = refs.size() > 1;
     if (qualName == null && joinsShared(statement, multi)) {
       return;
@@ -242,7 +251,7 @@ record SqlCompletion() implements Suggestions.Strategy {
       return;
     }
     var joined = String.join(", ", expanded);
-    var shown = qualName != null ? qualName + ".* → expand columns" : "* → expand columns";
+    var shown = statement.substring(replaceFrom, pos) + " → expand columns";
     into.add(new Suggestions.Candidate(
         "*",
         shown,
@@ -257,12 +266,19 @@ record SqlCompletion() implements Suggestions.Strategy {
         pos));
   }
 
-  /** Where the name before a star at {@code pos - 1} starts, as in {@code alias.*}, or the star. */
+  /**
+   * Where the name before a star at {@code pos - 1} starts, as in {@code alias.*} or {@code
+   * "Alias".*}, or the star.
+   */
   private static int qualifierStart(String statement, int pos) {
     if (pos < 2 || statement.charAt(pos - 2) != '.') {
       return pos - 1;
     }
     int qEnd = pos - 2;
+    if (qEnd > 0 && (statement.charAt(qEnd - 1) == '"' || statement.charAt(qEnd - 1) == '`')) {
+      int open = quoteStart(statement, qEnd - 1);
+      return open >= 0 ? open : pos - 1;
+    }
     int qStart = qEnd;
     while (qStart > 0
         && (Character.isLetterOrDigit(statement.charAt(qStart - 1))
@@ -270,6 +286,22 @@ record SqlCompletion() implements Suggestions.Strategy {
       qStart--;
     }
     return qStart < qEnd ? qStart : pos - 1;
+  }
+
+  /** Where the quoted name whose closing quote is at {@code close} opens, or -1. */
+  private static int quoteStart(String statement, int close) {
+    char quote = statement.charAt(close);
+    int i = close - 1;
+    while (i >= 0) {
+      if (statement.charAt(i) != quote) {
+        i--;
+      } else if (i > 0 && statement.charAt(i - 1) == quote) {
+        i -= 2; // a doubled quote within the name
+      } else {
+        return i;
+      }
+    }
+    return -1;
   }
 
   /**
@@ -379,6 +411,12 @@ record SqlCompletion() implements Suggestions.Strategy {
     return expanded;
   }
 
+  /** The first of the references that goes by the name, the innermost, or none. */
+  private static List<Context.Reference> innermost(
+      Suggestions.Known known, List<Context.Reference> refs, String name) {
+    return refs.stream().filter(ref -> named(known, ref, name)).limit(1).toList();
+  }
+
   /** Whether a reference goes by the name: its alias where it has one, else its table's name. */
   private static boolean named(Suggestions.Known known, Context.Reference ref, String name) {
     return known.same(ref.alias() != null ? ref.alias() : ref.name(), name);
@@ -440,7 +478,8 @@ record SqlCompletion() implements Suggestions.Strategy {
 
   private static void virtualTables(
       Suggestions.Known known, Context context, List<Suggestions.Candidate> into) {
-    for (var v : context.virtuals()) {
+    // A derived source's alias names its own FROM item alone, no table to name.
+    for (var v : context.virtuals().stream().filter(v -> !v.derived()).toList()) {
       var quoted = Names.quoted(v.name(), known.provider);
       into.add(new Suggestions.Candidate(
           v.name(), v.name(), quoted, Symbol.TABLE, "cte", COLUMN_PRIORITY));
