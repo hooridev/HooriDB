@@ -306,13 +306,15 @@ record ShellCompletion() implements Suggestions.Strategy {
 
   /**
    * The collection that the text names at the offset, as the {@code orders} of {@code db.orders}
-   * or the {@code getCollection('orders')} of {@code db.getCollection('orders')}; null for none.
+   * or the {@code getCollection('orders')} of {@code db.getCollection('orders')}; null for none,
+   * as for the method of db that {@code db.stats()} calls.
    */
   static String collectionAt(String text, int offset) {
     var code = codeTokens(text);
     for (int k = 0; k < code.size() && code.get(k).start() <= offset; k++) {
       var named = collection(text, code, k);
       if (named != null
+          && !is(text, code, named.next(), "(")
           && code.get(k + 2).start() <= offset
           && offset < code.get(named.next() - 1).end()) {
         return named.name();
