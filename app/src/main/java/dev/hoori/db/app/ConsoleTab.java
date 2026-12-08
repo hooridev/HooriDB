@@ -130,6 +130,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     final int number; // counted on through the console's runs, so that a pinned one keeps its own
     final String statement;
     String shown; // the statement as the editor has it, which the result names: no value bound
+    // Of the connection that read its rows, as it was then: a copy as SQL writes for it, or null.
+    Provider provider;
     final List<Field> fields; // null for a count
     final long count; // rows changed, for a count
     // shortcut: every row scrolled to stays in memory; drop far portions, as TableTab drops pages,
@@ -2207,6 +2209,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           var output = new Output(
               ++results, sql, r.fields(), 0, ofDocuments, initialView(ofDocuments, explains));
           output.shown = help.template(sql);
+          output.provider = provider(s);
           output.rows.addAll(r.rows());
           output.documents.addAll(r.documents());
           if (explains && !r.documents().isEmpty()) {
