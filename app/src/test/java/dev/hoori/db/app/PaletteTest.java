@@ -798,7 +798,7 @@ class PaletteTest {
             + "type \"close tab\"\nframe\nkey Enter\n" + SHOWN + SETTLE);
     assertEquals(1, app.windows().all().size());
     var s = app.state();
-    assertEquals(java.util.Set.of(s.tabs.main().active()), s.palettes.keySet());
+    assertEquals(java.util.Set.of(s.tabs.main()), s.palettes.keySet());
   }
 
   // The window on top at the middle of the other window, wherever the framework opened it.

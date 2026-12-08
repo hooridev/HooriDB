@@ -108,7 +108,9 @@ final class FindIn {
       case Database _ -> "Database";
       case Schema _ -> "Schema";
     };
-    return FilterList.entry(FindTab.place(scope), () -> s.openFind(id, scope, group))
+    // The window's group in front when chosen: the one asked from may have left a split since.
+    return FilterList.entry(
+            FindTab.place(scope), () -> s.openFind(id, scope, group.frame().active()))
         .key(id + "\0" + FindTab.place(scope))
         .detail(what)
         .leading(() -> GoTo.lead(color, Icon.icon(icon, Icon.Variant.MUTED)));

@@ -175,20 +175,22 @@ final class LogPanel {
                 Button.options().confirm(clearConfirm, "Clear log?"))
             .key("statement-log-clear"),
         Button.close(() -> toggle(s)).key("statement-log-close"));
-    El body;
-    if (entries.isEmpty()) {
-      body = empty(s, log, all.isEmpty());
-    } else {
-      body = Split.split(
-          Split.Direction.ROW,
-          detail,
-          DETAIL_SHARE,
-          p -> detail(s, p),
-          grid(s, entries),
-          12 * t.size().control(),
-          statement(s),
-          6 * t.size().control());
-    }
+    boolean none = entries.isEmpty();
+    // While no entry shows, the statement's pane collapses and the grid's header stays, with what
+    // it says under it; the grid keeps its place in the split, and so its find bar, as entries go.
+    El body = Split.split(
+        Split.Direction.ROW,
+        none ? detail.collapse(Split.Part.SECOND) : detail,
+        DETAIL_SHARE,
+        p -> {
+          if (!none) {
+            detail(s, p);
+          }
+        },
+        grid(s, entries, none ? empty(s, log, all.isEmpty()) : null),
+        12 * t.size().control(),
+        statement(s),
+        6 * t.size().control());
     return Card.flush(
             top,
             Card.filters(filters(s, all)),
@@ -377,7 +379,7 @@ final class LogPanel {
     s.tell("Statement copied");
   }
 
-  private El grid(State s, List<Logged> entries) {
+  private El grid(State s, List<Logged> entries, El empty) {
     Theme t = Theme.CURRENT.get();
     float unit = t.size().control();
     var zone = s.zone;
@@ -432,6 +434,7 @@ final class LogPanel {
                 .columnLines(true)
                 .copy(s.app.clipboard())
                 .find(s.app, find)
+                .empty(empty)
                 .onSelect(() -> {
                   int row = selection.row();
                   choose(
