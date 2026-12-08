@@ -40,6 +40,25 @@ class ConsoleStoreTest {
   }
 
   @Test
+  void eachTabComesBackInItsGroup() throws IOException {
+    var list = List.of(
+        CONSOLES.getFirst(),
+        CONSOLES.getLast().inGroup(1),
+        StoredConsole.ofQuery(UUID.randomUUID(), null).inGroup(1),
+        StoredConsole.ofDiagram(UUID.randomUUID()).inGroup(2));
+    var store = new ConsoleStore(folder);
+    store.save(list);
+    assertEquals(list, store.load());
+    var json = Files.readString(folder.resolve(ConsoleStore.FILE));
+    assertEquals(4, json.split("\"group\"", -1).length, "the first group is not written: " + json);
+    assertThrows(IllegalArgumentException.class, () -> CONSOLES.getFirst().inGroup(-1));
+    Files.writeString(
+        folder.resolve(ConsoleStore.FILE),
+        json.replaceFirst("\"group\"\\s*:\\s*1", "\"group\" : -1"));
+    assertThrows(WorkspaceStore.UnreadableException.class, store::load);
+  }
+
+  @Test
   void queryTabsComeBackWithOrWithoutTargetAndWithoutTextOrDatabase() throws IOException {
     var queryId = UUID.randomUUID();
     var untargetedId = UUID.randomUUID();
@@ -60,10 +79,10 @@ class ConsoleStoreTest {
     assertFalse(untargetedBlock.contains("\"database\""), untargetedBlock);
     assertThrows(
         IllegalArgumentException.class,
-        () -> new StoredConsole(targetId, "", "SELECT 1", queryId, null));
+        () -> new StoredConsole(targetId, "", "SELECT 1", queryId, null, 0));
     assertThrows(
         IllegalArgumentException.class,
-        () -> new StoredConsole(targetId, "shop", "", queryId, null));
+        () -> new StoredConsole(targetId, "shop", "", queryId, null, 0));
   }
 
   @Test
@@ -86,14 +105,17 @@ class ConsoleStoreTest {
     assertFalse(diagramBlock.contains("\"database\""), diagramBlock);
     assertFalse(diagramBlock.contains("\"query\""), diagramBlock);
     assertThrows(
-        IllegalArgumentException.class, () -> new StoredConsole(targetId, "", "", null, diagramId));
-    assertThrows(
-        IllegalArgumentException.class, () -> new StoredConsole(null, "shop", "", null, diagramId));
+        IllegalArgumentException.class,
+        () -> new StoredConsole(targetId, "", "", null, diagramId, 0));
     assertThrows(
         IllegalArgumentException.class,
-        () -> new StoredConsole(null, "", "SELECT 1", null, diagramId));
+        () -> new StoredConsole(null, "shop", "", null, diagramId, 0));
     assertThrows(
-        IllegalArgumentException.class, () -> new StoredConsole(null, "", "", queryId, diagramId));
+        IllegalArgumentException.class,
+        () -> new StoredConsole(null, "", "SELECT 1", null, diagramId, 0));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new StoredConsole(null, "", "", queryId, diagramId, 0));
   }
 
   @Test

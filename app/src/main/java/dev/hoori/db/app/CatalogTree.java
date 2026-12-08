@@ -1663,7 +1663,7 @@ final class CatalogTree {
   }
 
   /** A window of tabs closed: what it was to ask goes to the main window. */
-  void closed(TabGroups.Group<Tab> window) {
+  void closed(TabGroups.Frame<Tab> window) {
     for (var live : lives.values()) {
       if (live.window == window) {
         live.window = null;
@@ -2559,7 +2559,7 @@ final class CatalogTree {
 
   /** The dialog that asks something for the catalog, or null: one at a time. */
   El dialog(State s, TabGroups.Group<Tab> group) {
-    boolean main = group == s.tabs.main().active();
+    boolean main = s.inMain(group);
     if (main && disconnecting != null) {
       return CatalogDialogs.disconnect(s, disconnecting);
     }
@@ -2573,7 +2573,7 @@ final class CatalogTree {
 
   /** Whether {@link #dialog} shows one in the window of these tabs, without making it. */
   boolean asks(State s, TabGroups.Group<Tab> group) {
-    boolean main = group == s.tabs.main().active();
+    boolean main = s.inMain(group);
     return main && (disconnecting != null || asking() != null) || forPassword(s, group) != null;
   }
 
@@ -2581,8 +2581,8 @@ final class CatalogTree {
   private Live forPassword(State s, TabGroups.Group<Tab> group) {
     for (var live : lives.values()) {
       // In the window that asked, while it is open; else in the main one, where its tabs went.
-      var asked = live.window != null ? live.window : s.tabs.main().active();
-      if (live.phase instanceof Live.ForPassword && asked == group) {
+      var asked = live.window != null ? live.window : s.tabs.main();
+      if (live.phase instanceof Live.ForPassword && asked == group.frame()) {
         return live;
       }
     }

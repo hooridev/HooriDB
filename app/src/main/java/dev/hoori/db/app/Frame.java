@@ -321,7 +321,7 @@ final class Frame {
           case AgentsTab x -> new Tabs.Tab(x.tabTitle(s)).icon(Symbol.PLUG_CONNECTED);
         },
         tab -> switch (tab) {
-          case null -> group == s.tabs.main().active() ? welcome(s, group) : null;
+          case null -> s.inMain(group) ? welcome(s, group) : null;
           case TableTab x -> x.view(s, app);
           case ConsoleTab x -> x.view(s, app);
           case MonitorTab x -> x.view(s, app);
@@ -694,9 +694,14 @@ final class Frame {
    */
   private static Guard.Pending.Question questioned(State s, TabGroups.Group<Tab> group) {
     return s.guard.pending instanceof Guard.Pending.Question question
-            && group(s, question.tab()) == group
+            && sameWindow(group(s, question.tab()), group)
         ? question
         : null;
+  }
+
+  /** Whether the two groups of tabs are in one window; a group of a closed tab is null. */
+  static boolean sameWindow(TabGroups.Group<Tab> a, TabGroups.Group<Tab> b) {
+    return a != null && b != null && a.frame() == b.frame();
   }
 
   // The tabs of the window where what is guarded asks.
@@ -737,7 +742,7 @@ final class Frame {
     if (asks(s, group)) {
       return true;
     }
-    return group == s.tabs.main().active()
+    return s.inMain(group)
         && (ownDialog(s) || s.dialogs.export != null || s.catalog.dialog(s, group) != null);
   }
 
@@ -1320,8 +1325,7 @@ final class Frame {
     var into = s.importFor(group);
     Runnable close = group.activeTab() == null ? null : () -> s.closeTab(group);
     boolean several = group.tabs().size() > 1;
-    boolean tree =
-        group == s.tabs.main().active() && s.loaded && !s.workspace().entries().isEmpty();
+    boolean tree = s.inMain(group) && s.loaded && !s.workspace().entries().isEmpty();
     return List.of(
         Menu.submenu(
             "File",
@@ -1494,6 +1498,49 @@ final class Frame {
       return;
     }
     focus(s.app, find(s.app.tree(), "connections"));
+  }
+
+  /** What a tab's menu has besides the kit's: Reveal in Workspace, where the tree shows the tab. */
+  static List<Menu.Item> tabMenu(State s, Tab tab) {
+    var node = shown(tab);
+    return node == null
+        ? List.of()
+        : List.of(
+            Menu.item("Reveal in " + WORKSPACE, () -> reveal(s, node)).icon(Symbol.PANEL_LEFT));
+  }
+
+  // The tree's node of what the tab shows: its query, diagram or table, else its connection.
+  private static Node shown(Tab tab) {
+    if (tab instanceof ConsoleTab console && console.queryId != null) {
+      return new Node.Query(console.queryId);
+    }
+    if (tab.diagramId() != null) {
+      return new Node.Diagram(tab.diagramId());
+    }
+    if (tab instanceof TableTab table) {
+      return new Node.OfTable(table.id, table.table);
+    }
+    var id = State.connectionOf(tab);
+    return id == null ? null : new Node.Connection(id);
+  }
+
+  // Selects the node in the main window's tree, opening what holds it, and focuses the tree; a
+  // table of a connection not connected, its connection.
+  private static void reveal(State s, Node node) {
+    if (node instanceof Node.OfTable table && s.catalog.connected(table.id())) {
+      s.catalog.reveal(s, table, null);
+    } else {
+      var at = node instanceof Node.OfTable(var id, var _) ? new Node.Connection(id) : node;
+      for (var folder : s.workspace().path(at.id())) {
+        s.openFolder(folder.id(), true);
+      }
+      s.selected = at;
+    }
+    var window = s.app.windows().of(s.app);
+    if (window != null) {
+      window.raise();
+    }
+    focusTree(s);
   }
 
   /**

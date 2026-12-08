@@ -185,7 +185,7 @@ final class NullabilityTab implements Tab {
    */
   static Target targetFor(State s, TabGroups.Group<Tab> group) {
     Target target = null;
-    for (var node = group == s.tabs.main().active() ? s.selected : null;
+    for (var node = s.inMain(group) ? s.selected : null;
         node != null && target == null;
         node = node.parent()) {
       target = switch (node) {

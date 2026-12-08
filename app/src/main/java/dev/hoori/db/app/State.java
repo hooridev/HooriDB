@@ -74,10 +74,13 @@ final class State {
   final TabGroups<Tab> tabs = new TabGroups<Tab>(List.of(), this::openWindow)
       .hueIndicator(true)
       .hideEmptyBar(true)
+      .splits(true)
+      .onAdd(this::addConsole)
+      .tabMenu((_, tab) -> Frame.tabMenu(this, tab))
       .onCloseTab(this::closeTab)
       .onClosed(this::tabClosed);
   // The command palette of each window, by its tabs, and what Go to table began reading there.
-  final Map<TabGroups.Group<Tab>, Palette> palettes = new HashMap<>();
+  final Map<TabGroups.Frame<Tab>, Palette> palettes = new HashMap<>();
 
   static final class Palette {
     final List<Runnable> reads = new ArrayList<>(); // stops what it began reading
@@ -1378,7 +1381,7 @@ final class State {
     if (profile == null) {
       return;
     }
-    var at = group == tabs.main().active() && selected != null && selected.id().equals(id)
+    var at = inMain(group) && selected != null && selected.id().equals(id)
         ? CatalogTree.database(selected)
         : null;
     openConsole(id, group, at == null ? database(profile) : at, "");
@@ -1459,15 +1462,19 @@ final class State {
    * tree, or that of the node selected, else that of the window's active tab; null for none.
    */
   UUID consoleFor(TabGroups.Group<Tab> group) {
-    if (group == tabs.main().active()
+    if (inMain(group)
         && selected != null
         && !(selected instanceof Node.Folder)
         && !(selected instanceof Node.Query)
         && !(selected instanceof Node.Diagram)) {
       return selected.id();
     }
-    var active = group.activeTab();
-    return switch (active) {
+    return connectionOf(group.activeTab());
+  }
+
+  /** The connection a tab shows or runs on, null for none. */
+  static UUID connectionOf(Tab tab) {
+    return switch (tab) {
       case null -> null;
       case TableTab x -> x.id;
       case ConsoleTab x -> x.id;
@@ -1478,8 +1485,14 @@ final class State {
       case RoutineTab x -> x.id;
       case FindTab x -> x.id;
       case TypesTab x -> x.id;
-      default -> active.managedConnection();
+      default -> tab.managedConnection();
     };
+  }
+
+  /** The "+" of a bar of tabs and Control+T: a console on the connection of its tab in front. */
+  private void addConsole(TabGroups.Group<Tab> group) {
+    var id = connectionOf(group.activeTab());
+    openConsole(id != null ? id : consoleFor(group), group);
   }
 
   /** What Export to SQL is opened on: a connection's database or schema. */
@@ -1493,7 +1506,7 @@ final class State {
   Exported exportFor(TabGroups.Group<Tab> group) {
     Exported found = null;
     // The schema or database that holds the node, however deep under it.
-    for (var node = group == tabs.main().active() ? selected : null;
+    for (var node = inMain(group) ? selected : null;
         node != null && found == null;
         node = node.parent()) {
       found = switch (node) {
@@ -1564,7 +1577,7 @@ final class State {
    * selected in the tree, a table's alone, else the active tab's table; null for none.
    */
   Runnable dataExportFor(TabGroups.Group<Tab> group) {
-    if (group == tabs.main().active()
+    if (inMain(group)
         && selected != null
         && CatalogTree.files(this, selected.id())
         && catalog.connected(selected.id())) {
@@ -1600,7 +1613,7 @@ final class State {
   Runnable importFor(TabGroups.Group<Tab> group) {
     Table table = null;
     UUID id = null;
-    if (group == tabs.main().active() && selected != null) {
+    if (inMain(group) && selected != null) {
       id = selected.id();
       table = switch (selected) {
         case Node.OfTable n -> n.table();
@@ -1653,7 +1666,7 @@ final class State {
    * documents, or one not connected.
    */
   Viewed viewFor(TabGroups.Group<Tab> group) {
-    var node = group == tabs.main().active() ? selected : null;
+    var node = inMain(group) ? selected : null;
     Viewed found = switch (node) {
       case Node.OfTable(var id, var table) -> new Viewed(id, table);
       case null, default ->
@@ -1806,7 +1819,7 @@ final class State {
    * for none, as for a server of documents.
    */
   Copied transferFor(TabGroups.Group<Tab> group) {
-    var node = group == tabs.main().active() ? selected : null;
+    var node = inMain(group) ? selected : null;
     if (node instanceof Node.Problem(var of)) {
       node = of;
     }
@@ -1853,7 +1866,7 @@ final class State {
    */
   Node.OfTable compareFor(TabGroups.Group<Tab> group) {
     Node.OfTable found = null;
-    if (group == tabs.main().active() && selected instanceof Node.OfTable t) {
+    if (inMain(group) && selected instanceof Node.OfTable t) {
       found = t;
     } else if (group.activeTab() instanceof TableTab x) {
       found = new Node.OfTable(x.id, x.table);
@@ -2071,7 +2084,7 @@ final class State {
    */
   Typed typesFor(TabGroups.Group<Tab> group) {
     Typed found = null;
-    for (var node = group == tabs.main().active() ? selected : null;
+    for (var node = inMain(group) ? selected : null;
         node != null && found == null;
         node = node.parent()) {
       found = switch (node) {
@@ -2115,7 +2128,7 @@ final class State {
    * connection alone.
    */
   Optional<FindScope> findScope(TabGroups.Group<Tab> group) {
-    if (group == tabs.main().active() && selected != null) {
+    if (inMain(group) && selected != null) {
       var scope = switch (selected) {
         case Node.OfSchema n -> n.schema();
         case Node.OfDatabase n -> n.database();
@@ -2268,23 +2281,28 @@ final class State {
     return all;
   }
 
+  /** Whether the tabs are of the main window, whose tree's selection its menus act on. */
+  boolean inMain(TabGroups.Group<Tab> group) {
+    return group != null && group.frame() == tabs.main();
+  }
+
   /** The command palette of the window of these tabs. */
   CommandPalette.State palette(TabGroups.Group<Tab> group) {
-    return palettes.computeIfAbsent(group, g -> new Palette()).state;
+    return palettes.computeIfAbsent(group.frame(), f -> new Palette()).state;
   }
 
   /** Ends with the palette of the window: what it began reading, stopped by this. */
   void readForPalette(TabGroups.Group<Tab> group, Runnable stop) {
-    palettes.computeIfAbsent(group, g -> new Palette()).reads.add(stop);
+    palettes.computeIfAbsent(group.frame(), f -> new Palette()).reads.add(stop);
   }
 
   /** Forgets what the window of these tabs kept, which has closed, and stops what it read. */
-  private void closed(TabGroups.Group<Tab> group) {
-    var palette = palettes.remove(group);
+  private void closed(TabGroups.Frame<Tab> frame) {
+    var palette = palettes.remove(frame);
     if (palette != null) {
       palette.stop();
     }
-    catalog.closed(group);
+    catalog.closed(frame);
   }
 
   /** Closes the active tab of the window, as its cross does: a console asks first. */
@@ -2571,18 +2589,17 @@ final class State {
    * status lines, over the same state.
    */
   Windows.Handle openWindow(TabGroups.Frame<Tab> frame, Window.Options options) {
-    var group = frame.active(); // its only group, as tab groups do not split here
-    App<State> window = HooriDb.provide(new App<>(this, s -> Frame.window(s, group)));
+    App<State> window = HooriDb.provide(new App<>(this, s -> Frame.window(s, frame.active())));
     window.textRendering(app.textRendering());
     var handle = app.windows()
         .open(
-            Frame.title(this, group.activeTab()),
+            Frame.title(this, frame.active().activeTab()),
             900,
             600,
             options.frameless().minimumSize(480, 320).icon(HooriDb.ICON),
             window);
     // Not at exit, the last window's close, which ends everything anyway.
-    handle.onClosed(() -> closed(group));
+    handle.onClosed(() -> closed(frame));
     return handle;
   }
 

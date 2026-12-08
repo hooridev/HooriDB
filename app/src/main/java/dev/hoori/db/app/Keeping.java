@@ -1,9 +1,11 @@
 package dev.hoori.db.app;
 
 import com.rethinkj.ui.Colors;
+import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Work;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Split;
+import com.rethinkj.ui.kit.TabGroups;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Toasts;
 import com.rethinkj.ui.window.SystemAppearance;
@@ -20,8 +22,10 @@ import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -60,6 +64,11 @@ final class Keeping {
   private final Set<UUID> forgotten = new HashSet<>();
   // The consoles loaded and not yet restored, which waits for the profiles; null before and after.
   private List<StoredConsole> restoring;
+  // While they are restored, the groups made for them by their index in the file, and the last.
+  private Map<Integer, TabGroups.Group<Tab>> restoredGroups;
+  private TabGroups.Group<Tab> lastRestored;
+  // The tabs as last restored or saved, by which Exit finds tabs moved, as into another group.
+  private List<StoredConsole> keptLast;
   // The consoles kept of connections not known, saved along with the others and not shown.
   private List<StoredConsole> unseen = List.of();
   // The queries whose tabs were closed before the kept ones were restored, which stay closed.
@@ -83,23 +92,36 @@ final class Keeping {
     this.uiStateStore = new UiStateStore(folder);
     this.uiState = uiStateStore.load();
     consolesKept = new Kept("consoles", () -> {
-      var list = new ArrayList<StoredConsole>();
-      for (var group : s.tabs.groups()) {
-        for (var tab : group.tabs()) {
-          // A routine's call with values bound to its ? is not kept: it would run without them; nor
-          // is a definition shown read-only; unsaved diagrams are not kept either.
-          if (tab instanceof ConsoleTab x && x.bound.isEmpty() && !x.definition) {
-            list.add(x.stored());
-          } else if (tab.diagramId() != null) {
-            list.add(StoredConsole.ofDiagram(tab.diagramId()));
-          }
-        }
-      }
-      list.addAll(unseen);
-      return Kept.writing(list, consoleStore::save);
+      keptLast = kept();
+      return Kept.writing(keptLast, consoleStore::save);
     });
     historyKept = new Kept("history", () -> Kept.writing(history, historyStore::save));
     settingsKept = new Kept("settings", () -> Kept.writing(s.settings, settingsStore::save));
+  }
+
+  /**
+   * The tabs kept: those of the main window's groups in their order, top left first, each with the
+   * group it is in, then those of the other windows, which come back in the first group.
+   */
+  private List<StoredConsole> kept() {
+    var main = s.tabs.main().groups();
+    var groups = new ArrayList<>(main);
+    s.tabs.groups().stream().filter(g -> !main.contains(g)).forEach(groups::add);
+    var list = new ArrayList<StoredConsole>();
+    for (int at = 0; at < groups.size(); at++) {
+      int group = at < main.size() ? at : 0;
+      for (var tab : groups.get(at).tabs()) {
+        // A routine's call with values bound to its ? is not kept: it would run without them; nor
+        // is a definition shown read-only; unsaved diagrams are not kept either.
+        if (tab instanceof ConsoleTab x && x.bound.isEmpty() && !x.definition) {
+          list.add(x.stored().inGroup(group));
+        } else if (tab.diagramId() != null) {
+          list.add(StoredConsole.ofDiagram(tab.diagramId()).inGroup(group));
+        }
+      }
+    }
+    list.addAll(unseen);
+    return list;
   }
 
   /**
@@ -499,7 +521,8 @@ final class Keeping {
     if (restoring == null || !s.loaded || s.loadError != null || settingsLoading) {
       return;
     }
-    var main = s.tabs.main().active();
+    restoredGroups = new HashMap<>(Map.of(0, s.tabs.main().active()));
+    lastRestored = s.tabs.main().active();
     var hidden = new ArrayList<StoredConsole>();
     for (var stored : restoring) {
       if (stored.diagram() != null) {
@@ -509,7 +532,9 @@ final class Keeping {
       } else if (s.profile(stored.connection()) != null) {
         var console = ConsoleTab.of(s, stored.connection(), stored.database());
         console.text = stored.text();
-        s.tabs.add(main, main.tabs().size(), console);
+        var into = restoringInto(stored);
+        s.tabs.add(into, into.tabs().size(), console);
+        restored(console, stored);
       } else if (forgotten.contains(stored.connection())) {
         consolesKept.unsaved = true; // its connection was deleted before they were read
       } else {
@@ -518,6 +543,12 @@ final class Keeping {
     }
     unseen = List.copyOf(hidden);
     restoring = null;
+    if (restoredGroups.size() > 1) {
+      s.tabs.focusGroup(restoredGroups.get(0)); // where the tree opens tabs, as before the splits
+    }
+    restoredGroups = null;
+    lastRestored = null;
+    keptLast = kept(); // as the file has them, else saved below
     closedEarly = null;
     consolesKept.canSave = true;
     if (consolesKept.unsaved) {
@@ -549,7 +580,28 @@ final class Keeping {
       consolesKept.unsaved = true;
       return;
     }
-    DiagramTab.restoreSaved(s, diagram.id(), s.tabs.main().active());
+    DiagramTab.restoreSaved(s, diagram.id(), restoringInto(stored));
+    restored(s.diagramTab(diagram.id()), stored);
+  }
+
+  // The group a kept tab goes into: its own once restored, else the last one made, beside which
+  // restored() splits it off.
+  private TabGroups.Group<Tab> restoringInto(StoredConsole stored) {
+    return restoredGroups.getOrDefault(stored.group(), lastRestored);
+  }
+
+  // A kept tab of a group not restored yet makes it, to the right of the last one made, unless the
+  // tab is alone in the group it went into, which then becomes that group.
+  private void restored(Tab tab, StoredConsole stored) {
+    var group = tab == null ? null : s.tabs.groupOf(tab);
+    if (group == null || restoredGroups.containsKey(stored.group())) {
+      return;
+    }
+    if (group.tabs().size() > 1) {
+      group = s.tabs.split(group, group.tabs().indexOf(tab), group, Side.RIGHT);
+    }
+    restoredGroups.put(stored.group(), group);
+    lastRestored = group;
   }
 
   // A query tab opens again where its query is still there and not open, on its last target where
@@ -567,8 +619,10 @@ final class Keeping {
       consolesKept.unsaved = true;
       target = null;
     }
-    var main = s.tabs.main().active();
-    s.tabs.add(main, main.tabs().size(), ConsoleTab.ofQuery(s, query, target));
+    var into = restoringInto(stored);
+    var tab = ConsoleTab.ofQuery(s, query, target);
+    s.tabs.add(into, into.tabs().size(), tab);
+    restored(tab, stored);
   }
 
   /** A console's text or database changed: it is saved once it has not changed for a while. */
@@ -695,6 +749,9 @@ final class Keeping {
    * as the file was not read, stop Exit once; a failure to save the layout never stops it.
    */
   boolean waits() {
+    if (keptLast != null && !consolesKept.unsaved && !kept().equals(keptLast)) {
+      consolesKept.unsaved = true; // moved, which nothing saves before
+    }
     for (var each : List.of(consolesKept, historyKept, settingsKept, s.updates.kept)) {
       if (each.waits()) {
         if (each.saving == null) {
