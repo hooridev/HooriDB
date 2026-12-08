@@ -21,6 +21,7 @@ import com.rethinkj.ui.kit.Completion;
 import com.rethinkj.ui.kit.ConditionBuilder;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Divider;
+import com.rethinkj.ui.kit.EmptyState;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
@@ -2465,6 +2466,13 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .onRowsInView((from, to) -> {});
     sorting(s, options);
     filtering(s, options, ofDocuments);
+    if (count == 0
+        && !filter.where().isEmpty()
+        && fields != null
+        && opening == null
+        && failure == null) {
+      options.empty(noMatch(s, ofDocuments));
+    }
     if (edited) {
       ResultEdits.configureGrid(s, this, options, free, true);
     }
@@ -2488,6 +2496,23 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       grid.onKeyFirst(guard);
     }
     return grid;
+  }
+
+  /** What the grid shows under its header where the applied filter keeps no row. */
+  private El noMatch(State s, boolean ofDocuments) {
+    return EmptyState.emptyState(
+        Symbol.FILTER,
+        ofDocuments ? "No documents match" : "No rows match",
+        ofDocuments
+            ? "Filter and the header filters keep no document of the collection."
+            : "WHERE and the header filters keep no row of the table.",
+        button(SECONDARY, "Clear filters", canApply(s) ? () -> unfilter(s) : null)
+            .key("unfilter"));
+  }
+
+  /** Clears WHERE or Filter with its header filters and the builder's clause, keeping the order. */
+  private void unfilter(State s) {
+    apply(s, new Rows.Filter("", filter.order()), sorted, Made.NONE, true, false);
   }
 
   /**

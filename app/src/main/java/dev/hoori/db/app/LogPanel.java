@@ -173,14 +173,15 @@ final class LogPanel {
         Button.close(() -> toggle(s)).key("statement-log-close"));
     El body;
     if (entries.isEmpty()) {
-      body = empty(s, log, all.isEmpty());
+      // Under the grid's header, which stays as it is while no entry shows.
+      body = grid(s, entries, empty(s, log, all.isEmpty()));
     } else {
       body = Split.split(
           Split.Direction.ROW,
           detail,
           DETAIL_SHARE,
           p -> detail(s, p),
-          grid(s, entries),
+          grid(s, entries, null),
           12 * t.size().control(),
           statement(s),
           6 * t.size().control());
@@ -373,7 +374,7 @@ final class LogPanel {
     s.tell("Statement copied");
   }
 
-  private El grid(State s, List<Logged> entries) {
+  private El grid(State s, List<Logged> entries, El empty) {
     Theme t = Theme.CURRENT.get();
     float unit = t.size().control();
     var zone = s.zone;
@@ -428,6 +429,7 @@ final class LogPanel {
                 .columnLines(true)
                 .copy(s.app.clipboard())
                 .find(s.app, find)
+                .empty(empty)
                 .onSelect(() -> {
                   int row = selection.row();
                   choose(
