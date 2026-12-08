@@ -293,13 +293,14 @@ class FinderServerTest {
               + " d double precision, w " + schema + "term, t " + schema + "taste, note text)",
           "INSERT INTO " + measure + " VALUES (1, 7, 0.1, 0.1, 'kiwi', 'sour', '100x'),"
               + " (2, 8, 2.5, 1e300, 'lime', 'sweet', '1_0'),"
-              + " (3, 9, NULL, NULL, NULL, NULL, 'a\\b')");
+              + " (3, 9, 7.038530691851209E-26, NULL, NULL, NULL, 'a\\b')");
     } else {
       scratch.execute(
           "CREATE TABLE " + measure + " (id integer PRIMARY KEY, r float, d double,"
               + " t enum('sour', 'sweet'), note varchar(10))",
           "INSERT INTO " + measure + " VALUES (1, 0.1, 0.1, 'sour', '100x'),"
-              + " (2, 2.5, 1e300, 'sweet', '1_0'), (3, NULL, NULL, NULL, 'a\\\\b')");
+              + " (2, 2.5, 1e300, 'sweet', '1_0'),"
+              + " (3, 7.038530691851209E-26, NULL, NULL, 'a\\\\b')");
     }
     return Finder.candidates(scratch.connection(), provider, scratch.container()).stream()
         .filter(c -> c.table().name().equals("measure"))
@@ -371,6 +372,12 @@ class FinderServerTest {
       }
       // The condition of a float's hit gives its row.
       assertEquals(List.of(1), ids(scratch, measure, "r", new Search("0.1", Match.EQUALS, true)));
+      // A float as the one its text names, where MariaDB and MySQL read 7.038531E-26 as the next.
+      assertEquals(
+          List.of(new Hits.Hit("r", 1)),
+          search(scratch, measure, "7.038531E-26").columns());
+      assertEquals(
+          List.of(3), ids(scratch, measure, "r", new Search("7.038531E-26", Match.EQUALS, true)));
     }
   }
 

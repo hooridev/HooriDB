@@ -203,7 +203,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
   // value stored: it neither edits the column nor names its row.
   @Override
   boolean edits(Field result, Kind table) {
-    return !isFloat(result) && super.edits(result, table);
+    return !isFloat(result.type()) && super.edits(result, table);
   }
 
   @Override
@@ -464,7 +464,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
     if (value instanceof OffsetDateTime moment) {
       return unixTimestamp(column) + " " + operator + " " + literal(seconds(moment));
     }
-    if (isFloat(field)
+    if (isFloat(field.type())
         && value instanceof BigDecimal number
         && Float.isFinite(number.floatValue())) {
       return column + " " + operator + " " + asFloat(literal(number.floatValue()));
@@ -510,8 +510,33 @@ abstract class MySqlFamilyRows extends RowsDialect {
     return "CAST(" + expression + " AS FLOAT)";
   }
 
-  private static boolean isFloat(Field field) {
-    return field.type() != null && field.type().toLowerCase(Locale.ROOT).startsWith("float");
+  private static boolean isFloat(String type) {
+    return type != null && type.toLowerCase(Locale.ROOT).startsWith("float");
+  }
+
+  // A number for a FLOAT as the float it names, as the grid shows it, which bind() and literal()
+  // send as Rows.named() says: as a decimal or a text the servers read it as a double first, which
+  // can round to the next float, as 7.038531E-26's does. A text that is no number stays as it is,
+  // for the server to read or refuse.
+  @Override
+  Object into(Column column, Object value) {
+    var number = switch (value) {
+      case BigDecimal decimal -> decimal;
+      case String text -> decimal(text);
+      case null, default -> null;
+    };
+    if (!isFloat(column.type()) || number == null || !Float.isFinite(number.floatValue())) {
+      return value;
+    }
+    return number.floatValue();
+  }
+
+  private static BigDecimal decimal(String text) {
+    try {
+      return new BigDecimal(text.strip());
+    } catch (NumberFormatException _) {
+      return null;
+    }
   }
 
   private static String utf8(String expression) {

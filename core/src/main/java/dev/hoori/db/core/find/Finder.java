@@ -258,14 +258,19 @@ public final class Finder {
     return conditions;
   }
 
-  // A double as one, as a server may read a long decimal as none, as MySQL does 1E300's; none
-  // where no value of the column can be the number.
+  // A double as one, as a server may read a long decimal as none, as MySQL does 1E300's, and a
+  // float as one, which a server may read through a double that rounds to the next float, as
+  // MariaDB and MySQL do 7.038531E-26; none where no value of the column can be the number.
   private static Optional<Condition> number(
       Provider provider, Column column, String name, Holds holds, BigDecimal number) {
     if (!canHold(holds, number)) {
       return Optional.empty();
     }
-    Object value = holds == Holds.DOUBLE ? number.doubleValue() : number;
+    Object value = switch (holds) {
+      case DOUBLE -> number.doubleValue();
+      case FLOAT -> number.floatValue();
+      default -> number;
+    };
     var literal = Rows.literal(provider, value);
     return Optional.of(
         new Condition(column, provider.dialect().find().equalNumber(name, column.type(), literal)));

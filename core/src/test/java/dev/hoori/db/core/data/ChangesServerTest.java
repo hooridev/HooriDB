@@ -25,6 +25,7 @@ import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.log.Sent;
 import dev.hoori.db.core.query.QueryException;
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
@@ -708,15 +709,19 @@ class ChangesServerTest {
             .edit(read.get(1), 2, 0.5f)
             .edit(read.get(1), 3, 0.25)
             .edit(read.get(1), 4, 1.5f)
-            .edit(read.get(2), 2, 1f)
+            // A number typed for a FLOAT as the float it names, as the grid shows it, where the
+            // servers read 7.038531E-26 as the next float.
+            .edit(read.get(2), 2, new BigDecimal("7.038531E-26"))
             // A float goes into a DOUBLE as the number it shows, as Compare data writes one.
-            .edit(read.get(2), 3, 0.1f);
+            .edit(read.get(2), 3, 0.1f)
+            .insert(values(0, 4L, 2, new BigDecimal("7.038531E-26")));
         assertEquals(new Changes.Outcome.Committed(), changes.write(connection, provider));
         assertEquals(
             List.of(
                 row(1L, null, 0.2f, 2.5, 2.5f),
                 row(2L, null, 0.5f, 0.25, 1.5f),
-                row(3L, null, 1f, 0.1, null)),
+                row(3L, null, 7.038531E-26f, 0.1, null),
+                row(4L, null, 7.038531E-26f, null, null)),
             rows(provider, table));
       } finally {
         dropAfter(provider, "DROP TABLE " + qualified);
