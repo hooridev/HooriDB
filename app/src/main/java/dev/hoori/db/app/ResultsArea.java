@@ -35,7 +35,6 @@ import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.PlanSummary;
 import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.execution.Transaction;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -54,6 +53,7 @@ final class ResultsArea {
   private static final long COPY_LIMIT = 100_000;
 
   private final ConsoleTab tab;
+  private Cells.Moments momentsShown; // as the results' grids last showed moments
   private final DataGrid.Selection logSelection = new DataGrid.Selection(DataGrid.Mode.CELLS);
   // The whole document value last read for the value panel, reused across frames while on the same
   // cell so JSON is neither serialized nor formatted anew on every frame.
@@ -236,7 +236,7 @@ final class ResultsArea {
     boolean ofDocuments = o.ofDocuments;
     String about = about(o, ofDocuments);
     var presented = o.presentation.view(
-        app, s.zone, ofDocuments, () -> gridView(s, app, o), () -> documentPage(s, o));
+        app, Cells.Moments.of(s), ofDocuments, () -> gridView(s, app, o), () -> documentPage(s, o));
     var footer = new ArrayList<El>();
     if (ofDocuments) {
       footer.add(o.presentation.picker("result-shown", o.presentation::mode));
@@ -316,7 +316,8 @@ final class ResultsArea {
     var profile = tab.id == null ? null : s.profile(tab.id);
     var provider = profile == null ? null : profile.provider();
     var cols = o.fields.stream().map(Field::name).toList();
-    Function<Object, String> text = v -> Cells.text(v, s.zone);
+    var moments = Cells.Moments.of(s);
+    Function<Object, String> text = v -> Cells.text(v, moments);
     var items = List.of(
         Menu.item(
             "Copy as CSV",
@@ -508,7 +509,7 @@ final class ResultsArea {
   // one
   // cell copies it whole here; drop this once they have a limit of their own (rethinkj/ui#511).
   private static boolean copiesOneWhole(
-      App<State> app, ConsoleTab.Output o, Key k, ZoneId zone, String nullText) {
+      App<State> app, ConsoleTab.Output o, Key k, Cells.Moments moments, String nullText) {
     boolean copy =
         k.modifiers() == Key.CONTROL && (k.name().equals("C") || k.name().equals("Insert"));
     if (!copy || o.selection.isEditing()) {
@@ -526,7 +527,7 @@ final class ResultsArea {
       return false;
     }
     var at = new DataGrid.Range(row, column, row, column);
-    copy(app, o, new DataGrid.Copy(List.of(at), false, 1), zone, nullText);
+    copy(app, o, new DataGrid.Copy(List.of(at), false, 1), moments, nullText);
     return true;
   }
 
@@ -539,7 +540,11 @@ final class ResultsArea {
 
   /** The result's rows, editable where core found the result editable, with the table tab's cells. */
   private El grid(State s, App<State> app, ConsoleTab.Output o) {
-    var zone = s.zone;
+    var moments = Cells.Moments.of(s);
+    if (momentsShown != null && !momentsShown.equals(moments)) {
+      tab.outputs.forEach(each -> each.find.refresh());
+    }
+    momentsShown = moments;
     var nullText = Cells.nullText(s.settings.copyNull());
     var editable = o.edits.editable;
     var changes = o.edits.changes;
@@ -552,10 +557,10 @@ final class ResultsArea {
       int at = c;
       var field = o.fields.get(c);
       var col = Cells.column(
-          field, o.widths, c, row -> row < o.rows.size() ? o.rows.get(row).get(at) : null, zone);
+          field, o.widths, c, row -> row < o.rows.size() ? o.rows.get(row).get(at) : null, moments);
       columns.add(
           editable != null && changes != null
-              ? ResultEdits.editedColumn(o, col, at, free, true)
+              ? ResultEdits.editedColumn(o, col, at, free, true, moments)
               : col);
     }
     var options = DataGrid.options()
@@ -570,7 +575,7 @@ final class ResultsArea {
         .nullText(nullText)
         // Every copy whole; an editable result keeps the kit's limit, which also bounds a paste or
         // clear of a selection (rethinkj/ui#511).
-        .copyLimit(editable == null ? 0 : 100_000, copy -> copy(app, o, copy, zone, nullText))
+        .copyLimit(editable == null ? 0 : 100_000, copy -> copy(app, o, copy, moments, nullText))
         .loading(row -> row < o.rows.size(), (_, last) -> tab.want(s, o, last));
     int count;
     if (editable != null && changes != null) {
@@ -594,7 +599,7 @@ final class ResultsArea {
         o.edits.revision);
     if (editable != null && changes != null) {
       Predicate<Key> guard = k ->
-          ResultEdits.rejectUnloadedKey(app, o, k) || copiesOneWhole(app, o, k, zone, nullText);
+          ResultEdits.rejectUnloadedKey(app, o, k) || copiesOneWhole(app, o, k, moments, nullText);
       grid.onKeyFirst(guard);
     }
     return grid;
@@ -606,7 +611,11 @@ final class ResultsArea {
    */
   // shortcut: the grid copies what it shows (rethinkj/ui#414); drop this once it copies it whole.
   private static void copy(
-      App<State> app, ConsoleTab.Output o, DataGrid.Copy copy, ZoneId zone, String nullText) {
+      App<State> app,
+      ConsoleTab.Output o,
+      DataGrid.Copy copy,
+      Cells.Moments moments,
+      String nullText) {
     if (copy.cells() > COPY_LIMIT) {
       return;
     }
@@ -626,8 +635,8 @@ final class ResultsArea {
           return changes.cell(row, at);
         }
         return one
-            ? Cells.text(cellValue(o, row, at), zone)
-            : Cells.cell(o.rows.get(row).get(at), zone);
+            ? Cells.text(cellValue(o, row, at), moments)
+            : Cells.cell(o.rows.get(row).get(at), moments);
       }));
     }
     app.clipboard().write(DataGrid.copyText(whole, copy.ranges(), copy.headers(), nullText));

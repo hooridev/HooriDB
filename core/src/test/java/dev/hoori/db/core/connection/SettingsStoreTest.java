@@ -51,6 +51,7 @@ class SettingsStoreTest {
         .withCommitMode(Settings.CommitMode.MANUAL)
         .withOpenInConsole(Settings.OpenInConsole.NEW)
         .withTimeZone(ZoneId.of("Europe/Berlin"))
+        .withMomentTime(Settings.MomentTime.DATABASE)
         .withCopyNull(Settings.CopyNull.BACKSLASH_N)
         .withDocumentView(Settings.DocumentView.JSON)
         .withKeepHistory(false)
@@ -89,6 +90,7 @@ class SettingsStoreTest {
           "commitMode" : "manual",
           "openInConsole" : "new",
           "timeZone" : "Europe/Berlin",
+          "momentTime" : "database",
           "copyNull" : "backslashN",
           "documentView" : "json",
           "keepHistory" : false,
@@ -173,6 +175,7 @@ class SettingsStoreTest {
           "commitMode": "deferred",
           "openInConsole": "always",
           "timeZone": "Mars/Olympus",
+          "momentTime": "server",
           "copyNull": "backslashn",
           "documentView": ["grid"],
           "keepHistory": false,
@@ -196,6 +199,7 @@ class SettingsStoreTest {
             "commitMode",
             "openInConsole",
             "timeZone",
+            "momentTime",
             "copyNull",
             "documentView",
             "monitorIntervalSeconds",

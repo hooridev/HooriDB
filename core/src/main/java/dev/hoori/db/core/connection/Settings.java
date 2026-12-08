@@ -25,6 +25,7 @@ public record Settings(
     CommitMode commitMode,
     OpenInConsole openInConsole,
     ZoneId timeZone,
+    MomentTime momentTime,
     CopyNull copyNull,
     DocumentView documentView,
     boolean keepHistory,
@@ -66,6 +67,7 @@ public record Settings(
       CommitMode.AUTO,
       OpenInConsole.REUSE,
       null,
+      MomentTime.LOCAL,
       CopyNull.EMPTY,
       DocumentView.GRID,
       true,
@@ -112,6 +114,15 @@ public record Settings(
     NEW
   }
 
+  /**
+   * Whether moments, timestamps with a time zone, show and copy in the time zone or as the server
+   * gave them, with the offset it wrote.
+   */
+  public enum MomentTime {
+    LOCAL,
+    DATABASE
+  }
+
   /** What copying a NULL cell puts on the clipboard. */
   public enum CopyNull {
     EMPTY,
@@ -134,6 +145,7 @@ public record Settings(
     Objects.requireNonNull(connectTimeout, "connectTimeout");
     Objects.requireNonNull(commitMode, "commitMode");
     Objects.requireNonNull(openInConsole, "openInConsole");
+    Objects.requireNonNull(momentTime, "momentTime");
     Objects.requireNonNull(copyNull, "copyNull");
     Objects.requireNonNull(documentView, "documentView");
     Objects.requireNonNull(typeScript, "typeScript");
@@ -213,6 +225,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -242,6 +255,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -271,6 +285,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -300,6 +315,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -329,6 +345,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -358,6 +375,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -387,6 +405,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -416,6 +435,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -445,6 +465,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -474,6 +495,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -503,6 +525,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -532,6 +555,37 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
+        copyNull,
+        documentView,
+        keepHistory,
+        monitorInterval,
+        mcpServer,
+        mcpPort,
+        mcpAllInterfaces,
+        claudeGlobal,
+        typeScript,
+        documentSample,
+        delimited,
+        batchSize,
+        sqlExport);
+  }
+
+  public Settings withMomentTime(MomentTime momentTime) {
+    return new Settings(
+        look,
+        accent,
+        density,
+        highlightOccurrences,
+        keywordCase,
+        checkForUpdates,
+        connectTimeout,
+        newConnectionsReadOnly,
+        savePasswordsInKeyring,
+        commitMode,
+        openInConsole,
+        timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -561,6 +615,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -590,6 +645,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -619,6 +675,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -648,6 +705,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -677,6 +735,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -706,6 +765,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -735,6 +795,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -764,6 +825,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -793,6 +855,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -822,6 +885,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -851,6 +915,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -880,6 +945,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
@@ -909,6 +975,7 @@ public record Settings(
         commitMode,
         openInConsole,
         timeZone,
+        momentTime,
         copyNull,
         documentView,
         keepHistory,
