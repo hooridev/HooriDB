@@ -666,6 +666,7 @@ final class FakeServers implements Servers {
         id,
         runs ? id : "",
         started,
+        "",
         false,
         true,
         user,
@@ -4280,6 +4281,7 @@ final class FakeServers implements Servers {
                 var all = new ArrayList<ServerSession>();
                 all.add(new ServerSession(
                     String.valueOf(number),
+                    "",
                     "",
                     "",
                     true,

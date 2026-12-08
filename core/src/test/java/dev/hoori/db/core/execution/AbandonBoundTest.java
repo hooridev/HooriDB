@@ -69,7 +69,7 @@ class AbandonBoundTest {
       var worker = stuck.stuck();
       stuck.release();
       assertTrue(worker.join(Duration.ofSeconds(10)), "the worker ended");
-      var after = stuck.calls.subList(before, stuck.calls.size());
+      var after = stuck.calls.stream().skip(before).toList(); // a copy: a call may still be noted
       for (var call : after) {
         assertTrue(
             !call.equals("commit") && !call.equals("rollback") && !call.startsWith("setAutoCommit"),

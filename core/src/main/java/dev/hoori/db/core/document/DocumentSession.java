@@ -737,7 +737,7 @@ public final class DocumentSession implements AutoCloseable {
     private long id;
     private List<Document> batch;
 
-    Cursor(Purpose purpose, String database, Document reply) throws DocumentException {
+    Cursor(Purpose purpose, String database, Document reply) {
       this.purpose = purpose;
       this.database = database;
       var cursor = reply.get(CURSOR) instanceof Document c ? c : Document.EMPTY;
@@ -756,30 +756,31 @@ public final class DocumentSession implements AutoCloseable {
     /** Up to the number of documents, fewer at its end. */
     public List<Document> next(int count) throws DocumentException {
       var got = new ArrayList<Document>(Math.min(count, 1024));
-      while (got.size() < count) {
-        if (batch.isEmpty()) {
-          if (id == 0) {
-            break;
-          }
-          var reply = command(
-              purpose,
-              database,
-              Document.of("getMore", id, "collection", collection, BATCH_SIZE, count - got.size()));
-          var cursor = reply.get(CURSOR) instanceof Document c ? c : Document.EMPTY;
-          id = cursor.get("id") instanceof Number n ? n.longValue() : 0;
-          batch = documents(cursor.get("nextBatch"));
-          if (batch.isEmpty()) {
-            // At its end, or at the end for now of a cursor that waits for more, as a tailable
-            // one: what it gave so far, and more() says whether to ask again.
-            break;
-          }
-          continue;
-        }
+      while (got.size() < count && (!batch.isEmpty() || nextBatch(count - got.size()))) {
         int take = Math.min(count - got.size(), batch.size());
         got.addAll(batch.subList(0, take));
         batch = batch.subList(take, batch.size());
       }
       return got;
+    }
+
+    /**
+     * Asks the server for up to the number of documents more, where it has more of the cursor,
+     * and tells whether it gave any. None leaves the cursor at its end, or at the end for now of
+     * one that waits for more, as a tailable one, where {@link #more} says whether to ask again.
+     */
+    private boolean nextBatch(int count) throws DocumentException {
+      if (id == 0) {
+        return false;
+      }
+      var reply = command(
+          purpose,
+          database,
+          Document.of("getMore", id, "collection", collection, BATCH_SIZE, count));
+      var cursor = reply.get(CURSOR) instanceof Document c ? c : Document.EMPTY;
+      id = cursor.get("id") instanceof Number n ? n.longValue() : 0;
+      batch = documents(cursor.get("nextBatch"));
+      return !batch.isEmpty();
     }
 
     /**
@@ -805,7 +806,7 @@ public final class DocumentSession implements AutoCloseable {
    * A cursor of the reply of a command that opens one, such as find or aggregate, which a statement
    * the user ran sent.
    */
-  public Cursor cursor(String database, Document reply) throws DocumentException {
+  public Cursor cursor(String database, Document reply) {
     return cursor(Purpose.STATEMENT, database, reply);
   }
 
@@ -813,7 +814,7 @@ public final class DocumentSession implements AutoCloseable {
    * As {@link #cursor(String, Document)}, with its {@code getMore} and {@code killCursors} recorded
    * for {@code purpose}.
    */
-  public Cursor cursor(Purpose purpose, String database, Document reply) throws DocumentException {
+  public Cursor cursor(Purpose purpose, String database, Document reply) {
     return new Cursor(purpose, database, reply);
   }
 

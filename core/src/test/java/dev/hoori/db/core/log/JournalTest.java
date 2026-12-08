@@ -330,6 +330,7 @@ class JournalTest {
         "101",
         "2026-01-01 00:00:00+00",
         "2026-01-01 00:00:00+00",
+        "2026-01-01 00:00:00+00",
         false,
         true,
         "ada",
@@ -374,6 +375,7 @@ class JournalTest {
     var target = new ServerSession(
         "101",
         "42",
+        "",
         "",
         false,
         false,

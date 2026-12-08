@@ -20,6 +20,10 @@ import java.util.Objects;
  * @param started when the session started, in the server's words, by which an action checks that
  *     the id still names this session, as PostgreSQL reuses its process ids; empty where the
  *     server does not tell or never reuses an id
+ * @param transaction when the transaction of what it runs began, in the server's words: by it and
+ *     the digest, PostgreSQL's statement is still the one read after the server moved its start
+ *     on, as it does from parsing the statement to running it; empty where the server does not
+ *     tell or it runs nothing
  * @param own whether it is the monitor's own session, which reads the list
  * @param endable whether the server can end it from another session
  * @param user the user it is logged in as
@@ -38,6 +42,7 @@ public record ServerSession(
     String id,
     String operation,
     String started,
+    String transaction,
     boolean own,
     boolean endable,
     String user,
@@ -54,6 +59,7 @@ public record ServerSession(
       String id,
       String operation,
       String started,
+      String transaction,
       boolean own,
       boolean endable,
       String user,
@@ -67,6 +73,7 @@ public record ServerSession(
         id,
         operation,
         started,
+        transaction,
         own,
         endable,
         user,
@@ -83,6 +90,7 @@ public record ServerSession(
     Objects.requireNonNull(id, "id");
     operation = text(operation);
     started = text(started);
+    transaction = text(transaction);
     user = text(user);
     client = text(client);
     database = text(database);
@@ -97,6 +105,19 @@ public record ServerSession(
     return !own && !operation.isEmpty();
   }
 
+  /**
+   * Whether it runs what an earlier read of it ran: the same operation; or, where the server tells
+   * the transaction, the same statement in the same transaction, as PostgreSQL moves a statement's
+   * start on from parsing it to binding and running it, so that the read may have seen an earlier
+   * start.
+   */
+  public boolean runsAsRead(ServerSession read) {
+    return operation.equals(read.operation)
+        || !transaction.isEmpty()
+            && transaction.equals(read.transaction)
+            && digest.equals(read.digest);
+  }
+
   /** Whether it can be ended from the monitor: not the monitor's own. */
   public boolean ends() {
     return !own && endable;
@@ -105,8 +126,20 @@ public record ServerSession(
   /** The same session with this statement, as masked, and the digest of the one it had. */
   public ServerSession withStatement(String statement) {
     return new ServerSession(
-        id, operation, started, own, endable, user, client, database, state, statement, elapsed,
-        waiting, digest);
+        id,
+        operation,
+        started,
+        transaction,
+        own,
+        endable,
+        user,
+        client,
+        database,
+        state,
+        statement,
+        elapsed,
+        waiting,
+        digest);
   }
 
   /**

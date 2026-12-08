@@ -253,6 +253,7 @@ public final class MongoDb implements DocumentDialect {
           String.valueOf(((Number) entry.get("connectionId")).longValue()),
           opid,
           "",
+          "",
           own,
           false,
           user(entry),
