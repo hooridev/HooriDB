@@ -184,6 +184,26 @@ class TableTabTest {
     return app.state().tables(null).getFirst();
   }
 
+  /** The tooltip of the tab with the label, hovered. */
+  String tabTip(App<State> app, String label) throws Exception {
+    c.run(app, "move role=tab label=\"" + label + "\"\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
+    return line(c.tree("tip"), "role=tooltip");
+  }
+
+  /**
+   * A hovered tab names its connection and where in it its table or console is, which a title of
+   * the table's name alone does not.
+   */
+  @Test
+  void aHoveredTabNamesItsConnectionAndWhereItIs() throws Exception {
+    var app = shop();
+    c.run(app, open("orders") + SETTLE + table("orders") + SETTLE);
+    assertTrue(tabTip(app, "orders").contains("\"shop-prod · shop.public.orders\""), c.tree("tip"));
+
+    c.run(app, menu("shop-prod", "New console") + SETTLE);
+    assertTrue(tabTip(app, "shop-prod: shop").contains("\"shop-prod · shop\""), c.tree("tip"));
+  }
+
   @Test
   void openingATableShowsLoadingCellsThenItsRows() throws Exception {
     var app = shop();

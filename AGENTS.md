@@ -53,7 +53,8 @@ grid context menu items to follow outgoing and incoming foreign keys from a row 
 the related table's tab filtered to its key values, keeping ORDER BY and asking about pending edits),
 and Open in console to add its SELECT and applied clauses to the end of a console open on its
 database, or to a new console where none is or Settings asks for a new one; tabs move and tear off into
-windows of their own. The columns of a table and of a console's result fit their
+windows of their own, and a tab's tooltip names its connection and the database, schema and
+object it shows. The columns of a table and of a console's result fit their
 first rows once, and a table's fit again where a refresh finds other columns. A moment, a timestamp
 with a time zone, shows and is copied in the computer's time zone, with the offset it has there.
 Control+F in the grid of a table, a collection, a console's result or the statement log opens the
