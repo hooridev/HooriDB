@@ -356,18 +356,18 @@ final class MonitorTab implements Tab {
     int at = indexOf(was.id());
     var now = at < 0 ? null : sessions.get(at);
     if (now == null || !now.started().equals(was.started())) {
-      return "Session " + was.id() + " has ended";
+      return SESSION + was.id() + " has ended";
     }
     if (asked.action() != Action.CANCEL) {
       return null;
     }
     if (!now.cancellable()) {
-      return "Session " + was.id() + " runs nothing now";
+      return SESSION + was.id() + " runs nothing now";
     }
     if (!now.runsAsRead(was)
         || !now.statement().equals(was.statement())
         || !now.digest().equals(was.digest())) {
-      return "Session " + was.id() + " runs something else now";
+      return SESSION + was.id() + " runs something else now";
     }
     return null;
   }
@@ -398,7 +398,7 @@ final class MonitorTab implements Tab {
       }
     } else if (selected != null) {
       if (went) {
-        say(s, "Session " + selected + " has ended or is not among the sessions this user can see");
+        say(s, SESSION + selected + " has ended or is not among the sessions this user can see");
       }
       selected = null;
       selectedStart = null;
@@ -651,8 +651,8 @@ final class MonitorTab implements Tab {
               found
                   ? what.action().requested + " requested for session " + session.id()
                   : what.action() == Action.CANCEL
-                      ? "Session " + session.id() + " had ended or runs something else now"
-                      : "Session " + session.id() + " had ended already");
+                      ? SESSION + session.id() + " had ended or runs something else now"
+                      : SESSION + session.id() + " had ended already");
           read(s, false);
         },
         error -> {
@@ -1057,7 +1057,8 @@ final class MonitorTab implements Tab {
       return null;
     }
     var session = what.session();
-    var who = "Session " + session.id()
+    var who = SESSION
+        + session.id()
         + (session.user().isEmpty() ? "" : " of " + session.user())
         + (session.client().isEmpty() ? "" : ", from " + session.client());
     var text = switch (what.action()) {
@@ -1096,6 +1097,8 @@ final class MonitorTab implements Tab {
   }
 
   static final int BRIEF = 400;
+
+  private static final String SESSION = "Session ";
 
   /** The sessions' context menu, of the one session chosen. */
   private List<Menu.Item> menuItems(State s) {
