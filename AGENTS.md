@@ -93,7 +93,8 @@ documentation on hover or
 Control+Q for a table's kind, schema, columns, foreign keys and indexes, a column's type, table and
 foreign key references, or a cached stored routine (looked up off the app's thread, which waits
 for what the tree lacks, read on the tree's connection, which an editor on another database of
-PostgreSQL opens ahead, and kept there, and given up as its tab closes), Control+B and Control+click on a table, column or routine name to
+PostgreSQL opens ahead, and kept there, and given up as its tab closes or its console goes to
+another database or connection), Control+B and Control+click on a table, column or routine name to
 open its table or routine in a tab (or the referenced table where the column is in one outgoing
 foreign key), Control+Alt+L to lay its SQL out, changing only white space, and completions of
 keywords, functions, stored routines (including procedures after `CALL`), dialect cast data types
@@ -180,9 +181,11 @@ Control+Shift+E, the find, aggregate that only reads, count or distinct at the c
 statistics, without its history or its gutter's outcome, and shows above the reply of any explain,
 as JSON, a line of its winning plan's stages, the indexes read, the keys and documents examined, the
 documents returned and the time, with a collection scan marked (core's `document.PlanSummary`,
-which reads the classic engine's plans, the slot-based engine's `queryPlan`, a sharded plan's and a
-pipeline's stages after its `$cursor` or `$geoNearCursor`, with what a `$lookup` reads), also on a
-read-only connection, marks where a statement goes wrong in its own markup layer with its message
+which reads the classic engine's plans, the slot-based engine's `queryPlan`, a sharded plan's, a
+pipeline's stages after its `$cursor` or `$geoNearCursor`, with what a `$lookup` reads and its time
+marked as estimated, and a sharded aggregate's shards and the stages that merge them, and says why a
+run stopped before its end), its time limit put on the explain too, where alone the server keeps
+it, also on a read-only connection, marks where a statement goes wrong in its own markup layer with its message
 after its line, puts run and last-outcome markers in the gutter on each statement's first line, lays
 its statements out with
 Control+Alt+L, changing only white space, completes collections, methods, context-scoped operators
@@ -453,7 +456,10 @@ An MCP server for agents, off until Settings' Agents page turns it on, listens o
 in WSL, whose Claude Code command then names WSL's default gateway; a switch adds that command for
 all projects), for a bearer token of 256 bits in an owner-only `mcp-token` beside the workspace,
 refusing another host or an origin, a body over 1 MiB or read over 10 s and more than 16 requests
-at once; it speaks MCP 2025-11-25 and the stateless 2026-07-28, advertising the
+at once, and closing a connection whose request has not come whole in 20 s, the body's 10 s
+within them, and those past 64, idle ones included, as the JDK's server does by the properties
+`sun.net.httpserver.maxReqTime` and `jdk.httpserver.maxConnections`, which `McpServer` sets
+where the JVM's launch did not; it speaks MCP 2025-11-25 and the stateless 2026-07-28, advertising the
 `io.modelcontextprotocol/skills` extension and the `resources` capability it needs (without
 directory reads) on 2026-07-28 alone (`skills/list`, `skills/get`, `resources/list` and
 `resources/read` serving the static `hooridb` skill and its PostgreSQL, MariaDB/MySQL and MongoDB
@@ -924,7 +930,8 @@ start, not fixed in a review round after it:
 - The MCP server is tested in core over a socket on a free port with `java.net.http`
   (`McpServerTest`, both revisions, the HTTP checks, the tools, and the 2026-07-28 skills extension
   manifest, sizes, SHA-256 digests, frontmatter, `-32602` on unknown/outside-manifest URIs and
-  absence on 2025-11-25; `TokenStoreTest`;
+  absence on 2025-11-25, a stalled request's connection closed within the request time;
+  `TokenStoreTest`;
   `AgentQueryTest`, SQL and MongoDB validation, JSON / Relaxed Extended JSON rendering and limits;
   `AgentQueryServerTest` against each SQL `TestServer` and MongoDB's `TestServer`, refusing writes,
   rolling back SQL session settings, blocking `LOAD DATA LOCAL` at the driver and verifying MongoDB
@@ -953,7 +960,9 @@ start, not fixed in a review round after it:
   completions and quick documentation by `DocumentConsoleTest` on a made-up MongoDB server of
   `FakeServers`, which knows the catalog alone, Extended JSON by `ExtendedJsonTest`, and the
   summary of explain's replies by `PlanSummaryTest` from replies of MongoDB 4.4, 6.0 and 8.3 kept in
-  `core/src/test/resources/explain`. Without
+  `core/src/test/resources/explain`, and a router's of a sharded aggregate written after them, as no
+  test server is sharded; `DocumentRunServerTest` shows that the server keeps an explain to its own
+  time limit alone. Without
   Docker the tests against the real server are skipped; those without one run anyway.
 - The app's `ServersServerTest` runs its seam to servers, `Servers.SERVER` on a `Lane`, against
   core's `TestServer`, which comes with core's test-jar; the JDBC drivers for such tests are copied

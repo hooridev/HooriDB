@@ -16,10 +16,11 @@ import java.util.Set;
  * <p>It reads the shapes the servers give: a plan of stages, each with its {@code inputStage} or
  * {@code inputStages}, as the classic engine gives it; the same plan as {@code queryPlan} beside a
  * {@code slotBasedPlan}, as the slot-based engine gives it from version 7; a sharded plan's {@code
- * shards}, each with its own plan; and an aggregate whose pipeline the query layer does not take
- * whole, whose {@code stages} start with a {@code $cursor}, or a {@code $geoNearCursor}, that holds
- * the plan and statistics of what it reads, and where a {@code $lookup} counts what it reads
- * itself.
+ * shards}, each with its own plan; an aggregate whose pipeline the query layer does not take whole,
+ * whose {@code stages} start with a {@code $cursor}, or a {@code $geoNearCursor}, that holds the
+ * plan and statistics of what it reads, and where a {@code $lookup} counts what it reads itself;
+ * and a sharded aggregate, whose router gives each shard's reply by its name in {@code shards} and
+ * the stages that merge theirs in its {@code splitPipeline}, but no count returned nor time.
  *
  * @param stages the stages of the winning plan, those that read first; a pipeline's own after them
  * @param indexes the names of the indexes the plan reads, each once
@@ -28,6 +29,9 @@ import java.util.Set;
  * @param documentsExamined the documents examined, or null without execution statistics
  * @param returned the documents returned, or null without execution statistics
  * @param millis the time it took in milliseconds, or null without execution statistics
+ * @param estimated whether that time is the estimate of a pipeline's stage rather than measured
+ * @param stopped why the run it explains stopped before its end, as its time limit, in the server's
+ *     words, which leaves the counts short; or null where it ran to its end or did not run
  */
 public record PlanSummary(
     List<String> stages,
@@ -36,13 +40,16 @@ public record PlanSummary(
     Long keysExamined,
     Long documentsExamined,
     Long returned,
-    Long millis) {
+    Long millis,
+    boolean estimated,
+    String stopped) {
 
   private static final String COLLECTION_SCAN = "COLLSCAN";
   private static final String EXECUTION_STATS = "executionStats";
   private static final String QUERY_PLANNER = "queryPlanner";
   private static final String N_RETURNED = "nReturned";
   private static final String WINNING_PLAN = "winningPlan";
+  private static final String SHARDS = "shards";
 
   public PlanSummary {
     stages = List.copyOf(stages);
@@ -52,32 +59,7 @@ public record PlanSummary(
   /** The summary of the reply, or none where it is no reply of {@code explain} that it reads. */
   public static Optional<PlanSummary> of(Document reply) {
     var reading = new Reading();
-    Long returned;
-    Long millis;
-    if (reply.get(QUERY_PLANNER) instanceof Document planner) {
-      reading.plan(planner.get(WINNING_PLAN));
-      var statistics = document(reply.get(EXECUTION_STATS));
-      reading.count(statistics);
-      returned = number(statistics, N_RETURNED);
-      millis = number(statistics, "executionTimeMillis");
-    } else if (reply.get("stages") instanceof List<?> pipeline
-        && !pipeline.isEmpty()
-        && cursor(pipeline.getFirst()) instanceof Document cursor) {
-      if (cursor.get(QUERY_PLANNER) instanceof Document planner) {
-        reading.plan(planner.get(WINNING_PLAN));
-      }
-      reading.count(document(cursor.get(EXECUTION_STATS)));
-      for (var stage : pipeline.subList(1, pipeline.size())) {
-        reading.stage(stage);
-      }
-      // Each stage's time includes the time of those before it.
-      var last = document(pipeline.getLast());
-      returned = number(last, N_RETURNED);
-      millis = number(last, "executionTimeMillisEstimate");
-    } else {
-      return Optional.empty();
-    }
-    if (reading.stages.isEmpty()) {
+    if (!reading.reply(reply) || reading.stages.isEmpty()) {
       return Optional.empty();
     }
     return Optional.of(new PlanSummary(
@@ -86,16 +68,10 @@ public record PlanSummary(
         reading.scans || reading.stages.contains(COLLECTION_SCAN),
         reading.keys,
         reading.documents,
-        returned,
-        millis));
-  }
-
-  // What a pipeline's first stage reads with, where the query layer does not take it whole.
-  private static Object cursor(Object first) {
-    if (!(first instanceof Document stage)) {
-      return null;
-    }
-    return stage.get(stage.has("$cursor") ? "$cursor" : "$geoNearCursor");
+        reading.returned,
+        reading.millis,
+        reading.estimated,
+        reading.stopped));
   }
 
   /**
@@ -111,7 +87,10 @@ public record PlanSummary(
     count(parts, keysExamined, "keys examined");
     count(parts, documentsExamined, "documents examined");
     count(parts, returned, "returned");
-    count(parts, millis, "ms");
+    count(parts, millis, estimated ? "ms estimated" : "ms");
+    if (stopped != null) {
+      parts.add("stopped: " + stopped);
+    }
     return String.join(" · ", parts);
   }
 
@@ -127,7 +106,65 @@ public record PlanSummary(
     final Set<String> indexes = new LinkedHashSet<>();
     Long keys;
     Long documents;
+    Long returned;
+    Long millis;
+    boolean estimated;
+    String stopped;
     boolean scans; // whether a stage of the pipeline, as $lookup, read a whole collection
+
+    // Whether it is a reply it reads: of a plan, of a pipeline after its cursor, or of shards.
+    boolean reply(Document reply) {
+      if (reply.get(QUERY_PLANNER) instanceof Document planner) {
+        plan(planner.get(WINNING_PLAN));
+        var statistics = document(reply.get(EXECUTION_STATS));
+        count(statistics);
+        returned = number(statistics, N_RETURNED);
+        millis = number(statistics, "executionTimeMillis");
+        estimated = false;
+        return true;
+      }
+      if (reply.get("stages") instanceof List<?> pipeline && !pipeline.isEmpty()) {
+        pipeline(pipeline, document(cursor(pipeline.getFirst())));
+        return true;
+      }
+      return reply.get(SHARDS) instanceof Document shards && shards(reply, shards);
+    }
+
+    // A pipeline after the cursor it reads with, or whole where it starts with a stage of its own,
+    // as $collStats.
+    private void pipeline(List<?> pipeline, Document cursor) {
+      if (cursor != null) {
+        if (cursor.get(QUERY_PLANNER) instanceof Document planner) {
+          plan(planner.get(WINNING_PLAN));
+        }
+        count(document(cursor.get(EXECUTION_STATS)));
+      }
+      for (var stage : pipeline.subList(cursor == null ? 0 : 1, pipeline.size())) {
+        stage(stage);
+      }
+      // Each stage's time includes the time of those before it, as the stage estimates it.
+      var last = document(pipeline.getLast());
+      returned = number(last, N_RETURNED);
+      millis = number(last, "executionTimeMillisEstimate");
+      estimated = millis != null;
+    }
+
+    // Each shard's reply in turn, then the stages that merge what they give.
+    private boolean shards(Document reply, Document shards) {
+      boolean read = false;
+      for (var name : shards.names()) {
+        read |= shards.get(name) instanceof Document shard && reply(shard);
+      }
+      if (document(reply.get("splitPipeline")) instanceof Document split) {
+        for (var stage : list(split.get("mergerPart"))) {
+          stage(stage);
+        }
+      }
+      returned = null; // the router counts neither what the merge returns nor its time
+      millis = null;
+      estimated = false;
+      return read;
+    }
 
     // The stages of a plan, those it reads from first, and the indexes they read.
     void plan(Object node) {
@@ -139,7 +176,7 @@ public record PlanSummary(
       for (var input : list(plan.get("inputStages"))) {
         plan(input);
       }
-      for (var shard : list(plan.get("shards"))) {
+      for (var shard : list(plan.get(SHARDS))) {
         if (shard instanceof Document of) {
           plan(of.get(WINNING_PLAN));
         }
@@ -173,6 +210,22 @@ public record PlanSummary(
     void count(Document statistics) {
       keys = sum(keys, number(statistics, "totalKeysExamined"));
       documents = sum(documents, number(statistics, "totalDocsExamined"));
+      stopped(statistics);
+    }
+
+    // Why the run stopped before its end, its own or a shard's, as a router's statistics hold them.
+    private void stopped(Document statistics) {
+      if (statistics == null) {
+        return;
+      }
+      if (Boolean.FALSE.equals(statistics.get("executionSuccess"))) {
+        stopped = statistics.get("errorMessage") instanceof String message ? message : "error";
+      }
+      if (statistics.get("executionStages") instanceof Document execution) {
+        for (var shard : list(execution.get(SHARDS))) {
+          stopped(document(shard));
+        }
+      }
     }
 
     private static List<?> list(Object value) {
@@ -185,15 +238,23 @@ public record PlanSummary(
       }
       return b == null ? a : a + b;
     }
-  }
 
-  private static Document document(Object value) {
-    return value instanceof Document document ? document : null;
-  }
+    // What a pipeline's first stage reads with, where the query layer does not take it whole.
+    private static Object cursor(Object first) {
+      if (!(first instanceof Document stage)) {
+        return null;
+      }
+      return stage.get(stage.has("$cursor") ? "$cursor" : "$geoNearCursor");
+    }
 
-  private static Long number(Document document, String name) {
-    return document != null && document.get(name) instanceof Number number
-        ? number.longValue()
-        : null;
+    private static Document document(Object value) {
+      return value instanceof Document document ? document : null;
+    }
+
+    private static Long number(Document document, String name) {
+      return document != null && document.get(name) instanceof Number number
+          ? number.longValue()
+          : null;
+    }
   }
 }

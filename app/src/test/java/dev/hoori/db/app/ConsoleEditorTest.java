@@ -1201,6 +1201,42 @@ class ConsoleEditorTest {
   }
 
   @Test
+  void aLookupInFlightAsTheDatabaseSwitchesShowsNoPopover() throws Exception {
+    var app = whileLookingUp("SELECT * FROM customers", "customers", "Q");
+    console.c.run(app, "await\nframe\nadvance 1\nframe\nsnap switched\n");
+    String switched = console.c.tree("switched");
+    assertFalse(switched.contains("#documentation"), switched);
+  }
+
+  @Test
+  void aLookupInFlightAsTheDatabaseSwitchesOpensNoTab() throws Exception {
+    var app = whileLookingUp("SELECT email FROM customers", "email", "B");
+    console.c.run(app, "await\nframe\n" + SETTLE + "snap switched\n");
+    String switched = console.c.tree("switched");
+    assertFalse(switched.contains("role=tab label=\"customers\""), switched);
+  }
+
+  /**
+   * A console on shop whose lookup at the word, by Control and the key, waits for the columns of
+   * customers, while the console switches to analytics; the read is let go after.
+   */
+  private App<State> whileLookingUp(String sql, String word, String key) throws Exception {
+    var app = console.console(SHOP);
+    console.c.run(app, TREE + type(sql) + "frame\n");
+    var read = "columns " + PG + "/shop.public.customers";
+    var gate = servers.hold(read);
+    console.tab(app).editor.select(sql.indexOf(word) + 2, sql.indexOf(word) + 2);
+    app.invalidate();
+    console.c.run(app, "frame\nkey " + key + " control\nframe\n");
+    CatalogTreeTest.eventually(() -> servers.calls.contains(read));
+    console.tab(app).use(app.state(), "analytics");
+    app.invalidate();
+    console.c.run(app, "frame\n");
+    gate.countDown();
+    return app;
+  }
+
+  @Test
   void goToTableOpensTheTableOnControlBAndControlClick() throws Exception {
     var app = console.console(SHOP);
     var sql = "SELECT o.total, c.email FROM orders o JOIN customers c ON c.id = o.customer_id";
