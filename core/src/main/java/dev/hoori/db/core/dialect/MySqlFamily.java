@@ -802,8 +802,9 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         UNSIGNED USE VARIABLES VIRTUAL WAIT
         """);
 
-    private static final Pattern SQL_MODE = Pattern.compile(
-        "(?is)(?:/\\*!(\\d*))?\\s*SET\\s+(?:SESSION\\s+|LOCAL\\s+|@@SESSION\\.|@@LOCAL\\.|@@)?"
+    private static final Pattern EXECUTABLE = Pattern.compile("/\\*!(\\d*)");
+    private static final Pattern SQL_MODE =
+        Pattern.compile("(?is)\\s*SET\\s+(?:SESSION\\s+|LOCAL\\s+|@@SESSION\\.|@@LOCAL\\.|@@)?"
             + "sql_mode\\s*:?=\\s*");
     private static final Pattern MODE_TEXT = Pattern.compile("(['\"])([^'\"\\\\]*)\\1");
     // MariaDB takes executable comments of MySQL 5.7 and later for MySQL's alone.
@@ -841,8 +842,16 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     // which is taken for the default.
     @Override
     public Optional<Boolean> escapesAfter(CharSequence statement) {
-      var set = SQL_MODE.matcher(statement);
-      if (!set.lookingAt() || !bothRun(set.group(1))) {
+      var comment = EXECUTABLE.matcher(statement);
+      var from = 0;
+      if (comment.lookingAt()) {
+        if (!bothRun(comment.group(1))) {
+          return Optional.empty();
+        }
+        from = comment.end();
+      }
+      var set = SQL_MODE.matcher(statement).region(from, statement.length());
+      if (!set.lookingAt()) {
         return Optional.empty();
       }
       var text = MODE_TEXT.matcher(statement).region(set.end(), statement.length());
@@ -860,9 +869,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     // Of an executable comment, whether MariaDB and MySQL both run it, as mysqldump's of 4.1 and
     // 5.0; one of another version, which one of them skips, is not followed.
     private static boolean bothRun(String version) {
-      return version == null
-          || version.isEmpty()
-          || version.length() == 5 && Integer.parseInt(version) < BOTH_RUN;
+      return version.isEmpty() || version.length() == 5 && Integer.parseInt(version) < BOTH_RUN;
     }
 
     @Override

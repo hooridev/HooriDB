@@ -629,17 +629,20 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         }
         dropKeys.add("ALTER TABLE IF EXISTS " + only + name + " DROP CONSTRAINT IF EXISTS "
             + quote(constraint.name()));
-        // A partitioned table's rows go in with its partitions, which the table comes after too.
-        var referred = new ArrayList<>(constraint.partitions());
-        referred.add(constraint.refers());
-        for (var relation : referred) {
-          var to = known.relations.get(relation);
-          if (to != null) {
-            refers.add(to);
-          }
-        }
+        refers.addAll(referred(constraint));
       }
       return new Constraints(inline, keys, dropKeys, notValid, refers);
+    }
+
+    // The tables of the export that a foreign key refers to: its table, and the partitions of a
+    // partitioned one, whose rows go in with them, so that the table comes after them too.
+    private List<Item> referred(Constraint constraint) {
+      var referred = new ArrayList<>(constraint.partitions());
+      referred.add(constraint.refers());
+      return referred.stream()
+          .map(known.relations::get)
+          .filter(Objects::nonNull)
+          .toList();
     }
 
     private static List<Long> longs(Array array) throws SQLException {
