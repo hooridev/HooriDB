@@ -287,8 +287,9 @@ public final class StatementLogStore {
    */
   public synchronized boolean enabled() throws IOException {
     try {
-      var bytes = settings.load();
-      return bytes == null || settings.bool(settings.root(bytes, VERSION), "the file", "enabled");
+      var on = settings.load(
+          bytes -> settings.bool(settings.root(bytes, VERSION), "the file", "enabled"));
+      return on == null || on;
     } catch (WorkspaceStore.UnreadableException unreadable) {
       return true;
     }

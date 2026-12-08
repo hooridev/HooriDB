@@ -640,6 +640,31 @@ class WorkspaceStoreTest {
     assertArrayEquals(content, Files.readAllBytes(folder.resolve(WorkspaceStore.UNREADABLE)));
   }
 
+  /**
+   * A file mended by hand after a load that failed holds what the workspace in memory does not, so
+   * the first save keeps it too, also by another store of the folder, as the settings read before
+   * the window opens; later saves replace the file they wrote.
+   */
+  @Test
+  void theFirstSaveAfterAFailedLoadKeepsAFileMendedSince() throws IOException {
+    write("{".getBytes(UTF_8));
+    assertThrows(WorkspaceStore.UnreadableException.class, new WorkspaceStore(folder)::load);
+    var mended = write(VALID.getBytes(UTF_8));
+    var store = new WorkspaceStore(folder);
+    assertTrue(store.save(WORKSPACE), "kept a copy");
+    assertEquals(WORKSPACE, store.load());
+    assertArrayEquals(
+        VALID.getBytes(UTF_8), Files.readAllBytes(folder.resolve(WorkspaceStore.UNREADABLE)));
+    assertFalse(store.save(Workspace.EMPTY), "no copy of its own file");
+    assertArrayEquals(
+        VALID.getBytes(UTF_8), Files.readAllBytes(folder.resolve(WorkspaceStore.UNREADABLE)));
+
+    Files.writeString(mended, "{");
+    assertThrows(WorkspaceStore.UnreadableException.class, store::load);
+    Files.delete(mended);
+    assertFalse(store.save(WORKSPACE), "no file to keep");
+  }
+
   @Test
   void aMessageNeverRepeatsWhatTheFileHolds() throws IOException {
     var broken = List.of(
@@ -770,10 +795,13 @@ class WorkspaceStoreTest {
         failure.getMessage());
     assertEquals(file, failure.file());
     assertEquals(WorkspaceStore.CONNECTIONS, WorkspaceStore.kept(failure));
-    store.save(WORKSPACE);
+    assertFalse(store.save(WORKSPACE), "no copy");
     assertEquals(WORKSPACE, store.load());
     assertArrayEquals(older, Files.readAllBytes(file));
     assertFalse(Files.exists(folder.resolve(WorkspaceStore.UNREADABLE)));
+    assertTrue(store.olderKept());
+    Files.move(file, folder.resolve("moved.json"));
+    assertFalse(store.olderKept(), "no longer there to name");
   }
 
   @Test
