@@ -1,6 +1,7 @@
 package dev.hoori.db.core.dialect;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /** The lexical rules of a provider's SQL, and how its server reads names and key words. */
@@ -14,6 +15,12 @@ public interface SyntaxDialect {
 
   /** Whether a backslash escapes in a plain string unless a setting of the server says not. */
   boolean backslashEscapes();
+
+  /**
+   * Whether a backslash escapes in a plain string after the statement, which sets that for its
+   * session, as the server then reads it; empty where it sets nothing of it.
+   */
+  Optional<Boolean> escapesAfter(CharSequence statement);
 
   /** Whether a double quote begins a string, as a single one does. */
   boolean doubleQuotedStrings();

@@ -42,17 +42,25 @@ final class Order {
   }
 
   /**
-   * The tables among the definitions whose foreign keys refer back to themselves, straight or
-   * through those of others among them: no order of their rows suits keys that are checked.
+   * The tables among the definitions, in the order that creates them, whose foreign keys refer back
+   * to themselves, straight or through those of others among them, or to a table after them, as a
+   * circle through what a table needs, as a table it inherits, puts it: no order of their rows
+   * suits keys that are checked, as the rows go in that order, and the rows of a partitioned table
+   * in a circle go in with its partitions, which may come after the tables that refer to it.
    */
-  static Set<Item> circular(List<Definition> definitions) {
+  static Set<Item> circular(List<Definition> sorted) {
+    var place = new HashMap<Item, Integer>();
     var refers = new HashMap<Item, Set<Item>>();
-    for (var definition : definitions) {
-      refers.put(definition.item(), definition.refers());
+    for (var i = 0; i < sorted.size(); i++) {
+      place.putIfAbsent(sorted.get(i).item(), i);
+      refers.putIfAbsent(sorted.get(i).item(), sorted.get(i).refers());
     }
     var circular = new HashSet<Item>();
-    for (var item : refers.keySet()) {
-      if (reaches(item, refers)) {
+    for (var i = 0; i < sorted.size(); i++) {
+      var at = i;
+      var item = sorted.get(i).item();
+      var ahead = refers.get(item).stream().map(place::get).anyMatch(to -> to != null && to >= at);
+      if (ahead || reaches(item, refers)) {
         circular.add(item);
       }
     }

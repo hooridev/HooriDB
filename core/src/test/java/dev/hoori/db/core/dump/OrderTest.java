@@ -54,15 +54,26 @@ class OrderTest {
   }
 
   @Test
-  void tablesWhoseKeysReferBackToThemselvesAreCircular() {
+  void tablesWhoseKeysReferInACircleOrToATableAfterThemAreCircular() {
     var a = definition(Item.Kind.TABLE, "a", Set.of(), Set.of(item(Item.Kind.TABLE, "b")));
     var b = definition(Item.Kind.TABLE, "b", Set.of(), Set.of(item(Item.Kind.TABLE, "a")));
     var c = definition(Item.Kind.TABLE, "c", Set.of(), Set.of(item(Item.Kind.TABLE, "b")));
     var tree = definition(Item.Kind.TABLE, "tree", Set.of(), Set.of(item(Item.Kind.TABLE, "tree")));
+    // The child inherits the parent, whose key refers to the child: a circle through a need.
+    var child =
+        definition(Item.Kind.TABLE, "a_child", Set.of(item(Item.Kind.TABLE, "z_parent")), Set.of());
+    var parent =
+        definition(Item.Kind.TABLE, "z_parent", Set.of(), Set.of(item(Item.Kind.TABLE, "a_child")));
+    var sorted = Order.sorted(List.of(a, b, c, tree, child, parent));
+    assertEquals(List.of("tree", "a", "b", "c", "z_parent", "a_child"), names(sorted));
     assertEquals(
         Set.of(
-            item(Item.Kind.TABLE, "a"), item(Item.Kind.TABLE, "b"), item(Item.Kind.TABLE, "tree")),
-        Order.circular(List.of(a, b, c, tree)));
+            item(Item.Kind.TABLE, "tree"),
+            item(Item.Kind.TABLE, "a"),
+            // Its key refers to a table before it, which may keep its rows in partitions after it.
+            item(Item.Kind.TABLE, "b"),
+            item(Item.Kind.TABLE, "z_parent")),
+        Order.circular(sorted));
   }
 
   @Test
