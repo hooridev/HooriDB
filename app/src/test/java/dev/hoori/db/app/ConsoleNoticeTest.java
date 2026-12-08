@@ -773,10 +773,12 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.run(app, CatalogTreeTest.START + menu("shop-prod", "Edit…") + OPENED + SETTLE);
     var late = new CountDownLatch(1);
     c.secrets.late = late;
-    c.run(
-        app,
-        "press role=checkbox label=\"Save in system keyring\"\nframe\n"
-            + "press role=button label=\"Save\"\nframe\n");
+    c.run(app, """
+        press role=checkbox label="Save in system keyring"
+        frame
+        press role=button label="Save"
+        frame
+        """);
     // The delete's read took it, before the save is given up: else the refresh would take it.
     eventually(() -> c.secrets.late == null);
     c.run(
