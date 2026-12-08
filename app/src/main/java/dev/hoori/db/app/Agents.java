@@ -561,6 +561,9 @@ final class Agents implements Guard.Guarded {
 
   private void onStarted(State s, int gen, Started started, CompletableFuture<Void> mine) {
     if (gen != generation || !s.settings.mcpServer() || s.guard.exiting()) {
+      if (gen == generation) {
+        listener = null; // its server closes unused; a newer start or stop has set its own
+      }
       if (started.handle() != null) {
         CompletableFuture.runAsync(started.handle()::close, Thread.ofVirtual()::start)
             .whenComplete((_, _) -> mine.complete(null));
@@ -590,6 +593,7 @@ final class Agents implements Guard.Guarded {
     running = false;
     server = null;
     protocol = null;
+    listener = null;
     error = startErrorMessage(requestedPort, failed);
   }
 
