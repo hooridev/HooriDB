@@ -309,6 +309,11 @@ class StatementsTest {
         "SET GLOBAL sql_mode = 'NO_BACKSLASH_ESCAPES'; SELECT 'a\\'; SELECT 1",
         "SET GLOBAL sql_mode = 'NO_BACKSLASH_ESCAPES'",
         "SELECT 'a\\'; SELECT 1");
+    // Nor of a comment that one of the servers skips, as MariaDB those of MySQL 5.7 and later.
+    assertSplitMySqlFamily(
+        "/*!50700 SET sql_mode = 'NO_BACKSLASH_ESCAPES' */; SELECT 'a\\'; SELECT 1",
+        "/*!50700 SET sql_mode = 'NO_BACKSLASH_ESCAPES' */",
+        "SELECT 'a\\'; SELECT 1");
   }
 
   @Test

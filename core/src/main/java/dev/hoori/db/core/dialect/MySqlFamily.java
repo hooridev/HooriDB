@@ -775,9 +775,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         """);
 
     private static final Pattern SQL_MODE = Pattern.compile(
-        "(?is)(?:/\\*!\\d*)?\\s*SET\\s+(?:SESSION\\s+|LOCAL\\s+|@@SESSION\\.|@@LOCAL\\.|@@)?"
+        "(?is)(?:/\\*!(\\d*))?\\s*SET\\s+(?:SESSION\\s+|LOCAL\\s+|@@SESSION\\.|@@LOCAL\\.|@@)?"
             + "sql_mode\\s*:?=\\s*");
     private static final Pattern MODE_TEXT = Pattern.compile("(['\"])([^'\"\\\\]*)\\1");
+    // MariaDB takes executable comments of MySQL 5.7 and later for MySQL's alone.
+    private static final int BOTH_RUN = 50700;
 
     private final Set<String> reserved;
     private final Set<String> offered;
@@ -812,7 +814,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     @Override
     public Optional<Boolean> escapesAfter(CharSequence statement) {
       var set = SQL_MODE.matcher(statement);
-      if (!set.lookingAt()) {
+      if (!set.lookingAt() || !bothRun(set.group(1))) {
         return Optional.empty();
       }
       var text = MODE_TEXT.matcher(statement).region(set.end(), statement.length());
@@ -825,6 +827,14 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         }
       }
       return Optional.of(true);
+    }
+
+    // Of an executable comment, whether MariaDB and MySQL both run it, as mysqldump's of 4.1 and
+    // 5.0; one of another version, which one of them skips, is not followed.
+    private static boolean bothRun(String version) {
+      return version == null
+          || version.isEmpty()
+          || version.length() == 5 && Integer.parseInt(version) < BOTH_RUN;
     }
 
     @Override
