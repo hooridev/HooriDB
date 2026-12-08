@@ -38,12 +38,16 @@ public final class McpServer {
   public static final int MAX_BODY_BYTES = 1 << 20; // 1 MiB
   public static final int MAX_CONCURRENT = 16;
   public static final long BODY_READ_TIMEOUT_MILLIS = 10_000L;
-  public static final int REQUEST_SECONDS = 20; // past the body's 10 s, which answers 408 first
+  // From a request's first byte until its body has been read; the body's 10 s run within it, so a
+  // head slower than 10 s leaves less, and its client loses the connection rather than reads 408.
+  public static final int REQUEST_SECONDS = 20;
+  // Idle keep-alive connections count too: clients that hold all of them shut out the next one.
   public static final int MAX_CONNECTIONS = 64;
 
   // The JDK's server bounds a request's head, and the reading on from a refused one's body, only
-  // by these, which it reads once as the first server of the JVM starts: McpServer is HooriDB's
-  // only one. A value given on the command line, as the tests' shorter time, stays.
+  // by these, which it reads once in a JVM, as its first server is created: McpServer is
+  // HooriDB's only one. A value given at the JVM's launch stays, and is the way to set them where
+  // something else creates such a server first.
   static {
     System.getProperties()
         .putIfAbsent("sun.net.httpserver.maxReqTime", String.valueOf(REQUEST_SECONDS));
@@ -195,7 +199,7 @@ public final class McpServer {
   }
 
   // Only a request its head lets in takes a slot. Closing the answer to one refused, or to one that
-  // finds no slot free, reads on from its unread body without a deadline.
+  // finds no slot free, reads on from its unread body until the request's time is up.
   private void handle(HttpExchange exchange) throws IOException {
     var current = token.get(); // one token for the check and for the calls it lets in
     // A full server says so before it looks at the head, as when it took a slot first.
@@ -272,7 +276,8 @@ public final class McpServer {
   }
 
   // Answers a refused body that may not have ended, then closes the connection rather than let the
-  // JDK read on, without a deadline, from a client that may never send the rest. The answer has a
+  // JDK read on, until the request's time is up, from a client that may never send the rest. The
+  // answer has a
   // body: one without would end the exchange, and start that read, at once. Once it is out, the
   // reader and this thread, interrupted, close the channel at their next read. Returns null, as
   // the answer is sent.
