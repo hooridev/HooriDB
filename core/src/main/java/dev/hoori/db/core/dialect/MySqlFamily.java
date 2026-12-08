@@ -887,6 +887,12 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       return new Quoting(escapes, brackets);
     }
 
+    // MariaDB's MSSQL mode; MySQL 5.7's, which had no brackets, is read so all the same.
+    @Override
+    public boolean bracketNames() {
+      return true;
+    }
+
     // Of an executable comment, whether MariaDB and MySQL both run it, as mysqldump's of 4.1 and
     // 5.0; one of another version, which one of them skips, is not followed.
     private static boolean bothRun(String version) {

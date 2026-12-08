@@ -44,6 +44,9 @@ public interface SyntaxDialect {
   /** How a session reads strings and names whose setting {@link #quotingQuery} read as the value. */
   Quoting quotingOf(String setting);
 
+  /** Whether a setting of a session may have brackets quote a name, as MariaDB's MSSQL mode. */
+  boolean bracketNames();
+
   /** Whether a double quote begins a string, as a single one does. */
   boolean doubleQuotedStrings();
 

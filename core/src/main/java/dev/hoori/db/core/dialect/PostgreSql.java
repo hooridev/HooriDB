@@ -923,6 +923,11 @@ public final class PostgreSql implements Dialect {
     }
 
     @Override
+    public boolean bracketNames() {
+      return false;
+    }
+
+    @Override
     public boolean doubleQuotedStrings() {
       return false;
     }

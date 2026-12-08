@@ -41,7 +41,7 @@ public final class Secrets {
           break;
         }
       }
-      for (var piece : Statements.pieces(sql, provider, reading.escapes())) {
+      for (var piece : Statements.pieces(sql, provider, reading.quoting())) {
         var text = sql.substring(piece.start(), piece.end());
         if (piece.kind() == Statements.Piece.Kind.STRING
             && (piece.start() >= after || namesPassword(text, words) || givesUriPassword(text))) {
