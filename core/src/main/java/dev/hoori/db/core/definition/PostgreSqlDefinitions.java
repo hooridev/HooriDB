@@ -327,25 +327,42 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     return new Defining(sql, Mode.EDIT, known, Set.of(table), found, placement).table();
   }
 
+  /** The statement that validates again a table's copy of a NOT NULL, and that table. */
+  public record Revalidation(long relation, String statement) {}
+
   /**
-   * What validates again the copies that a table, a partition or a child, validated on its own of
-   * its parent's constraints that are not valid: the parent's, added after the rows, give it them
-   * as not valid. After the parent's.
+   * What validates again, once a table's NOT NULLs that are not valid are added after the rows,
+   * the copies of them that its partitions or children, at any depth, had validated on their own:
+   * added, the table's gives them copies that are not valid, of its name. A copy of more than one
+   * parent's is left as it comes, as which name it takes is not told.
    *
    * @param table the table's qualified name
    */
-  public static List<String> revalidated(Sql sql, String table) throws QueryException {
-    var provider = sql.provider();
+  public static List<Revalidation> revalidations(Sql sql, String table) throws QueryException {
     return sql.rows(
         """
-        SELECT co.conname FROM pg_catalog.pg_constraint co
-        WHERE co.conrelid = pg_catalog.to_regclass(?) AND NOT co.conislocal AND co.convalidated
-        AND co.contype IN ('c', 'n') AND EXISTS (SELECT FROM pg_catalog.pg_inherits h
-          JOIN pg_catalog.pg_constraint pc ON pc.conrelid = h.inhparent
-            AND pc.conname = co.conname AND pc.contype = co.contype
-          WHERE h.inhrelid = co.conrelid AND NOT pc.convalidated)
-        ORDER BY co.conname""",
-        rows -> ALTER + table + " VALIDATE CONSTRAINT " + provider.quote(rows.getString(1)),
+        WITH RECURSIVE below (relid) AS (
+          SELECT h.inhrelid FROM pg_catalog.pg_inherits h
+          WHERE h.inhparent = pg_catalog.to_regclass(?)
+          UNION SELECT h.inhrelid FROM pg_catalog.pg_inherits h JOIN below b ON h.inhparent = b.relid)
+        SELECT b.relid::pg_catalog.int8,
+          pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(c.relname),
+          pg_catalog.quote_ident(t.conname)
+        FROM pg_catalog.pg_constraint t
+        JOIN pg_catalog.pg_attribute ta ON ta.attrelid = t.conrelid AND ta.attnum = t.conkey[1]
+        CROSS JOIN below b
+        JOIN pg_catalog.pg_class c ON c.oid = b.relid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_attribute da ON da.attrelid = b.relid AND da.attname = ta.attname
+        JOIN pg_catalog.pg_constraint d ON d.conrelid = b.relid AND d.contype = 'n'
+          AND d.conkey[1] = da.attnum
+        WHERE t.conrelid = pg_catalog.to_regclass(?) AND t.contype = 'n' AND t.conislocal
+        AND NOT t.convalidated AND d.convalidated AND NOT d.conislocal AND d.coninhcount = 1
+        ORDER BY 2, 3""",
+        rows -> new Revalidation(
+            rows.getLong(1),
+            ALTER + rows.getString(2) + " VALIDATE CONSTRAINT " + rows.getString(3)),
+        table,
         table);
   }
 
@@ -487,13 +504,13 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       statements.addAll(owned());
       var afterRows = new ArrayList<>(constraints.notValid());
       var copied = placement != null;
+      if (!copied) {
+        afterRows.addAll(revalidated());
+      }
       if (copied && relation.rowSecurity()) {
         // On before any row goes in, which without a policy yet lets no other role read the rows;
         // the policies follow them, and FORCE, which would hold the copy's own writes to them.
         statements.add(ALTER_ONLY + name + " ENABLE ROW LEVEL SECURITY");
-      }
-      if (!copied) {
-        afterRows.addAll(revalidated(sql, name));
       }
       afterRows.addAll(security(relation, !copied));
       return new Definition(
@@ -508,6 +525,19 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           afterRows,
           copied ? Set.of() : needs,
           copied ? Set.of() : constraints.refers());
+    }
+
+    // Of the copies its partitions or children validated of its NOT NULLs that are not valid,
+    // those of the tables the export creates.
+    private List<String> revalidated() throws QueryException {
+      var statements = new ArrayList<String>();
+      for (var revalidation : revalidations(sql, name)) {
+        var of = known.relations.get(revalidation.relation());
+        if (of != null && chosen.contains(of)) {
+          statements.add(revalidation.statement());
+        }
+      }
+      return statements;
     }
 
     // What the table needs before it: what its definition names, and the tables it inherits from.

@@ -198,7 +198,8 @@ public final class PostgreSqlDump extends DumpDialect {
   }
 
   // The table's constraints that are not valid, dropped before the rows and added again after
-  // them, around what goes there already, and the copies it validated of its parent's again.
+  // them, around what goes there already, and then the copies its partitions or children had
+  // validated of them validated again.
   private static Around notValid(Sql sql, String name, Around around) throws QueryException {
     var provider = sql.provider();
     var before = new ArrayList<>(around.before());
@@ -214,7 +215,9 @@ public final class PostgreSqlDump extends DumpDialect {
       before.add(ALTER + name + " DROP CONSTRAINT IF EXISTS " + constraint);
       after.add(ALTER + name + " ADD CONSTRAINT " + constraint + " " + check.definition());
     }
-    after.addAll(PostgreSqlDefinitions.revalidated(sql, name));
+    for (var revalidation : PostgreSqlDefinitions.revalidations(sql, name)) {
+      after.add(revalidation.statement());
+    }
     return new Around(before, after);
   }
 
