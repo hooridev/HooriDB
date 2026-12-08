@@ -83,7 +83,7 @@ final class ExplainParsers {
   // Where a condition may begin, whose text may hold an "on" of its own.
   private static final Pattern CONDITION = Pattern.compile("[(']");
   // MySQL 8.0's note after a line's figures, as "[other sub-iterators not shown]".
-  private static final Pattern TREE_NOTE = Pattern.compile("\\s*+\\[[^\\[\\]]*+\\]$");
+  private static final Pattern TREE_NOTE = Pattern.compile("\\[[^\\[\\]]*+\\]$");
   // The lines MySQL writes above an input as its heading, with no figures of their own.
   private static final Pattern HEADING =
       Pattern.compile("Hash|Batch input rows|Select #\\d++ \\(subquery in .*\\)");
@@ -1010,8 +1010,8 @@ final class ExplainParsers {
     var note = "";
     var noted = TREE_NOTE.matcher(desc);
     if (noted.find()) {
-      note = noted.group();
-      desc = desc.substring(0, noted.start());
+      note = " " + noted.group();
+      desc = desc.substring(0, noted.start()).strip();
     }
     var actual = TreeActual.NONE;
     var actualMatcher = TREE_ACTUAL.matcher(desc);
