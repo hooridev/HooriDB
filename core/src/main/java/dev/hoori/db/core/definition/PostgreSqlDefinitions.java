@@ -440,8 +440,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
    * the rows, the copies of them that its partitions or children, at any depth, had validated on
    * their own: added, the table's give them copies that are not valid. A NOT NULL's copy is found
    * by its column, as it takes the name of the first constraint that reaches it as the file runs,
-   * a CHECK's keeps its own; one of a CHECK that is not enforced, which cannot be validated, is
-   * left as it comes, and a constraint that is not inherited has no copies.
+   * a CHECK's keeps its own, also below a CHECK that is not enforced, whose copies a partition or
+   * child enforces, as they are valid or not, and a constraint that is not inherited has no copies.
    *
    * @param table the table's qualified name
    */
@@ -469,8 +469,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         AND NOT t.connoinherit
         AND d.convalidated AND NOT d.conislocal
         AND (t.contype = 'n' AND da.attname = ta.attname
-          OR t.contype = 'c' AND d.conname = t.conname
-            AND pg_catalog.pg_get_constraintdef(t.oid) NOT LIKE '% NOT ENFORCED')
+          OR t.contype = 'c' AND d.conname = t.conname)
         ORDER BY 2, 4""",
         rows -> {
           var of = rows.getString(2);
@@ -626,7 +625,11 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       }
       var constraints = constraints(relation.kind().equals("p") ? "" : "ONLY ");
       var statements = new ArrayList<String>();
-      statements.add(created(relation, parents, lines, constraints.inline()));
+      var under = placement == null ? enforcedUnder() : List.<Under>of();
+      var inheriting = new ArrayList<>(parents);
+      under.forEach(parent -> inheriting.add(new Parent(0, parent.temporary())));
+      var create = created(relation, inheriting, lines, constraints.inline());
+      statements.add(under.isEmpty() ? create : "DO " + literal(createdUnder(create, under)));
       statements.addAll(serials);
       statements.addAll(overrides);
       if (relation.comment() != null) {
@@ -673,6 +676,87 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         }
       }
       return statements;
+    }
+
+    // A CHECK it enforces, valid, as inherited from tables that do not, which none of the tables
+    // the export creates declares: the parent that it is created under holds the CHECK already,
+    // not enforced, which it would take. So it is created under one of the moment too, which
+    // enforces it, and leaves it at once; that one has that parent's columns, which it inherits.
+    // shortcut: a copy that is not valid stays not enforced, as the rows may break it; one of a
+    // partition takes its table's; upgrade when such a table is exported alone.
+    private record Under(String constraint, String definition, String parent, String temporary) {}
+
+    private List<Under> enforcedUnder() throws QueryException {
+      record Found(Under under, long declaring) {}
+      var found = rows(
+          """
+          WITH RECURSIVE above (relid) AS (
+            SELECT h.inhparent FROM pg_catalog.pg_inherits h WHERE h.inhrelid = %1$s
+            UNION SELECT h.inhparent FROM pg_catalog.pg_inherits h
+            JOIN above a ON h.inhrelid = a.relid)
+          SELECT d.conname, pg_catalog.pg_get_constraintdef(d.oid),
+            (SELECT h.inhparent::pg_catalog.regclass::pg_catalog.text
+              FROM pg_catalog.pg_inherits h
+              JOIN pg_catalog.pg_constraint p
+                ON p.conrelid = h.inhparent AND p.contype = 'c' AND p.conname = d.conname
+              WHERE h.inhrelid = d.conrelid AND NOT p.connoinherit
+              ORDER BY h.inhseqno LIMIT 1),
+            pg_catalog.quote_ident(n.nspname) || '.'
+              || pg_catalog.quote_ident('hooridb_inherit_' || pg_catalog.left(pg_catalog.md5(
+                pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(c.relname)
+                || '.' || pg_catalog.quote_ident(d.conname)), 16)),
+            t.conrelid::pg_catalog.int8
+          FROM pg_catalog.pg_constraint d
+          JOIN pg_catalog.pg_class c ON c.oid = d.conrelid
+          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+          JOIN pg_catalog.pg_constraint t
+            ON t.contype = 'c' AND t.conname = d.conname AND t.conislocal AND NOT t.connoinherit
+            AND pg_catalog.pg_get_constraintdef(t.oid) LIKE '%% NOT ENFORCED'
+          JOIN above a ON a.relid = t.conrelid
+          WHERE d.conrelid = %1$s AND d.contype = 'c' AND NOT d.conislocal AND d.convalidated
+          AND NOT c.relispartition AND c.reloftype = 0
+          AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits h
+            JOIN pg_catalog.pg_constraint p
+              ON p.conrelid = h.inhparent AND p.contype = 'c' AND p.conname = d.conname
+            WHERE h.inhrelid = d.conrelid AND NOT p.connoinherit
+            AND pg_catalog.pg_get_constraintdef(p.oid) NOT LIKE '%% NOT ENFORCED')
+          ORDER BY 1""".formatted(oid),
+          rows -> new Found(
+              new Under(rows.getString(1), rows.getString(2), rows.getString(3), rows.getString(4)),
+              rows.getLong(5)));
+      var declared = new HashSet<String>();
+      for (var each : found) {
+        if (isChosen(each.declaring())) {
+          declared.add(each.under().constraint());
+        }
+      }
+      var under = new ArrayList<Under>();
+      for (var each : found) {
+        if (!declared.contains(each.under().constraint()) && !under.contains(each.under())) {
+          under.add(each.under());
+        }
+      }
+      return under;
+    }
+
+    // In a block, which runs whole or not at all, so that a table that has the name of a parent of
+    // the moment is neither inherited from nor dropped.
+    private String createdUnder(String create, List<Under> under) {
+      var block = new StringBuilder("BEGIN ");
+      for (var parent : under) {
+        block.append("CREATE TABLE %s (LIKE %s INCLUDING GENERATED, CONSTRAINT %s %s); "
+            .formatted(
+                parent.temporary(),
+                parent.parent(),
+                quote(parent.constraint()),
+                parent.definition()));
+      }
+      block.append(create).append("; ");
+      for (var parent : under) {
+        block.append("%s%s NO INHERIT %s; DROP TABLE %s; "
+            .formatted(ALTER, name, parent.temporary(), parent.temporary()));
+      }
+      return block.append("END").toString();
     }
 
     private boolean isChosen(long relation) {

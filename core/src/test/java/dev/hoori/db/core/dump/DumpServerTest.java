@@ -210,6 +210,96 @@ class DumpServerTest {
 
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aGrandchildsValidatedCopyOfACheckNotEnforcedComesBackValidated(Provider provider)
+      throws Exception {
+    assumeTrue(provider == Provider.POSTGRESQL, "Only PostgreSQL has CHECKs not enforced");
+    try (var databases = new Databases(provider)) {
+      // A child's copy, enforced but not valid over a row it refuses, inherited now only from a
+      // CHECK not enforced; and its child's copy, validated. Of the data alone, the child's copy
+      // goes in again as its own.
+      for (var sql : List.of(
+          "CREATE TABLE lax_root (v integer CONSTRAINT lax_positive CHECK (v > 0) NOT ENFORCED)",
+          "CREATE TABLE strict_root (v integer)",
+          "CREATE TABLE loose_heir () INHERITS (strict_root)",
+          "CREATE TABLE loose_heir_child () INHERITS (loose_heir)",
+          "INSERT INTO loose_heir VALUES (-1)",
+          "INSERT INTO loose_heir_child VALUES (1)",
+          "ALTER TABLE strict_root ADD CONSTRAINT lax_positive CHECK (v > 0) NOT VALID",
+          "ALTER TABLE loose_heir_child VALIDATE CONSTRAINT lax_positive",
+          "ALTER TABLE loose_heir INHERIT lax_root",
+          "ALTER TABLE loose_heir NO INHERIT strict_root")) {
+        databases.inSource(sql);
+      }
+      var file = folder.resolve("dump.sql");
+      var options = new Dump.Options(true, false, 2, true, false, true);
+      export(databases, Dump.Content.STRUCTURE_AND_DATA, options, file, l -> true);
+      databases.run(Files.readString(file));
+      databases.assertSame();
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aChildExportedAloneKeepsTheChecksItEnforcesUnderAParentThatDoesNot(Provider provider)
+      throws Exception {
+    assumeTrue(provider == Provider.POSTGRESQL, "Only PostgreSQL has CHECKs not enforced");
+    try (var databases = new Databases(provider)) {
+      var parent = folder.resolve("parent.sql");
+      var children = folder.resolve("children.sql");
+      var options = new Dump.Options(true, false, 2, true, false, true);
+      export(
+          databases,
+          Dump.Content.STRUCTURE_AND_DATA,
+          options,
+          parent,
+          l -> l.item().name().equals("lax_parent"));
+      export(
+          databases,
+          Dump.Content.STRUCTURE_AND_DATA,
+          options,
+          children,
+          l -> l.item().name().startsWith("enforced_heir"));
+      databases.run(Files.readString(parent));
+      databases.run(Files.readString(children));
+      var facts = """
+          SELECT c.relname, a.attname, a.attislocal, a.attinhcount, co.conname, co.conislocal,
+            co.coninhcount, co.convalidated, pg_catalog.pg_get_constraintdef(co.oid)
+          FROM pg_catalog.pg_class c
+          LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0
+          LEFT JOIN pg_catalog.pg_constraint co
+            ON co.conrelid = c.oid AND co.contype = 'c' AND co.conkey[1] = a.attnum
+          WHERE c.relname LIKE 'enforced_heir%' AND c.relkind = 'r'
+          AND c.relnamespace = 'public'::pg_catalog.regnamespace
+          ORDER BY 1, 2, 5""";
+      try (var from = databases.open(databases.source);
+          var to = databases.open(databases.target)) {
+        assertEquals(lines(from, facts), lines(to, facts));
+      }
+      for (var table : List.of("enforced_heir", "enforced_heir_child")) {
+        assertEquals(
+            databases.rows(databases.source, table), databases.rows(databases.target, table));
+      }
+    }
+  }
+
+  private static List<String> lines(Connection connection, String sql) throws SQLException {
+    var lines = new ArrayList<String>();
+    try (var statement = connection.createStatement();
+        var rows = statement.executeQuery(sql)) {
+      var columns = rows.getMetaData().getColumnCount();
+      while (rows.next()) {
+        var line = new StringBuilder();
+        for (var i = 1; i <= columns; i++) {
+          line.append(rows.getString(i)).append(' ');
+        }
+        lines.add(line.toString());
+      }
+    }
+    return lines;
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
   void theDataAloneOfATableWithTriggersIsRefusedWhereTheyCannotBeKeptFromFiring(Provider provider)
       throws Exception {
     assumeTrue(provider != Provider.POSTGRESQL, "PostgreSQL turns them off for the rows");
