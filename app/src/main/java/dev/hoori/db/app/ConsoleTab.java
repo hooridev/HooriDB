@@ -583,6 +583,11 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     s.keeping.ran(recorded);
   }
 
+  /** How a statement that failed rather than gave a result ended, as the problem says. */
+  private static Outcome outcomeOf(Problem problem) {
+    return new Outcome.Failed(problem.text().isEmpty() ? problem.title() : problem.text());
+  }
+
   /** How the first part of a statement's outcome ended, its failure first. */
   private Outcome outcomeOf(Portion portion) {
     var failure = failure(portion);
@@ -1341,8 +1346,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       recording = null; // not sent
     } else {
       help.recorded(sql, true, null, "");
-      remember(
-          s, new Outcome.Failed(problem.text().isEmpty() ? problem.title() : problem.text()), null);
+      remember(s, outcomeOf(problem), null);
     }
   }
 
@@ -1707,7 +1711,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         help.recorded(sql, true, portion.elapsed(), markerDetail(portion, documents(s)));
       }
       help.failed(sql, failure, provider(s), words(failure.message()));
-      fail(s, failure);
+      fail(s, portion);
       if (before == outputs.size()) {
         shown = null; // nothing but the error: Messages says what ran
       }
@@ -1795,7 +1799,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         portion.elapsed(),
         failure == null ? done : outcome(portion));
     // Its warnings came as notices, which Messages shows too ({@link #noticed}).
-    endFailed = failure != null && failure.kind() != Failure.Kind.CONNECTION_LOST;
+    endFailed = failure != null && Session.lost(portion) == null;
     if (failure == null) {
       learn(portion, false);
       follow(portion.autoCommit());
@@ -1860,7 +1864,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       closeSession();
     } else {
       learn(portion, false);
-      fail(s, failure);
+      fail(s, portion);
     }
   }
 
@@ -1912,9 +1916,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * is gone.
    */
   private void learn(Portion portion, boolean read) {
-    var failure = failure(portion);
-    if (failure != null && failure.kind() == Failure.Kind.CONNECTION_LOST
-        || read && portion.transaction() == Transaction.UNKNOWN) {
+    if (Session.lost(portion) != null || read && portion.transaction() == Transaction.UNKNOWN) {
       return;
     }
     knew(new Status(portion.transaction(), null));
@@ -2114,7 +2116,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * The server's failure: the results area says it, a way out that waited gives up so that it is
    * seen, and a lost session is opened anew next.
    */
-  private void fail(State s, Failure f) {
+  private void fail(State s, Portion portion) {
+    var f = failure(portion);
+    var lost = Session.lost(portion);
     var message = new StringBuilder(f.message());
     if (!f.detail().isEmpty()) {
       message.append('\n').append(f.detail());
@@ -2122,8 +2126,13 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     if (!f.hint().isEmpty()) {
       message.append("\nHint: ").append(f.hint());
     }
-    // What may have changed something leaves it in doubt, not gone.
-    var gone = f.kind() == Failure.Kind.CONNECTION_LOST && !changes() ? gone() : null;
+    // Lost after the statement's own failure, which it shows first.
+    boolean after = lost != null && f.kind() != Failure.Kind.CONNECTION_LOST;
+    if (after) {
+      message.append('\n').append(Delivery.said(lost));
+    }
+    // What may have changed something leaves it in doubt, not gone; what failed by itself did not.
+    var gone = after || lost != null && !changes() ? gone() : null;
     if (gone != null) {
       message.append('\n').append(gone);
     }
@@ -2131,7 +2140,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     if (doubt == null) {
       s.guard.drop(this);
     }
-    if (f.kind() == Failure.Kind.CONNECTION_LOST) {
+    if (lost != null) {
       closeSession();
     }
   }
@@ -2325,7 +2334,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
             }
             // Where the server says, also in its later rows.
             help.failed(sql, failure, provider(s), words(failure.message()));
-            fail(s, failure);
+            fail(s, portion);
           } else {
             afterPortion(s);
             help.updateDetail(
@@ -2485,6 +2494,11 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * leave it to run.
    */
   private void stop() {
+    stop(new Outcome.Cancelled());
+  }
+
+  /** As {@link #stop()}, a statement that has no outcome yet ending in the history as given. */
+  private void stop(Outcome otherwise) {
     var work = work();
     if (recording != null && teller != null) { // none comes from here on
       switch (work.delivery().untaken()) {
@@ -2493,7 +2507,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         case Session.TooMany _ -> recording = null; // not sent, as in run's own outcome
         case Session.NotRun _ -> recording = null;
         case Session.GaveUp _ -> recording = null;
-        case null, default -> remember(teller.state(), new Outcome.Cancelled(), null);
+        case null, default -> remember(teller.state(), otherwise, null);
       }
     }
     work.cancel(); // its outcome, if the lane has it already, becomes a notice
@@ -2530,6 +2544,12 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   }
 
   private void closeSession() {
+    if (work() != null) {
+      // A call behind the one that lost the session, as a probe: it ends with the session, its
+      // statement in the history as any whose connection was lost.
+      stop(problem == null ? new Outcome.Failed(DISCONNECTED) : outcomeOf(problem));
+    }
+    switching = null; // a switch cut short: the next session opens on the database shown
     createdTemporaryTable = false;
     sessionLive = null;
     transaction = Transaction.NONE;
