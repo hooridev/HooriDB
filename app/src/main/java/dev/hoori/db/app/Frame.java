@@ -89,7 +89,6 @@ final class Frame {
     boolean modal = before || confirmation != null;
     closePalette(s, main, modal);
     List<Menu.Item> menus = menus(s, main, modal);
-    El catalog = catalog(s, modal).key("catalog").label("Catalog");
     El tabs = tabs(s, main, s.app, modal).key("tabs");
     El root = col()
         .wFull()
@@ -110,7 +109,7 @@ final class Frame {
             .child(rail(s, modal))
             .child(s.statements
                 .panel
-                .around(s, sidebar(s, catalog, tabs))
+                .around(s, sidebar(s, modal, tabs))
                 .grow(1)
                 .padding(0, t.space().m(), t.space().m(), 0)))
         .child(StatusBar.statusBar(
@@ -870,27 +869,29 @@ final class Frame {
                 "Settings",
                 modal || s.guard.exiting() ? null : () -> SettingsWindow.open(s))),
             s.panel,
-            panel -> s.panel = panel,
+            s::showPanel,
             Rail.options().surface(Rail.Surface.TRANSPARENT).indicator(true))
         .key("rail");
   }
 
-  /** The tabs, beside the sidebar's open panel, if one is. */
-  private static El sidebar(State s, El catalog, El tabs) {
+  /**
+   * The tabs, beside the sidebar's open panel, or with the sidebar collapsed while none is, at its
+   * width, which its divider brings back by a double press or a drag.
+   */
+  private static El sidebar(State s, boolean modal, El tabs) {
+    // Only the panel shown is built.
     El panel = switch (s.panel) {
-      case WORKSPACE_PANEL -> catalog;
+      case WORKSPACE_PANEL -> catalog(s, modal).key("catalog").label("Catalog");
       case NOTICES_PANEL -> noticesPanel(s);
       default -> null;
     };
-    if (panel == null) {
-      return Card.flush(tabs.grow(1)).grow(1);
-    }
     return Split.cards(
         Split.Direction.ROW,
-        s.sidebar,
-        State.DEFAULT_SIDEBAR,
+        panel == null ? s.sidebar.collapse(Split.Part.FIRST) : s.sidebar,
+        State.DEFAULT_SIDEBAR.collapse(Split.Part.FIRST),
         s::moveSidebar,
-        panel,
+        // A collapsed pane leaves the tree: nothing of it is built.
+        panel == null ? col().label("Sidebar") : panel,
         160,
         tabs,
         320);
@@ -907,7 +908,8 @@ final class Frame {
                     "What finishing a console's work reports, as a failed commit, shows here.",
                     null)
                 : notices(s))
-        .key("notices-panel");
+        .key("notices-panel")
+        .label(NOTICES);
   }
 
   /** Why the workspace could not be read or saved, or null. */
@@ -1440,7 +1442,7 @@ final class Frame {
                     .shortcut(Key.CONTROL | Key.SHIFT, "P"),
                 Menu.item("Statement log", inMain(s, () -> s.statements.panel.toggle(s)))
                     .icon(Symbol.TEXT_BULLET_LIST_LTR)
-                    .checked(s.statements.panel.open))),
+                    .checked(s.statements.panel.open()))),
         Menu.submenu(
             "Go",
             List.of(
