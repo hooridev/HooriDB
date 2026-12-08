@@ -829,7 +829,7 @@ final class AgentsTab implements Tab {
           .child(label(Label.Variant.MUTED, "No columns returned."));
     } else {
       var moments = Cells.Moments.of(s);
-      data.shown = Cells.refreshed(data.find, data.shown, moments);
+      data.momentsShown = Cells.refreshed(data.find, data.momentsShown, moments);
       var columns = new ArrayList<DataGrid.Column>(data.fields.size());
       for (int c = 0; c < data.fields.size(); c++) {
         int colIdx = c;
