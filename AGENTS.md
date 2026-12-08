@@ -450,7 +450,8 @@ An MCP server for agents, off until Settings' Agents page turns it on, listens o
 in WSL, whose Claude Code command then names WSL's default gateway; a switch adds that command for
 all projects), for a bearer token of 256 bits in an owner-only `mcp-token` beside the workspace,
 refusing another host or an origin, a body over 1 MiB or read over 10 s and more than 16 requests
-at once; it speaks MCP 2025-11-25 and the stateless 2026-07-28, advertising the
+at once, and closing a connection whose request has not come whole in 20 s and those past 64, as
+the JDK's server does where its properties, which `McpServer` sets, say so; it speaks MCP 2025-11-25 and the stateless 2026-07-28, advertising the
 `io.modelcontextprotocol/skills` extension and the `resources` capability it needs (without
 directory reads) on 2026-07-28 alone (`skills/list`, `skills/get`, `resources/list` and
 `resources/read` serving the static `hooridb` skill and its PostgreSQL, MariaDB/MySQL and MongoDB
@@ -919,7 +920,8 @@ start, not fixed in a review round after it:
 - The MCP server is tested in core over a socket on a free port with `java.net.http`
   (`McpServerTest`, both revisions, the HTTP checks, the tools, and the 2026-07-28 skills extension
   manifest, sizes, SHA-256 digests, frontmatter, `-32602` on unknown/outside-manifest URIs and
-  absence on 2025-11-25; `TokenStoreTest`;
+  absence on 2025-11-25, a stalled request's connection closed within the request time, which the
+  tests' JVMs set to 5 s; `TokenStoreTest`;
   `AgentQueryTest`, SQL and MongoDB validation, JSON / Relaxed Extended JSON rendering and limits;
   `AgentQueryServerTest` against each SQL `TestServer` and MongoDB's `TestServer`, refusing writes,
   rolling back SQL session settings, blocking `LOAD DATA LOCAL` at the driver and verifying MongoDB

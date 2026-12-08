@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -1209,6 +1210,24 @@ class McpServerTest {
   }
 
   @Test
+  void aStalledHeadOrABodyStalledAfterARefusalLosesItsConnection() throws Exception {
+    // The tests' JVMs give the JDK a shorter time than McpServer would.
+    long seconds = Long.getLong("sun.net.httpserver.maxReqTime", McpServer.REQUEST_SECONDS);
+    var protocol = new McpProtocol("0.1.0", new FakeTools());
+    try (var server = McpServer.start(0, () -> TOKEN, protocol);
+        var head = new Socket("127.0.0.1", server.port());
+        var body = new Socket("127.0.0.1", server.port())) {
+      var start = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + server.port() + "\r\n";
+      head.getOutputStream().write(start.getBytes(StandardCharsets.US_ASCII));
+      head.getOutputStream().flush();
+      var line = stall(body, start + "Authorization: Bearer wrong\r\n");
+      assertTrue(line.contains(" 401 "), line);
+      assertClosedWithin(head, seconds);
+      assertClosedWithin(body, seconds);
+    }
+  }
+
+  @Test
   void requestsRefusedByTheirHeadTakeNoSlotWhileTheirBodyStalls() throws Exception {
     var protocol = new McpProtocol("0.1.0", new FakeTools());
     // Slots to spare: a request that found one free may still hold it as the next comes, and a
@@ -1638,6 +1657,16 @@ class McpServerTest {
     out.write((head + "Content-Length: 100\r\n\r\n{").getBytes(StandardCharsets.US_ASCII));
     out.flush();
     return readStatusLine(socket.getInputStream());
+  }
+
+  // The server closes the connection within its request time and a few seconds of its timer's.
+  private static void assertClosedWithin(Socket socket, long seconds) throws IOException {
+    socket.setSoTimeout((int) TimeUnit.SECONDS.toMillis(seconds + 5));
+    try {
+      socket.getInputStream().readAllBytes(); // what is left of an answer; a timeout fails
+    } catch (SocketException _) {
+      // reset as it closed
+    }
   }
 
   // A request finds a slot of the server free, if need be once the one before has ended.

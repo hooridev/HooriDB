@@ -28,7 +28,9 @@ import java.util.function.Supplier;
  * interface where asked, as for a client in WSL.
  * Handlers run on virtual threads and enforce Host/Origin (403), bearer token (401), Content-Type
  * (415), body size limit of 1 MiB counted as read (413, after dropping up to 64 KiB more of the
- * body), body read timeout of 10 s (408), and at most 16 concurrent requests.
+ * body), body read timeout of 10 s (408), and at most 16 concurrent requests. A request whose
+ * head and body have not come whole within {@value #REQUEST_SECONDS} s loses its connection, as do
+ * connections past {@value #MAX_CONNECTIONS}.
  */
 public final class McpServer {
 
@@ -36,6 +38,18 @@ public final class McpServer {
   public static final int MAX_BODY_BYTES = 1 << 20; // 1 MiB
   public static final int MAX_CONCURRENT = 16;
   public static final long BODY_READ_TIMEOUT_MILLIS = 10_000L;
+  public static final int REQUEST_SECONDS = 20; // past the body's 10 s, which answers 408 first
+  public static final int MAX_CONNECTIONS = 64;
+
+  // The JDK's server bounds a request's head, and the reading on from a refused one's body, only
+  // by these, which it reads once as the first server of the JVM starts: McpServer is HooriDB's
+  // only one. A value given on the command line, as the tests' shorter time, stays.
+  static {
+    System.getProperties()
+        .putIfAbsent("sun.net.httpserver.maxReqTime", String.valueOf(REQUEST_SECONDS));
+    System.getProperties()
+        .putIfAbsent("jdk.httpserver.maxConnections", String.valueOf(MAX_CONNECTIONS));
+  }
 
   // What is read and dropped of a body over the limit, within its read's time, so that a client
   // still writing it reads the 413 rather than the reset of closing on bytes unread.

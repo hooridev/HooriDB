@@ -230,6 +230,10 @@
               <hooridb.test.mysql.version>${test.mysql.version}</hooridb.test.mysql.version>
               <hooridb.test.mongodb.version>${mongodb.version}</hooridb.test.mongodb.version>
               <hooridb.test.mongodb.image>${test.mongodb.image}</hooridb.test.mongodb.image>
+              <!-- The JDK's server's request time, in seconds, which McpServer sets to 20 where it
+                   is not given: shorter, for McpServerTest to see a stalled connection close. The
+                   JDK reads it once per JVM, and McpServer is the only such server there. -->
+              <sun.net.httpserver.maxReqTime>5</sun.net.httpserver.maxReqTime>
             </systemPropertyVariables>
           </configuration>
         </plugin>
