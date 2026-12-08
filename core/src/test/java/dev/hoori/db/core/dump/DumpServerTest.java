@@ -924,31 +924,46 @@ class DumpServerTest {
             + " at date NOT NULL)",
         "INSERT INTO lax_2026 VALUES (3, 6, '2026-05-01')",
         "ALTER TABLE lax ATTACH PARTITION lax_2026 FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
-        // A child's copy of two parents' NOT NULL, which takes the name of the first that reaches
-        // it, validated; a child's NOT NULL of its own that its parent's merged with; and a
-        // child's copy of a CHECK, each validated where the parent's is not.
+        // A child's and a grandchild's copy of two parents' NOT NULL, which take the name of the
+        // first that reaches them, validated; a child's NOT NULL of its own that its parent's
+        // merged with, also of a generated column; a child's copy of a CHECK, each validated
+        // where the parent's is not; and a CHECK that is not inherited beside a copy of another
+        // parent's of its name.
         "CREATE TABLE mother (v integer)",
         "CREATE TABLE father (v integer)",
         "CREATE TABLE twin () INHERITS (mother, father)",
+        "CREATE TABLE twin_child () INHERITS (twin)",
         "INSERT INTO mother VALUES (NULL)",
         "INSERT INTO father VALUES (NULL)",
         "INSERT INTO twin VALUES (1)",
         "ALTER TABLE mother ADD CONSTRAINT mother_v NOT NULL v NOT VALID",
         "ALTER TABLE father ADD CONSTRAINT father_v NOT NULL v NOT VALID",
         "ALTER TABLE twin VALIDATE CONSTRAINT mother_v",
-        "CREATE TABLE elder (v integer)",
+        "CREATE TABLE elder (v integer, w integer GENERATED ALWAYS AS (v) STORED)",
         "CREATE TABLE younger () INHERITS (elder)",
         "INSERT INTO elder VALUES (NULL)",
         "INSERT INTO younger VALUES (1)",
         "ALTER TABLE elder ADD CONSTRAINT elder_v NOT NULL v NOT VALID",
+        "ALTER TABLE elder ADD CONSTRAINT elder_w NOT NULL w NOT VALID",
         "ALTER TABLE ONLY younger ALTER COLUMN v SET NOT NULL",
+        "ALTER TABLE ONLY younger ALTER COLUMN w SET NOT NULL",
         "ALTER TABLE younger VALIDATE CONSTRAINT elder_v",
+        "ALTER TABLE younger VALIDATE CONSTRAINT elder_w",
         "CREATE TABLE checked (v integer)",
         "CREATE TABLE checked_heir () INHERITS (checked)",
         "INSERT INTO checked VALUES (-1)",
         "INSERT INTO checked_heir VALUES (1)",
         "ALTER TABLE checked ADD CONSTRAINT checked_positive CHECK (v > 0) NOT VALID",
         "ALTER TABLE checked_heir VALIDATE CONSTRAINT checked_positive",
+        "CREATE TABLE aunt (v integer)",
+        "CREATE TABLE uncle (v integer)",
+        "CREATE TABLE cousin () INHERITS (aunt, uncle)",
+        "INSERT INTO aunt VALUES (-1)",
+        "INSERT INTO uncle VALUES (-1)",
+        "INSERT INTO cousin VALUES (1)",
+        "ALTER TABLE aunt ADD CONSTRAINT kin_positive CHECK (v > 0) NO INHERIT NOT VALID",
+        "ALTER TABLE uncle ADD CONSTRAINT kin_positive CHECK (v > 0) NOT VALID",
+        "ALTER TABLE cousin VALIDATE CONSTRAINT kin_positive",
         // A circle of keys through a partitioned table, whose rows go in with its partition, after
         // those of the other table, which comes before the partition.
         "CREATE TABLE book (id integer, at date, entry_id integer, PRIMARY KEY (id, at))"

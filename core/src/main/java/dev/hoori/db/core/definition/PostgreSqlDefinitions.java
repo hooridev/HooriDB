@@ -333,9 +333,10 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
   /**
    * What validates again, once a table's NOT NULLs and CHECKs that are not valid are added after
    * the rows, the copies of them that its partitions or children, at any depth, had validated on
-   * their own: added, the table's give them copies that are not valid. A NOT NULL's copy takes
-   * the name of the first parent's that reaches it, a CHECK's keeps its own; one of a CHECK that
-   * is not enforced, which cannot be validated, is left as it comes.
+   * their own: added, the table's give them copies that are not valid. A NOT NULL's copy is found
+   * by its column, as it takes the name of the first constraint that reaches it as the file runs,
+   * a CHECK's keeps its own; one of a CHECK that is not enforced, which cannot be validated, is
+   * left as it comes, and a constraint that is not inherited has no copies.
    *
    * @param table the table's qualified name
    */
@@ -349,7 +350,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           UNION SELECT h.inhrelid FROM pg_catalog.pg_inherits h JOIN below b ON h.inhparent = b.relid)
         SELECT b.relid::pg_catalog.int8,
           pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(c.relname),
-          t.contype, t.conname, d.coninhcount, da.attname
+          t.contype, t.conname, da.attname
         FROM pg_catalog.pg_constraint t
         CROSS JOIN below b
         JOIN pg_catalog.pg_class c ON c.oid = b.relid
@@ -360,6 +361,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         LEFT JOIN pg_catalog.pg_attribute da
           ON t.contype = 'n' AND da.attrelid = b.relid AND da.attnum = d.conkey[1]
         WHERE t.conrelid = pg_catalog.to_regclass(?) AND t.conislocal AND NOT t.convalidated
+        AND NOT t.connoinherit
         AND d.convalidated AND NOT d.conislocal
         AND (t.contype = 'n' AND da.attname = ta.attname
           OR t.contype = 'c' AND d.conname = t.conname
@@ -367,8 +369,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         ORDER BY 2, 4""",
         rows -> {
           var of = rows.getString(2);
-          var statement = rows.getString(3).equals("n") && rows.getInt(5) > 1
-              ? validatedNotNull(provider, of, rows.getString(6))
+          var statement = rows.getString(3).equals("n")
+              ? validatedNotNull(provider, of, rows.getString(5))
               : ALTER + of + " VALIDATE CONSTRAINT " + provider.quote(rows.getString(4));
           return new Revalidation(rows.getLong(1), statement);
         },
@@ -377,16 +379,18 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
   }
 
   // What validates the table's NOT NULL of the column by the name it has as the file runs, that
-  // of the parent whose constraint reached it first.
+  // of the constraint that reached it first.
   private static String validatedNotNull(Provider provider, String table, String column) {
     var literals = provider.dialect().rows();
     var relation = literals.literal(table);
-    return """
-        DO $hooridb$BEGIN EXECUTE pg_catalog.format('ALTER TABLE %%s VALIDATE CONSTRAINT %%I', %s,
+    // A literal, not dollar quotes, which a name could end.
+    var body = """
+        BEGIN EXECUTE pg_catalog.format('ALTER TABLE %%s VALIDATE CONSTRAINT %%I', %s,
           (SELECT co.conname FROM pg_catalog.pg_constraint co
           JOIN pg_catalog.pg_attribute a ON a.attrelid = co.conrelid AND a.attnum = co.conkey[1]
           WHERE co.conrelid = %s::pg_catalog.regclass AND co.contype = 'n' AND a.attname = %s));
-        END$hooridb$""".formatted(relation, relation, literals.literal(column));
+        END""".formatted(relation, relation, literals.literal(column));
+    return "DO " + literals.literal(body);
   }
 
   // The definition of one object.
@@ -869,26 +873,27 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     // another default, or none, NOT NULL, and another expression of a generated column, which a
     // partition or a child may have since PostgreSQL 17. Identity comes with the column.
     private List<String> overridden(Column column) {
-      var alter = ALTER_ONLY + name + ALTER_COLUMN + quote(column.name());
-      if (!column.generated().isEmpty()) {
-        return Objects.equals(column.expression(), column.inheritedDefault())
-            ? List.of()
-            : List.of(alter + " SET EXPRESSION AS (" + column.expression() + ")");
-      }
       if (!column.identity().isEmpty()) {
         return List.of();
       }
+      var alter = ALTER_ONLY + name + ALTER_COLUMN + quote(column.name());
       var statements = new ArrayList<String>();
       if (!Objects.equals(column.expression(), column.inheritedDefault())) {
-        statements.add(
-            column.expression() == null
-                ? alter + " DROP DEFAULT"
-                : alter + " SET DEFAULT " + column.expression());
+        statements.add(expressionOverridden(alter, column));
       }
       if (column.notNull() && !column.inheritedNotNull()) {
         statements.add(alter + " SET NOT NULL");
       }
       return statements;
+    }
+
+    private static String expressionOverridden(String alter, Column column) {
+      if (!column.generated().isEmpty()) {
+        return alter + " SET EXPRESSION AS (" + column.expression() + ")";
+      }
+      return column.expression() == null
+          ? alter + " DROP DEFAULT"
+          : alter + " SET DEFAULT " + column.expression();
     }
 
     // Of a column that counts by a sequence of its own, as serial makes it, the type that makes
