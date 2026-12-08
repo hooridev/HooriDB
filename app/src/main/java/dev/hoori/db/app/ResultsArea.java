@@ -242,7 +242,7 @@ final class ResultsArea {
       footer.add(o.presentation.picker("result-shown", o.presentation::mode));
     }
     // The edit actions on a line of their own while there is something to commit, as a table's.
-    var edited = ResultEdits.barShown(o.edits) ? new ArrayList<El>() : null;
+    var edited = o.edits.barShown(o) ? new ArrayList<El>() : null;
     ResultEdits.editControls(s, tab, o, footer, edited);
     // The edit feedback may shorten to nothing, so the status's tooltip has it too.
     String why = editStatus(footer);

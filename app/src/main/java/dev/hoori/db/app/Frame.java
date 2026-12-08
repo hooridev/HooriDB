@@ -438,7 +438,7 @@ final class Frame {
   /** Launchers of a console on each of the first saved connections. */
   private static El quickConsole(State s, TabGroups.Group<Tab> group, boolean free) {
     Theme t = Theme.CURRENT.get();
-    El chips = row().wrap().justify(Style.Content.CENTER).gap(t.space().s());
+    El chips = row().wFull().wrap().justify(Style.Content.CENTER).gap(t.space().s());
     int limit = Math.min(4, s.profiles.size());
     for (int i = 0; i < limit; i++) {
       ConnectionProfile p = s.profiles.get(i);
@@ -455,12 +455,16 @@ final class Frame {
                   ? null
                   : el().size(6, 6).radius(3).fill(ConnectionColors.edge(p.color())))
           .child(Icon.icon(Logos.plain(p.provider()), Icon.Variant.MUTED))
-          .child(label(Label.Variant.STRONG, State.name(p)));
-      chips.child(Card.pressable(
+          .child(Tooltip.whenShortened(
+              label(Label.Variant.STRONG, State.name(p)).ellipsis().minSize(0, 0), State.name(p)));
+      El launcher = Card.pressable(
           chip,
           "Open console on " + State.name(p),
           false,
-          free ? () -> s.openConsole(p.id(), group) : null));
+          free ? () -> s.openConsole(p.id(), group) : null);
+      // A long name shortens rather than running past a narrow launchpad.
+      launcher.style().maxWidth = Len.percent(1);
+      chips.child(launcher);
     }
     return col()
         .wFull()

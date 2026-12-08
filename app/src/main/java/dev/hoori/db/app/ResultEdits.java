@@ -1372,10 +1372,10 @@ final class ResultEdits {
 
   /**
    * Whether a grid's edit actions take a line of their own: while there is something to commit,
-   * as a status line has no room for them beside its texts.
+   * an open cell editor's text too, as a status line has no room for them beside its texts.
    */
-  static boolean barShown(ResultEdits edits) {
-    return edits.changes != null && (edits.changes.count() > 0 || edits.writing != null);
+  boolean barShown(Target t) {
+    return pendingCount(t) > 0 || writing != null;
   }
 
   /** Adds the edit actions to {@code content} on their line, above its footer. */
