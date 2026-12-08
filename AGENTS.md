@@ -93,7 +93,8 @@ documentation on hover or
 Control+Q for a table's kind, schema, columns, foreign keys and indexes, a column's type, table and
 foreign key references, or a cached stored routine (looked up off the app's thread, which waits
 for what the tree lacks, read on the tree's connection, which an editor on another database of
-PostgreSQL opens ahead, and kept there, and given up as its tab closes), Control+B and Control+click on a table, column or routine name to
+PostgreSQL opens ahead, and kept there, and given up as its tab closes or its console goes to
+another database or connection), Control+B and Control+click on a table, column or routine name to
 open its table or routine in a tab (or the referenced table where the column is in one outgoing
 foreign key), Control+Alt+L to lay its SQL out, changing only white space, and completions of
 keywords, functions, stored routines (including procedures after `CALL`), dialect cast data types

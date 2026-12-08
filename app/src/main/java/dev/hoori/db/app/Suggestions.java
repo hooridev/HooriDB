@@ -612,6 +612,11 @@ final class Suggestions {
       return sum;
     }
 
+    /** The database it looks up in, the connection's own where none is chosen, or null. */
+    String named() {
+      return named;
+    }
+
     /** What a lookup off the app's thread starts from; null while not connected. */
     Snapshot snapshot() {
       return live == null
