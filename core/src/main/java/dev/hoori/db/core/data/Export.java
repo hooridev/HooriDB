@@ -1,7 +1,6 @@
 package dev.hoori.db.core.data;
 
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.dialect.SyntaxDialect;
 import dev.hoori.db.core.sql.Names;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -177,7 +176,7 @@ public final class Export {
     var colList = columns.stream()
         .map(c -> provider == null ? c : Names.quoted(c, provider))
         .collect(java.util.stream.Collectors.joining(", "));
-    var syntax = provider == null ? SyntaxDialect.STANDARD : provider.dialect().syntax();
+    boolean escapeBackslash = provider != null && provider.dialect().syntax().backslashEscapes();
     var sb = new StringBuilder();
     for (int r = 0; r < rows.size(); r++) {
       if (r > 0) {
@@ -190,7 +189,7 @@ public final class Export {
           sb.append(", ");
         }
         Object val = c < row.size() ? row.get(c) : null;
-        sb.append(sqlValue(val, format, syntax));
+        sb.append(sqlValue(val, format, escapeBackslash));
       }
       sb.append(");");
     }
@@ -198,7 +197,7 @@ public final class Export {
   }
 
   private static String sqlValue(
-      Object val, Function<Object, String> format, SyntaxDialect syntax) {
+      Object val, Function<Object, String> format, boolean escapeBackslash) {
     return switch (val) {
       case null -> "NULL";
       case Boolean b -> b ? "TRUE" : "FALSE";
@@ -207,7 +206,11 @@ public final class Export {
       case Float f when !Float.isFinite(f) -> "'" + f + "'";
       case Float f -> Rows.text(f, false);
       case Number n -> n.toString();
-      default -> syntax.literal(format.apply(val));
+      default -> {
+        var text = format.apply(val);
+        var escaped = escapeBackslash ? text.replace("\\", "\\\\") : text;
+        yield "'" + escaped.replace("'", "''") + "'";
+      }
     };
   }
 }

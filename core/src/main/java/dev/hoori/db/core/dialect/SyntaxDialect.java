@@ -17,17 +17,6 @@ public interface SyntaxDialect {
   boolean backslashEscapes();
 
   /**
-   * A string literal that the server reads as the text whatever its session's mode says of
-   * backslashes, as a value bound or copied for a session not known.
-   */
-  String literal(String text);
-
-  /** A plain string literal of the text, its quotes doubled. */
-  static String quoted(String text) {
-    return "'" + text.replace("'", "''") + "'";
-  }
-
-  /**
    * Whether a backslash escapes in a plain string after the statement, which sets that for its
    * session, as the server then reads it; empty where it sets nothing of it.
    */

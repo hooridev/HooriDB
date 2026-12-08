@@ -1,6 +1,5 @@
 package dev.hoori.db.core.data;
 
-import static dev.hoori.db.core.connection.Provider.MYSQL;
 import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -72,18 +71,6 @@ class ExportTest {
         "INSERT INTO t (f) VALUES (7.038530691851209E-26);",
         Export.sqlInserts(
             "t", POSTGRESQL, List.of("f"), List.of(List.of(7.038531E-26f)), Object::toString));
-  }
-
-  @Test
-  void writesABackslashAsEveryModeOfMySqlReadsIt() {
-    assertEquals(
-        "INSERT INTO t (p) VALUES (_utf8mb4 X'433a5c746d70');\nINSERT INTO t (p) VALUES ('C:/tmp');",
-        Export.sqlInserts(
-            "t",
-            MYSQL,
-            List.of("p"),
-            List.of(List.of("C:\\tmp"), List.of("C:/tmp")),
-            Object::toString));
   }
 
   @Test

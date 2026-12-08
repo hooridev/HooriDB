@@ -34,11 +34,6 @@ final class StandardSql implements SyntaxDialect {
   }
 
   @Override
-  public String literal(String text) {
-    return SyntaxDialect.quoted(text);
-  }
-
-  @Override
   public boolean backslashEscapes() {
     return false;
   }

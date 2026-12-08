@@ -12,14 +12,12 @@ import dev.hoori.db.core.types.MySqlFamilyTypes;
 import dev.hoori.db.core.types.TypesDialect;
 import java.io.Reader;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.Arrays;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -837,15 +835,6 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     @Override
     public boolean backslashEscapes() {
       return true;
-    }
-
-    // A text with a backslash as its UTF-8 in hex, which NO_BACKSLASH_ESCAPES reads as the default
-    // mode does.
-    @Override
-    public String literal(String text) {
-      return text.indexOf('\\') < 0
-          ? SyntaxDialect.quoted(text)
-          : "_utf8mb4 X'" + HexFormat.of().formatHex(text.getBytes(StandardCharsets.UTF_8)) + "'";
     }
 
     // A SET of the session's sql_mode, also in an executable comment as mysqldump writes it: a

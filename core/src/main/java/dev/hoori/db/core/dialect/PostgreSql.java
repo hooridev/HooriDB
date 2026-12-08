@@ -895,12 +895,6 @@ public final class PostgreSql implements Dialect {
       return false;
     }
 
-    // As standard_conforming_strings, on by default, reads it.
-    @Override
-    public String literal(String text) {
-      return SyntaxDialect.quoted(text);
-    }
-
     // Not followed: standard_conforming_strings is on by default, as pg_dump's files set it.
     @Override
     public Optional<Boolean> escapesAfter(CharSequence statement) {

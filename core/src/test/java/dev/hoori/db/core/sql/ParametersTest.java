@@ -37,11 +37,17 @@ class ParametersTest {
             + " AND active = TRUE AND note = NULL",
         bound);
 
-    // A backslash goes in as MariaDB and MySQL read it with NO_BACKSLASH_ESCAPES or without.
+    // MySQL escapes backslashes in string literals.
+    assertEquals("SELECT 'a\\\\b'", Parameters.bind("SELECT :path", MYSQL, Map.of("path", "a\\b")));
+  }
+
+  @Test
+  void writesABackslashAsTheSessionReadsIt() {
+    // As after SET sql_mode = 'NO_BACKSLASH_ESCAPES', where a literal may end in one.
     assertEquals(
-        "SELECT _utf8mb4 X'433a5c746d70', 'C:/tmp'",
-        Parameters.bind(
-            "SELECT :path, :other", MYSQL, Map.of("path", "C:\\tmp", "other", "C:/tmp")));
+        "SELECT 'C:\\tmp'", Parameters.bind("SELECT :p", MYSQL, Map.of("p", "C:\\tmp"), false));
+    assertEquals(
+        "SELECT 'C:\\'", Parameters.bind("SELECT :p", MYSQL, Map.of("p", "'C:\\'"), false));
   }
 
   @Test
