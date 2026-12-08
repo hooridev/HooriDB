@@ -390,7 +390,7 @@ final class MonitorTab implements Tab {
     if (!now.cancellable()) {
       return "Session " + was.id() + " runs nothing now";
     }
-    if (!now.operation().equals(was.operation())
+    if (!now.runsAsRead(was)
         || !now.statement().equals(was.statement())
         || !now.digest().equals(was.digest())) {
       return "Session " + was.id() + " runs something else now";

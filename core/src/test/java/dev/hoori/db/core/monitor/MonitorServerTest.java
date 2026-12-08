@@ -16,6 +16,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -85,6 +87,28 @@ class MonitorServerTest {
 
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aCancelStopsTheStatementAndLeavesTheSession(Provider provider) throws Exception {
+    var server = TestServer.of(provider);
+    var mark = "m" + UUID.randomUUID().toString().replace("-", "");
+    try (var connection = open(server);
+        var other = open(server)) {
+      var monitor = new SqlMonitor(connection, provider);
+      var sleeping = sleep(other, provider, mark, 30);
+      try {
+        var found = waitFor(monitor, mark);
+        assertTrue(monitor.cancel(found));
+        // MariaDB and MySQL end SLEEP early with 1 and no error, PostgreSQL with a cancel.
+        sleeping.handle((done, failed) -> null).get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        assertFalse(other.isClosed());
+        assertEquals(id(other, provider) + "", found.id());
+      } finally {
+        sleeping.cancel(true);
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
   void anEndClosesTheSessionAndOneThatIsGoneIsNotFound(Provider provider) throws Exception {
     var server = TestServer.of(provider);
     try (var connection = open(server);
@@ -102,6 +126,68 @@ class MonitorServerTest {
       assertFalse(monitor.end(found));
       assertThrows(QueryException.class, () -> id(other, provider));
     }
+  }
+
+  /**
+   * The server sets a statement's start anew as it parses, binds and runs it, so a read may have
+   * seen an earlier start than the statement has now: it is still the one read, by its transaction
+   * and its text, and no other statement or session is.
+   */
+  @Test
+  void postgreSqlActsOnlyOnTheSessionAndStatementAsRead() throws Exception {
+    var provider = Provider.POSTGRESQL;
+    var server = TestServer.of(provider);
+    var mark = "m" + UUID.randomUUID().toString().replace("-", "");
+    try (var connection = open(server);
+        var other = open(server)) {
+      var monitor = new SqlMonitor(connection, provider);
+      var sleeping = sleep(other, provider, mark, 30);
+      try {
+        var found = waitFor(monitor, mark);
+        var earlier = "2000-01-01 00:00:00+00";
+        // Another statement since, in another transaction or of another text, and another session
+        // of the same id.
+        assertFalse(monitor.cancel(with(found, found.started(), earlier, earlier, found.digest())));
+        assertFalse(monitor.cancel(
+            with(found, found.started(), earlier, found.transaction(), "0".repeat(64))));
+        assertFalse(monitor.end(
+            with(found, earlier, found.operation(), found.transaction(), found.digest())));
+        assertFalse(other.isClosed());
+        assertFalse(sleeping.isDone());
+        // As read before the server ran it: an earlier start, in its transaction, of its text.
+        assertTrue(monitor.cancel(
+            with(found, found.started(), earlier, found.transaction(), found.digest())));
+        sleeping.handle((done, failed) -> null).get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        // Idle now, as the server says so before its answer, and its statement's start stays as it
+        // was: no statement to cancel.
+        assertTrue(
+            monitor.sessions().stream()
+                .anyMatch(s -> s.id().equals(found.id()) && s.state().equals("idle")),
+            "Session " + found.id() + " went idle");
+        assertFalse(monitor.cancel(found));
+      } finally {
+        sleeping.cancel(true);
+      }
+    }
+  }
+
+  private static ServerSession with(
+      ServerSession s, String started, String operation, String transaction, String digest) {
+    return new ServerSession(
+        s.id(),
+        operation,
+        started,
+        transaction,
+        s.own(),
+        s.endable(),
+        s.user(),
+        s.client(),
+        s.database(),
+        s.state(),
+        s.statement(),
+        s.elapsed(),
+        s.waiting(),
+        digest);
   }
 
   @ParameterizedTest

@@ -781,6 +781,7 @@ class DocsShotsTest {
         id,
         statement.isEmpty() ? "" : id,
         "",
+        "",
         false,
         true,
         user,

@@ -379,7 +379,7 @@ class ConsoleConfirmationTest {
     int from = servers.linked.size();
     c.run(app, type(";\n" + BIG) + RUN + "snap asked\n" + CANCEL + SETTLE);
     assertTrue(c.tree("asked").contains(LARGE), c.tree("asked"));
-    var since = servers.linked.subList(from, servers.linked.size());
+    var since = servers.linked.stream().skip(from).toList();
     assertEquals(
         List.of(session + " transaction " + PG),
         since.stream().filter(k -> k.startsWith(session + " ")).toList(),
