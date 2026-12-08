@@ -192,15 +192,16 @@ record SqlCompletion() implements Suggestions.Strategy {
         namedTables.put(reference, table);
       }
     }
-    boolean multi = namedTables.size() + namedVirtuals.size() > 1;
+    // A name that two of them have goes in after its table, where SQL takes it so.
+    boolean qualify = !context.bare() && namedTables.size() + namedVirtuals.size() > 1;
     namedTables.forEach((reference, table) -> {
       var lbl = label(reference, table, namedTables, known);
-      var qual = multi ? qualifier(reference, provider) : null;
+      var qual = qualify ? qualifier(reference, provider) : null;
       columns(known, table, lbl, qual, candidates);
     });
     namedVirtuals.forEach((reference, virtual) -> {
       var lbl = reference.alias() != null ? reference.alias() : virtual.name();
-      var qual = multi ? qualifier(reference, provider) : null;
+      var qual = qualify ? qualifier(reference, provider) : null;
       virtualColumns(known, virtual, lbl, qual, candidates);
     });
   }

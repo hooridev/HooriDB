@@ -503,6 +503,33 @@ class ConsoleEditorTest {
     assertTrue(child.contains("In table public.orders"), child);
   }
 
+  @Test
+  void aColumnOfTwoTablesGoesInBareWhereSqlTakesNoTableBeforeIt() throws Exception {
+    var app = console.console(SHOP);
+    var using = "SELECT * FROM orders o JOIN customers c USING (";
+    console.c.run(app, TREE + type(using + "i") + "type \"d\"\n" + READ + "snap using\n");
+    assertEquals(List.of("id", "id"), options(console.c.tree("using")).subList(0, 2));
+    console.c.run(app, "key ArrowDown\nframe\nkey Enter\nframe\n");
+    assertEquals(using + "id", console.tab(app).text);
+    // The target of SET, though its value may name a table.
+    var set = "UPDATE orders o SET i FROM customers c";
+    console.c.run(
+        app,
+        "key A control\nkey Delete\n" + type(set) + "key Home\n"
+            + "key ArrowRight\n".repeat(set.indexOf(" FROM")) + "type \"d\"\n" + READ
+            + "key ArrowDown\nframe\nkey Enter\nframe\n" + "type \" = i\"\ntype \"d\"\n" + READ
+            + "key ArrowDown\nframe\nkey Enter\nframe\n");
+    assertEquals("UPDATE orders o SET id = c.id FROM customers c", console.tab(app).text);
+    // A column of a derived table has no table of the catalog, but its alias to go in after.
+    var derived = "SELECT i FROM (SELECT 1 AS id) a, (SELECT 2 AS id) b";
+    console.c.run(
+        app,
+        "key A control\nkey Delete\n" + type(derived) + "key Home\n"
+            + "key ArrowRight\n".repeat(8) + "type \"d\"\n" + READ
+            + "key ArrowDown\nframe\nkey Enter\nframe\n");
+    assertEquals("SELECT b.id FROM (SELECT 1 AS id) a, (SELECT 2 AS id) b", console.tab(app).text);
+  }
+
   /** A name that needs quotes is listed as it is and put in quoted. */
   @Test
   void aNameThatNeedsQuotesIsInsertedQuoted() throws Exception {

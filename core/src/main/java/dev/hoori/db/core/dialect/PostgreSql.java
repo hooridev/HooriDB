@@ -949,6 +949,11 @@ public final class PostgreSql implements Dialect {
     }
 
     @Override
+    public boolean qualifiedSetTargets() {
+      return false;
+    }
+
+    @Override
     public boolean doubleColonCast() {
       return true;
     }

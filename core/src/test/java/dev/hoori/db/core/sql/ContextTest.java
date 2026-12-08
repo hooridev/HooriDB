@@ -271,6 +271,31 @@ class ContextTest {
   }
 
   @Test
+  void aColumnStaysBareWhereSqlTakesNoTableBeforeIt() {
+    var join = "SELECT * FROM orders o JOIN customers c USING (";
+    assertTrue(at(join + "|", POSTGRESQL).bare());
+    assertTrue(at(join + "id, |)", MYSQL).bare());
+    assertTrue(at("INSERT INTO t SELECT * FROM a JOIN b ON a.id = b.id ON CONFLICT (|", POSTGRESQL)
+        .bare());
+    // UPDATE's SET names a column of its table bare, but its values may name a table.
+    var update = "UPDATE orders o SET %s FROM customers c";
+    assertTrue(at(update.formatted("|"), POSTGRESQL).bare());
+    assertTrue(at(update.formatted("total = 1, |"), POSTGRESQL).bare());
+    assertTrue(at(update.formatted("(total, |) = (1, 2)"), POSTGRESQL).bare());
+    assertFalse(at(update.formatted("total = |"), POSTGRESQL).bare());
+    assertFalse(at(update.formatted("total = coalesce(|, 0)"), POSTGRESQL).bare());
+    assertFalse(at(update.formatted("(total, note) = (|"), POSTGRESQL).bare());
+    assertFalse(at("UPDATE orders SET total = 1 RETURNING id, |", POSTGRESQL).bare());
+    // MySQL's UPDATE of a join tells its tables apart in SET.
+    assertFalse(at("UPDATE orders o JOIN customers c ON c.id = o.customer_id SET |", MYSQL)
+        .bare());
+    assertFalse(at("SELECT | FROM orders o JOIN customers c", POSTGRESQL).bare());
+    assertFalse(at("SELECT * FROM orders o JOIN customers c ON (|", POSTGRESQL).bare());
+    assertFalse(at("SELECT * FROM orders o JOIN customers c USING (id) WHERE |", POSTGRESQL)
+        .bare());
+  }
+
+  @Test
   void aNameOfManyLikeWordStartsIsRejectedQuickly() {
     var name = "a_".repeat(27) + "z";
     long began = System.nanoTime();
