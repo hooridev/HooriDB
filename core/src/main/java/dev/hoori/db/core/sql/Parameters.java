@@ -2,6 +2,7 @@ package dev.hoori.db.core.sql;
 
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Statements.Piece;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -41,6 +42,8 @@ public final class Parameters {
         ? Statements.pieces(sql, dev.hoori.db.core.dialect.SyntaxDialect.STANDARD)
         : Statements.pieces(sql, provider);
     var found = new ArrayList<Occurrence>();
+    // Whether each bracket open is an array's subscript, as vals[…], not a constructor's.
+    var brackets = new ArrayDeque<Boolean>();
     int n = pieces.size();
     int i = 0;
     while (i < n) {
@@ -50,8 +53,16 @@ public final class Parameters {
         continue;
       }
       i = switch (sql.charAt(piece.start())) {
-        case ':' -> colonParameter(sql, pieces, i, found);
+        case ':' -> colonParameter(sql, pieces, i, found, Boolean.TRUE.equals(brackets.peek()));
         case '$' -> braceParameter(sql, pieces, i, found);
+        case '[' -> {
+          brackets.push(subscript(sql, pieces, i));
+          yield i + 1;
+        }
+        case ']' -> {
+          brackets.poll();
+          yield i + 1;
+        }
         default -> i + 1;
       };
     }
@@ -62,20 +73,15 @@ public final class Parameters {
    * Adds the {@code :name} whose colon is the piece at {@code i}, if it is one: the index of the
    * piece after it, or after the colon.
    */
-  private static int colonParameter(String sql, List<Piece> pieces, int i, List<Occurrence> found) {
+  private static int colonParameter(
+      String sql, List<Piece> pieces, int i, List<Occurrence> found, boolean inSubscript) {
     int pos = pieces.get(i).start();
     // Ignore PostgreSQL ::type casts, array slices as [:n] or [1 :n], and words immediately
     // before ':'.
     boolean precededByColon = pos > 0 && sql.charAt(pos - 1) == ':';
     boolean followedByColon = pos + 1 < sql.length() && sql.charAt(pos + 1) == ':';
     boolean precededByWord = pos > 0 && isIdentChar(sql.charAt(pos - 1));
-    int back = pos;
-    while (back > 0 && Character.isWhitespace(sql.charAt(back - 1))) {
-      back--;
-    }
-    boolean slice = back > 0
-        && (sql.charAt(back - 1) == '[' && !afterArray(sql, back - 1)
-            || endsOperand(sql.charAt(back - 1)) && inSubscript(sql, pieces, i));
+    boolean slice = inSubscript && sliceBefore(sql, pieces, i);
     if (!precededByColon && !followedByColon && !precededByWord && !slice) {
       int end = readIdent(sql, pieces, i + 1);
       if (end > i + 1) {
@@ -160,33 +166,56 @@ public final class Parameters {
     return "'" + escaped.replace("'", "''") + "'";
   }
 
-  /** Whether the character ends an operand, as a slice's lower bound does: {@code 1}, {@code lo}. */
-  private static boolean endsOperand(char c) {
-    return isIdentChar(c) || c == ')' || c == ']' || c == '\'' || c == '"';
+  /**
+   * Whether what comes before a colon at {@code i} in a subscript makes it a slice's: the opening
+   * bracket, or a lower bound that ends in a number, a parenthesis, a bracket, a brace, a string or
+   * a quoted name, as in {@code [:n]}, {@code [1 :n]} or {@code [(a) :n]}; never a word, which may
+   * be a keyword, as {@code WHEN :flag}.
+   */
+  private static boolean sliceBefore(String sql, List<Piece> pieces, int i) {
+    int k = previous(sql, pieces, i);
+    if (k < 0) {
+      return false;
+    }
+    if (pieces.get(k).kind() != Piece.Kind.CODE) {
+      return true;
+    }
+    char c = sql.charAt(pieces.get(k).start());
+    return c == '[' || c == ')' || c == ']' || c == '}' || Character.isDigit(c);
   }
 
   /**
-   * Whether the piece at {@code i} stands within the brackets of an array subscript, as in {@code
-   * vals[1 :upper]}, not those of an {@code ARRAY[…]} constructor, in its statement.
+   * Whether the bracket at {@code i} opens a subscript, after the end of an expression: not that of
+   * {@code ARRAY[…]}, nor one of a constructor's elements, as in {@code ARRAY[[1, 2], [3, 4]]}.
    */
-  private static boolean inSubscript(String sql, List<Piece> pieces, int i) {
-    int depth = 0;
-    for (int k = i - 1; k >= 0; k--) {
-      var piece = pieces.get(k);
-      char c = piece.kind() == Piece.Kind.CODE ? sql.charAt(piece.start()) : ' ';
-      if (c == ';') {
-        return false;
-      }
-      if (c == '[' && depth == 0) {
-        return !afterArray(sql, piece.start());
-      }
-      depth += switch (c) {
-        case ']' -> 1;
-        case '[' -> -1;
-        default -> 0;
-      };
+  private static boolean subscript(String sql, List<Piece> pieces, int i) {
+    int k = previous(sql, pieces, i);
+    if (k < 0) {
+      return false;
     }
-    return false;
+    var piece = pieces.get(k);
+    if (piece.kind() != Piece.Kind.CODE) {
+      return piece.kind() == Piece.Kind.QUOTED;
+    }
+    char c = sql.charAt(piece.start());
+    if (isIdentChar(c)) {
+      return !afterArray(sql, piece.end());
+    }
+    return c == ')' || c == ']';
+  }
+
+  // The index of the last piece before i that is neither a comment nor white space, or -1.
+  private static int previous(String sql, List<Piece> pieces, int i) {
+    int k = i - 1;
+    while (k >= 0 && blank(sql, pieces.get(k))) {
+      k--;
+    }
+    return k;
+  }
+
+  private static boolean blank(String sql, Piece piece) {
+    return piece.kind() == Piece.Kind.COMMENT
+        || piece.kind() == Piece.Kind.CODE && Character.isWhitespace(sql.charAt(piece.start()));
   }
 
   /** Whether the {@code [} at {@code bracket} opens an {@code ARRAY[…]} constructor. */
