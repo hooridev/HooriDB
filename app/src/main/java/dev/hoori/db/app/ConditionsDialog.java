@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -38,14 +39,29 @@ final class ConditionsDialog {
       new ConditionBuilder.Clause(ConditionBuilder.Join.AND, List.of(), true);
 
   boolean open;
-  ConditionBuilder.Clause applied = EMPTY;
+  Rest rest = Rest.NONE;
   ConditionBuilder.Clause draft = EMPTY;
   private final ConditionBuilder.State ui = new ConditionBuilder.State();
 
-  /** Opens the dialog, starting from the applied clause when it is still reflected in the field. */
-  void start(boolean hasApplied) {
+  /**
+   * The builder's applied clause beyond what the header filters express, as an OR or a nested
+   * group, with its condition as applied, which the header filters join with AND.
+   */
+  record Rest(ConditionBuilder.Clause clause, Condition condition) {
+    static final Rest NONE = new Rest(EMPTY, Condition.Group.and(List.of()));
+
+    boolean isEmpty() {
+      return clause.conditions().isEmpty();
+    }
+  }
+
+  /** A builder clause split into header filters, at most one per column, and its rest. */
+  record Split(List<TableTab.HeaderFilter> headers, ConditionBuilder.Clause rest) {}
+
+  /** Opens the dialog on {@code shown}, the applied clause while the field still holds it. */
+  void start(ConditionBuilder.Clause shown) {
     open = true;
-    draft = hasApplied ? applied : EMPTY;
+    draft = shown;
   }
 
   void close() {
@@ -146,32 +162,46 @@ final class ConditionsDialog {
   }
 
   /**
-   * Translates active header filters into a flat AND builder clause when every header filter can
-   * be expressed by the builder's operators; otherwise {@link #EMPTY}.
+   * The clause the builder shows: the rest of its applied clause joined with AND to the header
+   * filters it can express.
    */
-  static ConditionBuilder.Clause fromHeaderFilters(
-      List<TableTab.HeaderFilter> filters, Provider provider, Function<String, Field> fieldByName) {
-    if (filters.isEmpty()) {
-      return EMPTY;
-    }
-    boolean ofDocuments = Language.of(provider).documents();
-    var list = new ArrayList<ConditionBuilder.Condition>(filters.size());
+  static ConditionBuilder.Clause shown(
+      ConditionBuilder.Clause rest,
+      List<TableTab.HeaderFilter> filters,
+      Provider provider,
+      Function<String, Field> fieldByName) {
+    var comparisons = new ArrayList<ConditionBuilder.Condition>(filters.size());
     for (var f : filters) {
-      var field = fieldByName.apply(f.column());
-      if (field == null) {
-        return EMPTY;
+      var comparison = comparison(f, provider, fieldByName);
+      if (comparison != null) {
+        comparisons.add(comparison);
       }
-      var comp = comparisonOf(f.column(), f.spec());
-      if (comp == null) {
-        return EMPTY;
-      }
-      var ops = ofDocuments ? DocumentFilters.operators(field) : Rows.operators(provider, field);
-      if (!ops.contains(ColumnFilter.Operator.valueOf(comp.operator()))) {
-        return EMPTY;
-      }
-      list.add(comp);
     }
-    return new ConditionBuilder.Clause(ConditionBuilder.Join.AND, list, true);
+    if (comparisons.isEmpty()) {
+      return rest;
+    }
+    var items = new ArrayList<ConditionBuilder.Condition>();
+    if (rest.join() == ConditionBuilder.Join.AND || rest.conditions().size() < 2) {
+      items.addAll(rest.conditions());
+    } else {
+      items.add(rest);
+    }
+    items.addAll(comparisons);
+    return new ConditionBuilder.Clause(ConditionBuilder.Join.AND, items, true);
+  }
+
+  /** The builder's comparison for a header filter, or null where the builder cannot express it. */
+  static ConditionBuilder.Comparison comparison(
+      TableTab.HeaderFilter filter, Provider provider, Function<String, Field> fieldByName) {
+    var field = fieldByName.apply(filter.column());
+    var comparison = field == null ? null : comparisonOf(filter.column(), filter.spec());
+    if (comparison == null) {
+      return null;
+    }
+    var ops = Language.of(provider).documents()
+        ? DocumentFilters.operators(field)
+        : Rows.operators(provider, field);
+    return ops.contains(ColumnFilter.Operator.valueOf(comparison.operator())) ? comparison : null;
   }
 
   private static ConditionBuilder.Comparison comparisonOf(
@@ -223,40 +253,54 @@ final class ConditionsDialog {
   }
 
   /**
-   * Translates an applicable builder clause into header filters when it is a flat AND (or single
-   * comparison) of at most one condition per filterable top-level column whose operators map to
-   * header filter specs; otherwise empty.
+   * Splits a builder clause into header filters for its top-level comparisons that are applicable
+   * and that a header of a column not yet {@code taken} can express, and the rest, which keeps the
+   * switched-off and incomplete ones; an OR of several conditions stays whole.
    */
-  static List<TableTab.HeaderFilter> toHeaderFilters(
+  static Split split(
+      ConditionBuilder.Clause draft,
       ConditionBuilder.Clause applicable,
+      Set<String> taken,
       Predicate<String> filterableColumn,
       Function<String, Field> fieldByName) {
-    if (applicable.conditions().isEmpty()) {
-      return List.of();
+    if (draft.join() == ConditionBuilder.Join.OR && draft.conditions().size() > 1) {
+      return new Split(List.of(), draft);
     }
-    if (applicable.join() == ConditionBuilder.Join.OR && applicable.conditions().size() > 1) {
-      return List.of();
+    var headers = new ArrayList<TableTab.HeaderFilter>();
+    var rest = new ArrayList<ConditionBuilder.Condition>();
+    var used = new HashSet<>(taken);
+    for (var item : draft.conditions()) {
+      var header = item instanceof ConditionBuilder.Comparison c
+              && applicable.conditions().contains(c)
+              && filterableColumn.test(c.field())
+              && !used.contains(c.field())
+          ? header(c, fieldByName)
+          : null;
+      if (header == null) {
+        rest.add(item);
+      } else {
+        used.add(header.column());
+        headers.add(header);
+      }
     }
-    var seen = new HashSet<String>();
-    var result = new ArrayList<TableTab.HeaderFilter>(applicable.conditions().size());
-    for (var item : applicable.conditions()) {
-      if (!(item instanceof ConditionBuilder.Comparison c)) {
-        return List.of();
-      }
-      if (!filterableColumn.test(c.field()) || !seen.add(c.field())) {
-        return List.of();
-      }
-      var field = fieldByName.apply(c.field());
-      if (field == null) {
-        return List.of();
-      }
-      var spec = headerSpecOf(field, ColumnFilter.Operator.valueOf(c.operator()), c.values());
-      if (spec == null) {
-        return List.of();
-      }
-      result.add(new TableTab.HeaderFilter(c.field(), spec));
+    // A group left alone is the rest itself, as it was before a header filter joined it.
+    if (rest.size() == 1
+        && rest.getFirst() instanceof ConditionBuilder.Clause group
+        && group.enabled()) {
+      return new Split(List.copyOf(headers), group);
     }
-    return List.copyOf(result);
+    return new Split(
+        List.copyOf(headers), new ConditionBuilder.Clause(ConditionBuilder.Join.AND, rest, true));
+  }
+
+  private static TableTab.HeaderFilter header(
+      ConditionBuilder.Comparison comparison, Function<String, Field> fieldByName) {
+    var field = fieldByName.apply(comparison.field());
+    var spec = field == null
+        ? null
+        : headerSpecOf(
+            field, ColumnFilter.Operator.valueOf(comparison.operator()), comparison.values());
+    return spec == null ? null : new TableTab.HeaderFilter(comparison.field(), spec);
   }
 
   private static DataGrid.Filter.Spec headerSpecOf(
