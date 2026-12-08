@@ -255,7 +255,7 @@ after the rows, in the order of what each needs, and the rows streamed as `INSER
 the data alone, PostgreSQL's file turns off the tables' triggers, forced row security and
 constraints that are not valid, and the keys of tables that refer to each other in a circle, around
 the rows, and MariaDB's and MySQL's turns off the checks of such keys and refuses a table with
-triggers, which the dialog says before; it shows how far it is and can be cancelled, writes beside
+triggers, which the dialog says before, and one whose triggers the account may not see; it shows how far it is and can be cancelled, writes beside
 the file until whole, so that a cancelled or failed export leaves it as it was, and closes its
 session as the monitor does, with what a failed closing says among the notices.
 "Copy tables…", in a connection's, a database's or a schema's menu, the

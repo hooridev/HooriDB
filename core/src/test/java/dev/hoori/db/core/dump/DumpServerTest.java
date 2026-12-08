@@ -226,6 +226,33 @@ class DumpServerTest {
 
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void theDataAloneOfATableIsRefusedToAnAccountThatCannotSeeItsTriggers(Provider provider)
+      throws Exception {
+    assumeTrue(provider != Provider.POSTGRESQL, "PostgreSQL turns them off for the rows");
+    try (var databases = new Databases(provider)) {
+      var user = "'dump_blind'@'%'";
+      var table = provider.quote(databases.source) + ".plain";
+      databases.inSource("DROP USER IF EXISTS " + user);
+      databases.inSource("CREATE USER " + user + " IDENTIFIED BY '" + TestServer.PASSWORD + "'");
+      try {
+        databases.inSource("GRANT SELECT ON " + table + " TO " + user);
+        var file = folder.resolve("blind.sql");
+        var refused = assertThrows(QueryException.class, () -> databases.blind(file));
+        assertEquals(QueryException.Failure.OTHER, refused.failure());
+        assertTrue(refused.detail().contains("TRIGGER privilege"), refused.detail());
+        assertFalse(Files.exists(file));
+        // With the privilege it sees that the table has none.
+        databases.inSource("GRANT TRIGGER ON " + table + " TO " + user);
+        databases.blind(file);
+        assertTrue(Files.readString(file).contains("INSERT INTO"));
+      } finally {
+        databases.inSource("DROP USER IF EXISTS " + user);
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
   void aFailedOrCancelledDumpLeavesTheChosenFileAsItWas(Provider provider) throws Exception {
     try (var databases = new Databases(provider)) {
       var file = folder.resolve("kept.sql");
@@ -590,6 +617,18 @@ class DumpServerTest {
         password = ("root-" + TestServer.PASSWORD).toCharArray();
       }
       return Connector.open(profile, password, server.driver(), TIMEOUT).connection();
+    }
+
+    // The rows of the table plain alone, as dump_blind exports them.
+    void blind(Path file) throws Exception {
+      var profile = server.profile().withDatabase(source).withUser("dump_blind");
+      try (var connection = Connector.open(profile, TestServer.password(), server.driver(), TIMEOUT)
+          .connection()) {
+        var plain = Item.of(container(), Item.Kind.TABLE, "plain");
+        var choice = new Dump.Choice(
+            new Database(source, false), List.of(plain), Dump.Content.DATA, Dump.Options.DEFAULT);
+        Dump.write(connection, provider, choice, file, (item, rows) -> {});
+      }
     }
 
     // The statement, on the database of the objects.

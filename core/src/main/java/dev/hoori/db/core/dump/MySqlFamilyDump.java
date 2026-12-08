@@ -31,7 +31,7 @@ import java.util.Optional;
  *
  * <p>These servers cannot keep a table's triggers from firing for the rows read into it: an export
  * of the data alone, which reads them into tables that have their triggers, refuses a table that
- * has any.
+ * has any, and one whose triggers the account may not see.
  */
 public final class MySqlFamilyDump extends DumpDialect {
 
@@ -128,6 +128,29 @@ public final class MySqlFamilyDump extends DumpDialect {
               + String.join(", ", triggers) + ") from firing for the rows read into it, which"
               + " would change them: export its data with its structure, or leave it out.");
     }
+    if (unseen(sql, table)) {
+      throw QueryException.of(
+          QueryException.Failure.OTHER,
+          provider.displayName() + " shows the triggers of " + table.name() + " only to an"
+              + " account with the TRIGGER privilege on it, which this one lacks, so it cannot"
+              + " tell whether any would fire for the rows read into it: export its data as an"
+              + " account with that privilege, or leave it out.");
+    }
+  }
+
+  // Whether the account may not see the table's triggers: by none of its grants that the catalog
+  // shows does it hold the TRIGGER privilege on the table. That of a role it uses, whose grants
+  // the catalog does not show, cannot be told, and its triggers are taken as seen.
+  private static boolean unseen(Sql sql, Item table) throws QueryException {
+    var schema = table.container().name();
+    return sql.one(table.shown(), """
+        SELECT COALESCE(CURRENT_ROLE(), 'NONE') = 'NONE'
+        AND NOT EXISTS (SELECT 1 FROM information_schema.USER_PRIVILEGES
+          WHERE PRIVILEGE_TYPE = 'TRIGGER')
+        AND NOT EXISTS (SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES
+          WHERE PRIVILEGE_TYPE = 'TRIGGER' AND ? LIKE TABLE_SCHEMA)
+        AND NOT EXISTS (SELECT 1 FROM information_schema.TABLE_PRIVILEGES
+          WHERE PRIVILEGE_TYPE = 'TRIGGER' AND TABLE_SCHEMA = ? AND TABLE_NAME = ?)""", rows -> rows.getBoolean(1), schema, schema, table.name());
   }
 
   // Their keys are not checked while the rows go in, which come from one snapshot.
