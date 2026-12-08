@@ -86,6 +86,13 @@ public interface SyntaxDialect {
    */
   boolean qualifiedSetTargets();
 
+  /**
+   * Whether {@code OFFSET} starts its clause wherever it stands, as PostgreSQL reserves it; where
+   * not, as on MySQL, it may name a column and starts one only after {@code LIMIT n} or before
+   * {@code n ROWS}.
+   */
+  boolean bareOffset();
+
   /** Whether {@code ::type} is a type-cast operator. */
   boolean doubleColonCast();
 

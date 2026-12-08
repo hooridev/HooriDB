@@ -868,13 +868,7 @@ public final class Layout {
           "EXCEPT",
           "WINDOW",
           "UPDATE" -> {
-        if (w.equals("FETCH") && !(isWord(nextCode(k), "FIRST") || isWord(nextCode(k), "NEXT"))) {
-          return;
-        }
-        if (w.equals("FOR") && !isLockingFor(k)) {
-          return;
-        }
-        if (w.equals("UPDATE") && !isUpdateClause()) {
+        if (!startsLateClause(k, w)) {
           return;
         }
         frame.clause = Clause.OTHER;
@@ -896,35 +890,54 @@ public final class Layout {
     }
     var w = keyword(k);
     return switch (w) {
-      case "SELECT",
-          "WHERE",
-          "HAVING",
-          "LIMIT",
+      case "SELECT", "WHERE", "HAVING" -> true;
+      case "LIMIT",
           "OFFSET",
+          "FETCH",
+          "FOR",
           "RETURNING",
           "UNION",
           "INTERSECT",
           "EXCEPT",
-          "WINDOW" -> true;
+          "WINDOW",
+          "UPDATE" -> startsLateClause(k, w);
       case "FROM" -> !frame.inDeleteHead && !isDistinctFrom(k);
       case "GROUP", "ORDER" -> isWord(nextCode(k), "BY");
-      case "FETCH" -> isWord(nextCode(k), "FIRST") || isWord(nextCode(k), "NEXT");
-      case "FOR" -> isLockingFor(k);
       case "SET" -> isSetClause(k, frame);
       case "VALUES" -> isValuesClause(k, frame);
       case "ON" -> isWord(nextCode(k), "CONFLICT") || isWord(nextCode(k), "DUPLICATE");
       case "USING" -> frame.clause == Clause.FROM && nextCode(k) >= 0 && !isPunct(nextCode(k), '(');
       case "INSERT", "REPLACE", "DELETE" -> lastCode >= 0 && isPunct(lastCode, ')');
-      case "UPDATE" -> isUpdateClause();
       case "JOIN", "STRAIGHT_JOIN", "INNER", "CROSS", "LEFT", "RIGHT", "FULL", "NATURAL" ->
         !frame.inJoinPrefix && startsJoin(k);
       default -> false;
     };
   }
 
-  // A word after AS names something, as in SELECT 1 AS limit, but for CREATE VIEW v AS SELECT.
+  // A word after AS names something, as in SELECT 1 AS limit or AS select, but for CREATE VIEW v AS
+  // SELECT: a query comes after AS only where no select list is under way.
   private boolean isAlias(int k) {
-    return isWord(prevCode(k), "AS") && !QUERY_AFTER_AS.contains(keyword(k));
+    return isWord(prevCode(k), "AS")
+        && (!QUERY_AFTER_AS.contains(keyword(k)) || frames.peek().clause == Clause.SELECT);
+  }
+
+  // Whether a word of the clauses after the main ones starts its clause where it stands.
+  private boolean startsLateClause(int k, String w) {
+    return switch (w) {
+      case "FETCH" -> isWord(nextCode(k), "FIRST") || isWord(nextCode(k), "NEXT");
+      case "FOR" -> isLockingFor(k);
+      case "UPDATE" -> isUpdateClause();
+      case "OFFSET" -> startsOffset(k);
+      default -> true;
+    };
+  }
+
+  // Where OFFSET may name a column, as on MySQL, it starts a clause after LIMIT n or before n ROWS.
+  private boolean startsOffset(int k) {
+    int count = nextCode(k);
+    return syntax.bareOffset()
+        || isWord(prevCode(prevCode(k)), "LIMIT")
+        || count >= 0 && (isWord(nextCode(count), "ROW") || isWord(nextCode(count), "ROWS"));
   }
 
   private boolean startsConditionOp(int k, Frame frame) {
@@ -987,9 +1000,11 @@ public final class Layout {
       return false;
     }
     int next = nextCode(k);
-    return next < 0
-        || !SET_DDL_NEXT.contains(keyword(next))
-        || nextCode(next) >= 0 && isOp(nextCode(next), "="); // as SET data = 1
+    if (next < 0 || !SET_DDL_NEXT.contains(keyword(next))) {
+      return true;
+    }
+    int after = nextCode(next); // an assignment, as SET data = 1, data[1] = 1 or data.x = 1
+    return after >= 0 && (isOp(after, "=") || isPunct(after, '[') || isPunct(after, '.'));
   }
 
   private boolean isValuesClause(int k, Frame frame) {
@@ -1004,7 +1019,7 @@ public final class Layout {
     }
     return tokens.get(prev).kind() != Kind.OPERATOR
         && !isPunct(prev, ',')
-        && !isPunct(prev, '(')
+        && (!isPunct(prev, '(') || frame.subquery)
         && !isWord(prev, "DEFAULT");
   }
 
@@ -1013,11 +1028,18 @@ public final class Layout {
   }
 
   private boolean opensSubquery(int k) {
+    if (frames.peek().bracketDepth > 0) {
+      return false; // within a name in brackets, as MSSQL mode's [Customer (Values)]
+    }
     int next = nextCode(k);
     while (next >= 0 && isPunct(next, '(')) {
       next = nextCode(next);
     }
-    return next >= 0 && (isWord(next, "SELECT") || isWord(next, "WITH"));
+    // A VALUES list is a query where a table goes, as FROM (VALUES (1), (2)) AS t(a).
+    var clause = frames.peek().clause;
+    return isWord(next, "SELECT")
+        || isWord(next, "WITH")
+        || isWord(next, "VALUES") && (clause == Clause.FROM || clause == Clause.JOIN);
   }
 
   private String inline(int a, int k, Frame frame) {
