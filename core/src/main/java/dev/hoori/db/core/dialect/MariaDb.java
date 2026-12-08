@@ -227,7 +227,7 @@ public final class MariaDb extends MySqlFamily {
     @Override
     public Optional<String> writesWhilePlanning() {
       return super.writesWhilePlanning()
-          .map(views -> views + " UNION ALL (" + """
+          .map(shared -> shared + " UNION ALL (" + """
           SELECT 1 FROM information_schema.TABLES WHERE TABLE_TYPE = 'SEQUENCE' \
           AND CAST(TABLE_SCHEMA AS BINARY) NOT IN %s LIMIT 1)\
           """.formatted(SYSTEM));
