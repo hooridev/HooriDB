@@ -47,6 +47,14 @@ public final class DocumentSession implements AutoCloseable {
   /** Maximum number of field paths returned by {@link #paths(Table)}. */
   public static final int MAX_PATHS = 200;
 
+  /**
+   * A field path of a collection's documents, as a sample of them has it.
+   *
+   * @param present how many of the sampled documents have it
+   * @param sampled how many documents were sampled
+   */
+  public record SampledPath(Field field, int present, int sampled) {}
+
   private static final String CURSOR = "cursor";
   private static final String AGGREGATE = "aggregate";
   private static final String PIPELINE = "pipeline";
@@ -339,7 +347,7 @@ public final class DocumentSession implements AutoCloseable {
    * and descending into subdocuments up to {@link #MAX_PATH_DEPTH} levels and {@link #MAX_PATHS}
    * paths.
    */
-  public List<Field> paths(Table collection) throws CatalogException {
+  public List<SampledPath> paths(Table collection) throws CatalogException {
     try {
       return paths(sampleDocuments(Purpose.CATALOG, collection));
     } catch (DocumentException e) {
@@ -352,11 +360,11 @@ public final class DocumentSession implements AutoCloseable {
    * {@link #MAX_PATH_DEPTH} levels and {@link #MAX_PATHS} paths, typed as {@link #fields} types
    * them and skipping keys that are empty, contain {@code .}, or start with {@code $}.
    */
-  public static List<Field> paths(List<Document> documents) {
+  public static List<SampledPath> paths(List<Document> documents) {
     return paths(documents, MAX_PATH_DEPTH, MAX_PATHS);
   }
 
-  static List<Field> paths(List<Document> documents, int maxDepth, int maxPaths) {
+  static List<SampledPath> paths(List<Document> documents, int maxDepth, int maxPaths) {
     if (maxDepth <= 0 || maxPaths <= 0) {
       return List.of();
     }
@@ -368,13 +376,14 @@ public final class DocumentSession implements AutoCloseable {
     for (var document : documents) {
       collectPaths(document, "", 1, maxDepth, maxPaths, types, present);
     }
-    var fields = new ArrayList<Field>(types.size());
+    var fields = new ArrayList<SampledPath>(types.size());
     for (var entry : types.entrySet()) {
       var path = entry.getKey();
       var held = new ArrayList<>(entry.getValue());
-      boolean nullable = held.remove("null") || present.getOrDefault(path, 0) < documents.size();
+      int has = present.getOrDefault(path, 0);
+      boolean nullable = held.remove("null") || has < documents.size();
       var type = type(path, held, nullable);
-      fields.add(new Field(path, type, Values.kind(type)));
+      fields.add(new SampledPath(new Field(path, type, Values.kind(type)), has, documents.size()));
     }
     return List.copyOf(fields);
   }

@@ -277,9 +277,17 @@ record ShellCompletion() implements Suggestions.Strategy {
       fields.putIfAbsent(column.name(), column.type());
     }
     for (var path : known.paths(table)) {
-      fields.putIfAbsent(path.name(), path.type());
+      fields.putIfAbsent(path.field().name(), path.field().type());
     }
     return fields;
+  }
+
+  /**
+   * The collection that the text names at the offset, as {@link CollectionNames#at} finds it; null
+   * for none.
+   */
+  static String collectionAt(String text, int offset) {
+    return CollectionNames.at(text, codeTokens(text), offset);
   }
 
   // Whether the token at k is there and is the text.

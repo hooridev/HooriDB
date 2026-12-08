@@ -15,6 +15,7 @@ import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.document.DocumentSession.SampledPath;
 import dev.hoori.db.core.document.ShellHelp;
 import dev.hoori.db.core.sql.Checks;
 import dev.hoori.db.core.sql.Context;
@@ -448,6 +449,9 @@ final class SqlAssist {
       return null;
     }
     return switch (target) {
+      case Target.OfTable(var table)
+      when Language.of(provider).documents() ->
+        collectionDoc(table, known.paths(table), known.indexes(table));
       case Target.OfTable(var table) ->
         tableDoc(
             table, known.columns(table), known.foreignKeys(table), known.indexes(table), provider);
@@ -579,10 +583,17 @@ final class SqlAssist {
     return null;
   }
 
-  /** Resolves the SQL identifier at {@code offset} in {@code text} to a table or column. */
+  /**
+   * Resolves the SQL identifier at {@code offset} in {@code text} to a table or column, or the
+   * shell's collection name there to its collection.
+   */
   private Target resolve(Suggestions.Known known, Provider provider, String text, int offset) {
     if (offset < 0 || offset >= text.length()) {
       return null;
+    }
+    if (Language.of(provider).documents()) {
+      var collection = ShellCompletion.collectionAt(text, offset);
+      return collection == null ? null : ofTable(known.table(null, collection));
     }
     var slice = sliceCached(text, provider, offset);
     var found = Context.symbol(slice.text(), provider, offset - slice.start());
@@ -778,6 +789,32 @@ final class SqlAssist {
     }
     appendKeys(md, "References", table, ForeignKeys.outgoing(table, keys), false, provider);
     appendKeys(md, "Referenced by", table, ForeignKeys.incoming(table, keys), true, provider);
+    appendIndexes(md, indexes);
+    return Markdown.parse(md.toString());
+  }
+
+  private static MarkdownDocument collectionDoc(
+      Table collection, List<SampledPath> paths, List<Index> indexes) {
+    var md = new StringBuilder();
+    md.append(collection.kind() == Table.Kind.VIEW ? "**View** " : "**Collection** ")
+        .append(code(qualified(collection)));
+    if (!paths.isEmpty() && paths.getFirst().sampled() > 0) {
+      md.append("\n\n**Sampled fields**\n\n");
+      for (int i = 0; i < paths.size(); i++) {
+        if (i > 0) {
+          md.append('\n');
+        }
+        var path = paths.get(i);
+        md.append("- ")
+            .append(code(path.field().name()))
+            .append(' ')
+            .append(code(path.field().type()))
+            .append(" · in ")
+            .append(path.present())
+            .append(" of ")
+            .append(path.sampled());
+      }
+    }
     appendIndexes(md, indexes);
     return Markdown.parse(md.toString());
   }

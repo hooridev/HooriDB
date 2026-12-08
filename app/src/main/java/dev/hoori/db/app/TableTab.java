@@ -47,6 +47,7 @@ import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentEdit;
 import dev.hoori.db.core.document.DocumentFilters;
+import dev.hoori.db.core.document.DocumentSession.SampledPath;
 import dev.hoori.db.core.document.Shell;
 import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.query.QueryException;
@@ -152,7 +153,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   Lane.Asked counting; // the exact count, or null
   private Lane.Asked readingKeys; // the table's foreign keys, read on demand for the context menu
   private boolean keysFailed; // a failed read of the keys is tried again at the menu's next opening
-  private List<Field> documentPaths; // sampled MongoDB paths (incl. subdocuments); null until read
+  private List<SampledPath>
+      documentPaths; // sampled MongoDB paths (incl. subdocuments); null until read
   private Lane.Asked readingPaths; // background read of documentPaths when the builder opens
   final ConditionsDialog conditions = new ConditionsDialog();
   // The count asked for while the table opened came first: it is newer than the opening's estimate.
@@ -1159,7 +1161,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       }
     }
     if (ofDocuments && documentPaths != null) {
-      documentPaths.stream().filter(p -> names.add(p.name())).forEach(list::add);
+      documentPaths.stream()
+          .map(SampledPath::field)
+          .filter(p -> names.add(p.name()))
+          .forEach(list::add);
     }
     return list;
   }

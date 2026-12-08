@@ -51,6 +51,17 @@ class CollectionNamesTest {
     assertNull(CollectionNames.first(text, code(text)));
   }
 
+  @Test
+  void theCollectionAtAnOffsetIsTheOneItsNameIsAt() {
+    var text = "db.orders.find({ a: 'db.x' }); db.getCollection('a.b').count(); db.stats()";
+    assertEquals("orders", CollectionNames.at(text, code(text), text.indexOf("orders")));
+    assertNull(CollectionNames.at(text, code(text), text.indexOf("find")));
+    assertNull(CollectionNames.at(text, code(text), text.indexOf("db.x") + 3));
+    assertEquals("a.b", CollectionNames.at(text, code(text), text.indexOf("'a.b'")));
+    // A method of db is no collection, even where one has its name.
+    assertNull(CollectionNames.at(text, code(text), text.indexOf("stats")));
+  }
+
   // The tokens of code, as the console hands them: without comments.
   private static List<Lexer.Token> code(String text) {
     return Lexer.tokens(text).stream()

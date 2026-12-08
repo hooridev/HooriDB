@@ -36,6 +36,24 @@ public final class CollectionNames {
     return null;
   }
 
+  /**
+   * The collection that the code names at the offset in the text, as the {@code orders} of {@code
+   * db.orders} or the {@code getCollection('orders')} of {@code db.getCollection('orders')}; null
+   * for none, as for the method of db that {@code db.stats()} calls.
+   */
+  public static String at(String text, List<Lexer.Token> code, int offset) {
+    for (int k = 0; k < code.size() && code.get(k).start() <= offset; k++) {
+      var named = collection(text, code, k);
+      if (named != null
+          && !is(text, code, named.next(), "(")
+          && code.get(k + 2).start() <= offset
+          && offset < code.get(named.next() - 1).end()) {
+        return named.name();
+      }
+    }
+    return null;
+  }
+
   // The collection that the code from the token at k names, or null for none.
   private static Named collection(String text, List<Lexer.Token> code, int k) {
     if (!is(text, code, k, "db") || !is(text, code, k + 1, ".") || k + 2 >= code.size()) {
