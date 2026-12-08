@@ -48,6 +48,7 @@ import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentEdit;
 import dev.hoori.db.core.document.DocumentFilters;
+import dev.hoori.db.core.document.DocumentSession;
 import dev.hoori.db.core.document.DocumentSession.SampledPath;
 import dev.hoori.db.core.document.Shell;
 import dev.hoori.db.core.document.Values;
@@ -1874,7 +1875,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
             .key("document-tab-problem"));
   }
 
-  /** The toolbar's actions: how documents show, document edits, Open in console, and Refresh. */
+  /**
+   * The toolbar's actions: how documents show, document edits, Explain, Open in console, and
+   * Refresh.
+   */
   private List<El> actions(State s, boolean connected, boolean ofDocuments) {
     Theme t = Theme.CURRENT.get();
     var actions = new ArrayList<El>();
@@ -1890,7 +1894,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       actions.add(toolbarDivider(t));
     }
     var buttons = row().gap(t.space().xs()).align(Style.Align.CENTER);
-    if (!ofDocuments) {
+    if (ofDocuments) {
+      buttons.child(
+          Button.icon(GHOST, Symbol.FLASH, "Explain", connected ? () -> explainInConsole(s) : null)
+              .key("explain"));
+    } else {
       buttons.child(exportMenu(s));
     }
     buttons
@@ -1950,9 +1958,19 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       return;
     }
     var text = Language.of(profile.provider()).documents()
-        ? documentStatement()
+        ? documentStatement(parsed().sort())
         : sqlStatement(profile.provider());
     s.openInConsole(id, group, table.container().database().name(), text);
+  }
+
+  /** Explain: the plan of the applied Filter and Sort, in a console of its own. */
+  private void explainInConsole(State s) {
+    var group = s.tabs.groupOf(this);
+    if (s.profile(id) != null && group != null) {
+      // In the order the tab reads its pages in, whose plan it is.
+      var statement = documentStatement(DocumentSession.effectiveSort(parsed().sort()));
+      s.explainInConsole(id, group, table.container().database().name(), statement);
+    }
   }
 
   private String sqlStatement(Provider provider) {
@@ -1970,21 +1988,26 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     return sql.toString();
   }
 
-  private String documentStatement() {
-    Servers.Documents.Parsed parsed;
+  // The applied Filter and Sort, read.
+  private Servers.Documents.Parsed parsed() {
     try {
-      parsed = Servers.Documents.parse(filter);
+      return Servers.Documents.parse(filter);
     } catch (QueryException e) { // the applied filter passed check() before it was applied
       throw new IllegalStateException("Applied filter did not parse", e);
     }
+  }
+
+  // The find of the applied Filter, in the order given.
+  private String documentStatement(Document sort) {
     var statement =
         new StringBuilder("db.getCollection(").append(Shell.quote(table.name())).append(").find(");
-    if (!parsed.filter().isEmpty()) {
-      statement.append(Shell.pretty(parsed.filter()));
+    var applied = parsed().filter();
+    if (!applied.isEmpty()) {
+      statement.append(Shell.pretty(applied));
     }
     statement.append(')');
-    if (!parsed.sort().isEmpty()) {
-      statement.append(".sort(").append(Shell.pretty(parsed.sort())).append(')');
+    if (!sort.isEmpty()) {
+      statement.append(".sort(").append(Shell.pretty(sort)).append(')');
     }
     return statement.toString();
   }

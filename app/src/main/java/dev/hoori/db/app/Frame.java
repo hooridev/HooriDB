@@ -1407,7 +1407,10 @@ final class Frame {
                     .shortcut(Key.CONTROL | Key.SHIFT, "E"),
                 Menu.item(
                         "Explain Analyze",
-                        !modal && group.activeTab() instanceof ConsoleTab c && c.canExplain(s)
+                        !modal
+                                && group.activeTab() instanceof ConsoleTab c
+                                && c.canExplain(s)
+                                && !c.documents(s)
                             ? () -> c.explainAnalyze(s)
                             : null)
                     .icon(Symbol.FLASH)

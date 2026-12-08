@@ -600,7 +600,11 @@ public final class DocumentSession implements AutoCloseable {
     }
   }
 
-  private static Document effectiveSort(Document sort) {
+  /**
+   * The order a collection's pages are read in: {@code sort} followed by {@code _id: 1} unless it
+   * names {@code _id}, and {@code _id: 1} without one.
+   */
+  public static Document effectiveSort(Document sort) {
     if (sort == null || sort.isEmpty()) {
       return Document.of("_id", 1);
     }
