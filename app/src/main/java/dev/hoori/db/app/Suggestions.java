@@ -505,6 +505,23 @@ final class Suggestions {
     askedPaths.clear();
   }
 
+  /**
+   * What a lookup off the app's thread starts from: a copy of what the tree had read of the
+   * connection ({@link Live#copy}), and how the editor names what it read.
+   */
+  record Snapshot(
+      Live live,
+      Provider provider,
+      Settings.KeywordCase keywordCase,
+      boolean exact,
+      String named,
+      List<String> path) {}
+
+  /** What a copy of a snapshot's connection holds, which notes what it lacks instead of reading. */
+  Known known(Snapshot snapshot, Live copy) {
+    return new Known(snapshot, copy);
+  }
+
   /** What the tree has read of the connection, and what it asks for of what it lacks. */
   final class Known {
     final Provider provider;
@@ -517,11 +534,15 @@ final class Suggestions {
     private final State s;
     private final boolean exact;
     private final Live live; // null while not connected
+    private final Live data; // what was read of the connection, connected or not, or null
     private final String named; // the current database, or null
     private final UUID connection;
     private Node.OfDatabase console; // the node of that name, or null, once looked up
     private boolean looked;
     private final List<Wait> waited = new ArrayList<>(); // the reads what it gave waits for
+    // Off the app's thread, what it lacks, which it notes instead of reading it; else null.
+    private final List<Node> wanted;
+    private final List<Table> wantedPaths;
 
     private Known(State s, Provider provider, String database, boolean exact) {
       this.s = s;
@@ -532,10 +553,45 @@ final class Suggestions {
       var opened = connection == null ? null : s.catalog.live(connection);
       var connected = opened != null && opened.phase instanceof Live.Connected c ? c : null;
       this.live = connected == null ? null : opened;
+      data = opened;
       schemas = connected != null && connected.schemas();
       named = !database.isEmpty() || connected == null ? database : connected.database();
       var profile = connection == null ? null : s.profile(connection);
       path = profile == null ? List.of("public") : List.of(profile.user(), "public");
+      wanted = null;
+      wantedPaths = null;
+    }
+
+    private Known(Snapshot snapshot, Live copy) {
+      s = null;
+      provider = snapshot.provider();
+      keywordCase = snapshot.keywordCase();
+      exact = snapshot.exact();
+      connection = copy.id();
+      live = copy;
+      data = copy;
+      schemas = ((Live.Connected) copy.phase).schemas();
+      named = snapshot.named();
+      path = snapshot.path();
+      wanted = new ArrayList<>();
+      wantedPaths = new ArrayList<>();
+    }
+
+    /** What a lookup off the app's thread starts from; null while not connected. */
+    Snapshot snapshot() {
+      return live == null
+          ? null
+          : new Snapshot(live.copy(), provider, keywordCase, exact, named, path);
+    }
+
+    /** The databases and tables it lacked, off the app's thread. */
+    List<Node> lacking() {
+      return wanted == null ? List.of() : wanted;
+    }
+
+    /** The collections whose field paths it lacked, off the app's thread. */
+    List<Table> lackingPaths() {
+      return wantedPaths == null ? List.of() : wantedPaths;
     }
 
     // The connection it suggests for: its console's, its table tab's, or its own.
@@ -560,6 +616,12 @@ final class Suggestions {
      * Reads the node's tables or columns, unless it did already and that is under way or failed.
      */
     private void want(Node node) {
+      if (wanted != null) {
+        if (!wanted.contains(node)) {
+          wanted.add(node);
+        }
+        return;
+      }
       var mine = asked.get(node);
       // A failed read is not tried again from here: the tree and the palette say why.
       if (mine != null
@@ -772,7 +834,7 @@ final class Suggestions {
       if (grid != null && table.equals(grid.table) && grid.columns != null) {
         return grid.columns;
       }
-      var columns = s.catalog.columns(connection, table);
+      var columns = CatalogTree.columns(data, table);
       if (columns == null) {
         if (live != null) {
           want(new Node.OfTable(connection, table));
@@ -784,13 +846,13 @@ final class Suggestions {
 
     /** The table's already-cached foreign keys, without starting any background read. */
     List<ForeignKey> cachedForeignKeys(Table table) {
-      var keys = connection == null ? null : s.catalog.foreignKeys(connection, table);
+      var keys = CatalogTree.foreignKeys(data, table);
       return keys == null ? List.of() : keys;
     }
 
     /** The table's foreign keys in both directions; none yet where it reads them now. */
     List<ForeignKey> foreignKeys(Table table) {
-      var keys = s.catalog.foreignKeys(connection, table);
+      var keys = CatalogTree.foreignKeys(data, table);
       if (keys == null) {
         if (live != null) {
           want(new Node.OfTable(connection, table));
@@ -802,7 +864,7 @@ final class Suggestions {
 
     /** The table's indexes, primary key first; none yet where it reads them now. */
     List<Index> indexes(Table table) {
-      var indexes = s.catalog.indexes(connection, table);
+      var indexes = CatalogTree.indexes(data, table);
       if (indexes == null) {
         if (live != null) {
           want(new Node.OfTable(connection, table));
@@ -817,7 +879,7 @@ final class Suggestions {
      * not yet cached.
      */
     List<SampledPath> paths(Table table) {
-      var paths = s.catalog.paths(connection, table);
+      var paths = CatalogTree.paths(data, table);
       if (paths != null) {
         return paths;
       }
@@ -828,6 +890,12 @@ final class Suggestions {
     }
 
     private void wantPaths(Table table) {
+      if (wantedPaths != null) {
+        if (!wantedPaths.contains(table)) {
+          wantedPaths.add(table);
+        }
+        return;
+      }
       var node = new Node.OfTable(connection, table);
       var mine = askedPaths.get(table);
       if (mine != null
@@ -925,7 +993,7 @@ final class Suggestions {
     }
 
     private void addRoutines(Container container, boolean load, List<Routine> into) {
-      var found = s.catalog.routines(connection, container);
+      var found = CatalogTree.routines(data, container);
       if (found != null) {
         into.addAll(found);
       } else if (load && live != null) {

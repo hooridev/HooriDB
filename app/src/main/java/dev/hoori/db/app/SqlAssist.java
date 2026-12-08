@@ -24,12 +24,16 @@ import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Hints;
 import dev.hoori.db.core.sql.Keywords;
 import dev.hoori.db.core.sql.Statements;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -43,6 +47,10 @@ final class SqlAssist {
   private static final String DOCUMENTATION = "document a completion";
   private static final String LIVE_LAYER = "live";
   private static final String HINTS_LAYER = "hints";
+  private static final String LOOK_UP = "look up the documentation";
+  private static final String GO_TO = "look up a declaration";
+  // A database's tables, then a table's columns, then what is shown of them.
+  private static final int ROUNDS = 3;
 
   /** One statement slice in an editor's text, with its start offset in the full text. */
   record Slice(int start, int end, String text) {}
@@ -85,16 +93,14 @@ final class SqlAssist {
   final Suggestions suggestions;
   final Completion.State completion = new Completion.State().openAfter(".");
   private final boolean routineBody;
-  private final Map<String, NavTarget> navigable = new HashMap<>();
+  // Put in off the app's thread, as declarations are looked up there.
+  private final Map<String, NavTarget> navigable = new ConcurrentHashMap<>();
   private final Map<String, List<Checks.Finding>> columnFindings = new HashMap<>();
   private Described described;
   private String checkedText;
   private Provider checkedProvider;
   private long checkedCatalog = -1;
   private String checkedDatabase;
-  private String splitText;
-  private Provider splitProvider;
-  private Statements splitStatements;
 
   SqlAssist(
       Tab owner,
@@ -118,9 +124,14 @@ final class SqlAssist {
       boolean navigate,
       boolean checkLive) {
     if (navigate && provider != null) {
+      var snapshot = suggestions.known(s, provider, database).snapshot();
+      var app = s.app;
       editor
-          .documentation(offset -> documentation(s, provider, database, text, offset))
-          .declaration(offset -> declaration(s, provider, database, text, offset))
+          .documentationInBackground(
+              LOOK_UP,
+              offset -> waiting(app, snapshot, known -> documentation(known, text, offset)))
+          .declarationInBackground(
+              GO_TO, offset -> waiting(app, snapshot, known -> declaration(known, text, offset)))
           .onOpen(location -> open(s, location));
     } else {
       navigable.clear();
@@ -214,9 +225,6 @@ final class SqlAssist {
     clearLiveChecks();
     navigable.clear();
     described = null;
-    splitText = null;
-    splitProvider = null;
-    splitStatements = null;
     completion.close();
     suggestions.close();
     suggestions.forget();
@@ -440,10 +448,53 @@ final class SqlAssist {
         || table.container().database().name().equalsIgnoreCase(database);
   }
 
+  /**
+   * What a lookup off the app's thread finds in what the tree had read when it began, as {@code
+   * lookup} asks it of a copy, and where that lacked a database's tables, a table's columns or a
+   * collection's fields, what it finds once it has read them on the connection's lane, which the
+   * tree takes too; null while not connected, or where it was given up.
+   */
+  private <T> T waiting(
+      App<State> app, Suggestions.Snapshot snapshot, Function<Suggestions.Known, T> lookup) {
+    if (snapshot == null) {
+      return null;
+    }
+    var copy = snapshot.live().copy();
+    for (int round = 1; ; round++) {
+      var known = suggestions.known(snapshot, copy);
+      var found = lookup.apply(known);
+      try {
+        if (round == ROUNDS || !read(app, copy, known)) {
+          return found;
+        }
+      } catch (InterruptedException _) {
+        Thread.currentThread().interrupt();
+        return null; // asked anew, or the editor went
+      } catch (Exception _) {
+        return found; // the tree says what fails when it reads it
+      }
+    }
+  }
+
+  /** Reads what the lookup lacked into the copy, and for the tree; whether it read anything. */
+  private static boolean read(App<State> app, Live copy, Suggestions.Known known) throws Exception {
+    var puts = new ArrayList<Consumer<Live>>();
+    for (var node : known.lacking()) {
+      puts.add(CatalogTree.readInto(copy, node));
+    }
+    for (var table : known.lackingPaths()) {
+      puts.add(CatalogTree.readPathsInto(copy, table));
+    }
+    puts.removeIf(Objects::isNull);
+    for (var put : puts) {
+      app.post(() -> app.state().catalog.lookedUp(copy, put));
+    }
+    return !puts.isEmpty();
+  }
+
   /** Quick documentation for a SQL table, column, or function at the character offset, or null. */
-  private MarkdownDocument documentation(
-      State s, Provider provider, String database, String text, int offset) {
-    var known = suggestions.known(s, provider, database);
+  private MarkdownDocument documentation(Suggestions.Known known, String text, int offset) {
+    var provider = known.provider;
     var target = resolve(known, provider, text, offset);
     if (target == null) {
       return null;
@@ -465,10 +516,8 @@ final class SqlAssist {
   }
 
   /** Go-to-table or go-to-routine location for a SQL symbol at the character offset, or null. */
-  private CodeEditor.Location declaration(
-      State s, Provider provider, String database, String text, int offset) {
-    var known = suggestions.known(s, provider, database);
-    var target = resolve(known, provider, text, offset);
+  private CodeEditor.Location declaration(Suggestions.Known known, String text, int offset) {
+    var target = resolve(known, known.provider, text, offset);
     if (target == null) {
       return null;
     }
@@ -514,31 +563,6 @@ final class SqlAssist {
         }
       }
     }
-  }
-
-  /** Cached statement split for {@code text} and {@code provider} so hover does not re-split. */
-  private Statements statements(String text, Provider provider) {
-    if (!text.equals(splitText) || provider != splitProvider) {
-      splitText = text;
-      splitProvider = provider;
-      splitStatements = Statements.of(text, provider);
-    }
-    return splitStatements;
-  }
-
-  private Slice sliceCached(String text, Provider provider, int offset) {
-    int clamped = Math.clamp(offset, 0, text.length());
-    if (routineBody && provider != null && provider.dialect().syntax().dollarQuotedStrings()) {
-      var unwrapped = dollarQuotedBody(text, provider, clamped);
-      if (unwrapped != null) {
-        var around = Statements.of(unwrapped.text(), provider).around(clamped - unwrapped.start());
-        int start = unwrapped.start() + around.start();
-        int end = unwrapped.start() + around.end();
-        return new Slice(start, end, text.substring(start, end));
-      }
-    }
-    var around = statements(text, provider).around(clamped);
-    return new Slice(around.start(), around.end(), text.substring(around.start(), around.end()));
   }
 
   /**
@@ -595,7 +619,7 @@ final class SqlAssist {
       var collection = ShellCompletion.collectionAt(text, offset);
       return collection == null ? null : ofTable(known.table(null, collection));
     }
-    var slice = sliceCached(text, provider, offset);
+    var slice = slice(text, provider, offset, routineBody);
     var found = Context.symbol(slice.text(), provider, offset - slice.start());
     if (found.isEmpty()) {
       return null;
