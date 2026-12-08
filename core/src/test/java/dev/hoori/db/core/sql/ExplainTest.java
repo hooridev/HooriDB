@@ -747,6 +747,31 @@ class ExplainTest {
         filter.detail());
   }
 
+  /** MySQL 8.0 writes a note after a line's figures, which stays in its text. */
+  @Test
+  void aTreeLineReadsItsFiguresBeforeANote() {
+    // MySQL 8.0.26's explain_tree.result.
+    var tree = """
+        -> Sort: alias1.f1
+            -> Filter: <nop>((alias1.f1 <= (select #3)))  (cost=2.62 rows=2) [other sub-iterators not shown]
+                -> Table scan on alias1  (cost=2.62 rows=2)
+        """;
+    var filter =
+        Explain.parse(List.of(List.of(tree))).orElseThrow().root().children().getFirst();
+    assertEquals(2.62, filter.totalCost(), 0.001);
+    assertEquals(2L, filter.planRows());
+    assertEquals(
+        "<nop>((alias1.f1 <= (select #3))) [other sub-iterators not shown]", filter.detail());
+
+    var analyzed = """
+        -> Filter: (a.x > 1)  (cost=2.62 rows=2) (actual time=0.1..2 rows=1 loops=1) [other sub-iterators not shown]
+            -> Table scan on a  (cost=2.62 rows=2) (actual time=0.1..1 rows=2 loops=1)
+        """;
+    var root = Explain.parse(List.of(List.of(analyzed))).orElseThrow().root();
+    assertEquals(2.0, root.actualTimeMs(), 0.001);
+    assertEquals(1.0, root.selfTimeMs(), 0.001);
+  }
+
   /** MySQL writes a count from a million on with an exponent, also of loops. */
   @Test
   void aTreeLineReadsLoopsWrittenWithAnExponent() {
@@ -789,6 +814,24 @@ class ExplainTest {
     var root = Explain.parse(List.of(List.of(union))).orElseThrow().root();
     assertEquals("Table scan", root.operation());
     assertEquals("<union temporary>", root.relation());
+
+    // A comma ends a name only where MySQL puts what follows it, and an "on" in a condition is no
+    // relation's.
+    var commas = """
+        -> Left hash join (b.id = a.id), extra conditions: (concat(a.s,b.s) like '% on %, off %')  (cost=1.2 rows=2)
+            -> Table scan on orders, archived  (cost=0.45 rows=2)
+            -> Hash
+                -> Index range scan on b using idx over (2 < s), with index condition: (b.s > 1)  (cost=0.45 rows=1)
+        """;
+    var hashJoin = Explain.parse(List.of(List.of(commas))).orElseThrow().root();
+    assertNull(hashJoin.relation());
+    assertEquals(
+        "Left hash join (b.id = a.id), extra conditions: (concat(a.s,b.s) like '% on %, off %')",
+        hashJoin.operation());
+    assertEquals("orders, archived", hashJoin.children().getFirst().relation());
+    var range = hashJoin.children().get(1).children().getFirst();
+    assertEquals("b", range.relation());
+    assertEquals("using idx over (2 < s), with index condition: (b.s > 1)", range.detail());
   }
 
   /** "Hash" has no cost of its own: it costs what it heads, so the shares add up to the whole. */
@@ -809,6 +852,30 @@ class ExplainTest {
     assertEquals(6.5, join.selfCost(), 0.001);
     assertEquals(1.0, join.selfTimeMs(), 0.001);
     assertEquals(1.0, costShares(join), 0.001);
+  }
+
+  /** An operator that writes no figures, as an aggregate into a temporary table, takes none. */
+  @Test
+  void anOperatorWithoutFiguresTakesNoneOfItsInput() {
+    // MySQL's group_by.result, and an analysis of an INSERT as explain_tree.result has it.
+    var tree = """
+        -> Table scan on <temporary>
+            -> Aggregate using temporary table
+                -> Nested loop inner join  (cost=2.05 rows=4)
+                    -> Filter: (t1.userID is not null)  (cost=0.65 rows=4)
+                        -> Table scan on t1  (cost=0.65 rows=4)
+                    -> Single-row covering index lookup on t2 using PRIMARY (userID = t1.userID)  (cost=0.275 rows=1)
+        """;
+    var scan = Explain.parse(List.of(List.of(tree))).orElseThrow().root();
+    assertNull(scan.totalCost());
+    assertNull(scan.planRows());
+    assertNull(scan.children().getFirst().totalCost());
+    var insert = """
+        -> Insert into t1
+            -> Limit: 2 row(s)  (actual time=0.1..0.2 rows=2 loops=1)
+                -> Table scan on t1  (cost=1.15 rows=9) (actual time=0.01..0.05 rows=9 loops=1)
+        """;
+    assertNull(Explain.parse(List.of(List.of(insert))).orElseThrow().root().actualTimeMs());
   }
 
   private static double costShares(Explain.Node node) {

@@ -78,7 +78,15 @@ final class ExplainParsers {
   private static final Pattern TREE_RELATION =
       Pattern.compile("on\\s++([^\\s('].*+)", Pattern.DOTALL);
   // What MySQL puts after a name, which it writes unquoted, so that the name ends where it begins.
-  private static final Pattern AFTER_NAME = Pattern.compile(",\\s|\\s(?:using|over|in)\\s|\\s\\(");
+  private static final Pattern AFTER_NAME =
+      Pattern.compile(",\\s(?:with|activating|child)\\s|\\s(?:using|over|in)\\s|\\s\\(");
+  // Where a condition may begin, whose text may hold an "on" of its own.
+  private static final Pattern CONDITION = Pattern.compile("[(']");
+  // MySQL 8.0's note after a line's figures, as "[other sub-iterators not shown]".
+  private static final Pattern TREE_NOTE = Pattern.compile("\\s*+\\[[^\\[\\]]*+\\]$");
+  // The lines MySQL writes above an input as its heading, with no figures of their own.
+  private static final Pattern HEADING =
+      Pattern.compile("Hash|Batch input rows|Select #\\d++ \\(subquery in .*\\)");
 
   private ExplainParsers() {}
 
@@ -944,10 +952,13 @@ final class ExplainParsers {
       this.actual = actual;
     }
 
-    // A line of no figures of its own over one other, as "-> Hash", heads it and has its figures,
-    // as a heading of version 2's JSON, so that its parent's own share leaves out what is below.
+    // A heading of no figures of its own over one line, as "-> Hash", has that line's figures, as
+    // a heading of version 2's JSON, so that its parent's own share leaves out what is below.
     private boolean heading() {
-      return cost.equals(TreeCost.NONE) && actual.equals(TreeActual.NONE) && children.size() == 1;
+      return cost.equals(TreeCost.NONE)
+          && actual.equals(TreeActual.NONE)
+          && children.size() == 1
+          && HEADING.matcher(label.operation()).matches();
     }
 
     private TreeCost estimate() {
@@ -996,6 +1007,12 @@ final class ExplainParsers {
 
   private static MutableTreeNode parseTreeLine(String body) {
     var desc = body;
+    var note = "";
+    var noted = TREE_NOTE.matcher(desc);
+    if (noted.find()) {
+      note = noted.group();
+      desc = desc.substring(0, noted.start());
+    }
     var actual = TreeActual.NONE;
     var actualMatcher = TREE_ACTUAL.matcher(desc);
     if (actualMatcher.find()) {
@@ -1011,7 +1028,7 @@ final class ExplainParsers {
       cost = treeCost(costMatcher);
       desc = without(desc, costMatcher);
     }
-    return new MutableTreeNode(treeLabel(desc), cost, actual);
+    return new MutableTreeNode(treeLabel(desc + note), cost, actual);
   }
 
   // The text without what the matcher found.
@@ -1075,10 +1092,14 @@ final class ExplainParsers {
     return after.find() ? after.start() : named.length();
   }
 
-  // The first "on <name>" after white space, or null.
+  // The first "on <name>" after white space and before any condition, or null.
   private static Matcher relation(String desc) {
     var matcher = TREE_RELATION.matcher(desc);
-    for (int at = desc.indexOf("on", 1); at > 0; at = desc.indexOf("on", at + 1)) {
+    var condition = CONDITION.matcher(desc);
+    int conditions = condition.find() ? condition.start() : desc.length();
+    for (int at = desc.indexOf("on", 1);
+        at > 0 && at < conditions;
+        at = desc.indexOf("on", at + 1)) {
       if (Character.isWhitespace(desc.charAt(at - 1))
           && matcher.region(at, desc.length()).matches()) {
         return matcher;
