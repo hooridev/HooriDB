@@ -192,6 +192,11 @@ final class SettingsWindow {
     }
   }
 
+  /** The Drivers page while it is open or deletes, or null; the taskbar shows its downloads. */
+  DriversPanel drivers() {
+    return drivers;
+  }
+
   /** Whether a driver deletion is currently running inside the Drivers page. */
   boolean deletingDriver() {
     return drivers != null && drivers.deleting();

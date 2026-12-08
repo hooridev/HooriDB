@@ -1,0 +1,201 @@
+{
+  "explainVersion": "2",
+  "queryPlanner": {
+    "namespace": "hoori.orders",
+    "parsedQuery": {
+      "customer": {
+        "$eq": 2
+      }
+    },
+    "indexFilterSet": false,
+    "queryHash": "AC42FA47",
+    "planCacheShapeHash": "AC42FA47",
+    "planCacheKey": "CFAEBDB1",
+    "optimizationTimeMillis": 0,
+    "optimizedPipeline": true,
+    "maxIndexedOrSolutionsReached": false,
+    "maxIndexedAndSolutionsReached": false,
+    "maxScansToExplodeReached": false,
+    "prunedSimilarIndexes": false,
+    "winningPlan": {
+      "isCached": false,
+      "queryPlan": {
+        "stage": "GROUP",
+        "planNodeId": 4,
+        "inputStage": {
+          "stage": "FETCH",
+          "planNodeId": 2,
+          "nss": "hoori.orders",
+          "inputStage": {
+            "stage": "IXSCAN",
+            "planNodeId": 1,
+            "nss": "hoori.orders",
+            "keyPattern": {
+              "customer": 1
+            },
+            "indexName": "customer_1",
+            "isMultiKey": false,
+            "multiKeyPaths": {
+              "customer": []
+            },
+            "isUnique": false,
+            "isSparse": false,
+            "isPartial": false,
+            "indexVersion": 2,
+            "direction": "forward",
+            "indexBounds": {
+              "customer": [
+                "[2, 2]"
+              ]
+            }
+          }
+        }
+      },
+      "slotBasedPlan": {
+        "slots": "$$RESULT=s12 env: { s5 = {\"customer\" : 1} }",
+        "stages": "[4] project [s12 = newBsonObj(\"_id\", s11, \"n\", s9)] \n[4] group [s11] [s9 = _internalCount::accumulate(s9, 1)] spillSlots[s10] mergingExprs[_internalCount::merge(s10)] \n[4] project [s11 = (s8 ?: null)] \n[2] fetch s1 = seek, s6 = result, s7 = recordId, s4 = inSnapshotId, s2 = inIndexIdent, s3 = inIndexKey, s5 = inIndexKeyPattern [s8 = paid] @\"31a4f63d-0971-4a94-be02-1613816b6986\" \n[1] ixseek seekKeyLow = KS(2B0401) seekKeyHigh = KS(2B04FE) [s3 = indexKey, s1 = recordId, s4 = snapshotId, s2 = indexIdent] [] @\"31a4f63d-0971-4a94-be02-1613816b6986\" @\"customer_1\" forward "
+      }
+    },
+    "rejectedPlans": []
+  },
+  "executionStats": {
+    "executionSuccess": true,
+    "nReturned": 2,
+    "executionTimeMillis": 0,
+    "totalKeysExamined": 84,
+    "totalDocsExamined": 84,
+    "executionStages": {
+      "stage": "project",
+      "planNodeId": 4,
+      "nReturned": 2,
+      "executionTimeMillisEstimate": 0,
+      "opens": 1,
+      "closes": 1,
+      "saveState": 0,
+      "restoreState": 0,
+      "isEOF": 1,
+      "projections": {
+        "12": "newBsonObj(\"_id\", s11, \"n\", s9) "
+      },
+      "inputStage": {
+        "stage": "group",
+        "planNodeId": 4,
+        "nReturned": 2,
+        "executionTimeMillisEstimate": 0,
+        "opens": 1,
+        "closes": 1,
+        "saveState": 0,
+        "restoreState": 0,
+        "isEOF": 1,
+        "groupBySlots": [
+          11
+        ],
+        "expressions": {
+          "9": "_internalCount::accumulate(s9, 1) ",
+          "initExprs": {
+            "9": null,
+            "mergingExprs": {
+              "10": "_internalCount::merge(s10) "
+            }
+          }
+        },
+        "usedDisk": false,
+        "spills": 0,
+        "spilledBytes": 0,
+        "spilledRecords": 0,
+        "spilledDataStorageSize": 0,
+        "peakTrackedMemBytes": 100,
+        "inputStage": {
+          "stage": "project",
+          "planNodeId": 4,
+          "nReturned": 84,
+          "executionTimeMillisEstimate": 0,
+          "opens": 1,
+          "closes": 1,
+          "saveState": 0,
+          "restoreState": 0,
+          "isEOF": 1,
+          "projections": {
+            "11": "(s8 ?: null) "
+          },
+          "inputStage": {
+            "stage": "fetch",
+            "planNodeId": 2,
+            "nReturned": 84,
+            "executionTimeMillisEstimate": 0,
+            "opens": 1,
+            "closes": 1,
+            "saveState": 0,
+            "restoreState": 0,
+            "isEOF": 1,
+            "numReads": 84,
+            "inputStage": {
+              "stage": "ixseek",
+              "planNodeId": 1,
+              "nReturned": 84,
+              "executionTimeMillisEstimate": 0,
+              "opens": 1,
+              "closes": 1,
+              "saveState": 0,
+              "restoreState": 0,
+              "isEOF": 1,
+              "indexName": "customer_1",
+              "keysExamined": 84,
+              "seeks": 1,
+              "numReads": 85,
+              "indexKeySlot": 3,
+              "recordIdSlot": 1,
+              "snapshotIdSlot": 4,
+              "indexIdentSlot": 2,
+              "outputSlots": [],
+              "indexKeysToInclude": "00000000000000000000000000000000",
+              "seekKeyLow": "KS(2B0401) ",
+              "seekKeyHigh": "KS(2B04FE) "
+            }
+          }
+        }
+      }
+    }
+  },
+  "queryShapeHash": "79657F84ADEA2F77C77B398E584CE77637045264FA743E8F0336267BDA4026D2",
+  "peakTrackedMemBytes": 100,
+  "command": {
+    "aggregate": "orders",
+    "pipeline": [
+      {
+        "$match": {
+          "customer": 2
+        }
+      },
+      {
+        "$group": {
+          "_id": "$paid",
+          "n": {
+            "$sum": 1
+          }
+        }
+      }
+    ],
+    "cursor": {},
+    "$db": "hoori"
+  },
+  "serverInfo": {
+    "host": "localhost",
+    "port": 27017,
+    "version": "8.3.17",
+    "gitVersion": "0e98d1f48d12e4364176246ea81ff9583c48739b"
+  },
+  "serverParameters": {
+    "internalQueryFacetBufferSizeBytes": 104857600,
+    "internalDocumentSourceGroupMaxMemoryBytes": 104857600,
+    "internalQueryMaxBlockingSortMemoryUsageBytes": 104857600,
+    "internalDocumentSourceSetWindowFieldsMaxMemoryBytes": 104857600,
+    "internalQueryFacetMaxOutputDocSizeBytes": 104857600,
+    "internalLookupStageIntermediateDocumentMaxSizeBytes": 104857600,
+    "internalQueryProhibitBlockingMergeOnMongoS": 0,
+    "internalQueryMaxAddToSetBytes": 104857600,
+    "internalQueryFrameworkControl": "trySbeRestricted",
+    "internalQueryPlannerIgnoreIndexWithCollationForRegex": 1
+  },
+  "ok": 1
+}

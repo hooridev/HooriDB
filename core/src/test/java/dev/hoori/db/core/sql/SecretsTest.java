@@ -46,6 +46,11 @@ class SecretsTest {
     // A backslash escapes with standard_conforming_strings off: masked either way.
     assertEquals(
         "ALTER ROLE app PASSWORD " + MASK, Secrets.masked("ALTER ROLE app PASSWORD 'a\\'b'", pg));
+    // A number where the password stands, which the server refuses unquoted, but no other.
+    assertEquals(
+        "ALTER ROLE app PASSWORD " + MASK, Secrets.masked("ALTER ROLE app PASSWORD 12345", pg));
+    var limit = "SELECT password FROM t LIMIT 10";
+    assertSame(limit, Secrets.masked(limit, pg));
   }
 
   @Test

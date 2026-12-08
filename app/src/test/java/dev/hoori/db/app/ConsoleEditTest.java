@@ -44,6 +44,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 class ConsoleEditTest {
 
   private static final String CUSTOMERS_PATH = PG + "/shop.public.customers";
+  private static final String NOON = "2026-01-15 12:00:00";
   private static final String WRITE_CUSTOMERS = "write " + CUSTOMERS_PATH;
   private static final String SELECT_CUSTOMERS =
       "SELECT id, name, email FROM customers WHERE id <= 2";
@@ -87,9 +88,12 @@ class ConsoleEditTest {
     return new FakeServers.Answer(List.of(new Result.Rows(fields, 0, rows)), List.of());
   }
 
+  // The toast of the connection that the first run opened lies over the edit bar till it goes.
+  static final String TOAST_GONE = "advance 5\nframe\nadvance 1\nframe\n";
+
   private App<State> openCustomers() throws Exception {
     var app = k.console(SHOP);
-    c.run(app, type(SELECT_CUSTOMERS) + RUN + SETTLE);
+    c.run(app, type(SELECT_CUSTOMERS) + RUN + SETTLE + TOAST_GONE);
     return app;
   }
 
@@ -293,7 +297,7 @@ class ConsoleEditTest {
   @Test
   void manualModeAsksTransactionQuestionBeforeDmlPreviewAndKeepsChanges() throws Exception {
     var app = k.console(SHOP);
-    c.run(app, MANUAL + type(SELECT_CUSTOMERS) + RUN + SETTLE);
+    c.run(app, MANUAL + type(SELECT_CUSTOMERS) + RUN + SETTLE + TOAST_GONE);
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
 
     // Commit… first asks the transaction question, without discarding edits.
@@ -432,7 +436,7 @@ class ConsoleEditTest {
     assertTrue(app.state().catalog.connected(SHOP.id()));
     String again = c.tree("again");
     assertTrue(line(again, "#edit-status").contains(ResultEdits.CONNECTION_CHANGED), again);
-    assertTrue(line(again, "#commit-changes").contains("disabled"), again);
+    assertFalse(again.contains("#commit-changes"), again);
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
     assertEquals(0, k.tab(app).pendingChanges(false));
     assertEquals(0, writeCount());
@@ -459,14 +463,20 @@ class ConsoleEditTest {
     assertFalse(Cells.parse(field, column, "2026-03-08 02:30:00", null, york).valid());
     assertFalse(Cells.parse(field, column, "2026-11-01 01:30:00", null, york).valid());
     // A time without an offset is staged with the one it has now, so another zone keeps it.
-    var parsed = Cells.parse(field, column, "2026-01-15 12:00:00", null, york);
-    var staged = ResultEdits.staged(field, parsed.value(), null, "2026-01-15 12:00:00", york);
+    var parsed = Cells.parse(field, column, NOON, null, york);
+    var staged =
+        ResultEdits.staged(field, parsed.value(), null, NOON, new Cells.Moments(york, false));
     var again = Cells.parse(field, column, staged, null, java.time.ZoneOffset.UTC);
     assertEquals(parsed.value(), again.value(), staged);
     // With the offset's minutes, which the grid's editor takes back (rethinkj/ui#510).
     assertEquals("2026-01-15 12:00:00-05:00", staged);
-    var utc = ResultEdits.staged(field, parsed.value(), null, "x", java.time.ZoneOffset.UTC);
+    var utc = ResultEdits.staged(
+        field, parsed.value(), null, "x", new Cells.Moments(java.time.ZoneOffset.UTC, false));
     assertEquals("2026-01-15 17:00:00+00:00", utc);
+    // In database time too, as the server gave no text of it.
+    assertEquals(
+        staged,
+        ResultEdits.staged(field, parsed.value(), null, NOON, new Cells.Moments(york, true)));
   }
 
   @Test
@@ -477,11 +487,16 @@ class ConsoleEditTest {
     // 12:00 in New York, as a server in +05:30 wrote it.
     var read = java.time.OffsetDateTime.of(
         2026, 1, 15, 22, 30, 0, 0, java.time.ZoneOffset.ofHoursMinutes(5, 30));
-    var parsed = Cells.parse(field, column, "2026-01-15 12:00:00", read, york);
+    var parsed = Cells.parse(field, column, NOON, read, york);
     assertSame(read, parsed.value());
+    var local = new Cells.Moments(york, false);
     assertEquals(
-        Cells.cell(read, york),
-        ResultEdits.staged(field, parsed.value(), read, "2026-01-15 12:00:00", york));
+        Cells.cell(read, local), ResultEdits.staged(field, parsed.value(), read, NOON, local));
+    // In database time, as the cell shows it: the server's text.
+    var database = new Cells.Moments(york, true);
+    assertEquals(
+        "2026-01-15 22:30:00+05:30",
+        ResultEdits.staged(field, parsed.value(), read, NOON, database));
     // Another moment is one of its own.
     var other = Cells.parse(field, column, "2026-01-15 12:00:01", read, york);
     assertFalse(read.isEqual((java.time.OffsetDateTime) other.value()));
@@ -510,7 +525,7 @@ class ConsoleEditTest {
           List.of(new Result.Rows(rows.fields(), 0, List.of(first, first))), List.of());
     });
     var app = k.console(SHOP);
-    c.run(app, type(twice) + RUN + SETTLE);
+    c.run(app, type(twice) + RUN + SETTLE + TOAST_GONE);
     c.run(
         app,
         "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n"
@@ -633,8 +648,9 @@ class ConsoleEditTest {
   }
 
   /**
-   * In a narrow editable result footer, feedback texts give way before the status line, which shows
-   * them on hover, while the edit controls and Pin stay inside the card.
+   * In a narrow editable result footer, with nothing to commit and so no edit actions, the status
+   * line and the feedback both keep room, the status line showing the feedback on hover too, and
+   * Pin stays inside the card.
    */
   @ParameterizedTest
   @ValueSource(ints = {0, 400})
@@ -664,10 +680,9 @@ class ConsoleEditTest {
             + "press #cell-0-1\nframe\nsnap narrow-edit\n");
     String tree = c.tree("narrow-edit");
     assertTrue(line(tree, "#edit-status").contains("expression"), tree);
-    float statusWidth = widthOf(tree, "#result-status ");
-    assertEquals(0, widthOf(tree, "#edit-status "), tree);
-    assertTrue(
-        sidebar > 0 ? statusWidth > 0 : statusWidth >= 80, "status=" + statusWidth + "\n" + tree);
+    assertFalse(tree.contains("#commit-changes"), tree);
+    assertTrue(widthOf(tree, "#result-status ") >= 80, tree);
+    assertTrue(widthOf(tree, "#edit-status ") >= 60, tree);
     assertTrue(TableTabTest.end(tree, "#pin ") <= TableTabTest.end(tree, "#grid "), tree);
     c.run(app, "move #result-status\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
     String tip = c.tree("tip");

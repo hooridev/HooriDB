@@ -9,10 +9,8 @@ import com.rethinkj.ui.El;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Dialog;
-import com.rethinkj.ui.kit.Form;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Prop;
-import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
 import java.util.List;
 import java.util.UUID;
@@ -87,22 +85,17 @@ final class FolderDialog {
   }
 
   private El naming(State s, Runnable close) {
-    Theme t = Theme.CURRENT.get();
     boolean create = kind == Kind.CREATE;
     Runnable done = null;
     if (!name.isBlank()) {
       done = create ? () -> s.createFolder(folder, name) : () -> s.renameFolder(folder, name);
     }
-    El ok = button(PRIMARY, create ? "Create" : "Rename", done);
-    El field =
-        TextField.textField(Prop.of(() -> name, v -> name = v)).key("name").wFull();
-    return Dialog.dialog(
+    return Dialog.prompt(
         create ? "New folder" : "Rename folder",
-        col()
-            .w(t.size().field())
-            .child(Form.form(Form.Labels.ABOVE, Form.field("Name", field).required())),
-        List.of(button(SECONDARY, "Cancel", close), ok),
-        ok,
+        "Name",
+        Prop.of(() -> name, v -> name = v),
+        create ? "Create" : "Rename",
+        done,
         close);
   }
 

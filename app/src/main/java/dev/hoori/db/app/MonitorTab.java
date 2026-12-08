@@ -24,7 +24,6 @@ import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Select;
 import com.rethinkj.ui.kit.Symbol;
-import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.connect.ConnectionException;
@@ -136,8 +135,7 @@ final class MonitorTab implements Tab {
   Optional<List<Block>> blocks; // null until read; empty where the server does not tell
   private final Map<View, Instant> updated = new EnumMap<>(View.class); // the last read of each
   private final Set<View> denied = EnumSet.noneOf(View.class); // refused: read only by hand
-  private final Map<View, String> searches = new EnumMap<>(View.class);
-  private final Map<View, MonitorGrids.Widths> widths = new EnumMap<>(View.class);
+  private final Map<View, MonitorGrids.GridState> grids = new EnumMap<>(View.class);
   Lane.Asked reading; // the read under way, or null
   private boolean loud; // whether the read under way shows that it is busy
   private int reads; // counts the reads, so that the timer of one before does nothing
@@ -321,36 +319,12 @@ final class MonitorTab implements Tab {
     for (var session : read) {
       shown.add(session.withStatement(Credentials.without(session.statement(), password)));
     }
-    // Several sessions selected, none of which is acted on, are let go where any of them is gone.
-    var several = rows(selection, sessions.size());
-    if (several != null && several.size() > 1) {
-      var was = several.stream().map(sessions::get).map(x -> x.id() + "\n" + x.started());
-      var now = shown.stream().map(x -> x.id() + "\n" + x.started()).toList();
-      if (!was.allMatch(now::contains)) {
-        selection.clear();
-      }
-    }
+    var before = shownSessions(s.theme);
+    var several = rows(selection, before.size());
     sessions = List.copyOf(shown);
     listed = true;
-    // The same session, by its id and its start, as a server may give the id to another.
-    int at = indexOf(selected);
-    if (at >= 0 && selectedStart != null && !sessions.get(at).started().equals(selectedStart)) {
-      at = -1;
-    }
-    if (at >= 0) {
-      selectedStart = sessions.get(at).started();
-      // The grid follows the selected row by its key; one gone to before it was read is put there.
-      if (selection.isEmpty()) {
-        selection.select(at, Math.max(0, selection.column()));
-      }
-    } else if (selected != null) {
-      if (went) {
-        say(s, "Session " + selected + " has ended or is not among the sessions this user can see");
-      }
-      selected = null;
-      selectedStart = null;
-      selection.clear();
-    }
+    keepSelection(
+        s, several == null ? List.of() : several.stream().map(before::get).toList());
     went = false;
     if (asked != null) {
       var why = changed(asked);
@@ -382,20 +356,64 @@ final class MonitorTab implements Tab {
     int at = indexOf(was.id());
     var now = at < 0 ? null : sessions.get(at);
     if (now == null || !now.started().equals(was.started())) {
-      return "Session " + was.id() + " has ended";
+      return SESSION + was.id() + " has ended";
     }
     if (asked.action() != Action.CANCEL) {
       return null;
     }
     if (!now.cancellable()) {
-      return "Session " + was.id() + " runs nothing now";
+      return SESSION + was.id() + " runs nothing now";
     }
     if (!now.runsAsRead(was)
         || !now.statement().equals(was.statement())
         || !now.digest().equals(was.digest())) {
-      return "Session " + was.id() + " runs something else now";
+      return SESSION + was.id() + " runs something else now";
     }
     return null;
+  }
+
+  /**
+   * Keeps the selection on the sessions it held, as the grid shows them now. Several, none of which
+   * is acted on, are let go where any of them is gone; one is let go where it is gone or a filter
+   * hides it now, as the grid would move the selection to another, on which Cancel and End would
+   * act. One gone to from the locks is selected, the filters that would hide it let go.
+   */
+  private void keepSelection(State s, List<ServerSession> was) {
+    var now = shownSessions(s.theme).stream().map(MonitorGrids::key).toList();
+    if (was.size() > 1 && !was.stream().map(MonitorGrids::key).allMatch(now::contains)) {
+      selection.clear();
+    }
+    // The same session, by its id and its start, as a server may give the id to another.
+    int at = indexOf(selected);
+    if (at >= 0 && selectedStart != null && !sessions.get(at).started().equals(selectedStart)) {
+      at = -1;
+    }
+    if (at >= 0 && !went && !now.contains(MonitorGrids.key(sessions.get(at)))) {
+      at = -1;
+    }
+    if (at >= 0) {
+      selectedStart = sessions.get(at).started();
+      if (went || selection.isEmpty()) {
+        select(s, sessions.get(at));
+      }
+    } else if (selected != null) {
+      if (went) {
+        say(s, SESSION + selected + " has ended or is not among the sessions this user can see");
+      }
+      selected = null;
+      selectedStart = null;
+      selection.clear();
+    }
+  }
+
+  /** Selects the session, as read last, where the grid shows it; filters that hide it go. */
+  private void select(State s, ServerSession session) {
+    int row = shownSessions(s.theme).indexOf(session);
+    if (row < 0) {
+      grid(View.SESSIONS).filters = List.of();
+      row = shownSessions(s.theme).indexOf(session);
+    }
+    selection.select(row, Math.max(0, selection.column()));
   }
 
   private int indexOf(String session) {
@@ -494,16 +512,11 @@ final class MonitorTab implements Tab {
     int at = indexOf(session);
     selectedStart = at < 0 ? null : sessions.get(at).started();
     if (at >= 0) {
-      selection.select(at, 0);
+      select(s, sessions.get(at));
     } else {
       selection.clear();
     }
     show(s, View.SESSIONS);
-  }
-
-  /** What is searched for in the view. */
-  String search(View of) {
-    return searches.getOrDefault(of, "");
   }
 
   private static String detail(Exception error) {
@@ -638,8 +651,8 @@ final class MonitorTab implements Tab {
               found
                   ? what.action().requested + " requested for session " + session.id()
                   : what.action() == Action.CANCEL
-                      ? "Session " + session.id() + " had ended or runs something else now"
-                      : "Session " + session.id() + " had ended already");
+                      ? SESSION + session.id() + " had ended or runs something else now"
+                      : SESSION + session.id() + " had ended already");
           read(s, false);
         },
         error -> {
@@ -754,13 +767,6 @@ final class MonitorTab implements Tab {
         .key("view")
         .label("Show"));
     actions.add(Card.spacer());
-    if (view == View.VARIABLES || view == View.STATUS) {
-      var of = view;
-      actions.add(TextField.searchField(search(of), "Search", v -> searches.put(of, v))
-          .key("search")
-          .label("Search " + of.what)
-          .w(8 * t.size().control()));
-    }
     if (view == View.SESSIONS) {
       actions.add(action(Action.CANCEL, Symbol.DISMISS_CIRCLE).key("cancel-statement"));
       actions.add(action(Action.END, Symbol.PROHIBITED).key("end-session"));
@@ -801,7 +807,7 @@ final class MonitorTab implements Tab {
     } else {
       content.child(col().grow(1).key("nothing"));
     }
-    El count = Label.label(Label.Variant.MUTED, count()).key("count").ellipsis();
+    El count = Label.label(Label.Variant.MUTED, count(t)).key("count").ellipsis();
     return content.child(Card.footer(count, footer(s, t)).key("footer"));
   }
 
@@ -879,16 +885,16 @@ final class MonitorTab implements Tab {
   }
 
   /** How many the view shows, as "4 sessions" or "12 of 312 variables". */
-  private String count() {
+  private String count(Theme t) {
     if (!updated.containsKey(view)) {
       return "";
     }
     return switch (view) {
-      case SESSIONS -> count(sessions.size(), sessions.size(), "session", "sessions");
-      case VARIABLES -> count(shownVariables().size(), variables.size(), "variable", "variables");
-      case STATUS -> count(shownCounters().size(), counters.size(), "counter", "counters");
+      case SESSIONS -> count(shownSessions(t).size(), sessions.size(), "session", "sessions");
+      case VARIABLES -> count(shownVariables(t).size(), variables.size(), "variable", "variables");
+      case STATUS -> count(shownCounters(t).size(), counters.size(), "counter", "counters");
       case LOCKS ->
-        blocks.isEmpty() ? "" : count(blocks.get().size(), blocks.get().size(), "wait", "waits");
+        blocks.isEmpty() ? "" : count(shownBlocks(t).size(), blocks.get().size(), "wait", "waits");
     };
   }
 
@@ -897,37 +903,48 @@ final class MonitorTab implements Tab {
     return of + String.format(Locale.ROOT, "%,d %s", all, all == 1 ? one : many);
   }
 
-  private List<ServerVariable> shownVariables() {
-    return MonitorGrids.found(
-        variables, search(View.VARIABLES), v -> v.name() + " " + v.value() + " " + v.source());
+  // What each grid shows: the rows its filters keep, in the order of its sort keys.
+
+  private List<ServerSession> shownSessions(Theme t) {
+    var grid = grid(View.SESSIONS);
+    return grid.arranged(sessions, table -> MonitorGrids.sessionColumns(table, grid, t));
   }
 
-  private List<Counter> shownCounters() {
-    return MonitorGrids.found(
-        counters,
-        search(View.STATUS),
-        c -> c.name() + " " + c.value() + " " + MonitorGrids.grouped(c.value()));
+  private List<ServerVariable> shownVariables(Theme t) {
+    var grid = grid(View.VARIABLES);
+    return grid.arranged(variables, table -> MonitorGrids.variableColumns(table, grid, t));
   }
 
-  private MonitorGrids.Widths widths(View of) {
-    return widths.computeIfAbsent(of, v -> new MonitorGrids.Widths());
+  private List<Counter> shownCounters(Theme t) {
+    var grid = grid(View.STATUS);
+    return grid.arranged(counters, table -> MonitorGrids.counterColumns(table, grid, t));
+  }
+
+  private List<Block> shownBlocks(Theme t) {
+    var grid = grid(View.LOCKS);
+    return grid.arranged(blocks.orElseThrow(), table -> MonitorGrids.lockColumns(table, grid, t));
+  }
+
+  private MonitorGrids.GridState grid(View of) {
+    return grids.computeIfAbsent(of, v -> new MonitorGrids.GridState());
   }
 
   /** The view as read. */
   private El shown(State s, App<State> app) {
+    Theme t = Theme.CURRENT.get();
     var of = view;
     return switch (of) {
-      case SESSIONS ->
-        MonitorGrids.sessions(
-            List.copyOf(sessions),
-            widths(of),
+      case SESSIONS -> {
+        var shown = shownSessions(t);
+        yield MonitorGrids.sessions(
+            shown,
+            grid(of),
             selection,
             () -> {
               // The one row the selection holds, which a read keeps by its id and start.
-              var rows = rows(selection, sessions.size());
-              var at = rows != null && rows.size() == 1
-                  ? sessions.get(rows.iterator().next())
-                  : null;
+              var rows = rows(selection, shown.size());
+              var at =
+                  rows != null && rows.size() == 1 ? shown.get(rows.iterator().next()) : null;
               selected = at == null ? null : at.id();
               selectedStart = at == null ? null : at.started();
               went = false;
@@ -935,9 +952,9 @@ final class MonitorTab implements Tab {
             menu,
             menuItems(s),
             app);
-      case VARIABLES ->
-        MonitorGrids.variables(shownVariables(), widths(of), variableSelection, app);
-      case STATUS -> MonitorGrids.status(shownCounters(), widths(of), statusSelection, app);
+      }
+      case VARIABLES -> MonitorGrids.variables(shownVariables(t), grid(of), variableSelection, app);
+      case STATUS -> MonitorGrids.status(shownCounters(t), grid(of), statusSelection, app);
       case LOCKS -> {
         if (blocks.isEmpty()) {
           yield EmptyState.emptyState(
@@ -956,10 +973,10 @@ final class MonitorTab implements Tab {
                   null)
               .key("no-locks");
         }
-        var shown = blocks.get();
+        var shown = shownBlocks(t);
         yield MonitorGrids.locks(
             shown,
-            widths(of),
+            grid(of),
             lockSelection,
             row -> goTo(s, shown.get(row).blocking()),
             lockMenu,
@@ -1040,7 +1057,8 @@ final class MonitorTab implements Tab {
       return null;
     }
     var session = what.session();
-    var who = "Session " + session.id()
+    var who = SESSION
+        + session.id()
         + (session.user().isEmpty() ? "" : " of " + session.user())
         + (session.client().isEmpty() ? "" : ", from " + session.client());
     var text = switch (what.action()) {
@@ -1079,6 +1097,8 @@ final class MonitorTab implements Tab {
   }
 
   static final int BRIEF = 400;
+
+  private static final String SESSION = "Session ";
 
   /** The sessions' context menu, of the one session chosen. */
   private List<Menu.Item> menuItems(State s) {

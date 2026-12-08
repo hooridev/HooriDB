@@ -1191,8 +1191,8 @@ final class SyncTab implements Tab {
       var kind = compared.fields().size() > pair.source()
           ? compared.fields().get(pair.source()).kind()
           : null;
-      columns.add(
-          Cells.column(column, kind, widths, c, row -> shown.get(row).values().get(at), s.zone));
+      columns.add(Cells.column(
+          column, kind, widths, c, row -> shown.get(row).values().get(at), Cells.Moments.of(s)));
     }
     var options = DataGrid.options()
         .select(selection)

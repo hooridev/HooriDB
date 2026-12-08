@@ -12,14 +12,19 @@ import java.util.Set;
  */
 final class StandardSql implements SyntaxDialect {
 
-  // The reserved words that PostgreSQL, MariaDB and MySQL all reserve, and those the SQL standard
-  // reserves that one of them takes as a name, such as END in CASE … END.
-  private static final Set<String> RESERVED = Words.union(shared(), Words.words("""
-      ANY ARRAY AUTHORIZATION CAST CURRENT_ROLE END LATERAL OFFSET ONLY OVER OVERLAPS SESSION_USER
-      SIMILAR SOME SYSTEM_USER USER WINDOW
-      """));
+  // Made once first asked for, from the dialects, which are initialized by then: SyntaxDialect,
+  // which holds this, is initialized with each of them.
+  private static final class Kept {
 
-  private static final Set<String> OFFERED = Words.union(RESERVED, Words.TYPED);
+    // The reserved words that PostgreSQL, MariaDB and MySQL all reserve, and those the SQL
+    // standard reserves that one of them takes as a name, such as END in CASE … END.
+    static final Set<String> RESERVED = Words.union(shared(), Words.words("""
+        ANY ARRAY AUTHORIZATION CAST CURRENT_ROLE END LATERAL OFFSET ONLY OVER OVERLAPS SESSION_USER
+        SIMILAR SOME SYSTEM_USER USER WINDOW
+        """));
+
+    static final Set<String> OFFERED = Words.union(RESERVED, Words.TYPED);
+  }
 
   private static Set<String> shared() {
     var all = new HashSet<>(PostgreSql.INSTANCE.syntax().reservedWords());
@@ -109,14 +114,20 @@ final class StandardSql implements SyntaxDialect {
     return false;
   }
 
+  // The standard leaves them to each server.
+  @Override
+  public List<String> valuesColumns(List<String> firstRow) {
+    return List.of();
+  }
+
   @Override
   public Set<String> reservedWords() {
-    return RESERVED;
+    return Kept.RESERVED;
   }
 
   @Override
   public Set<String> offeredWords() {
-    return OFFERED;
+    return Kept.OFFERED;
   }
 
   @Override

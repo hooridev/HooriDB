@@ -140,8 +140,8 @@ final class NullabilityTab implements Tab {
 
   final DataGrid.Selection tableSelection = new DataGrid.Selection(DataGrid.Mode.CELLS);
   final DataGrid.Selection resultSelection = new DataGrid.Selection(DataGrid.Mode.ROWS);
-  private final MonitorGrids.Widths tableWidths = new MonitorGrids.Widths();
-  private final MonitorGrids.Widths resultWidths = new MonitorGrids.Widths();
+  private final MonitorGrids.GridState tableWidths = new MonitorGrids.GridState();
+  private final MonitorGrids.GridState resultWidths = new MonitorGrids.GridState();
 
   private Lane lane;
   private char[] password;

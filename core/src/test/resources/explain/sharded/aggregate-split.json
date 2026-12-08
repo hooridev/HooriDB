@@ -1,0 +1,191 @@
+{
+  "mergeType": "mongos",
+  "splitPipeline": {
+    "shardsPart": [
+      {
+        "$match": {
+          "customer": {
+            "$eq": 2
+          }
+        }
+      },
+      {
+        "$group": {
+          "_id": "$paid",
+          "n": {
+            "$sum": {
+              "$const": 1
+            }
+          }
+        }
+      }
+    ],
+    "mergerPart": [
+      {
+        "$mergeCursors": {
+          "compareWholeSortKey": false,
+          "tailableMode": "normal",
+          "nss": "hoori.orders",
+          "allowPartialResults": false,
+          "recordRemoteOpWaitTime": false
+        }
+      },
+      {
+        "$group": {
+          "_id": "$$ROOT._id",
+          "n": {
+            "$sum": "$$ROOT.n"
+          },
+          "$doingMerge": true
+        }
+      }
+    ]
+  },
+  "shards": {
+    "shard-a": {
+      "host": "shard-a:27018",
+      "explainVersion": "1",
+      "stages": [
+        {
+          "$cursor": {
+            "queryPlanner": {
+              "namespace": "hoori.orders",
+              "parsedQuery": {
+                "customer": {
+                  "$eq": 2
+                }
+              },
+              "winningPlan": {
+                "stage": "PROJECTION_SIMPLE",
+                "transformBy": {
+                  "paid": 1,
+                  "_id": 0
+                },
+                "inputStage": {
+                  "stage": "SHARDING_FILTER",
+                  "inputStage": {
+                    "stage": "FETCH",
+                    "inputStage": {
+                      "stage": "IXSCAN",
+                      "keyPattern": {
+                        "customer": 1
+                      },
+                      "indexName": "customer_1",
+                      "direction": "forward",
+                      "indexBounds": {
+                        "customer": [
+                          "[2, 2]"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "rejectedPlans": []
+            },
+            "executionStats": {
+              "executionSuccess": true,
+              "nReturned": 40,
+              "executionTimeMillis": 1,
+              "totalKeysExamined": 40,
+              "totalDocsExamined": 40
+            }
+          },
+          "nReturned": 40,
+          "executionTimeMillisEstimate": 1
+        },
+        {
+          "$group": {
+            "_id": "$paid",
+            "n": {
+              "$sum": {
+                "$const": 1
+              }
+            }
+          },
+          "nReturned": 2,
+          "executionTimeMillisEstimate": 1
+        }
+      ]
+    },
+    "shard-b": {
+      "host": "shard-b:27018",
+      "explainVersion": "1",
+      "stages": [
+        {
+          "$cursor": {
+            "queryPlanner": {
+              "namespace": "hoori.orders",
+              "parsedQuery": {
+                "customer": {
+                  "$eq": 2
+                }
+              },
+              "winningPlan": {
+                "stage": "PROJECTION_SIMPLE",
+                "transformBy": {
+                  "paid": 1,
+                  "_id": 0
+                },
+                "inputStage": {
+                  "stage": "SHARDING_FILTER",
+                  "inputStage": {
+                    "stage": "COLLSCAN",
+                    "filter": {
+                      "customer": {
+                        "$eq": 2
+                      }
+                    },
+                    "direction": "forward"
+                  }
+                }
+              },
+              "rejectedPlans": []
+            },
+            "executionStats": {
+              "executionSuccess": true,
+              "nReturned": 44,
+              "executionTimeMillis": 0,
+              "totalKeysExamined": 0,
+              "totalDocsExamined": 130
+            }
+          },
+          "nReturned": 44,
+          "executionTimeMillisEstimate": 0
+        },
+        {
+          "$group": {
+            "_id": "$paid",
+            "n": {
+              "$sum": {
+                "$const": 1
+              }
+            }
+          },
+          "nReturned": 2,
+          "executionTimeMillisEstimate": 0
+        }
+      ]
+    }
+  },
+  "command": {
+    "aggregate": "orders",
+    "pipeline": [
+      {
+        "$match": {
+          "customer": 2
+        }
+      },
+      {
+        "$group": {
+          "_id": "$paid",
+          "n": {
+            "$sum": 1
+          }
+        }
+      }
+    ],
+    "cursor": {}
+  },
+  "ok": 1
+}

@@ -64,6 +64,8 @@ final class Frame {
 
   /** The sidebar's title, the tree's label, and the item that focuses it. */
   private static final String WORKSPACE = "Workspace";
+  // A launchpad card is at least this wide, for its title beside its keys; two fit in its 540.
+  private static final int WELCOME_CARD = 240;
 
   private Frame() {}
 
@@ -89,7 +91,6 @@ final class Frame {
     boolean modal = before || confirmation != null;
     closePalette(s, main, modal);
     List<Menu.Item> menus = menus(s, main, modal);
-    El catalog = catalog(s, modal).key("catalog").label("Catalog");
     El tabs = tabs(s, main, s.app, modal).key("tabs");
     El root = col()
         .wFull()
@@ -110,9 +111,9 @@ final class Frame {
             .child(rail(s, modal))
             .child(s.statements
                 .panel
-                .around(s, sidebar(s, catalog, tabs))
+                .around(s, sidebar(s, modal, tabs))
                 .grow(1)
-                .padding(0, t.space().m(), t.space().m(), 0)))
+                .margin(0, t.space().m(), t.space().m(), 0)))
         .child(StatusBar.statusBar(
             Arrays.asList(
                 connections(s),
@@ -125,6 +126,7 @@ final class Frame {
                 StatusBar.item(null, s.version, modal ? null : () -> s.dialogs.about = true)
                     .key("version"))));
     closeOnRequest(s);
+    Taskbar.show(s);
     if (s.dialogs.dialog != null) {
       root.overlay(s.dialogs.dialog.view(s)).overlay(s.dialogs.dialog.question(s));
     }
@@ -364,11 +366,13 @@ final class Frame {
             .wrapText()
             .textAlign(Style.Align.CENTER));
 
+    // Two cards a line where they fit, else one a line, so a narrow pane cuts no label.
     El grid = col()
         .wFull()
         .gap(t.space().m())
         .child(row()
             .wFull()
+            .wrap()
             .gap(t.space().m())
             .child(welcomeAction(
                 t,
@@ -386,6 +390,7 @@ final class Frame {
                 free ? palette::open : null)))
         .child(row()
             .wFull()
+            .wrap()
             .gap(t.space().m())
             .child(welcomeAction(
                 t,
@@ -403,19 +408,23 @@ final class Frame {
                 free && !s.guard.exiting() ? () -> SettingsWindow.open(s) : null)));
 
     El inner =
-        col().w(540).align(Style.Align.CENTER).gap(t.space().xl()).child(hero).child(grid);
+        col().wFull().align(Style.Align.CENTER).gap(t.space().xl()).child(hero).child(grid);
+    inner.style().maxWidth = Len.px(540);
 
     if (!s.profiles.isEmpty()) {
       inner.child(quickConsole(s, group, free));
     }
 
     int glow = Colors.alpha(HooriDb.COLOR, 0.08f);
+    // Centered in the pane, at least as high as it, and scrolled where the pane is lower.
+    El page = col().wFull().center().padding(t.space().xxl()).child(inner);
+    page.style().minHeight = Len.percent(1);
     return col()
         .role("status")
         .label("No tabs open")
         .grow(1)
-        .center()
-        .padding(t.space().xxl())
+        .minSize(0, 0)
+        .scroll()
         .background(Background.radial(
             Len.percent(0.5f),
             Len.percent(0.32f),
@@ -423,13 +432,13 @@ final class Frame {
             Len.px(200),
             glow,
             Colors.alpha(HooriDb.COLOR, 0)))
-        .child(inner);
+        .child(page);
   }
 
   /** Launchers of a console on each of the first saved connections. */
   private static El quickConsole(State s, TabGroups.Group<Tab> group, boolean free) {
     Theme t = Theme.CURRENT.get();
-    El chips = row().wrap().justify(Style.Content.CENTER).gap(t.space().s());
+    El chips = row().wFull().wrap().justify(Style.Content.CENTER).gap(t.space().s());
     int limit = Math.min(4, s.profiles.size());
     for (int i = 0; i < limit; i++) {
       ConnectionProfile p = s.profiles.get(i);
@@ -446,12 +455,16 @@ final class Frame {
                   ? null
                   : el().size(6, 6).radius(3).fill(ConnectionColors.edge(p.color())))
           .child(Icon.icon(Logos.plain(p.provider()), Icon.Variant.MUTED))
-          .child(label(Label.Variant.STRONG, State.name(p)));
-      chips.child(Card.pressable(
+          .child(Tooltip.whenShortened(
+              label(Label.Variant.STRONG, State.name(p)).ellipsis().minSize(0, 0), State.name(p)));
+      El launcher = Card.pressable(
           chip,
           "Open console on " + State.name(p),
           false,
-          free ? () -> s.openConsole(p.id(), group) : null));
+          free ? () -> s.openConsole(p.id(), group) : null);
+      // A long name shortens rather than running past a narrow launchpad.
+      launcher.style().maxWidth = Len.percent(1);
+      chips.child(launcher);
     }
     return col()
         .wFull()
@@ -472,7 +485,7 @@ final class Frame {
         .child(shortcut == null ? null : Kbd.kbd(shortcut));
     El card = col()
         .grow(1)
-        .basis(0)
+        .basis(WELCOME_CARD)
         .padding(t.space().l())
         .gap(t.space().s())
         .radius(t.radius().medium())
@@ -870,27 +883,29 @@ final class Frame {
                 "Settings",
                 modal || s.guard.exiting() ? null : () -> SettingsWindow.open(s))),
             s.panel,
-            panel -> s.panel = panel,
+            s::showPanel,
             Rail.options().surface(Rail.Surface.TRANSPARENT).indicator(true))
         .key("rail");
   }
 
-  /** The tabs, beside the sidebar's open panel, if one is. */
-  private static El sidebar(State s, El catalog, El tabs) {
+  /**
+   * The tabs, beside the sidebar's open panel, or with the sidebar collapsed while none is, at its
+   * width, which its divider brings back by a double press or a drag.
+   */
+  private static El sidebar(State s, boolean modal, El tabs) {
+    // Only the panel shown is built.
     El panel = switch (s.panel) {
-      case WORKSPACE_PANEL -> catalog;
+      case WORKSPACE_PANEL -> catalog(s, modal).key("catalog").label("Catalog");
       case NOTICES_PANEL -> noticesPanel(s);
       default -> null;
     };
-    if (panel == null) {
-      return Card.flush(tabs.grow(1)).grow(1);
-    }
     return Split.cards(
         Split.Direction.ROW,
-        s.sidebar,
-        State.DEFAULT_SIDEBAR,
+        panel == null ? s.sidebar.collapse(Split.Part.FIRST) : s.sidebar,
+        State.DEFAULT_SIDEBAR.collapse(Split.Part.FIRST),
         s::moveSidebar,
-        panel,
+        // A collapsed pane leaves the tree: nothing of it is built.
+        panel == null ? col().label("Sidebar") : panel,
         160,
         tabs,
         320);
@@ -907,7 +922,8 @@ final class Frame {
                     "What finishing a console's work reports, as a failed commit, shows here.",
                     null)
                 : notices(s))
-        .key("notices-panel");
+        .key("notices-panel")
+        .label(NOTICES);
   }
 
   /** Why the workspace could not be read or saved, or null. */
@@ -1399,27 +1415,6 @@ final class Frame {
                                 s.openView(viewed.id(), viewed.view(), group, ViewTab.Then.NOTHING))
                     .icon(Symbol.CODE),
                 Menu.item(
-                        "Explain",
-                        !modal && group.activeTab() instanceof ConsoleTab c && c.canExplain(s)
-                            ? () -> c.explain(s)
-                            : null)
-                    .icon(Symbol.FLASH)
-                    .shortcut(Key.CONTROL | Key.SHIFT, "E"),
-                Menu.item(
-                        "Explain Analyze",
-                        !modal && group.activeTab() instanceof ConsoleTab c && c.canExplain(s)
-                            ? () -> c.explainAnalyze(s)
-                            : null)
-                    .icon(Symbol.FLASH)
-                    .shortcut(Key.CONTROL | Key.SHIFT, "A"),
-                Menu.item(
-                        "Run to stage",
-                        !modal && group.activeTab() instanceof ConsoleTab c && c.canRunToStage(s)
-                            ? () -> c.runToStage(s)
-                            : null)
-                    .icon(Symbol.FILTER)
-                    .shortcut(Key.CONTROL | Key.ALT, "Enter"),
-                Menu.item(
                         "History…",
                         !modal && group.activeTab() instanceof ConsoleTab c && c.id != null
                             ? c::openHistory
@@ -1432,6 +1427,7 @@ final class Frame {
                 Menu.item("Close tab", close).icon(Symbol.DISMISS).shortcut(Key.CONTROL, "W"),
                 Menu.separator(),
                 Menu.item("Exit", s::quit))),
+        ConsoleView.editMenu(app(s, group), group.activeTab(), modal),
         Menu.submenu(
             "View",
             List.of(
@@ -1440,7 +1436,8 @@ final class Frame {
                     .shortcut(Key.CONTROL | Key.SHIFT, "P"),
                 Menu.item("Statement log", inMain(s, () -> s.statements.panel.toggle(s)))
                     .icon(Symbol.TEXT_BULLET_LIST_LTR)
-                    .checked(s.statements.panel.open))),
+                    .checked(s.statements.panel.open()))),
+        ConsoleView.queryMenu(s, group.activeTab(), modal),
         Menu.submenu(
             "Go",
             List.of(

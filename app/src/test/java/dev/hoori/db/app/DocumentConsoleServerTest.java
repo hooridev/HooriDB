@@ -19,8 +19,13 @@ import com.rethinkj.ui.App;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.secret.Keyring;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,16 +59,65 @@ class DocumentConsoleServerTest {
 
   /** The app with a console on the connection, which runs through the real driver. */
   App<State> console(ConnectionProfile profile) throws Exception {
+    return console(profile, null);
+  }
+
+  /** The same, where a statement that {@code held} names waits at its gate before it is sent. */
+  App<State> console(ConnectionProfile profile, Held held) throws Exception {
     var server = TestServer.of(Provider.MONGODB);
     // The app's tests load made-up drivers; its connections go through the real one.
-    Servers real = (p, password, driver, timeout) ->
-        Servers.SERVER.open(p, password, server.driver(), timeout);
+    Servers real = (p, password, driver, timeout) -> {
+      var link = Servers.SERVER.open(p, password, server.driver(), timeout);
+      return held == null ? link : held.around(link);
+    };
     var app = c.app(real, () -> new Keyring.Available(c.secrets), profile);
     c.ready(app, profile);
     app.state().rememberPassword(profile.id(), TestServer.password());
     c.run(
         app, START + open(profile.name()) + SETTLE + menu(profile.name(), "New console") + SETTLE);
     return app;
+  }
+
+  /**
+   * A statement whose text holds {@code text} says it has {@code entered} and waits until the
+   * {@code gate} opens, ignoring an interrupt, as a call that the server is slow to answer.
+   */
+  record Held(String text, CountDownLatch entered, CountDownLatch gate) {
+
+    Held(String text) {
+      this(text, new CountDownLatch(1), new CountDownLatch(1));
+    }
+
+    Servers.Link around(Servers.Link link) {
+      return (Servers.Link) Proxy.newProxyInstance(
+          Servers.Link.class.getClassLoader(),
+          new Class<?>[] {Servers.Link.class},
+          (_, method, args) -> {
+            if (args != null
+                && args.length == 1
+                && args[0] instanceof Script.Parsed parsed
+                && parsed.statement().contains(text)) {
+              entered.countDown();
+              hold();
+            }
+            try {
+              return method.invoke(link, args);
+            } catch (InvocationTargetException e) {
+              throw e.getCause();
+            }
+          });
+    }
+
+    private void hold() {
+      while (true) {
+        try {
+          gate.await();
+          return;
+        } catch (InterruptedException _) {
+          // ignored, as a call that does not answer its interrupt
+        }
+      }
+    }
   }
 
   static ConnectionProfile docs() {
@@ -184,6 +238,24 @@ class DocumentConsoleServerTest {
   }
 
   /**
+   * Exit while a count runs asks nothing: a read of the shell, also one whose reply is read whole,
+   * holds no transaction that a Rollback could end, and its connection ends without a question.
+   */
+  @Test
+  void exitWhileACountRunsAsksNothing() throws Exception {
+    var held = new Held("countDocuments");
+    var app = console(docs(), held);
+    c.run(app, type("db.orders.countDocuments({ paid: false })") + "key Enter control\nframe\n");
+    assertTrue(held.entered().await(30, TimeUnit.SECONDS));
+    c.run(app, ConsoleTransactions.EXIT + "snap exit\n");
+    var exit = c.tree("exit");
+    assertFalse(exit.contains("role=dialog"), exit);
+    held.gate().countDown();
+    c.run(app, SETTLE);
+    assertTrue(app.windows().all().isEmpty());
+  }
+
+  /**
    * Run to stage runs the aggregation at the caret up to the stage the caret is in and shows what
    * that stage gives, also on a read-only connection where a stage left out writes.
    */
@@ -274,6 +346,35 @@ class DocumentConsoleServerTest {
     } finally {
       c.run(app, "key A control\nkey Delete\n" + type("db.scratch.drop()") + RUN);
     }
+  }
+
+  /**
+   * Explain sums up the plan of the statement at the caret above the server's reply, also on a
+   * read-only connection: a filter that an index serves, and one that reads every document.
+   */
+  @Test
+  void explainSumsUpAnIndexScanAndMarksACollectionScan() throws Exception {
+    var app = console(docs().withReadOnly(true));
+    var explain = "press #explain\nframe\n" + SETTLE;
+    c.run(app, type("db.orders.find({ customer: 2 })") + explain + "snap index\n");
+    var index = c.tree("index");
+    assertTrue(
+        near(index, "#plan-summary")
+            .contains("IXSCAN → FETCH · index customer_1 · 84 keys examined"
+                + " · 84 documents examined · 84 returned · "),
+        index);
+    assertFalse(index.contains("#collection-scan"), index);
+    assertTrue(index.contains("label=\"Plan 1\""), index);
+    c.run(
+        app,
+        "press #sql\nkey A control\nkey Delete\n" + type("db.orders.find({ paid: true })") + explain
+            + "snap collection\n");
+    var scan = c.tree("collection");
+    assertTrue(
+        near(scan, "#plan-summary")
+            .contains("COLLSCAN · 0 keys examined · 250 documents examined · 125 returned · "),
+        scan);
+    assertTrue(near(scan, "#collection-scan").contains("Collection scan"), scan);
   }
 
   @Test

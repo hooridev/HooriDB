@@ -120,9 +120,9 @@ final class FindTab implements Tab {
 
   final DataGrid.Selection results = new DataGrid.Selection(DataGrid.Mode.ROWS);
   final DataGrid.Selection tables = new DataGrid.Selection(DataGrid.Mode.CELLS);
-  private final MonitorGrids.Widths objectWidths = new MonitorGrids.Widths();
-  private final MonitorGrids.Widths hitWidths = new MonitorGrids.Widths();
-  private final MonitorGrids.Widths tableWidths = new MonitorGrids.Widths();
+  private final MonitorGrids.GridState objectWidths = new MonitorGrids.GridState();
+  private final MonitorGrids.GridState hitWidths = new MonitorGrids.GridState();
+  private final MonitorGrids.GridState tableWidths = new MonitorGrids.GridState();
 
   private Lane lane; // the search's own session, or null while it has none
   private char[] password; // a copy, for masking it in what the server says; wiped as it ends

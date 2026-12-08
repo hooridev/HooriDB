@@ -24,12 +24,14 @@ import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Hints;
 import dev.hoori.db.core.sql.Keywords;
 import dev.hoori.db.core.sql.Statements;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -105,6 +107,10 @@ final class SqlAssist {
   // What lookups off the app's thread start from, taken anew where the tree read more or forgot.
   private Object snapshotStamp;
   private Suggestions.Snapshot snapshot;
+  // The connection and database whose catalog connection it opened ahead, or null.
+  private List<Object> openedAhead;
+  // The connection and database its lookups look up in, or null.
+  private List<Object> lookingIn;
   private String checkedText;
   private Provider checkedProvider;
   private long checkedCatalog = -1;
@@ -133,6 +139,14 @@ final class SqlAssist {
       boolean checkLive) {
     if (navigate && provider != null) {
       var known = suggestions.known(s, provider, database);
+      openAhead(s, known.connection(), database);
+      List<Object> in = Arrays.asList(known.connection(), known.named());
+      if (!in.equals(lookingIn)) {
+        // Lookups in flight are of another connection or database: the kit cancels them with
+        // their providers, so that none opens a tab or a popover of it.
+        editor.documentation(null).declaration(null);
+        lookingIn = in;
+      }
       var stamp = known.stamp();
       if (stamp == null || !stamp.equals(snapshotStamp)) {
         snapshotStamp = stamp;
@@ -154,6 +168,25 @@ final class SqlAssist {
       updateLiveChecks(s, provider, database, text);
     } else {
       clearLiveChecks();
+    }
+  }
+
+  /**
+   * Opens the connection that reads the database's catalog where the tree has not, as on
+   * PostgreSQL for a database other than the first connection's, once the editor is on it and the
+   * tree lists it, so that its first lookup reads there; once for the database, so that one that
+   * fails is not opened anew on each build.
+   */
+  private void openAhead(State s, UUID id, String database) {
+    var live = id == null ? null : s.catalog.live(id);
+    if (live == null || database.isEmpty()) {
+      return; // the first connection's database, or not connected
+    }
+    var ahead = List.of(live, database);
+    if (!ahead.equals(openedAhead)
+        && s.catalog.databases(id).contains(database)
+        && s.catalog.lane(s, id, database) != null) {
+      openedAhead = ahead;
     }
   }
 
@@ -227,10 +260,14 @@ final class SqlAssist {
     return at < 2 || ctx.text().charAt(at - 1) != ':' || ctx.text().charAt(at - 2) != ':';
   }
 
-  /** Closes any open completion list and gives up pending background catalog reads. */
+  /**
+   * Closes any open completion list and gives up pending background catalog reads, a lookup's
+   * too: the kit cancels its work with its provider, which interrupts the read it waits for.
+   */
   void close() {
     completion.close();
     suggestions.close();
+    editor.documentation(null).declaration(null);
   }
 
   /** Resets navigation targets, live checks, documentation and scans (e.g. on target switch). */
@@ -493,10 +530,9 @@ final class SqlAssist {
   /**
    * Reads what the lookup lacked into the copy, and for the tree; whether it read anything. What
    * fails is left out, and the others read; what it has no lane for, as a database whose
-   * connection the tree has not opened, the tree reads for the next lookup, as for completions.
+   * connection failed to open ahead ({@link #openAhead}) or a refresh closed, the tree reads for
+   * the next lookup, as for completions, opening it anew.
    */
-  // shortcut: the first lookup in such a database shows what the tree had read; open its lane
-  // ahead once consoles there need the first one complete.
   private static boolean read(App<State> app, Live copy, Suggestions.Known known, Set<Node> failed)
       throws InterruptedException {
     boolean read = false;
@@ -588,7 +624,7 @@ final class SqlAssist {
       return null;
     }
     if (target instanceof Target.OfRoutine(var routine)) {
-      String key = routineKey(routine);
+      String key = known.connection() + routineKey(routine);
       navigable.put(key, new NavTarget.OfRoutine(known.connection(), routine));
       return new CodeEditor.Location(key, 0, 0, routine.label());
     }
@@ -603,7 +639,7 @@ final class SqlAssist {
     if (table == null) {
       return null;
     }
-    String key = tableKey(table);
+    String key = known.connection() + tableKey(table);
     navigable.put(key, new NavTarget.OfTable(known.connection(), table));
     return new CodeEditor.Location(key, 0, 0, table.name());
   }
@@ -714,7 +750,11 @@ final class SqlAssist {
       return ofTable(known.table(prefix, sym.name()));
     }
     if (!sym.table()) {
-      var refTable = referenced(known, sym.tables(), prefix);
+      var ref = named(known, sym, prefix);
+      if (ref != null && !catalog(known, sym, ref)) {
+        return null; // its columns are a derived source's or a CTE's
+      }
+      var refTable = ref == null ? null : known.table(ref.schema(), ref.name());
       if (refTable != null) {
         return findColumn(known, refTable, sym.name());
       }
@@ -731,35 +771,29 @@ final class SqlAssist {
     return direct == null ? null : findColumn(known, direct, sym.name());
   }
 
-  // A name without a prefix: an alias or table before a dot, a table where one is named, else a
-  // column of the statement's tables, an alias, a table, or a cached routine of that name.
+  // A name without a prefix: an alias or table before a dot, a table where one is named, a
+  // cached routine that it calls, else a column of the statement's tables, an alias, a table, or
+  // a cached routine of that name.
   private static Target bare(Suggestions.Known known, Context.Symbol sym) {
     if (sym.qualifier()) {
-      var refTable = referenced(known, sym.tables(), sym.name());
-      if (refTable != null) {
-        return new Target.OfTable(refTable);
-      }
-      if (known.tablesIn(sym.name()).isPresent()) {
-        return null; // a schema or database qualifier, not a table
-      }
-      return ofTable(known.table(null, sym.name()));
+      return qualifier(known, sym);
     }
     if (sym.table()) {
       return ofTable(known.table(null, sym.name()));
+    }
+    var called = called(known, sym);
+    if (called != null) {
+      return new Target.OfRoutine(called);
     }
     var column = columnOfTables(known, sym);
     if (column != null) {
       return column;
     }
-    for (var ref : sym.tables()) {
-      if (ref.alias() != null && known.same(ref.alias(), sym.name())) {
-        var table = known.table(ref.schema(), ref.name());
-        if (table != null) {
-          return new Target.OfTable(table);
-        }
-      }
+    if (ofVirtual(known, sym)) {
+      return null; // a column of a derived table or a CTE, not of a table of the catalog
     }
-    var table = known.table(null, sym.name());
+    var ref = named(known, sym, sym.name());
+    var table = ref == null ? known.table(null, sym.name()) : tableOf(known, sym, ref);
     if (table != null) {
       return new Target.OfTable(table);
     }
@@ -767,9 +801,39 @@ final class SqlAssist {
     return routine == null ? null : new Target.OfRoutine(routine);
   }
 
+  // The cached routine that a name followed by "(" calls, ahead of a column of its name, or null
+  // where the statement or the catalog has a table, alias or CTE of the name, which a column alias
+  // list or an index's columns may follow, as in orders(id).
+  private static Routine called(Suggestions.Known known, Context.Symbol sym) {
+    var name = sym.name();
+    if (!sym.call()
+        || named(known, sym, name) != null
+        || known.table(null, name) != null
+        || sym.virtuals().stream().anyMatch(virtual -> known.same(virtual.name(), name))) {
+      return null;
+    }
+    return known.routine(null, name);
+  }
+
+  // A name before a dot: an alias or table of the statement, a schema or database, else a table.
+  private static Target qualifier(Suggestions.Known known, Context.Symbol sym) {
+    var ref = named(known, sym, sym.name());
+    if (ref != null && !catalog(known, sym, ref)) {
+      return null; // a derived table or a CTE
+    }
+    var table = ref == null ? null : known.table(ref.schema(), ref.name());
+    if (table != null) {
+      return new Target.OfTable(table);
+    }
+    if (known.tablesIn(sym.name()).isPresent()) {
+      return null; // a schema or database qualifier, not a table
+    }
+    return ofTable(known.table(null, sym.name()));
+  }
+
   private static Target.OfColumn columnOfTables(Suggestions.Known known, Context.Symbol sym) {
     for (var ref : sym.tables()) {
-      var table = known.table(ref.schema(), ref.name());
+      var table = tableOf(known, sym, ref);
       var column = table == null ? null : findColumn(known, table, sym.name());
       if (column != null) {
         return column;
@@ -778,20 +842,55 @@ final class SqlAssist {
     return null;
   }
 
+  // Whether the name is a column of a derived table or a CTE of the statement's.
+  private static boolean ofVirtual(Suggestions.Known known, Context.Symbol sym) {
+    return sym.tables().stream()
+        .map(ref -> sym.virtual(ref, known::same))
+        .flatMap(Optional::stream)
+        .anyMatch(v -> v.columns().stream().anyMatch(c -> known.same(c, sym.name())));
+  }
+
   private static Target ofTable(Table table) {
     return table == null ? null : new Target.OfTable(table);
   }
 
-  private static Table referenced(
-      Suggestions.Known known, List<Context.Reference> tables, String qualifier) {
-    for (var ref : tables) {
-      if (ref.alias() != null
-          ? known.same(ref.alias(), qualifier)
-          : known.same(ref.name(), qualifier)) {
-        return known.table(ref.schema(), ref.name());
+  // The statement's table that the qualifier names by its alias, or by its name where it has none:
+  // one of the qualifier's own query scope first, as a set operation's arms and the outer scopes
+  // may name another the same, and of those one of the catalog, as a parenthesized join hides the
+  // aliases within it; else the nearest scope's.
+  private static Context.Reference named(
+      Suggestions.Known known, Context.Symbol sym, String qualifier) {
+    Context.Reference found = null;
+    for (var ref : sym.own()) {
+      if (names(known, ref, qualifier) && (found == null || found.derived() && !ref.derived())) {
+        found = ref;
       }
     }
-    return null;
+    if (found != null) {
+      return found;
+    }
+    return sym.tables().stream()
+        .filter(ref -> names(known, ref, qualifier))
+        .findFirst()
+        .orElse(null);
+  }
+
+  private static boolean names(Suggestions.Known known, Context.Reference ref, String qualifier) {
+    return ref.alias() != null
+        ? known.same(ref.alias(), qualifier)
+        : known.same(ref.name(), qualifier);
+  }
+
+  // Whether a reference names a table of the catalog: not a derived source, as a subquery, a call
+  // or a table whose column alias list renames its columns, nor a CTE.
+  private static boolean catalog(
+      Suggestions.Known known, Context.Symbol sym, Context.Reference ref) {
+    return !ref.derived() && sym.virtual(ref, known::same).isEmpty();
+  }
+
+  // The catalog's table that a reference names, or null for a derived table or a CTE.
+  private static Table tableOf(Suggestions.Known known, Context.Symbol sym, Context.Reference ref) {
+    return catalog(known, sym, ref) ? known.table(ref.schema(), ref.name()) : null;
   }
 
   private static Target.OfColumn findColumn(Suggestions.Known known, Table table, String name) {
