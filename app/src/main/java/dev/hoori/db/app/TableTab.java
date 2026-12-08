@@ -1968,8 +1968,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     var group = s.tabs.groupOf(this);
     if (s.profile(id) != null && group != null) {
       // In the order the tab reads its pages in, whose plan it is.
-      var find = documentStatement(DocumentSession.effectiveSort(parsed().sort()));
-      s.explainInConsole(id, group, table.container().database().name(), find);
+      var statement = documentStatement(DocumentSession.effectiveSort(parsed().sort()));
+      s.explainInConsole(id, group, table.container().database().name(), statement);
     }
   }
 

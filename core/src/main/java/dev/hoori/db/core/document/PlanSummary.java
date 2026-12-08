@@ -95,7 +95,7 @@ public record PlanSummary(
     if (!(first instanceof Document stage)) {
       return null;
     }
-    return stage.has("$cursor") ? stage.get("$cursor") : stage.get("$geoNearCursor");
+    return stage.get(stage.has("$cursor") ? "$cursor" : "$geoNearCursor");
   }
 
   /**
@@ -175,16 +175,16 @@ public record PlanSummary(
       documents = sum(documents, number(statistics, "totalDocsExamined"));
     }
 
+    private static List<?> list(Object value) {
+      return value instanceof List<?> list ? list : List.of();
+    }
+
     private static Long sum(Long a, Long b) {
       if (a == null) {
         return b;
       }
       return b == null ? a : a + b;
     }
-  }
-
-  private static List<?> list(Object value) {
-    return value instanceof List<?> list ? list : List.of();
   }
 
   private static Document document(Object value) {
