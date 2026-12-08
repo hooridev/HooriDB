@@ -46,11 +46,21 @@ public interface ConnectDialect {
    */
   ConnectionException.Failure refusal(SQLException e, String state, String message, boolean tls);
 
+  /** Reads one value of the server, by a statement that the caller sends and records. */
+  @FunctionalInterface
+  interface Ask {
+    String value(String sql) throws SQLException;
+  }
+
   /**
-   * The provider of the server that reports this version, as the driver gives it, where it is not
-   * this one: MariaDB's and MySQL's drivers each reach the other's server, whose SQL differs.
+   * The provider of the server, where it is surely not this one: MariaDB's and MySQL's drivers each
+   * reach the other's server, whose SQL differs. Empty where it is this one's or is not known, as
+   * behind a proxy that reports a version of its own.
+   *
+   * @param version the server's version, as the driver gives it
+   * @param ask reads what the version leaves open
    */
-  default Optional<Provider> otherServer(String version) {
+  default Optional<Provider> otherServer(String version, Ask ask) {
     return Optional.empty();
   }
 

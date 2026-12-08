@@ -271,7 +271,7 @@ public final class MySql extends MySqlFamily {
     }
 
     @Override
-    public Optional<Provider> otherServer(String version) {
+    public Optional<Provider> otherServer(String version, Ask ask) {
       return mariaDb(version) ? Optional.of(Provider.MARIADB) : Optional.empty();
     }
 

@@ -317,9 +317,21 @@ public final class MariaDb extends MySqlFamily {
       return "mariadb";
     }
 
+    // MySQL's own builds describe themselves so, as "MySQL Community Server - GPL"; a proxy that
+    // reports a version of its own, as ProxySQL, or a fork, as Percona Server, does not.
     @Override
-    public Optional<Provider> otherServer(String version) {
-      return mariaDb(version) ? Optional.empty() : Optional.of(Provider.MYSQL);
+    public Optional<Provider> otherServer(String version, Ask ask) {
+      if (mariaDb(version)) {
+        return Optional.empty();
+      }
+      try {
+        var comment = ask.value("SELECT @@version_comment");
+        return comment != null && comment.startsWith("MySQL")
+            ? Optional.of(Provider.MYSQL)
+            : Optional.empty();
+      } catch (SQLException _) {
+        return Optional.empty(); // not known: it connects as it would
+      }
     }
 
     // These start the session over with the server's defaults.

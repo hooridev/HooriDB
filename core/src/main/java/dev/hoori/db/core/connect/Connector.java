@@ -188,16 +188,30 @@ public final class Connector {
             thrown instanceof ConnectionException e ? e : Failures.of(profile, secret, thrown));
   }
 
-  // Before anything is sent: the provider's SQL is not the other server's, as MySQL 9 answers
+  // Before the session is set up: the provider's SQL is not the other server's, as MySQL 9 answers
   // MariaDB's EXPLAIN of a table's rows as a tree, without the estimate it reads.
   private static void refuseOtherServer(Provider provider, Connection connection)
       throws SQLException, ConnectionException {
     var version = connection.getMetaData().getDatabaseProductVersion();
-    var other = provider.dialect().connecting().otherServer(version);
+    var other = provider
+        .dialect()
+        .connecting()
+        .otherServer(version, sql -> value(provider, connection, sql));
     if (other.isPresent()) {
       throw new ConnectionException(
           Failure.OTHER_SERVER, "The server is " + other.get().displayName() + ".", null);
     }
+  }
+
+  // The first column of the first row, or null.
+  private static String value(Provider provider, Connection connection, String sql)
+      throws SQLException {
+    return Journal.sql(provider, Purpose.SESSION, sql, _ -> Outcome.rows(1), () -> {
+      try (var statement = connection.createStatement();
+          var rows = statement.executeQuery(sql)) {
+        return rows.next() ? rows.getString(1) : null;
+      }
+    });
   }
 
   /**
