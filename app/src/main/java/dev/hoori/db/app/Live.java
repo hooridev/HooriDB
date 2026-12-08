@@ -30,8 +30,8 @@ final class Live {
   Handover handover; // the password on its way from the keyring, or null
   LoadedDriver driver;
   boolean typing; // the user asked to type the password, which nothing kept is tried before
-  // The tabs whose window asks for the password: a console's there; null for the main window.
-  TabGroups.Group<Tab> window;
+  // The window of tabs that asks for the password: a console's there; null for the main window.
+  TabGroups.Frame<Tab> window;
   // While connected, for the connections to further databases; wiped when it ends.
   char[] password;
   Lane lane; // the first connection

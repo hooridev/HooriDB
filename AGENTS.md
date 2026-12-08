@@ -57,9 +57,11 @@ the header, whose filters stay usable, with a button that clears WHERE and them,
 grid context menu items to follow outgoing and incoming foreign keys from a row (opening or reusing
 the related table's tab filtered to its key values, keeping ORDER BY and asking about pending edits),
 and Open in console to add its SELECT and applied clauses to the end of a console open on its
-database, or to a new console where none is or Settings asks for a new one; tabs move and tear off into
-windows of their own, and a tab's tooltip names its connection and the database, schema and
-object it shows. The columns of a table and of a console's result fit their
+database, or to a new console where none is or Settings asks for a new one; tabs move, split into
+groups side by side or stacked (Control+\, a tab's menu, or a drop on a group's edge; F6 goes from
+group to group), and tear off into windows of their own; a tab bar's "+" and Control+T open a
+console on the connection of the tab in front, a tab's menu reveals it in Workspace, and a tab's
+tooltip names its connection and the database, schema and object it shows. The columns of a table and of a console's result fit their
 first rows once, and a table's fit again where a refresh finds other columns; they are hidden,
 moved and frozen at the left from their headers' menu, by dragging a header or in the chooser of
 Columns, which a table's toolbar opens too, and keep that layout while their columns keep their
@@ -143,8 +145,9 @@ a tab, the next and previous tab, and the focus on the tree or the tab; a Query 
 explains, cancels, commits and rolls back the console in front with its keys, and an Edit menu
 undoes, redoes, finds, replaces, goes to a line, lays out and comments in its editor. Consoles and open workspace
 query tabs are kept: a console's text, connection and database, and a query tab's id and last
-target (with its text kept in `workspace.json` alone), are saved beside the workspace and reopened
-unconnected at the next start; each statement run from a console goes into its connection's history
+target (with its text kept in `workspace.json` alone), are saved beside the workspace, each with
+the group of the main window it was in, and reopened unconnected at the next start, the groups side
+by side (their splits' directions and shares wait for rethinkj/ui#1236); each statement run from a console goes into its connection's history
 (`history.json`, at most 1,000 a connection, owner-only), which History lists, searches, inserts
 from and clears; Save to workspace saves a console's selection, or else its whole text, as a query
 in its connection's folder in `workspace.json`. The

@@ -1338,7 +1338,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   private void askHere(State s) {
     var live = s.catalog.live(id);
     if (live != null) {
-      live.window = s.tabs.groupOf(this);
+      var group = s.tabs.groupOf(this);
+      live.window = group == null ? null : group.frame();
     }
   }
 

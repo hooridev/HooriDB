@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import tools.jackson.databind.JsonNode;
 
 /**
  * The consoles open when they were last saved, kept in {@value #FILE} in a folder, beside the
@@ -29,6 +30,7 @@ public final class ConsoleStore {
   private static final String QUERY = "query";
   private static final String DIAGRAM = "diagram";
   private static final String CONNECTION = "connection";
+  private static final String GROUP = "group";
 
   private final JsonFile json;
 
@@ -54,24 +56,41 @@ public final class ConsoleStore {
     for (int i = 0; i < list.size(); i++) {
       var where = "console " + (i + 1);
       var node = list.get(i);
-      if (node.get(DIAGRAM) != null) {
-        if (node.get(QUERY) != null) {
-          throw json.unreadable(
-              "in " + where + ", both \"" + QUERY + "\" and \"" + DIAGRAM + "\" are set");
-        }
-        consoles.add(StoredConsole.ofDiagram(json.uuid(node, where, DIAGRAM)));
-      } else if (node.get(QUERY) != null) {
-        var query = json.uuid(node, where, QUERY);
-        var connection = node.get(CONNECTION) != null ? json.uuid(node, where, CONNECTION) : null;
-        consoles.add(StoredConsole.ofQuery(query, connection));
-      } else {
-        consoles.add(new StoredConsole(
-            json.uuid(node, where, CONNECTION),
-            json.text(node, where, "database"),
-            json.text(node, where, "text")));
-      }
+      consoles.add(console(node, where).inGroup(groupOf(node, where)));
     }
     return consoles;
+  }
+
+  // The group of tabs a console was in, 0 for the first, which is not written.
+  private int groupOf(JsonNode node, String where) throws WorkspaceStore.UnreadableException {
+    if (node.get(GROUP) == null) {
+      return 0;
+    }
+    int group = json.integer(node, where, GROUP);
+    if (group < 0) {
+      throw json.unreadable("in " + where + ", \"" + GROUP + "\" is negative");
+    }
+    return group;
+  }
+
+  private StoredConsole console(JsonNode node, String where)
+      throws WorkspaceStore.UnreadableException {
+    if (node.get(DIAGRAM) != null) {
+      if (node.get(QUERY) != null) {
+        throw json.unreadable(
+            "in " + where + ", both \"" + QUERY + "\" and \"" + DIAGRAM + "\" are set");
+      }
+      return StoredConsole.ofDiagram(json.uuid(node, where, DIAGRAM));
+    }
+    if (node.get(QUERY) != null) {
+      var query = json.uuid(node, where, QUERY);
+      var connection = node.get(CONNECTION) != null ? json.uuid(node, where, CONNECTION) : null;
+      return StoredConsole.ofQuery(query, connection);
+    }
+    return new StoredConsole(
+        json.uuid(node, where, CONNECTION),
+        json.text(node, where, "database"),
+        json.text(node, where, "text"));
   }
 
   /**
@@ -96,6 +115,9 @@ public final class ConsoleStore {
             .put(CONNECTION, console.connection().toString())
             .put("database", console.database())
             .put("text", console.text());
+      }
+      if (console.group() > 0) {
+        object.put(GROUP, console.group());
       }
     }
     var bytes = JsonFile.bytes(root);
