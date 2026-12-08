@@ -1135,6 +1135,12 @@ class ConsoleEditorTest {
     }
     String column = quickDocOf(app, union.replaceFirst("(.*)orders\\.id", "$1orders.i|d"));
     assertTrue(column.contains("Column id bigint"), column);
+    // A parenthesized join hides the aliases within it.
+    String hidden = quickDocOf(
+        app,
+        "SELECT orders.i|d FROM (customers c CROSS JOIN LATERAL (SELECT c.id AS n) orders) j"
+            + " CROSS JOIN public.orders");
+    assertTrue(hidden.contains("Column id bigint"), hidden);
     String table = quickDocOf(app, "SELECT o.customer_id FROM ord|ers AS o(customer_id, buyer_id)");
     assertTrue(table.contains("Table public.orders"), table);
   }
@@ -2036,6 +2042,9 @@ class ConsoleEditorTest {
     assertEquals("calc_tax", options(fnComp).getFirst());
     assertTrue(fnComp.contains("Returns"), fnComp);
     assertEquals("SELECT calc_tax()", console.tab(app).text);
+    // A derived table of the routine's name does not hide it.
+    var call = quickDocOf(app, "SELECT calc_t|ax(100) FROM (SELECT 1) calc_tax");
+    assertTrue(call.contains("Function public.calc_tax(numeric)"), call);
 
     // Ctrl+B on calc_tax opens its RoutineTab.
     int fnAt = console.tab(app).text.indexOf("calc_tax") + 2;
