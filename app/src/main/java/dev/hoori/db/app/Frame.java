@@ -111,7 +111,7 @@ final class Frame {
                 .panel
                 .around(s, sidebar(s, modal, tabs))
                 .grow(1)
-                .padding(0, t.space().m(), t.space().m(), 0)))
+                .margin(0, t.space().m(), t.space().m(), 0)))
         .child(StatusBar.statusBar(
             Arrays.asList(
                 connections(s),
