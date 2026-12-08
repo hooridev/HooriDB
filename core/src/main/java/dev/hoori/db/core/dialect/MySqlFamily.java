@@ -8,6 +8,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.monitor.ServerSession;
+import dev.hoori.db.core.sql.Quoting;
 import dev.hoori.db.core.types.MySqlFamilyTypes;
 import dev.hoori.db.core.types.TypesDialect;
 import java.io.Reader;
@@ -837,11 +838,16 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       return true;
     }
 
+    @Override
+    public Optional<Boolean> escapesAfter(CharSequence statement) {
+      return quotingAfter(statement).map(Quoting::escapes);
+    }
+
     // A SET of the session's sql_mode, also in an executable comment as mysqldump writes it: a
     // text of its words, or any other value, as a variable that puts the mode back as it was,
     // which is taken for the default.
     @Override
-    public Optional<Boolean> escapesAfter(CharSequence statement) {
+    public Optional<Quoting> quotingAfter(CharSequence statement) {
       var comment = EXECUTABLE.matcher(statement);
       var from = 0;
       if (comment.lookingAt()) {
@@ -855,15 +861,30 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         return Optional.empty();
       }
       var text = MODE_TEXT.matcher(statement).region(set.end(), statement.length());
-      if (!text.lookingAt()) {
-        return Optional.of(backslashEscapes());
+      return Optional.of(text.lookingAt() ? quotingOf(text.group(2)) : quoting());
+    }
+
+    @Override
+    public Quoting quoting() {
+      return new Quoting(backslashEscapes(), false);
+    }
+
+    @Override
+    public Optional<String> quotingQuery() {
+      return Optional.of("SELECT @@SESSION.sql_mode");
+    }
+
+    // The words of an sql_mode as @@sql_mode lists them or a SET names them. MSSQL, which MySQL
+    // dropped in 8.0, quotes names in brackets on MariaDB.
+    @Override
+    public Quoting quotingOf(String setting) {
+      boolean escapes = true;
+      boolean brackets = false;
+      for (var word : setting.split(",")) {
+        escapes &= !word.strip().equalsIgnoreCase("NO_BACKSLASH_ESCAPES");
+        brackets |= word.strip().equalsIgnoreCase("MSSQL");
       }
-      for (var word : text.group(2).split(",")) {
-        if (word.strip().equalsIgnoreCase("NO_BACKSLASH_ESCAPES")) {
-          return Optional.of(false);
-        }
-      }
-      return Optional.of(true);
+      return new Quoting(escapes, brackets);
     }
 
     // Of an executable comment, whether MariaDB and MySQL both run it, as mysqldump's of 4.1 and

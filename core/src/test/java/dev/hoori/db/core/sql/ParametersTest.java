@@ -1,5 +1,6 @@
 package dev.hoori.db.core.sql;
 
+import static dev.hoori.db.core.connection.Provider.MARIADB;
 import static dev.hoori.db.core.connection.Provider.MYSQL;
 import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -41,13 +42,25 @@ class ParametersTest {
     assertEquals("SELECT 'a\\\\b'", Parameters.bind("SELECT :path", MYSQL, Map.of("path", "a\\b")));
   }
 
+  private static final Quoting NO_ESCAPES = new Quoting(false, false);
+
+  @Test
+  void findsParametersAfterANameInBracketsWhereTheSessionQuotesSo() {
+    var sql = "SELECT [O'Brien], :p";
+    assertEquals(sql, Parameters.bind(sql, MARIADB, Map.of("p", "1")));
+    assertEquals(
+        "SELECT [O'Brien], 1",
+        Parameters.bind(sql, MARIADB, Map.of("p", "1"), new Quoting(true, true)));
+  }
+
   @Test
   void writesABackslashAsTheSessionReadsIt() {
     // As after SET sql_mode = 'NO_BACKSLASH_ESCAPES', where a literal may end in one.
     assertEquals(
-        "SELECT 'C:\\tmp'", Parameters.bind("SELECT :p", MYSQL, Map.of("p", "C:\\tmp"), false));
+        "SELECT 'C:\\tmp'",
+        Parameters.bind("SELECT :p", MYSQL, Map.of("p", "C:\\tmp"), NO_ESCAPES));
     assertEquals(
-        "SELECT 'C:\\'", Parameters.bind("SELECT :p", MYSQL, Map.of("p", "'C:\\'"), false));
+        "SELECT 'C:\\'", Parameters.bind("SELECT :p", MYSQL, Map.of("p", "'C:\\'"), NO_ESCAPES));
   }
 
   @Test

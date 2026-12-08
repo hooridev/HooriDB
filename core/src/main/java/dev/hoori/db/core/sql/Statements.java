@@ -25,9 +25,9 @@ import java.util.OptionalLong;
  * CREATE [OR REPLACE] FUNCTION} or {@code PROCEDURE}, each {@code BEGIN ATOMIC} outside parentheses
  * opens a block, and so does a {@code CASE} within one, which an {@code END} closes; a word after a
  * period is a name, as {@code public.begin}, and opens or closes nothing. A statement that sets
- * for its session whether a backslash escapes in a plain string, as {@link
- * SyntaxDialect#escapesAfter} tells, sets it for the strings of the text after it, as the session
- * then reads them.
+ * for its session how it reads strings and names, as {@link SyntaxDialect#quotingAfter} tells,
+ * sets it for the text after it, as the session then reads it: whether a backslash escapes in a
+ * plain string, and whether brackets quote a name, as in {@code [O'Brien]}.
  *
  * <p>The scan is linear in the length of the text and never throws.
  */
@@ -43,8 +43,11 @@ public final class Statements {
   private final List<Statement> found = new ArrayList<>();
   // For each statement, the offset after its terminator, or its end if it has none.
   private final List<Integer> afters = new ArrayList<>();
-  // Whether a backslash escapes in a plain string after each statement found, as escapes says.
-  private final List<Boolean> escaping = new ArrayList<>();
+  // How the session reads strings and names after each statement found, as escapes and brackets
+  // say.
+  private final List<Quoting> quotings = new ArrayList<>();
+  // How it reads them before the first, as the session is set when the text begins.
+  private Quoting start;
   private String delimiter = ";";
   private int i;
   // A file's scan: what it finds, its client's commands among them; null for a text of the editor.
@@ -113,6 +116,8 @@ public final class Statements {
   // Whether a backslash escapes in a plain string: as MariaDB and MySQL read one by default, and
   // PostgreSQL only with standard_conforming_strings off, or as a statement before set it.
   private boolean escapes;
+  // Whether brackets quote a name, as MariaDB's MSSQL mode has it; never in a file's scan.
+  private boolean brackets;
 
   /**
    * What the scan of part of a file found, in order, as offsets in its text: a statement, which ends
@@ -137,7 +142,9 @@ public final class Statements {
   private Statements(String text, SyntaxDialect syntax) {
     this.text = text;
     this.syntax = syntax;
-    this.escapes = syntax != null && syntax.backslashEscapes();
+    this.start = syntax == null ? new Quoting(false, false) : syntax.quoting();
+    this.escapes = start.escapes();
+    this.brackets = start.brackets();
   }
 
   /** The statements of the text, in order. */
@@ -182,6 +189,22 @@ public final class Statements {
     return scan(text, provider);
   }
 
+  /**
+   * As {@link #of(String, Provider)}, for a session that reads strings and names as {@code start}
+   * says until a statement of the text sets otherwise.
+   */
+  public static Statements of(String text, Provider provider, Quoting start) {
+    if (provider.keepsDocuments()) {
+      return ofShell(text);
+    }
+    var scan = new Statements(text, provider.dialect().syntax());
+    scan.start = Objects.requireNonNull(start, "start");
+    scan.escapes = start.escapes();
+    scan.brackets = start.brackets();
+    scan.run();
+    return scan;
+  }
+
   /** As {@link #of(String, Provider)}, split by the lexical rules of {@code syntax}. */
   public static Statements of(String text, SyntaxDialect syntax) {
     var scan = new Statements(text, Objects.requireNonNull(syntax, "syntax"));
@@ -208,9 +231,18 @@ public final class Statements {
    * standard_conforming_strings} do. Never in the shell's text.
    */
   public boolean escapesAt(int offset) {
-    boolean at = syntax != null && syntax.backslashEscapes();
-    for (int k = 0; k < escaping.size() && found.get(k).end() <= offset; k++) {
-      at = escaping.get(k);
+    return quotingAt(offset).escapes();
+  }
+
+  /**
+   * How a session reads strings and names at the offset, after the statements of the text that end
+   * before it: as it did where the text begins, or as the last of them that sets it. Neither
+   * escapes nor brackets in the shell's text.
+   */
+  public Quoting quotingAt(int offset) {
+    var at = start;
+    for (int k = 0; k < quotings.size() && found.get(k).end() <= offset; k++) {
+      at = quotings.get(k);
     }
     return at;
   }
@@ -326,14 +358,30 @@ public final class Statements {
     return pieces(text, provider.keepsDocuments() ? null : provider.dialect().syntax(), escapes);
   }
 
+  /**
+   * As {@link #pieces(String, Provider)}, for a session that reads strings and names as the
+   * quoting says.
+   */
+  public static List<Piece> pieces(String text, Provider provider, Quoting quoting) {
+    if (provider.keepsDocuments()) {
+      return shellPieces(text);
+    }
+    return pieces(text, provider.dialect().syntax(), quoting);
+  }
+
   /** As {@link #pieces(String, Provider)}, by the lexical rules of {@code syntax}. */
   public static List<Piece> pieces(String text, SyntaxDialect syntax) {
     return pieces(text, Objects.requireNonNull(syntax, "syntax"), syntax.backslashEscapes());
   }
 
   private static List<Piece> pieces(String text, SyntaxDialect syntax, boolean escapes) {
+    return pieces(text, syntax, new Quoting(escapes, false));
+  }
+
+  private static List<Piece> pieces(String text, SyntaxDialect syntax, Quoting quoting) {
     var scan = new Statements(text, syntax);
-    scan.escapes = escapes;
+    scan.escapes = quoting.escapes();
+    scan.brackets = quoting.brackets();
     var pieces = new ArrayList<Piece>();
     int n = text.length();
     while (scan.i < n) {
@@ -399,6 +447,7 @@ public final class Statements {
     scan.parts = new ArrayList<>();
     scan.delimiter = delimiter;
     scan.escapes = escapes;
+    scan.brackets = false;
     scan.backslashCommands = provider.dialect().client().backslashCommands();
     scan.i = from;
     scan.run();
@@ -578,8 +627,8 @@ public final class Statements {
     if (start >= 0) {
       found.add(new Statement(start, end));
       afters.add(after);
-      syntax.escapesAfter(CharBuffer.wrap(text, start, end)).ifPresent(set -> escapes = set);
-      escaping.add(escapes);
+      syntax.quotingAfter(CharBuffer.wrap(text, start, end)).ifPresent(this::follow);
+      quotings.add(new Quoting(escapes, brackets));
       if (parts != null) {
         parts.add(new Part(Part.Kind.STATEMENT, start, end, after, delimiter, escapes));
       }
@@ -602,6 +651,13 @@ public final class Statements {
       i++;
     }
     parts.add(new Part(Part.Kind.COMMAND, from, end, i, delimiter, escapes));
+  }
+
+  // Takes how the session reads strings and names from a statement that set it; a file's scan
+  // follows its backslashes alone, which a window of it hands on to the next.
+  private void follow(Quoting set) {
+    escapes = set.escapes();
+    brackets = parts == null && set.brackets();
   }
 
   // Skips what begins at i: a comment, a quoted string or identifier, or one character. Whether
@@ -664,6 +720,9 @@ public final class Statements {
     } else if (c == syntax.identifierQuote()) {
       kind = Piece.Kind.QUOTED;
       skipQuoted(c, false);
+    } else if (c == '[' && brackets) {
+      kind = Piece.Kind.QUOTED;
+      skipQuoted(']', false);
     } else if (!syntax.dollarQuotedStrings()
         || c != '$'
         || identifierBefore()
@@ -721,6 +780,8 @@ public final class Statements {
     open = true;
   }
 
+  // Skips a string or quoted name from its opening character up to the quote that closes it, which
+  // doubled stands for itself.
   private void skipQuoted(char quote, boolean backslash) {
     int n = text.length();
     i++;

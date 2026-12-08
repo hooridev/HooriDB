@@ -34,6 +34,23 @@ class LayoutTest {
   }
 
   @Test
+  void aSessionThatQuotesNamesInBracketsHasThemLaidOut() throws Exception {
+    var mssql = new Quoting(true, true);
+    assertEquals(
+        "SELECT 1 AS [O'Brien];\n\nSELECT 2;",
+        Layout.of("SELECT 1 AS [O'Brien];   SELECT 2;", MARIADB, mssql));
+    assertEquals(
+        "SELECT a,\n       [O'Brien]\nFROM t;",
+        Layout.of("SELECT a, [O'Brien] FROM t;", MARIADB, mssql));
+    // Read by default, as the session begins otherwise, the quote opens a string never closed.
+    assertThrows(
+        Layout.UnclosedException.class, () -> Layout.of("SELECT 1 AS [O'Brien];", MARIADB));
+    assertThrows(
+        Layout.UnclosedException.class,
+        () -> Layout.of("SELECT 1 AS [O'Brien];", MARIADB, new Quoting(true, false)));
+  }
+
+  @Test
   void selectWithListFromWhereAndOrderByLimit() throws Layout.UnclosedException {
     assertEquals(
         """

@@ -1,5 +1,6 @@
 package dev.hoori.db.core.dialect;
 
+import dev.hoori.db.core.sql.Quoting;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -21,6 +22,27 @@ public interface SyntaxDialect {
    * session, as the server then reads it; empty where it sets nothing of it.
    */
   Optional<Boolean> escapesAfter(CharSequence statement);
+
+  // None of these is a default method, which would initialize this interface, and with it
+  // STANDARD, as each dialect is initialized: StandardSql needs the dialects done first.
+
+  /** How a session reads strings and names unless a setting of the server says otherwise. */
+  Quoting quoting();
+
+  /**
+   * How a session reads strings and names after the statement, which sets that for it; empty where
+   * it sets nothing of it.
+   */
+  Optional<Quoting> quotingAfter(CharSequence statement);
+
+  /**
+   * The query whose one value is the setting of a session that says how it reads strings and names,
+   * which {@link #quotingOf} reads; empty where none is read.
+   */
+  Optional<String> quotingQuery();
+
+  /** How a session reads strings and names whose setting {@link #quotingQuery} read as the value. */
+  Quoting quotingOf(String setting);
 
   /** Whether a double quote begins a string, as a single one does. */
   boolean doubleQuotedStrings();

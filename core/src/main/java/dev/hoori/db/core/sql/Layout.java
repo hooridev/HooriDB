@@ -251,11 +251,21 @@ public final class Layout {
    * string, quoted identifier or block comment is not closed under either reading of a backslash.
    */
   public static String of(String text, Provider provider) throws UnclosedException {
+    return of(text, provider, provider.dialect().syntax().quoting());
+  }
+
+  /**
+   * As {@link #of(String, Provider)}, for a session that reads strings and names as the quoting
+   * says where the text begins, as one whose {@code sql_mode} quotes names in brackets.
+   */
+  public static String of(String text, Provider provider, Quoting quoting)
+      throws UnclosedException {
     var syntax = provider.dialect().syntax();
-    var pieces = Statements.pieces(text, provider);
+    var pieces = Statements.pieces(text, provider, quoting);
     var open = unclosed(text, pieces);
     if (open != null) {
-      if (unclosed(text, Statements.pieces(text, provider, !syntax.backslashEscapes())) == null) {
+      var other = new Quoting(!quoting.escapes(), quoting.brackets());
+      if (unclosed(text, Statements.pieces(text, provider, other)) == null) {
         return text; // closed as a server in the other mode reads it, as 'C:\tmp\'
       }
       throw new UnclosedException(open.start(), open.end(), open.kind());
@@ -264,9 +274,10 @@ public final class Layout {
     if (tokens.isEmpty()) {
       return "";
     }
-    var statements = Statements.split(text, provider);
+    var split = Statements.of(text, provider, quoting);
+    var statements = split.statements();
     var laid = new Layout(text, syntax, tokens, statements).write();
-    return same(text, tokens, statements, laid, provider, syntax) ? laid : text;
+    return same(text, tokens, split, laid, provider, syntax, quoting) ? laid : text;
   }
 
   private static Piece unclosed(String text, List<Piece> pieces) {
@@ -456,24 +467,35 @@ public final class Layout {
   }
 
   // Whether the laid-out text has the same strings, names and comments under either reading of a
-  // backslash, as the server's mode may choose, the same tokens, and the same statements.
+  // backslash, as the server's mode may choose, and of brackets where a statement of the text sets
+  // them otherwise than the session began, the same tokens, and the same statements.
   private static boolean same(
       String text,
       List<Token> tokens,
-      List<Statement> statements,
+      Statements split,
       String laid,
       Provider provider,
-      SyntaxDialect syntax) {
-    for (boolean escapes : new boolean[] {true, false}) {
-      if (!samePieces(
-          text,
-          Statements.pieces(text, provider, escapes),
-          laid,
-          Statements.pieces(laid, provider, escapes))) {
-        return false;
+      SyntaxDialect syntax,
+      Quoting quoting) {
+    boolean switched = false;
+    for (var statement : split.statements()) {
+      switched |= split.quotingAt(statement.end()).brackets() != quoting.brackets();
+    }
+    var brackets = switched ? new boolean[] {true, false} : new boolean[] {quoting.brackets()};
+    for (boolean quoted : brackets) {
+      for (boolean escapes : new boolean[] {true, false}) {
+        var each = new Quoting(escapes, quoted);
+        if (!samePieces(
+            text,
+            Statements.pieces(text, provider, each),
+            laid,
+            Statements.pieces(laid, provider, each))) {
+          return false;
+        }
       }
     }
-    var afterTokens = tokenize(laid, Statements.pieces(laid, provider), syntax);
+    var statements = split.statements();
+    var afterTokens = tokenize(laid, Statements.pieces(laid, provider, quoting), syntax);
     if (afterTokens.size() != tokens.size()) {
       return false;
     }
@@ -485,7 +507,8 @@ public final class Layout {
         return false;
       }
     }
-    return code(text, statements).equals(code(laid, Statements.split(laid, provider)));
+    return code(text, statements)
+        .equals(code(laid, Statements.of(laid, provider, quoting).statements()));
   }
 
   private static boolean samePieces(

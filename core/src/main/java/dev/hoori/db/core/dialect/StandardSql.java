@@ -1,5 +1,6 @@
 package dev.hoori.db.core.dialect;
 
+import dev.hoori.db.core.sql.Quoting;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -41,6 +42,26 @@ final class StandardSql implements SyntaxDialect {
   @Override
   public Optional<Boolean> escapesAfter(CharSequence statement) {
     return Optional.empty();
+  }
+
+  @Override
+  public Quoting quoting() {
+    return new Quoting(false, false);
+  }
+
+  @Override
+  public Optional<Quoting> quotingAfter(CharSequence statement) {
+    return Optional.empty();
+  }
+
+  @Override
+  public Optional<String> quotingQuery() {
+    return Optional.empty();
+  }
+
+  @Override
+  public Quoting quotingOf(String setting) {
+    return quoting();
   }
 
   @Override
