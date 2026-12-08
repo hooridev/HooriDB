@@ -334,7 +334,7 @@ public final class Checks {
     var ref = path.size() == 1
         ? resolveReference(context, path.getFirst(), same)
         : schemaTable(context, path, same);
-    if (ref == null || context.virtual(ref, same).isPresent()) {
+    if (ref == null || ref.derived() || context.virtual(ref, same).isPresent()) {
       return null;
     }
     var symbol = Context.symbol(sql, provider, at);

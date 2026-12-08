@@ -1,0 +1,66 @@
+{
+  "explainVersion": "1",
+  "queryPlanner": {
+    "namespace": "hoori.orders",
+    "indexFilterSet": false,
+    "parsedQuery": {
+      "customer": {
+        "$eq": 2
+      }
+    },
+    "queryHash": "3D444EBA",
+    "planCacheKey": "6548DBC9",
+    "maxIndexedOrSolutionsReached": false,
+    "maxIndexedAndSolutionsReached": false,
+    "maxScansToExplodeReached": false,
+    "winningPlan": {
+      "stage": "FETCH",
+      "inputStage": {
+        "stage": "IXSCAN",
+        "keyPattern": {
+          "customer": 1
+        },
+        "indexName": "customer_1",
+        "isMultiKey": false,
+        "multiKeyPaths": {
+          "customer": []
+        },
+        "isUnique": false,
+        "isSparse": false,
+        "isPartial": false,
+        "indexVersion": 2,
+        "direction": "forward",
+        "indexBounds": {
+          "customer": [
+            "[2, 2]"
+          ]
+        }
+      }
+    },
+    "rejectedPlans": []
+  },
+  "command": {
+    "find": "orders",
+    "filter": {
+      "customer": 2
+    },
+    "$db": "hoori"
+  },
+  "serverInfo": {
+    "host": "localhost",
+    "port": 27017,
+    "version": "6.0.28",
+    "gitVersion": "ef888a6df901622004aeb4b7362e007b8c4299da"
+  },
+  "serverParameters": {
+    "internalQueryFacetBufferSizeBytes": 104857600,
+    "internalQueryFacetMaxOutputDocSizeBytes": 104857600,
+    "internalLookupStageIntermediateDocumentMaxSizeBytes": 104857600,
+    "internalDocumentSourceGroupMaxMemoryBytes": 104857600,
+    "internalQueryMaxBlockingSortMemoryUsageBytes": 104857600,
+    "internalQueryProhibitBlockingMergeOnMongoS": 0,
+    "internalQueryMaxAddToSetBytes": 104857600,
+    "internalDocumentSourceSetWindowFieldsMaxMemoryBytes": 104857600
+  },
+  "ok": 1
+}

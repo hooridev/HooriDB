@@ -12,7 +12,6 @@ import dev.hoori.db.core.document.Bson;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.Shell;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -109,12 +108,12 @@ final class DocumentTree {
   }
 
   /**
-   * The grid of the documents, with dates in the zone, and where a menu is given, its items for the
+   * The grid of the documents, with its dates shown as {@code moments} asks, and where a menu is given, its items for the
    * document of the row it opens on.
    */
   El view(
       App<?> app,
-      ZoneId zone,
+      Cells.Moments moments,
       String label,
       Menu.State menu,
       Function<Document, List<Menu.Item>> items) {
@@ -125,7 +124,7 @@ final class DocumentTree {
         column(t, 0, "Field", row -> field(shown.node(row)))
             .cellIcon(row ->
                 DataGrid.CellIcon.before(symbol(shown.node(row).value()), Icon.Variant.MUTED)),
-        column(t, 1, "Value", row -> value(shown.node(row), zone)),
+        column(t, 1, "Value", row -> value(shown.node(row), moments)),
         column(t, 2, "Type", row -> Bson.type(shown.node(row).value())));
     var options = DataGrid.options()
         .tree(shown, this::opened)
@@ -248,14 +247,14 @@ final class DocumentTree {
   }
 
   /**
-   * A value as its cell shows and copies it: a string as it is, a date in the zone, others as the
+   * A value as its cell shows and copies it: a string as it is, a date as {@code moments} asks, others as the
    * shell writes them, and what a document or array holds; null for a null.
    */
-  private static String value(Node node, ZoneId zone) {
+  private static String value(Node node, Cells.Moments moments) {
     return switch (node.value()) {
       case Document d -> d.size() == 1 ? "1 field" : d.size() + " fields";
       case List<?> list -> list.size() == 1 ? "1 item" : list.size() + " items";
-      case Instant i -> Cells.text(i.atOffset(ZoneOffset.UTC), zone);
+      case Instant i -> Cells.text(i.atOffset(ZoneOffset.UTC), moments);
       case String s -> s;
       case null -> null;
       default -> Shell.scalar(node.value());

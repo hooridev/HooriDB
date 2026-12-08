@@ -1,0 +1,46 @@
+{
+  "queryPlanner": {
+    "plannerVersion": 1,
+    "namespace": "hoori.orders",
+    "indexFilterSet": false,
+    "parsedQuery": {
+      "customer": {
+        "$eq": 2
+      }
+    },
+    "queryHash": "566E7D8B",
+    "planCacheKey": "00C15E72",
+    "winningPlan": {
+      "stage": "FETCH",
+      "inputStage": {
+        "stage": "IXSCAN",
+        "keyPattern": {
+          "customer": 1
+        },
+        "indexName": "customer_1",
+        "isMultiKey": false,
+        "multiKeyPaths": {
+          "customer": []
+        },
+        "isUnique": false,
+        "isSparse": false,
+        "isPartial": false,
+        "indexVersion": 2,
+        "direction": "forward",
+        "indexBounds": {
+          "customer": [
+            "[2.0, 2.0]"
+          ]
+        }
+      }
+    },
+    "rejectedPlans": []
+  },
+  "serverInfo": {
+    "host": "localhost",
+    "port": 27017,
+    "version": "4.4.30",
+    "gitVersion": "4d7fa6a6260d25c5caa971dce10561690cb79dea"
+  },
+  "ok": 1
+}

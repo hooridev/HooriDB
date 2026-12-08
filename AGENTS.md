@@ -14,7 +14,8 @@ where it is missing, and tested from their dialog, which downloads the JDBC driv
 Central after asking: the recommended version, or one the connection chose from the repository's
 list; a connection of MariaDB that reaches a server of MySQL, or the reverse, as their drivers can,
 is refused as it opens where the server surely is the other one (MariaDB by its version, MySQL by
-its `@@version_comment`), naming the server, as their SQL differs. The sidebar, Workspace, which the rail closes and opens again, shows folders, nested to any
+its `@@version_comment`), naming the server, as their SQL differs. The sidebar, Workspace, which the rail closes and opens again, as its divider does by a double
+press or a drag at the width it had, shows folders, nested to any
 depth up to 240, beside the connections and queries: its "+", the File menu and a folder's menu make a folder, named in a dialog, a connection,
 or a query (SQL or MongoDB shell, not bound to a connection), which go into the folder selected or
 that of the entry selected, and a duplicate goes right after its original; a folder or query is
@@ -33,7 +34,10 @@ path and read-only note), silently re-running only when exactly one connection o
 the last target, and switching targets asks via the console's existing question before ending the
 old session, clearing every result (pinned too) and resetting the database to the new target's
 default. Settings, Drivers (also reachable via the palette as `Settings: Drivers`) lists the versions downloaded of each kind with
-their sizes, downloads one and deletes one that no open connection uses. Opening a connection in the
+their sizes, downloads one and deletes one that no open connection uses. While a driver or an
+update downloads, the main window's taskbar button shows how far, on Windows, an update's as running
+as its size is not known; a console's statement that ran 10 s or longer and a Commit that did not
+commit ask for the attention of their window where it is not active, as an agent's request does. Opening a connection in the
 tree connects and reads its databases, schemas, tables and views, and columns with their foreign
 keys and indexes (marking key columns, listing outgoing and incoming keys under a table's Foreign
 keys node, where Enter or a double press opens the related table, and listing indexes with their
@@ -56,9 +60,10 @@ database, or to a new console where none is or Settings asks for a new one; tabs
 windows of their own, and a tab's tooltip names its connection and the database, schema and
 object it shows. The columns of a table and of a console's result fit their
 first rows once, and a table's fit again where a refresh finds other columns. A moment, a timestamp
-with a time zone, shows and is copied in the computer's time zone, with the offset it has there,
-and its tooltip shows it as the server gave it, with the offset the server wrote (a table's on
-PostgreSQL in UTC, as core asks for it).
+with a time zone, shows and is copied in the computer's time zone, or the one Settings picks, with
+the offset it has there, or, where Settings asks for database time, as the server gave it, with the
+offset the server wrote (a table's on PostgreSQL in UTC, as core asks for it); its tooltip shows the
+other form, and one the server gave no text of, as an edited one, shows in the zone.
 Control+F in the grid of a table, a collection, a console's result or the statement log opens the
 kit's find bar, which finds a value in the rows read, without filtering them or reading more to
 search, and selects each match in turn, scrolling to it as a user would. Two or more numbers of
@@ -88,7 +93,9 @@ for `INSERT … VALUES` column names and multi-argument function or routine para
 documentation on hover or
 Control+Q for a table's kind, schema, columns, foreign keys and indexes, a column's type, table and
 foreign key references, or a cached stored routine (looked up off the app's thread, which waits
-for what the tree lacks, read on the tree's connection and kept there), Control+B and Control+click on a table, column or routine name to
+for what the tree lacks, read on the tree's connection, which an editor on another database of
+PostgreSQL opens ahead, and kept there, and given up as its tab closes or its console goes to
+another database or connection), Control+B and Control+click on a table, column or routine name to
 open its table or routine in a tab (or the referenced table where the column is in one outgoing
 foreign key), Control+Alt+L to lay its SQL out, changing only white space, and completions of
 keywords, functions, stored routines (including procedures after `CALL`), dialect cast data types
@@ -128,15 +135,17 @@ non-blank text or alone after `@` (Control+P), where it also offers databases no
 one when chosen, and after them, on non-blank text without a prefix, a search of the text in the
 database or schema Find… would search, which opens or reuses that Find tab and searches its objects
 at once; the menus give keys to a new console, closing
-a tab, the next and previous tab, and the focus on the tree or the tab. Consoles and open workspace
+a tab, the next and previous tab, and the focus on the tree or the tab; a Query menu runs,
+explains, cancels, commits and rolls back the console in front with its keys, and an Edit menu
+undoes, redoes, finds, replaces, goes to a line, lays out and comments in its editor. Consoles and open workspace
 query tabs are kept: a console's text, connection and database, and a query tab's id and last
 target (with its text kept in `workspace.json` alone), are saved beside the workspace and reopened
 unconnected at the next start; each statement run from a console goes into its connection's history
 (`history.json`, at most 1,000 a connection, owner-only), which History lists, searches, inserts
 from and clears; Save to workspace saves a console's selection, or else its whole text, as a query
 in its connection's folder in `workspace.json`. The
-statement log, a panel below the tabs that starts collapsed and that the status line, the View menu
-and the palette open, lists what every connection sent, from the tree, a table's grid, the
+statement log, a panel below the tabs that starts collapsed and that the status line, the View menu,
+the palette and its divider, by a double press or a drag, open at the height it had, lists what every connection sent, from the tree, a table's grid, the
 estimates, the transactions, the consoles, the searches, the files run and the server monitor's
 cancels and ends, with its time, connection, part, duration and outcome, and the chosen statement
 whole in its dialect's colors; it filters by connection, part and outcome, searches, copies a
@@ -161,12 +170,23 @@ sampled in the background (up to depth 3 and 200 paths), sortable and filterable
 `.` and not starting with `$`) that write their sort document into Sort and their typed header
 filters (with chips above the view, joined to hand-written text with `$and`) into Filter, and Open
 in console to add its `db.getCollection(…).find(…)` with the applied Filter and Sort to a console
-as SQL's does. Its console runs statements of the shell without JavaScript (`db.c.find(…)` with
+as SQL's does, and Explain to explain that find, in the order the tab reads it, in a console of its
+own. Its console runs
+statements of the shell without JavaScript (`db.c.find(…)` with
 its cursor's calls, `aggregate`, counts, `distinct`, the writes, indexes, `runCommand`, `use` and
 `show`), shows their documents in
 the same three ways, runs an aggregation up to the stage at the caret (Run to stage, its button,
-Control+Alt+Enter, the File menu or the palette), its pipeline cut where its tokens place that
-stage, which only reads where the stages cut held `$out` or `$merge`, marks where a statement goes wrong in its own markup layer with its message
+Control+Alt+Enter, the Query menu or the palette), its pipeline cut where its tokens place that
+stage, which only reads where the stages cut held `$out` or `$merge`, explains, by Explain or
+Control+Shift+E, the find, aggregate that only reads, count or distinct at the caret with execution
+statistics, without its history or its gutter's outcome, and shows above the reply of any explain,
+as JSON, a line of its winning plan's stages, the indexes read, the keys and documents examined, the
+documents returned and the time, with a collection scan marked (core's `document.PlanSummary`,
+which reads the classic engine's plans, the slot-based engine's `queryPlan`, a sharded plan's, a
+pipeline's stages after its `$cursor` or `$geoNearCursor`, with what a `$lookup` reads and its time
+marked as estimated, and a sharded aggregate's shards and the stages that merge them, and says why a
+run stopped before its end), its time limit put on the explain too, where alone the server keeps
+it, also on a read-only connection, marks where a statement goes wrong in its own markup layer with its message
 after its line, puts run and last-outcome markers in the gutter on each statement's first line, lays
 its statements out with
 Control+Alt+L, changing only white space, completes collections, methods, context-scoped operators
@@ -178,9 +198,10 @@ Control+click, and
 asks before an update or delete of every document; it has no transactions. "Server monitor", in a
 connection's menu, the File menu or the palette, opens a tab with the server's sessions, variables,
 status counters and who blocks whom, read on a session of its own at an interval that can be
-changed and paused, and not while the tab is hidden; a session's statement is cancelled and a
-session ended after a question, never the monitor's own, and credentials in other sessions'
-statements are masked. "Run SQL file…", in a connection's and a database's menu, the File menu or
+changed and paused, and not while the tab is hidden, in grids whose typed headers sort and filter
+them (ids and times as numbers), which holds across reads, as the selection does; a session's
+statement is cancelled and a session ended after a question, never the monitor's own, and
+credentials in other sessions' statements are masked. "Run SQL file…", in a connection's and a database's menu, the File menu or
 the palette, runs a file chosen in the system's dialog against a connection of SQL, chosen as a
 query's target is, and a database, on a session of its own: the file is read as it runs, never held
 whole, its comments dropped as they end and a statement at most 16 Mi characters, as UTF-8, and split by the
@@ -436,7 +457,11 @@ An MCP server for agents, off until Settings' Agents page turns it on, listens o
 in WSL, whose Claude Code command then names WSL's default gateway; a switch adds that command for
 all projects), for a bearer token of 256 bits in an owner-only `mcp-token` beside the workspace,
 refusing another host or an origin, a body over 1 MiB or read over 10 s and more than 16 requests
-at once; it speaks MCP 2025-11-25 and the stateless 2026-07-28, advertising the
+at once, and closing a connection whose request has not come whole in 20 s, the body's 10 s
+within them, and those past 64, idle ones included, as the JDK's server does by the properties
+`sun.net.httpserver.maxReqTime` and `jdk.httpserver.maxConnections`, which `McpServer` sets
+where the JVM's launch did not, and one whose answer has not been written in 30 s, as to a client
+that stops reading it, which frees its slot; it speaks MCP 2025-11-25 and the stateless 2026-07-28, advertising the
 `io.modelcontextprotocol/skills` extension and the `resources` capability it needs (without
 directory reads) on 2026-07-28 alone (`skills/list`, `skills/get`, `resources/list` and
 `resources/read` serving the static `hooridb` skill and its PostgreSQL, MariaDB/MySQL and MongoDB
@@ -766,7 +791,9 @@ start, not fixed in a review round after it:
   connection that only estimates use, and once more where a table's rows are counted other than at
   its opening, on the connection that only such counts use, and once more where a console's result
   is checked for editability or committed, on the writer connection (`editable <host> <sql>` and
-  `write <host>/<path>`). Each fake connection keeps a
+  `write <host>/<path>`), and on PostgreSQL once more where a console is on a database other than
+  the tree's first, on the tree's connection to it, which the console opens ahead for its quick
+  documentation. Each fake connection keeps a
   transaction and auto-commit as the servers do: `BEGIN`, `COMMIT` and `ROLLBACK` are known
   statements, and on MariaDB and MySQL `SET autocommit=0` or `=1` and `SET completion_type=1`;
   auto-commit off opens a transaction with any other statement, as `begins` does with one; an error fails PostgreSQL's, a failed COMMIT ends
@@ -896,6 +923,8 @@ start, not fixed in a review round after it:
   `sample <host>/<path> close`. Core's `DocumentTypesTest` infers types without a server,
   `CollectionSampleTest` reads batches from a made-up client, and `CollectionSampleServerTest`
   samples MongoDB's `TestServer` on a read-only session.
+- A script's windows have no taskbar button, so a test checks what `Taskbar.of` computes for it, as
+  a held download of `FakeDrivers` or `FakeUpdater` shows it.
 - Updates run against `FakeUpdater`: releases published by version, the helper's result given,
   downloads and restarts recorded, each failable and the download held at its gate `downloading`.
   `State.shown()`, which `main` hands the window's `onShown`, stands for the first frame shown,
@@ -903,7 +932,9 @@ start, not fixed in a review round after it:
 - The MCP server is tested in core over a socket on a free port with `java.net.http`
   (`McpServerTest`, both revisions, the HTTP checks, the tools, and the 2026-07-28 skills extension
   manifest, sizes, SHA-256 digests, frontmatter, `-32602` on unknown/outside-manifest URIs and
-  absence on 2025-11-25; `TokenStoreTest`;
+  absence on 2025-11-25, a stalled request's connection closed within the request time, an answer
+  its client does not read losing its slot and connection;
+  `TokenStoreTest`;
   `AgentQueryTest`, SQL and MongoDB validation, JSON / Relaxed Extended JSON rendering and limits;
   `AgentQueryServerTest` against each SQL `TestServer` and MongoDB's `TestServer`, refusing writes,
   rolling back SQL session settings, blocking `LOAD DATA LOCAL` at the driver and verifying MongoDB
@@ -930,7 +961,11 @@ start, not fixed in a review round after it:
   `BudgetTest` does; the statements of the shell are tested without a server by `ScriptTest` and
   `ShellTest`, their colors by `ShellSyntaxTest`, their layout by `LayoutTest`, the console's
   completions and quick documentation by `DocumentConsoleTest` on a made-up MongoDB server of
-  `FakeServers`, which knows the catalog alone, and Extended JSON by `ExtendedJsonTest`. Without
+  `FakeServers`, which knows the catalog alone, Extended JSON by `ExtendedJsonTest`, and the
+  summary of explain's replies by `PlanSummaryTest` from replies of MongoDB 4.4, 6.0 and 8.3 kept in
+  `core/src/test/resources/explain`, and a router's of a sharded aggregate written after them, as no
+  test server is sharded; `DocumentRunServerTest` shows that the server keeps an explain to its own
+  time limit alone. Without
   Docker the tests against the real server are skipped; those without one run anyway.
 - The app's `ServersServerTest` runs its seam to servers, `Servers.SERVER` on a `Lane`, against
   core's `TestServer`, which comes with core's test-jar; the JDBC drivers for such tests are copied

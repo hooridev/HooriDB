@@ -42,6 +42,7 @@ import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.FileRun;
 import dev.hoori.db.core.execution.Plan;
 import dev.hoori.db.core.execution.Portion;
+import dev.hoori.db.core.execution.SessionQuoting;
 import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.find.Candidate;
@@ -64,6 +65,7 @@ import dev.hoori.db.core.nullability.TableOutcome;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.routine.Routines;
+import dev.hoori.db.core.sql.Quoting;
 import dev.hoori.db.core.sync.Generated;
 import dev.hoori.db.core.transfer.Source;
 import dev.hoori.db.core.transfer.SqlSource;
@@ -418,6 +420,9 @@ interface Servers {
 
     /** The connection's transaction and auto-commit as they are now, as {@link Status#of}. */
     Status status() throws QueryException;
+
+    /** How the session reads strings and names as it is set now, as {@link SessionQuoting#of}. */
+    Quoting quoting() throws QueryException;
 
     /** What the server does now, read on this connection, as {@link Monitor} says. */
     Monitor monitor() throws QueryException;
@@ -948,6 +953,12 @@ interface Servers {
       return new Status(Transaction.NONE, true);
     }
 
+    // The shell's text has neither.
+    @Override
+    public Quoting quoting() {
+      return new Quoting(false, false);
+    }
+
     @Override
     public Monitor monitor() throws QueryException {
       usable();
@@ -1438,6 +1449,12 @@ interface Servers {
     public Status status() throws QueryException {
       usable();
       return Status.of(connection, provider);
+    }
+
+    @Override
+    public Quoting quoting() throws QueryException {
+      usable();
+      return SessionQuoting.of(connection, provider);
     }
 
     @Override

@@ -4,6 +4,7 @@ import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
 import static dev.hoori.db.app.CatalogTreeTest.START;
 import static dev.hoori.db.app.CatalogTreeTest.menu;
 import static dev.hoori.db.app.ConnectionsTest.line;
+import static dev.hoori.db.app.ConsoleEditTest.TOAST_GONE;
 import static dev.hoori.db.app.ConsoleTest.RUN;
 import static dev.hoori.db.app.ConsoleTest.type;
 import static dev.hoori.db.app.ConsoleTransactions.OPENED;
@@ -61,6 +62,7 @@ class ConsoleEditServerTest {
         c.run(
             app,
             START + menu(profile.name(), "New console") + SETTLE + type(sql) + RUN + SETTLE
+                + TOAST_GONE
                 + "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n"
                 + "press #commit-changes\nframe\n" + OPENED + "snap preview\n");
         String preview = c.tree("preview");

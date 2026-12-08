@@ -149,7 +149,7 @@ class HooriDbTest {
     String busy = Files.readString(out.resolve("busy.tree.txt"));
     assertTrue(busy.contains("role=dialog label=\"New connection\""), busy);
     var menus = Frame.menus(app.state(), app.state().tabs.main().active(), true);
-    var view = menus.get(1);
+    var view = menus.get(2);
     assertEquals("View", view.label());
     assertEquals(
         List.of("Command palette…", "Statement log"),

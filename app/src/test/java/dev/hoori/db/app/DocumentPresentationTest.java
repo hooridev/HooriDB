@@ -70,7 +70,7 @@ class DocumentPresentationTest {
           // ofDocuments = false forces Grid even though mode is JSON.
           var view = presentation.view(
               s.app,
-              ZONE,
+              new Cells.Moments(ZONE, false),
               false,
               () -> new DocumentPresentation.GridView(
                   () -> {
@@ -124,7 +124,7 @@ class DocumentPresentationTest {
     var app = new App<>(state, s -> {
           var view = presentation.view(
               s.app,
-              ZONE,
+              new Cells.Moments(ZONE, false),
               true,
               () -> new DocumentPresentation.GridView(
                   () -> Label.label("grid-body").key("grid"),
@@ -229,7 +229,7 @@ class DocumentPresentationTest {
     var app = new App<>(state, s -> {
           var view = presentation.view(
               s.app,
-              ZONE,
+              new Cells.Moments(ZONE, false),
               true,
               () -> new DocumentPresentation.GridView(
                   () -> Label.label("grid-body").key("grid"),

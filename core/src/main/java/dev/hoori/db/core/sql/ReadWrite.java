@@ -57,7 +57,7 @@ public final class ReadWrite {
   // with one space for any run of whitespace.
   private static String strings(String sql, Provider provider, Tokens.Reading reading) {
     var strings = new StringBuilder();
-    for (var piece : Statements.pieces(sql, provider, reading.escapes())) {
+    for (var piece : Statements.pieces(sql, provider, reading.quoting())) {
       if (piece.kind() == Statements.Piece.Kind.STRING
           || piece.kind() == Statements.Piece.Kind.COMMENT && executable(sql, piece, provider)) {
         strings.append(sql, piece.start(), piece.end()).append('\n');

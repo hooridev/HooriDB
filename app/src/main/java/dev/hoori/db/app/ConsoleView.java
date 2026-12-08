@@ -6,14 +6,17 @@ import static com.rethinkj.ui.kit.Button.Variant.PRIMARY;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
 
+import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Style;
+import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.Dialog;
+import com.rethinkj.ui.kit.Find;
 import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
@@ -28,6 +31,7 @@ import dev.hoori.db.core.execution.Transaction;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
@@ -36,8 +40,10 @@ import java.util.function.Predicate;
  * questions it asks in its window. It shows the console's state and calls its handlers.
  */
 final class ConsoleView {
+  private static final String EXPLAIN_LABEL = "Explain";
 
   private static final String ENTER = "Enter";
+  private static final String COMMIT_LABEL = "Commit";
 
   private final ConsoleTab tab;
   private final Menu.State databases = new Menu.State(); // the database switch's menu
@@ -45,6 +51,103 @@ final class ConsoleView {
 
   ConsoleView(ConsoleTab tab) {
     this.tab = tab;
+  }
+
+  /**
+   * The Query menu: the runs of the console in front, its transaction's ends and its cancel, so
+   * that the palette lists them; each off where that console cannot do it now, or none is in front.
+   * The keys the console takes itself are shown, not bound, so that they act in the console alone,
+   * as before; Explain and Run to stage keep the keys the File menu bound for them.
+   */
+  static Menu.Item queryMenu(State s, Tab active, boolean modal) {
+    var c = !modal && active instanceof ConsoleTab console ? console : null;
+    return Menu.submenu(
+        "Query",
+        List.of(
+            Menu.item("Run", on(c, t -> t.canRun(s), t -> t.run(s)))
+                .icon(Symbol.PLAY)
+                .shortcut(keys(Key.CONTROL, ENTER)),
+            Menu.item("Run all", on(c, t -> t.canRun(s), t -> t.runAll(s)))
+                .icon(Symbol.PLAY)
+                .shortcut(keys(Key.CONTROL | Key.SHIFT, ENTER)),
+            Menu.item("Run to stage", on(c, t -> t.canRunToStage(s), t -> t.runToStage(s)))
+                .icon(Symbol.FILTER)
+                .shortcut(Key.CONTROL | Key.ALT, ENTER),
+            Menu.item(EXPLAIN_LABEL, on(c, t -> t.canExplain(s), t -> t.explain(s)))
+                .icon(Symbol.FLASH)
+                .shortcut(Key.CONTROL | Key.SHIFT, "E"),
+            Menu.item(
+                    "Explain Analyze",
+                    on(c, t -> t.canExplain(s) && !t.documents(s), t -> t.explainAnalyze(s)))
+                .icon(Symbol.FLASH)
+                .shortcut(Key.CONTROL | Key.SHIFT, "A"),
+            Menu.item(ConsoleTab.CANCEL_BUTTON, on(c, ConsoleTab::stoppable, t -> t.cancel(s)))
+                .icon(Symbol.STOP),
+            Menu.separator(),
+            Menu.item(
+                    COMMIT_LABEL,
+                    on(c, t -> t.canCommit() && free(s, t), t -> t.commitTransaction(s)))
+                .icon(Symbol.CHECKMARK)
+                .shortcut(keys(Key.CONTROL | Key.SHIFT, "C")),
+            Menu.item(
+                    ConsoleTab.ROLLBACK_BUTTON,
+                    on(c, t -> t.rollbackOffered() && free(s, t), t -> t.rollBackTransaction(s)))
+                .icon(Symbol.ARROW_UNDO)
+                .shortcut(keys(Key.CONTROL | Key.SHIFT, "R"))));
+  }
+
+  /**
+   * The Edit menu of the console in front's editor, in the window of {@code app}. Its keys are
+   * shown, not bound: the editor takes them itself while it has the focus, and elsewhere they keep
+   * their own meaning.
+   */
+  static Menu.Item editMenu(App<State> app, Tab active, boolean modal) {
+    var c = !modal && active instanceof ConsoleTab console ? console : null;
+    Predicate<ConsoleTab> editable = t -> t.field != null && !t.definition;
+    Predicate<ConsoleTab> shown = t -> t.field != null;
+    return Menu.submenu(
+        "Edit",
+        List.of(
+            Menu.item("Undo", on(c, editable, t -> app.undo(t.field)))
+                .icon(Symbol.ARROW_UNDO)
+                .shortcut(keys(Key.CONTROL, "Z")),
+            Menu.item("Redo", on(c, editable, t -> app.redo(t.field)))
+                .shortcut(keys(Key.CONTROL, "Y")),
+            Menu.separator(),
+            Menu.item("Find…", on(c, shown, t -> Find.open(t.editor.find())))
+                .icon(Symbol.SEARCH)
+                .shortcut(keys(Key.CONTROL, "F")),
+            Menu.item("Replace…", on(c, editable, t -> Find.openReplace(t.editor.find())))
+                .shortcut(keys(Key.CONTROL, "H")),
+            Menu.item("Go to line…", on(c, shown, t -> Find.goToLine(t.editor.find())))
+                .shortcut(keys(Key.CONTROL, "G")),
+            Menu.separator(),
+            Menu.item(
+                    "Format",
+                    on(c, editable, t -> CodeEditor.run(app, t.editor, CodeEditor.Command.FORMAT)))
+                .shortcut(keys(Key.CONTROL | Key.ALT, "L")),
+            Menu.item(
+                    "Toggle comment",
+                    on(
+                        c,
+                        editable,
+                        t -> CodeEditor.run(app, t.editor, CodeEditor.Command.TOGGLE_COMMENT)))
+                .shortcut(keys(Key.CONTROL, "/"))));
+  }
+
+  /** Whether no act of the app holds the console's connection, which Commit and Rollback wait for. */
+  private static boolean free(State s, ConsoleTab t) {
+    return s.guard.locked(t) == null;
+  }
+
+  /** What a menu item does on the console, or null, which turns it off, where it cannot now. */
+  private static Runnable on(ConsoleTab c, Predicate<ConsoleTab> can, Consumer<ConsoleTab> act) {
+    return c != null && can.test(c) ? () -> act.accept(c) : null;
+  }
+
+  /** A combination as a menu shows it, without binding it. */
+  private static String keys(int modifiers, String name) {
+    return Menu.shortcutText(new Key(name, modifiers, false));
   }
 
   /** Keys go up from the focused element: these work from the editor and from the grids. */
@@ -79,12 +182,7 @@ final class ConsoleView {
     switch (key.name()) {
       case "C" -> tab.commitTransaction(s);
       case "R" -> tab.rollBackTransaction(s);
-      case "E" -> {
-        if (tab.documents(s)) {
-          return false;
-        }
-        tab.explain(s);
-      }
+      case "E" -> tab.explain(s);
       case "A" -> {
         if (tab.documents(s)) {
           return false;
@@ -98,7 +196,7 @@ final class ConsoleView {
     return true;
   }
 
-  /** The toolbar's actions: the runs, explain (SQL), and the statements kept at the end. */
+  /** The toolbar's actions: the runs, run to stage (shell), explain, and the statements kept. */
   List<El> actions(State s) {
     String locked = s.guard.locked(tab);
     var actions = new ArrayList<El>();
@@ -106,6 +204,7 @@ final class ConsoleView {
     actions.add(runAllButton(s, locked));
     if (tab.documents(s)) {
       actions.add(runToStageButton(s, locked));
+      actions.add(documentExplainButton(s, locked));
     } else {
       actions.add(explainButton(s, locked));
     }
@@ -114,11 +213,23 @@ final class ConsoleView {
     return actions;
   }
 
+  // The shell's explain, always with execution statistics: no Analyze beside it.
+  private El documentExplainButton(State s, String locked) {
+    boolean disabled = tab.definition || tab.firm() || tab.working() || locked != null;
+    return Button.button(
+            Button.Variant.GHOST,
+            EXPLAIN_LABEL,
+            disabled ? null : () -> tab.explain(s),
+            Button.options().icon(Symbol.FLASH).shortcut(Key.CONTROL | Key.SHIFT, "E"))
+        .key("explain")
+        .keepFocus();
+  }
+
   private El explainButton(State s, String locked) {
     boolean disabled =
         tab.definition || tab.firm() || tab.working() || tab.explaining() || locked != null;
     var items = List.of(
-        Menu.item("Explain", disabled ? null : () -> tab.explain(s))
+        Menu.item(EXPLAIN_LABEL, disabled ? null : () -> tab.explain(s))
             .icon(Symbol.FLASH)
             .shortcut(Key.CONTROL | Key.SHIFT, "E"),
         Menu.item("Explain Analyze", disabled ? null : () -> tab.explainAnalyze(s))
@@ -126,7 +237,7 @@ final class ConsoleView {
             .shortcut(Key.CONTROL | Key.SHIFT, "A"));
     return Button.split(
             Button.Variant.GHOST,
-            "Explain",
+            EXPLAIN_LABEL,
             disabled ? null : () -> tab.explain(s),
             explainMenu,
             items,
@@ -207,7 +318,7 @@ final class ConsoleView {
     return Button.icon(
             Button.Variant.GHOST,
             Symbol.CHECKMARK,
-            "Commit",
+            COMMIT_LABEL,
             tab.canCommit() ? () -> tab.commitTransaction(s) : null,
             Button.options()
                 .state(busyWith(ConsoleTab.COMMIT))
@@ -218,13 +329,11 @@ final class ConsoleView {
   }
 
   private El rollbackButton(State s) {
-    // In Auto with nothing open, off: no Rollback could say what it undid.
-    boolean offered = tab.mode == ConsoleTab.Mode.MANUAL || tab.transaction != Transaction.NONE;
     return Button.icon(
             Button.Variant.GHOST,
             Symbol.ARROW_UNDO,
             ConsoleTab.ROLLBACK_BUTTON,
-            offered && tab.canRollback() ? () -> tab.rollBackTransaction(s) : null,
+            tab.rollbackOffered() ? () -> tab.rollBackTransaction(s) : null,
             Button.options()
                 .state(busyWith(ConsoleTab.ROLLBACK))
                 .tone(Button.Tone.ACCENT)
@@ -506,8 +615,8 @@ final class ConsoleView {
     if (waits) {
       // What it promises nothing of: no Rollback, which could not say what it undid.
       return new Wording(
-          "Waiting for " + ConsoleTab.brief(tab.running),
-          ConsoleTab.brief(tab.running) + " still runs on " + name
+          "Waiting for " + tab.briefOf(tab.running),
+          tab.briefOf(tab.running) + " still runs on " + name
               + ". Wait: once it has ended with nothing"
               + " left open, " + before + ". Or go on now: the connection ends, the server rolls"
               + " back what was not committed, and what it did with this statement will not be"
@@ -547,7 +656,7 @@ final class ConsoleView {
         List.of(
             button(SECONDARY, ConsoleTab.ROLLBACK_BUTTON, () -> tab.answer(s, ConsoleTab.ROLLBACK))
                 .key("answer-rollback"),
-            button(PRIMARY, "Commit", () -> tab.answer(s, ConsoleTab.COMMIT))
+            button(PRIMARY, COMMIT_LABEL, () -> tab.answer(s, ConsoleTab.COMMIT))
                 .key("answer-commit")));
   }
 
@@ -628,7 +737,9 @@ final class ConsoleView {
     boolean first = true;
     for (var name : prompt.names) {
       var val = prompt.draft.getOrDefault(name, "");
-      El input = TextField.textField(val, "NULL", v -> prompt.draft.put(name, v))
+      El input = (prompt.secret.contains(name)
+              ? TextField.passwordField(val, "NULL", v -> prompt.draft.put(name, v))
+              : TextField.textField(val, "NULL", v -> prompt.draft.put(name, v)))
           .key("param-" + name)
           .label(name)
           .font(t.type().mono().font().get())

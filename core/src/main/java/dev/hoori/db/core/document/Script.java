@@ -49,14 +49,80 @@ public final class Script {
           : Commands.every(request.command());
     }
 
+    /**
+     * Whether it only reads, as {@link Commands#reads} lets through whatever its reply's shape: a
+     * find, an aggregate without $out or $merge, a count, a distinct or an explain of one of them.
+     * Not a use, which switches the database, nor a getMore of one's own, which may go on with an
+     * aggregate that writes.
+     */
+    public boolean reads() {
+      return request != null
+          && request.command() != null
+          && !request.command().first().equals("getMore")
+          && request.reads();
+    }
+
     /** Whether it is a cursor that only reads, as find and aggregate without $out give. */
     public boolean readsCursor() {
-      return request != null && request.shape() == Shape.CURSOR && request.reads();
+      return reads() && request.shape() == Shape.CURSOR;
     }
 
     /** The database that it switches to with use, or null for any other statement. */
     public String use() {
       return request == null ? null : request.use();
+    }
+
+    /**
+     * Whether it asks for an explain, whose reply {@link PlanSummary} reads: the command's or
+     * aggregate's own option.
+     */
+    public boolean explains() {
+      var command = request == null ? null : request.command();
+      return command != null
+          && (command.first().equals(EXPLAIN)
+              || (command.first().equals(AGGREGATE) && Boolean.TRUE.equals(command.get(EXPLAIN))));
+    }
+
+    /**
+     * The same statement asked of explain with execution statistics: a find, an aggregate that
+     * only reads, a count or a distinct, also one that it explains already, whose verbosity this
+     * takes the place of. Any other statement is refused, as an error at its start; one that could
+     * not be read stays as it is.
+     */
+    public Parsed explained() {
+      if (request == null) {
+        return this;
+      }
+      var command = request.command();
+      Object limit = null; // an explain's own time limit, which that of what it explains yields to
+      if (explains()) {
+        limit = command.first().equals(EXPLAIN) ? command.get(MAX_TIME_MS) : null;
+        command = command.get(EXPLAIN) instanceof Document explained
+            ? explained
+            : command.without(EXPLAIN); // aggregate's option
+      }
+      if (command == null || !EXPLAINED.contains(command.first())) {
+        return new Parsed(
+            statement,
+            null,
+            new SyntaxException("Explain takes a find, an aggregate, a count or a distinct", 0));
+      }
+      if (!Commands.reads(command)) {
+        return new Parsed(
+            statement,
+            null,
+            new SyntaxException("Explain runs no pipeline that writes, as $out or $merge", 0));
+      }
+      return new Parsed(
+          statement,
+          new Request(
+              request.database(),
+              limit == null
+                  ? explainOf(command, "executionStats")
+                  : explainOf(command, "executionStats").with(MAX_TIME_MS, limit),
+              Shape.REPLY,
+              null),
+          null);
     }
 
     /**
@@ -183,8 +249,10 @@ public final class Script {
   private static final String COMMENT = "comment";
   private static final String COUNT = "count";
   private static final String CURSOR = "cursor";
+  private static final String DISTINCT = "distinct";
   private static final String EXPLAIN = "explain";
   private static final String FILTER = "filter";
+  private static final String FIND = "find";
   private static final String LIMIT = "limit";
   private static final String MAX_TIME_MS = "maxTimeMS";
   private static final String NAME_ONLY = "nameOnly";
@@ -192,7 +260,11 @@ public final class Script {
   private static final String PROJECTION = "projection";
   private static final String QUERY = "query";
   private static final String UPSERT = "upsert";
+  private static final String VERBOSITY = "verbosity";
   private static final String WRITE_CONCERN = "writeConcern";
+
+  // The commands that explain is asked of with execution statistics.
+  private static final Set<String> EXPLAINED = Set.of(FIND, AGGREGATE, COUNT, DISTINCT);
 
   // The options that findOneAndUpdate, findOneAndReplace and findOneAndDelete know.
   private static final List<String> FIND_AND_MODIFY = List.of(
@@ -258,13 +330,13 @@ public final class Script {
 
   // The collection methods that only read.
   private static final Map<String, Method> READING = Map.ofEntries(
-      entry("find", Script::find),
+      entry(FIND, Script::find),
       entry("findOne", Script::findOne),
       entry(AGGREGATE, Script::aggregate),
       entry("countDocuments", Script::countDocuments),
       entry("estimatedDocumentCount", Script::estimatedDocumentCount),
       entry(COUNT, Script::count),
-      entry("distinct", Script::distinct),
+      entry(DISTINCT, Script::distinct),
       entry(
           "getIndexes",
           c -> ended(
@@ -661,7 +733,7 @@ public final class Script {
 
   // The find of a filter and a projection, where the call has them.
   private static Document found(Call c) throws SyntaxException {
-    var command = Document.of("find", c.on());
+    var command = Document.of(FIND, c.on());
     if (c.has(0)) {
       command = command.with(FILTER, c.document(0));
     }
@@ -719,7 +791,7 @@ public final class Script {
   }
 
   private static Request distinct(Call c) throws SyntaxException {
-    var command = Document.of("distinct", c.on(), "key", c.string(0));
+    var command = Document.of(DISTINCT, c.on(), "key", c.string(0));
     if (c.has(1)) {
       command = command.with(QUERY, c.document(1));
     }
@@ -913,7 +985,7 @@ public final class Script {
 
   // A find or aggregate, and the calls on its cursor: sort, limit, skip and the like.
   private static Request cursor(Shell.Reader r, Document command) throws SyntaxException {
-    boolean find = command.first().equals("find");
+    boolean find = command.first().equals(FIND);
     int dot = r.at;
     while (r.take('.')) {
       int at = r.at;
@@ -983,7 +1055,7 @@ public final class Script {
   // The count of a find's documents: skip and limit as the cursor has them, but for count(); and
   // what the cursor compares and reads by, which the count command takes too.
   private static Document counted(Document find, String call) {
-    var count = Document.of(COUNT, find.get("find"));
+    var count = Document.of(COUNT, find.get(FIND));
     if (find.get(FILTER) != null) {
       count = count.with(QUERY, find.get(FILTER));
     }
@@ -1069,9 +1141,19 @@ public final class Script {
       throws SyntaxException {
     return new Request(
         explained.database(),
-        Document.of(EXPLAIN, explained.command(), "verbosity", verbosity(args, r)),
+        explainOf(explained.command(), verbosity(args, r)),
         Shape.REPLY,
         null);
+  }
+
+  /**
+   * The explain of the command, which takes the command's time limit: the server keeps an explain
+   * to the limit of its own command alone, and runs what it explains whole.
+   */
+  private static Document explainOf(Document command, String verbosity) {
+    var explain = Document.of(EXPLAIN, command, VERBOSITY, verbosity);
+    var limit = command.get(MAX_TIME_MS);
+    return limit == null ? explain : explain.with(MAX_TIME_MS, limit);
   }
 
   // As explain(true) or explain(false), or explain('executionStats'): queryPlanner without one.

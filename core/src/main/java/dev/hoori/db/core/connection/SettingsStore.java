@@ -50,6 +50,7 @@ public final class SettingsStore {
   private static final String COMMIT_MODE = "commitMode";
   private static final String OPEN_IN_CONSOLE = "openInConsole";
   private static final String TIME_ZONE = "timeZone";
+  private static final String MOMENT_TIME = "momentTime";
   private static final String COPY_NULL = "copyNull";
   private static final String DOCUMENT_VIEW = "documentView";
   private static final String KEEP_HISTORY = "keepHistory";
@@ -150,6 +151,13 @@ public final class SettingsStore {
             d.openInConsole(),
             fellBack),
         timeZone(root, fellBack),
+        choice(
+            root,
+            MOMENT_TIME,
+            Settings.MomentTime.values(),
+            SettingsStore::stored,
+            d.momentTime(),
+            fellBack),
         choice(
             root,
             COPY_NULL,
@@ -456,6 +464,9 @@ public final class SettingsStore {
     if (settings.timeZone() != null) {
       root.put(TIME_ZONE, settings.timeZone().getId());
     }
+    if (settings.momentTime() != d.momentTime()) {
+      root.put(MOMENT_TIME, stored(settings.momentTime()));
+    }
     if (settings.copyNull() != d.copyNull()) {
       root.put(COPY_NULL, stored(settings.copyNull()));
     }
@@ -602,6 +613,13 @@ public final class SettingsStore {
     return switch (openInConsole) {
       case REUSE -> "reuse";
       case NEW -> "new";
+    };
+  }
+
+  private static String stored(Settings.MomentTime momentTime) {
+    return switch (momentTime) {
+      case LOCAL -> "local";
+      case DATABASE -> "database";
     };
   }
 
