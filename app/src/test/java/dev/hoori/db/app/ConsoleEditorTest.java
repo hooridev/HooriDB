@@ -1112,6 +1112,33 @@ class ConsoleEditorTest {
     assertTrue(doc.contains("In table public.customers"), doc);
   }
 
+  /**
+   * A derived source is not the catalog's table of its name: a column alias list renames the
+   * table's columns, and a derived table's alias names no table, so neither is described as one.
+   */
+  @Test
+  void quickDocumentationTakesNoDerivedSourceForTheTableOfItsName() throws Exception {
+    var app = console.console(SHOP);
+    var sql = "SELECT o.customer_id, customers.id"
+        + " FROM orders AS o(customer_id, buyer_id), (SELECT 1 AS id) customers";
+    console.c.run(app, TREE + type(sql) + "frame\n");
+    for (int at : new int[] {
+      sql.indexOf("customer_id") + 2, sql.indexOf("customers.id") + 11, sql.indexOf("customers") + 2
+    }) {
+      String doc = quickDocAt(app, at);
+      assertFalse(doc.contains("#documentation"), doc);
+    }
+    String table = quickDocAt(app, sql.indexOf("orders") + 2);
+    assertTrue(table.contains("Table public.orders"), table);
+  }
+
+  private String quickDocAt(App<State> app, int offset) throws IOException {
+    console.tab(app).editor.select(offset, offset);
+    app.invalidate();
+    console.c.run(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap doc\n");
+    return console.c.tree("doc");
+  }
+
   @Test
   void whatALookupReadOfATableRefreshedMeanwhileStaysOutOfTheTree() throws Exception {
     var app = console.console(SHOP);

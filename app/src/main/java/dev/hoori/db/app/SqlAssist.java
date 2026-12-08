@@ -739,7 +739,11 @@ final class SqlAssist {
       return ofTable(known.table(prefix, sym.name()));
     }
     if (!sym.table()) {
-      var refTable = referenced(known, sym.tables(), prefix);
+      var ref = named(known, sym.tables(), prefix);
+      if (ref != null && ref.derived()) {
+        return null; // its columns are a derived table's, or renamed by a column alias list
+      }
+      var refTable = ref == null ? null : known.table(ref.schema(), ref.name());
       if (refTable != null) {
         return findColumn(known, refTable, sym.name());
       }
@@ -760,14 +764,7 @@ final class SqlAssist {
   // column of the statement's tables, an alias, a table, or a cached routine of that name.
   private static Target bare(Suggestions.Known known, Context.Symbol sym) {
     if (sym.qualifier()) {
-      var refTable = referenced(known, sym.tables(), sym.name());
-      if (refTable != null) {
-        return new Target.OfTable(refTable);
-      }
-      if (known.tablesIn(sym.name()).isPresent()) {
-        return null; // a schema or database qualifier, not a table
-      }
-      return ofTable(known.table(null, sym.name()));
+      return qualifier(known, sym);
     }
     if (sym.table()) {
       return ofTable(known.table(null, sym.name()));
@@ -775,6 +772,10 @@ final class SqlAssist {
     var column = columnOfTables(known, sym);
     if (column != null) {
       return column;
+    }
+    var named = named(known, sym.tables(), sym.name());
+    if (named != null && named.derived()) {
+      return ofTable(tableOf(known, named));
     }
     for (var ref : sym.tables()) {
       if (ref.alias() != null && known.same(ref.alias(), sym.name())) {
@@ -792,9 +793,23 @@ final class SqlAssist {
     return routine == null ? null : new Target.OfRoutine(routine);
   }
 
+  // A name before a dot: an alias or table of the statement, a schema or database, else a table.
+  private static Target qualifier(Suggestions.Known known, Context.Symbol sym) {
+    var ref = named(known, sym.tables(), sym.name());
+    var table = ref == null ? null : tableOf(known, ref);
+    if (table != null || ref != null && ref.derived()) {
+      return ofTable(table);
+    }
+    if (known.tablesIn(sym.name()).isPresent()) {
+      return null; // a schema or database qualifier, not a table
+    }
+    return ofTable(known.table(null, sym.name()));
+  }
+
   private static Target.OfColumn columnOfTables(Suggestions.Known known, Context.Symbol sym) {
     for (var ref : sym.tables()) {
-      var table = known.table(ref.schema(), ref.name());
+      // A derived source's columns are not those of the catalog's table of its name.
+      var table = ref.derived() ? null : known.table(ref.schema(), ref.name());
       var column = table == null ? null : findColumn(known, table, sym.name());
       if (column != null) {
         return column;
@@ -807,16 +822,23 @@ final class SqlAssist {
     return table == null ? null : new Target.OfTable(table);
   }
 
-  private static Table referenced(
+  // The statement's table that the qualifier names by its alias, or by its name where it has none.
+  private static Context.Reference named(
       Suggestions.Known known, List<Context.Reference> tables, String qualifier) {
     for (var ref : tables) {
       if (ref.alias() != null
           ? known.same(ref.alias(), qualifier)
           : known.same(ref.name(), qualifier)) {
-        return known.table(ref.schema(), ref.name());
+        return ref;
       }
     }
     return null;
+  }
+
+  // The catalog's table that a reference names: none for a derived table, whose name is its alias;
+  // a table whose column alias list renames its columns is still that table.
+  private static Table tableOf(Suggestions.Known known, Context.Reference ref) {
+    return ref.derived() && ref.alias() == null ? null : known.table(ref.schema(), ref.name());
   }
 
   private static Target.OfColumn findColumn(Suggestions.Known known, Table table, String name) {
