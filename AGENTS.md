@@ -165,7 +165,9 @@ its statements out with
 Control+Alt+L, changing only white space, completes collections, methods, context-scoped operators
 (query, update, aggregation stage, and expression, with signatures and documentation beside the
 list) and fields including lazily sampled nested paths in quoted keys and `"$field"` aggregation
-references, and
+references, shows on a collection's name, by hover or Control+Q, the fields of a sample of its
+documents with how many of them have each, and its indexes, opens it in a tab by Control+B or
+Control+click, and
 asks before an update or delete of every document; it has no transactions. "Server monitor", in a
 connection's menu, the File menu or the palette, opens a tab with the server's sessions, variables,
 status counters and who blocks whom, read on a session of its own at an interval that can be
@@ -917,9 +919,9 @@ start, not fixed in a review round after it:
   `DocumentConsoleServerTest`, which drive the app through `Servers.SERVER` with the real driver as
   `BudgetTest` does; the statements of the shell are tested without a server by `ScriptTest` and
   `ShellTest`, their colors by `ShellSyntaxTest`, their layout by `LayoutTest`, the console's
-  completions by `DocumentConsoleTest` on a made-up MongoDB server of `FakeServers`, which knows the
-  catalog alone, and Extended JSON by `ExtendedJsonTest`. Without Docker the tests against the real
-  server are skipped; those without one run anyway.
+  completions and quick documentation by `DocumentConsoleTest` on a made-up MongoDB server of
+  `FakeServers`, which knows the catalog alone, and Extended JSON by `ExtendedJsonTest`. Without
+  Docker the tests against the real server are skipped; those without one run anyway.
 - The app's `ServersServerTest` runs its seam to servers, `Servers.SERVER` on a `Lane`, against
   core's `TestServer`, which comes with core's test-jar; the JDBC drivers for such tests are copied
   by the `jdbc-drivers` execution of the root POM, which a module takes by naming

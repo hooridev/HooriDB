@@ -8,7 +8,7 @@ import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.ServerVersion;
-import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.document.DocumentSession.SampledPath;
 import dev.hoori.db.core.driver.LoadedDriver;
 import java.time.Duration;
 import java.util.Arrays;
@@ -51,7 +51,7 @@ final class Live {
   // Indexes of each table, read lazily with its columns.
   final Map<Table, List<Index>> indexes = new HashMap<>();
   // Sampled nested field paths of each MongoDB collection, read lazily with its columns.
-  final Map<Table, List<Field>> paths = new HashMap<>();
+  final Map<Table, List<SampledPath>> paths = new HashMap<>();
   // When the keys of a table, or of the tables below a node, were last forgotten, by a count that
   // rises with each forgetting; a read asked before then must not put the old keys back.
   final Map<Node, Long> forgotten = new HashMap<>();

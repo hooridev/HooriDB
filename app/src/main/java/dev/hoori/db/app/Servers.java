@@ -29,6 +29,7 @@ import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentEdit;
 import dev.hoori.db.core.document.DocumentRun;
 import dev.hoori.db.core.document.DocumentSession;
+import dev.hoori.db.core.document.DocumentSession.SampledPath;
 import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.document.Shell;
 import dev.hoori.db.core.document.SyntaxException;
@@ -211,7 +212,7 @@ interface Servers {
      * Filterable field paths of a collection's documents, including subdocuments, as {@link
      * DocumentSession#paths(Table)}; empty for SQL servers.
      */
-    default List<Field> paths(Table table) throws CatalogException {
+    default List<SampledPath> paths(Table table) throws CatalogException {
       return List.of();
     }
 
@@ -656,7 +657,7 @@ interface Servers {
     }
 
     @Override
-    public List<Field> paths(Table table) throws CatalogException {
+    public List<SampledPath> paths(Table table) throws CatalogException {
       readable();
       try {
         return session.paths(table);

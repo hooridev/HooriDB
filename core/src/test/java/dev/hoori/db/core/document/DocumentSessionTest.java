@@ -249,24 +249,29 @@ class DocumentSessionTest {
     var paths = DocumentSession.paths(List.of(d1, d2));
     assertEquals(
         List.of(
-            new Field("_id", "objectId", Kind.OTHER),
-            new Field("customer", "string", Kind.TEXT),
-            new Field("address", "object", Kind.JSON),
-            new Field("address.city", "string", Kind.TEXT),
-            new Field("address.zip", "int | null", Kind.INTEGER),
-            new Field("address.geo", "object | null", Kind.JSON),
-            new Field("address.geo.lat", "double | null", Kind.DECIMAL),
-            new Field("address.geo.tooDeep", "object | null", Kind.JSON)),
+            sampled(new Field("_id", "objectId", Kind.OTHER), 2, 2),
+            sampled(new Field("customer", "string", Kind.TEXT), 2, 2),
+            sampled(new Field("address", "object", Kind.JSON), 2, 2),
+            sampled(new Field("address.city", "string", Kind.TEXT), 2, 2),
+            sampled(new Field("address.zip", "int | null", Kind.INTEGER), 1, 2),
+            sampled(new Field("address.geo", "object | null", Kind.JSON), 1, 2),
+            sampled(new Field("address.geo.lat", "double | null", Kind.DECIMAL), 1, 2),
+            sampled(new Field("address.geo.tooDeep", "object | null", Kind.JSON), 1, 2)),
         paths);
 
     // Count bound caps the total number of sampled paths.
     var capped = DocumentSession.paths(List.of(d1, d2), DocumentSession.MAX_PATH_DEPTH, 4);
     assertEquals(
         List.of("_id", "customer", "address", "address.city"),
-        capped.stream().map(Field::name).toList());
+        capped.stream().map(p -> p.field().name()).toList());
 
-    // Empty sample yields _id as fields() does.
+    // Empty sample yields _id as fields() does, which none of no documents has.
     assertEquals(
-        List.of(new Field("_id", "objectId", Kind.OTHER)), DocumentSession.paths(List.of()));
+        List.of(sampled(new Field("_id", "objectId", Kind.OTHER), 0, 0)),
+        DocumentSession.paths(List.of()));
+  }
+
+  private static DocumentSession.SampledPath sampled(Field field, int present, int sampled) {
+    return new DocumentSession.SampledPath(field, present, sampled);
   }
 }

@@ -11,7 +11,7 @@ import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
-import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.document.DocumentSession.SampledPath;
 import dev.hoori.db.core.document.ShellHelp;
 import dev.hoori.db.core.sql.DataTypes;
 import dev.hoori.db.core.sql.Functions;
@@ -816,7 +816,7 @@ final class Suggestions {
      * Sampled nested field paths of a MongoDB collection; starts a lazy background path scan if
      * not yet cached.
      */
-    List<Field> paths(Table table) {
+    List<SampledPath> paths(Table table) {
       var paths = s.catalog.paths(connection, table);
       if (paths != null) {
         return paths;

@@ -26,7 +26,7 @@ import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.connection.Workspace;
-import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.document.DocumentSession.SampledPath;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.driver.LoadedDriver;
 import dev.hoori.db.core.query.QueryException;
@@ -682,7 +682,7 @@ final class CatalogTree {
   }
 
   /** Caches nested field paths sampled elsewhere (e.g. a table tab's condition builder). */
-  void pathsRead(UUID id, Table table, List<Field> paths) {
+  void pathsRead(UUID id, Table table, List<SampledPath> paths) {
     var live = lives.get(id);
     if (live != null && paths != null) {
       live.paths.put(table, List.copyOf(paths));
@@ -1168,7 +1168,7 @@ final class CatalogTree {
   }
 
   /** The collection's sampled nested field paths as read, or null where none were cached. */
-  List<Field> paths(UUID id, Table table) {
+  List<SampledPath> paths(UUID id, Table table) {
     var live = lives.get(id);
     return live == null ? null : live.paths.get(table);
   }

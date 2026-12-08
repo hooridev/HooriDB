@@ -231,6 +231,65 @@ class DocumentConsoleTest {
   }
 
   @Test
+  void quickDocumentationOfACollectionShowsItsSampledFieldsAndIndexesAndControlBOpensIt()
+      throws Exception {
+    c.servers.serve(MONGO, Provider.MONGODB, "8.0.4", """
+        hoori
+          orders
+            _id: objectId
+            customer: string
+            #_id_ (_id: 1) primary
+            #customer_1 (customer: 1) unique | sparse
+          customers
+            _id: objectId
+            name: string
+        """);
+    c.servers.documents(
+        MONGO + "/hoori.orders",
+        List.of(
+            Document.of("_id", 1, "customer", "Ada", "address", Document.of("city", "Berlin")),
+            Document.of("_id", 2, "customer", "Grace")));
+    var app = console();
+    var text = "db.orders.find({ customer: 'Ada' });\ndb.getCollection('customers').find()";
+    c.run(app, type(text) + "frame\n");
+    var docs = "frame\nkey Q control\nframe\nadvance 1\nframe\n";
+
+    // The tree read the collection's indexes; the first Control+Q samples its fields.
+    int ordersAt = text.indexOf("orders") + 2;
+    tab(app).editor.select(ordersAt, ordersAt);
+    app.invalidate();
+    c.run(app, docs + "snap first\n" + SETTLE + "key Escape\n");
+    var first = c.tree("first");
+    assertTrue(first.contains("Collection hoori.orders"), first);
+    assertTrue(first.contains("customer_1 (customer: 1) · unique · sparse"), first);
+    assertFalse(first.contains("Sampled fields"), first);
+    assertTrue(
+        c.servers.calls.contains("paths " + MONGO + "/hoori.orders"), c.servers.calls.toString());
+
+    // The next shows each field with how many of the sampled documents have it.
+    c.run(app, docs + "snap fields\n");
+    var tree = c.tree("fields");
+    var doc = tree.substring(tree.indexOf("#documentation"));
+    assertTrue(doc.contains("Sampled fields"), doc);
+    assertTrue(doc.contains("_id int · in 2 of 2"), doc);
+    assertTrue(doc.contains("customer string · in 2 of 2"), doc);
+    assertTrue(doc.contains("address.city string | null · in 1 of 2"), doc);
+    assertTrue(doc.contains("_id_ (_id: 1) · primary key"), doc);
+
+    // Control+B on a collection that getCollection names opens it in a tab.
+    int customersAt = text.indexOf("customers") + 2;
+    c.run(app, "key Escape\nframe\n");
+    tab(app).editor.select(customersAt, customersAt);
+    app.invalidate();
+    c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap opened\n");
+    var opened = c.tree("opened");
+    assertTrue(line(opened, "role=tab label=\"customers\"").contains("selected"), opened);
+    assertEquals(
+        List.of("customers"),
+        app.state().tables(DOCS.id()).stream().map(t -> t.table.name()).toList());
+  }
+
+  @Test
   void aDoublePressSelectsAnOperatorWithItsDollar() throws Exception {
     var app = console();
     var onTheM = "press #sql at left+92,top+12\n"; // the line's third character, past the gutter
@@ -485,15 +544,6 @@ class DocumentConsoleTest {
         ConsoleEditorTest.gutterLine(moved, 2)
             .contains("role=button label=\"Failed after 4.0 ms\""),
         moved);
-
-    // SQL-only quick documentation and go-to-table do not activate in a MongoDB console.
-    int ordersAt = tab(app).text.indexOf("orders") + 2;
-    tab(app).editor.select(ordersAt, ordersAt);
-    app.invalidate();
-    c.run(
-        app, "frame\nkey Q control\nframe\nadvance 1\nframe\nsnap no-doc\nkey B control\nframe\n");
-    assertFalse(c.tree("no-doc").contains("#documentation"), c.tree("no-doc"));
-    assertEquals(0, app.state().tables(DOCS.id()).size());
   }
 
   @Test

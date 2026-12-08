@@ -277,7 +277,7 @@ record ShellCompletion() implements Suggestions.Strategy {
       fields.putIfAbsent(column.name(), column.type());
     }
     for (var path : known.paths(table)) {
-      fields.putIfAbsent(path.name(), path.type());
+      fields.putIfAbsent(path.field().name(), path.field().type());
     }
     return fields;
   }
@@ -298,6 +298,23 @@ record ShellCompletion() implements Suggestions.Strategy {
     for (int k = 0; k < code.size(); k++) {
       var named = collection(text, code, k);
       if (named != null) {
+        return named.name();
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The collection that the text names at the offset, as the {@code orders} of {@code db.orders}
+   * or the {@code getCollection('orders')} of {@code db.getCollection('orders')}; null for none.
+   */
+  static String collectionAt(String text, int offset) {
+    var code = codeTokens(text);
+    for (int k = 0; k < code.size() && code.get(k).start() <= offset; k++) {
+      var named = collection(text, code, k);
+      if (named != null
+          && code.get(k + 2).start() <= offset
+          && offset < code.get(named.next() - 1).end()) {
         return named.name();
       }
     }

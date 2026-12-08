@@ -1275,7 +1275,7 @@ final class FakeServers implements Servers {
     }
 
     @Override
-    public List<Field> paths(Table t) throws CatalogException {
+    public List<DocumentSession.SampledPath> paths(Table t) throws CatalogException {
       if (!made.provider().keepsDocuments()) {
         return List.of();
       }
@@ -1291,7 +1291,8 @@ final class FakeServers implements Servers {
         return tableColumns(t, table).stream()
             .filter(c ->
                 !c.name().isEmpty() && c.name().indexOf('.') < 0 && !c.name().startsWith("$"))
-            .map(c -> new Field(c.name(), c.type(), Values.kind(c.type())))
+            .map(c -> new DocumentSession.SampledPath(
+                new Field(c.name(), c.type(), Values.kind(c.type())), 1, 1))
             .toList();
       });
     }

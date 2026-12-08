@@ -145,7 +145,7 @@ final class ConsoleEditor {
    */
   void prepare(State s, Language language, Provider provider) {
     boolean sql = provider != null && language instanceof Language.Sql;
-    assist.prepare(s, provider, tab.database, tab.text, sql, sql);
+    assist.prepare(s, provider, tab.database, tab.text, provider != null, sql);
     if (provider == null && !tab.isQuery()) {
       if (marked != null) {
         tab.editor.noMarkup(STATEMENTS_LAYER);
