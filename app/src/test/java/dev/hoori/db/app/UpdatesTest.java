@@ -287,6 +287,9 @@ class UpdatesTest {
     assertTrue(locked.contains("Files of HooriDB were in use, as by a virus scanner."), locked);
     assertTrue(line(locked, "#update-act").contains("label=\"Try again\""), locked);
     assertEquals(List.of(file), updater.cleared, "all but the attempt's file go");
+    app.state().updates.turnedOn(app.state());
+    run(app, "await\nframe\n");
+    assertEquals(0, updater.looks.get(), "turning checks on beside Try again checks nothing");
     run(app, RESTART);
     assertTrue(app.windows().all().isEmpty());
     assertEquals(List.of(file), updater.restarts.stream().map(d -> d.file()).toList());
@@ -332,7 +335,8 @@ class UpdatesTest {
       assertEquals(Transaction.OPEN, k.tab(tried).transaction);
       k.c.run(
           tried,
-          "press #update-act\nframe\n" + OPENED + "press #answer-cancel\nframe\n" + OPENED
+          "press #update-act\nframe\nawait\nframe\n" + OPENED + "press #answer-cancel\nframe\n"
+              + OPENED
               + CatalogTreeTest.SETTLE + hover + "snap again-tip\n");
       assertEquals(List.of(), again.restarts);
       var againTip = k.c.tree("again-tip");
@@ -341,6 +345,45 @@ class UpdatesTest {
     } finally {
       k.tearDown();
     }
+  }
+
+  /** Try again downloads the update anew where its kept download went after the start. */
+  @Test
+  void tryAgainDownloadsAnewWhereTheKeptDownloadWent() throws Exception {
+    var file = Files.createDirectories(dir.resolve("updates").resolve("downloads"))
+        .resolve("download-HooriDB-0.3.0-linux-x64.tar.gz");
+    Files.writeString(file, "0.3.0");
+    new UpdateStore(dir.resolve("config"))
+        .save(new StoredUpdates(
+            Channel.STABLE,
+            null,
+            new StoredUpdates.Attempt(Version.parse("0.3.0"), file, "1".repeat(64))));
+    var updater = updater().publish("0.3.0");
+    updater.result = new Installation.Result(
+        Installation.Result.Status.REJECTED, "locked", "A file stayed locked");
+    var app = app(updater, "0.2.0");
+    run(app, START);
+    Files.delete(file);
+    run(app, RESTART + OPENED + "snap again\n");
+    assertFalse(app.windows().all().isEmpty());
+    assertEquals(List.of(), updater.restarts);
+    assertEquals(List.of("0.3.0"), updater.downloaded);
+    assertTrue(tree("again").contains("HooriDB 0.3.0 is ready"), tree("again"));
+  }
+
+  /** An attempt that cannot be saved starts no helper: HooriDB stays open and says why. */
+  @Test
+  void anAttemptThatCannotBeSavedStartsNoHelper() throws Exception {
+    var updater = updater().publish("0.3.0");
+    var app = app(updater, "0.2.0");
+    run(app, START);
+    var file = dir.resolve("config").resolve(UpdateStore.FILE);
+    Files.deleteIfExists(file);
+    Files.createDirectories(file.resolve("in the way"));
+    run(app, RESTART + OPENED + "snap failed\n");
+    assertFalse(app.windows().all().isEmpty());
+    assertEquals(List.of(), updater.restarts);
+    assertTrue(tree("failed").contains("HooriDB could not restart"), tree("failed"));
   }
 
   /** Another rejection says what the helper said, and keeps no attempt. */
@@ -446,9 +489,12 @@ class UpdatesTest {
     assertEquals(List.of(), updater.restarts);
   }
 
-  /** A switch of the channel while the start reads the result offers no Try again of the old one. */
+  /**
+   * A switch of the channel while the start reads the result offers no Try again of the old one,
+   * and the start looks in the new one, also after an update that failed.
+   */
   @Test
-  void aSwitchDuringTheStartOffersNoTryAgainOfTheOldChannel() throws Exception {
+  void aSwitchDuringTheStartLooksInTheNewChannelWithoutTryAgain() throws Exception {
     var file = Files.createDirectories(dir.resolve("updates").resolve("downloads"))
         .resolve("download-HooriDB-" + NIGHTLY + "-linux-x64.tar.gz");
     Files.writeString(file, NIGHTLY);
@@ -457,19 +503,22 @@ class UpdatesTest {
             Channel.NIGHTLY,
             null,
             new StoredUpdates.Attempt(Version.parse(NIGHTLY), file, "1".repeat(64))));
-    var updater = updater();
+    var updater = updater().publish("0.2.0");
     updater.result = new Installation.Result(
         Installation.Result.Status.REJECTED, "locked", "A file stayed locked");
     updater.reading = new CountDownLatch(1);
     var app = app(updater, "0.1.0");
     run(app, "size 1200 760\nframe\n");
+    // Not Stable, the channel of the version that runs: the one kept is not read yet.
+    assertNull(app.state().updates.settingsChannel());
     app.state().updates.channel(app.state(), Channel.STABLE);
     run(app, "frame\n");
     updater.reading.countDown();
-    run(app, "await\nframe\n".repeat(3) + OPENED + "snap start\n");
+    run(app, "await\nframe\n".repeat(4) + OPENED + "snap start\n");
     var start = tree("start");
-    assertTrue(start.contains("A file stayed locked"), start);
+    assertTrue(start.contains("HooriDB 0.2.0 is ready"), start);
     assertFalse(start.contains("Try again"), start);
+    assertEquals(List.of("0.2.0"), updater.downloaded);
   }
 
   /** An Exit while the start reads the result waits for it, so a rollback's skip is kept. */
