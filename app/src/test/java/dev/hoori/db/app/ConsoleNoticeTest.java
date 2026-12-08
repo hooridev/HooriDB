@@ -776,10 +776,14 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.run(
         app,
         "press role=checkbox label=\"Save in system keyring\"\nframe\n"
-            + "press role=button label=\"Save\"\nframe\nadvance " + State.KEYRING_SECONDS
+            + "press role=button label=\"Save\"\nframe\n");
+    // The delete's read took it, before the save is given up: else the refresh would take it.
+    eventually(() -> c.secrets.late == null);
+    c.run(
+        app,
+        "advance " + State.KEYRING_SECONDS
             + "\nframe\nadvance 1\nframe\nadvance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n"
             + OPENED);
-    eventually(() -> c.secrets.late == null); // the delete's read took it
     int before = c.secrets.calls.size() - 1;
     // The read answers; the refresh behind it is held, and fails.
     var refreshing = new CountDownLatch(1);

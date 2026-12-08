@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -312,6 +313,75 @@ class CatalogServerTest {
         assertEquals(
             SAMPLE_TABLES,
             sampleTables(connection, provider).stream().map(Table::name).toList());
+      }
+    }
+  }
+
+  /**
+   * One statement each, whatever the number of tables or columns, which no load on the runner
+   * changes; the time only catches a statement gone badly wrong, far above what a loaded runner
+   * takes (about a second for MySQL's columns).
+   */
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aThousandTablesAndAWideOneAreReadInOneStatementEach(Provider provider) throws Exception {
+    var server = TestServer.of(provider);
+    // MariaDB and MySQL let the test user create no database, but use the empty one with a space.
+    Container container = provider == Provider.POSTGRESQL
+        ? new Schema(HOORI, "many", false)
+        : new Database(TestServer.SPACED_DATABASE, false);
+    var names =
+        IntStream.range(0, 1000).mapToObj(i -> String.format("t%04d", i)).toList();
+    var wide = names.getLast();
+    try (var connection = open(server, TestServer.DATABASE)) {
+      if (container instanceof Schema) {
+        execute(connection, "CREATE SCHEMA many");
+      }
+      try {
+        try (var statement = connection.createStatement()) {
+          for (var name : names) {
+            var columns = name.equals(wide)
+                ? IntStream.rangeClosed(1, 300)
+                    .mapToObj(i -> "c" + i + " integer")
+                    .collect(Collectors.joining(", "))
+                : "id integer PRIMARY KEY";
+            statement.addBatch(
+                "CREATE TABLE " + qualified(provider, container, name) + " (" + columns + ")");
+          }
+          statement.executeBatch();
+        }
+        var recorded = new CopyOnWriteArrayList<Sent>();
+        var started = System.nanoTime();
+        var tables =
+            Journal.recording(recorded::add, () -> Catalog.tables(connection, provider, container));
+        var tablesTook = Duration.ofNanos(System.nanoTime() - started);
+        assertEquals(names, tables.stream().map(Table::name).toList());
+        assertEquals(1, recorded.size(), recorded.toString());
+
+        recorded.clear();
+        started = System.nanoTime();
+        var columns = Journal.recording(
+            recorded::add, () -> Catalog.columns(connection, provider, tables.getLast()));
+        var columnsTook = Duration.ofNanos(System.nanoTime() - started);
+        assertEquals(300, columns.size());
+        assertEquals("c300", columns.getLast().name());
+        assertEquals(1, recorded.size(), recorded.toString());
+
+        var times = provider + ": 1000 tables in " + tablesTook.toMillis() + " ms, 300 columns in "
+            + columnsTook.toMillis() + " ms";
+        assertTrue(tablesTook.compareTo(TIMEOUT) < 0, times);
+        assertTrue(columnsTook.compareTo(TIMEOUT) < 0, times);
+      } finally {
+        if (container instanceof Schema) {
+          execute(connection, "DROP SCHEMA many CASCADE");
+        } else {
+          execute(
+              connection,
+              "DROP TABLE IF EXISTS "
+                  + names.stream()
+                      .map(name -> qualified(provider, container, name))
+                      .collect(Collectors.joining(", ")));
+        }
       }
     }
   }

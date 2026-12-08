@@ -560,7 +560,7 @@ final class ConnectionDialog {
     if (!(change instanceof Change.Changing(var work, var slow, var held)) || !slow) {
       return;
     }
-    work.cancel();
+    s.keyringWorker.cancel(work); // before the read below: its delete is queued before, or never
     change = new Change.None();
     lookup = new Lookup.Unknown(); // not known now, and asked again before it counts
     if (held != null) {
