@@ -682,12 +682,16 @@ final class CatalogTree {
   }
 
   /**
-   * Puts what a lookup off the app's thread read of the copy's connection into the tree, while it
-   * is still the connection that was copied.
+   * Puts what a lookup off the app's thread read of the node into the tree, while it is still the
+   * connection that was copied and nothing at or above the node was forgotten since the copy, as
+   * by a refresh.
    */
-  void lookedUp(Live copy, Consumer<Live> put) {
+  void lookedUp(Live copy, Node node, Consumer<Live> put) {
     var live = lives.get(copy.id());
-    if (live != null && live.lane == copy.lane && live.phase instanceof Live.Connected) {
+    if (live != null
+        && live.lane == copy.lane
+        && live.phase instanceof Live.Connected
+        && !forgottenSince(live, node, copy.forgetting)) {
       put.accept(live);
     }
   }
@@ -1293,7 +1297,10 @@ final class CatalogTree {
   }
 
   private static boolean forgottenSince(Live live, Table table, long asked) {
-    var node = new Node.OfTable(live.id(), table);
+    return forgottenSince(live, new Node.OfTable(live.id(), table), asked);
+  }
+
+  private static boolean forgottenSince(Live live, Node node, long asked) {
     return live.forgotten.entrySet().stream()
         .anyMatch(e -> e.getValue() > asked && node.within(e.getKey()));
   }

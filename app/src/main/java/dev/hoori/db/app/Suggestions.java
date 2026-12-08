@@ -17,6 +17,7 @@ import dev.hoori.db.core.sql.DataTypes;
 import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Ranking;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -575,6 +576,40 @@ final class Suggestions {
       path = snapshot.path();
       wanted = new ArrayList<>();
       wantedPaths = new ArrayList<>();
+    }
+
+    /** The connection it knows of, or null. */
+    UUID connection() {
+      return connection;
+    }
+
+    /**
+     * What a snapshot is taken at, the same while the tree has read nothing anew and forgotten
+     * nothing, without copying what it read; null while not connected.
+     */
+    Object stamp() {
+      return live == null
+          ? null
+          : Arrays.asList(
+              live,
+              provider,
+              named,
+              keywordCase,
+              live.forgetting,
+              identities(live.levels),
+              identities(live.keys),
+              identities(live.indexes),
+              identities(live.paths),
+              identities(live.lanes));
+    }
+
+    // The values by their identity, which a read puts anew in place of the old.
+    private static long identities(Map<?, ?> map) {
+      long sum = map.size();
+      for (var value : map.values()) {
+        sum += System.identityHashCode(value);
+      }
+      return sum;
     }
 
     /** What a lookup off the app's thread starts from; null while not connected. */

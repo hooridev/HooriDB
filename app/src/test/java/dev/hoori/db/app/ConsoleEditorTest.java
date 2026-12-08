@@ -1095,6 +1095,43 @@ class ConsoleEditorTest {
   }
 
   @Test
+  void aLookupReadsTheOtherTablesWhereOneFails() throws Exception {
+    var app = console.console(SHOP);
+    var sql = "SELECT email FROM order_totals CROSS JOIN customers";
+    console.c.run(app, TREE + type(sql) + "frame\n");
+    servers.fail(
+        "columns " + PG + "/shop.public.order_totals",
+        FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
+    console.tab(app).editor.select(sql.indexOf("email") + 2, sql.indexOf("email") + 2);
+    app.invalidate();
+    console.c.run(
+        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap email-doc\n");
+    var doc = console.c.tree("email-doc");
+    assertTrue(doc.contains("Column email character varying(255)"), doc);
+    assertTrue(doc.contains("In table public.customers"), doc);
+  }
+
+  @Test
+  void whatALookupReadOfATableRefreshedMeanwhileStaysOutOfTheTree() throws Exception {
+    var app = console.console(SHOP);
+    var sql = "SELECT * FROM customers";
+    console.c.run(app, TREE + type(sql) + "frame\n");
+    var key = "columns " + PG + "/shop.public.customers";
+    var gate = servers.hold(key);
+    console.tab(app).editor.select(sql.indexOf("customers") + 2, sql.indexOf("customers") + 2);
+    app.invalidate();
+    console.c.run(app, "frame\nkey Q control\nframe\n");
+    CatalogTreeTest.eventually(() -> servers.calls.contains(key));
+    var shop = new Database("shop", false);
+    var s = app.state();
+    s.catalog.refresh(s, new Node.OfSchema(SHOP.id(), new Schema(shop, "public", false)));
+    gate.countDown();
+    console.c.run(app, SETTLE);
+    var customers = new Table(new Schema(shop, "public", false), "customers", Table.Kind.TABLE);
+    assertNull(app.state().catalog.columns(SHOP.id(), customers));
+  }
+
+  @Test
   void goToTableOpensTheTableOnControlBAndControlClick() throws Exception {
     var app = console.console(SHOP);
     var sql = "SELECT o.total, c.email FROM orders o JOIN customers c ON c.id = o.customer_id";
@@ -1364,17 +1401,14 @@ class ConsoleEditorTest {
     console.c.run(app, TREE + type(sql) + "frame\n");
     servers.heal(keysCall);
 
-    // First Ctrl+Q on `o.id` sees columns already Read, but triggers a scan to fetch missing keys.
+    // Ctrl+Q on `o.id` sees its columns read, waits for the keys they lack, and shows both
+    // outgoing and incoming keys for the column.
     console.tab(app).editor.select(sql.indexOf("o.id") + 3, sql.indexOf("o.id") + 3);
     app.invalidate();
-    console.c.run(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n" + SETTLE);
+    console.c.run(
+        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap both-col\n");
     assertEquals(
         2, servers.calls.stream().filter(keysCall::equals).count(), servers.calls.toString());
-
-    // Next Ctrl+Q on `o.id` shows both outgoing and incoming keys for the column.
-    console.c.run(
-        app,
-        "key Escape\nframe\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap both-col\n");
     String both = console.c.tree("both-col");
     assertTrue(both.contains("Column id integer"), both);
     assertTrue(both.contains("References"), both);
@@ -1436,17 +1470,13 @@ class ConsoleEditorTest {
     console.c.run(app, TREE + type(sql) + "frame\n");
     servers.heal(idxCall);
 
-    // First Ctrl+Q on `orders` triggers a scan for the missing indexes.
+    // Ctrl+Q on `orders` waits for the indexes its columns lack and shows them.
     console.tab(app).editor.select(sql.indexOf("orders") + 2, sql.indexOf("orders") + 2);
     app.invalidate();
-    console.c.run(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n" + SETTLE);
+    console.c.run(
+        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap idx-loaded\n");
     assertEquals(
         2, servers.calls.stream().filter(idxCall::equals).count(), servers.calls.toString());
-
-    // Next Ctrl+Q on `orders` shows the Indexes section.
-    console.c.run(
-        app,
-        "key Escape\nframe\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap idx-loaded\n");
     String loadedTree = console.c.tree("idx-loaded");
     String loaded = loadedTree.substring(loadedTree.indexOf("#documentation"));
     assertTrue(loaded.contains("Indexes"), loaded);

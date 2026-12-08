@@ -24,13 +24,15 @@ import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Hints;
 import dev.hoori.db.core.sql.Keywords;
 import dev.hoori.db.core.sql.Statements;
-import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -81,10 +83,13 @@ final class SqlAssist {
     }
   }
 
+  // Of the connection it was looked up on, which may no longer be the editor's when it is opened.
   private sealed interface NavTarget {
-    record OfTable(Table table) implements NavTarget {}
+    UUID id();
 
-    record OfRoutine(Routine routine) implements NavTarget {}
+    record OfTable(UUID id, Table table) implements NavTarget {}
+
+    record OfRoutine(UUID id, Routine routine) implements NavTarget {}
   }
 
   private final Tab owner;
@@ -97,6 +102,9 @@ final class SqlAssist {
   private final Map<String, NavTarget> navigable = new ConcurrentHashMap<>();
   private final Map<String, List<Checks.Finding>> columnFindings = new HashMap<>();
   private Described described;
+  // What lookups off the app's thread start from, taken anew where the tree read more or forgot.
+  private Object snapshotStamp;
+  private Suggestions.Snapshot snapshot;
   private String checkedText;
   private Provider checkedProvider;
   private long checkedCatalog = -1;
@@ -124,14 +132,19 @@ final class SqlAssist {
       boolean navigate,
       boolean checkLive) {
     if (navigate && provider != null) {
-      var snapshot = suggestions.known(s, provider, database).snapshot();
+      var known = suggestions.known(s, provider, database);
+      var stamp = known.stamp();
+      if (stamp == null || !stamp.equals(snapshotStamp)) {
+        snapshotStamp = stamp;
+        snapshot = known.snapshot();
+      }
+      var taken = snapshot;
       var app = s.app;
       editor
           .documentationInBackground(
-              LOOK_UP,
-              offset -> waiting(app, snapshot, known -> documentation(known, text, offset)))
+              LOOK_UP, offset -> waiting(app, taken, at -> documentation(at, text, offset)))
           .declarationInBackground(
-              GO_TO, offset -> waiting(app, snapshot, known -> declaration(known, text, offset)))
+              GO_TO, offset -> waiting(app, taken, at -> declaration(at, text, offset)))
           .onOpen(location -> open(s, location));
     } else {
       navigable.clear();
@@ -225,6 +238,8 @@ final class SqlAssist {
     clearLiveChecks();
     navigable.clear();
     described = null;
+    snapshotStamp = null;
+    snapshot = null;
     completion.close();
     suggestions.close();
     suggestions.forget();
@@ -455,41 +470,92 @@ final class SqlAssist {
    * tree takes too; null while not connected, or where it was given up.
    */
   private <T> T waiting(
-      App<State> app, Suggestions.Snapshot snapshot, Function<Suggestions.Known, T> lookup) {
-    if (snapshot == null) {
+      App<State> app, Suggestions.Snapshot from, Function<Suggestions.Known, T> lookup) {
+    if (from == null) {
       return null;
     }
-    var copy = snapshot.live().copy();
+    var copy = from.live().copy();
+    var failed = new HashSet<Node>(); // not read again within the lookup
     for (int round = 1; ; round++) {
-      var known = suggestions.known(snapshot, copy);
+      var known = suggestions.known(from, copy);
       var found = lookup.apply(known);
       try {
-        if (round == ROUNDS || !read(app, copy, known)) {
+        if (round == ROUNDS || !read(app, copy, known, failed)) {
           return found;
         }
       } catch (InterruptedException _) {
         Thread.currentThread().interrupt();
-        return null; // asked anew, or the editor went
-      } catch (Exception _) {
-        return found; // the tree says what fails when it reads it
+        return null; // asked anew, or the editor or its lane went
       }
     }
   }
 
-  /** Reads what the lookup lacked into the copy, and for the tree; whether it read anything. */
-  private static boolean read(App<State> app, Live copy, Suggestions.Known known) throws Exception {
-    var puts = new ArrayList<Consumer<Live>>();
+  /**
+   * Reads what the lookup lacked into the copy, and for the tree; whether it read anything. What
+   * fails is left out, and the others read; what it has no lane for, as a database whose
+   * connection the tree has not opened, the tree reads for the next lookup, as for completions.
+   */
+  // shortcut: the first lookup in such a database shows what the tree had read; open its lane
+  // ahead once consoles there need the first one complete.
+  private static boolean read(App<State> app, Live copy, Suggestions.Known known, Set<Node> failed)
+      throws InterruptedException {
+    boolean read = false;
     for (var node : known.lacking()) {
-      puts.add(CatalogTree.readInto(copy, node));
+      if (!failed.contains(node)) {
+        read |= lookUp(app, copy, node, failed, () -> CatalogTree.readInto(copy, node), s -> {
+          switch (node) {
+            case Node.OfTable t -> s.catalog.scan(s, t);
+            case Node.OfDatabase d -> s.catalog.scan(s, d);
+            default -> {
+              // A lookup lacks nothing else.
+            }
+          }
+        });
+      }
     }
     for (var table : known.lackingPaths()) {
-      puts.add(CatalogTree.readPathsInto(copy, table));
+      var node = new Node.OfTable(copy.id(), table);
+      if (!failed.contains(node)) {
+        read |= lookUp(
+            app,
+            copy,
+            node,
+            failed,
+            () -> CatalogTree.readPathsInto(copy, table),
+            s -> s.catalog.scanPaths(s, copy.id(), table));
+      }
     }
-    puts.removeIf(Objects::isNull);
-    for (var put : puts) {
-      app.post(() -> app.state().catalog.lookedUp(copy, put));
+    return read;
+  }
+
+  // Reads one thing that a lookup lacked and posts it to the tree, or what the tree is to read
+  // where there was no lane for it; whether it read it.
+  private static boolean lookUp(
+      App<State> app,
+      Live copy,
+      Node node,
+      Set<Node> failed,
+      Callable<Consumer<Live>> read,
+      Consumer<State> otherwise)
+      throws InterruptedException {
+    Consumer<Live> put;
+    try {
+      put = read.call();
+    } catch (InterruptedException e) {
+      throw e;
+    } catch (Exception _) {
+      failed.add(node);
+      return false; // the tree says what fails when it reads it
     }
-    return !puts.isEmpty();
+    app.post(() -> {
+      var s = app.state();
+      if (put != null) {
+        s.catalog.lookedUp(copy, node, put);
+      } else {
+        otherwise.accept(s);
+      }
+    });
+    return put != null;
   }
 
   /** Quick documentation for a SQL table, column, or function at the character offset, or null. */
@@ -523,7 +589,7 @@ final class SqlAssist {
     }
     if (target instanceof Target.OfRoutine(var routine)) {
       String key = routineKey(routine);
-      navigable.put(key, new NavTarget.OfRoutine(routine));
+      navigable.put(key, new NavTarget.OfRoutine(known.connection(), routine));
       return new CodeEditor.Location(key, 0, 0, routine.label());
     }
     Table table = switch (target) {
@@ -538,7 +604,7 @@ final class SqlAssist {
       return null;
     }
     String key = tableKey(table);
-    navigable.put(key, new NavTarget.OfTable(table));
+    navigable.put(key, new NavTarget.OfTable(known.connection(), table));
     return new CodeEditor.Location(key, 0, 0, table.name());
   }
 
@@ -546,16 +612,16 @@ final class SqlAssist {
   private void open(State s, CodeEditor.Location location) {
     var id = connection.get();
     var target = navigable.get(location.document());
-    if (target == null || id == null || s.profile(id) == null) {
+    if (target == null || !target.id().equals(id) || s.profile(id) == null) {
       return;
     }
     switch (target) {
-      case NavTarget.OfTable(var table) -> {
+      case NavTarget.OfTable(var _, var table) -> {
         var group = s.tabs.groupOf(owner);
         Frame.focusContentSoon(
             s, s.openTable(id, table, group == null ? s.tabs.main().active() : group));
       }
-      case NavTarget.OfRoutine(var routine) -> {
+      case NavTarget.OfRoutine(var _, var routine) -> {
         var opened = s.openRoutine(id, routine);
         var group = s.tabs.groupOf(opened);
         if (group != null) {
