@@ -64,7 +64,8 @@ public final class Parameters {
    */
   private static int colonParameter(String sql, List<Piece> pieces, int i, List<Occurrence> found) {
     int pos = pieces.get(i).start();
-    // Ignore PostgreSQL ::type casts, array slices as [:n], and words immediately before ':'.
+    // Ignore PostgreSQL ::type casts, array slices as [:n] or [1 :n], and words immediately
+    // before ':'.
     boolean precededByColon = pos > 0 && sql.charAt(pos - 1) == ':';
     boolean followedByColon = pos + 1 < sql.length() && sql.charAt(pos + 1) == ':';
     boolean precededByWord = pos > 0 && isIdentChar(sql.charAt(pos - 1));
@@ -72,7 +73,9 @@ public final class Parameters {
     while (back > 0 && Character.isWhitespace(sql.charAt(back - 1))) {
       back--;
     }
-    boolean slice = back > 0 && sql.charAt(back - 1) == '[' && !afterArray(sql, back - 1);
+    boolean slice = back > 0
+        && (sql.charAt(back - 1) == '[' && !afterArray(sql, back - 1)
+            || endsOperand(sql.charAt(back - 1)) && inSubscript(sql, pieces, i));
     if (!precededByColon && !followedByColon && !precededByWord && !slice) {
       int end = readIdent(sql, pieces, i + 1);
       if (end > i + 1) {
@@ -155,6 +158,35 @@ public final class Parameters {
     boolean escapeBackslash = provider != null && provider.dialect().syntax().backslashEscapes();
     var escaped = escapeBackslash ? raw.replace("\\", "\\\\") : raw;
     return "'" + escaped.replace("'", "''") + "'";
+  }
+
+  /** Whether the character ends an operand, as a slice's lower bound does: {@code 1}, {@code lo}. */
+  private static boolean endsOperand(char c) {
+    return isIdentChar(c) || c == ')' || c == ']' || c == '\'' || c == '"';
+  }
+
+  /**
+   * Whether the piece at {@code i} stands within the brackets of an array subscript, as in {@code
+   * vals[1 :upper]}, not those of an {@code ARRAY[…]} constructor, in its statement.
+   */
+  private static boolean inSubscript(String sql, List<Piece> pieces, int i) {
+    int depth = 0;
+    for (int k = i - 1; k >= 0; k--) {
+      var piece = pieces.get(k);
+      char c = piece.kind() == Piece.Kind.CODE ? sql.charAt(piece.start()) : ' ';
+      if (c == ';') {
+        return false;
+      }
+      if (c == '[' && depth == 0) {
+        return !afterArray(sql, piece.start());
+      }
+      depth += switch (c) {
+        case ']' -> 1;
+        case '[' -> -1;
+        default -> 0;
+      };
+    }
+    return false;
   }
 
   /** Whether the {@code [} at {@code bracket} opens an {@code ARRAY[…]} constructor. */

@@ -59,5 +59,12 @@ class ParametersTest {
     assertEquals(List.of(), Parameters.names("SELECT vals[ :upper] FROM t", POSTGRESQL));
     assertEquals(
         List.of("first", "second"), Parameters.names("SELECT ARRAY[ :first, :second]", POSTGRESQL));
+    // After a lower bound too, but a name after an operator in a subscript, or outside one, is one.
+    assertEquals(
+        List.of(),
+        Parameters.names("SELECT vals[1 :upper], vals[lo :hi], m[1][(2) :n] FROM t", POSTGRESQL));
+    assertEquals(
+        List.of("i", "n"),
+        Parameters.names("SELECT vals[1 + :i] FROM t WHERE x[1] = 2 LIMIT :n", POSTGRESQL));
   }
 }
