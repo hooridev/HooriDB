@@ -592,8 +592,12 @@ final class ResultEdits {
       if (occurrences > 1) {
         return "Cell read-only: repeated column";
       }
-      if (field.type().toLowerCase(Locale.ROOT).startsWith("timestamp")) {
+      var type = field.type().toLowerCase(Locale.ROOT);
+      if (type.startsWith("timestamp")) {
         return "Cell read-only: timestamp column";
+      }
+      if (type.startsWith("float")) {
+        return "Cell read-only: float column, shown with six digits";
       }
       return "Cell read-only: column cannot be edited here";
     }
