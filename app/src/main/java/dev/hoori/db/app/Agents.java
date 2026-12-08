@@ -412,6 +412,9 @@ final class Agents implements Guard.Guarded {
   // thread; the next start waits for it before it binds, so that starts and closes never overlap.
   private CompletableFuture<Void> settled = CompletableFuture.completedFuture(null);
   private McpProtocol protocol;
+  // The tools of the server that runs: a call that came in through another server's has outlived
+  // it and does nothing, also where the next server took the same token.
+  private McpTools listener;
   private McpProtocol directProtocol;
   private boolean running;
   private boolean busy;
@@ -533,9 +536,9 @@ final class Agents implements Guard.Guarded {
     var previous = settled;
     var mine = new CompletableFuture<Void>();
     settled = mine;
-    var posted = serverStarter == null
-        ? null
-        : new McpProtocol(serverVersion, postedTools(s), clock, IDLE_TIMEOUT);
+    listener = serverStarter == null ? null : postedTools(s);
+    var posted =
+        listener == null ? null : new McpProtocol(serverVersion, listener, clock, IDLE_TIMEOUT);
     s.app.background(
         "start MCP server",
         () -> {
@@ -557,6 +560,9 @@ final class Agents implements Guard.Guarded {
 
   private void onStarted(State s, int gen, Started started, CompletableFuture<Void> mine) {
     if (gen != generation || !s.settings.mcpServer() || s.guard.exiting()) {
+      if (gen == generation) {
+        listener = null; // its server closes unused; a newer start or stop has set its own
+      }
       if (started.handle() != null) {
         CompletableFuture.runAsync(started.handle()::close, Thread.ofVirtual()::start)
             .whenComplete((_, _) -> mine.complete(null));
@@ -586,6 +592,7 @@ final class Agents implements Guard.Guarded {
     running = false;
     server = null;
     protocol = null;
+    listener = null;
     error = startErrorMessage(requestedPort, failed);
   }
 
@@ -1208,6 +1215,7 @@ final class Agents implements Guard.Guarded {
       server = null;
     }
     protocol = null;
+    listener = null;
   }
 
   private void cancelInFlight() {
@@ -1342,17 +1350,17 @@ final class Agents implements Guard.Guarded {
     return new McpTools() {
       @Override
       public ToolResult openSession(String client, String transportSessionId) {
-        return onAppThread(s, () -> handleOpenSession(s, client, transportSessionId));
+        return onAppThread(s, this, () -> handleOpenSession(s, client, transportSessionId));
       }
 
       @Override
       public ToolResult endSession(String session) {
-        return onAppThread(s, () -> handleEndSession(s, session));
+        return onAppThread(s, this, () -> handleEndSession(s, session));
       }
 
       @Override
       public ToolResult listConnections() {
-        return onAppThread(s, () -> handleListConnections(s));
+        return onAppThread(s, this, () -> handleListConnections(s));
       }
 
       @Override
@@ -1365,6 +1373,7 @@ final class Agents implements Guard.Guarded {
           String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitCatalogRequest(
                 s,
                 session,
@@ -1385,6 +1394,7 @@ final class Agents implements Guard.Guarded {
           String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitCatalogRequest(
                 s,
                 session,
@@ -1405,6 +1415,7 @@ final class Agents implements Guard.Guarded {
           String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitQueryRequest(
                 s,
                 session,
@@ -1426,6 +1437,7 @@ final class Agents implements Guard.Guarded {
           String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitExecuteRequest(
                 s,
                 session,
@@ -1441,6 +1453,7 @@ final class Agents implements Guard.Guarded {
           String session, String connection, String transportSessionId, String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitCommitRequest(
                 s, session, connection, transportSessionId, transportRequestId));
       }
@@ -1450,6 +1463,7 @@ final class Agents implements Guard.Guarded {
           String session, String connection, String transportSessionId, String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitRollbackRequest(
                 s, session, connection, transportSessionId, transportRequestId));
       }
@@ -1459,12 +1473,13 @@ final class Agents implements Guard.Guarded {
           String session, int request, String transportSessionId, String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitAwaitApproval(s, session, request, transportSessionId, transportRequestId));
       }
 
       @Override
       public void transportSessionEnded(String transportSessionId) {
-        onAppThread(s, () -> {
+        onAppThread(s, this, () -> {
           handleTransportSessionEnded(s, transportSessionId);
           return Boolean.TRUE;
         });
@@ -1472,7 +1487,7 @@ final class Agents implements Guard.Guarded {
 
       @Override
       public void requestCancelled(String transportSessionId, String requestId) {
-        onAppThread(s, () -> {
+        onAppThread(s, this, () -> {
           handleRequestCancelled(s, transportSessionId, requestId);
           return Boolean.TRUE;
         });
@@ -1491,8 +1506,8 @@ final class Agents implements Guard.Guarded {
     return pendingResult(sub.requestNumber());
   }
 
-  private McpTools.ToolResult runWaitable(State s, Supplier<Submitted> submit) {
-    var sub = onAppThread(s, submit);
+  private McpTools.ToolResult runWaitable(State s, McpTools from, Supplier<Submitted> submit) {
+    var sub = onAppThread(s, from, submit);
     if (sub.immediate() != null) {
       return sub.immediate();
     }
@@ -1529,13 +1544,18 @@ final class Agents implements Guard.Guarded {
     }
   }
 
-  private <T> T onAppThread(State s, Supplier<T> action) {
+  private <T> T onAppThread(State s, McpTools from, Supplier<T> action) {
     var future = new CompletableFuture<T>();
     var credential = McpServer.credential(); // the token the request was let in with
     inFlight.add(future);
     s.app.post(() -> {
       if (future.isDone()) {
         return; // failed meanwhile, as the server stopped or the token was regenerated
+      }
+      if (from != listener) {
+        future.completeExceptionally(
+            new IllegalStateException("The MCP server that let this call in has stopped."));
+        return;
       }
       if (credential == null || !credential.equals(token.get())) {
         future.completeExceptionally(new IllegalStateException("The MCP token was regenerated."));
