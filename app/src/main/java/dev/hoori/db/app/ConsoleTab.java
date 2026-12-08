@@ -1356,7 +1356,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     } else if (error instanceof Session.GaveUp) {
       recording = null; // not sent
     } else {
-      help.recorded(sql, true, null, "");
+      if (!explainRun) { // an explain that failed is no outcome of the statement either
+        help.recorded(sql, true, null, "");
+      }
       remember(s, outcomeOf(problem), null);
     }
   }
@@ -1718,7 +1720,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       if (changes() && failure.kind() == Failure.Kind.CONNECTION_LOST) {
         doubt(sql, "the connection was lost while it ran");
       }
-      if (failure.kind() != Failure.Kind.CANCELLED) {
+      if (failure.kind() != Failure.Kind.CANCELLED && !explainRun) {
         help.recorded(sql, true, portion.elapsed(), markerDetail(portion, documents(s)));
       }
       help.failed(sql, failure, provider(s), words(failure.message()));
@@ -2660,12 +2662,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** Whether Explain can be triggered right now in this console. */
   boolean canExplain(State s) {
-    return !definition
-        && !documents(s)
-        && !firm()
-        && !working()
-        && !explaining()
-        && s.guard.locked(this) == null;
+    return !definition && !firm() && !working() && !explaining() && s.guard.locked(this) == null;
   }
 
   /** Whether something runs or waits to. */

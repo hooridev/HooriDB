@@ -132,6 +132,26 @@ class PlanSummaryTest {
   }
 
   @Test
+  void aLookupCountsWhatItReadsAndAGeoNearCursorIsReadAsACursor() throws Exception {
+    var reply = Shell.document("""
+        { stages: [
+          { $cursor: { queryPlanner: { winningPlan: { stage: 'FETCH', inputStage: {
+              stage: 'IXSCAN', indexName: 'customer_1' } } },
+            executionStats: { totalKeysExamined: 84, totalDocsExamined: 84 } },
+            nReturned: 84 },
+          { $lookup: { from: 'customers' }, totalKeysExamined: 0, totalDocsExamined: 840,
+            collectionScans: 84, indexesUsed: [], nReturned: 84,
+            executionTimeMillisEstimate: 3 } ] }""");
+    assertEquals(
+        new PlanSummary(List.of("IXSCAN", "FETCH", "$lookup"), INDEX, true, 84L, 924L, 84L, 3L),
+        PlanSummary.of(reply).orElseThrow());
+    var near = Shell.document("""
+        { stages: [ { $geoNearCursor: { queryPlanner: { winningPlan: { stage: 'GEO_NEAR_2DSPHERE',
+            indexName: 'place_2dsphere' } } } } ] }""");
+    assertEquals(List.of("place_2dsphere"), PlanSummary.of(near).orElseThrow().indexes());
+  }
+
+  @Test
   void aReplyOfAnotherCommandHasNone() throws Exception {
     assertEquals(Optional.empty(), PlanSummary.of(Shell.document("{ ok: 1 }")));
     assertEquals(Optional.empty(), PlanSummary.of(Shell.document("{ stages: [] }")));

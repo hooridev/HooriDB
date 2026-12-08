@@ -5,6 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * What a reply of {@code explain} tells in brief: the stages of the winning plan, from those that
@@ -16,12 +17,13 @@ import java.util.Optional;
  * {@code inputStages}, as the classic engine gives it; the same plan as {@code queryPlan} beside a
  * {@code slotBasedPlan}, as the slot-based engine gives it from version 7; a sharded plan's {@code
  * shards}, each with its own plan; and an aggregate whose pipeline the query layer does not take
- * whole, whose {@code stages} start with a {@code $cursor} that holds the plan and statistics of
- * what it reads.
+ * whole, whose {@code stages} start with a {@code $cursor}, or a {@code $geoNearCursor}, that holds
+ * the plan and statistics of what it reads, and where a {@code $lookup} counts what it reads
+ * itself.
  *
  * @param stages the stages of the winning plan, those that read first; a pipeline's own after them
  * @param indexes the names of the indexes the plan reads, each once
- * @param collectionScan whether a stage reads the whole collection
+ * @param collectionScan whether a stage reads a whole collection
  * @param keysExamined the index keys examined, or null without execution statistics
  * @param documentsExamined the documents examined, or null without execution statistics
  * @param returned the documents returned, or null without execution statistics
@@ -39,7 +41,8 @@ public record PlanSummary(
   private static final String COLLECTION_SCAN = "COLLSCAN";
   private static final String EXECUTION_STATS = "executionStats";
   private static final String QUERY_PLANNER = "queryPlanner";
-  private static final String RETURNED = "nReturned";
+  private static final String N_RETURNED = "nReturned";
+  private static final String WINNING_PLAN = "winningPlan";
 
   public PlanSummary {
     stages = List.copyOf(stages);
@@ -48,47 +51,51 @@ public record PlanSummary(
 
   /** The summary of the reply, or none where it is no reply of {@code explain} that it reads. */
   public static Optional<PlanSummary> of(Document reply) {
-    var stages = new ArrayList<String>();
-    var indexes = new LinkedHashSet<String>();
-    Document statistics;
+    var reading = new Reading();
     Long returned;
     Long millis;
     if (reply.get(QUERY_PLANNER) instanceof Document planner) {
-      plan(planner.get("winningPlan"), stages, indexes);
-      statistics = document(reply.get(EXECUTION_STATS));
-      returned = number(statistics, RETURNED);
+      reading.plan(planner.get(WINNING_PLAN));
+      var statistics = document(reply.get(EXECUTION_STATS));
+      reading.count(statistics);
+      returned = number(statistics, N_RETURNED);
       millis = number(statistics, "executionTimeMillis");
     } else if (reply.get("stages") instanceof List<?> pipeline
         && !pipeline.isEmpty()
-        && pipeline.getFirst() instanceof Document first
-        && first.get("$cursor") instanceof Document cursor) {
+        && cursor(pipeline.getFirst()) instanceof Document cursor) {
       if (cursor.get(QUERY_PLANNER) instanceof Document planner) {
-        plan(planner.get("winningPlan"), stages, indexes);
+        reading.plan(planner.get(WINNING_PLAN));
       }
+      reading.count(document(cursor.get(EXECUTION_STATS)));
       for (var stage : pipeline.subList(1, pipeline.size())) {
-        if (stage instanceof Document named && !named.names().isEmpty()) {
-          stages.add(named.first());
-        }
+        reading.stage(stage);
       }
-      statistics = document(cursor.get(EXECUTION_STATS));
       // Each stage's time includes the time of those before it.
       var last = document(pipeline.getLast());
-      returned = number(last, RETURNED);
+      returned = number(last, N_RETURNED);
       millis = number(last, "executionTimeMillisEstimate");
     } else {
       return Optional.empty();
     }
-    if (stages.isEmpty()) {
+    if (reading.stages.isEmpty()) {
       return Optional.empty();
     }
     return Optional.of(new PlanSummary(
-        stages,
-        List.copyOf(indexes),
-        stages.contains(COLLECTION_SCAN),
-        number(statistics, "totalKeysExamined"),
-        number(statistics, "totalDocsExamined"),
+        reading.stages,
+        List.copyOf(reading.indexes),
+        reading.scans || reading.stages.contains(COLLECTION_SCAN),
+        reading.keys,
+        reading.documents,
         returned,
         millis));
+  }
+
+  // What a pipeline's first stage reads with, where the query layer does not take it whole.
+  private static Object cursor(Object first) {
+    if (!(first instanceof Document stage)) {
+      return null;
+    }
+    return stage.has("$cursor") ? stage.get("$cursor") : stage.get("$geoNearCursor");
   }
 
   /**
@@ -114,28 +121,65 @@ public record PlanSummary(
     }
   }
 
-  // The stages of a plan, those it reads from first, and the indexes they read.
-  private static void plan(Object node, List<String> stages, LinkedHashSet<String> indexes) {
-    if (!(node instanceof Document plan)) {
-      return;
-    }
-    plan(plan.get("queryPlan"), stages, indexes);
-    plan(plan.get("inputStage"), stages, indexes);
-    for (var input : list(plan.get("inputStages"))) {
-      plan(input, stages, indexes);
-    }
-    for (var shard : list(plan.get("shards"))) {
-      if (shard instanceof Document of) {
-        plan(of.get("winningPlan"), stages, indexes);
+  /** The stages, indexes and counts of a reply, as it is read. */
+  private static final class Reading {
+    final List<String> stages = new ArrayList<>();
+    final Set<String> indexes = new LinkedHashSet<>();
+    Long keys;
+    Long documents;
+    boolean scans; // whether a stage of the pipeline, as $lookup, read a whole collection
+
+    // The stages of a plan, those it reads from first, and the indexes they read.
+    void plan(Object node) {
+      if (!(node instanceof Document plan)) {
+        return;
+      }
+      plan(plan.get("queryPlan"));
+      plan(plan.get("inputStage"));
+      for (var input : list(plan.get("inputStages"))) {
+        plan(input);
+      }
+      for (var shard : list(plan.get("shards"))) {
+        if (shard instanceof Document of) {
+          plan(of.get(WINNING_PLAN));
+        }
+      }
+      if (plan.get("stage") instanceof String stage) {
+        stages.add(stage);
+        if (plan.get("indexName") instanceof String index) {
+          indexes.add(index);
+        } else if (stage.equals("IDHACK")) {
+          indexes.add("_id_"); // the stage that finds a document by its _id, in _id's index
+        }
       }
     }
-    if (plan.get("stage") instanceof String stage) {
-      stages.add(stage);
-      if (plan.get("indexName") instanceof String index) {
-        indexes.add(index);
-      } else if (stage.equals("IDHACK")) {
-        indexes.add("_id_"); // the stage that finds a document by its _id, in _id's index
+
+    // A stage of the pipeline after what it reads with, which $lookup's reads are counted in.
+    void stage(Object stage) {
+      if (!(stage instanceof Document named) || named.names().isEmpty()) {
+        return;
       }
+      stages.add(named.first());
+      count(named);
+      var collectionScans = number(named, "collectionScans");
+      scans |= collectionScans != null && collectionScans > 0;
+      for (var index : list(named.get("indexesUsed"))) {
+        if (index instanceof String name) {
+          indexes.add(name);
+        }
+      }
+    }
+
+    void count(Document statistics) {
+      keys = sum(keys, number(statistics, "totalKeysExamined"));
+      documents = sum(documents, number(statistics, "totalDocsExamined"));
+    }
+
+    private static Long sum(Long a, Long b) {
+      if (a == null) {
+        return b;
+      }
+      return b == null ? a : a + b;
     }
   }
 

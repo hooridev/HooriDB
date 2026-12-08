@@ -156,7 +156,8 @@ sampled in the background (up to depth 3 and 200 paths), sortable and filterable
 `.` and not starting with `$`) that write their sort document into Sort and their typed header
 filters (with chips above the view, joined to hand-written text with `$and`) into Filter, and Open
 in console to add its `db.getCollection(…).find(…)` with the applied Filter and Sort to a console
-as SQL's does, and Explain to explain that find in a console of its own. Its console runs
+as SQL's does, and Explain to explain that find, in the order the tab reads it, in a console of its
+own. Its console runs
 statements of the shell without JavaScript (`db.c.find(…)` with
 its cursor's calls, `aggregate`, counts, `distinct`, the writes, indexes, `runCommand`, `use` and
 `show`), shows their documents in

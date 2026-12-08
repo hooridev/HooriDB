@@ -263,6 +263,10 @@ class DocumentsServerTest {
     assertTrue(summary.contains("FETCH → SORT · index customer_1 · 84 keys examined"), explained);
     assertTrue(summary.contains("84 returned"), explained);
     assertTrue(explained.contains("label=\"Plan 1\""), explained);
+    // In the order the tab reads its pages in.
+    assertEquals(
+        "db.getCollection('orders').find({ customer: 2 }).sort({ total: -1, _id: 1 })",
+        app.state().consoles(profile.id()).getFirst().text);
   }
 
   @Test

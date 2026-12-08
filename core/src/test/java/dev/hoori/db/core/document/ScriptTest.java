@@ -374,6 +374,12 @@ class ScriptTest {
         again.request().command());
     assertFalse(Script.Parsed.of("db.a.find()").explains());
     assertTrue(Script.Parsed.of("db.a.find().explain()").explains());
+    // So does aggregate's own option, which the statistics take the place of.
+    var option = Script.Parsed.of("db.a.aggregate([{ $match: { x: 1 } }], { explain: true })");
+    assertTrue(option.explains());
+    assertEquals(
+        Script.parse("db.a.aggregate([{ $match: { x: 1 } }])").command(),
+        option.explained().request().command().get("explain"));
   }
 
   @Test

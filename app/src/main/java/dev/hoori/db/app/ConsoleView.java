@@ -36,6 +36,7 @@ import java.util.function.Predicate;
  * questions it asks in its window. It shows the console's state and calls its handlers.
  */
 final class ConsoleView {
+  private static final String EXPLAIN_LABEL = "Explain";
 
   private final ConsoleTab tab;
   private final Menu.State databases = new Menu.State(); // the database switch's menu
@@ -108,7 +109,7 @@ final class ConsoleView {
     boolean disabled = tab.definition || tab.firm() || tab.working() || locked != null;
     return Button.button(
             Button.Variant.GHOST,
-            "Explain",
+            EXPLAIN_LABEL,
             disabled ? null : () -> tab.explain(s),
             Button.options().icon(Symbol.FLASH).shortcut(Key.CONTROL | Key.SHIFT, "E"))
         .key("explain")
@@ -119,7 +120,7 @@ final class ConsoleView {
     boolean disabled =
         tab.definition || tab.firm() || tab.working() || tab.explaining() || locked != null;
     var items = List.of(
-        Menu.item("Explain", disabled ? null : () -> tab.explain(s))
+        Menu.item(EXPLAIN_LABEL, disabled ? null : () -> tab.explain(s))
             .icon(Symbol.FLASH)
             .shortcut(Key.CONTROL | Key.SHIFT, "E"),
         Menu.item("Explain Analyze", disabled ? null : () -> tab.explainAnalyze(s))
@@ -127,7 +128,7 @@ final class ConsoleView {
             .shortcut(Key.CONTROL | Key.SHIFT, "A"));
     return Button.split(
             Button.Variant.GHOST,
-            "Explain",
+            EXPLAIN_LABEL,
             disabled ? null : () -> tab.explain(s),
             explainMenu,
             items,
