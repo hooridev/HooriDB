@@ -24,6 +24,7 @@ import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Hints;
 import dev.hoori.db.core.sql.Keywords;
 import dev.hoori.db.core.sql.Statements;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -107,6 +108,8 @@ final class SqlAssist {
   private Suggestions.Snapshot snapshot;
   // The connection and database whose catalog connection it opened ahead, or null.
   private List<Object> openedAhead;
+  // The connection and database its lookups look up in, or null.
+  private List<Object> lookingIn;
   private String checkedText;
   private Provider checkedProvider;
   private long checkedCatalog = -1;
@@ -136,6 +139,13 @@ final class SqlAssist {
     if (navigate && provider != null) {
       var known = suggestions.known(s, provider, database);
       openAhead(s, known.connection(), database);
+      List<Object> in = Arrays.asList(known.connection(), database);
+      if (!in.equals(lookingIn)) {
+        // Lookups in flight are of another connection or database: the kit cancels them with
+        // their providers, so that none opens a tab or a popover of it.
+        editor.documentation(null).declaration(null);
+        lookingIn = in;
+      }
       var stamp = known.stamp();
       if (stamp == null || !stamp.equals(snapshotStamp)) {
         snapshotStamp = stamp;
