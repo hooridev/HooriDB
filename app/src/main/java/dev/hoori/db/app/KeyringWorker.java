@@ -1,5 +1,6 @@
 package dev.hoori.db.app;
 
+import com.rethinkj.ui.Work;
 import dev.hoori.db.core.secret.SecretStore;
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -22,34 +23,56 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 final class KeyringWorker {
 
+  private static final String GAVE_UP = "gave up waiting for the system keyring";
+
   // shortcut: a daemon thread, so that a native call that never returns does not keep HooriDB
   // from closing; a change under way as it closes may be cut short, which the dialog that gave
   // it up has said. Make it wait at exit if a keyring is found that ends its calls in time.
   private final ExecutorService thread = Executors.newSingleThreadExecutor(
       Thread.ofPlatform().daemon().name("system keyring").factory());
+  // A cancel and a call's check and queueing, one at a time.
+  private final Object turns = new Object();
   // Calls whose callers gave up and that have not returned yet.
   private final AtomicInteger abandoned = new AtomicInteger();
 
   /**
    * Runs the call in its turn and waits for it; an interrupt stops the waiting, not the call. It
-   * throws what the call threw, as {@link Callable#call} does.
+   * throws what the call threw, as {@link Callable#call} does. A caller that is interrupted already
+   * makes no call: it gave up, even where its call before answered just as it did, and a call made
+   * now would run behind what was asked since, such as a read of what the keyring holds.
    */
   <T> T call(Callable<T> call) throws Exception {
-    var done = CompletableFuture.supplyAsync(
-        () -> {
-          try {
-            return call.call();
-          } catch (Exception e) {
-            throw new CompletionException(e);
-          }
-        },
-        thread);
+    CompletableFuture<T> done;
+    synchronized (turns) {
+      if (Thread.currentThread().isInterrupted()) {
+        throw new InterruptedIOException(GAVE_UP);
+      }
+      done = CompletableFuture.supplyAsync(
+          () -> {
+            try {
+              return call.call();
+            } catch (Exception e) {
+              throw new CompletionException(e);
+            }
+          },
+          thread);
+    }
     try {
       return done.get();
     } catch (InterruptedException _) {
       throw gaveUp(done);
     } catch (ExecutionException e) {
       throw thrown(e);
+    }
+  }
+
+  /**
+   * Cancels work that asks the keyring: a call it queued before runs ahead of what is asked after
+   * this, and it queues none after this.
+   */
+  void cancel(Work work) {
+    synchronized (turns) {
+      work.cancel();
     }
   }
 
@@ -63,7 +86,7 @@ final class KeyringWorker {
       abandoned.decrementAndGet();
     });
     Thread.currentThread().interrupt();
-    return new InterruptedIOException("gave up waiting for the system keyring");
+    return new InterruptedIOException(GAVE_UP);
   }
 
   /** What the call threw, out of the wrappers it came back in. */
