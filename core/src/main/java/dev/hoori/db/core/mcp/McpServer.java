@@ -14,7 +14,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -30,7 +32,7 @@ import java.util.function.Supplier;
  * (415), body size limit of 1 MiB counted as read (413, after dropping up to 64 KiB more of the
  * body), body read timeout of 10 s (408), and at most 16 concurrent requests. A request whose
  * head and body have not come whole within {@value #REQUEST_SECONDS} s loses its connection, as do
- * connections past {@value #MAX_CONNECTIONS}, and an answer not written within
+ * connections past {@value #MAX_CONNECTIONS}, and an answer, a refusal's too, not written within
  * {@value #WRITE_TIMEOUT_MILLIS} ms, as to a client that stops reading it, loses its connection and
  * slot.
  */
@@ -40,7 +42,8 @@ public final class McpServer {
   public static final int MAX_BODY_BYTES = 1 << 20; // 1 MiB
   public static final int MAX_CONCURRENT = 16;
   public static final long BODY_READ_TIMEOUT_MILLIS = 10_000L;
-  // An answer is at most a few hundred KiB, which a client that reads takes in far less.
+  // From an answer's first byte to its last, however much of it the client has read meanwhile: a
+  // client that reads takes many MiB in far less.
   public static final long WRITE_TIMEOUT_MILLIS = 30_000L;
   // From a request's first byte until its body has been read; the body's 10 s run within it, so a
   // head slower than 10 s leaves less, and its client loses the connection rather than reads 408.
@@ -115,7 +118,6 @@ public final class McpServer {
 
   private McpServer(
       HttpServer server,
-      ExecutorService executor,
       int maxConcurrent,
       Set<String> hosts,
       Supplier<String> token,
@@ -123,7 +125,7 @@ public final class McpServer {
       long bodyReadTimeoutMillis,
       long writeTimeoutMillis) {
     this.server = server;
-    this.executor = executor;
+    this.executor = Executors.newVirtualThreadPerTaskExecutor();
     this.concurrency = new Semaphore(maxConcurrent);
     this.hosts = hosts;
     this.token = token;
@@ -196,17 +198,15 @@ public final class McpServer {
         : new InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), port);
     var http = HttpServer.create(address, 0);
     int bound = http.getAddress().getPort();
-    var executor = Executors.newVirtualThreadPerTaskExecutor();
     var mcp = new McpServer(
         http,
-        executor,
         maxConcurrent,
         allInterfaces ? Set.of() : Set.of("127.0.0.1:" + bound, "localhost:" + bound),
         token,
         protocol,
         bodyReadTimeoutMillis,
         writeTimeoutMillis);
-    http.setExecutor(executor);
+    http.setExecutor(mcp.executor);
     http.createContext("/", mcp::handle);
     http.start();
     return new Handle() {
@@ -310,13 +310,13 @@ public final class McpServer {
   // body: one without would end the exchange, and start that read, at once. Once it is out, the
   // reader and this thread, interrupted, close the channel at their next read. Returns null, as
   // the answer is sent.
-  private static McpResponse refuse(
+  private McpResponse refuse(
       HttpExchange exchange, int status, String reason, Future<BodyRead> reader)
       throws IOException {
     var body = (reason + "\n").getBytes(StandardCharsets.UTF_8);
     exchange.getResponseHeaders().set(HEADER_CONTENT_TYPE, "text/plain; charset=utf-8");
     exchange.getResponseHeaders().set(HEADER_CONNECTION, CONNECTION_CLOSE);
-    try {
+    try (var _ = new WriteDeadline(writeTimeoutMillis, executor)) {
       exchange.sendResponseHeaders(status, body.length);
       var out = exchange.getResponseBody();
       out.write(body);
@@ -467,27 +467,37 @@ public final class McpServer {
     return false;
   }
 
-  // Writes the answer within its time, on a thread of its own: interrupted in its write, past it,
-  // that thread closes the channel. The exception that follows has the JDK drop the connection,
-  // which it would otherwise go on counting, as the answer did not end.
+  // Writes the answer, and ends the exchange's streams, on the handler's own thread within its
+  // time. Past it, the interrupt closes the channel under the write, which throws, and the JDK then
+  // drops the connection, which it would otherwise go on counting, as the answer did not end.
   private void sendBounded(HttpExchange exchange, McpResponse response) throws IOException {
-    Future<Void> writer = executor.submit(() -> {
+    try (var _ = new WriteDeadline(writeTimeoutMillis, executor)) {
       send(exchange, response);
-      return null;
-    });
-    try {
-      writer.get(writeTimeoutMillis, TimeUnit.MILLISECONDS);
-    } catch (TimeoutException _) {
-      writer.cancel(true);
-      throw new IOException("The answer was not read in time");
-    } catch (InterruptedException e) {
-      writer.cancel(true);
-      Thread.currentThread().interrupt();
-      throw new IOException("Interrupted while the answer was written", e);
-    } catch (ExecutionException e) {
-      throw e.getCause() instanceof IOException io
-          ? io
-          : new IOException("The answer could not be written", e.getCause());
+    }
+  }
+
+  // Interrupts the thread that made it once its time is up, unless closed before; once closed, no
+  // interrupt comes, and one that came after the write had ended is cleared.
+  private static final class WriteDeadline implements AutoCloseable {
+    private final Thread writer = Thread.currentThread();
+    private boolean open = true;
+
+    WriteDeadline(long millis, Executor executor) {
+      CompletableFuture.delayedExecutor(millis, TimeUnit.MILLISECONDS, executor)
+          .execute(this::expire);
+    }
+
+    private synchronized void expire() {
+      if (open) {
+        open = false;
+        writer.interrupt();
+      }
+    }
+
+    @Override
+    public synchronized void close() {
+      open = false;
+      Thread.interrupted();
     }
   }
 

@@ -1216,7 +1216,9 @@ class McpServerTest {
     // Far more than the socket buffers hold, which on Linux grow to a few MiB.
     tools.connectionName = "x".repeat(8 << 20);
     var protocol = new McpProtocol("0.1.0", tools);
-    try (var server = McpServer.start(0, () -> TOKEN, protocol, 1, 150L, 300L);
+    // One slot, the body's time as shipped, and a short time for the answer alone.
+    try (var server =
+            McpServer.start(0, () -> TOKEN, protocol, 1, McpServer.BODY_READ_TIMEOUT_MILLIS, 300L);
         var stalled = new Socket()) {
       stalled.setReceiveBufferSize(16 << 10);
       stalled.connect(new InetSocketAddress("127.0.0.1", server.port()));
