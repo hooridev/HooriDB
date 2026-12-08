@@ -49,6 +49,7 @@ public record PlanSummary(
   private static final String QUERY_PLANNER = "queryPlanner";
   private static final String N_RETURNED = "nReturned";
   private static final String WINNING_PLAN = "winningPlan";
+  private static final String SHARDS = "shards";
 
   public PlanSummary {
     stages = List.copyOf(stages);
@@ -71,14 +72,6 @@ public record PlanSummary(
         reading.millis,
         reading.estimated,
         reading.stopped));
-  }
-
-  // What a pipeline's first stage reads with, where the query layer does not take it whole.
-  private static Object cursor(Object first) {
-    if (!(first instanceof Document stage)) {
-      return null;
-    }
-    return stage.get(stage.has("$cursor") ? "$cursor" : "$geoNearCursor");
   }
 
   /**
@@ -134,7 +127,7 @@ public record PlanSummary(
         pipeline(pipeline, document(cursor(pipeline.getFirst())));
         return true;
       }
-      return reply.get("shards") instanceof Document shards && shards(reply, shards);
+      return reply.get(SHARDS) instanceof Document shards && shards(reply, shards);
     }
 
     // A pipeline after the cursor it reads with, or whole where it starts with a stage of its own,
@@ -183,7 +176,7 @@ public record PlanSummary(
       for (var input : list(plan.get("inputStages"))) {
         plan(input);
       }
-      for (var shard : list(plan.get("shards"))) {
+      for (var shard : list(plan.get(SHARDS))) {
         if (shard instanceof Document of) {
           plan(of.get(WINNING_PLAN));
         }
@@ -228,8 +221,8 @@ public record PlanSummary(
       if (Boolean.FALSE.equals(statistics.get("executionSuccess"))) {
         stopped = statistics.get("errorMessage") instanceof String message ? message : "error";
       }
-      if (statistics.get("executionStages") instanceof Document stages) {
-        for (var shard : list(stages.get("shards"))) {
+      if (statistics.get("executionStages") instanceof Document execution) {
+        for (var shard : list(execution.get(SHARDS))) {
           stopped(document(shard));
         }
       }
@@ -245,15 +238,23 @@ public record PlanSummary(
       }
       return b == null ? a : a + b;
     }
-  }
 
-  private static Document document(Object value) {
-    return value instanceof Document document ? document : null;
-  }
+    // What a pipeline's first stage reads with, where the query layer does not take it whole.
+    private static Object cursor(Object first) {
+      if (!(first instanceof Document stage)) {
+        return null;
+      }
+      return stage.get(stage.has("$cursor") ? "$cursor" : "$geoNearCursor");
+    }
 
-  private static Long number(Document document, String name) {
-    return document != null && document.get(name) instanceof Number number
-        ? number.longValue()
-        : null;
+    private static Document document(Object value) {
+      return value instanceof Document document ? document : null;
+    }
+
+    private static Long number(Document document, String name) {
+      return document != null && document.get(name) instanceof Number number
+          ? number.longValue()
+          : null;
+    }
   }
 }
