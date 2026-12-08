@@ -1,6 +1,7 @@
 package dev.hoori.db.core.document;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,7 +15,9 @@ import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.log.Sent;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -219,6 +222,64 @@ class DocumentSessionTest {
   }
 
   @Test
+  void aCursorReadsOnAcrossBatchesAndStopsAtAnEmptyOneWhileTheServerHasMore() throws Exception {
+    // Each getMore answers with the next of these, the last of which ends the cursor.
+    var batches = new ArrayDeque<>(List.of(
+        List.of(3, 4), List.<Integer>of(), List.of(5, 6))); // 3 and 4 in one: 4 waits behind
+    var asked = new ArrayList<Object>();
+    var client = new DocumentClient() {
+      @Override
+      public Document command(String database, Document command) {
+        asked.add(command.get("batchSize"));
+        var batch = batches.removeFirst();
+        return Document.of(
+            "ok",
+            1,
+            "cursor",
+            Document.of(
+                "id",
+                batches.isEmpty() ? 0L : 42L,
+                "ns",
+                "hoori.orders",
+                "nextBatch",
+                Document.array(batch.stream().map(n -> Document.of("n", n)).toList())));
+      }
+
+      @Override
+      public void close() {
+        // A made-up client holds nothing to release.
+      }
+    };
+    var reply = Document.of(
+        "ok",
+        1,
+        "cursor",
+        Document.of(
+            "id",
+            42L,
+            "ns",
+            "hoori.orders",
+            "firstBatch",
+            Document.array(Document.of("n", 1), Document.of("n", 2))));
+    try (var session = new DocumentSession(client, Provider.MONGODB.documents(), true)) {
+      var cursor = session.cursor("hoori", reply);
+      assertEquals(numbers(1, 2, 3), cursor.next(3));
+      assertEquals(numbers(4), cursor.next(1));
+      // An empty batch while the server keeps the cursor, as a tailable one's for now.
+      assertEquals(List.of(), cursor.next(5));
+      assertTrue(cursor.more());
+      assertEquals(numbers(5, 6), cursor.next(5));
+      assertFalse(cursor.more());
+      assertEquals(List.of(), cursor.next(5));
+    }
+    assertEquals(List.of(1, 5, 5), asked);
+  }
+
+  private static List<Document> numbers(int... values) {
+    return Arrays.stream(values).mapToObj(n -> Document.of("n", n)).toList();
+  }
+
+  @Test
   void samplesNestedFieldPathsBoundedByDepthAndCountSkippingInvalidKeys() {
     var oid1 = new Bson.ObjectId("507f1f77bcf86cd799439011");
     var oid2 = new Bson.ObjectId("507f1f77bcf86cd799439012");
@@ -249,24 +310,29 @@ class DocumentSessionTest {
     var paths = DocumentSession.paths(List.of(d1, d2));
     assertEquals(
         List.of(
-            new Field("_id", "objectId", Kind.OTHER),
-            new Field("customer", "string", Kind.TEXT),
-            new Field("address", "object", Kind.JSON),
-            new Field("address.city", "string", Kind.TEXT),
-            new Field("address.zip", "int | null", Kind.INTEGER),
-            new Field("address.geo", "object | null", Kind.JSON),
-            new Field("address.geo.lat", "double | null", Kind.DECIMAL),
-            new Field("address.geo.tooDeep", "object | null", Kind.JSON)),
+            sampled(new Field("_id", "objectId", Kind.OTHER), 2, 2),
+            sampled(new Field("customer", "string", Kind.TEXT), 2, 2),
+            sampled(new Field("address", "object", Kind.JSON), 2, 2),
+            sampled(new Field("address.city", "string", Kind.TEXT), 2, 2),
+            sampled(new Field("address.zip", "int | null", Kind.INTEGER), 1, 2),
+            sampled(new Field("address.geo", "object | null", Kind.JSON), 1, 2),
+            sampled(new Field("address.geo.lat", "double | null", Kind.DECIMAL), 1, 2),
+            sampled(new Field("address.geo.tooDeep", "object | null", Kind.JSON), 1, 2)),
         paths);
 
     // Count bound caps the total number of sampled paths.
     var capped = DocumentSession.paths(List.of(d1, d2), DocumentSession.MAX_PATH_DEPTH, 4);
     assertEquals(
         List.of("_id", "customer", "address", "address.city"),
-        capped.stream().map(Field::name).toList());
+        capped.stream().map(p -> p.field().name()).toList());
 
-    // Empty sample yields _id as fields() does.
+    // Empty sample yields _id as fields() does, which none of no documents has.
     assertEquals(
-        List.of(new Field("_id", "objectId", Kind.OTHER)), DocumentSession.paths(List.of()));
+        List.of(sampled(new Field("_id", "objectId", Kind.OTHER), 0, 0)),
+        DocumentSession.paths(List.of()));
+  }
+
+  private static DocumentSession.SampledPath sampled(Field field, int present, int sampled) {
+    return new DocumentSession.SampledPath(field, present, sampled);
   }
 }

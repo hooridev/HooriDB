@@ -135,6 +135,11 @@ final class StandardSql implements SyntaxDialect {
   }
 
   @Override
+  public boolean bareOffset() {
+    return false;
+  }
+
+  @Override
   public boolean doubleColonCast() {
     return false;
   }

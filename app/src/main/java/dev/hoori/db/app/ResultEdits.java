@@ -1038,7 +1038,8 @@ final class ResultEdits {
             if (!Objects.equals(parsed.value(), original)) {
               values.put(tableCol, parsed.value());
             }
-            rowNew.put(resultCol, parsed.value());
+            // As the column holds it, which the grid shows until the rows are read again.
+            rowNew.put(resultCol, provider.dialect().rows().into(col, parsed.value()));
           }
           applied.put(pos, rowNew);
           if (!values.isEmpty()) {

@@ -47,6 +47,14 @@ public final class DocumentSession implements AutoCloseable {
   /** Maximum number of field paths returned by {@link #paths(Table)}. */
   public static final int MAX_PATHS = 200;
 
+  /**
+   * A field path of a collection's documents, as a sample of them has it.
+   *
+   * @param present how many of the sampled documents have it
+   * @param sampled how many documents were sampled
+   */
+  public record SampledPath(Field field, int present, int sampled) {}
+
   private static final String CURSOR = "cursor";
   private static final String AGGREGATE = "aggregate";
   private static final String PIPELINE = "pipeline";
@@ -339,7 +347,7 @@ public final class DocumentSession implements AutoCloseable {
    * and descending into subdocuments up to {@link #MAX_PATH_DEPTH} levels and {@link #MAX_PATHS}
    * paths.
    */
-  public List<Field> paths(Table collection) throws CatalogException {
+  public List<SampledPath> paths(Table collection) throws CatalogException {
     try {
       return paths(sampleDocuments(Purpose.CATALOG, collection));
     } catch (DocumentException e) {
@@ -352,11 +360,11 @@ public final class DocumentSession implements AutoCloseable {
    * {@link #MAX_PATH_DEPTH} levels and {@link #MAX_PATHS} paths, typed as {@link #fields} types
    * them and skipping keys that are empty, contain {@code .}, or start with {@code $}.
    */
-  public static List<Field> paths(List<Document> documents) {
+  public static List<SampledPath> paths(List<Document> documents) {
     return paths(documents, MAX_PATH_DEPTH, MAX_PATHS);
   }
 
-  static List<Field> paths(List<Document> documents, int maxDepth, int maxPaths) {
+  static List<SampledPath> paths(List<Document> documents, int maxDepth, int maxPaths) {
     if (maxDepth <= 0 || maxPaths <= 0) {
       return List.of();
     }
@@ -368,13 +376,14 @@ public final class DocumentSession implements AutoCloseable {
     for (var document : documents) {
       collectPaths(document, "", 1, maxDepth, maxPaths, types, present);
     }
-    var fields = new ArrayList<Field>(types.size());
+    var fields = new ArrayList<SampledPath>(types.size());
     for (var entry : types.entrySet()) {
       var path = entry.getKey();
       var held = new ArrayList<>(entry.getValue());
-      boolean nullable = held.remove("null") || present.getOrDefault(path, 0) < documents.size();
+      int has = present.getOrDefault(path, 0);
+      boolean nullable = held.remove("null") || has < documents.size();
       var type = type(path, held, nullable);
-      fields.add(new Field(path, type, Values.kind(type)));
+      fields.add(new SampledPath(new Field(path, type, Values.kind(type)), has, documents.size()));
     }
     return List.copyOf(fields);
   }
@@ -737,7 +746,7 @@ public final class DocumentSession implements AutoCloseable {
     private long id;
     private List<Document> batch;
 
-    Cursor(Purpose purpose, String database, Document reply) throws DocumentException {
+    Cursor(Purpose purpose, String database, Document reply) {
       this.purpose = purpose;
       this.database = database;
       var cursor = reply.get(CURSOR) instanceof Document c ? c : Document.EMPTY;
@@ -756,30 +765,31 @@ public final class DocumentSession implements AutoCloseable {
     /** Up to the number of documents, fewer at its end. */
     public List<Document> next(int count) throws DocumentException {
       var got = new ArrayList<Document>(Math.min(count, 1024));
-      while (got.size() < count) {
-        if (batch.isEmpty()) {
-          if (id == 0) {
-            break;
-          }
-          var reply = command(
-              purpose,
-              database,
-              Document.of("getMore", id, "collection", collection, BATCH_SIZE, count - got.size()));
-          var cursor = reply.get(CURSOR) instanceof Document c ? c : Document.EMPTY;
-          id = cursor.get("id") instanceof Number n ? n.longValue() : 0;
-          batch = documents(cursor.get("nextBatch"));
-          if (batch.isEmpty()) {
-            // At its end, or at the end for now of a cursor that waits for more, as a tailable
-            // one: what it gave so far, and more() says whether to ask again.
-            break;
-          }
-          continue;
-        }
+      while (got.size() < count && (!batch.isEmpty() || nextBatch(count - got.size()))) {
         int take = Math.min(count - got.size(), batch.size());
         got.addAll(batch.subList(0, take));
         batch = batch.subList(take, batch.size());
       }
       return got;
+    }
+
+    /**
+     * Asks the server for up to the number of documents more, where it has more of the cursor,
+     * and tells whether it gave any. None leaves the cursor at its end, or at the end for now of
+     * one that waits for more, as a tailable one, where {@link #more} says whether to ask again.
+     */
+    private boolean nextBatch(int count) throws DocumentException {
+      if (id == 0) {
+        return false;
+      }
+      var reply = command(
+          purpose,
+          database,
+          Document.of("getMore", id, "collection", collection, BATCH_SIZE, count));
+      var cursor = reply.get(CURSOR) instanceof Document c ? c : Document.EMPTY;
+      id = cursor.get("id") instanceof Number n ? n.longValue() : 0;
+      batch = documents(cursor.get("nextBatch"));
+      return !batch.isEmpty();
     }
 
     /**
@@ -805,7 +815,7 @@ public final class DocumentSession implements AutoCloseable {
    * A cursor of the reply of a command that opens one, such as find or aggregate, which a statement
    * the user ran sent.
    */
-  public Cursor cursor(String database, Document reply) throws DocumentException {
+  public Cursor cursor(String database, Document reply) {
     return cursor(Purpose.STATEMENT, database, reply);
   }
 
@@ -813,7 +823,7 @@ public final class DocumentSession implements AutoCloseable {
    * As {@link #cursor(String, Document)}, with its {@code getMore} and {@code killCursors} recorded
    * for {@code purpose}.
    */
-  public Cursor cursor(Purpose purpose, String database, Document reply) throws DocumentException {
+  public Cursor cursor(Purpose purpose, String database, Document reply) {
     return new Cursor(purpose, database, reply);
   }
 

@@ -32,6 +32,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Function;
@@ -57,7 +58,8 @@ abstract class MySqlFamilyRows extends RowsDialect {
 
   // Rather than information_schema.TABLES.TABLE_ROWS, which MySQL keeps for a day.
   @Override
-  OptionalLong estimate(Connection connection, Provider provider, Table table, String select)
+  OptionalLong estimate(
+      Connection connection, Provider provider, Table table, String select, boolean narrowed)
       throws QueryException {
     if (table.kind() == Table.Kind.VIEW) {
       return OptionalLong.empty();
@@ -72,24 +74,48 @@ abstract class MySqlFamilyRows extends RowsDialect {
           if (!rows.next()) {
             return OptionalLong.empty();
           }
-          var estimate = rows.getLong("rows");
-          return rows.wasNull()
-              ? OptionalLong.empty()
-              : OptionalLong.of(Math.round(estimate * filtered(rows) / 100));
+          var examined = examined(rows);
+          if (examined.isEmpty()) {
+            return examined;
+          }
+          var estimate = examined.getAsLong();
+          var filtered = filtered(rows);
+          if (filtered.isPresent()) {
+            return OptionalLong.of(Math.round(estimate * filtered.getAsDouble() / 100));
+          }
+          // The rows a scan of the whole table examines say nothing of those a condition keeps.
+          return narrowed && scans(rows) ? OptionalLong.empty() : OptionalLong.of(estimate);
         }));
   }
 
-  // The percent of the rows examined that a condition keeps, where the plan says, as of a filter.
+  // The rows the plan examines, if it says: MySQL answers a plain EXPLAIN, as MariaDB's, as a tree
+  // where its explain_format says so, without a column of them.
+  private static OptionalLong examined(ResultSet rows) {
+    try {
+      var examined = rows.getLong("rows");
+      return rows.wasNull() ? OptionalLong.empty() : OptionalLong.of(examined);
+    } catch (SQLException _) {
+      return OptionalLong.empty();
+    }
+  }
+
+  // The percent of the rows examined that a condition keeps, where the plan says, as MySQL's does.
   // shortcut: MariaDB's EXPLAIN has no such column, and its EXPLAIN EXTENDED says 100 without the
-  // statistics of ANALYZE TABLE … PERSISTENT FOR ALL; ask its optimizer otherwise if a filtered
-  // estimate on MariaDB matters.
-  private static double filtered(ResultSet rows) {
+  // statistics of ANALYZE TABLE … PERSISTENT FOR ALL, so a range's rows stand for those a condition
+  // keeps, more where more of it holds beyond the range; ask its optimizer if that matters.
+  private static OptionalDouble filtered(ResultSet rows) {
     try {
       var filtered = rows.getDouble("filtered");
-      return rows.wasNull() ? 100 : filtered;
+      return rows.wasNull() ? OptionalDouble.empty() : OptionalDouble.of(filtered);
     } catch (SQLException _) {
-      return 100;
+      return OptionalDouble.empty();
     }
+  }
+
+  // Whether the plan reads every row of the table, or of an index of it.
+  private static boolean scans(ResultSet rows) throws SQLException {
+    var type = rows.getString("type");
+    return "ALL".equalsIgnoreCase(type) || "index".equalsIgnoreCase(type);
   }
 
   @Override
@@ -203,7 +229,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
   // value stored: it neither edits the column nor names its row.
   @Override
   boolean edits(Field result, Kind table) {
-    return !isFloat(result) && super.edits(result, table);
+    return !isFloat(result.type()) && super.edits(result, table);
   }
 
   @Override
@@ -464,7 +490,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
     if (value instanceof OffsetDateTime moment) {
       return unixTimestamp(column) + " " + operator + " " + literal(seconds(moment));
     }
-    if (isFloat(field)
+    if (isFloat(field.type())
         && value instanceof BigDecimal number
         && Float.isFinite(number.floatValue())) {
       return column + " " + operator + " " + asFloat(literal(number.floatValue()));
@@ -510,8 +536,38 @@ abstract class MySqlFamilyRows extends RowsDialect {
     return "CAST(" + expression + " AS FLOAT)";
   }
 
-  private static boolean isFloat(Field field) {
-    return field.type() != null && field.type().toLowerCase(Locale.ROOT).startsWith("float");
+  private static boolean isFloat(String type) {
+    return type != null && type.toLowerCase(Locale.ROOT).startsWith("float");
+  }
+
+  // A number for a FLOAT as the float it names, as the grid shows it, which bind() and literal()
+  // send as Rows.named() says: as a decimal or a text the servers read it as a double first, which
+  // can round to the next float, as 7.038531E-26's does. A text that is no number stays as it is,
+  // for the server to read or refuse, and so does a number for a FLOAT(M,D), which the server
+  // rounds
+  // to its scale before the float.
+  @Override
+  public Object into(Column column, Object value) {
+    var number = switch (value) {
+      case BigDecimal decimal -> decimal;
+      case String text -> decimal(text);
+      case null, default -> null;
+    };
+    if (!isFloat(column.type())
+        || column.type().indexOf('(') >= 0
+        || number == null
+        || !Float.isFinite(number.floatValue())) {
+      return value;
+    }
+    return number.floatValue();
+  }
+
+  private static BigDecimal decimal(String text) {
+    try {
+      return new BigDecimal(text.strip());
+    } catch (NumberFormatException _) {
+      return null;
+    }
   }
 
   private static String utf8(String expression) {

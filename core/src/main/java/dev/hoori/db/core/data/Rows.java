@@ -42,6 +42,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.StringJoiner;
 import java.util.function.Function;
@@ -236,7 +237,10 @@ public final class Rows {
     check(provider, filter, readOnly);
     requireConnectedTo(connection, provider, table);
     var select = "SELECT * FROM " + filtered(provider, table, filter);
-    return provider.dialect().rows().estimate(connection, provider, table, select);
+    return provider
+        .dialect()
+        .rows()
+        .estimate(connection, provider, table, select, filter.hasWhere());
   }
 
   /**
@@ -357,7 +361,16 @@ public final class Rows {
         !places.isEmpty() && key && dialect.children(connection, provider, described.table());
     var witness = dialect.witness();
     var selected = reads.stream().flatMap(r -> r.sql().stream()).toList();
-    var expressions = new ArrayList<>(selected);
+    var named = orderColumn(columns);
+    var expressions = new ArrayList<String>();
+    for (var i = 0; i < selected.size(); i++) {
+      // A bare name in a user order beside the select list names one of its outputs first: those
+      // of expressions, as substr, get names that no column has.
+      expressions.add(
+          filter.hasOrder() && !witness
+              ? selected.get(i) + " AS " + provider.quote(named + i)
+              : selected.get(i));
+    }
     if (witness) {
       expressions.add(WITNESS + ".*");
     }
@@ -367,7 +380,7 @@ public final class Rows {
         witness,
         filter,
         orderTerms(provider, columns, reads, places, children),
-        provider.quote(orderColumn(columns)),
+        provider.quote(named),
         " LIMIT " + (to - from) + " OFFSET " + from);
     var fields = reads.stream().map(Read::field).toList();
     Page page;
@@ -388,11 +401,9 @@ public final class Rows {
         if (filter.empty()) {
           throw changed(table);
         }
-        // An unknown column may be the user's clause's or one the table lost: no rows read without
-        // the filter fail as changed in the latter case. Without a witness, describe() has told.
-        if (witness) {
-          read(connection, provider, table, columns, from, from, Filter.NONE, false);
-        }
+        // An unknown column may be the user's clause's or one the table lost, also since describe()
+        // compared them: no rows read without the filter fail as changed in the latter case.
+        read(connection, provider, table, columns, from, from, Filter.NONE, false);
       }
       throw e;
     }
@@ -664,18 +675,24 @@ public final class Rows {
   public static void check(Provider provider, Filter filter, boolean readOnly)
       throws QueryException {
     checkClause("WHERE", filter.where(), provider, readOnly);
-    checkClause("ORDER BY", filter.order(), provider, readOnly);
+    refuse("ORDER BY", Clauses.orderProblem(filter.order(), provider, readOnly));
   }
 
   private static void checkClause(String name, String clause, Provider provider, boolean readOnly)
       throws QueryException {
-    var problem = Clauses.problem(clause, provider, readOnly);
+    refuse(name, Clauses.problem(clause, provider, readOnly));
+  }
+
+  private static void refuse(String name, Optional<Clauses.Problem> problem) throws QueryException {
     if (problem.isPresent()) {
       var detail = switch (problem.get()) {
         case MULTIPLE -> "The " + name + " clause holds more than one statement";
         case UNCLOSED -> "The " + name + " clause leaves a string or comment open";
         case PARENTHESES -> "The " + name + " clause has unbalanced parentheses";
         case READ_ONLY -> "The session is read-only, and the " + name + " clause may turn that off";
+        // The server would take it for a place in the page's select list.
+        case POSITION -> "The " + name + " clause orders by a position: name the column instead";
+        case LOCKING -> "The " + name + " clause holds a locking clause";
       };
       throw QueryException.of(QueryException.Failure.CLAUSE_REFUSED, detail);
     }
@@ -729,10 +746,13 @@ public final class Rows {
         + rest;
   }
 
-  // A name for the rows' number that is none of the table's columns, as the server compares names.
+  // A name for the rows' number that begins none of the table's columns' names, as the server
+  // compares names, so that it also names the select list's expressions with a number after it.
   private static String orderColumn(List<Column> columns) {
     var name = new StringBuilder("__hoori_order");
-    while (columns.stream().anyMatch(column -> column.name().equalsIgnoreCase(name.toString()))) {
+    while (columns.stream()
+        .anyMatch(
+            column -> column.name().regionMatches(true, 0, name.toString(), 0, name.length()))) {
       name.append('_');
     }
     return name.toString();
@@ -1041,10 +1061,11 @@ public final class Rows {
 
   // The double of the float's shortest text, which names it also to a server that reads a number
   // as a double and rounds that to a float, as MariaDB and MySQL do, but where that double rounds
-  // to the next float, as 7.038531E-26's does: then the float itself.
+  // to the next float, as 7.038531E-26's does, or lies beyond the largest float, which they refuse,
+  // as 3.4028235E38 does: then the float itself.
   static double named(Float number) {
     var shortest = Double.parseDouble(number.toString());
-    return (float) shortest == number ? shortest : number;
+    return (float) shortest == number && Math.abs(shortest) <= Float.MAX_VALUE ? shortest : number;
   }
 
   private static String dateTime(LocalDateTime moment, boolean eras, String offset) {

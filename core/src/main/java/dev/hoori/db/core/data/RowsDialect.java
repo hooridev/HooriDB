@@ -44,9 +44,13 @@ public abstract class RowsDialect {
     return "";
   }
 
-  /** The planner's estimate of the rows that {@code select}, all rows of the table, gives. */
+  /**
+   * The planner's estimate of the rows that {@code select}, all rows of the table, gives, where
+   * {@code narrowed} by a condition of the user's.
+   */
   abstract OptionalLong estimate(
-      Connection connection, Provider provider, Table table, String select) throws QueryException;
+      Connection connection, Provider provider, Table table, String select, boolean narrowed)
+      throws QueryException;
 
   /** The expression that counts the rows. */
   abstract String count();
@@ -130,6 +134,12 @@ public abstract class RowsDialect {
 
   /** The operator that compares a column of a key with its value, as the reads name theirs. */
   abstract String keyEquality();
+
+  /**
+   * The value given for the column, as {@link #bind} and {@link #literal} take it so that the
+   * column holds what was given.
+   */
+  public abstract Object into(Column column, Object value);
 
   /**
    * Binds the value, of the Java type of its kind or null, to the parameter, so that the server

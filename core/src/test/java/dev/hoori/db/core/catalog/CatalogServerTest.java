@@ -535,6 +535,41 @@ class CatalogServerTest {
     }
   }
 
+  // MariaDB narrows what it reads of information_schema by the constants of a WHERE alone: the
+  // key's columns, joined by the columns' names, had it open every table of every database.
+  @Test
+  void mariaDbReadsColumnsWithoutScanningEveryDatabase() throws Exception {
+    var catalog = Provider.MARIADB.dialect().catalog();
+    try (var connection = open(TestServer.of(Provider.MARIADB), TestServer.DATABASE)) {
+      assertScansNoDatabaseWhole(
+          connection,
+          catalog.columns(),
+          catalog.columnsParameters(TestServer.DATABASE, "customer"));
+      assertScansNoDatabaseWhole(
+          connection,
+          catalog.columnsOf(2),
+          catalog.columnsParameters(TestServer.DATABASE, "customer", "active_customer"));
+    }
+  }
+
+  private static void assertScansNoDatabaseWhole(
+      Connection connection, String sql, String... parameters) throws SQLException {
+    var plan = new ArrayList<String>();
+    try (var statement = connection.prepareStatement("EXPLAIN " + sql)) {
+      for (var i = 0; i < parameters.length; i++) {
+        statement.setString(i + 1, parameters[i]);
+      }
+      try (var rows = statement.executeQuery()) {
+        while (rows.next()) {
+          plan.add(rows.getString("table") + ": " + rows.getString("Extra"));
+        }
+      }
+    }
+    assertFalse(plan.isEmpty());
+    assertTrue(
+        plan.stream().noneMatch(line -> line.contains("Scanned all databases")), plan.toString());
+  }
+
   @Test
   void aDomainThatIsNotNullMakesItsColumnsNotNull() throws Exception {
     var provider = Provider.POSTGRESQL;
@@ -1250,7 +1285,8 @@ class CatalogServerTest {
         var recorded = new CopyOnWriteArrayList<Sent>();
         var batchedColumns = Journal.recording(
             recorded::add, () -> Catalog.columns(connection, provider, container, tables));
-        assertEquals(1, recorded.size(), recorded.toString());
+        // MariaDB and MySQL read the indexes too, which tell a key that privileges cut short.
+        assertEquals(provider == Provider.POSTGRESQL ? 1 : 2, recorded.size(), recorded.toString());
 
         recorded.clear();
         var batchedKeys = Journal.recording(

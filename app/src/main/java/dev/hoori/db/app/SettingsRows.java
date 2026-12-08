@@ -229,7 +229,7 @@ final class SettingsRows {
         "Update channel",
         "Stable releases, or nightly builds from main",
         List.of("updates", "channel", "stable", "nightly", "release"),
-        s -> s.updates.channel(),
+        s -> s.updates.settingsChannel(),
         (s, v) -> s.updates.channel(s, v),
         s -> s.updates.channel() == s.updates.defaultChannel(),
         s -> s.updates.channel(s, s.updates.defaultChannel()),

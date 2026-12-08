@@ -583,7 +583,8 @@ final class ConsoleView {
                 .child(Label.label(asked.text()).wrapText()),
             List.of(
                 button(SECONDARY, ConsoleTab.CANCEL_BUTTON, tab::decline).key("confirm-cancel"),
-                button(PRIMARY, "Run anyway", () -> tab.proceed(s), options).key("confirm-run")),
+                button(PRIMARY, "Run anyway", tab.working() ? null : () -> tab.proceed(s), options)
+                    .key("confirm-run")),
             tab::decline)
         .key("run-question");
   }
@@ -630,7 +631,11 @@ final class ConsoleView {
           .child(input));
     }
     El run = button(
-            PRIMARY, "Run", () -> prompt.onRun.accept(new java.util.LinkedHashMap<>(prompt.draft)))
+            PRIMARY,
+            "Run",
+            tab.working()
+                ? null
+                : () -> prompt.onRun.accept(new java.util.LinkedHashMap<>(prompt.draft)))
         .key("parameters-run");
     El cancel =
         button(SECONDARY, ConsoleTab.CANCEL_BUTTON, prompt.onCancel).key("parameters-cancel");

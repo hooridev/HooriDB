@@ -27,6 +27,7 @@ import dev.hoori.db.core.definition.ViewChange;
 import dev.hoori.db.core.definition.ViewDefinition;
 import dev.hoori.db.core.definition.Views;
 import dev.hoori.db.core.document.DocumentEdit;
+import dev.hoori.db.core.document.DocumentSession.SampledPath;
 import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.driver.LoadedDriver;
 import dev.hoori.db.core.dump.Dump;
@@ -263,7 +264,7 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     }
 
     @Override
-    public List<Field> paths(Table table) throws CatalogException {
+    public List<SampledPath> paths(Table table) throws CatalogException {
       return recorded(of(table), () -> link.paths(table));
     }
 

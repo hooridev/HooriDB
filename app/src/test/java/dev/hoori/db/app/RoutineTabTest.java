@@ -161,9 +161,7 @@ class RoutineTabTest {
         .filter(l -> l.endsWith("define " + PG + " " + changed))
         .toList();
     assertEquals(
-        1,
-        defined.size(),
-        c.servers.linked.subList(links, c.servers.linked.size()).toString());
+        1, defined.size(), c.servers.linked.stream().skip(links).toList().toString());
     assertFalse(defined.getFirst().startsWith("1 "), defined.toString());
     // The tree read the routines again on its link, and the log has the change.
     assertEquals(

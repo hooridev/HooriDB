@@ -67,6 +67,14 @@ public interface CatalogDialect {
    */
   String columnsOf(int tables);
 
+  /**
+   * The parameters that {@link #columns} and {@link #columnsOf} take, given the container name and
+   * then the table names: here those once.
+   */
+  default String[] columnsParameters(String... names) {
+    return names;
+  }
+
   /** One row where the table in the schema or database named exists. */
   String tableExists();
 
@@ -118,6 +126,13 @@ public interface CatalogDialect {
    * unspecified referential action, as MariaDB and MySQL do.
    */
   boolean restrictIsNoAction();
+
+  /**
+   * Whether {@link #columns} lists only the columns the user has a privilege on, so that a primary
+   * key may come with some of its columns alone, while {@link #indexes} lists the key with all its
+   * columns, as on MariaDB and MySQL.
+   */
+  boolean listsPrivilegedColumnsOnly();
 
   /**
    * A shorter alias of the provider's own for a column type that means the exact same type, such as

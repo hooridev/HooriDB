@@ -12,7 +12,9 @@ in the workspace (`workspace.json`), a tree
 of folders and connections, which the first start fills from an earlier version's `connections.json`
 where it is missing, and tested from their dialog, which downloads the JDBC driver from Maven
 Central after asking: the recommended version, or one the connection chose from the repository's
-list. The sidebar, Workspace, which the rail closes and opens again, shows folders, nested to any
+list; a connection of MariaDB that reaches a server of MySQL, or the reverse, as their drivers can,
+is refused as it opens where the server surely is the other one (MariaDB by its version, MySQL by
+its `@@version_comment`), naming the server, as their SQL differs. The sidebar, Workspace, which the rail closes and opens again, shows folders, nested to any
 depth up to 240, beside the connections and queries: its "+", the File menu and a folder's menu make a folder, named in a dialog, a connection,
 or a query (SQL or MongoDB shell, not bound to a connection), which go into the folder selected or
 that of the entry selected, and a duplicate goes right after its original; a folder or query is
@@ -165,7 +167,9 @@ its statements out with
 Control+Alt+L, changing only white space, completes collections, methods, context-scoped operators
 (query, update, aggregation stage, and expression, with signatures and documentation beside the
 list) and fields including lazily sampled nested paths in quoted keys and `"$field"` aggregation
-references, and
+references, shows on a collection's name, by hover or Control+Q, the fields of a sample of its
+documents with how many of them have each, and its indexes, opens it in a tab by Control+B or
+Control+click, and
 asks before an update or delete of every document; it has no transactions. "Server monitor", in a
 connection's menu, the File menu or the palette, opens a tab with the server's sessions, variables,
 status counters and who blocks whom, read on a session of its own at an interval that can be
@@ -918,9 +922,9 @@ start, not fixed in a review round after it:
   `DocumentConsoleServerTest`, which drive the app through `Servers.SERVER` with the real driver as
   `BudgetTest` does; the statements of the shell are tested without a server by `ScriptTest` and
   `ShellTest`, their colors by `ShellSyntaxTest`, their layout by `LayoutTest`, the console's
-  completions by `DocumentConsoleTest` on a made-up MongoDB server of `FakeServers`, which knows the
-  catalog alone, and Extended JSON by `ExtendedJsonTest`. Without Docker the tests against the real
-  server are skipped; those without one run anyway.
+  completions and quick documentation by `DocumentConsoleTest` on a made-up MongoDB server of
+  `FakeServers`, which knows the catalog alone, and Extended JSON by `ExtendedJsonTest`. Without
+  Docker the tests against the real server are skipped; those without one run anyway.
 - The app's `ServersServerTest` runs its seam to servers, `Servers.SERVER` on a `Lane`, against
   core's `TestServer`, which comes with core's test-jar; the JDBC drivers for such tests are copied
   by the `jdbc-drivers` execution of the root POM, which a module takes by naming

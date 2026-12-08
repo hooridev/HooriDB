@@ -708,7 +708,7 @@ class TableTabTest {
     int before = servers.calls.size();
     c.run(app, "press #refresh\nframe\n" + SETTLE + "snap refreshed\n");
     String refreshed = c.tree("refreshed");
-    var again = servers.calls.subList(before, servers.calls.size());
+    var again = servers.calls.stream().skip(before).toList();
     assertEquals("columns " + BIG, again.getFirst(), again.toString());
     assertTrue(again.contains("read " + BIG + " 400-600"), again.toString());
     assertTrue(cell(refreshed, 500, 0).contains("\"501\""), refreshed);
@@ -974,7 +974,7 @@ class TableTabTest {
     c.run(app, open("customers"));
     gate.countDown();
     c.run(app, SETTLE);
-    var after = servers.calls.subList(servers.calls.indexOf(key) + 1, servers.calls.size());
+    var after = servers.calls.stream().dropWhile(k -> !k.equals(key)).skip(1).toList();
     assertEquals("columns " + PG + "/shop.public.customers", after.getFirst(), after.toString());
     assertTrue(after.contains("read " + BIG + " 5200-5400"), after.toString());
     assertFalse(servers.overlapped, "two calls ran at once on one connection");
@@ -1137,7 +1137,9 @@ class TableTabTest {
     tab.want(app.state(), 600, 630);
     c.run(app, SETTLE);
     assertEquals(
-        closed, servers.calls.size(), servers.calls.subList(before, closed).toString());
+        closed,
+        servers.calls.size(),
+        servers.calls.stream().skip(before).toList().toString());
   }
 
   @Test
@@ -1178,7 +1180,7 @@ class TableTabTest {
     c.run(app, table("big") + SETTLE);
     int before = servers.calls.size();
     c.run(app, scroll(500_000) + SETTLE + SETTLE + "snap jumped\n");
-    var after = servers.calls.subList(before, servers.calls.size());
+    var after = servers.calls.stream().skip(before).toList();
     String jumped = c.tree("jumped");
     assertTrue(status(jumped).contains("\"1,000 rows\""), jumped);
     assertTrue(cell(jumped, 999, 0).contains("\"1000\""), jumped);
@@ -1277,7 +1279,7 @@ class TableTabTest {
     // As scrolling there reads: the page in view, and the one before it ahead.
     assertEquals(
         List.of("read " + BIG + " 9800-10000", "read " + BIG + " 9600-9800"),
-        servers.calls.subList(before, servers.calls.size()));
+        servers.calls.stream().skip(before).toList());
     c.run(app, page("First page") + SETTLE + "snap first\n");
     assertTrue(inView(c.tree("first")).contains("\"Rows 1–21\""), c.tree("first"));
     var selection = tab(app).selection;
@@ -1324,7 +1326,7 @@ class TableTabTest {
     c.run(app, table("big") + SETTLE + "press #cell-0-0\nadvance 1\nframe\n");
     int before = servers.calls.size();
     c.run(app, last + "frame\nframe\n" + SETTLE + SETTLE + "snap end\n");
-    var after = servers.calls.subList(before, servers.calls.size());
+    var after = servers.calls.stream().skip(before).toList();
     String end = c.tree("end");
     assertTrue(status(end).contains("\"1,000 rows\""), end);
     assertTrue(inView(end).contains("–1,000\""), end);
@@ -1546,7 +1548,7 @@ class TableTabTest {
     c.run(app, open("customers") + scroll(5250));
     gate.countDown();
     c.run(app, SETTLE);
-    var after = servers.calls.subList(servers.calls.indexOf(key) + 1, servers.calls.size());
+    var after = servers.calls.stream().dropWhile(k -> !k.equals(key)).skip(1).toList();
     assertEquals("read " + BIG + " 5200-5400", after.getFirst(), after.toString());
     assertFalse(after.contains("read " + BIG + " 4800-5000"), "out of view: " + after);
   }
@@ -1976,7 +1978,7 @@ class TableTabTest {
     assertTrue(cell(filtered, 1, 0).contains("\"2\""), filtered);
     assertTrue(cell(filtered, 1, 3).contains("\"80.00\""), filtered);
     assertEquals(-1, tab(app).selection.row(), "applying a filter clears the selection");
-    var sent = servers.calls.subList(before, servers.calls.size());
+    var sent = servers.calls.stream().skip(before).toList();
     assertFalse(sent.contains("columns " + ORDERS), "reuses known columns: " + sent);
     assertTrue(
         sent.contains("read " + ORDERS + " 0-200 WHERE total > 50 ORDER BY total DESC"),
@@ -1984,7 +1986,7 @@ class TableTabTest {
     // Refresh keeps the applied filter.
     int beforeRefresh = servers.calls.size();
     c.run(app, "press #refresh\nframe\n" + SETTLE + "snap refreshed\n");
-    var refreshed = servers.calls.subList(beforeRefresh, servers.calls.size());
+    var refreshed = servers.calls.stream().skip(beforeRefresh).toList();
     assertTrue(
         refreshed.contains("read " + ORDERS + " 0-200 WHERE total > 50 ORDER BY total DESC"),
         refreshed.toString());
@@ -2020,7 +2022,7 @@ class TableTabTest {
     assertNull(tab(app).failure, "a refused draft is not a failure of the reads");
     assertEquals(
         List.of(),
-        servers.calls.subList(before, servers.calls.size()),
+        servers.calls.stream().skip(before).toList(),
         "no call sent for a refused clause");
     // A server error with a filter shows as "Could not be read" with the server's detail.
     var bad = "estimate " + ORDERS + " WHERE bad_expr";
