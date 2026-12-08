@@ -1549,6 +1549,86 @@ class ConsoleEditorTest {
   }
 
   @Test
+  void starsExpandWhereAListOfColumnsFitsOverTheSourcesTheyMean() throws Exception {
+    var app = console.console(SHOP);
+    console.c.run(app, TREE);
+    // A star among a call's arguments is one value: no expansion.
+    assertEquals(
+        List.of(), expansions(app, "SELECT json_build_object('order', o.*) FROM orders o", "o.*"));
+    // After DISTINCT ON (…), in a subquery and in a CTE's body, over the tables of its own query.
+    assertExpands(
+        app,
+        "SELECT DISTINCT ON (id) * FROM orders",
+        "(id) *",
+        "SELECT DISTINCT ON (id) id, customer_id, placed_at, total FROM orders");
+    assertExpands(
+        app,
+        "SELECT * FROM customers c WHERE EXISTS (SELECT * FROM orders o)",
+        "(SELECT *",
+        "SELECT * FROM customers c WHERE EXISTS"
+            + " (SELECT id, customer_id, placed_at, total FROM orders o)");
+    assertExpands(
+        app,
+        "WITH x AS (SELECT * FROM orders) SELECT * FROM x",
+        "(SELECT *",
+        "WITH x AS (SELECT id, customer_id, placed_at, total FROM orders) SELECT * FROM x");
+    // A later CTE's star over a CTE named like a table takes the CTE's columns.
+    assertExpands(
+        app,
+        "WITH orders AS (SELECT 1 AS cte_only), later AS (SELECT * FROM orders)"
+            + " SELECT * FROM later",
+        "orders) SELECT *",
+        "WITH orders AS (SELECT 1 AS cte_only), later AS (SELECT * FROM orders)"
+            + " SELECT cte_only FROM later");
+  }
+
+  @Test
+  void columnsOfDerivedTablesGoInByTheirFromItem() throws Exception {
+    var app = console.console(SHOP);
+    // A derived table named like the table does not take the place of the table behind o.
+    var shadowed = "SELECT o. FROM orders o, (SELECT 1 AS fake) orders";
+    console.c.run(app, TREE + type(shadowed) + "frame\n");
+    caretAfter(app, shadowed, "o.");
+    console.c.run(app, "frame\n" + COMPLETE + "snap derived-alias\n");
+    assertEquals(
+        List.of("customer_id", "id", "placed_at", "total"),
+        options(console.c.tree("derived-alias")).stream().sorted().toList());
+
+    // A name two derived tables have goes in after the table it is chosen of.
+    var twice = "SELECT i FROM (SELECT 1 AS id) a, (SELECT 2 AS id) b";
+    console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(twice) + "frame\n");
+    caretAfter(app, twice, "SELECT i");
+    console.c.run(app, "frame\n" + COMPLETE + "snap derived-twice\nkey Enter\nframe\n");
+    assertEquals(List.of("id", "id"), options(console.c.tree("derived-twice")).subList(0, 2));
+    assertEquals("SELECT a.id FROM (SELECT 1 AS id) a, (SELECT 2 AS id) b", console.tab(app).text);
+  }
+
+  // The completions offered with the caret right after the first {@code before} in {@code sql},
+  // which replaces the console's text: the first's label where it expands a star, else none.
+  private List<String> expansions(App<State> app, String sql, String before) throws Exception {
+    console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(sql) + "frame\n");
+    caretAfter(app, sql, before);
+    console.c.run(app, "frame\n" + COMPLETE + "snap star\n");
+    var shown = options(console.c.tree("star"));
+    return shown.isEmpty() || !shown.getFirst().contains("expand columns")
+        ? List.of()
+        : List.of(shown.getFirst());
+  }
+
+  private void assertExpands(App<State> app, String sql, String before, String expanded)
+      throws Exception {
+    assertEquals(1, expansions(app, sql, before).size(), sql);
+    console.c.run(app, "key Enter\nframe\n");
+    assertEquals(expanded, console.tab(app).text);
+  }
+
+  private void caretAfter(App<State> app, String sql, String before) {
+    int at = sql.indexOf(before) + before.length();
+    console.tab(app).editor.select(at, at);
+    app.invalidate();
+  }
+
+  @Test
   void liveChecksStatementFoldingNavigationAndCommentToggleWorkInConsole() throws Exception {
     var app = console.console(SHOP);
     // 1. Live warning on UPDATE without WHERE before running, cleared once WHERE is added.

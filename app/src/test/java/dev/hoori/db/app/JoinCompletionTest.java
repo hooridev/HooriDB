@@ -9,6 +9,7 @@ import static dev.hoori.db.app.CatalogTreeTest.open;
 import static dev.hoori.db.app.ConsoleEditorTest.COMPLETE;
 import static dev.hoori.db.app.ConsoleEditorTest.ODD;
 import static dev.hoori.db.app.ConsoleEditorTest.QUOTED;
+import static dev.hoori.db.app.ConsoleEditorTest.READ;
 import static dev.hoori.db.app.ConsoleEditorTest.TREE;
 import static dev.hoori.db.app.ConsoleEditorTest.options;
 import static dev.hoori.db.app.ConsoleTest.type;
@@ -241,6 +242,31 @@ class JoinCompletionTest {
     assertEquals(
         "r.a = o.region_a AND r.b = o.region_b",
         options(console.c.tree("on-composite")).getFirst());
+  }
+
+  @Test
+  void aCteNamedLikeATableJoinsByAKeyOnlyWhereItHasTheKeysColumns() throws Exception {
+    var app = console.console(SHOP);
+    // A CTE orders without id takes no condition from order_items' key to orders.id.
+    console.c.run(
+        app,
+        TREE
+            + type("WITH orders AS (SELECT 1 AS n) SELECT * FROM orders o JOIN order_items oi ON ")
+            + READ
+            + "snap cte-without\n");
+    var without = options(console.c.tree("cte-without"));
+    assertFalse(without.contains("oi.order_id = o.id"), without.toString());
+
+    // One that passes the table's columns on takes it.
+    console.c.run(
+        app,
+        "key Escape\nkey A control\nkey Delete\n"
+            + type("WITH orders AS (SELECT * FROM orders) SELECT * FROM orders o"
+                + " JOIN order_items oi ON ")
+            + READ
+            + "snap cte-with\n");
+    var with = options(console.c.tree("cte-with"));
+    assertEquals("oi.order_id = o.id", with.getFirst(), with.toString());
   }
 
   @Test
