@@ -93,8 +93,8 @@ final class ExplainParsers {
           return Optional.of(finalizePlan(root, planning, execution, raw, pretty, true));
         }
       }
-      if (tree.isObject() && tree.has("query_plan")) {
-        return parseMySqlPlan(tree.get("query_plan"), raw, pretty);
+      if (tree.isObject() && tree.path("json_schema_version").asString("").startsWith("2.")) {
+        return parseMySqlPlan(tree.path("query_plan"), raw, pretty);
       }
       if (tree.isObject() && tree.has("query_block")) {
         var block = tree.get("query_block");
@@ -110,54 +110,69 @@ final class ExplainParsers {
 
   /**
    * Parses MySQL's JSON of version 2, the default from 9.5, whose nodes are the tree's lines: each
-   * its operation with its estimates and actuals, a heading such as "Hash" as a line above it, and
-   * its inputs below it.
+   * its operation with its estimates and actuals, a heading such as "Hash" as a node above it, its
+   * inputs below it and the subqueries of its select list beside it.
    */
   private static Optional<Plan> parseMySqlPlan(JsonNode plan, String raw, String pretty) {
-    var lines = new ArrayList<String>();
-    planLines(plan, 0, lines);
-    var roots = treeRoots(lines);
-    if (roots.isEmpty()) {
-      return Optional.empty();
-    }
+    var roots = planNodes(plan);
     Node root = roots.size() == 1 ? roots.getFirst().toNode() : queryPlan(roots);
     return Optional.of(finalizePlan(root, null, root.actualTimeMs(), raw, pretty, true));
   }
 
-  // The node's line, as EXPLAIN FORMAT=TREE writes it, and those of its inputs below it.
-  private static void planLines(JsonNode node, int depth, List<String> into) {
-    int at = depth;
-    if (node.hasNonNull("heading")) {
-      into.add("    ".repeat(at++) + "-> " + node.get("heading").asString());
+  // The node, under its heading, with its inputs, and the subqueries of its select list after it,
+  // as EXPLAIN FORMAT=TREE places them.
+  private static List<MutableTreeNode> planNodes(JsonNode node) {
+    var operation = node.path("operation");
+    if (!operation.isString() || operation.asString().isBlank()) {
+      throw new IllegalArgumentException("A node of the plan has no operation");
     }
-    var line = new StringBuilder("    ".repeat(at))
-        .append("-> ")
-        .append(node.path("operation").asString());
-    if (node.has("estimated_total_cost") && node.has("estimated_rows")) {
-      line.append("  (cost=");
-      if (node.has("estimated_first_row_cost")) {
-        line.append(node.get("estimated_first_row_cost").asString()).append("..");
-      }
-      line.append(node.get("estimated_total_cost").asString())
-          .append(" rows=")
-          .append(node.get("estimated_rows").asString())
-          .append(')');
-    }
-    if (node.has("actual_last_row_ms")) {
-      line.append(" (actual time=")
-          .append(node.path("actual_first_row_ms").asString("0"))
-          .append("..")
-          .append(node.get("actual_last_row_ms").asString())
-          .append(" rows=")
-          .append(node.path("actual_rows").asString("0"))
-          .append(" loops=")
-          .append(node.path("actual_loops").asString("1"))
-          .append(')');
-    }
-    into.add(line.toString());
+    var cost = planCost(node);
+    var actual = planActual(node);
+    var made = new MutableTreeNode(treeLabel(operation.asString()), cost, actual);
     for (var input : node.path("inputs")) {
-      planLines(input, at + 1, into);
+      made.children.addAll(planNodes(input));
     }
+    var top = made;
+    if (node.path("heading").isString()) {
+      // As the one it heads costs, so that its parent's own cost leaves out what is below.
+      top = new MutableTreeNode(treeLabel(node.get("heading").asString()), cost, actual);
+      top.children.add(made);
+    }
+    var nodes = new ArrayList<MutableTreeNode>();
+    nodes.add(top);
+    for (var subquery : node.path("inputs_from_select_list")) {
+      nodes.addAll(planNodes(subquery));
+    }
+    return nodes;
+  }
+
+  private static TreeCost planCost(JsonNode node) {
+    var total = node.path("estimated_total_cost");
+    var rows = node.path("estimated_rows");
+    if (!total.isNumber() || !rows.isNumber()) {
+      return TreeCost.NONE;
+    }
+    var first = node.path("estimated_first_row_cost");
+    return new TreeCost(
+        first.isNumber() ? first.asDouble() : null, total.asDouble(), Math.round(rows.asDouble()));
+  }
+
+  // Over all its loops, as a tree line's; a node of an analysis that did not run ran no loop.
+  private static TreeActual planActual(JsonNode node) {
+    if (!node.has("actual_loops")) {
+      return TreeActual.NONE;
+    }
+    var loops = node.get("actual_loops");
+    var last = node.path("actual_last_row_ms");
+    if (!loops.isNumber() || loops.asLong() == 0 || !last.isNumber()) {
+      return new TreeActual(null, 0.0, 0.0, 0L);
+    }
+    long n = loops.asLong();
+    return new TreeActual(
+        node.path("actual_first_row_ms").asDouble() * n,
+        last.asDouble() * n,
+        node.path("actual_rows").asDouble(),
+        n);
   }
 
   /** Parses MySQL 8 {@code EXPLAIN ANALYZE} or {@code EXPLAIN FORMAT=TREE} output. */
