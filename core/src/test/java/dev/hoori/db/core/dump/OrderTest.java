@@ -54,7 +54,7 @@ class OrderTest {
   }
 
   @Test
-  void tablesWhoseKeysReferToThemselvesOrToATableAfterThemAreCircular() {
+  void tablesWhoseKeysReferInACircleOrToATableAfterThemAreCircular() {
     var a = definition(Item.Kind.TABLE, "a", Set.of(), Set.of(item(Item.Kind.TABLE, "b")));
     var b = definition(Item.Kind.TABLE, "b", Set.of(), Set.of(item(Item.Kind.TABLE, "a")));
     var c = definition(Item.Kind.TABLE, "c", Set.of(), Set.of(item(Item.Kind.TABLE, "b")));
@@ -70,6 +70,8 @@ class OrderTest {
         Set.of(
             item(Item.Kind.TABLE, "tree"),
             item(Item.Kind.TABLE, "a"),
+            // Its key refers to a table before it, which may keep its rows in partitions after it.
+            item(Item.Kind.TABLE, "b"),
             item(Item.Kind.TABLE, "z_parent")),
         Order.circular(sorted));
   }

@@ -7,6 +7,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.query.QueryException;
+import java.sql.Array;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -386,8 +387,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
 
     private record Parent(long oid, String name) {}
 
-    // Of a foreign key, also the schema and name of the table it refers to, and that table as its
-    // definition writes it.
+    // Of a foreign key, also the schema and name of the table it refers to, that table as its
+    // definition writes it, and its partitions, which hold its rows.
     private record Constraint(
         String name,
         String type,
@@ -396,7 +397,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         boolean valid,
         String referredSchema,
         String referredName,
-        String referredAs) {}
+        String referredAs,
+        List<Long> partitions) {}
 
     // A table's constraints: those that go into its CREATE TABLE, its foreign keys apart, and
     // those that are not valid, which follow its rows.
@@ -582,7 +584,11 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           """
           SELECT co.conname, co.contype, pg_catalog.pg_get_constraintdef(co.oid), co.confrelid,
             co.convalidated, rn.nspname, rc.relname,
-            pg_catalog.quote_ident(rn.nspname) || '.' || pg_catalog.quote_ident(rc.relname)
+            pg_catalog.quote_ident(rn.nspname) || '.' || pg_catalog.quote_ident(rc.relname),
+            CASE WHEN co.contype = 'f' THEN ARRAY(
+              SELECT pt.relid::pg_catalog.oid::pg_catalog.int8
+              FROM pg_catalog.pg_partition_tree(co.confrelid) pt WHERE pt.relid <> co.confrelid)
+            END
           FROM pg_catalog.pg_constraint co
           LEFT JOIN pg_catalog.pg_class rc ON rc.oid = co.confrelid
           LEFT JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace
@@ -598,7 +604,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
               rows.getBoolean(5),
               rows.getString(6),
               rows.getString(7),
-              rows.getString(8)));
+              rows.getString(8),
+              longs(rows.getArray(9))));
       var inline = new ArrayList<String>();
       var keys = new ArrayList<String>();
       var dropKeys = new ArrayList<String>();
@@ -622,12 +629,21 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         }
         dropKeys.add("ALTER TABLE IF EXISTS " + only + name + " DROP CONSTRAINT IF EXISTS "
             + quote(constraint.name()));
-        var to = known.relations.get(constraint.refers());
-        if (to != null) {
-          refers.add(to);
+        // A partitioned table's rows go in with its partitions, which the table comes after too.
+        var referred = new ArrayList<>(constraint.partitions());
+        referred.add(constraint.refers());
+        for (var relation : referred) {
+          var to = known.relations.get(relation);
+          if (to != null) {
+            refers.add(to);
+          }
         }
       }
       return new Constraints(inline, keys, dropKeys, notValid, refers);
+    }
+
+    private static List<Long> longs(Array array) throws SQLException {
+      return array == null ? List.of() : List.of((Long[]) array.getArray());
     }
 
     // Whether the copy's constraint goes without its name: where the table goes under another,

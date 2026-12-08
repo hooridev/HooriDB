@@ -134,17 +134,13 @@ public final class PostgreSqlDump extends DumpDialect {
         },
         name);
     if (read.kind().equals("p")) {
-      return Optional.empty();
+      // Its rows are its partitions', which its constraints that are not valid hold too.
+      var around = alone ? notValid(sql, name, Around.NOTHING) : Around.NOTHING;
+      return around.before().isEmpty() ? Optional.empty() : Optional.of(defaults(name, around));
     }
     var around = alone ? around(sql, name, read) : Around.NOTHING;
     if (read.columns().isEmpty()) {
-      return Optional.of(new Data(
-          "SELECT FROM ONLY " + name,
-          "INSERT INTO " + name + " DEFAULT VALUES",
-          true,
-          true,
-          metadata -> List.of(),
-          around));
+      return Optional.of(defaults(name, around));
     }
     var columns = String.join(", ", read.columns());
     return Optional.of(new Data(
@@ -197,6 +193,15 @@ public final class PostgreSqlDump extends DumpDialect {
       before.add(ALTER_ONLY + name + " NO FORCE ROW LEVEL SECURITY");
       after.add(ALTER_ONLY + name + " FORCE ROW LEVEL SECURITY");
     }
+    return notValid(sql, name, new Around(before, after));
+  }
+
+  // The table's constraints that are not valid, dropped before the rows and added again after
+  // them, around what goes there already.
+  private static Around notValid(Sql sql, String name, Around around) throws QueryException {
+    var provider = sql.provider();
+    var before = new ArrayList<>(around.before());
+    var after = new ArrayList<>(around.after());
     var checks = sql.rows("""
         SELECT co.conname, pg_catalog.pg_get_constraintdef(co.oid)
         FROM pg_catalog.pg_constraint co
@@ -209,6 +214,18 @@ public final class PostgreSqlDump extends DumpDialect {
       after.add(ALTER + name + " ADD CONSTRAINT " + constraint + " " + check.definition());
     }
     return new Around(before, after);
+  }
+
+  // Each row an INSERT of the defaults alone; of a partitioned table, which keeps no rows of its
+  // own, none.
+  private static Data defaults(String name, Around around) {
+    return new Data(
+        "SELECT FROM ONLY " + name,
+        "INSERT INTO " + name + " DEFAULT VALUES",
+        true,
+        true,
+        metadata -> List.of(),
+        around);
   }
 
   // Their keys go while the rows go in, and come back after them, checking them all.

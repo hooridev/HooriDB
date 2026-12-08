@@ -882,6 +882,29 @@ class DumpServerTest {
         "CREATE TABLE loose (id integer, v integer)",
         "INSERT INTO loose VALUES (1, NULL), (2, 3)",
         "ALTER TABLE loose ADD CONSTRAINT loose_v_set NOT NULL v NOT VALID",
+        // And of a partitioned table, which its partition's rows break.
+        "CREATE TABLE lax (id integer, v integer, at date NOT NULL) PARTITION BY RANGE (at)",
+        "CREATE TABLE lax_2024 PARTITION OF lax FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')",
+        "INSERT INTO lax VALUES (1, NULL, '2024-05-01')",
+        "ALTER TABLE lax ADD CONSTRAINT lax_v_set NOT NULL v NOT VALID",
+        // A circle of keys through a partitioned table, whose rows go in with its partition, after
+        // those of the other table, which comes before the partition.
+        "CREATE TABLE book (id integer, at date, entry_id integer, PRIMARY KEY (id, at))"
+            + " PARTITION BY RANGE (at)",
+        "CREATE TABLE z_book_2024 PARTITION OF book"
+            + " FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')",
+        "CREATE TABLE book_entry (id integer PRIMARY KEY, book_id integer, book_at date)",
+        "INSERT INTO book_entry VALUES (1, 1, '2024-05-01')",
+        "INSERT INTO book VALUES (1, '2024-05-01', 1)",
+        "ALTER TABLE book_entry ADD CONSTRAINT book_entry_book FOREIGN KEY (book_id, book_at)"
+            + " REFERENCES book (id, at)",
+        "ALTER TABLE book ADD CONSTRAINT book_entry FOREIGN KEY (entry_id)"
+            + " REFERENCES book_entry (id)",
+        // And without a circle, a table whose key refers to the partitioned table: its rows after
+        // the partition's.
+        "CREATE TABLE book_note (book_id integer, book_at date,"
+            + " FOREIGN KEY (book_id, book_at) REFERENCES book (id, at))",
+        "INSERT INTO book_note VALUES (1, '2024-05-01')",
         // A circle through what a table inherits: the heir's rows after those of the table it
         // inherits, whose key refers to the heir.
         "CREATE TABLE inherited (id integer PRIMARY KEY, heir_id integer)",
