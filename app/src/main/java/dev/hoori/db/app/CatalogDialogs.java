@@ -44,12 +44,11 @@ final class CatalogDialogs {
             + " tabs of its tables close.";
       case DELETE -> "To delete it, HooriDB disconnects it first.";
     };
-    El disconnect = button(PRIMARY, "Disconnect", () -> s.catalog.disconnectAndGo(s));
-    return Dialog.dialog(
+    return Dialog.confirm(
         "Disconnect " + name + "?",
-        Label.label(name + " is connected. " + what).wrapText(),
-        List.of(button(SECONDARY, CANCEL, () -> s.catalog.disconnecting = null), disconnect),
-        disconnect,
+        name + " is connected. " + what,
+        "Disconnect",
+        () -> s.catalog.disconnectAndGo(s),
         () -> s.catalog.disconnecting = null);
   }
 
