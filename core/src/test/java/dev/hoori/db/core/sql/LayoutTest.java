@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Statements.Piece;
+import java.lang.management.ManagementFactory;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -331,24 +332,27 @@ class LayoutTest {
   @Test
   void aRunOfCommentsLaysOutInLinearTime() throws Layout.UnclosedException {
     // Four times the comments take about four times as long where the layout is linear and 16 times
-    // where it is quadratic. The fastest of a few runs each, compared, holds on a busy machine,
-    // which slows both alike, where a bound of time would fail.
+    // where it is quadratic. Compared as this thread's CPU time, the fastest of a few runs each, to
+    // which a busy machine adds no waiting for a core or a collection, as it would to a bound of
+    // time.
     var some = "SELECT\n" + "/* x */\n".repeat(20_000) + "1;";
     var more = "SELECT\n" + "/* x */\n".repeat(80_000) + "1;";
-    Layout.of(more, POSTGRESQL);
+    cpuNanos(some);
+    cpuNanos(more);
     long fewest = Long.MAX_VALUE;
     long most = Long.MAX_VALUE;
     for (int run = 0; run < 7; run++) {
-      fewest = Math.min(fewest, nanos(some));
-      most = Math.min(most, nanos(more));
+      fewest = Math.min(fewest, cpuNanos(some));
+      most = Math.min(most, cpuNanos(more));
     }
     assertTrue(most < 10 * fewest, most / 1_000_000 + " ms against " + fewest / 1_000_000 + " ms");
   }
 
-  private static long nanos(String sql) throws Layout.UnclosedException {
-    long began = System.nanoTime();
+  private static long cpuNanos(String sql) throws Layout.UnclosedException {
+    var threads = ManagementFactory.getThreadMXBean();
+    long began = threads.getCurrentThreadCpuTime();
     Layout.of(sql, POSTGRESQL);
-    return System.nanoTime() - began;
+    return threads.getCurrentThreadCpuTime() - began;
   }
 
   @Test
