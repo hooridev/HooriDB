@@ -51,7 +51,9 @@ import dev.hoori.db.core.document.Shell;
 import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.query.QueryException;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -881,6 +883,9 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     s.catalog.forgetForeignKeys(id, table);
     keysFailed = false;
     documentPaths = null;
+    if (filter.now() != null) {
+      filter = new Rows.Filter(filter.where(), filter.order(), moment()); // read as of now
+    }
     open(s, true); // which gives up a read of the keys under way
   }
 
@@ -1345,16 +1350,24 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     };
   }
 
-  private static Rows.Filter check(Provider provider, Rows.Filter filter) throws QueryException {
+  private Rows.Filter check(Provider provider, Rows.Filter next) throws QueryException {
     if (Language.of(provider).documents()) {
-      var parsed = Servers.Documents.parse(filter);
-      return new Rows.Filter(
-          parsed.filter().isEmpty() ? "" : filter.where(),
-          parsed.sort().isEmpty() ? "" : filter.order());
+      var parsed = Servers.Documents.parse(next);
+      var text = parsed.filter().isEmpty() ? "" : next.where();
+      Instant now = null; // what the Filter's dates without argument mean, taken as it is applied
+      if (!text.isEmpty()) {
+        now = text.equals(filter.where()) ? filter.now() : moment();
+      }
+      return new Rows.Filter(text, parsed.sort().isEmpty() ? "" : next.order(), now);
     }
     // The tree's and counts' SQL lanes are always read-only at the server.
-    Rows.check(provider, filter, true);
-    return filter;
+    Rows.check(provider, next, true);
+    return next;
+  }
+
+  /** Now, in the milliseconds of a date of documents, which Open in console writes in full. */
+  private static Instant moment() {
+    return Instant.now().truncatedTo(ChronoUnit.MILLIS);
   }
 
   private static String orderText(Provider provider, List<Sort> keys) {

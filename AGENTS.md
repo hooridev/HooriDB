@@ -146,7 +146,8 @@ fields that a sample of their documents has and their indexes under an Indexes n
 read in pages, with a document or an array in a cell as Relaxed Extended JSON and a field a
 document does not have as an empty cell, where a `null` shows NULL, or a page of documents at a
 time as Relaxed Extended JSON or as a tree of their fields, with Filter and Sort fields (each one
-shell document with colors and completion; blank or `{}` clears it) above all three views that
+shell document with colors and completion; blank or `{}` clears it; a date without an argument,
+as `ISODate()`, the moment its text was applied or refreshed) above all three views that
 narrow and order the documents and counts (with `_id: 1` appended as tie-breaker unless Sort names
 `_id`, and no estimate while filtered), a Conditions… button beside Filter that opens the condition
 builder with Exists / Does not exist, Not equal, OR, nested groups and subdocument field paths

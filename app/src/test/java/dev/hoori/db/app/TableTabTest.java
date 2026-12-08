@@ -2710,6 +2710,72 @@ class TableTabTest {
   }
 
   @Test
+  void aFilterOfNowReadsAndOpensInConsoleAtTheMomentItWasApplied() throws Exception {
+    servers.serve(DocumentConsoleTest.MONGO, Provider.MONGODB, "8.0.4", """
+        hoori
+          orders
+            _id: objectId
+            createdAt: date
+        """);
+    var app = c.app(DocumentConsoleTest.DOCS);
+    c.ready(app, DocumentConsoleTest.DOCS);
+    c.run(
+        app,
+        START
+            + open("docs")
+            + SETTLE
+            + open("hoori")
+            + SETTLE
+            + table("orders")
+            + SETTLE
+            + clause("Filter", "{ createdAt: { $lt: ISODate() } }")
+            + "key Enter\nframe\n"
+            + SETTLE);
+    var applied = tab(app).filter.now();
+    assertReadAt(applied);
+
+    // Each read of the same Filter, as after Sort, takes the same now: so does Open in console.
+    c.run(
+        app,
+        clause("Sort", "{ createdAt: -1 }")
+            + "key Enter\nframe\n"
+            + SETTLE
+            + "press role=button label=\"Open in console\"\nframe\nadvance 1\nframe\n");
+    assertEquals(applied, tab(app).filter.now());
+    assertReadAt(applied);
+    var console =
+        assertInstanceOf(ConsoleTab.class, app.state().tabs.main().active().activeTab());
+    assertEquals(
+        Document.of(
+            "find",
+            "orders",
+            "filter",
+            Document.of("createdAt", Document.of("$lt", applied)),
+            "sort",
+            Document.of("createdAt", -1)),
+        Script.parse(console.text).command());
+
+    // Refresh reads as of its own moment.
+    servers.filtered.clear();
+    c.run(
+        app,
+        "press role=tab label=\"orders\"\nframe\nadvance 1\nframe\n"
+            + "press role=button label=\"Refresh\"\nframe\n"
+            + SETTLE);
+    var refreshed = tab(app).filter.now();
+    assertFalse(refreshed.isBefore(applied), refreshed + " " + applied);
+    assertReadAt(refreshed);
+  }
+
+  /** Every Filter the server was given reads its date as the moment given, and one did. */
+  private void assertReadAt(Instant now) {
+    var expected = Document.of("createdAt", Document.of("$lt", now));
+    var read = servers.filtered.stream().filter(d -> !d.isEmpty()).toList();
+    assertFalse(read.isEmpty());
+    read.forEach(d -> assertEquals(expected, d));
+  }
+
+  @Test
   void pressingSortableHeadersCyclesAndCombinesOrderByWithoutApplyingWhereDraft() throws Exception {
     var r1 = List.<Object>of(
         1L, 20, OffsetDateTime.of(2026, 1, 1, 9, 0, 0, 0, ZoneOffset.UTC), new BigDecimal("50.00"));

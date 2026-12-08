@@ -22,6 +22,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.time.DateTimeException;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -138,11 +139,18 @@ public final class Rows {
    *
    * @param where the condition of a {@code WHERE} clause, without {@code WHERE}
    * @param order the expressions of an {@code ORDER BY} clause, without {@code ORDER BY}
+   * @param now of a server of documents, what a date without an argument in them stands for,
+   *     fixed as they are applied so that each read of them means the same, or null for the moment
+   *     each is read
    */
-  public record Filter(String where, String order) {
+  public record Filter(String where, String order, Instant now) {
 
     /** No filter and no user order. */
     public static final Filter NONE = new Filter("", "");
+
+    public Filter(String where, String order) {
+      this(where, order, null);
+    }
 
     public Filter {
       where = where == null ? "" : where;
