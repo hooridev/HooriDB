@@ -22,6 +22,7 @@ import dev.hoori.db.core.mcp.McpServer;
 import dev.hoori.db.core.mcp.McpTools;
 import dev.hoori.db.core.mcp.TokenStore;
 import dev.hoori.db.core.sql.Reads;
+import java.io.IOException;
 import java.net.BindException;
 import java.nio.file.Path;
 import java.security.SecureRandom;
@@ -40,6 +41,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -382,7 +384,10 @@ final class Agents implements Guard.Guarded {
     }
   }
 
-  private record Started(String token, McpServer.Handle handle, McpProtocol protocol) {}
+  // What a start read and opened; failure where the listener did not open, its token read all the
+  // same.
+  private record Started(
+      String token, McpServer.Handle handle, McpProtocol protocol, IOException failure) {}
 
   private record AwaitKey(String transportSessionId, String transportRequestId) {}
 
@@ -397,6 +402,7 @@ final class Agents implements Guard.Guarded {
   }
 
   private final TokenStore tokenStore;
+  Callable<String> rotate; // writes a new token for Regenerate; tests hold it at a gate
   private final McpServer.Starter starter; // null in --script runs and default tests
 
   private final String serverVersion;
@@ -412,6 +418,9 @@ final class Agents implements Guard.Guarded {
   // thread; the next start waits for it before it binds, so that starts and closes never overlap.
   private CompletableFuture<Void> settled = CompletableFuture.completedFuture(null);
   private McpProtocol protocol;
+  // The tools of the server that runs: a call that came in through another server's has outlived
+  // it and does nothing, also where the next server took the same token.
+  private McpTools listener;
   private McpProtocol directProtocol;
   private boolean running;
   private boolean busy;
@@ -424,10 +433,12 @@ final class Agents implements Guard.Guarded {
   private int sessionSeq;
   private int requestSeq;
   private boolean rotationFailed; // the last Regenerate failed; Try again regenerates
+  private boolean rotating; // Regenerate writes a token
   private boolean ready;
 
   Agents(Path folder, McpServer.Starter starter, String serverVersion) {
     this.tokenStore = new TokenStore(folder);
+    this.rotate = tokenStore::regenerate;
     this.starter = starter;
     this.serverVersion = serverVersion;
   }
@@ -436,8 +447,14 @@ final class Agents implements Guard.Guarded {
     return running;
   }
 
+  // Also while Regenerate writes: one write at a time, and no Try again meanwhile.
   boolean busy() {
-    return busy;
+    return busy || rotating;
+  }
+
+  /** Whether Regenerate is writing a token, which Exit waits for. */
+  boolean rotating() {
+    return rotating;
   }
 
   String error() {
@@ -494,7 +511,12 @@ final class Agents implements Guard.Guarded {
 
   /** Retries starting the MCP server after a start failure (for example once the port is free). */
   void retry(State s) {
-    if (s.settings.mcpServer() && !running && !busy) {
+    if (busy()) {
+      return;
+    }
+    if (rotationFailed) {
+      regenerateToken(s); // also with the server off, which then stays off
+    } else if (s.settings.mcpServer() && !running) {
       startServer(s);
     }
   }
@@ -504,11 +526,13 @@ final class Agents implements Guard.Guarded {
       return;
     }
     var store = tokenStore;
+    int gen = generation;
     s.app.background(
         "read MCP token",
         store::loadExisting,
         loaded -> {
-          if (loaded != null && token.get() == null) {
+          // Not after a start, which sets the token it read, or a Regenerate, which retires it.
+          if (loaded != null && gen == generation && token.get() == null) {
             token.set(loaded);
           }
         },
@@ -518,6 +542,10 @@ final class Agents implements Guard.Guarded {
   }
 
   private void startServer(State s) {
+    if (rotating) {
+      busy = true; // it would read the token Regenerate retires: it starts once that is written
+      return;
+    }
     if (rotationFailed) {
       regenerateToken(s); // a token asked to be replaced is not taken back into use; it starts
       return;
@@ -533,30 +561,45 @@ final class Agents implements Guard.Guarded {
     var previous = settled;
     var mine = new CompletableFuture<Void>();
     settled = mine;
-    var posted = serverStarter == null
-        ? null
-        : new McpProtocol(serverVersion, postedTools(s), clock, IDLE_TIMEOUT);
+    listener = serverStarter == null ? null : postedTools(s);
+    var posted =
+        listener == null ? null : new McpProtocol(serverVersion, listener, clock, IDLE_TIMEOUT);
     s.app.background(
         "start MCP server",
         () -> {
           previous.join();
           var loadedToken = store.loadOrCreate();
           if (serverStarter == null) {
-            return new Started(loadedToken, null, null);
+            return new Started(loadedToken, null, null, null);
           }
-          token.set(loadedToken);
-          var handle = serverStarter.start(requestedPort, allInterfaces, token::get, posted);
-          return new Started(loadedToken, handle, posted);
+          try {
+            var handle = serverStarter.start(requestedPort, allInterfaces, token::get, posted);
+            return new Started(loadedToken, handle, posted, null);
+          } catch (IOException e) {
+            return new Started(loadedToken, null, null, e);
+          }
         },
-        started -> onStarted(s, gen, started, mine),
+        started -> {
+          if (started.failure() == null) {
+            onStarted(s, gen, started, mine);
+          } else {
+            mine.complete(null);
+            onStartFailed(gen, requestedPort, started.failure(), started.token());
+          }
+        },
         failed -> {
           mine.complete(null);
-          onStartFailed(gen, requestedPort, failed);
+          onStartFailed(gen, requestedPort, failed, null);
         });
   }
 
   private void onStarted(State s, int gen, Started started, CompletableFuture<Void> mine) {
-    if (gen != generation || !s.settings.mcpServer() || s.guard.exiting()) {
+    // Exit closes a server started while it asks, or before it stops the server.
+    if (gen != generation || !s.settings.mcpServer()) {
+      if (gen == generation) {
+        listener = null; // its server closes unused; a newer start or stop has set its own
+        busy = false;
+      }
       if (started.handle() != null) {
         CompletableFuture.runAsync(started.handle()::close, Thread.ofVirtual()::start)
             .whenComplete((_, _) -> mine.complete(null));
@@ -578,14 +621,18 @@ final class Agents implements Guard.Guarded {
     }
   }
 
-  private void onStartFailed(int gen, int requestedPort, Exception failed) {
+  private void onStartFailed(int gen, int requestedPort, Exception failed, String loaded) {
     if (gen != generation) {
       return;
+    }
+    if (loaded != null) {
+      token.set(loaded); // shown and copied while the port is taken
     }
     busy = false;
     running = false;
     server = null;
     protocol = null;
+    listener = null;
     error = startErrorMessage(requestedPort, failed);
   }
 
@@ -667,6 +714,9 @@ final class Agents implements Guard.Guarded {
    * open or possibly open.
    */
   void regenerateToken(State s) {
+    if (rotating) {
+      return; // one write at a time, so that the file and the server keep the same token
+    }
     if (s.guard.asks(
         s,
         REGENERATE_ACT,
@@ -681,34 +731,36 @@ final class Agents implements Guard.Guarded {
     clearTransportSessions();
     error = null;
     busy = true;
-    int gen = ++generation;
-    var store = tokenStore;
+    ++generation; // a start under way reads the token retired
+    rotating = true;
+    var write = rotate;
     s.app.background(
         "regenerate MCP token",
-        store::regenerate,
+        write,
         fresh -> {
-          if (gen != generation) {
-            return;
-          }
+          rotating = false;
           busy = false;
           rotationFailed = false;
           token.set(fresh);
           s.tell(Callout.Kind.SUCCESS, "Regenerated the MCP token");
+          // Also a start asked for meanwhile, which reads the new token from its file.
           if (s.settings.mcpServer() && !running) {
             startServer(s);
           }
+          s.settled(); // an Exit waits for the write
         },
         failed -> {
-          if (gen != generation) {
-            return;
-          }
-          stopServer(s); // its token is gone; Try again regenerates before it starts again
+          rotating = false;
+          // The retired token may be left in its file where that could not be deleted: no start
+          // reads it, also one asked for meanwhile; Try again regenerates first.
+          stopServer(s);
           rotationFailed = true;
           error = State.messageOf(failed);
           s.tell(
               Callout.Kind.DANGER,
               "Could not regenerate the MCP token",
               Toasts.options().text(error));
+          s.settled();
         });
   }
 
@@ -1208,6 +1260,7 @@ final class Agents implements Guard.Guarded {
       server = null;
     }
     protocol = null;
+    listener = null;
   }
 
   private void cancelInFlight() {
@@ -1342,17 +1395,17 @@ final class Agents implements Guard.Guarded {
     return new McpTools() {
       @Override
       public ToolResult openSession(String client, String transportSessionId) {
-        return onAppThread(s, () -> handleOpenSession(s, client, transportSessionId));
+        return onAppThread(s, this, () -> handleOpenSession(s, client, transportSessionId));
       }
 
       @Override
       public ToolResult endSession(String session) {
-        return onAppThread(s, () -> handleEndSession(s, session));
+        return onAppThread(s, this, () -> handleEndSession(s, session));
       }
 
       @Override
       public ToolResult listConnections() {
-        return onAppThread(s, () -> handleListConnections(s));
+        return onAppThread(s, this, () -> handleListConnections(s));
       }
 
       @Override
@@ -1365,6 +1418,7 @@ final class Agents implements Guard.Guarded {
           String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitCatalogRequest(
                 s,
                 session,
@@ -1385,6 +1439,7 @@ final class Agents implements Guard.Guarded {
           String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitCatalogRequest(
                 s,
                 session,
@@ -1405,6 +1460,7 @@ final class Agents implements Guard.Guarded {
           String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitQueryRequest(
                 s,
                 session,
@@ -1426,6 +1482,7 @@ final class Agents implements Guard.Guarded {
           String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitExecuteRequest(
                 s,
                 session,
@@ -1441,6 +1498,7 @@ final class Agents implements Guard.Guarded {
           String session, String connection, String transportSessionId, String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitCommitRequest(
                 s, session, connection, transportSessionId, transportRequestId));
       }
@@ -1450,6 +1508,7 @@ final class Agents implements Guard.Guarded {
           String session, String connection, String transportSessionId, String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitRollbackRequest(
                 s, session, connection, transportSessionId, transportRequestId));
       }
@@ -1459,12 +1518,13 @@ final class Agents implements Guard.Guarded {
           String session, int request, String transportSessionId, String transportRequestId) {
         return runWaitable(
             s,
+            this,
             () -> submitAwaitApproval(s, session, request, transportSessionId, transportRequestId));
       }
 
       @Override
       public void transportSessionEnded(String transportSessionId) {
-        onAppThread(s, () -> {
+        onAppThread(s, this, () -> {
           handleTransportSessionEnded(s, transportSessionId);
           return Boolean.TRUE;
         });
@@ -1472,7 +1532,7 @@ final class Agents implements Guard.Guarded {
 
       @Override
       public void requestCancelled(String transportSessionId, String requestId) {
-        onAppThread(s, () -> {
+        onAppThread(s, this, () -> {
           handleRequestCancelled(s, transportSessionId, requestId);
           return Boolean.TRUE;
         });
@@ -1491,8 +1551,8 @@ final class Agents implements Guard.Guarded {
     return pendingResult(sub.requestNumber());
   }
 
-  private McpTools.ToolResult runWaitable(State s, Supplier<Submitted> submit) {
-    var sub = onAppThread(s, submit);
+  private McpTools.ToolResult runWaitable(State s, McpTools from, Supplier<Submitted> submit) {
+    var sub = onAppThread(s, from, submit);
     if (sub.immediate() != null) {
       return sub.immediate();
     }
@@ -1529,13 +1589,18 @@ final class Agents implements Guard.Guarded {
     }
   }
 
-  private <T> T onAppThread(State s, Supplier<T> action) {
+  private <T> T onAppThread(State s, McpTools from, Supplier<T> action) {
     var future = new CompletableFuture<T>();
     var credential = McpServer.credential(); // the token the request was let in with
     inFlight.add(future);
     s.app.post(() -> {
       if (future.isDone()) {
         return; // failed meanwhile, as the server stopped or the token was regenerated
+      }
+      if (from != listener) {
+        future.completeExceptionally(
+            new IllegalStateException("The MCP server that let this call in has stopped."));
+        return;
       }
       if (credential == null || !credential.equals(token.get())) {
         future.completeExceptionally(new IllegalStateException("The MCP token was regenerated."));

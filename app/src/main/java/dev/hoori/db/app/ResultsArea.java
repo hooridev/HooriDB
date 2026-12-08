@@ -241,7 +241,9 @@ final class ResultsArea {
     if (ofDocuments) {
       footer.add(o.presentation.picker("result-shown", o.presentation::mode));
     }
-    ResultEdits.editControls(s, tab, o, footer, footer);
+    // The edit actions on a line of their own while there is something to commit, as a table's.
+    var edited = o.edits.barShown(o) ? new ArrayList<El>() : null;
+    ResultEdits.editControls(s, tab, o, footer, edited);
     // The edit feedback may shorten to nothing, so the status's tooltip has it too.
     String why = editStatus(footer);
     var actions = row().gap(t.space().xs()).align(Style.Align.CENTER);
@@ -269,13 +271,16 @@ final class ResultsArea {
         : Tooltip.tooltip(label, about + "\n" + why);
     // As in a table's tab: the status keeps half the footer, so the texts at the end shorten first.
     status.style().minWidth = Len.percent(0.5f);
-    return col()
+    var content = col()
         .grow(1)
         .minSize(0, 0)
         .child(ResultEdits.writeProblemCallout(o.edits))
         .child(o.explained == null ? null : explained(o.explained))
-        .child(presented.body().grow(1))
-        .child(Card.footer(status, footer.toArray(El[]::new)));
+        .child(presented.body().grow(1));
+    if (edited != null) {
+      ResultEdits.addBar(content, edited);
+    }
+    return content.child(Card.footer(status, footer.toArray(El[]::new)));
   }
 
   /** Above the reply of an explain: its plan in a line, and a mark where it reads every document. */

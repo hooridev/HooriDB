@@ -55,8 +55,11 @@ final class ConsoleEditor {
   private String sentFrom; // the text they were taken from
   // A text sent in place of one of those, as parameters or Explain rewrote it, to that one.
   private final Map<String, String> rewritten = new IdentityHashMap<>();
-  // The values parameters bound into such a text, to find the server's place in the one rewritten.
-  private final Map<String, Map<String, String>> bound = new IdentityHashMap<>();
+  // How parameters were bound into such a text, to find the server's place in the one rewritten.
+  private final Map<String, Binding> bound = new IdentityHashMap<>();
+
+  private record Binding(Map<String, String> values, boolean escapes) {}
+
   private final Map<String, Ran> outcomes = new HashMap<>(); // last outcome by exact statement text
   private Statements marked; // the statements scan markers were last built for, or null
   int markersBuilt; // how often statement markers were rebuilt, which a test counts
@@ -98,18 +101,20 @@ final class ConsoleEditor {
   void failed(String sql, Failure failure, Provider provider, String words) {
     // A text that parameters rewrote has its place found in the one they were bound into; one
     // rewritten otherwise has none in the editor's.
-    var values = bound.get(sql);
-    var template = values == null ? sql : rewritten.get(sql);
-    Statement span = values == null && rewritten.containsKey(sql) ? null : sent.get(template);
+    var binding = bound.get(sql);
+    var template = binding == null ? sql : rewritten.get(sql);
+    Statement span = binding == null && rewritten.containsKey(sql) ? null : sent.get(template);
     var place =
         span == null || provider == null ? null : failure.place(sql, provider).orElse(null);
     if (place == null) {
       return;
     }
-    if (values != null) {
+    if (binding != null) {
+      var values = binding.values();
+      boolean escapes = binding.escapes();
       place = new Failure.Place(
-          Parameters.unbound(template, provider, values, place.start(), false),
-          Parameters.unbound(template, provider, values, place.end(), true));
+          Parameters.unbound(template, provider, values, escapes, place.start(), false),
+          Parameters.unbound(template, provider, values, escapes, place.end(), true));
     }
     int from = span.start() + place.start();
     var error = new CodeEditor.Diagnostic(
@@ -124,11 +129,11 @@ final class ConsoleEditor {
    * {@code from}, which {@link #sent} returned, goes to the server with the parameters' values
    * bound into it.
    */
-  String bind(String from, Provider provider, Map<String, String> values) {
-    var to = Parameters.bind(from, provider, values);
+  String bind(String from, Provider provider, Map<String, String> values, boolean escapes) {
+    var to = Parameters.bind(from, provider, values, escapes);
     if (!to.equals(from)) {
       rewritten.put(to, from);
-      bound.put(to, Map.copyOf(values));
+      bound.put(to, new Binding(Map.copyOf(values), escapes));
     }
     return to;
   }
@@ -192,7 +197,7 @@ final class ConsoleEditor {
       return;
     }
     var markers = new ArrayList<CodeEditor.Marker>(statements.size());
-    var folds = new ArrayList<El.Fold>();
+    var spans = new ArrayList<Lines>();
     int counted = 0; // lines are counted on from the statement before, which comes earlier
     int line = 0;
     for (var stmt : statements) {
@@ -202,13 +207,32 @@ final class ConsoleEditor {
       counted = Math.max(counted, stmt.start());
       int firstLine = line;
       int lastLine = firstLine + lines(tab.text, stmt.start(), stmt.end() - 1);
-      if (lastLine > firstLine) {
-        folds.add(new El.Fold(firstLine, lastLine));
-      }
+      spans.add(new Lines(firstLine, lastLine));
     }
     tab.editor.markup(STATEMENTS_LAYER, tab.text, markers);
-    tab.editor.foldRanges(folds);
+    tab.editor.foldRanges(folds(spans));
   }
+
+  /**
+   * The folds of the statements that span these lines, in order: each of more than one line, up to
+   * the line before its last where the next statement begins on that line, so that folding it
+   * does not hide that statement and its marker.
+   */
+  static List<El.Fold> folds(List<Lines> spans) {
+    var folds = new ArrayList<El.Fold>();
+    for (int k = 0; k < spans.size(); k++) {
+      var span = spans.get(k);
+      boolean shared = k + 1 < spans.size() && spans.get(k + 1).first() == span.last();
+      int last = shared ? span.last() - 1 : span.last();
+      if (last > span.first()) {
+        folds.add(new El.Fold(span.first(), last));
+      }
+    }
+    return folds;
+  }
+
+  /** The first and last line of a statement, from 0. */
+  record Lines(int first, int last) {}
 
   /** A statement's gutter marker: to run it, or its last outcome, to run it again. */
   private static CodeEditor.Marker marker(int start, Ran ran, Runnable runIt) {
@@ -224,11 +248,13 @@ final class ConsoleEditor {
   }
 
   /** The line breaks in {@code text} from {@code from} to before {@code to}. */
-  private static int lines(String text, int from, int to) {
+  // As the editor breaks lines: at a line feed, and at a carriage return without one after it.
+  static int lines(String text, int from, int to) {
     int line = 0;
     int limit = Math.min(to, text.length());
     for (int i = from; i < limit; i++) {
-      if (text.charAt(i) == '\n') {
+      char c = text.charAt(i);
+      if (c == '\n' || (c == '\r' && (i + 1 == text.length() || text.charAt(i + 1) != '\n'))) {
         line++;
       }
     }

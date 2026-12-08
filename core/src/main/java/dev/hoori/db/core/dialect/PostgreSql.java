@@ -1353,8 +1353,11 @@ public final class PostgreSql implements Dialect {
     // statement ends: a session that is gone, idle or runs another gives no row. The server sets a
     // statement's start anew as it parses, binds and runs it, so a read between those saw an
     // earlier start: what runs in the transaction read with the text read, compared by the SHA-256
-    // of its UTF-8 that ServerSession keeps as its digest, is the statement read too. The times
-    // are compared as the sessions' query wrote them, on the same connection.
+    // of its UTF-8 that ServerSession keeps as its digest, is the statement read too. A text the
+    // server clipped at track_activity_query_size may be the start of another statement, so it
+    // counts only by its start: a text is whole where it is shorter than that size less the 4 bytes
+    // that clipping at a character's edge may leave free. The times are compared as the sessions'
+    // query wrote them, on the same connection.
     @Override
     public Stop cancel(ServerSession session) {
       var values = new ArrayList<String>();
@@ -1368,7 +1371,10 @@ public final class PostgreSql implements Dialect {
               + " AND (a.query_start::pg_catalog.text" + EQ + "?"
               + " OR a.xact_start::pg_catalog.text" + EQ + "?"
               + " AND pg_catalog.encode(pg_catalog.sha256("
-              + "pg_catalog.convert_to(a.query, 'UTF8')), 'hex')" + EQ + "?)",
+              + "pg_catalog.convert_to(a.query, 'UTF8')), 'hex')" + EQ + "?"
+              + " AND pg_catalog.octet_length(a.query) OPERATOR(pg_catalog.<)"
+              + " (pg_catalog.pg_size_bytes(pg_catalog.current_setting('track_activity_query_size'))"
+              + " OPERATOR(pg_catalog.-) 4))",
           List.copyOf(values));
     }
 

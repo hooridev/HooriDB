@@ -87,9 +87,12 @@ class ConsoleEditTest {
     return new FakeServers.Answer(List.of(new Result.Rows(fields, 0, rows)), List.of());
   }
 
+  // The toast of the connection that the first run opened lies over the edit bar till it goes.
+  static final String TOAST_GONE = "advance 5\nframe\nadvance 1\nframe\n";
+
   private App<State> openCustomers() throws Exception {
     var app = k.console(SHOP);
-    c.run(app, type(SELECT_CUSTOMERS) + RUN + SETTLE);
+    c.run(app, type(SELECT_CUSTOMERS) + RUN + SETTLE + TOAST_GONE);
     return app;
   }
 
@@ -293,7 +296,7 @@ class ConsoleEditTest {
   @Test
   void manualModeAsksTransactionQuestionBeforeDmlPreviewAndKeepsChanges() throws Exception {
     var app = k.console(SHOP);
-    c.run(app, MANUAL + type(SELECT_CUSTOMERS) + RUN + SETTLE);
+    c.run(app, MANUAL + type(SELECT_CUSTOMERS) + RUN + SETTLE + TOAST_GONE);
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
 
     // Commit… first asks the transaction question, without discarding edits.
@@ -432,7 +435,7 @@ class ConsoleEditTest {
     assertTrue(app.state().catalog.connected(SHOP.id()));
     String again = c.tree("again");
     assertTrue(line(again, "#edit-status").contains(ResultEdits.CONNECTION_CHANGED), again);
-    assertTrue(line(again, "#commit-changes").contains("disabled"), again);
+    assertFalse(again.contains("#commit-changes"), again);
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
     assertEquals(0, k.tab(app).pendingChanges(false));
     assertEquals(0, writeCount());
@@ -510,7 +513,7 @@ class ConsoleEditTest {
           List.of(new Result.Rows(rows.fields(), 0, List.of(first, first))), List.of());
     });
     var app = k.console(SHOP);
-    c.run(app, type(twice) + RUN + SETTLE);
+    c.run(app, type(twice) + RUN + SETTLE + TOAST_GONE);
     c.run(
         app,
         "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n"
@@ -633,8 +636,9 @@ class ConsoleEditTest {
   }
 
   /**
-   * In a narrow editable result footer, feedback texts give way before the status line, which shows
-   * them on hover, while the edit controls and Pin stay inside the card.
+   * In a narrow editable result footer, with nothing to commit and so no edit actions, the status
+   * line and the feedback both keep room, the status line showing the feedback on hover too, and
+   * Pin stays inside the card.
    */
   @ParameterizedTest
   @ValueSource(ints = {0, 400})
@@ -664,10 +668,9 @@ class ConsoleEditTest {
             + "press #cell-0-1\nframe\nsnap narrow-edit\n");
     String tree = c.tree("narrow-edit");
     assertTrue(line(tree, "#edit-status").contains("expression"), tree);
-    float statusWidth = widthOf(tree, "#result-status ");
-    assertEquals(0, widthOf(tree, "#edit-status "), tree);
-    assertTrue(
-        sidebar > 0 ? statusWidth > 0 : statusWidth >= 80, "status=" + statusWidth + "\n" + tree);
+    assertFalse(tree.contains("#commit-changes"), tree);
+    assertTrue(widthOf(tree, "#result-status ") >= 80, tree);
+    assertTrue(widthOf(tree, "#edit-status ") >= 60, tree);
     assertTrue(TableTabTest.end(tree, "#pin ") <= TableTabTest.end(tree, "#grid "), tree);
     c.run(app, "move #result-status\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
     String tip = c.tree("tip");
