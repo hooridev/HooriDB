@@ -14,7 +14,8 @@ where it is missing, and tested from their dialog, which downloads the JDBC driv
 Central after asking: the recommended version, or one the connection chose from the repository's
 list; a connection of MariaDB that reaches a server of MySQL, or the reverse, as their drivers can,
 is refused as it opens where the server surely is the other one (MariaDB by its version, MySQL by
-its `@@version_comment`), naming the server, as their SQL differs. The sidebar, Workspace, which the rail closes and opens again, shows folders, nested to any
+its `@@version_comment`), naming the server, as their SQL differs. The sidebar, Workspace, which the rail closes and opens again, as its divider does by a double
+press or a drag at the width it had, shows folders, nested to any
 depth up to 240, beside the connections and queries: its "+", the File menu and a folder's menu make a folder, named in a dialog, a connection,
 or a query (SQL or MongoDB shell, not bound to a connection), which go into the folder selected or
 that of the entry selected, and a duplicate goes right after its original; a folder or query is
@@ -138,8 +139,8 @@ unconnected at the next start; each statement run from a console goes into its c
 (`history.json`, at most 1,000 a connection, owner-only), which History lists, searches, inserts
 from and clears; Save to workspace saves a console's selection, or else its whole text, as a query
 in its connection's folder in `workspace.json`. The
-statement log, a panel below the tabs that starts collapsed and that the status line, the View menu
-and the palette open, lists what every connection sent, from the tree, a table's grid, the
+statement log, a panel below the tabs that starts collapsed and that the status line, the View menu,
+the palette and its divider, by a double press or a drag, open at the height it had, lists what every connection sent, from the tree, a table's grid, the
 estimates, the transactions, the consoles, the searches, the files run and the server monitor's
 cancels and ends, with its time, connection, part, duration and outcome, and the chosen statement
 whole in its dialect's colors; it filters by connection, part and outcome, searches, copies a

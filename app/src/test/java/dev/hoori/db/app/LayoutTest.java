@@ -68,6 +68,17 @@ class LayoutTest {
     return script.toString();
   }
 
+  /** Presses Enter on the focused divider, which collapses its pane or brings it back. */
+  private static String enter(String label) {
+    return """
+        focus role=separator label="%s"
+        key Enter
+        frame
+        advance 1
+        frame
+        """.formatted(label);
+  }
+
   static float widthOf(String tree, String match) {
     var line = line(tree, match);
     var matcher = BOX.matcher(line);
@@ -108,7 +119,7 @@ class LayoutTest {
     assertEquals(app.state().sidebar.value(), saved.sidebar());
     assertNotEquals(State.DEFAULT_SIDEBAR.value(), saved.sidebar());
     assertEquals(Boolean.TRUE, saved.logOpen());
-    assertEquals(app.state().statements.panel.split.value(), saved.logHeight());
+    assertEquals(app.state().statements.panel.pane.value(), saved.logHeight());
     assertNotEquals(LogPanel.SPLIT.value(), saved.logHeight());
     assertEquals(app.state().statements.panel.detail.value(), saved.logDetail());
     assertNotEquals(LogPanel.DETAIL_SHARE.value(), saved.logDetail());
@@ -131,6 +142,60 @@ class LayoutTest {
     var closedTree = c.tree("closed");
     assertFalse(closedTree.contains("#statement-log "), closedTree);
     assertEquals(sidebarValue, valueOf(closedTree, "label=\"Resize Catalog\""));
+  }
+
+  @Test
+  void aCollapsedStatementLogKeepsItsHeightAcrossARestart() throws Exception {
+    var app = c.app(SHOP);
+    c.run(app, START + TOGGLE + resize("Resize", "ArrowUp", 3) + SAVED + "snap open\n");
+    var heightValue = valueOf(c.tree("open"), "label=\"Resize\"");
+    var height = stored().logHeight();
+    assertNotEquals(LogPanel.SPLIT.value(), height);
+
+    // Collapsed, it keeps its height, also across a restart, and its divider brings it back.
+    c.run(app, "press #statement-log-close\nframe\nadvance 1\nframe\n" + SAVED);
+    assertEquals(Boolean.FALSE, stored().logOpen());
+    assertEquals(height, stored().logHeight());
+    var closed = c.restarted();
+    c.run(closed, START + "snap closed\n");
+    var closedTree = c.tree("closed");
+    assertFalse(closedTree.contains("#statement-log "), closedTree);
+    assertEquals(heightValue + " collapsed second", valueOf(closedTree, "label=\"Resize\""));
+
+    c.run(closed, enter("Resize") + SAVED + "snap reopened\n");
+    var reopened = c.tree("reopened");
+    assertTrue(reopened.contains("#statement-log "), reopened);
+    assertEquals(heightValue, valueOf(reopened, "label=\"Resize\""));
+    assertEquals(Boolean.TRUE, stored().logOpen());
+    assertEquals(height, stored().logHeight());
+  }
+
+  @Test
+  void theSidebarsDividerCollapsesItAndBringsBackItsPanelAtItsWidth() throws Exception {
+    var app = c.app(SHOP);
+    c.run(
+        app,
+        START
+            + resize("Resize Catalog", "ArrowRight", 3)
+            + "press role=button label=\"Notices\"\nframe\nadvance 1\nframe\n"
+            + SAVED
+            + "snap open\n");
+    var open = c.tree("open");
+    var sidebarValue = valueOf(open, "label=\"Resize Notices\"");
+    var width = stored().sidebar();
+
+    c.run(app, enter("Resize Notices") + SAVED + "snap collapsed\n");
+    var collapsed = c.tree("collapsed");
+    assertEquals(-1, app.state().panel);
+    assertFalse(collapsed.contains("#notices-panel "), collapsed);
+    assertEquals(sidebarValue + " collapsed first", valueOf(collapsed, "label=\"Resize Sidebar\""));
+    assertEquals(width, stored().sidebar());
+
+    c.run(app, enter("Resize Sidebar") + "snap back\n");
+    var back = c.tree("back");
+    assertEquals(Frame.NOTICES_PANEL, app.state().panel);
+    assertTrue(back.contains("#notices-panel "), back);
+    assertEquals(sidebarValue, valueOf(back, "label=\"Resize Notices\""));
   }
 
   @Test
@@ -172,7 +237,7 @@ class LayoutTest {
     Files.createDirectories(file);
     var broken = c.restarted();
     assertEquals(State.DEFAULT_SIDEBAR, broken.state().sidebar);
-    assertFalse(broken.state().statements.panel.open);
+    assertFalse(broken.state().statements.panel.open());
 
     c.run(broken, START + resize("Resize Catalog", "ArrowRight", 3) + TOGGLE + SAVED);
     assertTrue(broken.state().notices.isEmpty(), broken.state().notices.toString());

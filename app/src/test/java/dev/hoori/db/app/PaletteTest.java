@@ -180,7 +180,7 @@ class PaletteTest {
         line(c.tree("log"), "label=\"View: Statement log\"").contains("disabled"), c.tree("log"));
     assertEquals(List.of(), options(c.tree("no-theme")), c.tree("no-theme"));
     assertEquals(List.of(), options(c.tree("no-updates")), c.tree("no-updates"));
-    assertTrue(app.state().statements.panel.open);
+    assertTrue(app.state().statements.panel.open());
     assertFalse(c.tree("ran").contains("label=\"Command palette\""), c.tree("ran"));
   }
 
