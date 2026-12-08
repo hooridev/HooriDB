@@ -147,9 +147,9 @@ class DocumentRunServerTest {
     }
   }
 
-  private static Document explain(DocumentSession session, Script.Parsed parsed) throws Exception {
+  private static Document explain(DocumentSession session, Script.Parsed parsed) {
     var rows = (Result.Rows)
-        new DocumentRun(session, "hoori", parsed, x -> {}).next(10).results().getFirst();
+        new DocumentRun(session, "hoori", parsed, _ -> {}).next(10).results().getFirst();
     return rows.documents().getFirst();
   }
 

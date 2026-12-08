@@ -138,6 +138,15 @@ class PlanSummaryTest {
             List.of("COLLSCAN", "GROUP"), List.of(), true, 0L, 250L, null, null, false, null),
         PlanSummary.of(pushedDown).orElseThrow());
     assertEquals(Optional.empty(), PlanSummary.of(Shell.document("{ shards: { a: { ok: 1 } } }")));
+    // A pipeline that starts with a stage of its own, on each shard, as $collStats.
+    var stats = Shell.document("""
+        { splitPipeline: { shardsPart: [], mergerPart: [ { $mergeCursors: {} },
+            { $group: { _id: null } } ] },
+          shards: { a: { stages: [ { $collStats: { count: {} } } ] },
+            b: { stages: [ { $collStats: { count: {} } } ] } } }""");
+    assertEquals(
+        List.of("$collStats", "$collStats", "$mergeCursors", "$group"),
+        PlanSummary.of(stats).orElseThrow().stages());
   }
 
   @Test
@@ -212,6 +221,15 @@ class PlanSummaryTest {
         "COLLSCAN · 0 keys examined · 20 documents examined · 0 returned · 100 ms"
             + " · stopped: operation exceeded time limit",
         PlanSummary.of(reply).orElseThrow().text());
+    // A router's statistics of a sharded find say it of the shard that stopped.
+    var shard = Shell.document("""
+        { queryPlanner: { winningPlan: { stage: 'SHARD_MERGE', shards: [
+            { shardName: 'a', winningPlan: { stage: 'COLLSCAN' } } ] } },
+          executionStats: { nReturned: 3, totalKeysExamined: 0, totalDocsExamined: 9,
+            executionStages: { stage: 'SHARD_MERGE', shards: [
+              { shardName: 'a', executionSuccess: false, errorMessage: "can't $divide by zero" }
+            ] } } }""");
+    assertEquals("can't $divide by zero", PlanSummary.of(shard).orElseThrow().stopped());
   }
 
   @Test

@@ -396,6 +396,13 @@ class ScriptTest {
     }
     assertEquals(5, Script.parse("db.a.find().maxTimeMS(5).explain()").command().get("maxTimeMS"));
     assertFalse(Script.Parsed.of("db.a.find()").explained().request().command().has("maxTimeMS"));
+    // An explain's own limit stays, whatever that of what it explains.
+    var own = Script.Parsed.of(
+            "db.runCommand({ explain: { find: 'a', maxTimeMS: 60000 }, maxTimeMS: 100 })")
+        .explained()
+        .request()
+        .command();
+    assertEquals(100, own.get("maxTimeMS"));
   }
 
   @Test

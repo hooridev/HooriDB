@@ -130,21 +130,23 @@ public record PlanSummary(
         estimated = false;
         return true;
       }
-      if (reply.get("stages") instanceof List<?> pipeline
-          && !pipeline.isEmpty()
-          && cursor(pipeline.getFirst()) instanceof Document cursor) {
-        pipeline(pipeline, cursor);
+      if (reply.get("stages") instanceof List<?> pipeline && !pipeline.isEmpty()) {
+        pipeline(pipeline, document(cursor(pipeline.getFirst())));
         return true;
       }
       return reply.get("shards") instanceof Document shards && shards(reply, shards);
     }
 
+    // A pipeline after the cursor it reads with, or whole where it starts with a stage of its own,
+    // as $collStats.
     private void pipeline(List<?> pipeline, Document cursor) {
-      if (cursor.get(QUERY_PLANNER) instanceof Document planner) {
-        plan(planner.get(WINNING_PLAN));
+      if (cursor != null) {
+        if (cursor.get(QUERY_PLANNER) instanceof Document planner) {
+          plan(planner.get(WINNING_PLAN));
+        }
+        count(document(cursor.get(EXECUTION_STATS)));
       }
-      count(document(cursor.get(EXECUTION_STATS)));
-      for (var stage : pipeline.subList(1, pipeline.size())) {
+      for (var stage : pipeline.subList(cursor == null ? 0 : 1, pipeline.size())) {
         stage(stage);
       }
       // Each stage's time includes the time of those before it, as the stage estimates it.
@@ -215,8 +217,21 @@ public record PlanSummary(
     void count(Document statistics) {
       keys = sum(keys, number(statistics, "totalKeysExamined"));
       documents = sum(documents, number(statistics, "totalDocsExamined"));
-      if (statistics != null && Boolean.FALSE.equals(statistics.get("executionSuccess"))) {
+      stopped(statistics);
+    }
+
+    // Why the run stopped before its end, its own or a shard's, as a router's statistics hold them.
+    private void stopped(Document statistics) {
+      if (statistics == null) {
+        return;
+      }
+      if (Boolean.FALSE.equals(statistics.get("executionSuccess"))) {
         stopped = statistics.get("errorMessage") instanceof String message ? message : "error";
+      }
+      if (statistics.get("executionStages") instanceof Document stages) {
+        for (var shard : list(stages.get("shards"))) {
+          stopped(document(shard));
+        }
       }
     }
 
