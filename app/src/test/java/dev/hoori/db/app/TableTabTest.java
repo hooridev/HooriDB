@@ -2238,8 +2238,7 @@ class TableTabTest {
     assertEquals(atLeast, tab(app).filter.where());
     assertTrue(c.tree("kept").contains("#filters "), c.tree("kept"));
 
-    // Header filters the builder cannot all show (Equals exactly) keep their chips on an empty
-    // Apply.
+    // A header filter the builder cannot show (Equals exactly) keeps its chip on Apply.
     var exact = "{ total: { $gte: 7.0 }, customer: 'Ada' }";
     servers.documents(path + " FILTER " + exact, List.of(doc));
     c.run(
@@ -3603,6 +3602,7 @@ class TableTabTest {
     var joinedWhere = "(id > 0) AND LOWER(\"name\") = LOWER('Ada')";
     servers.values(KINDS, List.of(ada, grace));
     servers.values(KINDS + " WHERE " + orWhere, List.of(ada));
+    servers.values(KINDS + " WHERE (" + orWhere + ") AND " + idWhere, List.of(ada));
     servers.values(KINDS + " WHERE " + flatWhere, List.of(ada));
     servers.values(KINDS + " WHERE " + idWhere, List.of(ada, grace));
     servers.values(KINDS + " WHERE " + handWhere, List.of(ada, grace));
@@ -3688,6 +3688,32 @@ class TableTabTest {
         servers.calls.toString());
     assertFalse(
         c.tree("sql-conditions-applied").contains("#filters "), c.tree("sql-conditions-applied"));
+
+    // 1b. A header filter joins the builder's OR clause, which stays in the builder beside it and
+    // in the field once the header filter is removed.
+    c.run(
+        app,
+        openFilter(0)
+            + "type \"1\"\nframe\npress #to\nframe\ntype \"10\"\nframe\nkey Enter\nframe\n"
+            + "advance 1\nframe\n"
+            + SETTLE
+            + "press #conditions\nframe\nadvance 1\nframe\nsnap sql-or-beside-header\n"
+            + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
+    assertEquals("(" + orWhere + ") AND " + idWhere, tab(app).filter.where());
+    String beside = c.tree("sql-or-beside-header");
+    assertTrue(beside.contains("#from-0 "), beside);
+    assertTrue(beside.contains("#clause-1-1 "), beside);
+    c.run(
+        app,
+        "press role=button label=\"Remove id 1 – 10\"\nframe\nadvance 1\nframe\n"
+            + SETTLE
+            + "press #conditions\nframe\nadvance 1\nframe\nsnap sql-or-kept\n"
+            + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
+    assertEquals(orWhere, tab(app).filter.where());
+    String orKept = c.tree("sql-or-kept");
+    assertTrue(orKept.contains("#clause-1 "), orKept);
+    assertFalse(orKept.contains("#clause-1-1 "), orKept);
+    assertFalse(line(orKept, "role=radio label=\"OR\"").contains("checked=false"), orKept);
 
     // 2. Reopening shows the saved nested tree; replacing with a flat AND syncs header chips.
     c.run(app, """
@@ -3891,6 +3917,9 @@ class TableTabTest {
         + " { customer: { $not: /^Grace\\z/i }, address: { $exists: true } } ] }";
     servers.documents(path, List.of(d1, d2));
     servers.documents(path + " FILTER " + expectedFilter, List.of(d1));
+    var orAndCustomer =
+        "{ $and: [ " + expectedFilter + ", { customer: { $regex: 'Ada', $options: 'i' } } ] }";
+    servers.documents(path + " FILTER " + orAndCustomer, List.of(d1));
 
     var app = c.app(DocumentConsoleTest.DOCS);
     c.ready(app, DocumentConsoleTest.DOCS);
@@ -3993,6 +4022,27 @@ class TableTabTest {
     assertFalse(
         c.tree("mongo-conditions-applied").contains("#filters "),
         c.tree("mongo-conditions-applied"));
+
+    // 1b. A header filter joins the builder's $or, which stays once the header filter goes.
+    c.run(
+        app,
+        openFilter(1)
+            + "type \"Ada\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n"
+            + SETTLE
+            + "press #conditions\nframe\nadvance 1\nframe\nsnap mongo-or-beside-header\n"
+            + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
+    assertEquals(orAndCustomer, tab(app).filter.where());
+    String mongoBeside = c.tree("mongo-or-beside-header");
+    assertTrue(line(mongoBeside, "#field-0 ").contains("label=\"customer\""), mongoBeside);
+    assertTrue(mongoBeside.contains("#clause-1-1 "), mongoBeside);
+    c.run(
+        app,
+        "press role=button label=\"Remove customer contains Ada\"\nframe\nadvance 1\nframe\n"
+            + SETTLE
+            + "press #conditions\nframe\nadvance 1\nframe\nsnap mongo-or-kept\n"
+            + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
+    assertEquals(expectedFilter, tab(app).filter.where());
+    assertTrue(c.tree("mongo-or-kept").contains("#clause-1 "), c.tree("mongo-or-kept"));
 
     // 2. Invalid ObjectId value in builder shows the same Filter refused callout unsent.
     int beforeInvalid = servers.calls.size();

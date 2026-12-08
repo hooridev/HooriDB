@@ -44,7 +44,7 @@ status line, buttons that scroll a page back or on, or to the first or last row,
 servers, WHERE and ORDER BY fields with completion that narrow and order the rows and count,
 a Conditions… button beside WHERE that opens the kit's condition builder over the table's columns
 (with OR, nested groups and Not equal, translated by the dialect, joined to hand-written text and
-synced with header filters where both express a flat AND),
+to the header filters, which it shows beside its own clause where it can express them),
 sortable and filterable column headers (other than JSON and OTHER, and binary data for filters;
 Shift+press adds a sort column, and header filters with chips above the grid join their conditions
 into WHERE with AND while keeping hand-written text) that write their clauses into WHERE or ORDER
