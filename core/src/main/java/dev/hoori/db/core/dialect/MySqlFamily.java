@@ -26,6 +26,7 @@ import java.util.Set;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 
 /** What MariaDB and MySQL do alike; their drivers differ. */
 abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
@@ -814,16 +815,41 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     private final Set<String> offered;
     private final List<String> executableComments;
     private final List<String> castTypes;
+    private final UnaryOperator<List<String>> valuesColumns;
 
     Syntax(
         Set<String> reserved,
         Set<String> offered,
         List<String> executableComments,
-        List<String> castTypes) {
+        List<String> castTypes,
+        UnaryOperator<List<String>> valuesColumns) {
       this.reserved = reserved;
       this.offered = offered;
       this.executableComments = executableComments;
       this.castTypes = castTypes;
+      this.valuesColumns = valuesColumns;
+    }
+
+    // MySQL's names of a VALUES list's columns: column_0, column_1 and so on.
+    static List<String> numbered(List<String> firstRow) {
+      return IntStream.range(0, firstRow.size()).mapToObj(n -> "column_" + n).toList();
+    }
+
+    // MariaDB's: each its first row's value as written, a string's without its quotes, as a
+    // SELECT item without an alias is named.
+    // shortcut: a string's backslash escapes and character set introducer stay as written, rare in
+    // a column's name; read them where completion needs such a name.
+    static List<String> byValue(List<String> firstRow) {
+      return firstRow.stream().map(Syntax::valueName).toList();
+    }
+
+    private static String valueName(String value) {
+      if (value.length() < 2) {
+        return value;
+      }
+      var quote = value.substring(0, 1);
+      boolean string = (quote.equals("'") || quote.equals("\"")) && value.endsWith(quote);
+      return string ? value.substring(1, value.length() - 1).replace(quote + quote, quote) : value;
     }
 
     @Override
@@ -937,6 +963,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     @Override
     public boolean caseSensitiveNames() {
       return false;
+    }
+
+    @Override
+    public List<String> valuesColumns(List<String> firstRow) {
+      return valuesColumns.apply(firstRow);
     }
 
     @Override

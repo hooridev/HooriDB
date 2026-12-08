@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.dialect.SyntaxDialect;
 import dev.hoori.db.core.sql.Context.Asked;
 import dev.hoori.db.core.sql.Context.Clause;
 import dev.hoori.db.core.sql.Context.Reference;
@@ -514,6 +515,38 @@ class ContextTest {
     assertEquals(
         List.of(derived("d", null)),
         at("SELECT d.| FROM ((SELECT id FROM orders) FOR UPDATE) d", POSTGRESQL).tables());
+  }
+
+  @Test
+  void aValuesListNamesTheColumnsNoListNamesAsItsServerDoes() {
+    // PostgreSQL's column1, column2…, the first of them renamed by an alias list.
+    assertEquals(
+        List.of("first", "column2"),
+        columnsOf(at("SELECT v.| FROM (VALUES (1, f(2, 3)), (4, 5)) AS v(first)", POSTGRESQL)));
+    assertEquals(
+        List.of("column1", "column2"),
+        columnsOf(at("SELECT v.| FROM (VALUES (1, 2)) AS v", POSTGRESQL)));
+    assertEquals(
+        List.of("column1"), columnsOf(at("WITH v AS (VALUES (1)) SELECT v.| FROM v", POSTGRESQL)));
+    // MySQL's column_0, column_1…
+    assertEquals(
+        List.of("column_0", "column_1"),
+        columnsOf(at("SELECT t.| FROM (VALUES ROW(1, 2), ROW(3, 4)) AS t", MYSQL)));
+    // MariaDB's first row's values as written, a string's without its quotes.
+    assertEquals(
+        List.of("1", "a'b", "1 + 2"),
+        columnsOf(at("SELECT t.| FROM (VALUES (1, 'a''b', 1 + 2)) AS t", MARIADB)));
+    // The standard leaves them to the server.
+    var standard = Context.at(
+        "SELECT v. FROM (VALUES (1, 2)) AS v(a)", SyntaxDialect.STANDARD, "SELECT v.".length());
+    assertEquals(List.of("a"), columnsOf(standard));
+  }
+
+  private static List<String> columnsOf(Context context) {
+    return context
+        .virtual(context.tables().getFirst(), String::equals)
+        .orElseThrow()
+        .columns();
   }
 
   @Test

@@ -291,7 +291,7 @@ public record Context(
     int skip = path.isEmpty() && !typed.isEmpty() && asked(tokens, syntax, n, false) == Asked.JOIN
         ? cursor
         : -1;
-    var resolved = resolveScope(tokens, syntax, null, cursor, skip);
+    var resolved = resolveScope(statement, tokens, syntax, null, cursor, skip);
     var clauseInfo = activeClause(tokens, resolved.scopeStart, resolved.scopeEnd, cursor);
     var aliases = aliasClause(clauseInfo.clause, syntax)
         ? selectAliases(tokens, resolved.scopeStart, resolved.scopeEnd, reserved)
@@ -464,7 +464,7 @@ public record Context(
   public static List<Reference> tables(String statement, Provider provider) {
     var syntax = provider.dialect().syntax();
     var tokens = tokens(statement, Statements.pieces(statement, provider), syntax);
-    var resolved = resolveScope(tokens, syntax, null, -1, -1);
+    var resolved = resolveScope(statement, tokens, syntax, null, -1, -1);
     return resolved.tables;
   }
 
@@ -493,7 +493,7 @@ public record Context(
     }
     var tableTokens = new HashSet<Integer>();
     var syntax = provider.dialect().syntax();
-    var resolved = resolveScope(tokens, syntax, tableTokens, index, -1);
+    var resolved = resolveScope(statement, tokens, syntax, tableTokens, index, -1);
     var path = new ArrayList<String>();
     int left = index;
     while (left >= 2
@@ -534,8 +534,13 @@ public record Context(
       boolean unnamed) {}
 
   private static Resolved resolveScope(
-      List<Token> tokens, SyntaxDialect syntax, Set<Integer> tableTokens, int cursor, int skip) {
-    var ctes = new Ctes(List.of(), syntax.caseSensitiveNames());
+      String statement,
+      List<Token> tokens,
+      SyntaxDialect syntax,
+      Set<Integer> tableTokens,
+      int cursor,
+      int skip) {
+    var ctes = new Ctes(List.of(), statement, syntax);
     return resolveIn(
         tokens,
         syntax.reservedWords(),
@@ -548,10 +553,11 @@ public record Context(
         ctes);
   }
 
-  // The CTEs visible in a scope, the latest last, and whether their names tell case apart.
-  private record Ctes(List<Virtual> visible, boolean exact) {
+  // The CTEs visible in a scope, the latest last, with the statement and the rules its server
+  // reads it by: whether names tell case apart, and how a VALUES list names its columns.
+  private record Ctes(List<Virtual> visible, String statement, SyntaxDialect syntax) {
     Ctes with(List<Virtual> others) {
-      return new Ctes(others, exact);
+      return new Ctes(others, statement, syntax);
     }
 
     // The CTE of the name that is the innermost and latest of those visible, or null.
@@ -565,7 +571,14 @@ public record Context(
     }
 
     boolean same(String a, String b) {
-      return exact ? a.equals(b) : a.equalsIgnoreCase(b);
+      return syntax.caseSensitiveNames() ? a.equals(b) : a.equalsIgnoreCase(b);
+    }
+
+    // The text of the tokens from a to b, as the statement writes it.
+    String text(List<Token> tokens, int a, int b) {
+      return a < b
+          ? statement.substring(tokens.get(a).start(), tokens.get(b - 1).end())
+          : "";
     }
   }
 
@@ -853,10 +866,39 @@ public record Context(
     while (start < to && tokens.get(start).kind() == Kind.OPEN) {
       start++;
     }
+    if (start < to && word(tokens, start, VALUES)) {
+      return valuesList(tokens, name, start + 1, to, seen, derived);
+    }
     if (start >= to || !word(tokens, start, SELECT)) {
       return new Virtual(name, List.of(), List.of(), derived, false);
     }
     return projected(tokens, name, start, armEnd(tokens, start, to), reserved, seen, derived);
+  }
+
+  // The columns of a VALUES list whose first row begins at from, as its server names them from
+  // that row; none known where the dialect does not say.
+  private static Virtual valuesList(
+      List<Token> tokens, String name, int from, int to, Ctes seen, boolean derived) {
+    int open = word(tokens, from, "ROW") ? from + 1 : from;
+    var row = new ArrayList<String>();
+    if (open < to && tokens.get(open).kind() == Kind.OPEN) {
+      int item = open + 1;
+      int depth = 0;
+      int k = item;
+      while (k < to && depth >= 0) {
+        var token = tokens.get(k);
+        depth += nesting(token);
+        if (depth < 0 || depth == 0 && token.kind() == Kind.COMMA) {
+          row.add(seen.text(tokens, item, k));
+          item = k + 1;
+        }
+        k++;
+      }
+    }
+    var names = seen.syntax().valuesColumns(row);
+    var columns = List.copyOf(new LinkedHashSet<>(names));
+    boolean ordered = !names.isEmpty() && columns.size() == names.size();
+    return new Virtual(name, columns, List.of(), derived, ordered);
   }
 
   // The columns and wildcard sources of the SELECT at start, to its arm's end.
