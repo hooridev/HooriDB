@@ -142,6 +142,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     float[] widths;
     final DataGrid.Fit fit = new DataGrid.Fit(); // once, in the first frame with rows
     final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
+    final GridLayout layout = new GridLayout();
     final DocumentPresentation.Summed summed = new DocumentPresentation.Summed();
     final DataGrid.Find find = new DataGrid.Find();
     // Of a server of documents, the documents of the rows, whole, and how they show.
@@ -188,6 +189,11 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     @Override
     public DataGrid.Selection selection() {
       return selection;
+    }
+
+    @Override
+    public GridLayout layout() {
+      return layout;
     }
 
     @Override

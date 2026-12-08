@@ -55,7 +55,10 @@ and Open in console to add its SELECT and applied clauses to the end of a consol
 database, or to a new console where none is or Settings asks for a new one; tabs move and tear off into
 windows of their own, and a tab's tooltip names its connection and the database, schema and
 object it shows. The columns of a table and of a console's result fit their
-first rows once, and a table's fit again where a refresh finds other columns. A moment, a timestamp
+first rows once, and a table's fit again where a refresh finds other columns; they are hidden,
+moved and frozen at the left from their headers' menu, by dragging a header or in the chooser of
+Columns, beside a table's actions and a result's, which keep that layout while their columns keep
+their names. A moment, a timestamp
 with a time zone, shows and is copied in the computer's time zone, with the offset it has there,
 and its tooltip shows it as the server gave it, with the offset the server wrote (a table's on
 PostgreSQL in UTC, as core asks for it).

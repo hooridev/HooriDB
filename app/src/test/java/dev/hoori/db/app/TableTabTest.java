@@ -768,6 +768,41 @@ class TableTabTest {
     assertEquals(kept[0], tab.widths[0], Arrays.toString(tab.widths));
   }
 
+  /** Chooses an item of the context menu of the header cell of the grid's column shown at. */
+  static String header(int shown, String item) {
+    return "press #column-" + shown + " right\nframe\nadvance 1\nframe\npress label=\"" + item
+        + "\"\nframe\nadvance 1\nframe\n";
+  }
+
+  @Test
+  void hiddenAndFrozenColumnsStayAcrossPagesAndGoWhenTheColumnsChange() throws Exception {
+    servers.rows(ORDERS, 1000, OptionalLong.of(1000));
+    var app = shop();
+    c.run(
+        app, table("orders") + SETTLE + header(1, "Hide column") + header(0, "Freeze up to here"));
+    var tab = tab(app);
+    assertTrue(tab.layout.isHidden(1), "customer_id");
+    assertEquals(1, tab.layout.frozen());
+    c.run(app, page("Last page") + SETTLE + "frame\nsnap last\n");
+    String last = c.tree("last");
+    assertTrue(cell(last, 999, 0).contains("\"1000\""), last);
+    assertFalse(last.contains("label=\"customer_id\""), last);
+    assertTrue(line(last, "#column-2 ").contains("label=\"total\""), last);
+    // The value panel shows the column the selection is on, not the one at its place of all.
+    c.run(app, "press #cell-999-2\nkey Enter shift\nadvance 1\nframe\nsnap value\n");
+    assertTrue(c.tree("value").contains("label=\"Value of total\""), c.tree("value"));
+    c.run(app, "press #refresh\nframe\n" + SETTLE);
+    assertTrue(tab.layout.isHidden(1), "the same columns keep their layout");
+    assertEquals(1, tab.layout.frozen());
+    // A column gone: all of them show again, none frozen.
+    servers.serve(
+        PG, Provider.POSTGRESQL, "16.4", OUTLINE.replace("      customer_id: integer\n", ""));
+    c.run(app, "press #refresh\nframe\n" + SETTLE + "snap changed\n");
+    assertEquals(0, tab.layout.frozen());
+    assertEquals(3, tab.layout.shownCount());
+    assertTrue(line(c.tree("changed"), "#column-1 ").contains("label=\"placed_at\""));
+  }
+
   @Test
   void columnsChangedUnderneathAreReadAnew() throws Exception {
     servers.rows(ORDERS, 1000, OptionalLong.of(1000));
