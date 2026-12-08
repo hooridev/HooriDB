@@ -622,7 +622,8 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
     return switch (change) {
       case Change.Update(var row, var values) -> {
         var set = new StringJoiner(", ");
-        values.forEach((column, v) -> set.add(name(provider, column) + " = " + value.apply(v)));
+        values.forEach((column, v) ->
+            set.add(name(provider, column) + " = " + value.apply(into(provider, column, v))));
         yield "UPDATE " + table + " SET " + set + where(provider, row, equal, value);
       }
       case Change.Delete(var row) -> "DELETE FROM " + table + where(provider, row, equal, value);
@@ -634,7 +635,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
         var values = new StringJoiner(", ");
         inserted.forEach((column, v) -> {
           names.add(name(provider, column));
-          values.add(value.apply(v));
+          values.add(value.apply(into(provider, column, v)));
         });
         var overrides = overriding ? provider.dialect().rows().overriding() : "";
         yield "INSERT INTO " + table + " (" + names + ")" + overrides + " VALUES (" + values + ")";
@@ -678,6 +679,10 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
       where.add(name(provider, i) + " " + equal + " " + value.apply(row.get(i)));
     }
     return where.toString();
+  }
+
+  private Object into(Provider provider, int column, Object value) {
+    return provider.dialect().rows().into(columns.get(column), value);
   }
 
   private String name(Provider provider, int column) {

@@ -1041,10 +1041,11 @@ public final class Rows {
 
   // The double of the float's shortest text, which names it also to a server that reads a number
   // as a double and rounds that to a float, as MariaDB and MySQL do, but where that double rounds
-  // to the next float, as 7.038531E-26's does: then the float itself.
+  // to the next float, as 7.038531E-26's does, or lies beyond the largest float, which they refuse,
+  // as 3.4028235E38 does: then the float itself.
   static double named(Float number) {
     var shortest = Double.parseDouble(number.toString());
-    return (float) shortest == number ? shortest : number;
+    return (float) shortest == number && Math.abs(shortest) <= Float.MAX_VALUE ? shortest : number;
   }
 
   private static String dateTime(LocalDateTime moment, boolean eras, String offset) {

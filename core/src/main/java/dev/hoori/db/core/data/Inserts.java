@@ -246,6 +246,7 @@ public final class Inserts {
         connection,
         provider,
         "INSERT INTO " + Rows.qualified(provider, table) + names + " VALUES ",
+        targets.stream().map(columns::get).toList(),
         kinds,
         options,
         progress);
@@ -283,6 +284,7 @@ public final class Inserts {
     private final Connection connection;
     private final Provider provider;
     private final String insert;
+    private final List<Column> columns;
     private final List<Kind> kinds;
     private final Options options;
     private final Progress progress;
@@ -296,12 +298,14 @@ public final class Inserts {
         Connection connection,
         Provider provider,
         String insert,
+        List<Column> columns,
         List<Kind> kinds,
         Options options,
         Progress progress) {
       this.connection = connection;
       this.provider = provider;
       this.insert = insert;
+      this.columns = columns;
       this.kinds = kinds;
       this.options = options;
       this.progress = progress;
@@ -432,12 +436,14 @@ public final class Inserts {
       return null;
     }
 
-    // The values of the row as they are bound, as its columns' kinds read them.
+    // The values of the row as they are bound, as its columns' kinds read them and as each column
+    // takes them.
     private List<Object> values(Row.Values row) {
       var texts = row.values();
       var values = new Object[texts.size()];
+      var dialect = provider.dialect().rows();
       for (var i = 0; i < values.length; i++) {
-        values[i] = value(kinds.get(i), texts.get(i));
+        values[i] = dialect.into(columns.get(i), value(kinds.get(i), texts.get(i)));
       }
       return Arrays.asList(values);
     }

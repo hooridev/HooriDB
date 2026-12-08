@@ -132,6 +132,12 @@ public abstract class RowsDialect {
   abstract String keyEquality();
 
   /**
+   * The value given for the column, as {@link #bind} and {@link #literal} take it so that the
+   * column holds what was given.
+   */
+  public abstract Object into(Column column, Object value);
+
+  /**
    * Binds the value, of the Java type of its kind or null, to the parameter, so that the server
    * takes it for the value that was read.
    *
