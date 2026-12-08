@@ -1,6 +1,7 @@
 package dev.hoori.db.core.sql;
 
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.dialect.SyntaxDialect;
 import dev.hoori.db.core.sql.Statements.Piece;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -38,7 +39,7 @@ public final class Parameters {
       return List.of();
     }
     var pieces = provider == null
-        ? Statements.pieces(sql, dev.hoori.db.core.dialect.SyntaxDialect.STANDARD)
+        ? Statements.pieces(sql, SyntaxDialect.STANDARD)
         : Statements.pieces(sql, provider);
     var found = new ArrayList<Occurrence>();
     int n = pieces.size();
@@ -152,9 +153,8 @@ public final class Parameters {
     if (oneLiteral(trimmed, provider)) {
       return trimmed;
     }
-    boolean escapeBackslash = provider != null && provider.dialect().syntax().backslashEscapes();
-    var escaped = escapeBackslash ? raw.replace("\\", "\\\\") : raw;
-    return "'" + escaped.replace("'", "''") + "'";
+    var syntax = provider == null ? SyntaxDialect.STANDARD : provider.dialect().syntax();
+    return syntax.literal(raw);
   }
 
   /** Whether the {@code [} at {@code bracket} opens an {@code ARRAY[…]} constructor. */
@@ -176,7 +176,7 @@ public final class Parameters {
       return false;
     }
     var pieces = provider == null
-        ? Statements.pieces(text, dev.hoori.db.core.dialect.SyntaxDialect.STANDARD)
+        ? Statements.pieces(text, SyntaxDialect.STANDARD)
         : Statements.pieces(text, provider);
     return pieces.size() == 1
         && pieces.getFirst().kind() == Piece.Kind.STRING
