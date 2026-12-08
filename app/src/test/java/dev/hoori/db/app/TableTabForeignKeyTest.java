@@ -765,7 +765,7 @@ class TableTabForeignKeyTest {
         callsBefore,
         servers.calls.size(),
         "must not read target with new filter while DML Preview is open: "
-            + servers.calls.subList(callsBefore, servers.calls.size()));
+            + servers.calls.stream().skip(callsBefore).toList());
     assertEquals("", customers.filter.where(), "applied filter must stay untouched");
     assertEquals(1, customers.pendingChanges());
     assertNotNull(customers.preview, "DML Preview must stay open");

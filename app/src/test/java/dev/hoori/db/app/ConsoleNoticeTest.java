@@ -709,7 +709,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       var worker = stuck.stuck();
       stuck.release();
       assertTrue(worker.join(java.time.Duration.ofSeconds(10)));
-      var after = stuck.calls.subList(before, stuck.calls.size());
+      var after = stuck.calls.stream().skip(before).toList();
       assertTrue(
           after.stream()
               .noneMatch(
@@ -797,7 +797,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.run(app, SETTLE);
     assertEquals(
         List.of("read", "read"),
-        c.secrets.calls.subList(before, c.secrets.calls.size()),
+        c.secrets.calls.stream().skip(before).toList(),
         "the read given up answered, its delete was not asked, and the refresh failed");
     assertTrue(c.secrets.stored.containsKey(SHOP.id()), "still there");
     c.secrets.fails = false;
@@ -806,7 +806,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     app.state().dialogs.dialog.save(app.state());
     c.run(app, "frame\n" + SETTLE);
     assertEquals(
-        List.of("read", "delete"), c.secrets.calls.subList(before, c.secrets.calls.size()));
+        List.of("read", "delete"), c.secrets.calls.stream().skip(before).toList());
     assertFalse(c.secrets.stored.containsKey(SHOP.id()), "asked to delete, as chosen");
   }
 
