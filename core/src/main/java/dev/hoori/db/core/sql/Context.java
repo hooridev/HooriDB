@@ -777,13 +777,15 @@ public record Context(
     return new int[0];
   }
 
-  // Whether the tokens at from (ignoring nested opening parentheses) begin a SELECT or WITH query.
+  // Whether the tokens at from (ignoring nested opening parentheses) begin a query: a SELECT, a
+  // WITH, or a VALUES list, whose rows a derived table may be made of too.
   private static boolean startsQuery(List<Token> tokens, int from, int end) {
     int i = from;
     while (i < end && tokens.get(i).kind() == Kind.OPEN) {
       i++;
     }
-    return i < end && (word(tokens, i, SELECT) || word(tokens, i, "WITH"));
+    return i < end
+        && (word(tokens, i, SELECT) || word(tokens, i, "WITH") || word(tokens, i, VALUES));
   }
 
   // A SELECT list's item: a column's name, or a star with its qualifier, null for a bare one.

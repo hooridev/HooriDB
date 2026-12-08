@@ -446,6 +446,26 @@ class ContextTest {
   }
 
   @Test
+  void aValuesListInFromIsADerivedTableOfItsListsNames() {
+    var sql = "SELECT orders.id FROM (VALUES (1, 'a')) AS orders(id, name)";
+    var symbol = Context.symbol(sql, POSTGRESQL, sql.indexOf("id")).orElseThrow();
+    assertEquals(List.of(derived("orders", null)), symbol.tables());
+    assertEquals(
+        List.of("id", "name"),
+        symbol.virtual(symbol.tables().getFirst(), String::equals).orElseThrow().columns());
+    // MySQL's VALUES lists its rows by ROW.
+    var rows = at("SELECT t.| FROM (VALUES ROW(1, 2), ROW(3, 4)) AS t(a, b)", MYSQL);
+    assertEquals(List.of(derived("t", null)), rows.tables());
+    assertEquals(
+        List.of("a", "b"),
+        rows.virtual(rows.tables().getFirst(), String::equals).orElseThrow().columns());
+    // An INSERT's VALUES is no derived table.
+    assertEquals(
+        List.of(ref(null, "orders", null)),
+        Context.tables("INSERT INTO orders (id) VALUES (1)", POSTGRESQL));
+  }
+
+  @Test
   void derivedSourcesAndColumnAliasListsGiveTheirOwnColumns() {
     // A derived table's alias is no source of a nested query's table of that name.
     var nested = at(
