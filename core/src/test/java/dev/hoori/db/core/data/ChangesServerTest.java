@@ -25,6 +25,7 @@ import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.log.Sent;
 import dev.hoori.db.core.query.QueryException;
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
@@ -694,20 +695,11 @@ class ChangesServerTest {
               + " (id integer PRIMARY KEY, g geometry, f float, d double, s float(7,3))",
           "INSERT INTO " + qualified
               + " VALUES (1, ST_GeomFromText('POINT(1 2)'), 0.00001, 1.2345678901234567, 1.2),"
-              + " (2, NULL, 1.2345678e20, 1e-300, 0), (3, NULL, 0, 0, NULL),"
-              + " (4, NULL, 1.2345678e20, 0, NULL)");
+              + " (2, NULL, 1.2345678e20, 1e-300, 0), (3, NULL, 0, 0, NULL)");
       try {
         var columns = columns(connection, provider, table);
         var read = Rows.read(connection, provider, table, columns, 0, 10).rows();
         assertEquals(1.2345678e20f, read.get(1).get(2));
-        // A statement's result has the server's text of six digits alone, which names the value.
-        List<Object> query;
-        try (var statement = connection.createStatement();
-            var rows = statement.executeQuery("SELECT * FROM " + qualified + " WHERE id = 4")) {
-          rows.next();
-          query = RowReader.of(provider, rows.getMetaData()).read(rows);
-        }
-        assertEquals(1.23457e20f, query.get(2));
         var changes = Changes.of(table, columns)
             .orElseThrow()
             .edit(read.getFirst(), 1, null)
@@ -717,18 +709,56 @@ class ChangesServerTest {
             .edit(read.get(1), 2, 0.5f)
             .edit(read.get(1), 3, 0.25)
             .edit(read.get(1), 4, 1.5f)
-            .edit(read.get(2), 2, 1f)
+            // A number typed for a FLOAT as the float it names, as the grid shows it, where the
+            // servers read 7.038531E-26 as the next float.
+            .edit(read.get(2), 2, new BigDecimal("7.038531E-26"))
             // A float goes into a DOUBLE as the number it shows, as Compare data writes one.
             .edit(read.get(2), 3, 0.1f)
-            .edit(query, 2, 2f);
+            // A FLOAT(M,D) rounds what it is given to its scale, not the float that names it.
+            .insert(
+                values(0, 4L, 2, new BigDecimal("7.038531E-26"), 4, new BigDecimal("9000.00049")))
+            // The largest float as the grid shows it, which the servers refuse as a double.
+            .insert(values(0, 5L, 2, new BigDecimal("3.4028235E38")));
         assertEquals(new Changes.Outcome.Committed(), changes.write(connection, provider));
         assertEquals(
             List.of(
                 row(1L, null, 0.2f, 2.5, 2.5f),
                 row(2L, null, 0.5f, 0.25, 1.5f),
-                row(3L, null, 1f, 0.1, null),
-                row(4L, null, 2f, 0d, null)),
+                row(3L, null, 7.038531E-26f, 0.1, null),
+                row(4L, null, 7.038531E-26f, null, 9000f),
+                row(5L, null, Float.MAX_VALUE, null, null)),
             rows(provider, table));
+      } finally {
+        dropAfter(provider, "DROP TABLE " + qualified);
+      }
+    }
+  }
+
+  // 0.1 and 0.10000001 are two floats that the servers write alike with six digits.
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"MARIADB", "MYSQL"})
+  void aFloatChangedWithinItsSixDigitsMisses(Provider provider) throws Exception {
+    var name = unique("changes_float");
+    var table = table(provider, name, Table.Kind.TABLE);
+    var qualified = qualified(provider, name);
+    try (var connection = open(provider)) {
+      execute(
+          connection,
+          "CREATE TABLE " + qualified + " (id integer PRIMARY KEY, f float)",
+          "INSERT INTO " + qualified + " VALUES (1, 0.1)");
+      try {
+        var columns = columns(connection, provider, table);
+        var read = Rows.read(connection, provider, table, columns, 0, 10).rows();
+        try (var other = open(provider)) {
+          execute(other, "UPDATE " + qualified + " SET f = 0.10000001 WHERE id = 1");
+        }
+        var changes = Changes.of(table, columns).orElseThrow().edit(read.getFirst(), 1, 0.5f);
+        assertEquals(
+            new Changes.Outcome.Missed(changes.changes().getFirst(), 0),
+            changes.write(connection, provider));
+        assertEquals(List.of(row(1L, 0.10000001f)), rows(provider, table));
       } finally {
         dropAfter(provider, "DROP TABLE " + qualified);
       }

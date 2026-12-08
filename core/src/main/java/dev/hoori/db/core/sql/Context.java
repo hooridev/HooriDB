@@ -389,7 +389,9 @@ public record Context(
   /**
    * The identifier at the character {@code offset} in the statement, or empty where the offset
    * lies outside an identifier (such as in whitespace, punctuation, a number, a comment or a
-   * string).
+   * string) or in a word that is a keyword where it stands, though the server does not reserve it:
+   * the field of {@code EXTRACT(YEAR FROM d)} and the {@code FIRST} of {@code NTH_VALUE(…) FROM
+   * FIRST}.
    */
   public static Optional<Symbol> symbol(String statement, Provider provider, int offset) {
     if (offset < 0 || offset >= statement.length()) {
@@ -403,7 +405,8 @@ public record Context(
     }
     var token = tokens.get(index);
     if (!token.name()
-        || token.kind() == Kind.WORD && Character.isDigit(token.text().charAt(0))) {
+        || token.kind() == Kind.WORD && Character.isDigit(token.text().charAt(0))
+        || keyword(tokens, index)) {
       return Optional.empty();
     }
     var tableTokens = new HashSet<Integer>();
@@ -682,7 +685,7 @@ public record Context(
     for (int k = i; k < to; k++) {
       var token = tokens.get(k);
       int n = nesting(token);
-      if (depth == 0 && (token.kind() == Kind.COMMA || isSelectEnder(token))) {
+      if (depth == 0 && (token.kind() == Kind.COMMA || isSelectEnder(tokens, k))) {
         collectProjectionItem(tokens, itemStart, k, columns, wildcardQualifiers);
         allWildcard |= isAllWildcard(tokens, itemStart, k);
         if (token.kind() == Kind.COMMA) {
@@ -731,9 +734,14 @@ public record Context(
     return wildcards;
   }
 
-  private static boolean isSelectEnder(Token token) {
+  // Whether the token at k ends a SELECT's list: not a FROM that names no table, as that of
+  // a IS DISTINCT FROM b or of NTH_VALUE(…) FROM FIRST.
+  private static boolean isSelectEnder(List<Token> tokens, int k) {
+    var token = tokens.get(k);
     return token.text().equals(";")
-        || token.kind() == Kind.WORD && SELECT_ENDERS.contains(token.upper());
+        || token.kind() == Kind.WORD
+            && SELECT_ENDERS.contains(token.upper())
+            && (!token.upper().equals("FROM") || introduces(tokens, k));
   }
 
   private static boolean isAllWildcard(List<Token> tokens, int a, int b) {
@@ -807,7 +815,7 @@ public record Context(
     int depth = 0;
     for (int k = i; k < to; k++) {
       var token = tokens.get(k);
-      if (depth == 0 && (token.kind() == Kind.COMMA || isSelectEnder(token))) {
+      if (depth == 0 && (token.kind() == Kind.COMMA || isSelectEnder(tokens, k))) {
         item.accept(itemStart, k);
         if (token.kind() != Kind.COMMA) {
           return;
@@ -999,8 +1007,9 @@ public record Context(
     return new ClauseInfo(Clause.INSERT_COLUMNS, Set.copyOf(used));
   }
 
-  // Whether the token names a table after it: not the FROM of IS [NOT] DISTINCT FROM or of a call
-  // such as EXTRACT(YEAR FROM d), nor the UPDATE of FOR UPDATE or ON UPDATE.
+  // Whether the token names a table after it: not the FROM of IS [NOT] DISTINCT FROM, of a call
+  // such as EXTRACT(YEAR FROM d) or of NTH_VALUE(…) FROM FIRST, nor the UPDATE of FOR UPDATE or ON
+  // UPDATE.
   private static boolean introduces(List<Token> tokens, int i) {
     var upper = tokens.get(i).upper();
     if (!INTRODUCERS.contains(upper)) {
@@ -1009,9 +1018,40 @@ public record Context(
     if (upper.equals(UPDATE) && (word(tokens, i - 1, "FOR") || word(tokens, i - 1, "ON"))) {
       return false;
     }
+    if (!upper.equals("FROM")) {
+      return true;
+    }
     boolean distinct = word(tokens, i - 1, "DISTINCT")
         && (word(tokens, i - 2, "IS") || word(tokens, i - 2, "NOT") && word(tokens, i - 3, "IS"));
-    return !upper.equals("FROM") || !distinct && fromCall(tokens, i) < 0;
+    return !distinct && fromCall(tokens, i) < 0 && !afterNthValue(tokens, i);
+  }
+
+  // Whether the name at i is a keyword where it stands: the field of EXTRACT(YEAR FROM d), quoted
+  // too as PostgreSQL takes it, or the FIRST or LAST after the FROM of NTH_VALUE(…) FROM FIRST.
+  private static boolean keyword(List<Token> tokens, int i) {
+    boolean field = word(tokens, i - 2, "EXTRACT")
+        && tokens.get(i - 1).kind() == Kind.OPEN
+        && word(tokens, i + 1, "FROM");
+    boolean end = word(tokens, i, "FIRST") || word(tokens, i, "LAST");
+    return field || end && word(tokens, i - 1, "FROM") && afterNthValue(tokens, i - 1);
+  }
+
+  // Whether the FROM at i follows the closing parenthesis of an NTH_VALUE call: its FROM FIRST or
+  // FROM LAST, as no table can follow the call, which an OVER must; a function of a schema's that
+  // is named so, as app.nth_value(…), is no such call.
+  private static boolean afterNthValue(List<Token> tokens, int i) {
+    if (i == 0 || !tokens.get(i - 1).text().equals(")")) {
+      return false;
+    }
+    int depth = 0;
+    for (int k = i - 1; k >= 0; k--) {
+      depth += nesting(tokens.get(k));
+      if (depth == 0) {
+        return word(tokens, k - 1, "NTH_VALUE")
+            && (k < 2 || !tokens.get(k - 2).text().equals("."));
+      }
+    }
+    return false;
   }
 
   // The index of the innermost parenthesis open before i where it holds the arguments of one of

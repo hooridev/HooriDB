@@ -9,6 +9,7 @@ import static dev.hoori.db.core.dialect.Since.since;
 
 import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.connection.Tls;
 import dev.hoori.db.core.data.MySqlRows;
 import dev.hoori.db.core.data.Rows;
@@ -207,6 +208,8 @@ public final class MySql extends MySqlFamily {
 
   static final class Plan extends MySqlFamily.Plan {
 
+    private static final ServerVersion JSON_VERSIONS = new ServerVersion(8, 3, 0);
+
     // The tree, from MySQL 8.0.18, estimates what each node gives; the table only the rows read.
     @Override
     public String explain(String sql) {
@@ -218,6 +221,25 @@ public final class MySql extends MySqlFamily {
     @Override
     public String explainJson(String sql) {
       return explain(sql);
+    }
+
+    // Not global SELECT, which a partial revoke may keep from a database's routines while
+    // USER_PRIVILEGES still lists it. SHOW_ROUTINE is global alone.
+    @Override
+    String showsEveryRoutine() {
+      return "SHOW_ROUTINE";
+    }
+
+    // Only JSON of version 1 shows the plan of a single-table UPDATE or DELETE: the tree and
+    // version 2, the default from 9.5, give "<not executable by iterator executor>". Before 8.3,
+    // which brought the variable, version 1 is the only one. The planner's session keeps it, where
+    // only a user's own EXPLAIN FORMAT=JSON, which the plan view reads in version 1, sees it.
+    @Override
+    public List<String> explainChange(String sql, ServerVersion version) {
+      var explain = PLAN_JSON + sql;
+      return version.atLeast(JSON_VERSIONS)
+          ? List.of("SET SESSION explain_json_format_version = 1", explain)
+          : List.of(explain);
     }
 
     @Override

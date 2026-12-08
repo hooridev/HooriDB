@@ -20,12 +20,15 @@ import static dev.hoori.db.app.ConsoleTest.type;
 import static dev.hoori.db.app.TableTabTest.tabs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.ConsoleStore;
+import dev.hoori.db.core.connection.HistoryEntry;
+import dev.hoori.db.core.connection.HistoryEntry.Outcome;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.SettingsStore;
@@ -234,6 +237,21 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     assertFalse(k.tab(app).connected());
   }
 
+  /** A connection lost after the statement's own failure is lost, and its failure still said. */
+  @Test
+  void aConnectionLostAfterTheStatementsOwnFailureIsLost() throws Exception {
+    var app = open(SHOP);
+    c.run(app, type(";\n" + DOUBLED) + RUN + "snap doubled\n");
+    String doubled = c.tree("doubled");
+    assertTrue(line(doubled, "#problem").contains("A constraint was violated"), doubled);
+    assertTrue(doubled.contains(DUPLICATE), doubled);
+    assertTrue(doubled.contains("The connection was lost."), doubled);
+    // It failed by itself: what is gone is the transaction, not its outcome in doubt.
+    assertTrue(doubled.contains(GONE_TEXT), doubled);
+    assertFalse(doubled.contains("Whether it took effect is not known"), doubled);
+    assertFalse(k.tab(app).connected());
+  }
+
   /** 1: the console never turns auto-commit on under a transaction; the mode follows the server. */
   @Test
   void aRollbackAfterSetAutocommitRollsBackAndTheModeFollowsTheServer() throws Exception {
@@ -372,6 +390,38 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     servers.heal("transaction " + MARIA);
     c.run(app, "press role=button label=\"Rollback\"\nframe\n" + SETTLE + "snap rolledBack\n");
     assertTrue(badge(c.tree("rolledBack")).contains("No transaction"), c.tree("rolledBack"));
+  }
+
+  /** A probe that loses the connection ends the call asked after it with the session. */
+  @Test
+  void aProbeThatLosesTheConnectionEndsTheCallBehindIt() throws Exception {
+    var app = open(INVENTORY);
+    var probe = servers.hold("transaction " + MARIA, 1); // past the statement's own
+    long asked = probes(MARIA);
+    c.run(app, type(";\n" + BROKEN) + "key Enter control\nframe\nawait\nframe\n");
+    eventually(() -> probes(MARIA) > asked); // held: what the statement left is asked
+    // The next statement waits behind the probe on the lane.
+    c.run(app, type(";\n" + PAY) + "key Enter control\nframe\nframe\n");
+    servers.fail(
+        "transaction " + MARIA, FakeServers.queryFailure(QueryException.Failure.CONNECTION_LOST));
+    probe.countDown();
+    c.run(app, SETTLE + "snap lost\n");
+    String lost = c.tree("lost");
+    var tab = k.tab(app);
+    assertFalse(tab.working(), lost);
+    assertFalse(tab.connected());
+    assertTrue(line(lost, "#problem").contains("Disconnected"), lost);
+    // In the history as any statement whose connection was lost, not as cancelled.
+    var paid = app.state().keeping.history.stream()
+        .filter(e -> e.statement().equals(PAY))
+        .map(HistoryEntry::outcome)
+        .toList();
+    assertInstanceOf(Outcome.Failed.class, paid.getLast(), paid.toString());
+    // Run is not refused: the statement runs on a session of its own.
+    servers.heal("transaction " + MARIA);
+    c.run(app, "press #sql\n" + RUN);
+    var pay = "run " + MARIA + " " + PAY;
+    assertEquals(2, servers.calls.stream().filter(pay::equals).count(), servers.calls.toString());
   }
 
   /** 6: a probe that fails late does not end the session of what was asked after it. */

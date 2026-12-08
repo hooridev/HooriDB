@@ -25,7 +25,8 @@ import java.util.Optional;
  * editable field. A result field is editable when its origin belongs to that table, appears once
  * among the result's fields, and has a kind compatible with how the table's own reads describe that
  * column (leaving expressions, repeated columns, system columns and ambiguous types such as MariaDB
- * and MySQL {@code timestamp} read-only).
+ * and MySQL {@code timestamp} read-only, and their {@code float}, which the result has with six
+ * digits alone).
  *
  * <p>Whether an individual cell's value was read whole or cut short ({@link Cut} or a {@link
  * Binary#cut} value) is a per-cell check for the caller, not part of this decision.
@@ -108,7 +109,7 @@ public record Editable(Table table, List<Column> columns, List<Column> edited) {
       var column = named.get(i);
       boolean editable = column != null
           && Collections.frequency(named, column) == 1
-          && dialect.compatibleKind(fields.get(i).kind(), kinds.get(columns.indexOf(column)));
+          && dialect.edits(fields.get(i), kinds.get(columns.indexOf(column)));
       edited.add(editable ? column : null);
     }
     boolean keyed = columns.stream().filter(c -> c.keyPosition() > 0).allMatch(edited::contains);

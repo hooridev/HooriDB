@@ -148,6 +148,23 @@ class ShellTest {
   }
 
   @Test
+  void anObjectIdWithoutArgumentIsOfTheNowGivenAndElseNewEachTime() throws Exception {
+    var now = Instant.parse("2026-11-24T10:57:08.123Z");
+    var text =
+        "{ _id: { $lt: ObjectId() }, a: new ObjectId(), b: ObjectId('507F1F77BCF86CD799439011') }";
+    var id = Bson.ObjectId.of("6b056d840000000000000000");
+    var expected = Document.of(
+        "_id", Document.of("$lt", id), "a", id, "b", Bson.ObjectId.of("507f1f77bcf86cd799439011"));
+    assertEquals(expected, Shell.document(text, now));
+    assertEquals(expected, Shell.document(text, now));
+
+    // As a document written, as in an insert, each is new.
+    var written = Shell.document("{ a: ObjectId(), b: ObjectId() }");
+    assertNotEquals(written.get("a"), written.get("b"));
+    assertNotEquals(written, Shell.document("{ a: ObjectId(), b: ObjectId() }"));
+  }
+
+  @Test
   void anArrayIsCopiedWholeAndHoldsOnlyValuesOfDocuments() {
     var inner = new java.util.ArrayList<Object>(List.of(1));
     var outer = new java.util.ArrayList<Object>(List.of(inner));

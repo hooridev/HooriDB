@@ -120,6 +120,13 @@ public interface CatalogDialect {
   boolean restrictIsNoAction();
 
   /**
+   * Whether {@link #columns} lists only the columns the user has a privilege on, so that a primary
+   * key may come with some of its columns alone, while {@link #indexes} lists the key with all its
+   * columns, as on MariaDB and MySQL.
+   */
+  boolean listsPrivilegedColumnsOnly();
+
+  /**
    * A shorter alias of the provider's own for a column type that means the exact same type, such as
    * {@code varchar(255)} for PostgreSQL's {@code character varying(255)}; returns {@code type}
    * unchanged where the provider has no shorter alias.

@@ -243,35 +243,74 @@ class DocumentSessionServerTest {
    */
   @Test
   void aFilterOfLongsAndDoublesKeepsTheWholeNumberAsked() throws Exception {
+    assertEquals(
+        List.of(List.of(1), List.of(1, 3), List.of(4)),
+        kept(
+            List.of(
+                Document.of("_id", 1, "n", 9007199254740993L),
+                Document.of("_id", 2, "n", 9007199254740992L),
+                Document.of("_id", 3, "n", 9007199254740994.0),
+                Document.of("_id", 4, "n", 1.5)),
+            List.of(
+                new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "9007199254740993"),
+                new ColumnFilter.Between("9007199254740993", "9007199254740994"),
+                new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "1.5"))));
+  }
+
+  /**
+   * A header filter on a field of decimals and doubles keeps both forms of a fraction that a double
+   * does not hold exactly, which the server takes for two numbers: at Equals, One of and a bound.
+   */
+  @Test
+  void aFilterOfDecimalsAndDoublesKeepsBothFormsOfAFraction() throws Exception {
+    var equals = new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "9.99");
+    assertEquals(
+        List.of(
+            List.of(1, 2),
+            List.of(3, 4, 5, 6),
+            List.of(1, 2, 3, 4),
+            List.of(1, 2, 6),
+            List.of(3, 4),
+            List.of(5)),
+        kept(
+            List.of(
+                Document.of("_id", 1, "n", 9.99),
+                Document.of("_id", 2, "n", new Bson.Decimal128("9.99")),
+                Document.of("_id", 3, "n", 0.3),
+                Document.of("_id", 4, "n", new Bson.Decimal128("0.3")),
+                Document.of("_id", 5, "n", new Bson.Decimal128("5")),
+                Document.of("_id", 6, "n", 10.5)),
+            List.of(
+                equals,
+                new ColumnFilter.Not(equals),
+                new ColumnFilter.OneOf(List.of("9.99", "0.3")),
+                new ColumnFilter.Between("9.99", ""),
+                new ColumnFilter.Between("", "0.3"),
+                new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "5"))));
+  }
+
+  // The ids of the documents that each header filter on their field n keeps, in a collection of
+  // the test's own, as the field's sample types it.
+  private static List<List<Object>> kept(List<Document> documents, List<ColumnFilter.Spec> specs)
+      throws Exception {
     var collection = new Table(
         HOORI, "numbers_" + UUID.randomUUID().toString().substring(0, 8), Table.Kind.TABLE);
     try (var session = session(false)) {
       session.command(
           HOORI.name(),
-          Document.of(
-              "insert",
-              collection.name(),
-              "documents",
-              Document.array(
-                  Document.of("_id", 1, "n", 9007199254740993L),
-                  Document.of("_id", 2, "n", 9007199254740992L),
-                  Document.of("_id", 3, "n", 9007199254740994.0),
-                  Document.of("_id", 4, "n", 1.5))));
+          Document.of("insert", collection.name(), "documents", Document.array(documents)));
       try {
         var fields = session.fields(collection);
         var n = fields.get(1);
         var field = new Field(n.name(), n.type(), Values.kind(n.type()));
         var kept = new ArrayList<List<Object>>();
-        for (var spec : List.<ColumnFilter.Spec>of(
-            new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "9007199254740993"),
-            new ColumnFilter.Between("9007199254740993", "9007199254740994"),
-            new ColumnFilter.Text(ColumnFilter.Match.EQUALS, "1.5"))) {
+        for (var spec : specs) {
           var text = DocumentFilters.filterText(
               "", List.of(new ColumnFilter(field, spec)), ZoneOffset.UTC);
           var page = session.read(collection, fields, 0, 10, Shell.document(text), Document.EMPTY);
           kept.add(page.documents().stream().map(d -> d.get("_id")).toList());
         }
-        assertEquals(List.of(List.of(1), List.of(1, 3), List.of(4)), kept);
+        return kept;
       } finally {
         session.command(HOORI.name(), Document.of("drop", collection.name()));
       }

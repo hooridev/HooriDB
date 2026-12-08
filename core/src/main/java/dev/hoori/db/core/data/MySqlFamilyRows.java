@@ -199,6 +199,13 @@ abstract class MySqlFamilyRows extends RowsDialect {
     return true;
   }
 
+  // A statement's result has a FLOAT as the server's text of six digits, which need not name the
+  // value stored: it neither edits the column nor names its row.
+  @Override
+  boolean edits(Field result, Kind table) {
+    return !isFloat(result.type()) && super.edits(result, table);
+  }
+
   @Override
   Optional<Resolved> resolve(Connection connection, Provider provider, Origin sample)
       throws QueryException {
@@ -457,8 +464,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
     if (value instanceof OffsetDateTime moment) {
       return unixTimestamp(column) + " " + operator + " " + literal(seconds(moment));
     }
-    if (field.type() != null
-        && field.type().toLowerCase(Locale.ROOT).startsWith("float")
+    if (isFloat(field.type())
         && value instanceof BigDecimal number
         && Float.isFinite(number.floatValue())) {
       return column + " " + operator + " " + asFloat(literal(number.floatValue()));
@@ -477,9 +483,8 @@ abstract class MySqlFamilyRows extends RowsDialect {
 
   // Texts compare by their UTF-8 bytes so no collation or PAD SPACE blurs them; binary values
   // (including bit(n) and spatial types) compare as bytes, as MariaDB compares BIT with a bound
-  // binary value numerically otherwise. A FLOAT that six digits name may be a statement's
-  // result, which has the server's text of six digits alone: as that text, which the server reads
-  // as it reads the value's; one of more digits was read whole and is compared as a float.
+  // binary value numerically otherwise; a FLOAT exactly, as a table's rows have it whole and a
+  // statement's result edits none (see edits()).
   @Override
   String unchanged(String column, Object value, Function<Object, String> parameter) {
     if (value == null) {
@@ -490,10 +495,6 @@ abstract class MySqlFamilyRows extends RowsDialect {
     }
     if (value instanceof Binary) {
       return bytes(column) + " = " + bytes(parameter.apply(value));
-    }
-    if (value instanceof Float number && sixDigits(number)) {
-      return asFloat("CAST(" + column + " AS CHAR)") + " = "
-          + asFloat(parameter.apply(number.toString()));
     }
     // As the moment it stores, which the session's zone may show alike for two.
     if (value instanceof OffsetDateTime moment) {
@@ -509,9 +510,38 @@ abstract class MySqlFamilyRows extends RowsDialect {
     return "CAST(" + expression + " AS FLOAT)";
   }
 
-  private static boolean sixDigits(Float number) {
-    return !Float.isFinite(number)
-        || new BigDecimal(number.toString()).stripTrailingZeros().precision() <= 6;
+  private static boolean isFloat(String type) {
+    return type != null && type.toLowerCase(Locale.ROOT).startsWith("float");
+  }
+
+  // A number for a FLOAT as the float it names, as the grid shows it, which bind() and literal()
+  // send as Rows.named() says: as a decimal or a text the servers read it as a double first, which
+  // can round to the next float, as 7.038531E-26's does. A text that is no number stays as it is,
+  // for the server to read or refuse, and so does a number for a FLOAT(M,D), which the server
+  // rounds
+  // to its scale before the float.
+  @Override
+  public Object into(Column column, Object value) {
+    var number = switch (value) {
+      case BigDecimal decimal -> decimal;
+      case String text -> decimal(text);
+      case null, default -> null;
+    };
+    if (!isFloat(column.type())
+        || column.type().indexOf('(') >= 0
+        || number == null
+        || !Float.isFinite(number.floatValue())) {
+      return value;
+    }
+    return number.floatValue();
+  }
+
+  private static BigDecimal decimal(String text) {
+    try {
+      return new BigDecimal(text.strip());
+    } catch (NumberFormatException _) {
+      return null;
+    }
   }
 
   private static String utf8(String expression) {

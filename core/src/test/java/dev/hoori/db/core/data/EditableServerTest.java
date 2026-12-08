@@ -14,6 +14,7 @@ import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.Connector;
+import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.execution.Result;
@@ -27,6 +28,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -232,6 +234,103 @@ class EditableServerTest {
     }
   }
 
+  // The result has a float with the server's six digits alone, which 0.5 and 0.50000006 share.
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"MARIADB", "MYSQL"})
+  void mariaDbAndMySqlLeaveFloatReadOnlyAndRefuseFloatPrimaryKey(Provider provider)
+      throws Exception {
+    try (var console = open(provider);
+        var writer = open(provider)) {
+      execute(
+          writer,
+          "CREATE TABLE editable_float (id integer PRIMARY KEY, f float, d double, s float(30))",
+          "INSERT INTO editable_float VALUES (1, 0.1, 0.1, 0.1)",
+          "CREATE TABLE editable_float_pk (f float PRIMARY KEY, name varchar(20))",
+          "INSERT INTO editable_float_pk VALUES (0.5, 'exact'), (0.50000006, 'shown')");
+      try {
+        var editable = decide(
+                console, writer, provider, "SELECT id, f, d, s FROM editable_float", false)
+            .orElseThrow();
+        assertEquals(column(editable.columns(), "id"), editable.edited().get(0));
+        assertNull(editable.edited().get(1));
+        // A double, as float(30) is, comes with all its digits.
+        assertEquals(column(editable.columns(), "d"), editable.edited().get(2));
+        assertEquals(column(editable.columns(), "s"), editable.edited().get(3));
+
+        assertEquals(
+            Optional.empty(),
+            decide(
+                console,
+                writer,
+                provider,
+                "SELECT f, name FROM editable_float_pk WHERE name = 'shown'",
+                false));
+      } finally {
+        execute(writer, "DROP TABLE editable_float", "DROP TABLE editable_float_pk");
+      }
+    }
+  }
+
+  // Column privileges hide tenant_id from information_schema.COLUMNS: id alone would name a row of
+  // each tenant. MariaDB hides the key from KEY_COLUMN_USAGE as well until a privilege on the
+  // whole table, such as DELETE, shows it whole there.
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"MARIADB", "MYSQL"})
+  void aPrimaryKeyWithAColumnHiddenByPrivilegesIsNoKey(Provider provider) throws Exception {
+    var server = TestServer.of(provider);
+    var user = server.profile().withUser("hidden_key_user");
+    var table = table(provider, "hidden_key");
+    var sql = "SELECT id, name FROM hidden_key";
+    try (var root = Connector.open(
+            server.profile().withUser("root"),
+            ("root-" + TestServer.PASSWORD).toCharArray(),
+            server.driver(),
+            Duration.ofSeconds(10))
+        .connection()) {
+      execute(
+          root,
+          "CREATE TABLE hoori.hidden_key (id integer NOT NULL, tenant_id integer NOT NULL,"
+              + " name varchar(20), PRIMARY KEY (id, tenant_id))",
+          "INSERT INTO hoori.hidden_key VALUES (1, 1, 'a'), (1, 2, 'b')",
+          "CREATE USER IF NOT EXISTS 'hidden_key_user'@'%' IDENTIFIED BY '" + TestServer.PASSWORD
+              + "'",
+          "GRANT SELECT (id, name), UPDATE (name) ON hoori.hidden_key TO 'hidden_key_user'@'%'");
+      try {
+        for (var grant : List.of(
+            "GRANT DELETE ON hoori.hidden_key TO 'hidden_key_user'@'%'",
+            "GRANT SELECT (tenant_id) ON hoori.hidden_key TO 'hidden_key_user'@'%'")) {
+          try (var console = open(user);
+              var writer = open(user)) {
+            var columns = Catalog.columns(writer, provider, table);
+            assertEquals(
+                List.of("id", "name"), columns.stream().map(Column::name).toList());
+            assertTrue(columns.stream().allMatch(c -> c.keyPosition() == 0), columns::toString);
+            assertEquals(Optional.empty(), Changes.of(table, columns));
+            assertEquals(Optional.empty(), decide(console, writer, provider, sql, false));
+            assertEquals(
+                Map.of("hidden_key", columns),
+                Catalog.columns(writer, provider, table.container(), List.of(table)));
+          }
+          execute(root, grant);
+        }
+        try (var writer = open(user)) {
+          var columns = Catalog.columns(writer, provider, table);
+          assertEquals(
+              List.of(1, 2, 0), columns.stream().map(Column::keyPosition).toList());
+          assertEquals(
+              Map.of("hidden_key", columns),
+              Catalog.columns(writer, provider, table.container(), List.of(table)));
+        }
+      } finally {
+        execute(root, "DROP USER IF EXISTS 'hidden_key_user'@'%'", "DROP TABLE hoori.hidden_key");
+      }
+    }
+  }
+
   @ParameterizedTest
   @EnumSource(
       value = Provider.class,
@@ -423,9 +522,15 @@ class EditableServerTest {
   }
 
   private static Connection open(Provider provider) throws Exception {
-    var server = TestServer.of(provider);
+    return open(TestServer.of(provider).profile());
+  }
+
+  private static Connection open(ConnectionProfile profile) throws Exception {
     return Connector.open(
-            server.profile(), TestServer.password(), server.driver(), Duration.ofSeconds(10))
+            profile,
+            TestServer.password(),
+            TestServer.driver(profile.provider()),
+            Duration.ofSeconds(10))
         .connection();
   }
 

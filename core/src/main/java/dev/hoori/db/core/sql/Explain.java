@@ -1,6 +1,7 @@
 package dev.hoori.db.core.sql;
 
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.ServerVersion;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -357,6 +358,14 @@ public final class Explain {
       return trimmed;
     }
     return provider.dialect().plan().explainJson(trimmed);
+  }
+
+  /**
+   * Builds the statements that show the plan of the change {@code sql} in a read-write transaction
+   * on {@code provider}, as its {@link dev.hoori.db.core.dialect.PlanDialect#explainChange}.
+   */
+  public static List<String> changeCommands(String sql, Provider provider, ServerVersion version) {
+    return provider.dialect().plan().explainChange(stripSemicolon(sql), version);
   }
 
   /**

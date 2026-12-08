@@ -117,9 +117,9 @@ public abstract class RowsDialect {
   abstract Optional<Resolved> resolve(Connection connection, Provider provider, Origin sample)
       throws QueryException;
 
-  /** Whether a result field of the first kind edits a table column described as the second. */
-  boolean compatibleKind(Kind result, Kind table) {
-    return result == table;
+  /** Whether the field of a statement's result edits a table column described as of the kind. */
+  boolean edits(Field result, Kind table) {
+    return result.kind() == table;
   }
 
   /**
@@ -130,6 +130,12 @@ public abstract class RowsDialect {
 
   /** The operator that compares a column of a key with its value, as the reads name theirs. */
   abstract String keyEquality();
+
+  /**
+   * The value given for the column, as {@link #bind} and {@link #literal} take it so that the
+   * column holds what was given.
+   */
+  public abstract Object into(Column column, Object value);
 
   /**
    * Binds the value, of the Java type of its kind or null, to the parameter, so that the server

@@ -321,6 +321,12 @@ public final class PostgreSqlRows extends RowsDialect {
     return "OPERATOR(pg_catalog.=)";
   }
 
+  // As it is: the server reads a number's text as the column's type, a real's too.
+  @Override
+  public Object into(Column column, Object value) {
+    return value;
+  }
+
   // As the server's own text, of no type, which it reads as the type of the column it goes into or
   // is compared with: what was read goes back as it came.
   @Override

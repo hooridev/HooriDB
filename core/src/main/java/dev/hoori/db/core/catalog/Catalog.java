@@ -145,7 +145,11 @@ public final class Catalog {
             }));
   }
 
-  /** The columns of the table or view, in their order, with their primary key and default. */
+  /**
+   * The columns of the table or view, in their order, with their primary key and default. Where
+   * column privileges hide a column of the primary key, no column has a key position: the
+   * visible part of the key could name several rows.
+   */
   public static List<Column> columns(Connection connection, Provider provider, Table table)
       throws CatalogException {
     requireConnectedTo(connection, provider, table.container().database());
@@ -162,12 +166,15 @@ public final class Catalog {
     if (columns.isEmpty()) {
       requireExists(connection, provider, catalog.tableExists(), schema, table.name());
     }
-    return columns;
+    return mayCutKey(catalog, columns)
+        ? wholeKey(columns, indexes(connection, provider, table))
+        : columns;
   }
 
   /**
    * The columns of several tables of one schema or database, keyed by table name, in batches of up
-   * to {@value #BATCH_SIZE} tables per statement.
+   * to {@value #BATCH_SIZE} tables per statement, each table's as {@link #columns(Connection,
+   * Provider, Table)} reads them.
    *
    * @throws IllegalArgumentException if {@code container} does not fit the provider, or a table is
    *     not in {@code container}
@@ -211,7 +218,56 @@ public final class Catalog {
       }
       result.put(entry.getKey(), List.copyOf(entry.getValue()));
     }
-    return Collections.unmodifiableMap(result);
+    return Collections.unmodifiableMap(wholeKeys(connection, provider, container, byName, result));
+  }
+
+  // Whether the columns may hold a part of their table's primary key that column privileges cut
+  // short.
+  private static boolean mayCutKey(CatalogDialect catalog, List<Column> columns) {
+    return catalog.listsPrivilegedColumnsOnly()
+        && columns.stream().anyMatch(column -> column.keyPosition() > 0);
+  }
+
+  // The columns, none of them in the key where the primary key's index holds a column that they
+  // lack: what is left of a key that column privileges cut short may name several rows.
+  private static List<Column> wholeKey(List<Column> columns, List<Index> indexes) {
+    var names = columns.stream().map(Column::name).toList();
+    var whole =
+        indexes.stream().filter(Index::primary).anyMatch(key -> names.containsAll(key.columns()));
+    return whole
+        ? columns
+        : columns.stream()
+            .map(c -> new Column(
+                c.table(),
+                c.name(),
+                c.type(),
+                c.nullable(),
+                0,
+                c.defaultValue(),
+                c.nondeterministic()))
+            .toList();
+  }
+
+  // As wholeKey for the tables of one container, reading the indexes of those that may need it.
+  private static Map<String, List<Column>> wholeKeys(
+      Connection connection,
+      Provider provider,
+      Container container,
+      Map<String, Table> tables,
+      Map<String, List<Column>> columns)
+      throws CatalogException {
+    var catalog = provider.dialect().catalog();
+    var keyed = tables.entrySet().stream()
+        .filter(entry -> mayCutKey(catalog, columns.get(entry.getKey())))
+        .map(Map.Entry::getValue)
+        .toList();
+    if (keyed.isEmpty()) {
+      return columns;
+    }
+    var result = new LinkedHashMap<>(columns);
+    indexes(connection, provider, container, keyed)
+        .forEach((name, indexes) -> result.put(name, wholeKey(columns.get(name), indexes)));
+    return result;
   }
 
   /**

@@ -1729,10 +1729,12 @@ final class FakeServers implements Servers {
         var edited = new ArrayList<Column>(fields.size());
         for (int i = 0; i < fields.size(); i++) {
           var col = named.get(i);
-          boolean timestamp = mysqlFamily
+          // A timestamp's moment and a float's digits are not all in a result, as core's.
+          boolean inexact = mysqlFamily
               && col != null
-              && col.type().toLowerCase(Locale.ROOT).startsWith("timestamp");
-          boolean ok = col != null && Collections.frequency(named, col) == 1 && !timestamp;
+              && (col.type().toLowerCase(Locale.ROOT).startsWith("timestamp")
+                  || col.type().toLowerCase(Locale.ROOT).startsWith("float"));
+          boolean ok = col != null && Collections.frequency(named, col) == 1 && !inexact;
           edited.add(ok ? col : null);
         }
         boolean keyed = cols.stream().filter(c -> c.keyPosition() > 0).allMatch(edited::contains);

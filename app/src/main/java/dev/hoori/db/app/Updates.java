@@ -44,15 +44,16 @@ final class Updates {
   private boolean confirmed; // whether shown() ran
   private Work beginning; // the start of updates, which may hold the helper's report, or null
   private boolean startLooks; // the start looks once the settings are read, where they say so
-  private boolean asked; // a check asked for before updates had started
+  private boolean switched; // the channel was switched before updates had started: the start looks
 
   /**
    * What an offered update brings, shown in the notice's tooltip: its version, when it was
    * published, its changes, and the highlights parsed once for Markdown.
    */
   record Details(Version version, Instant published, Changes changes, MarkdownDocument highlights) {
-    static Details of(Release release, Changes changes) {
-      if (changes.isEmpty()) {
+    /** What the update brings, or null for nothing to show, where the changes are none or unknown. */
+    static Details of(Version version, Instant published, Changes changes) {
+      if (published == null || changes == null || changes.isEmpty()) {
         return null;
       }
       MarkdownDocument doc = null;
@@ -63,12 +64,28 @@ final class Updates {
         }
         doc = Markdown.parse(md.toString());
       }
-      return new Details(release.version(), release.published(), changes, doc);
+      return new Details(version, published, changes, doc);
     }
   }
 
   /** An update downloaded and verified: its version, its file, and what it brings (or null). */
-  record Ready(Version version, Download download, Details details) {}
+  record Ready(Version version, Download download, Details details) {
+    /** The update of the attempt, with what it brings as the attempt kept it. */
+    static Ready of(StoredUpdates.Attempt attempt) {
+      return new Ready(
+          attempt.version(),
+          new Download(attempt.file(), attempt.sha256()),
+          Details.of(attempt.version(), attempt.published(), attempt.changes()));
+    }
+
+    /** The attempt of restarting with it, which keeps what it brings for a Try again. */
+    StoredUpdates.Attempt attempt() {
+      return details == null
+          ? new StoredUpdates.Attempt(version, download.file(), download.sha256())
+          : new StoredUpdates.Attempt(
+              version, download.file(), download.sha256(), details.published(), details.changes());
+    }
+  }
 
   /**
    * The notice of updates, above the tree, apart from those of the consoles' sessions: of a kind,
@@ -90,11 +107,8 @@ final class Updates {
       boolean offer,
       Details details) {}
 
-  /**
-   * What the start found of updates: what they keep, what the helper reported of the last one, or
-   * null, and whether the attempt's file is still there after it was locked.
-   */
-  private record Begun(StoredUpdates stored, Installation.Result result, boolean kept) {}
+  /** What the start found of updates: what they keep, and what the helper reported, or null. */
+  private record Begun(StoredUpdates stored, Installation.Result result) {}
 
   /** An update found: its release, its archive, whether HooriDB can replace itself, and changes. */
   private record Offer(Release release, Asset asset, boolean writable, Details details) {}
@@ -133,7 +147,7 @@ final class Updates {
         "load update settings",
         begin(store, updater),
         begun -> begun(s, begun),
-        error -> begun(s, new Begun(StoredUpdates.NONE, null, false)));
+        error -> begun(s, new Begun(StoredUpdates.NONE, null)));
     beginning = updater == null ? null : started; // only a helper's report, read once, is worth it
   }
 
@@ -145,7 +159,7 @@ final class Updates {
     return () -> {
       var stored = stored(store);
       if (updater == null) {
-        return new Begun(stored, null, false);
+        return new Begun(stored, null);
       }
       var result = reported(updater);
       var attempt = stored.attempt();
@@ -164,7 +178,7 @@ final class Updates {
       if (result != null) {
         updater.clear(locked ? attempt.file() : null); // the helper is done with them
       }
-      return new Begun(stored, result, locked && Files.isRegularFile(attempt.file()));
+      return new Begun(stored, result);
     };
   }
 
@@ -194,6 +208,8 @@ final class Updates {
   private void begun(State s, Begun begun) {
     beginning = null;
     var loaded = begun.stored();
+    var was = loaded.channel() != null ? loaded.channel() : defaultChannel();
+    switched = chosen != null && chosen != was;
     stored = chosen == null ? loaded : loaded.withChannel(chosen);
     if (installed != null && updater != null) {
       // Only the app image chooses by itself: a JAR run elsewhere would choose for it.
@@ -201,7 +217,7 @@ final class Updates {
     }
     var result = begun.result();
     if (result != null) {
-      report(s, result, begun.kept());
+      report(s, result);
     }
     kept.canSave = true;
     if (!stored.equals(loaded) || kept.unsaved) {
@@ -221,9 +237,10 @@ final class Updates {
     if (!kept.canSave || s.keeping.settingsLoading) {
       return;
     }
-    // Not even one asked for after an update that failed: its notice may still offer the download.
-    boolean look = startLooks && (asked || s.settings.checkForUpdates());
-    asked = false;
+    // Not after an update that failed, where its notice may still offer the download, unless the
+    // channel was switched meanwhile, which drops such an offer as it does after the start.
+    boolean look = switched || (startLooks && s.settings.checkForUpdates());
+    switched = false;
     startLooks = false;
     if (look) {
       check(s);
@@ -235,13 +252,15 @@ final class Updates {
    * the setting then, where updates have not started.
    */
   void turnedOn(State s) {
-    if (kept.canSave) {
+    // Not while a notice offers an update: its Try again restarts with a download that a check's
+    // download would delete.
+    if (kept.canSave && (notice == null || !notice.offer())) {
       check(s);
     }
   }
 
   /** Tells what the helper reported of the last update, and keeps what it means for the next. */
-  private void report(State s, Installation.Result result, boolean kept) {
+  private void report(State s, Installation.Result result) {
     var attempt = stored.attempt();
     switch (result.status()) {
       case APPLIED -> {
@@ -249,7 +268,7 @@ final class Updates {
         s.tell(Callout.Kind.SUCCESS, "HooriDB was updated to " + s.version + ".");
       }
       case ROLLED_BACK -> rolledBack(s, result, attempt);
-      case REJECTED -> rejected(s, result, attempt, kept);
+      case REJECTED -> rejected(s, result, attempt);
     }
   }
 
@@ -268,19 +287,19 @@ final class Updates {
 
   /**
    * The helper did not apply the update: where files were in use, the notice offers it again, in
-   * the channel it belongs to.
+   * the channel it belongs to, unless the channel was switched meanwhile, which drops such an offer.
    */
-  private void rejected(
-      State s, Installation.Result result, StoredUpdates.Attempt attempt, boolean kept) {
+  private void rejected(State s, Installation.Result result, StoredUpdates.Attempt attempt) {
     if (locked(result)
         && attempt != null
+        && !switched
         && (Channel.of(attempt.version()) == Channel.STABLE || channel() == Channel.NIGHTLY)) {
       notice = new Notice(
           Callout.Kind.WARNING,
           "The update was not applied",
           "Files of HooriDB were in use, as by a virus scanner.",
           "Try again",
-          () -> tryAgain(s, attempt, kept),
+          () -> tryAgain(s, attempt),
           false,
           DISMISS,
           true,
@@ -300,16 +319,29 @@ final class Updates {
     return "HooriDB " + version;
   }
 
-  /** Restarts with the download the helper could not apply, or checks anew where it is gone. */
-  private void tryAgain(State s, StoredUpdates.Attempt attempt, boolean kept) {
+  /**
+   * Restarts with the download the helper could not apply, or checks anew where it is gone now. A
+   * switch of the channel meanwhile cancels the look, as it does a check.
+   */
+  private void tryAgain(State s, StoredUpdates.Attempt attempt) {
     notice = null;
-    if (kept) {
-      ready = new Ready(attempt.version(), new Download(attempt.file(), attempt.sha256()), null);
-      notice = readyNotice(s, ready);
-      s.restartToUpdate();
-    } else {
-      check(s);
-    }
+    work = s.app.background(
+        "look for the download of " + named(attempt.version()),
+        () -> Files.isRegularFile(attempt.file()),
+        there -> {
+          work = null;
+          if (!there) {
+            check(s);
+          } else if (!s.guard.exiting()) {
+            ready = Ready.of(attempt);
+            notice = readyNotice(s, ready);
+            s.restartToUpdate();
+          }
+        },
+        error -> {
+          work = null;
+          check(s);
+        });
   }
 
   private static Notice readyNotice(State s, Ready ready) {
@@ -328,7 +360,7 @@ final class Updates {
   /**
    * Looks for an update in the channel, and downloads it where HooriDB can replace itself; a
    * check that fails, as without a network, shows nothing. Not while one is ready or HooriDB
-   * closes; one asked for before updates have started runs once they have.
+   * closes, nor before updates have started.
    */
   void check(State s) {
     if (updater == null
@@ -336,11 +368,8 @@ final class Updates {
         || work != null
         || ready != null
         || restarting != null
+        || !kept.canSave
         || s.guard.exiting()) {
-      return;
-    }
-    if (!kept.canSave) {
-      asked = true;
       return;
     }
     work = s.app.background(
@@ -366,8 +395,11 @@ final class Updates {
       // The same latest, with the versions skipped, which the update brings too.
       var update = channel.offer(installed, releases, null).orElseThrow();
       var asset = release.asset(Updater.ASSET);
-      return asset.map(
-          a -> new Offer(release, a, updater.writable(), Details.of(release, Changes.of(update))));
+      return asset.map(a -> new Offer(
+          release,
+          a,
+          updater.writable(),
+          Details.of(release.version(), release.published(), Changes.of(update))));
     };
   }
 
@@ -416,6 +448,14 @@ final class Updates {
     return stored.channel() != null ? stored.channel() : defaultChannel();
   }
 
+  /**
+   * The channel Settings shows: before updates have started, only one chosen meanwhile, as the one
+   * kept is not read yet; null for none.
+   */
+  Channel settingsChannel() {
+    return kept.canSave ? channel() : chosen;
+  }
+
   /** The channel the running version belongs to, or Stable where it is not a SemVer version. */
   Channel defaultChannel() {
     return installed == null ? Channel.STABLE : Channel.of(installed);
@@ -441,8 +481,8 @@ final class Updates {
     } else {
       s.tell((channel == Channel.NIGHTLY ? "Nightly" : "Stable") + " updates on");
     }
-    if (channel == was) {
-      return;
+    if (channel == was || !kept.canSave) {
+      return; // before updates have started, the start compares it with the channel kept
     }
     if (work != null) {
       work.cancel();
@@ -467,13 +507,11 @@ final class Updates {
    */
   void restartNow(State s) {
     var with = restartWith;
-    var download = with.download();
     var before = stored.attempt(); // one a helper may still be at work on
-    stored = stored.withAttempt(
-        new StoredUpdates.Attempt(with.version(), download.file(), download.sha256()));
+    stored = stored.withAttempt(with.attempt());
     restarting = s.app.background(
         "restart to update",
-        restart(updater, download, store, stored),
+        restart(updater, with.download(), store, stored, before),
         started -> {
           restarting = null;
           // Started: what came meanwhile is saved, then the windows close; no second restart.
@@ -488,23 +526,41 @@ final class Updates {
           restarting = null;
           restartWith = null;
           s.stay("HooriDB stayed open, as it could not restart to update.");
-          stored = stored.withAttempt(before); // a refused restart wrote nothing
+          stored = stored.withAttempt(before); // as the restart saved it again
           notice = warning("HooriDB could not restart", State.messageOf(error));
         });
   }
 
-  /** The restart, off the app's thread: starts the helper, then saves the attempt it makes. */
+  /**
+   * The restart, off the app's thread: saves the attempt, then starts the helper, so that its
+   * report is taken for the update it applies; where the attempt cannot be saved, no helper starts.
+   * A helper that does not start, as one is at work on the attempt before, saves that one again.
+   */
   private static Callable<Download> restart(
-      Updater updater, Download download, UpdateStore store, StoredUpdates now) {
+      Updater updater,
+      Download download,
+      UpdateStore store,
+      StoredUpdates now,
+      StoredUpdates.Attempt before) {
     return () -> {
-      updater.restart(download); // refused while a helper is at work: nothing written then
+      store.save(now);
       try {
-        store.save(now);
-      } catch (IOException _) {
-        // The helper waits for HooriDB to close: it closes, and a rollback is not skipped.
+        updater.restart(download);
+      } catch (IOException | RuntimeException e) {
+        saveAgain(store, now.withAttempt(before), e);
+        throw e;
       }
       return download;
     };
+  }
+
+  /** Saves what updates keep after a failure, which then also carries a failure of that save. */
+  private static void saveAgain(UpdateStore store, StoredUpdates updates, Exception failure) {
+    try {
+      store.save(updates);
+    } catch (IOException e) {
+      failure.addSuppressed(e);
+    }
   }
 
   /**

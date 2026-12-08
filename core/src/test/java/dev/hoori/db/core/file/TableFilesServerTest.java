@@ -87,15 +87,17 @@ class TableFilesServerTest {
           "CREATE TABLE " + qualified(provider, source) + " (id integer PRIMARY KEY,"
               + " t text, n numeric(20,5), f double precision, b " + (pg ? "boolean" : "bit(1)")
               + ", d date, z " + (pg ? "timestamptz" : "timestamp(3) NULL") + ", bin "
-              + (pg ? "bytea" : "longblob") + ", j " + (pg ? "jsonb" : "json") + ")",
+              + (pg ? "bytea" : "longblob") + ", j " + (pg ? "jsonb" : "json") + ", r "
+              + (pg ? "real" : "float") + ")",
           "INSERT INTO " + qualified(provider, source) + " VALUES"
               + " (1, " + literal(longText) + ", 12345.67890, 0.5, " + (pg ? "true" : "1")
               + ", '2024-02-29', "
               + (pg ? "'2024-03-31 02:30:00.123+00'" : "FROM_UNIXTIME(1711852200.123)")
-              + ", " + longBytes + ", '{\"a\": [1, \"x,y\"]}'),"
-              + " (2, '', -1, -2.5E10, " + (pg ? "false" : "0") + ", NULL, NULL, NULL, 'null'),"
+              + ", " + longBytes + ", '{\"a\": [1, \"x,y\"]}', 7.038530691851209E-26),"
+              + " (2, '', -1, -2.5E10, " + (pg ? "false" : "0")
+              + ", NULL, NULL, NULL, 'null', 0.1),"
               + " (3, 'line\nbreak, \"quoted\"', NULL, NULL, NULL, '1999-12-31', NULL, "
-              + (pg ? "'\\x00ff'::bytea" : "x'00ff'") + ", NULL)",
+              + (pg ? "'\\x00ff'::bytea" : "x'00ff'") + ", NULL, NULL)",
           pg
               ? "CREATE TABLE " + qualified(provider, target) + " (LIKE "
                   + qualified(provider, source) + " INCLUDING ALL)"
