@@ -33,7 +33,10 @@ path and read-only note), silently re-running only when exactly one connection o
 the last target, and switching targets asks via the console's existing question before ending the
 old session, clearing every result (pinned too) and resetting the database to the new target's
 default. Settings, Drivers (also reachable via the palette as `Settings: Drivers`) lists the versions downloaded of each kind with
-their sizes, downloads one and deletes one that no open connection uses. Opening a connection in the
+their sizes, downloads one and deletes one that no open connection uses. While a driver or an
+update downloads, the main window's taskbar button shows how far, on Windows, an update's as running
+as its size is not known; a console's statement that ran 10 s or longer and a Commit that did not
+commit ask for the attention of their window where it is not active, as an agent's request does. Opening a connection in the
 tree connects and reads its databases, schemas, tables and views, and columns with their foreign
 keys and indexes (marking key columns, listing outgoing and incoming keys under a table's Foreign
 keys node, where Enter or a double press opens the related table, and listing indexes with their
@@ -906,6 +909,8 @@ start, not fixed in a review round after it:
   `sample <host>/<path> close`. Core's `DocumentTypesTest` infers types without a server,
   `CollectionSampleTest` reads batches from a made-up client, and `CollectionSampleServerTest`
   samples MongoDB's `TestServer` on a read-only session.
+- A script's windows have no taskbar button, so a test checks what `Taskbar.of` computes for it, as
+  a held download of `FakeDrivers` or `FakeUpdater` shows it.
 - Updates run against `FakeUpdater`: releases published by version, the helper's result given,
   downloads and restarts recorded, each failable and the download held at its gate `downloading`.
   `State.shown()`, which `main` hands the window's `onShown`, stands for the first frame shown,

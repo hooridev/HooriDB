@@ -59,6 +59,8 @@ final class State {
 
   App<State> app; // runs the clock and the windows, and says whether the window is maximized
   Settings settings = Settings.DEFAULT;
+  Window.Progress taskbar = Window.Progress.NONE; // what the main window's taskbar button shows
+  float taskbarFraction; // and how far, from 0 to 1
   SystemAppearance appearance = new SystemAppearance(SystemAppearance.Scheme.UNKNOWN, 0, false);
   Theme theme = Keeping.DARK;
   ZoneId zone = ZoneId.systemDefault(); // the computer's, in which moments show

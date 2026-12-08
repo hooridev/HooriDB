@@ -125,6 +125,7 @@ final class Frame {
                 StatusBar.item(null, s.version, modal ? null : () -> s.dialogs.about = true)
                     .key("version"))));
     closeOnRequest(s);
+    Taskbar.show(s);
     if (s.dialogs.dialog != null) {
       root.overlay(s.dialogs.dialog.view(s)).overlay(s.dialogs.dialog.question(s));
     }
