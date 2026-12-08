@@ -1,0 +1,133 @@
+{
+  "explainVersion": "1",
+  "queryPlanner": {
+    "namespace": "hoori.orders",
+    "parsedQuery": {},
+    "indexFilterSet": false,
+    "queryHash": "BA8FD754",
+    "planCacheShapeHash": "BA8FD754",
+    "planCacheKey": "CF57CE13",
+    "optimizationTimeMillis": 0,
+    "maxIndexedOrSolutionsReached": false,
+    "maxIndexedAndSolutionsReached": false,
+    "maxScansToExplodeReached": false,
+    "prunedSimilarIndexes": false,
+    "winningPlan": {
+      "isCached": false,
+      "stage": "PROJECTION_COVERED",
+      "transformBy": {
+        "_id": 0,
+        "customer": 1
+      },
+      "inputStage": {
+        "stage": "DISTINCT_SCAN",
+        "keyPattern": {
+          "customer": 1
+        },
+        "indexName": "customer_1",
+        "isMultiKey": false,
+        "multiKeyPaths": {
+          "customer": []
+        },
+        "isUnique": false,
+        "isSparse": false,
+        "isPartial": false,
+        "isShardFiltering": false,
+        "isFetching": false,
+        "indexVersion": 2,
+        "direction": "forward",
+        "indexBounds": {
+          "customer": [
+            "[MinKey, MaxKey]"
+          ]
+        }
+      }
+    },
+    "rejectedPlans": []
+  },
+  "executionStats": {
+    "executionSuccess": true,
+    "nReturned": 3,
+    "executionTimeMillis": 0,
+    "totalKeysExamined": 3,
+    "totalDocsExamined": 0,
+    "executionStages": {
+      "isCached": false,
+      "stage": "PROJECTION_COVERED",
+      "nReturned": 3,
+      "executionTimeMillisEstimate": 0,
+      "works": 4,
+      "advanced": 3,
+      "needTime": 0,
+      "needYield": 0,
+      "saveState": 0,
+      "restoreState": 0,
+      "isEOF": 1,
+      "transformBy": {
+        "_id": 0,
+        "customer": 1
+      },
+      "inputStage": {
+        "stage": "DISTINCT_SCAN",
+        "nReturned": 3,
+        "executionTimeMillisEstimate": 0,
+        "works": 4,
+        "advanced": 3,
+        "needTime": 0,
+        "needYield": 0,
+        "saveState": 0,
+        "restoreState": 0,
+        "isEOF": 1,
+        "keyPattern": {
+          "customer": 1
+        },
+        "indexName": "customer_1",
+        "isMultiKey": false,
+        "multiKeyPaths": {
+          "customer": []
+        },
+        "isUnique": false,
+        "isSparse": false,
+        "isPartial": false,
+        "isShardFiltering": false,
+        "isFetching": false,
+        "indexVersion": 2,
+        "direction": "forward",
+        "indexBounds": {
+          "customer": [
+            "[MinKey, MaxKey]"
+          ]
+        },
+        "keysExamined": 3,
+        "docsExamined": 0,
+        "chunkSkips": 0,
+        "orphanChunkSkips": 0
+      }
+    }
+  },
+  "queryShapeHash": "3DB55E98438D459B70A280A9033DBE0FCD2EA59A76FEB94BF7840BF14C3B3A1C",
+  "command": {
+    "distinct": "orders",
+    "key": "customer",
+    "$db": "hoori"
+  },
+  "serverInfo": {
+    "host": "localhost",
+    "port": 27017,
+    "version": "8.3.17",
+    "gitVersion": "0e98d1f48d12e4364176246ea81ff9583c48739b"
+  },
+  "serverParameters": {
+    "internalQueryFacetBufferSizeBytes": 104857600,
+    "internalDocumentSourceGroupMaxMemoryBytes": 104857600,
+    "internalQueryMaxBlockingSortMemoryUsageBytes": 104857600,
+    "internalDocumentSourceSetWindowFieldsMaxMemoryBytes": 104857600,
+    "internalQueryFacetMaxOutputDocSizeBytes": 104857600,
+    "internalLookupStageIntermediateDocumentMaxSizeBytes": 104857600,
+    "internalQueryProhibitBlockingMergeOnMongoS": 0,
+    "internalQueryMaxAddToSetBytes": 104857600,
+    "internalQueryFrameworkControl": "trySbeRestricted",
+    "internalQueryPlannerIgnoreIndexWithCollationForRegex": 1
+  },
+  "ok": 1
+}

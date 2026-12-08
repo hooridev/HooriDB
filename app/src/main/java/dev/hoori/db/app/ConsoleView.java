@@ -36,6 +36,7 @@ import java.util.function.Predicate;
  * questions it asks in its window. It shows the console's state and calls its handlers.
  */
 final class ConsoleView {
+  private static final String EXPLAIN_LABEL = "Explain";
 
   private static final String ENTER = "Enter";
 
@@ -79,12 +80,7 @@ final class ConsoleView {
     switch (key.name()) {
       case "C" -> tab.commitTransaction(s);
       case "R" -> tab.rollBackTransaction(s);
-      case "E" -> {
-        if (tab.documents(s)) {
-          return false;
-        }
-        tab.explain(s);
-      }
+      case "E" -> tab.explain(s);
       case "A" -> {
         if (tab.documents(s)) {
           return false;
@@ -98,7 +94,7 @@ final class ConsoleView {
     return true;
   }
 
-  /** The toolbar's actions: the runs, explain (SQL), and the statements kept at the end. */
+  /** The toolbar's actions: the runs, run to stage (shell), explain, and the statements kept. */
   List<El> actions(State s) {
     String locked = s.guard.locked(tab);
     var actions = new ArrayList<El>();
@@ -106,6 +102,7 @@ final class ConsoleView {
     actions.add(runAllButton(s, locked));
     if (tab.documents(s)) {
       actions.add(runToStageButton(s, locked));
+      actions.add(documentExplainButton(s, locked));
     } else {
       actions.add(explainButton(s, locked));
     }
@@ -114,11 +111,23 @@ final class ConsoleView {
     return actions;
   }
 
+  // The shell's explain, always with execution statistics: no Analyze beside it.
+  private El documentExplainButton(State s, String locked) {
+    boolean disabled = tab.definition || tab.firm() || tab.working() || locked != null;
+    return Button.button(
+            Button.Variant.GHOST,
+            EXPLAIN_LABEL,
+            disabled ? null : () -> tab.explain(s),
+            Button.options().icon(Symbol.FLASH).shortcut(Key.CONTROL | Key.SHIFT, "E"))
+        .key("explain")
+        .keepFocus();
+  }
+
   private El explainButton(State s, String locked) {
     boolean disabled =
         tab.definition || tab.firm() || tab.working() || tab.explaining() || locked != null;
     var items = List.of(
-        Menu.item("Explain", disabled ? null : () -> tab.explain(s))
+        Menu.item(EXPLAIN_LABEL, disabled ? null : () -> tab.explain(s))
             .icon(Symbol.FLASH)
             .shortcut(Key.CONTROL | Key.SHIFT, "E"),
         Menu.item("Explain Analyze", disabled ? null : () -> tab.explainAnalyze(s))
@@ -126,7 +135,7 @@ final class ConsoleView {
             .shortcut(Key.CONTROL | Key.SHIFT, "A"));
     return Button.split(
             Button.Variant.GHOST,
-            "Explain",
+            EXPLAIN_LABEL,
             disabled ? null : () -> tab.explain(s),
             explainMenu,
             items,

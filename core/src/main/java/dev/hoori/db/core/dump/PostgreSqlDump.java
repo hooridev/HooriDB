@@ -4,6 +4,7 @@ import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.definition.Definition;
 import dev.hoori.db.core.definition.Item;
+import dev.hoori.db.core.definition.PostgreSqlDefinitions;
 import dev.hoori.db.core.definition.Sql;
 import dev.hoori.db.core.query.QueryException;
 import java.math.BigDecimal;
@@ -136,7 +137,7 @@ public final class PostgreSqlDump extends DumpDialect {
     if (read.kind().equals("p")) {
       // Its rows are its partitions', which its constraints that are not valid hold too.
       var around = alone ? notValid(sql, name, Around.NOTHING) : Around.NOTHING;
-      return around.before().isEmpty() ? Optional.empty() : Optional.of(defaults(name, around));
+      return around.equals(Around.NOTHING) ? Optional.empty() : Optional.of(defaults(name, around));
     }
     var around = alone ? around(sql, name, read) : Around.NOTHING;
     if (read.columns().isEmpty()) {
@@ -197,7 +198,8 @@ public final class PostgreSqlDump extends DumpDialect {
   }
 
   // The table's constraints that are not valid, dropped before the rows and added again after
-  // them, around what goes there already.
+  // them, around what goes there already, and then the copies its partitions or children had
+  // validated of them validated again.
   private static Around notValid(Sql sql, String name, Around around) throws QueryException {
     var provider = sql.provider();
     var before = new ArrayList<>(around.before());
@@ -212,6 +214,9 @@ public final class PostgreSqlDump extends DumpDialect {
       var constraint = provider.quote(check.name());
       before.add(ALTER + name + " DROP CONSTRAINT IF EXISTS " + constraint);
       after.add(ALTER + name + " ADD CONSTRAINT " + constraint + " " + check.definition());
+    }
+    for (var revalidation : PostgreSqlDefinitions.revalidations(sql, name)) {
+      after.add(revalidation.statement());
     }
     return new Around(before, after);
   }

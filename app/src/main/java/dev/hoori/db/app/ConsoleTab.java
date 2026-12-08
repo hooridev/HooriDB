@@ -29,6 +29,7 @@ import dev.hoori.db.core.connection.StoredConsole;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.document.Document;
+import dev.hoori.db.core.document.PlanSummary;
 import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.driver.LoadedDriver;
 import dev.hoori.db.core.execution.Failure;
@@ -153,6 +154,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     private final Set<Long> written = new HashSet<>();
 
     Explain.Plan plan;
+    PlanSummary explained; // of an explain's reply on a server of documents, or null
     boolean planRolledBack;
     final PlanView.State planState = new PlanView.State();
     final Menu.State exportMenu = new Menu.State();
@@ -404,6 +406,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   final Map<String, String> lastParameters = new HashMap<>();
   private String explainWaiting; // the statement Explain asked for while the connection opened
   private boolean explainWaitingAnalyze;
+  private boolean
+      explainRun; // the run under way is Explain's of the shell's statement at the caret
   private Live explainOn; // the connection it waits for
   String said; // what the tab says for a while in its status line, or null
   private int says;
@@ -676,11 +680,11 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     runOrChoose(s, new PendingRun.All());
   }
 
-  /** Control+Shift+E and Explain: shows the execution plan for the statement at the caret. */
+  /**
+   * Control+Shift+E and Explain: shows the execution plan for the statement at the caret; of the
+   * shell's, the reply of explain with execution statistics, summed up above it.
+   */
   void explain(State s) {
-    if (documents(s)) {
-      return;
-    }
     runOrChoose(
         s, new PendingRun.ExplainRun(selectionStart(), selectionEnd(), editor.caret(), false));
   }
@@ -981,7 +985,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       Map<String, String> params,
       String instead) {
     var provider = provider(s);
-    if (explain) {
+    // The shell's statement is explained on the console's session, as it runs.
+    explainRun = explain && documents(s);
+    if (explain && !explainRun) {
       var first = chosen.getFirst();
       var one = text.substring(from + first.start(), from + first.end());
       explain(
@@ -995,7 +1001,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     explainWaiting = null; // a run takes its place
     explainWaitingAnalyze = false;
     stopExplain();
-    var sql = help.sent(text, from, chosen); // where an error of each is, from now on
+    // where an error of each is, from now on
+    var sql = help.sent(text, from, explainRun ? chosen.subList(0, 1) : chosen);
     if (instead != null && !instead.equals(sql.getFirst())) {
       // Apart from the statement: its gutter marker runs all of it, which may write.
       sql = List.of(instead);
@@ -1288,6 +1295,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     var provider = s.profile(id).provider();
     // The shell's statement is read once, here, as it is taken to run.
     parsed = Language.of(provider) instanceof Language.Shell ? Script.Parsed.of(sql) : null;
+    if (parsed != null && explainRun) {
+      parsed = parsed.explained();
+    }
     var every = parsed != null ? parsed.every() : EveryRow.of(sql, provider);
     if (every.isPresent()) {
       var question = everyRow(sql, every.get(), parsed != null);
@@ -1365,7 +1375,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     sent = held;
     var asked = mode;
     firstView = s.settings.documentView(); // as the setting is at the send
-    if (s.settings.keepHistory()) { // as the setting is at the send
+    if (s.settings.keepHistory() && !explainRun) { // as the setting is at the send
       recording = new Sent(id, sql, Instant.now());
     } else {
       recording = null;
@@ -1426,7 +1436,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     } else if (error instanceof Session.GaveUp) {
       recording = null; // not sent
     } else {
-      help.recorded(sql, true, null, "");
+      if (!explainRun) { // an explain that failed is no outcome of the statement either
+        help.recorded(sql, true, null, "");
+      }
       remember(s, outcomeOf(problem), null);
     }
   }
@@ -1788,7 +1800,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       if (changes() && failure.kind() == Failure.Kind.CONNECTION_LOST) {
         doubt(sql, "the connection was lost while it ran");
       }
-      if (failure.kind() != Failure.Kind.CANCELLED) {
+      if (failure.kind() != Failure.Kind.CANCELLED && !explainRun) {
         help.recorded(sql, true, portion.elapsed(), markerDetail(portion, documents(s)));
       }
       help.failed(sql, failure, provider(s), words(failure.message()));
@@ -1796,7 +1808,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       if (before == outputs.size()) {
         shown = null; // nothing but the error: Messages says what ran
       }
-    } else {
+    } else if (!explainRun) { // the plan is no outcome of the statement
       help.recorded(sql, false, portion.elapsed(), markerDetail(portion, documents(s)));
     }
     if (transaction == Transaction.UNKNOWN && !portion.more() && lane != null) {
@@ -2109,11 +2121,14 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           detectManualExplain(s, reading);
           finished();
           boolean ofDocuments = documents(s);
-          var initial =
-              ofDocuments ? DocumentPresentation.of(firstView) : DocumentPresentation.Mode.GRID;
-          var output = new Output(++results, sql, r.fields(), 0, ofDocuments, initial);
+          boolean explains = ofDocuments && parsed != null && parsed.explains();
+          var output = new Output(
+              ++results, sql, r.fields(), 0, ofDocuments, initialView(ofDocuments, explains));
           output.rows.addAll(r.rows());
           output.documents.addAll(r.documents());
+          if (explains && !r.documents().isEmpty()) {
+            output.explained = PlanSummary.of(r.documents().getFirst()).orElse(null);
+          }
           output.dropped = dropped == null ? 0 : dropped.get(i);
           outputs.add(output);
           reading = output;
@@ -2137,6 +2152,15 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       finished();
       open = null; // over: nothing is left to close
     }
+  }
+
+  // How a result shows first: documents as the setting says, an explain's reply whole, as JSON,
+  // below its summary, and rows in the grid.
+  private DocumentPresentation.Mode initialView(boolean ofDocuments, boolean explains) {
+    if (explains) {
+      return DocumentPresentation.Mode.JSON;
+    }
+    return ofDocuments ? DocumentPresentation.of(firstView) : DocumentPresentation.Mode.GRID;
   }
 
   /**
@@ -2718,12 +2742,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** Whether Explain can be triggered right now in this console. */
   boolean canExplain(State s) {
-    return !definition
-        && !documents(s)
-        && !firm()
-        && !working()
-        && !explaining()
-        && s.guard.locked(this) == null;
+    return !definition && !firm() && !working() && !explaining() && s.guard.locked(this) == null;
   }
 
   /** Whether something runs or waits to. */
