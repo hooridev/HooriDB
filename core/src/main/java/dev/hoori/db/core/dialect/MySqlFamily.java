@@ -357,6 +357,8 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         case COLUMN_GONE -> Set.of("42S22");
         // MariaDB's and MySQL's "Query execution was interrupted".
         case CANCELLED -> Set.of("70100");
+        // MariaDB's and MySQL's "Cannot execute statement in a READ ONLY transaction".
+        case READ_ONLY -> Set.of("25006");
         case ACCESS_DENIED,
             ROUTINE_DENIED,
             TIME_LIMIT,
@@ -387,7 +389,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         case VALUE -> Set.of(1366, 1364, 1411);
         // MariaDB's and MySQL's unknown thread id, of a KILL.
         case NO_SUCH_SESSION -> Set.of(1094);
-        case COLUMN_GONE, CANCELLED -> Set.of();
+        case COLUMN_GONE, CANCELLED, READ_ONLY -> Set.of();
       };
     }
 
@@ -452,13 +454,36 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       return "COMMIT AND NO CHAIN NO RELEASE";
     }
 
+    // The system's schemas, to compare as bytes: MariaDB compares names without case and accents,
+    // which takes SYS for sys.
+    static final String SYSTEM = "('sys', 'mysql', 'information_schema', 'performance_schema')";
+
     // Any stored function outside the system's schemas, which may call a loadable function.
     @Override
     public String callsOut() {
       return "SELECT 1 FROM information_schema.ROUTINES WHERE ROUTINE_TYPE = 'FUNCTION'"
-          // As bytes: MariaDB compares names without case and accents, which takes SYS for sys.
-          + " AND CAST(ROUTINE_SCHEMA AS BINARY) NOT IN ('sys', 'mysql', 'information_schema',"
-          + " 'performance_schema') LIMIT 1";
+          + " AND CAST(ROUTINE_SCHEMA AS BINARY) NOT IN " + SYSTEM + " LIMIT 1";
+    }
+
+    /** The global privilege that shows a user every routine in information_schema.ROUTINES. */
+    abstract String showsEveryRoutine();
+
+    // Beside a stored function, a view that runs as another user, through which planning may
+    // reach a function or a sequence that the user cannot see, unless showsEveryRoutine shows the
+    // user every one; given to the user directly, as a role's is not listed. A trigger does not
+    // fire.
+    @Override
+    public Optional<String> writesWhilePlanning() {
+      return Optional.of(
+          "(" + callsOut() + ") UNION ALL (" + """
+          SELECT 1 FROM information_schema.VIEWS WHERE SECURITY_TYPE = 'DEFINER' \
+          AND CAST(DEFINER AS BINARY) <> CAST(CURRENT_USER() AS BINARY) \
+          AND CAST(TABLE_SCHEMA AS BINARY) NOT IN %s \
+          AND NOT EXISTS (SELECT 1 FROM information_schema.USER_PRIVILEGES \
+          WHERE PRIVILEGE_TYPE = '%s' \
+          AND CAST(GRANTEE AS BINARY) = CAST(CONCAT('''', SUBSTRING_INDEX(CURRENT_USER(), '@', 1), \
+          '''@''', SUBSTRING_INDEX(CURRENT_USER(), '@', -1), '''') AS BINARY)) LIMIT 1)\
+          """.formatted(SYSTEM, showsEveryRoutine()));
     }
   }
 

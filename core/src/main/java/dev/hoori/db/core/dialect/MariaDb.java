@@ -217,6 +217,22 @@ public final class MariaDb extends MySqlFamily {
       return "ANALYZE FORMAT=JSON " + sql;
     }
 
+    // Global SELECT reads mysql.proc, where MariaDB keeps routines.
+    @Override
+    String showsEveryRoutine() {
+      return "SELECT";
+    }
+
+    // A sequence too, which planning advances where a constant subquery calls NEXTVAL.
+    @Override
+    public Optional<String> writesWhilePlanning() {
+      return super.writesWhilePlanning()
+          .map(views -> views + " UNION ALL (" + """
+          SELECT 1 FROM information_schema.TABLES WHERE TABLE_TYPE = 'SEQUENCE' \
+          AND CAST(TABLE_SCHEMA AS BINARY) NOT IN %s LIMIT 1)\
+          """.formatted(SYSTEM));
+    }
+
     // MariaDB's ANALYZE of a query or a change runs it and shows its plan; ANALYZE TABLE does not.
     @Override
     public boolean plans(String first, String second) {

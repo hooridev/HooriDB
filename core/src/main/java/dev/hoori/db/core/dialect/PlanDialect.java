@@ -1,8 +1,11 @@
 package dev.hoori.db.core.dialect;
 
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.ServerVersion;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.List;
+import java.util.Optional;
 import java.util.OptionalLong;
 
 /** How a provider's planner is asked how many rows a statement gives, without running it. */
@@ -28,6 +31,23 @@ public interface PlanDialect {
    * read-only transaction.
    */
   String callsOut();
+
+  /**
+   * Where the server refuses to plan a change in a read-only transaction, as MariaDB and MySQL do,
+   * a query that gives a row where planning one in a read-write transaction may write what a
+   * rollback leaves in place, through code of the user's or a sequence; empty where the server
+   * plans a change in a read-only transaction.
+   */
+  Optional<String> writesWhilePlanning();
+
+  /**
+   * The statements that show the plan of a change in a read-write transaction, as {@link
+   * #writesWhilePlanning} allows, on a server of the version: any that set the session up for it,
+   * then the one whose result reads as {@link #explainJson}'s.
+   */
+  default List<String> explainChange(String sql, ServerVersion version) {
+    return List.of(explainJson(sql));
+  }
 
   /**
    * Whether a statement that begins with these words already shows a plan, so that it is run as it

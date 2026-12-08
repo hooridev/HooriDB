@@ -11,9 +11,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.query.QueryException;
+import dev.hoori.db.core.sql.Explain;
 import java.sql.Connection;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -63,13 +66,115 @@ class PlanServerTest {
         assertThrows(
             QueryException.class, () -> Plan.rows(connection, provider, null, "SHOW TABLES"));
         // The plan itself, as the server gives it, leaves no transaction open.
-        var text = Plan.text(connection, provider, null, "SELECT * FROM planned");
+        var text = text(connection, provider, "SELECT * FROM planned", false);
         assertTrue(text.contains("planned"), provider + ": " + text);
         assertEquals(Transaction.NONE, Transaction.of(connection, provider));
       } finally {
         execute(connection, "DROP TABLE planned");
       }
     }
+  }
+
+  /**
+   * A change is planned without being made: PostgreSQL plans it in the read-only transaction,
+   * MariaDB and MySQL, which refuse that, in a read-write one rolled back, where nothing that
+   * planning may run can write; there as root, who sees every routine, so that the sample's view,
+   * which runs as root, hides none. MySQL shows a single-table UPDATE's or DELETE's plan only in
+   * JSON of version 1, which its 9.x does not give by default.
+   */
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aChangeIsPlanned(Provider provider) throws Exception {
+    try (var connection = provider == Provider.POSTGRESQL ? open(provider) : root(provider)) {
+      table(connection, provider);
+      try {
+        for (var sql : List.of(
+            "UPDATE planned SET id = id + 1000 WHERE id = 2",
+            "DELETE FROM planned WHERE id = 3;",
+            "INSERT INTO planned VALUES (0)")) {
+          var plan = Explain.parse(List.of(List.of(text(connection, provider, sql, false))))
+              .orElseThrow();
+          assertTrue(plan.json() && plan.raw().contains("planned"), provider + ": " + plan.raw());
+          assertEquals(Transaction.NONE, Transaction.of(connection, provider));
+        }
+        assertEquals(2, selectLong(connection, "SELECT count(*) FROM planned WHERE id IN (2, 3)"));
+        assertEquals(0, selectLong(connection, "SELECT count(*) FROM planned WHERE id = 0"));
+      } finally {
+        execute(connection, "DROP TABLE planned");
+      }
+    }
+  }
+
+  /**
+   * MariaDB and MySQL plan no change in a read-write transaction where its rollback may leave what
+   * planning writes: where a view runs as another user, as the sample's as root, which may call a
+   * function the user cannot see; where a stored function or MariaDB's sequence is there; nor on a
+   * read-only connection.
+   */
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"MARIADB", "MYSQL"})
+  void aChangeThatMayWriteIsNotPlanned(Provider provider) throws Exception {
+    var database = TestServer.DATABASE + ".";
+    var change = "UPDATE plan_table SET id = id WHERE id = 1";
+    try (var user = open(provider);
+        var root = root(provider)) {
+      execute(
+          user,
+          "DROP TABLE IF EXISTS plan_table",
+          "DROP TABLE IF EXISTS plan_log",
+          "CREATE TABLE plan_table (id integer PRIMARY KEY)",
+          "INSERT INTO plan_table VALUES (1), (2)",
+          "CREATE TABLE plan_log (n integer) ENGINE=MyISAM");
+      try {
+        refused(user, provider, change, false);
+        refused(root, provider, change, true);
+        execute(
+            root,
+            "CREATE FUNCTION " + database + "plan_write(x integer) RETURNS integer DETERMINISTIC"
+                + " BEGIN INSERT INTO " + database + "plan_log VALUES (x); RETURN x; END");
+        refused(
+            root,
+            provider,
+            "UPDATE plan_table SET id = id WHERE id = (SELECT plan_write(1))",
+            false);
+        execute(root, "DROP FUNCTION " + database + "plan_write");
+        if (provider == Provider.MARIADB) {
+          execute(root, "CREATE SEQUENCE " + database + "plan_sequence");
+          refused(
+              root,
+              provider,
+              "UPDATE plan_table SET id = id WHERE id = (SELECT NEXTVAL(plan_sequence))",
+              false);
+          execute(root, "DROP SEQUENCE " + database + "plan_sequence");
+        }
+        assertTrue(text(root, provider, change, false).contains("plan_table"));
+        assertEquals(0, selectLong(user, "SELECT count(*) FROM plan_log"));
+      } finally {
+        execute(root, "DROP FUNCTION IF EXISTS " + database + "plan_write");
+        if (provider == Provider.MARIADB) {
+          execute(root, "DROP SEQUENCE IF EXISTS " + database + "plan_sequence");
+        }
+        execute(user, "DROP TABLE plan_table", "DROP TABLE plan_log");
+      }
+    }
+  }
+
+  // The change is not planned, with nothing left open.
+  private static void refused(
+      Connection connection, Provider provider, String sql, boolean readOnly) throws Exception {
+    var refusal =
+        assertThrows(QueryException.class, () -> text(connection, provider, sql, readOnly));
+    assertTrue(refusal.detail().startsWith("The server plans a change only"), refusal.getMessage());
+    assertEquals(Transaction.NONE, Transaction.of(connection, provider));
+  }
+
+  // The plan as the console's Explain asks for it.
+  private static String text(Connection connection, Provider provider, String sql, boolean readOnly)
+      throws Exception {
+    var version = ServerVersion.parse(connection.getMetaData().getDatabaseProductVersion());
+    return Plan.text(connection, provider, version, null, sql, readOnly);
   }
 
   /** Whatever becomes of the EXPLAIN, its connection is left with nothing open, in auto-commit. */
@@ -276,7 +381,7 @@ class PlanServerTest {
         assertTrue(wrote > 0, provider + " ran no function");
         estimate(connection, provider, sql);
         // The plan shown, as the console's Explain asks for it: refused, or failed where it wrote.
-        assertThrows(QueryException.class, () -> Plan.text(connection, provider, null, sql));
+        assertThrows(QueryException.class, () -> text(connection, provider, sql, false));
         assertEquals(Transaction.NONE, Transaction.of(connection, provider));
         assertEquals(wrote, selectLong(connection, "SELECT count(*) FROM plan_log"));
       } finally {

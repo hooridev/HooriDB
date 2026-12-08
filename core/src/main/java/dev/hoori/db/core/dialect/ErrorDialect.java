@@ -32,7 +32,9 @@ public interface ErrorDialect {
     /** A value of a row was refused, beyond the SQLSTATEs of class 22. */
     VALUE,
     /** A session that a statement names to cancel or end is not there, or no longer. */
-    NO_SUCH_SESSION;
+    NO_SUCH_SESSION,
+    /** The transaction is read-only, and the server takes the statement for one that writes. */
+    READ_ONLY;
 
     /**
      * Whether a failure with the SQLSTATE and error code, on a server of the provider, means this:
