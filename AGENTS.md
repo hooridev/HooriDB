@@ -92,7 +92,8 @@ MySQL/MariaDB), foreign-key joins and ON conditions, and the schemas, tables and
 read or reads for it (with `PK`/FK/`not null` badges, caret placement inside `()`, live-refreshed
 documentation beside the list, and the same SQL assist shared with view and routine tabs), the list
 waiting on its loading row while it reads, and a column's table or a table's schema after a name
-that two of them share; it switches
+that two of them share, such a column of the statement's put in after its alias or table where
+SQL takes one there; it switches
 databases and cancels what runs. It commits each statement by itself in Auto, and in Manual Commit
 and Rollback end the transaction, whose state it
 shows as the server says it, and as possibly open where the server has not said; closing it,

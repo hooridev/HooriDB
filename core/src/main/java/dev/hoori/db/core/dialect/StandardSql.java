@@ -124,6 +124,11 @@ final class StandardSql implements SyntaxDialect {
   }
 
   @Override
+  public boolean qualifiedSetTargets() {
+    return false;
+  }
+
+  @Override
   public boolean doubleColonCast() {
     return false;
   }
