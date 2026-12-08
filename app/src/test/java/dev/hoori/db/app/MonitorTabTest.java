@@ -951,10 +951,15 @@ class MonitorTabTest {
     c.run(app, "press role=radio label=\"Status\"\n" + SHOWN + SETTLE);
     c.run(app, "press role=columnheader label=\"Value\"\nframe\nsnap sorted\n");
     var sorted = c.tree("sorted");
-    // A value that is no number first, then 3 before 1,284,711, which text would sort first.
-    assertTrue(row(sorted, 0).contains("\"ssl\""), sorted);
-    assertTrue(row(sorted, 1).contains("\"rollbacks\""), sorted);
-    assertTrue(row(sorted, 2).contains("\"1,284,711\""), sorted);
+    // 3 before 1,284,711, which text would sort first, and a value that is no number after them.
+    assertTrue(row(sorted, 0).contains("\"rollbacks\""), sorted);
+    assertTrue(row(sorted, 1).contains("\"1,284,711\""), sorted);
+    assertTrue(row(sorted, 2).contains("\"ssl\""), sorted);
+    // A value is filtered by its text, as shown.
+    c.run(app, "press #cell-2-1\nframe\n" + filter("on") + "snap filtered\n");
+    var filtered = c.tree("filtered");
+    assertTrue(filtered.contains("\"1 of 3 counters\""), filtered);
+    assertTrue(row(filtered, 0).contains("\"ssl\""), filtered);
   }
 
   /** Filters the column of the cell selected by its text. */
@@ -963,6 +968,58 @@ class MonitorTabTest {
         + text
         + "\"\nframe\nkey Enter\nframe\n"
         + SHOWN;
+  }
+
+  @Test
+  void aSessionThatAFilterHidesAfterARefreshIsLetGoNotAnotherSelected() throws Exception {
+    c.servers.sessions(
+        PG,
+        session("101", "ada", "SELECT 1"),
+        session("102", "bob", ""),
+        session("103", "eve", "SELECT 2"));
+    var app = monitor();
+    var monitor = app.state().monitors(null).getFirst();
+    // The active ones alone: the monitor's own, 101 and 103.
+    c.run(app, "press #cell-0-2\nframe\n" + filter("active") + pick(1));
+    assertEquals("101", monitor.chosen().id());
+    // 101 is idle now, which the filter hides: Cancel and End act on no other session.
+    c.servers.sessions(
+        PG,
+        session("101", "ada", ""),
+        session("102", "bob", ""),
+        session("103", "eve", "SELECT 2"));
+    c.run(app, "press #refresh\nframe\nawait\nframe\n" + SHOWN + "snap refreshed\n");
+    var refreshed = c.tree("refreshed");
+    assertEquals(null, monitor.chosen());
+    assertTrue(line(refreshed, "#end-session").contains("disabled"), refreshed);
+    assertTrue(line(refreshed, "#cancel-statement").contains("disabled"), refreshed);
+  }
+
+  @Test
+  void theSessionThatBlocksIsShownWhereAFilterHidesItInTheReadAfter() throws Exception {
+    c.servers.sessions(
+        PG,
+        session("101", "ada", "SELECT 1"),
+        session("102", "bob", "SELECT 2"),
+        session("103", "eve", "SELECT 3"));
+    c.servers.locks(PG, new Block("102", "101", "public.orders", "ShareLock"));
+    var app = monitor();
+    var monitor = app.state().monitors(null).getFirst();
+    c.run(app, "press #cell-0-2\nframe\n" + filter("active"));
+    // 101 is idle in the read that going to it starts, which the filter would hide.
+    c.servers.sessions(
+        PG,
+        session("101", "ada", ""),
+        session("102", "bob", "SELECT 2"),
+        session("103", "eve", "SELECT 3"));
+    c.run(
+        app,
+        "press role=radio label=\"Locks\"\n" + SHOWN + SETTLE + "press #cell-0-1 clicks 2\n" + SHOWN
+            + SETTLE + "snap blocker\n");
+    var blocker = c.tree("blocker");
+    assertEquals("101", monitor.chosen().id());
+    assertTrue(blocker.contains("\"4 sessions\""), blocker);
+    assertTrue(row(blocker, 1).contains("\"101\"") && row(blocker, 1).contains("selected"));
   }
 
   @Test

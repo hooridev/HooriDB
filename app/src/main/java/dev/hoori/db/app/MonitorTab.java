@@ -319,37 +319,12 @@ final class MonitorTab implements Tab {
     for (var session : read) {
       shown.add(session.withStatement(Credentials.without(session.statement(), password)));
     }
-    // Several sessions selected, none of which is acted on, are let go where any of them is gone.
     var before = shownSessions(s.theme);
     var several = rows(selection, before.size());
-    if (several != null && several.size() > 1) {
-      var was = several.stream().map(before::get).map(x -> x.id() + "\n" + x.started());
-      var now = shown.stream().map(x -> x.id() + "\n" + x.started()).toList();
-      if (!was.allMatch(now::contains)) {
-        selection.clear();
-      }
-    }
     sessions = List.copyOf(shown);
     listed = true;
-    // The same session, by its id and its start, as a server may give the id to another.
-    int at = indexOf(selected);
-    if (at >= 0 && selectedStart != null && !sessions.get(at).started().equals(selectedStart)) {
-      at = -1;
-    }
-    if (at >= 0) {
-      selectedStart = sessions.get(at).started();
-      // The grid follows the selected row by its key; one gone to before it was read is put there.
-      if (selection.isEmpty()) {
-        select(s, sessions.get(at));
-      }
-    } else if (selected != null) {
-      if (went) {
-        say(s, "Session " + selected + " has ended or is not among the sessions this user can see");
-      }
-      selected = null;
-      selectedStart = null;
-      selection.clear();
-    }
+    keepSelection(
+        s, several == null ? List.of() : several.stream().map(before::get).toList());
     went = false;
     if (asked != null) {
       var why = changed(asked);
@@ -395,6 +370,40 @@ final class MonitorTab implements Tab {
       return "Session " + was.id() + " runs something else now";
     }
     return null;
+  }
+
+  /**
+   * Keeps the selection on the sessions it held, as the grid shows them now. Several, none of which
+   * is acted on, are let go where any of them is gone; one is let go where it is gone or a filter
+   * hides it now, as the grid would move the selection to another, on which Cancel and End would
+   * act. One gone to from the locks is selected, the filters that would hide it let go.
+   */
+  private void keepSelection(State s, List<ServerSession> was) {
+    var now = shownSessions(s.theme).stream().map(MonitorGrids::key).toList();
+    if (was.size() > 1 && !was.stream().map(MonitorGrids::key).allMatch(now::contains)) {
+      selection.clear();
+    }
+    // The same session, by its id and its start, as a server may give the id to another.
+    int at = indexOf(selected);
+    if (at >= 0 && selectedStart != null && !sessions.get(at).started().equals(selectedStart)) {
+      at = -1;
+    }
+    if (at >= 0 && !went && !now.contains(MonitorGrids.key(sessions.get(at)))) {
+      at = -1;
+    }
+    if (at >= 0) {
+      selectedStart = sessions.get(at).started();
+      if (went || selection.isEmpty()) {
+        select(s, sessions.get(at));
+      }
+    } else if (selected != null) {
+      if (went) {
+        say(s, "Session " + selected + " has ended or is not among the sessions this user can see");
+      }
+      selected = null;
+      selectedStart = null;
+      selection.clear();
+    }
   }
 
   /** Selects the session, as read last, where the grid shows it; filters that hide it go. */

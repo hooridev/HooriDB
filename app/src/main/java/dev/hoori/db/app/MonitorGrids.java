@@ -18,6 +18,7 @@ import dev.hoori.db.core.monitor.ServerSession;
 import dev.hoori.db.core.monitor.ServerVariable;
 import java.math.BigDecimal;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
@@ -42,6 +43,11 @@ final class MonitorGrids {
     final DataGrid.Fit fit = new DataGrid.Fit();
     List<DataGrid.SortKey> sort = List.of();
     List<DataGrid.Filter> filters = List.of();
+    // The last arrangement, kept while its rows, which a read replaces, its sort and filters stay.
+    private List<?> from;
+    private List<DataGrid.SortKey> sortedBy;
+    private List<DataGrid.Filter> filteredBy;
+    private List<?> arranged = List.of();
 
     GridState size(int columns) {
       if (of == null || of.length != columns) {
@@ -56,14 +62,24 @@ final class MonitorGrids {
       return of[index] < 0 ? controls * t.size().control() : of[index];
     }
 
-    /** The rows the grid shows: those its filters keep, in the order of its sort keys. */
+    /**
+     * The rows the grid shows: those its filters keep, in the order of its sort keys; built anew
+     * only where the rows, the sort keys or the filters changed, as a build asks for it each time.
+     */
+    @SuppressWarnings("unchecked") // the rows of a grid are always of one type
     <T> List<T> arranged(List<T> rows, Function<GridTable<T>, List<DataGrid.Column>> columns) {
-      var table = DataGrid.table(rows::get);
-      var typed = columns.apply(table);
-      return rows.stream()
-          .filter(table.filter(typed, filters))
-          .sorted(table.comparator(typed, sort))
-          .toList();
+      if (rows != from || !sort.equals(sortedBy) || !filters.equals(filteredBy)) {
+        var table = DataGrid.table(rows::get);
+        var typed = columns.apply(table);
+        arranged = rows.stream()
+            .filter(table.filter(typed, filters))
+            .sorted(table.comparator(typed, sort))
+            .toList();
+        from = rows;
+        sortedBy = sort;
+        filteredBy = filters;
+      }
+      return (List<T>) arranged;
     }
   }
 
@@ -98,7 +114,7 @@ final class MonitorGrids {
       List<Menu.Item> items,
       App<State> app) {
     var columns = sessionColumns(DataGrid.table(shown::get), w, Theme.CURRENT.get());
-    var options = options(w, selection, app, shown, x -> x.id() + "\n" + x.started())
+    var options = options(w, selection, app, shown, MonitorGrids::key)
         .onSelect(onSelect)
         .contextMenu(menu, items);
     return filtered(
@@ -107,6 +123,11 @@ final class MonitorGrids {
             .label("Sessions"),
         columns,
         w);
+  }
+
+  /** A session's key, by which a grid follows it: its id and start, as a server reuses ids. */
+  static String key(ServerSession session) {
+    return session.id() + "\n" + session.started();
   }
 
   /** The variables' columns, with where each comes from where the server tells. */
@@ -133,16 +154,35 @@ final class MonitorGrids {
   }
 
   /**
-   * The status counters' columns: a value that is a number sorts and filters as one, shown as the
-   * server tells it, a whole number grouped by thousands.
+   * A status counter's value: a number sorts as one, before any text, such as ON, which sorts as
+   * text; a filter finds both by their text, as shown.
    */
+  record CounterValue(String text, BigDecimal number) implements Comparable<CounterValue> {
+
+    private static final Comparator<CounterValue> ORDER = Comparator.comparing(
+            CounterValue::number, Comparator.nullsLast(Comparator.<BigDecimal>naturalOrder()))
+        .thenComparing(CounterValue::text);
+
+    static CounterValue of(String text) {
+      return new CounterValue(text, Format.DECIMAL.parse(text).value());
+    }
+
+    @Override
+    public int compareTo(CounterValue other) {
+      return ORDER.compare(this, other);
+    }
+  }
+
+  /** A counter's value as the server tells it, a whole number grouped by thousands. */
+  static final Format<CounterValue> COUNTER_VALUE =
+      Format.of(v -> grouped(v.text()), CounterValue::of, "Expected a value");
+
+  /** The status counters' columns. */
   static List<DataGrid.Column> counterColumns(GridTable<Counter> table, GridState w, Theme t) {
     w.size(2);
     return List.of(
         table.column("Name", w.width(0, 12, t), Format.TEXT, Counter::name),
-        table
-            .column("Value", w.width(1, 8, t), Format.DECIMAL.optional(), c -> decimal(c.value()))
-            .cell(row -> grouped(table.row(row).value())));
+        table.column("Value", w.width(1, 8, t), COUNTER_VALUE, c -> CounterValue.of(c.value())));
   }
 
   /** The status counters, a row each, as {@link GridState#arranged} shows them. */
@@ -218,11 +258,6 @@ final class MonitorGrids {
   /** The text as a whole number, null where it is none. */
   static Long number(String text) {
     return Format.LONG.parse(text).value();
-  }
-
-  /** The text as a number, null where it is none. */
-  static BigDecimal decimal(String text) {
-    return Format.DECIMAL.parse(text).value();
   }
 
   static final DataGrid.Align LEFT = DataGrid.Align.LEFT;
