@@ -1609,8 +1609,21 @@ class ConsoleEditorTest {
         "SELECT \"O\".* FROM orders \"O\"",
         "\"O\".*",
         "SELECT \"O\".id, \"O\".customer_id, \"O\".placed_at, \"O\".total FROM orders \"O\"");
-    // A column alias list renames the table's columns, so its own are no expansion.
+    // A qualifier names the innermost source of its name alone.
+    assertExpands(
+        app,
+        "SELECT 1 FROM (SELECT 2 AS fake) \"O\" WHERE EXISTS (SELECT \"O\".* FROM orders \"O\")",
+        "\"O\".*",
+        "SELECT 1 FROM (SELECT 2 AS fake) \"O\" WHERE EXISTS (SELECT \"O\".id,"
+            + " \"O\".customer_id, \"O\".placed_at, \"O\".total FROM orders \"O\")");
+    // A column alias list renames the table's columns, so its own are no expansion, and its
+    // alias is no table to join.
     assertEquals(List.of(), expansions(app, "SELECT o.* FROM orders AS o(order_no)", "o.*"));
+    var join = "SELECT * FROM orders AS o(order_no) JOIN ";
+    console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(join) + "frame\n");
+    caretAfter(app, join, join);
+    console.c.run(app, "frame\n" + COMPLETE + "snap join-renamed\n");
+    assertFalse(options(console.c.tree("join-renamed")).contains("o"));
   }
 
   @Test

@@ -239,8 +239,9 @@ record SqlCompletion() implements Suggestions.Strategy {
     if (!startsProjectionItem(code)) {
       return;
     }
-    // A bare star takes the tables of its own query alone, not those of the queries around it.
-    var refs = qualName == null ? context.own() : context.tables();
+    // A bare star takes the tables of its own query alone, not those of the queries around it, and
+    // a qualified one the innermost source of its name.
+    var refs = qualName == null ? context.own() : innermost(known, context.tables(), qualName);
     boolean multi = refs.size() > 1;
     if (qualName == null && joinsShared(statement, multi)) {
       return;
@@ -410,6 +411,12 @@ record SqlCompletion() implements Suggestions.Strategy {
     return expanded;
   }
 
+  /** The first of the references that goes by the name, the innermost, or none. */
+  private static List<Context.Reference> innermost(
+      Suggestions.Known known, List<Context.Reference> refs, String name) {
+    return refs.stream().filter(ref -> named(known, ref, name)).limit(1).toList();
+  }
+
   /** Whether a reference goes by the name: its alias where it has one, else its table's name. */
   private static boolean named(Suggestions.Known known, Context.Reference ref, String name) {
     return known.same(ref.alias() != null ? ref.alias() : ref.name(), name);
@@ -471,7 +478,8 @@ record SqlCompletion() implements Suggestions.Strategy {
 
   private static void virtualTables(
       Suggestions.Known known, Context context, List<Suggestions.Candidate> into) {
-    for (var v : context.virtuals()) {
+    // A derived source's alias names its own FROM item alone, no table to name.
+    for (var v : context.virtuals().stream().filter(v -> !v.derived()).toList()) {
       var quoted = Names.quoted(v.name(), known.provider);
       into.add(new Suggestions.Candidate(
           v.name(), v.name(), quoted, Symbol.TABLE, "cte", COLUMN_PRIORITY));

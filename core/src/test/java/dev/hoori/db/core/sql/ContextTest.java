@@ -401,12 +401,17 @@ class ContextTest {
     assertEquals(
         new Context.Virtual("d", List.of("n"), List.of(), true, true),
         lateral.virtual(derived("d", null), String::equals).orElseThrow());
-    // A column alias list names a table's columns: those it lists, in no known order.
+    // A column alias list renames a table's first columns: its names beside the table's, in no
+    // known order; an INSERT's list names the columns it fills.
     var renamed = at("SELECT o.| FROM orders AS o(order_no)", POSTGRESQL);
     assertEquals(List.of(derived("orders", "o")), renamed.tables());
     assertEquals(
-        new Context.Virtual("o", List.of("order_no"), List.of(), true, false),
+        new Context.Virtual(
+            "o", List.of("order_no"), List.of(ref(null, "orders", null)), true, false),
         renamed.virtual(renamed.tables().getFirst(), String::equals).orElseThrow());
+    var insert = at("INSERT INTO orders AS o (id) VALUES (1) RETURNING o.|", POSTGRESQL);
+    assertEquals(List.of(ref(null, "orders", "o")), insert.tables());
+    assertEquals(List.of(), insert.virtuals());
     // A derived table's list renames its first columns and keeps the rest.
     assertEquals(
         new Context.Virtual("d", List.of("x", "b"), List.of(), true, true),
@@ -414,8 +419,37 @@ class ContextTest {
             .virtuals()
             .getFirst());
     assertEquals(
-        new Context.Virtual("d", List.of("x"), List.of(), true, false),
+        new Context.Virtual("d", List.of("x", "tail"), List.of(), true, false),
+        at("SELECT d.| FROM (SELECT 1 + 1, 2 AS tail) d(x)", POSTGRESQL)
+            .virtuals()
+            .getFirst());
+    assertEquals(
+        new Context.Virtual("d", List.of("x"), List.of(ref(null, "orders", null)), true, false),
         at("SELECT d.| FROM (SELECT * FROM orders) d(x)", POSTGRESQL).virtuals().getFirst());
+    // A star over nothing the body names keeps no order.
+    assertFalse(
+        at("SELECT d.| FROM (SELECT 1 AS a, 2 AS b) o, LATERAL (SELECT o.*) d(x)", POSTGRESQL)
+            .virtual(derived("d", null), String::equals)
+            .orElseThrow()
+            .ordered());
+    // The caret's arm finds its own source of an alias another arm also has.
+    var arms = at(
+        "WITH base AS (SELECT 2 AS id) SELECT * FROM (SELECT 1 AS bogus) AS d"
+            + " UNION ALL SELECT d.| FROM base AS d(id)",
+        POSTGRESQL);
+    assertEquals(
+        List.of("id"),
+        arms.virtual(arms.own().getFirst(), String::equals).orElseThrow().columns());
+    // A star over a CTE behind a column alias list takes the CTE's columns.
+    assertEquals(
+        List.of("id", "total"),
+        at(
+                "WITH a AS (SELECT 1 AS id, 2 AS total), b AS (SELECT r.* FROM a AS r(id))"
+                    + " SELECT b.| FROM b",
+                POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .columns());
   }
 
   @Test

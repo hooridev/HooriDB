@@ -591,19 +591,24 @@ public record Context(
 
     // 3. Scan the innermost active scope [queryStart, end).
     var scan = scan(tokens, reserved, tableTokens, queryStart, end, cursor, skip);
-    var own = ownArm(tokens, reserved, queryStart, end, cursor, scan.tables);
+    var arm = ownArm(tokens, reserved, queryStart, end, cursor, scan);
     var tables = new ArrayList<Reference>(scan.tables.size() + outerTables.size());
     tables.addAll(scan.tables);
     tables.addAll(outerTables);
     var virtuals = new ArrayList<Virtual>(visibleVirtuals.size() + scan.derived.size());
-    virtuals.addAll(scan.derived(outer.with(visibleVirtuals)));
+    var ctes = outer.with(visibleVirtuals);
+    // The caret's own arm's derived sources first, as its aliases name them.
+    if (arm != scan) {
+      virtuals.addAll(arm.derived(ctes));
+    }
+    virtuals.addAll(scan.derived(ctes));
     // The innermost and latest first, as a name finds them.
     virtuals.addAll(visibleVirtuals.reversed());
     return new Resolved(
         queryStart,
         end,
         List.copyOf(tables),
-        own,
+        arm.tables,
         scan.left,
         scan.parenthesized,
         List.copyOf(virtuals),
@@ -622,13 +627,8 @@ public record Context(
   }
 
   // The tables of the arm of a UNION, EXCEPT or INTERSECT that the cursor is in, else all.
-  private static List<Reference> ownArm(
-      List<Token> tokens,
-      Set<String> reserved,
-      int start,
-      int end,
-      int cursor,
-      List<Reference> all) {
+  private static Scan ownArm(
+      List<Token> tokens, Set<String> reserved, int start, int end, int cursor, Scan all) {
     if (cursor < start || !setOperation(tokens, start, end)) {
       return all;
     }
@@ -645,7 +645,7 @@ public record Context(
       }
       depth = Math.max(0, depth + nesting(tokens.get(k)));
     }
-    return scan(tokens, reserved, null, from, to, -1, -1).tables;
+    return scan(tokens, reserved, null, from, to, -1, -1);
   }
 
   // Parses "WITH [RECURSIVE] name [(col, …)] AS [[NOT] MATERIALIZED] (body), …" starting at start.
@@ -805,20 +805,30 @@ public record Context(
   }
 
   // A derived table's columns as its column alias list, if any, renames the first of them: kept
-  // in order where they are all known, else only the list's names, in no order.
+  // in order where they are all known, else the list's names beside all of its own, in no order.
   private static Virtual renamed(Virtual inner, List<String> names) {
     if (names == null) {
       return inner;
     }
     var columns = new LinkedHashSet<>(names);
+    var own = inner.columns();
     boolean known = inner.ordered() && inner.wildcards().isEmpty();
-    if (known) {
-      var rest = inner.columns();
-      columns.addAll(rest.subList(Math.min(names.size(), rest.size()), rest.size()));
+    columns.addAll(known ? own.subList(Math.min(names.size(), own.size()), own.size()) : own);
+    boolean ordered = known && columns.size() == Math.max(names.size(), own.size());
+    return new Virtual(inner.name(), List.copyOf(columns), inner.wildcards(), true, ordered);
+  }
+
+  // A table's or CTE's columns, the first of them renamed by a column alias list: the list's
+  // names beside the source's own, in no order.
+  private static Virtual renamed(Reference table, List<String> names, Ctes visible) {
+    var columns = new LinkedHashSet<>(names);
+    var cte = table.schema() == null ? visible.latest(table.name()) : null;
+    List<Reference> wildcards = List.of(new Reference(table.schema(), table.name(), null));
+    if (cte != null) {
+      columns.addAll(cte.columns());
+      wildcards = cte.wildcards();
     }
-    boolean ordered =
-        known && columns.size() == Math.max(names.size(), inner.columns().size());
-    return new Virtual(inner.name(), List.copyOf(columns), List.of(), true, ordered);
+    return new Virtual(table.alias(), List.copyOf(columns), wildcards, true, false);
   }
 
   // The CTEs that a body's own WITH adds to those visible, each seeing those before it.
@@ -869,15 +879,19 @@ public record Context(
       Set<String> columns,
       Set<Reference> wildcards) {
     boolean ordered = true;
+    boolean covers = false;
     for (var ref : inner) {
       var named = ref.alias() != null ? ref.alias() : ref.name();
       if (qualifier == null || visible.same(qualifier, named)) {
-        // shortcut: a derived table's star within a body leaves its columns unknown. Upgrade by
-        // passing the body's derived sources here where nested stars need them.
-        ordered &= !ref.derived() && starred(ref, visible, columns, wildcards);
+        covers = true;
+        // shortcut: a derived table's star within a body leaves its columns unknown, and one
+        // over a column alias list takes the source's names in no order. Upgrade by passing the
+        // body's derived sources here where nested stars need them.
+        boolean table = !ref.derived() || ref.alias() != null;
+        ordered &= table && starred(ref, visible, columns, wildcards) && !ref.derived();
       }
     }
-    return ordered;
+    return ordered && covers;
   }
 
   // Adds what a star over the table or CTE gives, and whether that keeps the order.
@@ -1453,9 +1467,7 @@ public record Context(
           && !tryDerived(tokens, reserved, i + 1, end, i, found, spans, derived)) {
         var parsed = readTable(tokens, reserved, i + 1, end, i, skip, found, spans, tableTokens);
         if (parsed != null && parsed.renamed() != null) {
-          var renamed =
-              new Virtual(parsed.reference().alias(), parsed.renamed(), List.of(), true, false);
-          derived.add(_ -> renamed);
+          derived.add(visible -> renamed(parsed.reference(), parsed.renamed(), visible));
         }
         readParen(tokens, reserved, i + 1, end, skip, parenthesized);
       }
@@ -1578,6 +1590,12 @@ public record Context(
       return null;
     }
     var parsed = reference(tokens, reserved, j, end, tableTokens);
+    if (parsed != null && parsed.renamed() != null && word(tokens, introducer, "INTO")) {
+      // An INSERT's list names the columns it fills, not new names of the table's.
+      var ref = parsed.reference();
+      var target = new Reference(ref.schema(), ref.name(), ref.alias());
+      parsed = new Parsed(target, parsed.end(), parsed.hidesColumns(), null);
+    }
     if (parsed != null) {
       found.add(parsed.reference());
       spans.add(new Span(introducer, j, parsed.end(), parsed.hidesColumns()));
