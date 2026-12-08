@@ -167,7 +167,7 @@ final class ConsoleEditor {
       return;
     }
     var markers = new ArrayList<CodeEditor.Marker>(statements.size());
-    var folds = new ArrayList<El.Fold>();
+    var spans = new ArrayList<Lines>();
     int counted = 0; // lines are counted on from the statement before, which comes earlier
     int line = 0;
     for (var stmt : statements) {
@@ -177,13 +177,32 @@ final class ConsoleEditor {
       counted = Math.max(counted, stmt.start());
       int firstLine = line;
       int lastLine = firstLine + lines(tab.text, stmt.start(), stmt.end() - 1);
-      if (lastLine > firstLine) {
-        folds.add(new El.Fold(firstLine, lastLine));
-      }
+      spans.add(new Lines(firstLine, lastLine));
     }
     tab.editor.markup(STATEMENTS_LAYER, tab.text, markers);
-    tab.editor.foldRanges(folds);
+    tab.editor.foldRanges(folds(spans));
   }
+
+  /**
+   * The folds of the statements that span these lines, in order: each of more than one line, up to
+   * the line before its last where the next statement begins on that line, so that folding it
+   * does not hide that statement and its marker.
+   */
+  static List<El.Fold> folds(List<Lines> spans) {
+    var folds = new ArrayList<El.Fold>();
+    for (int k = 0; k < spans.size(); k++) {
+      var span = spans.get(k);
+      boolean shared = k + 1 < spans.size() && spans.get(k + 1).first() == span.last();
+      int last = shared ? span.last() - 1 : span.last();
+      if (last > span.first()) {
+        folds.add(new El.Fold(span.first(), last));
+      }
+    }
+    return folds;
+  }
+
+  /** The first and last line of a statement, from 0. */
+  record Lines(int first, int last) {}
 
   /** A statement's gutter marker: to run it, or its last outcome, to run it again. */
   private static CodeEditor.Marker marker(int start, Ran ran, Runnable runIt) {
@@ -199,11 +218,13 @@ final class ConsoleEditor {
   }
 
   /** The line breaks in {@code text} from {@code from} to before {@code to}. */
-  private static int lines(String text, int from, int to) {
+  // As the editor breaks lines: at a line feed, and at a carriage return without one after it.
+  static int lines(String text, int from, int to) {
     int line = 0;
     int limit = Math.min(to, text.length());
     for (int i = from; i < limit; i++) {
-      if (text.charAt(i) == '\n') {
+      char c = text.charAt(i);
+      if (c == '\n' || (c == '\r' && (i + 1 == text.length() || text.charAt(i + 1) != '\n'))) {
         line++;
       }
     }

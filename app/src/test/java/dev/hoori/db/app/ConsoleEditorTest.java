@@ -1802,6 +1802,27 @@ class ConsoleEditorTest {
   }
 
   @Test
+  void aFoldEndsBeforeTheLineTheNextStatementBeginsOn() {
+    // "SELECT 1\nFROM a; SELECT 2\nFROM b;": the first statement keeps its last line open.
+    assertEquals(
+        List.of(new El.Fold(1, 2)),
+        ConsoleEditor.folds(List.of(new ConsoleEditor.Lines(0, 1), new ConsoleEditor.Lines(1, 2))));
+    assertEquals(
+        List.of(new El.Fold(0, 2), new El.Fold(3, 4)),
+        ConsoleEditor.folds(List.of(
+            new ConsoleEditor.Lines(0, 3),
+            new ConsoleEditor.Lines(3, 4),
+            new ConsoleEditor.Lines(5, 5))));
+  }
+
+  @Test
+  void linesBreakAsTheEditorBreaksThem() {
+    var text = "SELECT 1\r\n+ 1;\rSELECT 2;\n";
+    assertEquals(2, ConsoleEditor.lines(text, 0, text.indexOf("SELECT 2")));
+    assertEquals(0, ConsoleEditor.lines(text, 0, text.indexOf('\n')));
+  }
+
+  @Test
   void liveChecksStatementFoldingNavigationAndCommentToggleWorkInConsole() throws Exception {
     var app = console.console(SHOP);
     // 1. Live warning on UPDATE without WHERE before running, cleared once WHERE is added.
