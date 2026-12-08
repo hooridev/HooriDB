@@ -112,11 +112,18 @@ class ConsoleTest {
     var wide = c.tree("wide");
     assertTrue(wide.contains("role=button label=\"History\""), wide);
     assertFalse(wide.contains("label=\"More\""), wide);
-    c.run(
-        app,
-        "size 640 760\nframe\nframe\nadvance 1\nframe\n"
-            + "press role=button label=\"More\" in #console-actions\n"
-            + "frame\nadvance 1\nframe\nsnap narrow\n");
+    c.run(app, """
+        size 640 760
+        frame
+        frame
+        advance 1
+        frame
+        press role=button label="More" in #console-actions
+        frame
+        advance 1
+        frame
+        snap narrow
+        """);
     var narrow = c.tree("narrow");
     assertTrue(narrow.contains("role=menuitem label=\"History\""), narrow);
     assertFalse(narrow.contains("role=button label=\"History\""), narrow);

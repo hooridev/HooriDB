@@ -2286,11 +2286,18 @@ class TableTabTest {
     var wide = c.tree("wide");
     assertTrue(wide.contains("role=button label=\"Refresh\""), wide);
     assertFalse(wide.contains("label=\"More\""), wide);
-    c.run(
-        app,
-        "size 760 760\nframe\nframe\nadvance 1\nframe\n"
-            + "press role=button label=\"More\" in #table-actions\n"
-            + "frame\nadvance 1\nframe\nsnap narrow\n");
+    c.run(app, """
+        size 760 760
+        frame
+        frame
+        advance 1
+        frame
+        press role=button label="More" in #table-actions
+        frame
+        advance 1
+        frame
+        snap narrow
+        """);
     var narrow = c.tree("narrow");
     assertTrue(narrow.contains("role=menuitem label=\"Refresh\""), narrow);
     assertFalse(narrow.contains("role=button label=\"Refresh\""), narrow);
