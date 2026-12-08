@@ -497,7 +497,7 @@ class ContextTest {
     var group = at(
         "SELECT * FROM (SELECT 1 AS id) v CROSS JOIN (orders o CROSS JOIN LATERAL (SELECT v.|) q)",
         POSTGRESQL);
-    assertEquals(List.of(derived("v", null)), group.tables());
+    assertEquals(List.of(derived("v", null), ref(null, "orders", "o")), group.tables());
     // Only the caret's arm of the outer scope is read.
     var arm = at(
         "SELECT * FROM (SELECT 1 AS id) v, LATERAL (SELECT * FROM (SELECT 2 AS bogus) v"
@@ -513,6 +513,51 @@ class ContextTest {
     var values =
         at("SELECT * FROM orders o CROSS JOIN LATERAL (VALUES (i|d)) AS v(id)", POSTGRESQL);
     assertEquals(List.of(ref(null, "orders", "o")), values.tables());
+  }
+
+  @Test
+  void aJoinGroupWithoutAnAliasNamesTablesOfItsScope() {
+    // Its first table, also to a subquery within or after the group.
+    assertEquals(
+        List.of(ref(null, "orders", "o"), ref(null, "items", "i")),
+        at("SELECT o.| FROM (orders o CROSS JOIN items i)", POSTGRESQL).tables());
+    assertEquals(
+        List.of(ref(null, "orders", "o")),
+        at("SELECT * FROM (orders o CROSS JOIN LATERAL (SELECT o.| AS n) q)", POSTGRESQL)
+            .tables());
+    assertEquals(
+        List.of(ref(null, "orders", "o"), ref(null, "items", "i")),
+        at("SELECT * FROM (orders o CROSS JOIN items i) WHERE EXISTS (SELECT o.|)", POSTGRESQL)
+            .tables());
+    // A derived table that opens the group gives its columns, also to a LATERAL beside it.
+    var first = at("SELECT v.| FROM ((SELECT 1 AS id) v CROSS JOIN orders o)", POSTGRESQL);
+    assertEquals(List.of(derived("v", null), ref(null, "orders", "o")), first.tables());
+    assertEquals(
+        List.of("id"),
+        first.virtual(derived("v", null), String::equals).orElseThrow().columns());
+    var lateral = at(
+        "SELECT * FROM ((SELECT 1 AS id) v CROSS JOIN LATERAL (SELECT v.|id AS n) q) w",
+        POSTGRESQL);
+    assertEquals(
+        List.of("id"),
+        lateral.virtual(derived("v", null), String::equals).orElseThrow().columns());
+    // An alias hides them outside its group alone, also one of a group around them.
+    var inside =
+        at("SELECT * FROM ((SELECT 1 AS id) v JOIN orders o ON o.id = v.|) AS w", POSTGRESQL);
+    assertEquals(
+        List.of("id"),
+        inside.virtual(derived("v", null), String::equals).orElseThrow().columns());
+    var hidden = at(
+        "SELECT * FROM ((orders o CROSS JOIN items i) AS g CROSS JOIN users u) WHERE o.|",
+        POSTGRESQL);
+    assertFalse(
+        hidden.tables().contains(ref(null, "orders", "o")), hidden.tables().toString());
+    assertTrue(hidden.parenthesized().contains(ref(null, "orders", "o")));
+    var nested = at(
+        "SELECT o.| FROM (customers c JOIN (orders o JOIN items i ON true) ON true) AS g",
+        POSTGRESQL);
+    assertFalse(
+        nested.tables().contains(ref(null, "orders", "o")), nested.tables().toString());
   }
 
   @Test
@@ -1412,22 +1457,23 @@ class ContextTest {
                 POSTGRESQL)
             .left());
 
-    // A parenthesized join without an alias keeps the tables its JOINs name.
+    // A parenthesized join without an alias keeps its tables.
     var unaliased =
         at("SELECT * FROM (orders o JOIN customers c ON c.id = o.customer_id) JOIN |", POSTGRESQL);
     assertEquals(Asked.JOIN, unaliased.asked());
-    assertEquals(List.of(ref(null, "customers", "c")), unaliased.left());
+    assertEquals(List.of(ref(null, "orders", "o"), ref(null, "customers", "c")), unaliased.left());
 
     // Inside a group, its own tables alone: the ON there cannot see those before the group.
     var insideOn = at(
         "SELECT * FROM orders o JOIN (categories ca JOIN order_items oi ON |) AS j ON true",
         POSTGRESQL);
     assertEquals(Asked.ON, insideOn.asked());
-    assertEquals(List.of(ref(null, "order_items", "oi")), insideOn.left());
+    assertEquals(
+        List.of(ref(null, "categories", "ca"), ref(null, "order_items", "oi")), insideOn.left());
   }
 
   @Test
-  void parenthesizedFromItemsKeepGroupAliasesAndFirstTablesOutOfTables() {
+  void parenthesizedFromItemsKeepGroupAliasesAndTheTablesTheyHideOutOfTables() {
     var groupAlias = at(
         "SELECT * FROM (orders io JOIN customers ic ON ic.id = io.customer_id) AS c"
             + " JOIN orders o ON o.customer_id = c.id JOIN cu|",
@@ -1445,27 +1491,37 @@ class ContextTest {
                 POSTGRESQL)
             .parenthesized());
 
-    // First table right after "(" with or without an alias.
+    // Without an alias, the table right after "(" is one of the scope's, with or without its own.
     var unaliasedGroup =
         at("SELECT * FROM (orders o JOIN customers c ON c.id = o.customer_id) JOIN |", POSTGRESQL);
-    assertEquals(List.of(ref(null, "customers", "c")), unaliasedGroup.tables());
-    assertEquals(List.of(ref(null, "orders", "o")), unaliasedGroup.parenthesized());
     assertEquals(
-        List.of(ref(null, "orders", null)),
+        List.of(ref(null, "orders", "o"), ref(null, "customers", "c")), unaliasedGroup.tables());
+    assertEquals(List.of(), unaliasedGroup.parenthesized());
+    assertEquals(
+        List.of(ref(null, "orders", null), ref(null, "customers", null)),
         at(
                 "SELECT * FROM (orders JOIN customers ON customers.id = orders.customer_id) JOIN |",
                 POSTGRESQL)
-            .parenthesized());
+            .tables());
 
-    // MySQL's UPDATE ( and a group's own comma list.
+    // MySQL's UPDATE ( and a group's own comma list, in the order they are named.
+    var update =
+        at("UPDATE (orders o JOIN customers c ON c.id = o.customer_id) JOIN | SET x = 1", MYSQL);
+    assertTrue(
+        update.tables().contains(ref(null, "orders", "o")), update.tables().toString());
+    assertEquals(List.of(), update.parenthesized());
+    var list =
+        at("SELECT * FROM customers c LEFT JOIN (categories ca, orders o) ON true JOIN |", MYSQL);
     assertEquals(
-        List.of(ref(null, "orders", "o")),
-        at("UPDATE (orders o JOIN customers c ON c.id = o.customer_id) JOIN | SET x = 1", MYSQL)
-            .parenthesized());
+        List.of(
+            ref(null, "customers", "c"), ref(null, "categories", "ca"), ref(null, "orders", "o")),
+        list.tables());
+    assertEquals(List.of(), list.parenthesized());
+    // A JOIN within the group's list joins the item after its last comma alone.
     assertEquals(
-        List.of(ref(null, "orders", "o"), ref(null, "categories", "ca")),
-        at("SELECT * FROM customers c LEFT JOIN (categories ca, orders o) ON true JOIN |", MYSQL)
-            .parenthesized());
+        List.of(ref(null, "categories", "ca"), ref(null, "order_items", "oi")),
+        at("SELECT * FROM (orders o, categories ca JOIN order_items oi ON |)", MYSQL)
+            .left());
 
     // Nested parentheses, JOIN (, and a parenthesized FROM-list item after a comma.
     assertEquals(
@@ -1573,12 +1629,13 @@ class ContextTest {
         Asked.JOIN,
         at("SELECT * FROM a JOIN b ON true, lock l JOIN |lock USING (id)", MYSQL)
             .asked());
+    // MySQL reserves lock, which is then no alias that hides the group's tables.
     assertEquals(
-        List.of(ref(null, "orders", "o")),
+        List.of(ref(null, "orders", "o"), ref(null, "customers", "c")),
         at(
                 "SELECT * FROM (orders o JOIN customers c ON c.id = o.customer_id) AS lock JOIN |",
                 MYSQL)
-            .parenthesized());
+            .tables());
   }
 
   @Test
