@@ -184,6 +184,26 @@ class TableTabTest {
     return app.state().tables(null).getFirst();
   }
 
+  /** The tooltip of the tab with the label, hovered. */
+  String tabTip(App<State> app, String label) throws Exception {
+    c.run(app, "move role=tab label=\"" + label + "\"\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
+    return line(c.tree("tip"), "role=tooltip");
+  }
+
+  /**
+   * A hovered tab names its connection and where in it its table or console is, which a title of
+   * the table's name alone does not.
+   */
+  @Test
+  void aHoveredTabNamesItsConnectionAndWhereItIs() throws Exception {
+    var app = shop();
+    c.run(app, open("orders") + SETTLE + table("orders") + SETTLE);
+    assertTrue(tabTip(app, "orders").contains("\"shop-prod · shop.public.orders\""), c.tree("tip"));
+
+    c.run(app, menu("shop-prod", "New console") + SETTLE);
+    assertTrue(tabTip(app, "shop-prod: shop").contains("\"shop-prod · shop\""), c.tree("tip"));
+  }
+
   @Test
   void openingATableShowsLoadingCellsThenItsRows() throws Exception {
     var app = shop();
@@ -1635,6 +1655,45 @@ class TableTabTest {
   }
 
   @Test
+  void aMomentsTooltipShowsItAsTheServerGaveIt() {
+    assertEquals(
+        "As the server gave it: 2026-11-14 10:59:32+00",
+        Cells.served(OffsetDateTime.of(2026, 11, 14, 10, 59, 32, 0, ZoneOffset.UTC)));
+    assertEquals(
+        "As the server gave it: 2026-07-14 15:59:32.5+05",
+        Cells.served(
+            OffsetDateTime.of(2026, 7, 14, 15, 59, 32, 500_000_000, ZoneOffset.ofHours(5))));
+    assertEquals(
+        "As the server gave it: 2026-07-14 06:59:32-03:30",
+        Cells.served(
+            OffsetDateTime.of(2026, 7, 14, 6, 59, 32, 0, ZoneOffset.ofHoursMinutes(-3, -30))));
+    // Before 1893 Berlin's offset has seconds.
+    assertEquals(
+        "As the server gave it: 1800-01-01 00:53:28+00:53:28",
+        Cells.served(OffsetDateTime.of(
+            1800, 1, 1, 0, 53, 28, 0, ZoneOffset.ofHoursMinutesSeconds(0, 53, 28))));
+    // A time without a zone is as the server gave it already.
+    assertNull(Cells.served(LocalDateTime.of(2026, 7, 14, 10, 59, 32)));
+    assertNull(Cells.served(null));
+  }
+
+  @Test
+  void aMomentsCellTellsInItsTooltipHowTheServerGaveIt() throws Exception {
+    var app = shop();
+    servers.rows(ORDERS, 10, OptionalLong.of(10));
+    c.run(
+        app,
+        table("orders") + SETTLE
+            + "move #cell-1-2\nframe\nadvance 1\nframe\nframe\nadvance 1\nframe\nsnap moment\n");
+    String moment = c.tree("moment");
+    assertTrue(cell(moment, 1, 2).contains("\"2026-01-01 10:01:00+01\""), moment);
+    assertTrue(
+        ConnectionsTest.line(moment, "role=tooltip")
+            .contains("As the server gave it: 2026-01-01 09:01:00+00"),
+        moment);
+  }
+
+  @Test
   void aMomentIsCopiedAsItShows() throws Exception {
     var app = shop();
     servers.rows(ORDERS, 10, OptionalLong.of(10));
@@ -2218,8 +2277,7 @@ class TableTabTest {
     assertEquals(atLeast, tab(app).filter.where());
     assertTrue(c.tree("kept").contains("#filters "), c.tree("kept"));
 
-    // Header filters the builder cannot all show (Equals exactly) keep their chips on an empty
-    // Apply.
+    // A header filter the builder cannot show (Equals exactly) keeps its chip on Apply.
     var exact = "{ total: { $gte: 7.0 }, customer: 'Ada' }";
     servers.documents(path + " FILTER " + exact, List.of(doc));
     c.run(
@@ -3583,6 +3641,7 @@ class TableTabTest {
     var joinedWhere = "(id > 0) AND LOWER(\"name\") = LOWER('Ada')";
     servers.values(KINDS, List.of(ada, grace));
     servers.values(KINDS + " WHERE " + orWhere, List.of(ada));
+    servers.values(KINDS + " WHERE (" + orWhere + ") AND " + idWhere, List.of(ada));
     servers.values(KINDS + " WHERE " + flatWhere, List.of(ada));
     servers.values(KINDS + " WHERE " + idWhere, List.of(ada, grace));
     servers.values(KINDS + " WHERE " + handWhere, List.of(ada, grace));
@@ -3668,6 +3727,32 @@ class TableTabTest {
         servers.calls.toString());
     assertFalse(
         c.tree("sql-conditions-applied").contains("#filters "), c.tree("sql-conditions-applied"));
+
+    // 1b. A header filter joins the builder's OR clause, which stays in the builder beside it and
+    // in the field once the header filter is removed.
+    c.run(
+        app,
+        openFilter(0)
+            + "type \"1\"\nframe\npress #to\nframe\ntype \"10\"\nframe\nkey Enter\nframe\n"
+            + "advance 1\nframe\n"
+            + SETTLE
+            + "press #conditions\nframe\nadvance 1\nframe\nsnap sql-or-beside-header\n"
+            + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
+    assertEquals("(" + orWhere + ") AND " + idWhere, tab(app).filter.where());
+    String beside = c.tree("sql-or-beside-header");
+    assertTrue(beside.contains("#from-0 "), beside);
+    assertTrue(beside.contains("#clause-1-1 "), beside);
+    c.run(
+        app,
+        "press role=button label=\"Remove id 1 – 10\"\nframe\nadvance 1\nframe\n"
+            + SETTLE
+            + "press #conditions\nframe\nadvance 1\nframe\nsnap sql-or-kept\n"
+            + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
+    assertEquals(orWhere, tab(app).filter.where());
+    String orKept = c.tree("sql-or-kept");
+    assertTrue(orKept.contains("#clause-1 "), orKept);
+    assertFalse(orKept.contains("#clause-1-1 "), orKept);
+    assertFalse(line(orKept, "role=radio label=\"OR\"").contains("checked=false"), orKept);
 
     // 2. Reopening shows the saved nested tree; replacing with a flat AND syncs header chips.
     c.run(app, """
@@ -3871,6 +3956,9 @@ class TableTabTest {
         + " { customer: { $not: /^Grace\\z/i }, address: { $exists: true } } ] }";
     servers.documents(path, List.of(d1, d2));
     servers.documents(path + " FILTER " + expectedFilter, List.of(d1));
+    var orAndCustomer =
+        "{ $and: [ " + expectedFilter + ", { customer: { $regex: 'Ada', $options: 'i' } } ] }";
+    servers.documents(path + " FILTER " + orAndCustomer, List.of(d1));
 
     var app = c.app(DocumentConsoleTest.DOCS);
     c.ready(app, DocumentConsoleTest.DOCS);
@@ -3973,6 +4061,27 @@ class TableTabTest {
     assertFalse(
         c.tree("mongo-conditions-applied").contains("#filters "),
         c.tree("mongo-conditions-applied"));
+
+    // 1b. A header filter joins the builder's $or, which stays once the header filter goes.
+    c.run(
+        app,
+        openFilter(1)
+            + "type \"Ada\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n"
+            + SETTLE
+            + "press #conditions\nframe\nadvance 1\nframe\nsnap mongo-or-beside-header\n"
+            + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
+    assertEquals(orAndCustomer, tab(app).filter.where());
+    String mongoBeside = c.tree("mongo-or-beside-header");
+    assertTrue(line(mongoBeside, "#field-0 ").contains("label=\"customer\""), mongoBeside);
+    assertTrue(mongoBeside.contains("#clause-1-1 "), mongoBeside);
+    c.run(
+        app,
+        "press role=button label=\"Remove customer contains Ada\"\nframe\nadvance 1\nframe\n"
+            + SETTLE
+            + "press #conditions\nframe\nadvance 1\nframe\nsnap mongo-or-kept\n"
+            + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
+    assertEquals(expectedFilter, tab(app).filter.where());
+    assertTrue(c.tree("mongo-or-kept").contains("#clause-1 "), c.tree("mongo-or-kept"));
 
     // 2. Invalid ObjectId value in builder shows the same Filter refused callout unsent.
     int beforeInvalid = servers.calls.size();

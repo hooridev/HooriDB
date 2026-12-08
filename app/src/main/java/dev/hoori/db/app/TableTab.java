@@ -48,12 +48,14 @@ import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentEdit;
 import dev.hoori.db.core.document.DocumentFilters;
+import dev.hoori.db.core.document.DocumentSession;
 import dev.hoori.db.core.document.DocumentSession.SampledPath;
 import dev.hoori.db.core.document.Shell;
 import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.query.QueryException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -72,8 +74,10 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.LongPredicate;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /**
  * A table's rows in a tab. They are read in pages, on the lane of the table's connection, as the
@@ -248,9 +252,12 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   /** One column of a header filter, by name, so its funnel and chip follow the applied filter. */
   record HeaderFilter(String column, DataGrid.Filter.Spec spec) {}
 
-  /** What the WHERE/Filter text is made of: header filters, the builder's clause, hand-written. */
-  private record Made(List<HeaderFilter> headers, ConditionBuilder.Clause builder, String manual) {
-    static final Made NONE = new Made(List.of(), ConditionsDialog.EMPTY, "");
+  /**
+   * What the WHERE/Filter text is made of: hand-written text, the builder's clause beyond the header
+   * filters, and the header filters, joined with AND.
+   */
+  private record Made(List<HeaderFilter> headers, ConditionsDialog.Rest rest, String manual) {
+    static final Made NONE = new Made(List.of(), ConditionsDialog.Rest.NONE, "");
   }
 
   /**
@@ -963,13 +970,21 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     var keptSort = !sorted.isEmpty() && next.order().equals(orderText(profile.provider(), sorted))
         ? sorted
         : List.<Sort>of();
-    boolean keepFilters =
-        (!headerFilters.isEmpty() || !conditions.applied.conditions().isEmpty())
-            && next.where().equals(filter.where());
-    var keptFilters = keepFilters ? headerFilters : List.<HeaderFilter>of();
-    var keptConditions = keepFilters ? conditions.applied : ConditionsDialog.EMPTY;
-    var keptManual = keepFilters ? manualWhere : "";
-    apply(s, next, keptSort, new Made(keptFilters, keptConditions, keptManual), false, false);
+    apply(s, next, keptSort, owned() ? applied() : Made.NONE, false, false);
+  }
+
+  /**
+   * Whether the field holds the applied text that header filters or the builder made, and every
+   * header filter's column is there to show its mark, as {@link #activeFilters} asks.
+   */
+  private boolean owned() {
+    return (!headerFilters.isEmpty() || !conditions.rest.isEmpty())
+        && where.text.strip().equals(filter.where())
+        && headerFilters.stream().allMatch(f -> columnIndex(f.column()) >= 0);
+  }
+
+  private Made applied() {
+    return new Made(headerFilters, conditions.rest, manualWhere);
   }
 
   /** Applies a WHERE clause from foreign key navigation, keeping the applied ORDER BY. */
@@ -1055,13 +1070,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       nextSorted.add(new Sort(columns.get(key.column()).name(), key.descending()));
     }
     var next = new Rows.Filter(filter.where(), orderText(profile.provider(), nextSorted));
-    apply(
-        s,
-        next,
-        List.copyOf(nextSorted),
-        new Made(headerFilters, conditions.applied, manualWhere),
-        false,
-        true);
+    apply(s, next, List.copyOf(nextSorted), applied(), false, true);
   }
 
   /**
@@ -1081,28 +1090,23 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       incoming.add(new HeaderFilter(columns.get(f.column()).name(), f.spec()));
     }
     // The marks show only while the field holds the applied text (activeFilters), so a field
-    // edited by hand is new hand-written text, to which every filter the grid gives is joined.
-    var marked = !headerFilters.isEmpty() && where.text.strip().equals(filter.where());
-    String base = marked ? manualWhere : where.text.strip();
+    // edited by hand is new hand-written text, to which every filter the grid gives is joined;
+    // else the builder's clause beyond the header filters stays beside them.
+    boolean owned = owned();
+    String base = owned ? manualWhere : where.text.strip();
+    var rest = owned ? conditions.rest : ConditionsDialog.Rest.NONE;
     List<HeaderFilter> nextFilters = List.copyOf(incoming);
     String clause;
     try {
-      clause = whereText(profile.provider(), base, nextList, s.zone);
+      clause = whereText(profile.provider(), base, rest.condition(), nextFilters, s.zone);
     } catch (QueryException e) {
       refused = e.detail();
       unapplied = null;
       return;
     }
-    var nextConditions = ConditionsDialog.fromHeaderFilters(
-        nextFilters, profile.provider(), name -> fieldByName(name, profile.provider()));
     var next = new Rows.Filter(clause, filter.order());
-    apply(
-        s,
-        next,
-        sorted,
-        new Made(nextFilters, nextConditions, nextFilters.isEmpty() ? "" : base),
-        true,
-        false);
+    boolean none = nextFilters.isEmpty() && rest.isEmpty();
+    apply(s, next, sorted, new Made(nextFilters, rest, none ? "" : base), true, false);
   }
 
   /** Opens the condition builder dialog, starting a background sample of nested paths on MongoDB. */
@@ -1113,9 +1117,12 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     where.completion.close();
     order.completion.close();
-    boolean hasApplied =
-        !conditions.applied.conditions().isEmpty() && where.text.strip().equals(filter.where());
-    conditions.start(hasApplied);
+    var provider = profile.provider();
+    conditions.start(
+        owned()
+            ? ConditionsDialog.shown(
+                conditions.rest.clause(), headerFilters, provider, n -> fieldByName(n, provider))
+            : ConditionsDialog.EMPTY);
     if (Language.of(profile.provider()).documents()) {
       readPaths(s);
     }
@@ -1218,38 +1225,45 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     var kitFields = ConditionsDialog.kitFields(provider, available);
     var applicable = ConditionBuilder.applicable(conditions.draft, kitFields);
-    boolean replace =
-        !conditions.applied.conditions().isEmpty() && where.text.strip().equals(filter.where());
-    String base = replace ? manualWhere : where.text.strip();
-    boolean empty = applicable.conditions().isEmpty();
-    if (empty && !replace) {
+    boolean owned = owned();
+    if (conditions.draft.conditions().isEmpty() && !owned) {
       return; // the builder adds nothing and owns nothing in the field
     }
+    String base = owned ? manualWhere : where.text.strip();
+    Function<String, Field> fieldOfName = name -> fieldByName(name, provider);
+    // Header filters the builder could not show stay as they are, beside what it gives.
+    var kept = owned
+        ? headerFilters.stream()
+            .filter(f -> ConditionsDialog.comparison(f, provider, fieldOfName) == null)
+            .toList()
+        : List.<HeaderFilter>of();
+    boolean ofDocuments = Language.of(provider).documents();
+    var split = ConditionsDialog.split(
+        conditions.draft,
+        applicable,
+        kept.stream().map(HeaderFilter::column).collect(Collectors.toSet()),
+        name -> filterable(name, ofDocuments),
+        fieldOfName);
+    var byName = HashMap.<String, Field>newHashMap(available.size());
+    for (var f : available) {
+      byName.putIfAbsent(f.name(), f);
+    }
+    var rest = new ConditionsDialog.Rest(
+        split.rest(),
+        ConditionsDialog.toCore(ConditionBuilder.applicable(split.rest(), kitFields), byName));
+    var headers = new ArrayList<>(split.headers());
+    headers.addAll(kept);
     String clause;
     try {
-      if (empty) {
-        clause = base;
-      } else {
-        var byName = HashMap.<String, Field>newHashMap(available.size());
-        for (var f : available) {
-          byName.putIfAbsent(f.name(), f);
-        }
-        clause = whereText(provider, base, ConditionsDialog.toCore(applicable, byName), s.zone);
-      }
+      clause = whereText(provider, base, rest.condition(), headers, s.zone);
     } catch (QueryException e) {
       refused = e.detail();
       unapplied = null;
       return;
     }
-    boolean ofDocuments = Language.of(provider).documents();
-    var nextFilters = empty
-        ? List.<HeaderFilter>of()
-        : ConditionsDialog.toHeaderFilters(
-            applicable, name -> filterable(name, ofDocuments), name -> fieldByName(name, provider));
-    var nextApplied = empty ? ConditionsDialog.EMPTY : conditions.draft;
-    var nextManual = empty ? "" : base;
+    boolean none = headers.isEmpty() && rest.isEmpty();
     var next = new Rows.Filter(clause, filter.order());
-    apply(s, next, sorted, new Made(nextFilters, nextApplied, nextManual), true, false);
+    apply(s, next, sorted, new Made(List.copyOf(headers), rest, none ? "" : base), true, false);
   }
 
   private void apply(
@@ -1322,18 +1336,24 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
 
   private void made(Made made) {
     headerFilters = made.headers();
-    conditions.applied = made.builder();
+    conditions.rest = made.rest();
     manualWhere = made.manual();
   }
 
+  /** The text of {@code condition} and the header filters joined with AND onto {@code base}. */
   private String whereText(
-      Provider provider, String base, List<DataGrid.Filter> filters, ZoneId zone)
+      Provider provider, String base, Condition condition, List<HeaderFilter> headers, ZoneId zone)
       throws QueryException {
-    var core = new ArrayList<ColumnFilter>(filters.size());
-    for (var f : filters) {
-      core.add(new ColumnFilter(fieldOf(f.column(), provider), specOf(f.spec())));
+    var all = new ArrayList<Condition>(headers.size() + 1);
+    if (condition instanceof Condition.Group(boolean any, var children) && !any) {
+      all.addAll(children);
+    } else {
+      all.add(condition);
     }
-    return whereText(provider, base, Condition.Group.and(core), zone);
+    for (var f : headers) {
+      all.add(new ColumnFilter(fieldByName(f.column(), provider), specOf(f.spec())));
+    }
+    return whereText(provider, base, Condition.Group.and(all), zone);
   }
 
   private String whereText(Provider provider, String base, Condition condition, ZoneId zone)
@@ -1855,7 +1875,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
             .key("document-tab-problem"));
   }
 
-  /** The toolbar's actions: how documents show, document edits, Open in console, and Refresh. */
+  /**
+   * The toolbar's actions: how documents show, document edits, Explain, Open in console, and
+   * Refresh.
+   */
   private List<El> actions(State s, boolean connected, boolean ofDocuments) {
     Theme t = Theme.CURRENT.get();
     var actions = new ArrayList<El>();
@@ -1871,7 +1894,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       actions.add(toolbarDivider(t));
     }
     var buttons = row().gap(t.space().xs()).align(Style.Align.CENTER);
-    if (!ofDocuments) {
+    if (ofDocuments) {
+      buttons.child(
+          Button.icon(GHOST, Symbol.FLASH, "Explain", connected ? () -> explainInConsole(s) : null)
+              .key("explain"));
+    } else {
       buttons.child(exportMenu(s));
     }
     buttons
@@ -1931,9 +1958,19 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       return;
     }
     var text = Language.of(profile.provider()).documents()
-        ? documentStatement()
+        ? documentStatement(parsed().sort())
         : sqlStatement(profile.provider());
     s.openInConsole(id, group, table.container().database().name(), text);
+  }
+
+  /** Explain: the plan of the applied Filter and Sort, in a console of its own. */
+  private void explainInConsole(State s) {
+    var group = s.tabs.groupOf(this);
+    if (s.profile(id) != null && group != null) {
+      // In the order the tab reads its pages in, whose plan it is.
+      var statement = documentStatement(DocumentSession.effectiveSort(parsed().sort()));
+      s.explainInConsole(id, group, table.container().database().name(), statement);
+    }
   }
 
   private String sqlStatement(Provider provider) {
@@ -1951,21 +1988,26 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     return sql.toString();
   }
 
-  private String documentStatement() {
-    Servers.Documents.Parsed parsed;
+  // The applied Filter and Sort, read.
+  private Servers.Documents.Parsed parsed() {
     try {
-      parsed = Servers.Documents.parse(filter);
+      return Servers.Documents.parse(filter);
     } catch (QueryException e) { // the applied filter passed check() before it was applied
       throw new IllegalStateException("Applied filter did not parse", e);
     }
+  }
+
+  // The find of the applied Filter, in the order given.
+  private String documentStatement(Document sort) {
     var statement =
         new StringBuilder("db.getCollection(").append(Shell.quote(table.name())).append(").find(");
-    if (!parsed.filter().isEmpty()) {
-      statement.append(Shell.pretty(parsed.filter()));
+    var applied = parsed().filter();
+    if (!applied.isEmpty()) {
+      statement.append(Shell.pretty(applied));
     }
     statement.append(')');
-    if (!parsed.sort().isEmpty()) {
-      statement.append(".sort(").append(Shell.pretty(parsed.sort())).append(')');
+    if (!sort.isEmpty()) {
+      statement.append(".sort(").append(Shell.pretty(sort)).append(')');
     }
     return statement.toString();
   }
@@ -3082,10 +3124,12 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   @Override
   public void applyCommitted(Map<Integer, Map<Integer, Object>> applied, boolean reload) {
     whole = null;
+    // A moment as well, which the server gives with an offset of its own.
     reread = reload
         || applied.entrySet().stream().anyMatch(e -> {
           var original = originals.get(e.getKey());
-          return original != null && changesKey(original, e.getValue());
+          return original != null && changesKey(original, e.getValue())
+              || e.getValue().values().stream().anyMatch(OffsetDateTime.class::isInstance);
         });
     if (reread) {
       return; // read anew once settled, as the server holds them

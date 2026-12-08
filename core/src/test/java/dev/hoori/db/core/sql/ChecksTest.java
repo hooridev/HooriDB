@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 /** Live SQL checks: unclosed literals, unmatched parens, unbounded writes and unknown columns. */
@@ -114,5 +115,27 @@ class ChecksTest {
             "WITH orders AS (SELECT 1 AS cte_col) SELECT o.cte_col FROM orders o",
             POSTGRESQL,
             ref -> List.of("id")));
+  }
+
+  @Test
+  void checksColumnsAfterSchemaAndTableAndNotTablesOrDerivedNames() {
+    Function<Context.Reference, List<String>> columns =
+        ref -> ref.name().equals("orders") ? List.of("id", "total") : null;
+    // A column after its schema and table, which the statement names so.
+    var qualified = "SELECT public.orders.missing_col, public.orders.id FROM public.orders";
+    var found = Checks.check(qualified, POSTGRESQL, columns);
+    assertEquals(1, found.size(), found.toString());
+    assertEquals(
+        "missing_col",
+        qualified.substring(found.getFirst().start(), found.getFirst().end()));
+    // A table after a schema of its name is no column.
+    assertEquals(
+        List.of(), Checks.check("SELECT orders.id FROM orders.orders", POSTGRESQL, columns));
+    // A derived table named like the table does not hide the table behind its alias.
+    var derived = "SELECT o.fake FROM orders o, (SELECT 1 AS fake) orders";
+    found = Checks.check(derived, POSTGRESQL, columns);
+    assertEquals(1, found.size(), found.toString());
+    assertEquals(
+        "fake", derived.substring(found.getFirst().start(), found.getFirst().end()));
   }
 }

@@ -74,6 +74,24 @@ final class Live {
     return profile.id();
   }
 
+  /**
+   * What was read of it and its lanes open, without its password, for a lookup off the app's
+   * thread, which alone reads and adds to the copy.
+   */
+  Live copy() {
+    var copy = new Live(profile);
+    copy.phase = phase;
+    copy.lane = lane;
+    copy.lanes.putAll(lanes);
+    copy.levels.putAll(levels);
+    copy.keys.putAll(keys);
+    copy.indexes.putAll(indexes);
+    copy.paths.putAll(paths);
+    copy.forgotten.putAll(forgotten);
+    copy.forgetting = forgetting;
+    return copy;
+  }
+
   /** Where a connection the user opened is. */
   sealed interface Phase {}
 

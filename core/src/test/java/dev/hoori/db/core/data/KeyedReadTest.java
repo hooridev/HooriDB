@@ -83,6 +83,11 @@ class KeyedReadTest {
   void momentsGoByTheirInstant() {
     var at = OffsetDateTime.of(2024, 1, 2, 3, 4, 5, 0, ZoneOffset.UTC);
     assertEquals(0, KeyedRead.compare(at, at.withOffsetSameInstant(ZoneOffset.UTC)));
+    // Whatever offset each server wrote it in.
+    var written = at.withOffsetSameInstant(ZoneOffset.ofHours(5));
+    assertEquals(0, KeyedRead.compare(at, written));
+    assertTrue(dev.hoori.db.core.sync.Merge.same(at, written));
+    assertTrue(KeyedRead.compare(written, at.plusNanos(1)) < 0);
     assertTrue(KeyedRead.compare(at, at.plusNanos(1)) < 0);
     assertTrue(KeyedRead.compare(false, true) < 0);
   }

@@ -532,7 +532,7 @@ class ViewTabTest {
     c.run(app, "frame\npress #definition\nframe\n");
     tab.editor.select(ordersAt, ordersAt);
     app.invalidate();
-    c.run(app, "frame\nkey Q control\nframe\nadvance 1\nframe\nsnap view-doc\n");
+    c.run(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap view-doc\n");
     var doc = c.tree("view-doc");
     assertTrue(doc.contains("#documentation"), doc);
     assertTrue(doc.contains("Table public.orders"), doc);

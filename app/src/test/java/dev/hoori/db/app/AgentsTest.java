@@ -120,6 +120,17 @@ class AgentsTest {
     return app;
   }
 
+  // Ends the app before JUnit deletes the test's folder, which it writes into: a save that ended
+  // can start the next one in the frame that takes its result, after a script's last await.
+  private static void exit(App<State> app, Path out) throws IOException {
+    Script.run("window main\n" + ConsoleTransactions.EXIT, app, out);
+    for (int round = 0; round < 5 && !app.windows().all().isEmpty(); round++) {
+      Script.run("await\nframe\n", app, out);
+    }
+    assertTrue(app.windows().all().isEmpty(), "Exit ends the app");
+    Script.run("await\n", app, out);
+  }
+
   @Test
   void claudeCommandAddsGloballyAndReachesWindowsFromWsl(@TempDir Path dir) {
     var s = app(dir).state();
@@ -406,6 +417,7 @@ class AgentsTest {
     assertFalse(app.state().agents.running());
     assertTrue(app.state().agents.sessions().isEmpty(), "turning server off ended all sessions");
     assertEquals(41234, app.state().settings.mcpPort(), "port is kept when turning off");
+    exit(app, out);
   }
 
   @Test
@@ -424,6 +436,7 @@ class AgentsTest {
     assertEquals(List.of(false, true), binds);
     app.state().choose(app.state().settings.withMcpServer(false));
     Script.run("frame\nawait\nframe\n", app, dir.resolve("out"));
+    exit(app, dir.resolve("out"));
   }
 
   @Test
@@ -468,6 +481,7 @@ class AgentsTest {
     var settingsTree = Files.readString(out.resolve("settings-settings-error.tree.txt"));
     assertTrue(settingsTree.contains("45678"), settingsTree);
     assertTrue(settingsTree.contains("MCP server could not start"), settingsTree);
+    exit(app, out);
   }
 
   @Test
@@ -487,6 +501,8 @@ class AgentsTest {
     assertTrue(unread.state().loadError != null);
     result = json(call2026(unread.state(), "list_connections", "{}")).at("/result");
     assertTrue(result.at("/isError").asBoolean(), result.toString());
+    exit(listed, dir.resolve("out"));
+    exit(unread, dir.resolve("out"));
   }
 
   private static App<State> started(Path config, Path dir) throws IOException {
@@ -513,6 +529,7 @@ class AgentsTest {
     var copy = app.state().profiles.getLast();
     assertEquals(2, app.state().profiles.size());
     assertEquals(AgentAccess.OFF, copy.agentAccess());
+    exit(app, dir.resolve("out"));
   }
 
   @Test
@@ -550,6 +567,7 @@ class AgentsTest {
         AgentAccess.READ_ONLY,
         saved.getFirst().agentAccess(),
         "checking read-only clamped Read and write to Read only");
+    exit(app, out);
   }
 
   @Test
@@ -610,6 +628,7 @@ class AgentsTest {
     assertFalse(
         saved.withAgentAccess(AgentAccess.OFF).agentAutoApprove(),
         "turning agents off turns YOLO off with them");
+    exit(app, dir.resolve("out"));
   }
 
   @Test

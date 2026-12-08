@@ -339,9 +339,11 @@ public final class PostgreSql implements Dialect {
       return TLS.get(tls);
     }
 
+    // A moment as text alone, in the session's zone as the server writes it: pgjdbc writes one it
+    // took in binary in the JVM's zone.
     @Override
     public Map<String, String> properties() {
-      return Map.of();
+      return Map.of("binaryTransferDisable", "TIMESTAMPTZ");
     }
 
     @Override

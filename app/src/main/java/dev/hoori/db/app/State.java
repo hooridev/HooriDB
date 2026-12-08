@@ -1385,13 +1385,22 @@ final class State {
    * Opens a console on the connection and database in the window of these tabs, with the given
    * initial text and the caret at its end.
    */
-  void openConsole(UUID id, TabGroups.Group<Tab> group, String database, String text) {
+  ConsoleTab openConsole(UUID id, TabGroups.Group<Tab> group, String database, String text) {
     var console = ConsoleTab.of(this, id, database);
     console.take(this);
     console.text = text;
     console.editor.select(text.length(), text.length());
     tabs.add(group, group.tabs().size(), console);
     keeping.persist(keeping.consolesKept);
+    return console;
+  }
+
+  /**
+   * A console of its own for a collection's find, on the connection and database, in the window of
+   * these tabs, which explains the find at once.
+   */
+  void explainInConsole(UUID id, TabGroups.Group<Tab> group, String database, String find) {
+    openConsole(id, group, database, find).explain(this);
   }
 
   /**

@@ -1,0 +1,147 @@
+{
+  "stages": [
+    {
+      "$cursor": {
+        "queryPlanner": {
+          "plannerVersion": 1,
+          "namespace": "hoori.orders",
+          "indexFilterSet": false,
+          "parsedQuery": {
+            "customer": {
+              "$eq": 1
+            }
+          },
+          "queryHash": "013B4BF1",
+          "planCacheKey": "E5D337FF",
+          "winningPlan": {
+            "stage": "PROJECTION_SIMPLE",
+            "transformBy": {
+              "total": 1,
+              "_id": 0
+            },
+            "inputStage": {
+              "stage": "FETCH",
+              "inputStage": {
+                "stage": "IXSCAN",
+                "keyPattern": {
+                  "customer": 1
+                },
+                "indexName": "customer_1",
+                "isMultiKey": false,
+                "multiKeyPaths": {
+                  "customer": []
+                },
+                "isUnique": false,
+                "isSparse": false,
+                "isPartial": false,
+                "indexVersion": 2,
+                "direction": "forward",
+                "indexBounds": {
+                  "customer": [
+                    "[1.0, 1.0]"
+                  ]
+                }
+              }
+            }
+          },
+          "rejectedPlans": []
+        },
+        "executionStats": {
+          "executionSuccess": true,
+          "nReturned": 83,
+          "executionTimeMillis": 0,
+          "totalKeysExamined": 83,
+          "totalDocsExamined": 83,
+          "executionStages": {
+            "stage": "PROJECTION_SIMPLE",
+            "nReturned": 83,
+            "executionTimeMillisEstimate": 0,
+            "works": 84,
+            "advanced": 83,
+            "needTime": 0,
+            "needYield": 0,
+            "saveState": 1,
+            "restoreState": 1,
+            "isEOF": 1,
+            "transformBy": {
+              "total": 1,
+              "_id": 0
+            },
+            "inputStage": {
+              "stage": "FETCH",
+              "nReturned": 83,
+              "executionTimeMillisEstimate": 0,
+              "works": 84,
+              "advanced": 83,
+              "needTime": 0,
+              "needYield": 0,
+              "saveState": 1,
+              "restoreState": 1,
+              "isEOF": 1,
+              "docsExamined": 83,
+              "alreadyHasObj": 0,
+              "inputStage": {
+                "stage": "IXSCAN",
+                "nReturned": 83,
+                "executionTimeMillisEstimate": 0,
+                "works": 84,
+                "advanced": 83,
+                "needTime": 0,
+                "needYield": 0,
+                "saveState": 1,
+                "restoreState": 1,
+                "isEOF": 1,
+                "keyPattern": {
+                  "customer": 1
+                },
+                "indexName": "customer_1",
+                "isMultiKey": false,
+                "multiKeyPaths": {
+                  "customer": []
+                },
+                "isUnique": false,
+                "isSparse": false,
+                "isPartial": false,
+                "indexVersion": 2,
+                "direction": "forward",
+                "indexBounds": {
+                  "customer": [
+                    "[1.0, 1.0]"
+                  ]
+                },
+                "keysExamined": 83,
+                "seeks": 1,
+                "dupsTested": 0,
+                "dupsDropped": 0
+              }
+            }
+          }
+        }
+      },
+      "nReturned": 83,
+      "executionTimeMillisEstimate": 0
+    },
+    {
+      "$bucketAuto": {
+        "groupBy": "$total",
+        "buckets": 3,
+        "output": {
+          "count": {
+            "$sum": {
+              "$const": 1
+            }
+          }
+        }
+      },
+      "nReturned": 3,
+      "executionTimeMillisEstimate": 0
+    }
+  ],
+  "serverInfo": {
+    "host": "localhost",
+    "port": 27017,
+    "version": "4.4.30",
+    "gitVersion": "4d7fa6a6260d25c5caa971dce10561690cb79dea"
+  },
+  "ok": 1
+}

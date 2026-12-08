@@ -44,7 +44,7 @@ status line, buttons that scroll a page back or on, or to the first or last row,
 servers, WHERE and ORDER BY fields with completion that narrow and order the rows and count,
 a Conditions… button beside WHERE that opens the kit's condition builder over the table's columns
 (with OR, nested groups and Not equal, translated by the dialect, joined to hand-written text and
-synced with header filters where both express a flat AND),
+to the header filters, which it shows beside its own clause where it can express them),
 sortable and filterable column headers (other than JSON and OTHER, and binary data for filters;
 Shift+press adds a sort column, and header filters with chips above the grid join their conditions
 into WHERE with AND while keeping hand-written text) that write their clauses into WHERE or ORDER
@@ -53,9 +53,12 @@ grid context menu items to follow outgoing and incoming foreign keys from a row 
 the related table's tab filtered to its key values, keeping ORDER BY and asking about pending edits),
 and Open in console to add its SELECT and applied clauses to the end of a console open on its
 database, or to a new console where none is or Settings asks for a new one; tabs move and tear off into
-windows of their own. The columns of a table and of a console's result fit their
+windows of their own, and a tab's tooltip names its connection and the database, schema and
+object it shows. The columns of a table and of a console's result fit their
 first rows once, and a table's fit again where a refresh finds other columns. A moment, a timestamp
-with a time zone, shows and is copied in the computer's time zone, with the offset it has there.
+with a time zone, shows and is copied in the computer's time zone, with the offset it has there,
+and its tooltip shows it as the server gave it, with the offset the server wrote (a table's on
+PostgreSQL in UTC, as core asks for it).
 Control+F in the grid of a table, a collection, a console's result or the statement log opens the
 kit's find bar, which finds a value in the rows read, without filtering them or reading more to
 search, and selects each match in turn, scrolling to it as a user would. Two or more numbers of
@@ -84,8 +87,8 @@ fixes (replacing misspelled qualified columns and adding a missing `WHERE`), inl
 for `INSERT … VALUES` column names and multi-argument function or routine parameters, quick
 documentation on hover or
 Control+Q for a table's kind, schema, columns, foreign keys and indexes, a column's type, table and
-foreign key references, or a cached stored routine (reading what the
-tree lacks for the next hover), Control+B and Control+click on a table, column or routine name to
+foreign key references, or a cached stored routine (looked up off the app's thread, which waits
+for what the tree lacks, read on the tree's connection and kept there), Control+B and Control+click on a table, column or routine name to
 open its table or routine in a tab (or the referenced table where the column is in one outgoing
 foreign key), Control+Alt+L to lay its SQL out, changing only white space, and completions of
 keywords, functions, stored routines (including procedures after `CALL`), dialect cast data types
@@ -160,12 +163,21 @@ sampled in the background (up to depth 3 and 200 paths), sortable and filterable
 `.` and not starting with `$`) that write their sort document into Sort and their typed header
 filters (with chips above the view, joined to hand-written text with `$and`) into Filter, and Open
 in console to add its `db.getCollection(…).find(…)` with the applied Filter and Sort to a console
-as SQL's does. Its console runs statements of the shell without JavaScript (`db.c.find(…)` with
+as SQL's does, and Explain to explain that find, in the order the tab reads it, in a console of its
+own. Its console runs
+statements of the shell without JavaScript (`db.c.find(…)` with
 its cursor's calls, `aggregate`, counts, `distinct`, the writes, indexes, `runCommand`, `use` and
 `show`), shows their documents in
 the same three ways, runs an aggregation up to the stage at the caret (Run to stage, its button,
 Control+Alt+Enter, the Query menu or the palette), its pipeline cut where its tokens place that
-stage, which only reads where the stages cut held `$out` or `$merge`, marks where a statement goes wrong in its own markup layer with its message
+stage, which only reads where the stages cut held `$out` or `$merge`, explains, by Explain or
+Control+Shift+E, the find, aggregate that only reads, count or distinct at the caret with execution
+statistics, without its history or its gutter's outcome, and shows above the reply of any explain,
+as JSON, a line of its winning plan's stages, the indexes read, the keys and documents examined, the
+documents returned and the time, with a collection scan marked (core's `document.PlanSummary`,
+which reads the classic engine's plans, the slot-based engine's `queryPlan`, a sharded plan's and a
+pipeline's stages after its `$cursor` or `$geoNearCursor`, with what a `$lookup` reads), also on a
+read-only connection, marks where a statement goes wrong in its own markup layer with its message
 after its line, puts run and last-outcome markers in the gutter on each statement's first line, lays
 its statements out with
 Control+Alt+L, changing only white space, completes collections, methods, context-scoped operators
@@ -177,9 +189,10 @@ Control+click, and
 asks before an update or delete of every document; it has no transactions. "Server monitor", in a
 connection's menu, the File menu or the palette, opens a tab with the server's sessions, variables,
 status counters and who blocks whom, read on a session of its own at an interval that can be
-changed and paused, and not while the tab is hidden; a session's statement is cancelled and a
-session ended after a question, never the monitor's own, and credentials in other sessions'
-statements are masked. "Run SQL file…", in a connection's and a database's menu, the File menu or
+changed and paused, and not while the tab is hidden, in grids whose typed headers sort and filter
+them (ids and times as numbers), which holds across reads, as the selection does; a session's
+statement is cancelled and a session ended after a question, never the monitor's own, and
+credentials in other sessions' statements are masked. "Run SQL file…", in a connection's and a database's menu, the File menu or
 the palette, runs a file chosen in the system's dialog against a connection of SQL, chosen as a
 query's target is, and a database, on a session of its own: the file is read as it runs, never held
 whole, its comments dropped as they end and a statement at most 16 Mi characters, as UTF-8, and split by the
@@ -725,7 +738,9 @@ start, not fixed in a review round after it:
   row, which keeps it open with nothing to show, and what the read brings shows in the frame after
   the `await` that ends it, without another keystroke; a list with nothing to show and nothing to
   wait for closes. The documentation beside it is made in the background after the tooltip's
-  delay, so a script runs `advance 1`, `frame`, `await` and `frame` before it looks.
+  delay, so a script runs `advance 1`, `frame`, `await` and `frame` before it looks. So are quick
+  documentation and Control+B, after the hover's delay or the key, and so is what the tree lacks
+  for them, read before they answer.
 - A data grid tells the rows it built in the frame after the one that built them, so a script runs
   `frame` twice after `scroll`, and only then do the reads of those rows start. `FakeServers` makes
   up a table's rows from their position (`rows`, `values`), whose moments show in Europe/Berlin, as
@@ -927,7 +942,9 @@ start, not fixed in a review round after it:
   `BudgetTest` does; the statements of the shell are tested without a server by `ScriptTest` and
   `ShellTest`, their colors by `ShellSyntaxTest`, their layout by `LayoutTest`, the console's
   completions and quick documentation by `DocumentConsoleTest` on a made-up MongoDB server of
-  `FakeServers`, which knows the catalog alone, and Extended JSON by `ExtendedJsonTest`. Without
+  `FakeServers`, which knows the catalog alone, Extended JSON by `ExtendedJsonTest`, and the
+  summary of explain's replies by `PlanSummaryTest` from replies of MongoDB 4.4, 6.0 and 8.3 kept in
+  `core/src/test/resources/explain`. Without
   Docker the tests against the real server are skipped; those without one run anyway.
 - The app's `ServersServerTest` runs its seam to servers, `Servers.SERVER` on a `Lane`, against
   core's `TestServer`, which comes with core's test-jar; the JDBC drivers for such tests are copied

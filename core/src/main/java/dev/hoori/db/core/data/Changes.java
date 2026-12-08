@@ -13,6 +13,7 @@ import dev.hoori.db.core.query.QueryException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -115,7 +116,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
         return edit(changed, i, updated, values, column, value);
       }
     }
-    if (Objects.equals(row.get(column), value)) {
+    if (Objects.equals(instant(row.get(column)), instant(value))) {
       return this;
     }
     var values = new TreeMap<Integer, Object>();
@@ -134,7 +135,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
       int column,
       Object value) {
     var edited = new TreeMap<>(values);
-    if (Objects.equals(row.get(column), value)) {
+    if (Objects.equals(instant(row.get(column)), instant(value))) {
       edited.remove(column);
     } else {
       edited.put(column, value);
@@ -690,7 +691,12 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
   }
 
   private List<Object> key(List<Object> row) {
-    return keys(columns).stream().map(row::get).toList();
+    return keys(columns).stream().map(row::get).map(Changes::instant).toList();
+  }
+
+  // A moment as its instant, whatever offset the server wrote it in; any other value as it is.
+  private static Object instant(Object value) {
+    return value instanceof OffsetDateTime moment ? moment.toInstant() : value;
   }
 
   // The indexes of the columns of the primary key, in its order.
