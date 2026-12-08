@@ -448,8 +448,8 @@ public final class DocumentFilters {
     return d;
   }
 
-  // A fraction that a double does not hold exactly, as of a field that holds doubles and decimals,
-  // as both, which the server takes for two numbers; another number as of doubles alone.
+  // A number that a double rounds, as of a field that holds doubles and decimals, as both, which
+  // the server takes for two numbers; one that a double or a long holds exactly, as of doubles.
   private static Object parseBoth(String name, String raw) throws QueryException {
     var value = parseDouble(name, raw);
     if (value instanceof Double approximate) {

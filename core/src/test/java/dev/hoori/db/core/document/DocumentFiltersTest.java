@@ -164,10 +164,11 @@ class DocumentFiltersTest {
                 new ColumnFilter(mixed, new ColumnFilter.Between("0.1", "0.3")),
                 new ColumnFilter(mixed, new ColumnFilter.Between("0.3", "0.1"))),
             BERLIN));
-    // What a double holds exactly, and what a decimal cannot hold, goes as a double alone.
+    // What a double or a long holds exactly, and what a decimal cannot hold, goes as before; a
+    // whole number beyond a long, which a double rounds, as both.
     assertEquals(
         "{ m: { $in: [ 1.5, 5.0, Long('9007199254740993'), 0.1, Decimal128('0.1'),"
-            + " 0.30000000000000004 ] } }",
+            + " 0.30000000000000004, 1.8446744073709552e19, Decimal128('18446744073709551615') ] } }",
         DocumentFilters.filterText(
             "",
             List.of(new ColumnFilter(
@@ -177,7 +178,8 @@ class DocumentFiltersTest {
                     "5",
                     "9007199254740993",
                     "0.1",
-                    "0.3000000000000000444089209850062616169452667236328125")))),
+                    "0.3000000000000000444089209850062616169452667236328125",
+                    "18446744073709551615")))),
             BERLIN));
   }
 
