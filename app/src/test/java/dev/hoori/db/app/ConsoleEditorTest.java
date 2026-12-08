@@ -28,6 +28,7 @@ import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
+import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
@@ -1129,6 +1130,55 @@ class ConsoleEditorTest {
     console.c.run(app, SETTLE);
     var customers = new Table(new Schema(shop, "public", false), "customers", Table.Kind.TABLE);
     assertNull(app.state().catalog.columns(SHOP.id(), customers));
+  }
+
+  static final String ANALYTICS = "press #database\nframe\nadvance 1\nframe\n"
+      + "press role=menuitem label=\"analytics\"\nframe\nadvance 1\nframe\n";
+
+  @Test
+  void theFirstLookupOnASecondDatabaseReadsThereOnTheConnectionOpenedAhead() throws Exception {
+    var app = console.console(SHOP);
+    console.c.run(app, open("shop-prod") + SETTLE + ANALYTICS);
+    CatalogTreeTest.eventually(() -> servers.calls.contains("open " + PG + "/analytics"));
+    var sql = "SELECT * FROM tracking.events";
+    console.c.run(app, type(sql) + "frame\n");
+    String at = pointAt(app, sql.indexOf("events") + 2);
+    console.c.run(
+        app,
+        "move " + at + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap doc\n");
+    String doc = console.c.tree("doc");
+    assertTrue(doc.contains("Table tracking.events"), doc);
+    assertTrue(doc.contains("kind text"), doc);
+  }
+
+  @Test
+  void aCatalogConnectionThatFailedToOpenAheadIsNotOpenedOnEachBuild() throws Exception {
+    var app = console.console(SHOP);
+    var key = "open " + PG + "/analytics";
+    servers.fail(key, FakeServers.notConnected(ConnectionException.Failure.NO_SUCH_DATABASE));
+    console.c.run(app, open("shop-prod") + SETTLE + ANALYTICS);
+    CatalogTreeTest.eventually(() -> servers.failed.contains(key));
+    for (int i = 0; i < 3; i++) {
+      app.invalidate();
+      console.c.run(app, "frame\n");
+    }
+    assertEquals(1, servers.calls.stream().filter(key::equals).count(), servers.calls.toString());
+  }
+
+  @Test
+  void closingTheConsoleGivesUpItsLookupsRead() throws Exception {
+    var app = console.console(SHOP);
+    var sql = "SELECT * FROM customers";
+    console.c.run(app, TREE + type(sql) + "frame\n");
+    var key = "columns " + PG + "/shop.public.customers";
+    var gate = servers.hold(key);
+    console.tab(app).editor.select(sql.indexOf("customers") + 2, sql.indexOf("customers") + 2);
+    app.invalidate();
+    console.c.run(app, "frame\nkey Q control\nframe\n");
+    CatalogTreeTest.eventually(() -> servers.calls.contains(key));
+    console.c.run(app, "key W control\nframe\n");
+    CatalogTreeTest.eventually(() -> servers.interrupted.contains(key));
+    gate.countDown();
   }
 
   @Test

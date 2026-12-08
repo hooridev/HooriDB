@@ -88,7 +88,8 @@ for `INSERT … VALUES` column names and multi-argument function or routine para
 documentation on hover or
 Control+Q for a table's kind, schema, columns, foreign keys and indexes, a column's type, table and
 foreign key references, or a cached stored routine (looked up off the app's thread, which waits
-for what the tree lacks, read on the tree's connection and kept there), Control+B and Control+click on a table, column or routine name to
+for what the tree lacks, read on the tree's connection, which an editor on another database of
+PostgreSQL opens ahead, and kept there, and given up as its tab closes), Control+B and Control+click on a table, column or routine name to
 open its table or routine in a tab (or the referenced table where the column is in one outgoing
 foreign key), Control+Alt+L to lay its SQL out, changing only white space, and completions of
 keywords, functions, stored routines (including procedures after `CALL`), dialect cast data types
@@ -766,7 +767,9 @@ start, not fixed in a review round after it:
   connection that only estimates use, and once more where a table's rows are counted other than at
   its opening, on the connection that only such counts use, and once more where a console's result
   is checked for editability or committed, on the writer connection (`editable <host> <sql>` and
-  `write <host>/<path>`). Each fake connection keeps a
+  `write <host>/<path>`), and on PostgreSQL once more where a console is on a database other than
+  the tree's first, on the tree's connection to it, which the console opens ahead for its quick
+  documentation. Each fake connection keeps a
   transaction and auto-commit as the servers do: `BEGIN`, `COMMIT` and `ROLLBACK` are known
   statements, and on MariaDB and MySQL `SET autocommit=0` or `=1` and `SET completion_type=1`;
   auto-commit off opens a transaction with any other statement, as `begins` does with one; an error fails PostgreSQL's, a failed COMMIT ends
