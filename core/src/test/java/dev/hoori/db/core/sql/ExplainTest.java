@@ -295,6 +295,47 @@ class ExplainTest {
   }
 
   @Test
+  void parsesMySqlJsonOfVersionTwo() {
+    // EXPLAIN ANALYZE FORMAT=JSON of MySQL 9.7, whose default explain_json_format_version is 2.
+    var json = """
+        {"query": "select `u`.`User` AS `User` from `mysql`.`user` `u` join `mysql`.`db` `d`",
+         "query_plan": {"inputs": [
+           {"inputs": [{"alias": "u", "operation": "Covering index scan on u using PRIMARY",
+              "table_name": "user", "access_type": "index", "actual_rows": 5.0,
+              "actual_loops": 1, "estimated_rows": 5.0, "actual_last_row_ms": 0.042162,
+              "actual_first_row_ms": 0.038373, "estimated_total_cost": 0.17509155347943306}],
+            "condition": "(u.`Host` <> 'x')", "operation": "Filter: (u.`Host` <> 'x')",
+            "access_type": "filter", "actual_rows": 5.0, "actual_loops": 1,
+            "estimated_rows": 1.0000000149011612, "actual_last_row_ms": 0.049825,
+            "actual_first_row_ms": 0.045353, "estimated_total_cost": 0.17509155347943306},
+           {"alias": "d", "heading": "Hash", "operation": "Covering index scan on d using User",
+            "table_name": "db", "access_type": "index", "actual_rows": 2.0, "actual_loops": 1,
+            "estimated_rows": 2.0, "actual_last_row_ms": 0.019754, "actual_first_row_ms": 0.015915,
+            "estimated_total_cost": 0.45}],
+          "join_type": "inner join", "operation": "Inner hash join (u.`User` = d.`User`)",
+          "access_type": "join", "actual_rows": 2.0, "actual_loops": 1,
+          "estimated_rows": 0.40000001192092904, "actual_last_row_ms": 3.789572,
+          "actual_first_row_ms": 3.785771, "estimated_total_cost": 0.9001831084489822},
+         "query_type": "select", "json_schema_version": "2.0"}
+        """;
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    assertTrue(plan.json());
+    assertTrue(plan.analyzed());
+    var root = plan.root();
+    assertEquals("Inner hash join (u.`User` = d.`User`)", root.operation());
+    assertEquals(3.789572, root.actualTimeMs(), 0.000001);
+    assertEquals(0.9001831084489822, root.totalCost(), 0.000001);
+    var filter = root.children().get(0);
+    assertEquals("Filter", filter.operation());
+    assertEquals("Covering index scan on u", filter.children().getFirst().title());
+    assertEquals(5L, filter.children().getFirst().totalActualRows());
+    // A heading is a node above the one it heads.
+    var hash = root.children().get(1);
+    assertEquals("Hash", hash.operation());
+    assertEquals("Covering index scan on d", hash.children().getFirst().title());
+  }
+
+  @Test
   void findsTheScanInAMaterializedSubquery() {
     var json = """
         {

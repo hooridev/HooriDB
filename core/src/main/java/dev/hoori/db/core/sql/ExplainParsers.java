@@ -93,6 +93,9 @@ final class ExplainParsers {
           return Optional.of(finalizePlan(root, planning, execution, raw, pretty, true));
         }
       }
+      if (tree.isObject() && tree.has("query_plan")) {
+        return parseMySqlPlan(tree.get("query_plan"), raw, pretty);
+      }
       if (tree.isObject() && tree.has("query_block")) {
         var block = tree.get("query_block");
         var root = parseMySqlBlock(block);
@@ -103,6 +106,58 @@ final class ExplainParsers {
       // Fall through to tree or plain text parsing.
     }
     return Optional.empty();
+  }
+
+  /**
+   * Parses MySQL's JSON of version 2, the default from 9.5, whose nodes are the tree's lines: each
+   * its operation with its estimates and actuals, a heading such as "Hash" as a line above it, and
+   * its inputs below it.
+   */
+  private static Optional<Plan> parseMySqlPlan(JsonNode plan, String raw, String pretty) {
+    var lines = new ArrayList<String>();
+    planLines(plan, 0, lines);
+    var roots = treeRoots(lines);
+    if (roots.isEmpty()) {
+      return Optional.empty();
+    }
+    Node root = roots.size() == 1 ? roots.getFirst().toNode() : queryPlan(roots);
+    return Optional.of(finalizePlan(root, null, root.actualTimeMs(), raw, pretty, true));
+  }
+
+  // The node's line, as EXPLAIN FORMAT=TREE writes it, and those of its inputs below it.
+  private static void planLines(JsonNode node, int depth, List<String> into) {
+    int at = depth;
+    if (node.hasNonNull("heading")) {
+      into.add("    ".repeat(at++) + "-> " + node.get("heading").asString());
+    }
+    var line = new StringBuilder("    ".repeat(at))
+        .append("-> ")
+        .append(node.path("operation").asString());
+    if (node.has("estimated_total_cost") && node.has("estimated_rows")) {
+      line.append("  (cost=");
+      if (node.has("estimated_first_row_cost")) {
+        line.append(node.get("estimated_first_row_cost").asString()).append("..");
+      }
+      line.append(node.get("estimated_total_cost").asString())
+          .append(" rows=")
+          .append(node.get("estimated_rows").asString())
+          .append(')');
+    }
+    if (node.has("actual_last_row_ms")) {
+      line.append(" (actual time=")
+          .append(node.path("actual_first_row_ms").asString("0"))
+          .append("..")
+          .append(node.get("actual_last_row_ms").asString())
+          .append(" rows=")
+          .append(node.path("actual_rows").asString("0"))
+          .append(" loops=")
+          .append(node.path("actual_loops").asString("1"))
+          .append(')');
+    }
+    into.add(line.toString());
+    for (var input : node.path("inputs")) {
+      planLines(input, at + 1, into);
+    }
   }
 
   /** Parses MySQL 8 {@code EXPLAIN ANALYZE} or {@code EXPLAIN FORMAT=TREE} output. */
