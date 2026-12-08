@@ -42,7 +42,7 @@ final class DocumentTree {
   }
 
   /** The columns' widths in controls, until the user gives them others. */
-  private static final float[] WIDTHS = {13, 17, 5};
+  private static final float[] DEFAULT_WIDTHS = {13, 17, 5};
 
   final Set<List<Integer>> open = new HashSet<>();
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
@@ -146,7 +146,7 @@ final class DocumentTree {
 
   /** A column of text without a type, so its header shows no type's icon; it is not sorted. */
   private DataGrid.Column column(Theme t, int index, String title, IntFunction<String> text) {
-    float width = widths[index] < 0 ? WIDTHS[index] * t.size().control() : widths[index];
+    float width = widths[index] < 0 ? DEFAULT_WIDTHS[index] * t.size().control() : widths[index];
     return new DataGrid.Column(title, width, DataGrid.Align.LEFT, false, false, text);
   }
 
