@@ -1372,7 +1372,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     if (Language.of(provider).documents()) {
       var parsed = Servers.Documents.parse(next);
       var text = parsed.filter().isEmpty() ? "" : next.where();
-      Instant now = null; // what the Filter's dates without argument mean, taken as it is applied
+      Instant now = null; // what its dates and ids without argument mean, taken as it is applied
       if (!text.isEmpty()) {
         now = text.equals(filter.where()) ? filter.now() : moment();
       }

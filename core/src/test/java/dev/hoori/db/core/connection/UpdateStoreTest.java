@@ -3,10 +3,13 @@ package dev.hoori.db.core.connection;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.rethinkj.updater.Version;
+import dev.hoori.db.core.update.Changes;
 import dev.hoori.db.core.update.Channel;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -25,9 +28,16 @@ class UpdateStoreTest {
         new StoredUpdates.Attempt(
             Version.parse("0.3.1-nightly.202611200300"),
             folder.resolve("downloads").resolve("download-1-HooriDB.tar.gz"),
-            "ab".repeat(32)));
+            "ab".repeat(32),
+            Instant.parse("2026-11-20T03:00:00Z"),
+            new Changes(List.of("Edit cells.", "Keep the caret."), 3, 2)));
     store.save(updates);
     assertEquals(updates, new UpdateStore(folder).load());
+    // As an earlier version wrote it, without when it was published and what it brings.
+    var bare = updates.withAttempt(new StoredUpdates.Attempt(
+        updates.attempt().version(), updates.attempt().file(), updates.attempt().sha256()));
+    store.save(bare);
+    assertEquals(bare, store.load());
     store.save(StoredUpdates.NONE.withChannel(Channel.STABLE));
     assertEquals(StoredUpdates.NONE.withChannel(Channel.STABLE), store.load());
     assertEquals(

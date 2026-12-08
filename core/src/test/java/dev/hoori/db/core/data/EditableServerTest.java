@@ -232,6 +232,45 @@ class EditableServerTest {
     }
   }
 
+  // The result has a float with the server's six digits alone, which 0.5 and 0.50000006 share.
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"MARIADB", "MYSQL"})
+  void mariaDbAndMySqlLeaveFloatReadOnlyAndRefuseFloatPrimaryKey(Provider provider)
+      throws Exception {
+    try (var console = open(provider);
+        var writer = open(provider)) {
+      execute(
+          writer,
+          "CREATE TABLE editable_float (id integer PRIMARY KEY, f float, d double, s float(30))",
+          "INSERT INTO editable_float VALUES (1, 0.1, 0.1, 0.1)",
+          "CREATE TABLE editable_float_pk (f float PRIMARY KEY, name varchar(20))",
+          "INSERT INTO editable_float_pk VALUES (0.5, 'exact'), (0.50000006, 'shown')");
+      try {
+        var editable = decide(
+                console, writer, provider, "SELECT id, f, d, s FROM editable_float", false)
+            .orElseThrow();
+        assertEquals(column(editable.columns(), "id"), editable.edited().get(0));
+        assertNull(editable.edited().get(1));
+        // A double, as float(30) is, comes with all its digits.
+        assertEquals(column(editable.columns(), "d"), editable.edited().get(2));
+        assertEquals(column(editable.columns(), "s"), editable.edited().get(3));
+
+        assertEquals(
+            Optional.empty(),
+            decide(
+                console,
+                writer,
+                provider,
+                "SELECT f, name FROM editable_float_pk WHERE name = 'shown'",
+                false));
+      } finally {
+        execute(writer, "DROP TABLE editable_float", "DROP TABLE editable_float_pk");
+      }
+    }
+  }
+
   @ParameterizedTest
   @EnumSource(
       value = Provider.class,

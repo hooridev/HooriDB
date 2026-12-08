@@ -294,6 +294,55 @@ class UpdatesTest {
     assertEquals(List.of(), updater.downloaded);
   }
 
+  /**
+   * The ready notice of a Try again whose restart a console's question held back shows what the
+   * update brings, as the first one did: the attempt kept it.
+   */
+  @Test
+  void theReadyNoticeOfATryAgainShowsWhatTheUpdateBrings() throws Exception {
+    var notes = """
+        * feat: edit cells by @alice in https://github.com/hooridev/HooriDB/pull/1
+        * fix: keep the caret by @bob in https://github.com/hooridev/HooriDB/pull/2
+        """;
+    var published = Instant.parse("2026-11-22T12:00:00Z");
+    var hover = "move role=note label=\"HooriDB 0.3.0 is ready\"\nframe\nadvance 1\nframe\nframe\n";
+    var first = updater().publish("0.3.0", published, notes);
+    var app = app(first, "0.2.0");
+    app.state().zone = ZoneId.of("UTC");
+    run(app, START + hover + "snap first-tip\n" + RESTART);
+    assertTrue(app.windows().all().isEmpty());
+    var tip = tree("first-tip");
+    assertTrue(tip.contains("role=tooltip"), tip);
+    var expected = tip.substring(tip.indexOf("role=tooltip"));
+    assertTrue(expected.contains("\"Edit cells.\""), expected);
+
+    var k = new ConsoleTest();
+    k.dir = dir;
+    k.setUp();
+    try {
+      var again = updater().publish("0.3.0", published, notes);
+      again.result = new Installation.Result(
+          Installation.Result.Status.REJECTED, "locked", "A file stayed locked");
+      k.c.updater = again;
+      k.c.version = "0.2.0";
+      var tried = k.console(SHOP);
+      tried.state().zone = ZoneId.of("UTC");
+      k.c.run(
+          tried, ConsoleTransactions.MANUAL + ConsoleTest.type(ConsoleTest.PAY) + ConsoleTest.RUN);
+      assertEquals(Transaction.OPEN, k.tab(tried).transaction);
+      k.c.run(
+          tried,
+          "press #update-act\nframe\n" + OPENED + "press #answer-cancel\nframe\n" + OPENED
+              + CatalogTreeTest.SETTLE + hover + "snap again-tip\n");
+      assertEquals(List.of(), again.restarts);
+      var againTip = k.c.tree("again-tip");
+      assertTrue(againTip.contains("role=tooltip"), againTip);
+      assertEquals(expected, againTip.substring(againTip.indexOf("role=tooltip")));
+    } finally {
+      k.tearDown();
+    }
+  }
+
   /** Another rejection says what the helper said, and keeps no attempt. */
   @Test
   void anotherRejectionSaysWhatTheHelperSaid() throws Exception {

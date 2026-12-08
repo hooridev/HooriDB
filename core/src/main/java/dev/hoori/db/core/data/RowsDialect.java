@@ -117,9 +117,9 @@ public abstract class RowsDialect {
   abstract Optional<Resolved> resolve(Connection connection, Provider provider, Origin sample)
       throws QueryException;
 
-  /** Whether a result field of the first kind edits a table column described as the second. */
-  boolean compatibleKind(Kind result, Kind table) {
-    return result == table;
+  /** Whether the field of a statement's result edits a table column described as of the kind. */
+  boolean edits(Field result, Kind table) {
+    return result.kind() == table;
   }
 
   /**
