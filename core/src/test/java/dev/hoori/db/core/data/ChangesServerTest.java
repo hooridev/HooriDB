@@ -714,14 +714,19 @@ class ChangesServerTest {
             .edit(read.get(2), 2, new BigDecimal("7.038531E-26"))
             // A float goes into a DOUBLE as the number it shows, as Compare data writes one.
             .edit(read.get(2), 3, 0.1f)
-            .insert(values(0, 4L, 2, new BigDecimal("7.038531E-26")));
+            // A FLOAT(M,D) rounds what it is given to its scale, not the float that names it.
+            .insert(
+                values(0, 4L, 2, new BigDecimal("7.038531E-26"), 4, new BigDecimal("9000.00049")))
+            // The largest float as the grid shows it, which the servers refuse as a double.
+            .insert(values(0, 5L, 2, new BigDecimal("3.4028235E38")));
         assertEquals(new Changes.Outcome.Committed(), changes.write(connection, provider));
         assertEquals(
             List.of(
                 row(1L, null, 0.2f, 2.5, 2.5f),
                 row(2L, null, 0.5f, 0.25, 1.5f),
                 row(3L, null, 7.038531E-26f, 0.1, null),
-                row(4L, null, 7.038531E-26f, null, null)),
+                row(4L, null, 7.038531E-26f, null, 9000f),
+                row(5L, null, Float.MAX_VALUE, null, null)),
             rows(provider, table));
       } finally {
         dropAfter(provider, "DROP TABLE " + qualified);
