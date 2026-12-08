@@ -173,9 +173,10 @@ Control+click, and
 asks before an update or delete of every document; it has no transactions. "Server monitor", in a
 connection's menu, the File menu or the palette, opens a tab with the server's sessions, variables,
 status counters and who blocks whom, read on a session of its own at an interval that can be
-changed and paused, and not while the tab is hidden; a session's statement is cancelled and a
-session ended after a question, never the monitor's own, and credentials in other sessions'
-statements are masked. "Run SQL file…", in a connection's and a database's menu, the File menu or
+changed and paused, and not while the tab is hidden, in grids whose typed headers sort and filter
+them (ids and times as numbers), which holds across reads, as the selection does; a session's
+statement is cancelled and a session ended after a question, never the monitor's own, and
+credentials in other sessions' statements are masked. "Run SQL file…", in a connection's and a database's menu, the File menu or
 the palette, runs a file chosen in the system's dialog against a connection of SQL, chosen as a
 query's target is, and a database, on a session of its own: the file is read as it runs, never held
 whole, its comments dropped as they end and a statement at most 16 Mi characters, as UTF-8, and split by the
