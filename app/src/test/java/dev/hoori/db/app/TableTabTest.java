@@ -778,8 +778,11 @@ class TableTabTest {
   void hiddenAndFrozenColumnsStayAcrossPagesAndGoWhenTheColumnsChange() throws Exception {
     servers.rows(ORDERS, 1000, OptionalLong.of(1000));
     var app = shop();
+    // Narrow, so that the columns shown scroll sideways.
     c.run(
-        app, table("orders") + SETTLE + header(1, "Hide column") + header(0, "Freeze up to here"));
+        app,
+        "size 800 760\nframe\n" + table("orders") + SETTLE + header(1, "Hide column")
+            + header(0, "Freeze up to here"));
     var tab = tab(app);
     assertTrue(tab.layout.isHidden(1), "customer_id");
     assertEquals(1, tab.layout.frozen());
@@ -788,9 +791,20 @@ class TableTabTest {
     assertTrue(cell(last, 999, 0).contains("\"1000\""), last);
     assertFalse(last.contains("label=\"customer_id\""), last);
     assertTrue(line(last, "#column-2 ").contains("label=\"total\""), last);
+    c.run(app, "wheel #rows 400 0\nframe\nframe\nsnap scrolled\n");
+    String scrolled = c.tree("scrolled");
+    assertEquals(end(last, "#column-0 "), end(scrolled, "#column-0 "), scrolled);
+    assertTrue(end(scrolled, "#column-2 ") < end(last, "#column-2 "), scrolled);
     // The value panel shows the column the selection is on, not the one at its place of all.
     c.run(app, "press #cell-999-2\nkey Enter shift\nadvance 1\nframe\nsnap value\n");
     assertTrue(c.tree("value").contains("label=\"Value of total\""), c.tree("value"));
+    // Also in the frame that hides a column before it, built before the grid moves the selection.
+    c.run(
+        app,
+        "press #column-0 right\nframe\nadvance 1\nframe\npress label=\"Hide column\"\nframe\n"
+            + "snap hid\n");
+    assertFalse(c.tree("hid").contains("No cell"), c.tree("hid"));
+    assertTrue(c.tree("hid").contains("label=\"Value of total\""), c.tree("hid"));
     c.run(app, "press #refresh\nframe\n" + SETTLE);
     assertTrue(tab.layout.isHidden(1), "the same columns keep their layout");
     assertEquals(1, tab.layout.frozen());

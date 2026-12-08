@@ -1607,8 +1607,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         ? presentation.view(
             app, s.zone, ofDocuments, () -> gridView(s, app, ofDocuments), () -> documentPage(s))
         : null;
-    El top = toolbar(
-        s, connected, ofDocuments, presented != null && (!ofDocuments || presentation.isGrid()));
+    El top = toolbar(s, connected, ofDocuments, showsGrid(presented, ofDocuments));
     El line = ConnectionColors.line(s.color(id));
     El content = col().grow(1).minSize(0, 0).child(top);
     content.child(Card.filters(filters(s, app, ofDocuments)).shrink(0));
@@ -1677,6 +1676,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .align(Style.Align.CENTER)
         .child(clauseGroup(s, app, where, 3, ofDocuments))
         .child(clauseGroup(s, app, order, 2, ofDocuments));
+  }
+
+  /** Whether the tab shows its rows in the grid, whose columns the toolbar then chooses. */
+  private boolean showsGrid(DocumentPresentation.View presented, boolean ofDocuments) {
+    return presented != null && (!ofDocuments || presentation.isGrid());
   }
 
   /** The tab's top toolbar: an interactive path breadcrumb at the start and its actions at the end. */

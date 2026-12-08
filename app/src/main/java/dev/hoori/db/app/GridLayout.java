@@ -14,6 +14,10 @@ final class GridLayout {
   private List<String> names = List.of();
   private DataGrid.Layout layout = new DataGrid.Layout(names);
   private int frozen;
+  // The columns shown as the grid was last built, whose places the selection counts until the
+  // grid is built again: a column hidden since moves the selection only then.
+  private int[] built = new int[0];
+  private int[] places = new int[0]; // of each column among all, its place in built or -1
 
   /** Keeps the layout for columns of the same names, else shows them all, in order, none frozen. */
   void of(List<String> columns) {
@@ -24,9 +28,15 @@ final class GridLayout {
     }
   }
 
-  /** Lets the grid hide, move and freeze its columns. */
+  /** Lets the grid that is built now hide, move and freeze its columns. */
   void apply(DataGrid.Options options) {
-    options.columns(layout).frozen(Math.min(frozen, layout.shownCount())).onFreeze(n -> frozen = n);
+    built = layout.shownColumns();
+    places = new int[names.size()];
+    Arrays.fill(places, -1);
+    for (int i = 0; i < built.length; i++) {
+      places[built[i]] = i;
+    }
+    options.columns(layout).frozen(Math.min(frozen, built.length)).onFreeze(n -> frozen = n);
   }
 
   /** The button that opens the chooser of the columns. */
@@ -36,34 +46,27 @@ final class GridLayout {
 
   /** Those of all the columns that show, in the order shown. */
   <T> List<T> shown(List<T> all) {
-    return layout.shown(all);
+    return Arrays.stream(built).filter(c -> c < all.size()).mapToObj(all::get).toList();
   }
 
   /** How many columns show. */
   int shownCount() {
-    return layout.shownCount();
+    return built.length;
   }
 
   /** The index among all columns of the one shown at {@code shown}, or -1 for none. */
   int column(int shown) {
-    var all = layout.shownColumns();
-    return shown < 0 || shown >= all.length ? -1 : all[shown];
+    return shown < 0 || shown >= built.length ? -1 : built[shown];
   }
 
   /** Where the column of index {@code column} among all shows, or -1 where it is hidden. */
   int place(int column) {
-    var all = layout.shownColumns();
-    for (int i = 0; i < all.length; i++) {
-      if (all[i] == column) {
-        return i;
-      }
-    }
-    return -1;
+    return column < 0 || column >= places.length ? -1 : places[column];
   }
 
   /** What changes where the columns shown or their order change, as a summary's key. */
   List<Integer> key() {
-    return Arrays.stream(layout.shownColumns()).boxed().toList();
+    return Arrays.stream(built).boxed().toList();
   }
 
   int frozen() {
