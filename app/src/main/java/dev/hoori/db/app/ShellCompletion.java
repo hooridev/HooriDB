@@ -3,11 +3,11 @@ package dev.hoori.db.app;
 import com.rethinkj.ui.kit.Symbol;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.document.CollectionNames;
 import dev.hoori.db.core.document.Lexer;
 import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.document.Shell;
 import dev.hoori.db.core.document.ShellHelp;
-import dev.hoori.db.core.document.SyntaxException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -81,7 +81,7 @@ record ShellCompletion() implements Suggestions.Strategy {
     if (dot && is(before, code, n - 2, "db")) {
       return collections(known, statement, caret, word);
     }
-    if (dot && collectionBefore(before, code)) {
+    if (dot && CollectionNames.endsWithDot(before, code)) {
       var into = methods(Script.READING_METHODS, Symbol.CODE, statement, caret, word);
       into.addAll(methods(Script.WRITING_METHODS, Symbol.EDIT, statement, caret, word));
       return into;
@@ -89,7 +89,7 @@ record ShellCompletion() implements Suggestions.Strategy {
     if (dot && is(before, code, n - 2, ")")) {
       return methods(CURSOR_METHODS, Symbol.CODE, statement, caret, word);
     }
-    return fields(known, firstCollection(before, code));
+    return fields(known, CollectionNames.first(before, code));
   }
 
   private static List<Lexer.Token> codeTokens(String text) {
@@ -123,7 +123,7 @@ record ShellCompletion() implements Suggestions.Strategy {
       Suggestions.Known known, String statement, Lexer.Token stringToken, int caret) {
     var beforeString = statement.substring(0, stringToken.start());
     var code = codeTokens(beforeString);
-    var collection = firstCollection(beforeString, code);
+    var collection = CollectionNames.first(beforeString, code);
     if (collection == null) {
       return List.of();
     }
@@ -282,95 +282,12 @@ record ShellCompletion() implements Suggestions.Strategy {
     return fields;
   }
 
-  /** Whether the code ends in a collection's name and a dot, as {@code db.orders.}. */
-  private static boolean collectionBefore(String text, List<Lexer.Token> code) {
-    for (int k = 0; k < code.size(); k++) {
-      var named = collection(text, code, k);
-      if (named != null && named.next() == code.size() - 1) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /** The first collection that the code names, or null. */
-  private static String firstCollection(String text, List<Lexer.Token> code) {
-    for (int k = 0; k < code.size(); k++) {
-      var named = collection(text, code, k);
-      if (named != null) {
-        return named.name();
-      }
-    }
-    return null;
-  }
-
   /**
-   * The collection that the text names at the offset, as the {@code orders} of {@code db.orders}
-   * or the {@code getCollection('orders')} of {@code db.getCollection('orders')}; null for none,
-   * as for the method of db that {@code db.stats()} calls.
+   * The collection that the text names at the offset, as {@link CollectionNames#at} finds it; null
+   * for none.
    */
   static String collectionAt(String text, int offset) {
-    var code = codeTokens(text);
-    for (int k = 0; k < code.size() && code.get(k).start() <= offset; k++) {
-      var named = collection(text, code, k);
-      if (named != null
-          && !is(text, code, named.next(), "(")
-          && code.get(k + 2).start() <= offset
-          && offset < code.get(named.next() - 1).end()) {
-        return named.name();
-      }
-    }
-    return null;
-  }
-
-  /** A collection that tokens name, and the index of the token after the name. */
-  private record Named(String name, int next) {}
-
-  /**
-   * The collection that the code from the token at k names, as {@code db.orders}, {@code
-   * db.system.users} up to its method, or {@code db.getCollection('orders')}; null for none.
-   */
-  private static Named collection(String text, List<Lexer.Token> code, int k) {
-    if (!is(text, code, k, "db") || !is(text, code, k + 1, ".") || k + 2 >= code.size()) {
-      return null;
-    }
-    var name = code.get(k + 2);
-    if (name.kind() != Lexer.Kind.NAME) {
-      return null;
-    }
-    if (is(text, code, k + 2, "getCollection")
-        && is(text, code, k + 3, "(")
-        && k + 5 < code.size()
-        && code.get(k + 4).kind() == Lexer.Kind.STRING
-        && !code.get(k + 4).open()) {
-      var quoted = code.get(k + 4);
-      int close = is(text, code, k + 5, ",") ? k + 6 : k + 5; // a comma may end its arguments
-      if (is(text, code, close, ")")
-          && name(text.substring(quoted.start(), quoted.end())) instanceof String named) {
-        return new Named(named, close + 1);
-      }
-    }
-    // shortcut: a name with dots is the collection's up to a name called after it.
-    var dotted = new StringBuilder(text.substring(name.start(), name.end()));
-    int j = k + 3;
-    while (is(text, code, j, ".")
-        && j + 1 < code.size()
-        && code.get(j + 1).kind() == Lexer.Kind.NAME
-        && !is(text, code, j + 2, "(")) {
-      var part = code.get(j + 1);
-      dotted.append('.').append(text, part.start(), part.end());
-      j += 2;
-    }
-    return new Named(dotted.toString(), j);
-  }
-
-  // The string a closed string token holds, its escapes read, or null where it reads as none.
-  private static Object name(String quoted) {
-    try {
-      return Shell.parse(quoted);
-    } catch (SyntaxException _) {
-      return null;
-    }
+    return CollectionNames.at(text, codeTokens(text), offset);
   }
 
   // Whether the token at k is there and is the text.

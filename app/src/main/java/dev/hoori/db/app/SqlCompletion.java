@@ -15,9 +15,9 @@ import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Keywords;
 import dev.hoori.db.core.sql.Names;
 import dev.hoori.db.core.sql.Ranking;
+import dev.hoori.db.core.sql.SearchPath;
 import dev.hoori.db.core.sql.Statements;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -992,42 +992,28 @@ record SqlCompletion() implements Suggestions.Strategy {
    */
   private static void tables(Suggestions.Known known, List<Suggestions.Candidate> into) {
     var provider = known.provider;
-    var path = known.path;
-    var qualified = new ArrayList<Suggestions.Candidate>();
-    var tables = new ArrayList<>(known.tables());
-    tables.sort(Comparator.comparingInt(table -> onPath(path, table)));
-    // The names the search path finds, as the server compares them, which shadow later ones.
-    var bare = new HashSet<String>();
     var found = new HashMap<String, Boolean>(); // by schema: whether no unread one comes before
-    for (var table : tables) {
-      if (!(table.container() instanceof Schema x)) {
+    for (var named : SearchPath.tables(known.path, known.tables(), known::key)) {
+      var table = named.table();
+      if (!(table.container() instanceof Schema(var _, var schema, var _))) {
         tables(known, List.of(table), into);
-      } else if (path.contains(x.name()) && bare.add(known.key(table.name()))) {
+      } else if (!named.qualified()) {
         // While an earlier schema on the path is not read, the server may take another table
         // for the name: the entry claims none.
-        boolean sure = found.computeIfAbsent(x.name(), known::unshadowed);
+        boolean sure = found.computeIfAbsent(schema, known::unshadowed);
         into.add(candidate(
             table,
             table.name(),
             Names.quoted(table.name(), provider),
             sure ? new Suggestions.Target.OfTable(table) : null));
       } else {
-        qualified.add(candidate(
+        into.add(candidate(
             table,
-            x.name() + "." + table.name(),
-            Names.quoted(x.name(), provider) + "." + Names.quoted(table.name(), provider),
+            schema + "." + table.name(),
+            Names.quoted(schema, provider) + "." + Names.quoted(table.name(), provider),
             new Suggestions.Target.OfTable(table)));
       }
     }
-    into.addAll(qualified);
-  }
-
-  /** Where the table's schema stands on the search path: first without one, last off it. */
-  private static int onPath(List<String> path, Table table) {
-    if (!(table.container() instanceof Schema x)) {
-      return 0;
-    }
-    return path.contains(x.name()) ? path.indexOf(x.name()) : path.size();
   }
 
   private static void tables(

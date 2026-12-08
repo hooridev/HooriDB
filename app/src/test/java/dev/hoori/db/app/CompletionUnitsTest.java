@@ -4,7 +4,6 @@ import static dev.hoori.db.core.connection.Provider.MYSQL;
 import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.TextEdit;
@@ -114,16 +113,5 @@ class CompletionUnitsTest {
     assertEquals("customer\\'s", ShellCompletion.escaped("customer's", '\''));
     assertEquals("customer's", ShellCompletion.escaped("customer's", '"'));
     assertEquals("a\\\\b\\\"c", ShellCompletion.escaped("a\\b\"c", '"'));
-  }
-
-  @Test
-  void aShellCollectionIsFoundByItsNameAtTheOffset() {
-    var text = "db.orders.find({ a: 'db.x' }); db.getCollection('a.b').count(); db.stats()";
-    assertEquals("orders", ShellCompletion.collectionAt(text, text.indexOf("orders")));
-    assertNull(ShellCompletion.collectionAt(text, text.indexOf("find")));
-    assertNull(ShellCompletion.collectionAt(text, text.indexOf("db.x") + 3));
-    assertEquals("a.b", ShellCompletion.collectionAt(text, text.indexOf("'a.b'")));
-    // A method of db is no collection, even where one has its name.
-    assertNull(ShellCompletion.collectionAt(text, text.indexOf("stats")));
   }
 }

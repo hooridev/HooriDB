@@ -365,8 +365,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   // The shell's statement under way as it was read once, on taking it from the queue; null for SQL.
   private Script.Parsed parsed;
   private boolean chosen; // the user chose the database: none is taken for them
-  // The database it switches to, while it does; the old one shows meanwhile. Beside the activity,
-  // as a late outcome of a statement sent by Run anyway during a Commit ends the activity alone.
+  // The database it switches to, while it does; the old one shows meanwhile.
   String switching;
   private Statements scanned; // the statements of the text it was made from, as the caret moves
   private String scannedText;
@@ -407,8 +406,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   // Commit, Rollback, a switch of auto-commit or of the database. Cut short or lost, what a
   // non-read did is not known. Of the last call, not the activity: its outcome is taken after it.
   private AtomicBoolean writes = new AtomicBoolean();
-  // The Commit, Rollback or switch of auto-commit under way, or null. Beside the activity, as Run
-  // anyway may send a statement while the question's Commit runs, and either outcome comes first.
+  // The Commit, Rollback or switch of auto-commit under way, or null.
   Firm firm;
   private int firms; // counted, so that a late patience is dropped
   // Run shows Cancel in its place once the work under way has lasted STOP_AFTER.
@@ -886,6 +884,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       if (!names.isEmpty()) {
         parameterPrompt = new ParameterPrompt(
             List.copyOf(names), lastParameters, () -> parameterPrompt = null, values -> {
+              if (working()) {
+                return; // as Run anyway: the console's call under way runs alone
+              }
               parameterPrompt = null;
               lastParameters.putAll(values);
               startBound(s, from, chosen, explain, analyze, values);
@@ -3270,10 +3271,13 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     return ResultEdits.previewDialog(s, this, app);
   }
 
-  /** Run anyway: the statement asked about is sent, through the gate again. */
+  /**
+   * Run anyway: the statement asked about is sent, through the gate again; not while a call of the
+   * console is under way, as the Commit another act's question ran, so that one runs at a time.
+   */
   void proceed(State s) {
     var asked = confirming;
-    if (asked == null) {
+    if (asked == null || working()) {
       return;
     }
     confirming = null;
