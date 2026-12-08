@@ -478,6 +478,23 @@ class ContextTest {
   }
 
   @Test
+  void aDerivedTableIsNoSourceWithinItsOwnBody() {
+    var own = at("SELECT * FROM orders o CROSS JOIN LATERAL (SELECT i|d) AS v(id)", POSTGRESQL);
+    assertEquals(List.of(ref(null, "orders", "o")), own.tables());
+    assertTrue(own.virtuals().stream().noneMatch(v -> v.name().equals("v")));
+    // Without LATERAL too, and one nested deeper still sees the others of the outer scope.
+    var nested =
+        at("SELECT * FROM (SELECT 1 AS a) d, (SELECT * FROM (SELECT d.|) x) v", POSTGRESQL);
+    assertEquals(List.of(derived("d", null)), nested.tables());
+    assertEquals(
+        List.of("a"),
+        nested.virtual(derived("d", null), String::equals).orElseThrow().columns());
+    // A subquery that is no FROM item still sees the derived table around it.
+    var where = at("SELECT * FROM (SELECT 1 AS a) d WHERE EXISTS (SELECT d.|)", POSTGRESQL);
+    assertEquals(List.of(derived("d", null)), where.tables());
+  }
+
+  @Test
   void derivedSourcesAndColumnAliasListsGiveTheirOwnColumns() {
     // A derived table's alias is no source of a nested query's table of that name.
     var nested = at(
@@ -909,7 +926,7 @@ class ContextTest {
         Asked.TABLE,
         at("SELECT * FROM orders o WHERE EXISTS (SELECT 1 FROM |)", POSTGRESQL).asked());
     assertEquals(
-        List.of(ref(null, "items", "i"), derived("d", null)),
+        List.of(ref(null, "items", "i")),
         at("SELECT * FROM (SELECT * FROM items i WHERE i.|) d", POSTGRESQL).tables());
     assertEquals(
         List.of(ref(null, "items", null)),
