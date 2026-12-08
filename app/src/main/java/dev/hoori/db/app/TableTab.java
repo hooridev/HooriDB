@@ -957,10 +957,14 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     apply(s, next, keptSort, owned() ? applied() : Made.NONE, false, false);
   }
 
-  /** Whether the field holds the applied text that header filters or the builder made. */
+  /**
+   * Whether the field holds the applied text that header filters or the builder made, and every
+   * header filter's column is there to show its mark, as {@link #activeFilters} asks.
+   */
   private boolean owned() {
     return (!headerFilters.isEmpty() || !conditions.rest.isEmpty())
-        && where.text.strip().equals(filter.where());
+        && where.text.strip().equals(filter.where())
+        && headerFilters.stream().allMatch(f -> columnIndex(f.column()) >= 0);
   }
 
   private Made applied() {
@@ -1208,7 +1212,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     var kitFields = ConditionsDialog.kitFields(provider, available);
     var applicable = ConditionBuilder.applicable(conditions.draft, kitFields);
     boolean owned = owned();
-    if (applicable.conditions().isEmpty() && !owned) {
+    if (conditions.draft.conditions().isEmpty() && !owned) {
       return; // the builder adds nothing and owns nothing in the field
     }
     String base = owned ? manualWhere : where.text.strip();
@@ -1216,22 +1220,9 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     // Header filters the builder could not show stay as they are, beside what it gives.
     var kept = owned
         ? headerFilters.stream()
-            .filter(f -> fieldOfName.apply(f.column()) != null
-                && ConditionsDialog.comparison(f, provider, fieldOfName) == null)
+            .filter(f -> ConditionsDialog.comparison(f, provider, fieldOfName) == null)
             .toList()
         : List.<HeaderFilter>of();
-    var byName = HashMap.<String, Field>newHashMap(available.size());
-    for (var f : available) {
-      byName.putIfAbsent(f.name(), f);
-    }
-    String clause;
-    try {
-      clause = whereText(provider, base, ConditionsDialog.toCore(applicable, byName), kept, s.zone);
-    } catch (QueryException e) {
-      refused = e.detail();
-      unapplied = null;
-      return;
-    }
     boolean ofDocuments = Language.of(provider).documents();
     var split = ConditionsDialog.split(
         conditions.draft,
@@ -1239,11 +1230,23 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         kept.stream().map(HeaderFilter::column).collect(Collectors.toSet()),
         name -> filterable(name, ofDocuments),
         fieldOfName);
+    var byName = HashMap.<String, Field>newHashMap(available.size());
+    for (var f : available) {
+      byName.putIfAbsent(f.name(), f);
+    }
     var rest = new ConditionsDialog.Rest(
         split.rest(),
         ConditionsDialog.toCore(ConditionBuilder.applicable(split.rest(), kitFields), byName));
     var headers = new ArrayList<>(split.headers());
     headers.addAll(kept);
+    String clause;
+    try {
+      clause = whereText(provider, base, rest.condition(), headers, s.zone);
+    } catch (QueryException e) {
+      refused = e.detail();
+      unapplied = null;
+      return;
+    }
     boolean none = headers.isEmpty() && rest.isEmpty();
     var next = new Rows.Filter(clause, filter.order());
     apply(s, next, sorted, new Made(List.copyOf(headers), rest, none ? "" : base), true, false);

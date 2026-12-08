@@ -162,8 +162,8 @@ final class ConditionsDialog {
   }
 
   /**
-   * The clause the builder shows: the rest of its applied clause joined with AND to the header
-   * filters it can express.
+   * The clause the builder shows: the header filters it can express joined with AND to the rest of
+   * its applied clause, first, so that applying it again keeps the same header filters.
    */
   static ConditionBuilder.Clause shown(
       ConditionBuilder.Clause rest,
@@ -180,13 +180,12 @@ final class ConditionsDialog {
     if (comparisons.isEmpty()) {
       return rest;
     }
-    var items = new ArrayList<ConditionBuilder.Condition>();
+    var items = new ArrayList<>(comparisons);
     if (rest.join() == ConditionBuilder.Join.AND || rest.conditions().size() < 2) {
       items.addAll(rest.conditions());
     } else {
       items.add(rest);
     }
-    items.addAll(comparisons);
     return new ConditionBuilder.Clause(ConditionBuilder.Join.AND, items, true);
   }
 

@@ -3609,8 +3609,8 @@ class TableTabTest {
             + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
     assertEquals("(" + orWhere + ") AND " + idWhere, tab(app).filter.where());
     String beside = c.tree("sql-or-beside-header");
-    assertTrue(beside.contains("#clause-0-1 "), beside);
-    assertTrue(beside.contains("#from-1 "), beside);
+    assertTrue(beside.contains("#from-0 "), beside);
+    assertTrue(beside.contains("#clause-1-1 "), beside);
     c.run(
         app,
         "press role=button label=\"Remove id 1 – 10\"\nframe\nadvance 1\nframe\n"
@@ -3620,6 +3620,7 @@ class TableTabTest {
     assertEquals(orWhere, tab(app).filter.where());
     String orKept = c.tree("sql-or-kept");
     assertTrue(orKept.contains("#clause-1 "), orKept);
+    assertFalse(orKept.contains("#clause-1-1 "), orKept);
     assertFalse(line(orKept, "role=radio label=\"OR\"").contains("checked=false"), orKept);
 
     // 2. Reopening shows the saved nested tree; replacing with a flat AND syncs header chips.
@@ -3932,8 +3933,16 @@ class TableTabTest {
 
     // 1b. A header filter joins the builder's $or, which stays once the header filter goes.
     c.run(
-        app, openFilter(1) + "type \"Ada\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n" + SETTLE);
+        app,
+        openFilter(1)
+            + "type \"Ada\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n"
+            + SETTLE
+            + "press #conditions\nframe\nadvance 1\nframe\nsnap mongo-or-beside-header\n"
+            + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
     assertEquals(orAndCustomer, tab(app).filter.where());
+    String mongoBeside = c.tree("mongo-or-beside-header");
+    assertTrue(line(mongoBeside, "#field-0 ").contains("label=\"customer\""), mongoBeside);
+    assertTrue(mongoBeside.contains("#clause-1-1 "), mongoBeside);
     c.run(
         app,
         "press role=button label=\"Remove customer contains Ada\"\nframe\nadvance 1\nframe\n"
