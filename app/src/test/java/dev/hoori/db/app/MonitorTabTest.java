@@ -349,7 +349,7 @@ class MonitorTabTest {
   }
 
   @Test
-  void theVariablesAreReadWhenShownAndByRefreshAndSearched() throws Exception {
+  void theVariablesAreReadWhenShownAndByRefreshAndFiltered() throws Exception {
     c.servers.variables(
         PG,
         new ServerVariable("max_connections", "100", "configuration file"),
@@ -368,10 +368,10 @@ class MonitorTabTest {
     c.run(app, after(30) + after(30));
     assertEquals(
         read, c.servers.calls.stream().filter(("variables " + PG)::equals).count());
-    c.run(app, "press #search\ntype \"config\"\nframe\nsnap searched\n");
-    var searched = c.tree("searched");
-    assertTrue(searched.contains("\"2 of 3 variables\""), searched);
-    assertFalse(searched.contains("\"work_mem\""), searched);
+    c.run(app, "press #cell-0-2\nframe\n" + filter("config") + "snap filtered\n");
+    var filtered = c.tree("filtered");
+    assertTrue(filtered.contains("\"2 of 3 variables\""), filtered);
+    assertFalse(filtered.contains("\"work_mem\""), filtered);
     c.run(app, "press #refresh\nframe\nawait\nframe\n");
     assertEquals(
         read + 1, c.servers.calls.stream().filter(("variables " + PG)::equals).count());
@@ -941,14 +941,122 @@ class MonitorTabTest {
   }
 
   @Test
-  void theStatusSearchFindsTheValueAsShown() throws Exception {
-    c.servers.counters(PG, new Counter("commits", "1284711"), new Counter("rollbacks", "3"));
+  void theStatusSortsByAValueAsANumberShownAsTheServerTellsIt() throws Exception {
+    c.servers.counters(
+        PG,
+        new Counter("commits", "1284711"),
+        new Counter("rollbacks", "3"),
+        new Counter("ssl", "ON"));
     var app = monitor();
     c.run(app, "press role=radio label=\"Status\"\n" + SHOWN + SETTLE);
-    c.run(app, "press #search\ntype \"1,284\"\nframe\nsnap searched\n");
-    var searched = c.tree("searched");
-    assertTrue(searched.contains("\"1 of 2 counters\""), searched);
-    assertTrue(searched.contains("\"commits\""), searched);
+    c.run(app, "press role=columnheader label=\"Value\"\nframe\nsnap sorted\n");
+    var sorted = c.tree("sorted");
+    // 3 before 1,284,711, which text would sort first, and a value that is no number after them.
+    assertTrue(row(sorted, 0).contains("\"rollbacks\""), sorted);
+    assertTrue(row(sorted, 1).contains("\"1,284,711\""), sorted);
+    assertTrue(row(sorted, 2).contains("\"ssl\""), sorted);
+    // A value is filtered by its text, as shown.
+    c.run(app, "press #cell-2-1\nframe\n" + filter("on") + "snap filtered\n");
+    var filtered = c.tree("filtered");
+    assertTrue(filtered.contains("\"1 of 3 counters\""), filtered);
+    assertTrue(row(filtered, 0).contains("\"ssl\""), filtered);
+  }
+
+  /** Filters the column of the cell selected by its text. */
+  static String filter(String text) {
+    return "key ArrowDown alt\nframe\nadvance 1\nframe\ntype \""
+        + text
+        + "\"\nframe\nkey Enter\nframe\n"
+        + SHOWN;
+  }
+
+  @Test
+  void aSessionThatAFilterHidesAfterARefreshIsLetGoNotAnotherSelected() throws Exception {
+    c.servers.sessions(
+        PG,
+        session("101", "ada", "SELECT 1"),
+        session("102", "bob", ""),
+        session("103", "eve", "SELECT 2"));
+    var app = monitor();
+    var monitor = app.state().monitors(null).getFirst();
+    // The active ones alone: the monitor's own, 101 and 103.
+    c.run(app, "press #cell-0-2\nframe\n" + filter("active") + pick(1));
+    assertEquals("101", monitor.chosen().id());
+    // 101 is idle now, which the filter hides: Cancel and End act on no other session.
+    c.servers.sessions(
+        PG,
+        session("101", "ada", ""),
+        session("102", "bob", ""),
+        session("103", "eve", "SELECT 2"));
+    c.run(app, "press #refresh\nframe\nawait\nframe\n" + SHOWN + "snap refreshed\n");
+    var refreshed = c.tree("refreshed");
+    assertEquals(null, monitor.chosen());
+    assertTrue(line(refreshed, "#end-session").contains("disabled"), refreshed);
+    assertTrue(line(refreshed, "#cancel-statement").contains("disabled"), refreshed);
+  }
+
+  @Test
+  void theSessionThatBlocksIsShownWhereAFilterHidesItInTheReadAfter() throws Exception {
+    c.servers.sessions(
+        PG,
+        session("101", "ada", "SELECT 1"),
+        session("102", "bob", "SELECT 2"),
+        session("103", "eve", "SELECT 3"));
+    c.servers.locks(PG, new Block("102", "101", "public.orders", "ShareLock"));
+    var app = monitor();
+    var monitor = app.state().monitors(null).getFirst();
+    c.run(app, "press #cell-0-2\nframe\n" + filter("active"));
+    // 101 is idle in the read that going to it starts, which the filter would hide.
+    c.servers.sessions(
+        PG,
+        session("101", "ada", ""),
+        session("102", "bob", "SELECT 2"),
+        session("103", "eve", "SELECT 3"));
+    c.run(
+        app,
+        "press role=radio label=\"Locks\"\n" + SHOWN + SETTLE + "press #cell-0-1 clicks 2\n" + SHOWN
+            + SETTLE + "snap blocker\n");
+    var blocker = c.tree("blocker");
+    assertEquals("101", monitor.chosen().id());
+    assertTrue(blocker.contains("\"4 sessions\""), blocker);
+    assertTrue(row(blocker, 1).contains("\"101\"") && row(blocker, 1).contains("selected"));
+  }
+
+  @Test
+  void theSessionsSortedByTimeAndFilteredByUserStaySoAcrossARefresh() throws Exception {
+    c.servers.sessions(
+        PG,
+        session("101", "ada", "SELECT 1"),
+        session("102", "bob", ""),
+        session("103", "ada", ""));
+    var app = monitor();
+    var monitor = app.state().monitors(null).getFirst();
+    // The longest first, of ada's alone; each session's time is its id in seconds.
+    c.run(app, "press role=columnheader label=\"Time\"\nframe\n".repeat(2));
+    c.run(app, "press #cell-0-1\nframe\n" + filter("ada") + pick(1) + "snap arranged\n");
+    var arranged = c.tree("arranged");
+    assertTrue(line(arranged, "role=columnheader label=\"Time\"").contains("descending"), arranged);
+    assertTrue(row(arranged, 0).contains("\"103\""), arranged);
+    assertTrue(row(arranged, 1).contains("\"101\"") && row(arranged, 1).contains("selected"));
+    assertTrue(arranged.contains("\"2 of 4 sessions\""), arranged);
+    assertFalse(arranged.contains("\"bob\""), arranged);
+    // 103 ends, and two sessions of ada's that ran longer come.
+    c.servers.sessions(
+        PG,
+        session("101", "ada", "SELECT 1"),
+        session("102", "bob", ""),
+        session("104", "ada", ""),
+        session("105", "ada", "SELECT 2"));
+    c.run(app, "press #refresh\nframe\nawait\nframe\n" + SHOWN + "snap refreshed\n");
+    var refreshed = c.tree("refreshed");
+    assertTrue(line(refreshed, "role=columnheader label=\"Time\"").contains("descending"));
+    assertTrue(row(refreshed, 0).contains("\"105\""), refreshed);
+    assertTrue(row(refreshed, 1).contains("\"104\""), refreshed);
+    // The selection follows its session by its key.
+    assertTrue(row(refreshed, 2).contains("\"101\"") && row(refreshed, 2).contains("selected"));
+    assertEquals("101", monitor.chosen().id());
+    assertTrue(refreshed.contains("\"3 of 5 sessions\""), refreshed);
+    assertFalse(refreshed.contains("\"bob\""), refreshed);
   }
 
   @Test
