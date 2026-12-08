@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URI;
@@ -1119,36 +1118,61 @@ class McpServerTest {
             }
           }"""));
       assertTrue(entered.await(5, TimeUnit.SECONDS));
-      // Second request while limit is full gets 503.
-      var second = send(uri, "GET", Map.of(), null);
-      assertEquals(503, second.statusCode());
-      release.countDown();
-      assertEquals(200, first.get(5, TimeUnit.SECONDS).statusCode());
+      // Second request while limit is full gets 503, and takes no slot while its body stalls.
+      try (var second = new Socket("127.0.0.1", server.port())) {
+        var line = stall(
+            second,
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + server.port() + "\r\nAuthorization: Bearer "
+                + TOKEN + "\r\nContent-Type: " + JSON_TYPE + "\r\n");
+        assertTrue(line.contains(" 503 "), line);
+        release.countDown();
+        assertEquals(200, first.get(5, TimeUnit.SECONDS).statusCode());
+        assertSlotFree(server.port());
+      }
 
       // Slow body read times out with 408, on a server of its own: the one above may not have
       // released its only slot yet when its client has the answer.
       try (var slow = McpServer.start(0, () -> TOKEN, protocol, 1, 150L);
           var socket = new Socket("127.0.0.1", slow.port())) {
-        socket.setSoTimeout(3000);
-        OutputStream out = socket.getOutputStream();
-        out.write(("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:"
-                + slow.port()
-                + "\r\nAuthorization: Bearer "
-                + TOKEN
-                + "\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection:"
-                + " close\r\n\r\n{\"partial\":")
-            .getBytes(StandardCharsets.US_ASCII));
-        out.flush();
-        var line = readStatusLine(socket.getInputStream());
+        var line = stall(
+            socket,
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + slow.port() + "\r\nAuthorization: Bearer "
+                + TOKEN + "\r\nContent-Type: " + JSON_TYPE + "\r\n");
         assertTrue(line.contains("408"), line);
 
         // The client, still connected, keeps the only slot no longer than its 408.
-        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        int status;
-        do {
-          status = send(uri(slow.port()), "GET", Map.of(), null).statusCode();
-        } while (status == 503 && System.nanoTime() < deadline);
-        assertEquals(405, status);
+        assertSlotFree(slow.port());
+      }
+    }
+  }
+
+  @Test
+  void requestsRefusedByTheirHeadTakeNoSlotWhileTheirBodyStalls() throws Exception {
+    var protocol = new McpProtocol("0.1.0", new FakeTools());
+    try (var server = McpServer.start(0, () -> TOKEN, protocol, 1, 150L)) {
+      var host = "Host: 127.0.0.1:" + server.port() + "\r\n";
+      var auth = "Authorization: Bearer " + TOKEN + "\r\n";
+      var refused = new LinkedHashMap<String, String>();
+      refused.put("POST /mcp HTTP/1.1\r\nHost: evil.example\r\n", " 403 ");
+      refused.put("POST /other HTTP/1.1\r\n" + host, " 404 ");
+      refused.put("POST /mcp HTTP/1.1\r\n" + host + "Authorization: Bearer wrong\r\n", " 401 ");
+      refused.put("PUT /mcp HTTP/1.1\r\n" + host + auth, " 405 ");
+      refused.put("POST /mcp HTTP/1.1\r\n" + host + auth + "Content-Type: text/plain\r\n", " 415 ");
+      refused.put("GET /mcp HTTP/1.1\r\n" + host + auth, " 400 ");
+      refused.put("DELETE /mcp HTTP/1.1\r\n" + host + auth, " 400 ");
+      var stalled = new ArrayList<Socket>();
+      try {
+        for (var entry : refused.entrySet()) {
+          var socket = new Socket("127.0.0.1", server.port());
+          stalled.add(socket);
+          var line = stall(socket, entry.getKey());
+          assertTrue(line.contains(entry.getValue()), line);
+          assertSlotFree(server.port());
+        }
+      } finally {
+        for (var socket : stalled) {
+          socket.close();
+        }
       }
     }
   }
@@ -1541,6 +1565,25 @@ class McpServerTest {
       out.flush();
       return readStatusLine(socket.getInputStream());
     }
+  }
+
+  // Sends a request head with a body that never comes, and reads the answer's status line.
+  private static String stall(Socket socket, String head) throws IOException {
+    socket.setSoTimeout(3000);
+    var out = socket.getOutputStream();
+    out.write((head + "Content-Length: 100\r\n\r\n{").getBytes(StandardCharsets.US_ASCII));
+    out.flush();
+    return readStatusLine(socket.getInputStream());
+  }
+
+  // A request finds the only slot of the server free, if need be once the one before has ended.
+  private static void assertSlotFree(int port) throws IOException, InterruptedException {
+    var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    int status;
+    do {
+      status = send(uri(port), "GET", Map.of(), null).statusCode();
+    } while (status == 503 && System.nanoTime() < deadline);
+    assertEquals(405, status);
   }
 
   private static String readStatusLine(InputStream in) throws IOException {

@@ -180,28 +180,32 @@ public final class McpServer {
     executor.shutdownNow();
   }
 
+  // Only a request its head lets in takes a slot. Closing the answer to one refused, or to one that
+  // finds no slot free, reads on from its unread body without a deadline.
   private void handle(HttpExchange exchange) throws IOException {
-    if (!concurrency.tryAcquire()) {
-      try {
-        exchange.getResponseHeaders().set("Retry-After", "1");
-        send(exchange, McpResponse.empty(503));
-      } finally {
-        exchange.close();
-      }
-      return;
+    var current = token.get(); // one token for the check and for the calls it lets in
+    var response = refusal(exchange, current);
+    boolean admitted = response == null && concurrency.tryAcquire();
+    if (response == null && !admitted) {
+      response = McpResponse.empty(503, Map.of("Retry-After", "1"));
     }
     try {
-      var response = route(exchange);
+      if (admitted) {
+        response = route(exchange, current);
+      }
       if (response != null) {
         send(exchange, response);
       }
     } finally {
       exchange.close();
-      concurrency.release();
+      if (admitted) {
+        concurrency.release();
+      }
     }
   }
 
-  private McpResponse route(HttpExchange exchange) throws IOException {
+  // What the request's head refuses, or null where it is let in.
+  private McpResponse refusal(HttpExchange exchange, String current) {
     var headers = exchange.getRequestHeaders();
     if (!validHostAndOrigin(headers)) {
       return McpResponse.empty(403);
@@ -209,28 +213,32 @@ public final class McpServer {
     if (!PATH.equals(exchange.getRequestURI().getPath())) {
       return McpResponse.empty(404);
     }
-    var current = token.get(); // one token for the check and for the calls it lets in
     if (!authorized(headers, current)) {
       return McpResponse.empty(401, Map.of("WWW-Authenticate", "Bearer"));
     }
     var method = exchange.getRequestMethod();
-    if ("GET".equals(method)) {
-      return protocol.handleGet();
+    if ("POST".equals(method)) {
+      return validJsonContentType(headers) ? null : McpResponse.empty(415);
     }
-    if ("DELETE".equals(method)) {
-      return ScopedValue.where(CREDENTIAL, current).call(() -> protocol.handleDelete(headers));
-    }
-    if (!"POST".equals(method)) {
+    if (!"GET".equals(method) && !"DELETE".equals(method)) {
       return McpResponse.empty(405, Map.of("Allow", "POST, DELETE"));
     }
-    return handlePost(exchange, headers);
+    // Their answer, made without reading a body, would wait on it within a slot.
+    return hasBody(headers) ? McpResponse.empty(400) : null;
+  }
+
+  private McpResponse route(HttpExchange exchange, String current) throws IOException {
+    var headers = exchange.getRequestHeaders();
+    return switch (exchange.getRequestMethod()) {
+      case "GET" -> protocol.handleGet();
+      case "DELETE" ->
+        ScopedValue.where(CREDENTIAL, current).call(() -> protocol.handleDelete(headers));
+      default -> handlePost(exchange, headers);
+    };
   }
 
   private McpResponse handlePost(HttpExchange exchange, Map<String, List<String>> headers)
       throws IOException {
-    if (!validJsonContentType(headers)) {
-      return McpResponse.empty(415);
-    }
     if (contentLengthExceedsLimit(headers)) {
       return refuse(exchange, 413, "Request body over 1 MiB", null);
     }
@@ -385,6 +393,13 @@ public final class McpServer {
     } catch (IOException _) {
       return new BodyRead.Failed();
     }
+  }
+
+  // As the JDK frames a request it passes on: chunked, or a single valid length.
+  private static boolean hasBody(Map<String, List<String>> headers) {
+    var length = McpProtocol.singleHeader(headers, HEADER_CONTENT_LENGTH);
+    return hasHeader(headers, "Transfer-Encoding")
+        || (length != null && Long.parseLong(length) > 0);
   }
 
   private static boolean hasHeader(Map<String, List<String>> headers, String name) {
