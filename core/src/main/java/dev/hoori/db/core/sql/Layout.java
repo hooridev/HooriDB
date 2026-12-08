@@ -868,10 +868,11 @@ public final class Layout {
           "EXCEPT",
           "WINDOW",
           "UPDATE" -> {
-        if (startsLateClause(k, w)) {
-          frame.clause = Clause.OTHER;
-          frame.inBetween = false;
+        if (!startsLateClause(k, w)) {
+          return;
         }
+        frame.clause = Clause.OTHER;
+        frame.inBetween = false;
       }
       default -> {
         // stay in current clause
