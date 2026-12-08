@@ -1282,7 +1282,8 @@ public final class PostgreSql implements Dialect {
           + " EXTRACT(EPOCH FROM pg_catalog.clock_timestamp() OPERATOR(pg_catalog.-)"
           + " a.state_change),"
           + " a.wait_event_type, a.wait_event,"
-          + " a.backend_start::pg_catalog.text, a.query_start::pg_catalog.text"
+          + " a.backend_start::pg_catalog.text, a.query_start::pg_catalog.text,"
+          + " a.xact_start::pg_catalog.text"
           + " FROM pg_catalog.pg_stat_activity a"
           + " WHERE a.backend_type" + EQ + "'client backend' ORDER BY a.pid";
     }
@@ -1299,10 +1300,12 @@ public final class PostgreSql implements Dialect {
       // active statement can be cancelled. Without backend_start, hidden from a user who may
       // not see the session, an end cannot check that the id still names it, so it is not offered.
       var started = MonitorRows.text(row, 13);
+      boolean active = state.equals("active");
       return new ServerSession(
           pid,
-          state.equals("active") ? MonitorRows.text(row, 14) : "",
+          active ? MonitorRows.text(row, 14) : "",
           started,
+          active ? MonitorRows.text(row, 15) : "",
           own,
           !started.isEmpty(),
           MonitorRows.text(row, 3),
@@ -1319,17 +1322,26 @@ public final class PostgreSql implements Dialect {
 
     // The process id names the session only with its start, as the server uses ids again, and
     // what it runs only with the statement's start while it runs, as the start stays after the
-    // statement ends: a session that is gone, idle or runs another gives no row. The times are
-    // compared as the sessions' query wrote them, on the same connection.
+    // statement ends: a session that is gone, idle or runs another gives no row. The server sets a
+    // statement's start anew as it parses, binds and runs it, so a read between those saw an
+    // earlier start: what runs in the transaction read with the text read, compared by the SHA-256
+    // of its UTF-8 that ServerSession keeps as its digest, is the statement read too. The times
+    // are compared as the sessions' query wrote them, on the same connection.
     @Override
     public Stop cancel(ServerSession session) {
+      var values = new ArrayList<String>();
+      if (!session.started().isEmpty()) {
+        values.add(session.started());
+      }
+      values.addAll(List.of(session.operation(), session.transaction(), session.digest()));
       return new Stop(
           "SELECT pg_catalog.pg_cancel_backend(a.pid)" + same(session)
               + " AND a.state" + EQ + "'active'"
-              + " AND a.query_start::pg_catalog.text" + EQ + "?",
-          session.started().isEmpty()
-              ? List.of(session.operation())
-              : List.of(session.started(), session.operation()));
+              + " AND (a.query_start::pg_catalog.text" + EQ + "?"
+              + " OR a.xact_start::pg_catalog.text" + EQ + "?"
+              + " AND pg_catalog.encode(pg_catalog.sha256("
+              + "pg_catalog.convert_to(a.query, 'UTF8')), 'hex')" + EQ + "?)",
+          List.copyOf(values));
     }
 
     @Override
