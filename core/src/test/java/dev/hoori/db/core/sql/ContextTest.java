@@ -459,10 +459,26 @@ class ContextTest {
     assertEquals(
         List.of("a", "b"),
         rows.virtual(rows.tables().getFirst(), String::equals).orElseThrow().columns());
-    // An INSERT's VALUES is no derived table.
+    // An INSERT's VALUES is no derived table, nor is a column named values.
     assertEquals(
         List.of(ref(null, "orders", null)),
         Context.tables("INSERT INTO orders (id) VALUES (1)", POSTGRESQL));
+    var column = at("INSERT INTO orders (values, |id) VALUES (1, 2)", POSTGRESQL);
+    assertEquals(Clause.INSERT_COLUMNS, column.clause());
+    assertTrue(column.usedColumns().contains("values"), column.usedColumns().toString());
+    // A group that joins a parenthesized query to a table is a join, whose table is the scope's.
+    for (var first : List.of("(VALUES (1)) AS v(n)", "(SELECT 1) AS v")) {
+      var grouped = at("SELECT o.| FROM (" + first + " CROSS JOIN orders AS o)", POSTGRESQL);
+      assertTrue(
+          grouped.tables().contains(ref(null, "orders", "o")), grouped.tables().toString());
+    }
+    // A group of queries, or of one query with its order, is still a query.
+    assertEquals(
+        List.of(derived("d", null)),
+        at("SELECT d.| FROM ((SELECT 1 AS a) UNION (SELECT 2)) d", POSTGRESQL).tables());
+    assertEquals(
+        List.of(derived("d", null)),
+        at("SELECT d.| FROM ((VALUES (1)) ORDER BY 1) AS d(a)", POSTGRESQL).tables());
   }
 
   @Test
