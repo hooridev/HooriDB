@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.rethinkj.ui.App;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.connection.Color;
@@ -26,6 +27,7 @@ import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.execution.Transaction;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.Test;
@@ -260,6 +262,69 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     assertFalse(k.tab(app).connected());
     assertFalse(c.tree("ended").contains("role=dialog"), c.tree("ended"));
     eventually(() -> servers.closed.contains(PG + "/shop"));
+  }
+
+  /** Run anyway sends nothing while the Commit of another act's question runs. */
+  @Test
+  void runAnywayWaitsForTheCommitOfAQuestion() throws Exception {
+    servers.statement(ConsoleConfirmationTest.WIPE, List.of(new Result.Count(1000)));
+    var app = open(SHOP);
+    var tab = k.tab(app);
+    c.run(app, tearOff(WINDOW) + in(WINDOW) + type(";\n" + ConsoleConfirmationTest.WIPE) + RUN);
+    var gate = commitHeld(app);
+    assertTrue(line(c.tree("shop-prod-shop-held"), "#confirm-run").contains("disabled"));
+    tab.proceed(app.state());
+    assertTrue(tab.confirming != null, "still asked");
+    gate.countDown();
+    c.run(app, SETTLE);
+    var wipe = "run " + PG + " " + ConsoleConfirmationTest.WIPE;
+    assertFalse(servers.calls.contains(wipe), servers.calls.toString());
+    // Once the Commit is over, Run anyway runs it, once.
+    c.run(app, in(WINDOW) + "press #confirm-run\nframe\n" + SETTLE);
+    assertEquals(1, servers.calls.stream().filter(wipe::equals).count(), servers.calls.toString());
+    assertFalse(tab.working());
+  }
+
+  /** So do a statement's parameters, asked for before it runs. */
+  @Test
+  void parametersWaitForTheCommitOfAQuestion() throws Exception {
+    var bound = "UPDATE orders SET paid = true WHERE id = 7";
+    servers.statement(bound, List.of(new Result.Count(1)));
+    var app = open(SHOP);
+    var tab = k.tab(app);
+    c.run(
+        app,
+        tearOff(WINDOW) + in(WINDOW) + type(";\nUPDATE orders SET paid = true WHERE id = :id") + RUN
+            + in(WINDOW) + "press #param-id\nframe\ntype \"7\"\nframe\n");
+    var gate = commitHeld(app);
+    assertTrue(line(c.tree("shop-prod-shop-held"), "#parameters-run").contains("disabled"));
+    tab.parameterPrompt.onRun.accept(Map.of("id", "7"));
+    assertTrue(tab.parameterPrompt != null, "still asked");
+    gate.countDown();
+    c.run(app, SETTLE);
+    var update = "run " + PG + " " + bound;
+    assertFalse(servers.calls.contains(update), servers.calls.toString());
+    c.run(app, in(WINDOW) + "press #parameters-run\nframe\n" + SETTLE);
+    assertEquals(
+        1, servers.calls.stream().filter(update::equals).count(), servers.calls.toString());
+    assertFalse(tab.working());
+  }
+
+  static final String WINDOW = "shop-prod: shop";
+
+  /**
+   * From the main window, Disconnect asks about the console in its window of its own, whose Commit
+   * is held, and is given up while that runs: what the console asks waits behind it.
+   */
+  private CountDownLatch commitHeld(App<State> app) throws Exception {
+    var gate = servers.hold(COMMITTING);
+    c.run(
+        app,
+        in("main") + menu("shop-prod", "Disconnect") + OPENED + in(WINDOW) + "frame\n"
+            + "press #answer-commit\nframe\nframe\n");
+    eventually(() -> servers.calls.contains(COMMITTING));
+    c.run(app, in(WINDOW) + "press #answer-cancel\nframe\n" + OPENED + "snap held\n");
+    return gate;
   }
 
   /** 3: closing while Commit runs waits for its answer, and queues no rollback behind it. */
