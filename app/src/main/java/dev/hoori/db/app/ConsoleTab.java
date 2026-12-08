@@ -1355,9 +1355,14 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     // Only a plain read in Auto with nothing open may stay open between calls; the lane call
     // decides that from the server's word, and all else is read to its end, at stake meanwhile.
     var statement = language instanceof Language.Shell ? parsed : null;
-    plain = statement != null ? statement.readsCursor() : reads(sql, provider);
-    boolean lazy =
-        plain && mode == Mode.AUTO && transaction == Transaction.NONE && unavailable == null;
+    // A statement of the shell that only reads changes nothing, whatever its reply; only one with a
+    // cursor is read lazily.
+    plain = statement != null ? statement.reads() : reads(sql, provider);
+    boolean lazy = (statement == null || statement.readsCursor())
+        && plain
+        && mode == Mode.AUTO
+        && transaction == Transaction.NONE
+        && unavailable == null;
     var whole = new AtomicBoolean(!lazy);
     writes = whole;
     var values = bound.getOrDefault(sql, List.of());

@@ -548,6 +548,41 @@ class ScriptTest {
     assertTrue(e.tooLarge());
   }
 
+  /**
+   * A statement that only reads, as a read-only connection lets it through, whatever its reply's
+   * shape; one that may write does not, also where its reply is one document.
+   */
+  @Test
+  void aStatementReadsWhereItsCommandOnlyReadsWhateverItsReply() {
+    for (var read : List.of(
+        "db.big.countDocuments({ x: { $gt: 0 } })",
+        "db.big.estimatedDocumentCount()",
+        "db.big.distinct('x')",
+        "db.big.findOne({ x: 1 })",
+        "db.big.find({ x: 1 }).explain('executionStats')",
+        "db.runCommand({ count: 'big' })")) {
+      var parsed = Script.Parsed.of(read);
+      assertTrue(parsed.reads(), read);
+      assertFalse(parsed.readsCursor(), read);
+    }
+    // The Explain button's statement of a count reads too.
+    var explained = Script.Parsed.of("db.big.countDocuments({ x: { $gt: 0 } })").explained();
+    assertTrue(explained.reads(), explained.statement());
+    assertTrue(Script.Parsed.of("db.big.find({ x: 1 })").readsCursor());
+    for (var write : List.of(
+        "db.big.updateOne({ x: 1 }, { $set: { y: 2 } })",
+        "db.big.deleteMany({})",
+        "db.big.findOneAndUpdate({ x: 1 }, { $set: { y: 2 } })",
+        "db.runCommand({ insert: 'big', documents: [{ x: 1 }] })",
+        "db.big.aggregate([{ $match: {} }, { $out: 'copy' }])",
+        "db.big.aggregate([{ $merge: { into: 'copy' } }])",
+        "db.big.find({ x: { $gt: ")) {
+      var parsed = Script.Parsed.of(write);
+      assertFalse(parsed.reads(), write);
+      assertFalse(parsed.readsCursor(), write);
+    }
+  }
+
   private static void assertWhere(int offset, String statement) {
     var e = assertThrows(SyntaxException.class, () -> Script.parse(statement));
     assertEquals(offset, e.offset(), e.getMessage());
