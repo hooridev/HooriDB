@@ -87,10 +87,25 @@ class McpServerTest {
     final List<String> endedTransports = new ArrayList<>();
     final List<String> cancelledRequests = new ArrayList<>();
     volatile String credential; // what McpServer.credential() gave the last list_connections
+    // Where set, open_session counts down the first and waits for the second before it opens,
+    // as a posted open queued behind other work on the app thread.
+    volatile CountDownLatch openEntered;
+    volatile CountDownLatch openRelease;
     private final AtomicInteger seq = new AtomicInteger();
 
     @Override
     public ToolResult openSession(String client, String transportSessionId) {
+      if (openRelease != null) {
+        openEntered.countDown();
+        try {
+          if (!openRelease.await(30, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("The open_session gate stayed shut");
+          }
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IllegalStateException("The open_session gate was interrupted", e);
+        }
+      }
       var handle = "sess-" + seq.incrementAndGet();
       sessions.put(handle, client == null ? "Unknown" : client);
       if (transportSessionId != null) {
@@ -416,6 +431,52 @@ class McpServerTest {
       assertEquals(404, afterExpiry.statusCode());
       // Expiry forgets the transport alone; its agent sessions expire by the app's idle check.
       assertFalse(tools.endedTransports.contains(secondTransportId));
+    }
+  }
+
+  @Test
+  void openSessionThatEndsAfterItsTransportSessionIsDeletedLeavesNoAgentSession() throws Exception {
+    var tools = new FakeTools();
+    var protocol = new McpProtocol("0.1.0", tools);
+    try (var server = McpServer.start(0, () -> TOKEN, protocol);
+        var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      var uri = uri(server.port());
+      var init = post(uri, Map.of(), """
+          {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-11-25", "capabilities": {} }
+          }""");
+      var transport = init.headers().firstValue(McpProtocol.HEADER_SESSION_ID).orElseThrow();
+      var headers = Map.of(
+          McpProtocol.HEADER_SESSION_ID,
+          transport,
+          McpProtocol.HEADER_PROTOCOL_VERSION,
+          "2025-11-25");
+      tools.openEntered = new CountDownLatch(1);
+      tools.openRelease = new CountDownLatch(1);
+      var opening = pool.submit(() -> post(uri, headers, """
+          {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "open_session", "arguments": {} }
+          }"""));
+      assertTrue(tools.openEntered.await(5, TimeUnit.SECONDS));
+
+      // The DELETE ends its transport session's agent sessions before the open makes its own.
+      try {
+        assertEquals(204, send(uri, "DELETE", headers, null).statusCode());
+      } finally {
+        tools.openRelease.countDown();
+      }
+
+      var opened = opening.get(5, TimeUnit.SECONDS);
+      assertEquals(200, opened.statusCode());
+      assertEquals(Map.of(), tools.sessions, "the session it opened was ended");
+      assertTrue(json(opened).at("/result/isError").booleanValue(), opened.body());
+      assertTrue(opened.body().contains("left no agent session open"), opened.body());
     }
   }
 
