@@ -49,7 +49,7 @@ public final class MariaDbRows extends MySqlFamilyRows {
   // MariaDB's catalog calls a json column longtext, which describe() reads as TEXT, while its
   // driver reports JSON in a statement's result; both hold and bind text.
   @Override
-  boolean compatibleKind(Kind result, Kind table) {
-    return result == table || result == Kind.JSON && table == Kind.TEXT;
+  boolean edits(Field result, Kind table) {
+    return super.edits(result, table) || result.kind() == Kind.JSON && table == Kind.TEXT;
   }
 }
