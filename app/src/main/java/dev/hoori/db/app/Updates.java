@@ -252,7 +252,9 @@ final class Updates {
    * the setting then, where updates have not started.
    */
   void turnedOn(State s) {
-    if (kept.canSave) {
+    // Not while a notice offers an update: its Try again restarts with a download that a check's
+    // download would delete.
+    if (kept.canSave && (notice == null || !notice.offer())) {
       check(s);
     }
   }
@@ -323,7 +325,6 @@ final class Updates {
    */
   private void tryAgain(State s, StoredUpdates.Attempt attempt) {
     notice = null;
-    stopWork(); // a check that settings turned on meanwhile
     work = s.app.background(
         "look for the download of " + named(attempt.version()),
         () -> Files.isRegularFile(attempt.file()),
@@ -447,6 +448,14 @@ final class Updates {
     return stored.channel() != null ? stored.channel() : defaultChannel();
   }
 
+  /**
+   * The channel Settings shows: before updates have started, only one chosen meanwhile, as the one
+   * kept is not read yet; null for none.
+   */
+  Channel settingsChannel() {
+    return kept.canSave ? channel() : chosen;
+  }
+
   /** The channel the running version belongs to, or Stable where it is not a SemVer version. */
   Channel defaultChannel() {
     return installed == null ? Channel.STABLE : Channel.of(installed);
@@ -475,21 +484,16 @@ final class Updates {
     if (channel == was || !kept.canSave) {
       return; // before updates have started, the start compares it with the channel kept
     }
-    stopWork();
-    ready = null;
-    if (notice != null && notice.offer()) {
-      notice = null;
-    }
-    check(s);
-  }
-
-  /** Cancels the check or the download that runs, if any. */
-  private void stopWork() {
     if (work != null) {
       work.cancel();
       work = null;
       downloading = null;
     }
+    ready = null;
+    if (notice != null && notice.offer()) {
+      notice = null;
+    }
+    check(s);
   }
 
   /** Whether the helper is being started, before which Exit and Restart now do nothing. */

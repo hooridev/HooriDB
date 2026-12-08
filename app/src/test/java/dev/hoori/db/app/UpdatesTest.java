@@ -287,6 +287,9 @@ class UpdatesTest {
     assertTrue(locked.contains("Files of HooriDB were in use, as by a virus scanner."), locked);
     assertTrue(line(locked, "#update-act").contains("label=\"Try again\""), locked);
     assertEquals(List.of(file), updater.cleared, "all but the attempt's file go");
+    app.state().updates.turnedOn(app.state());
+    run(app, "await\nframe\n");
+    assertEquals(0, updater.looks.get(), "turning checks on beside Try again checks nothing");
     run(app, RESTART);
     assertTrue(app.windows().all().isEmpty());
     assertEquals(List.of(file), updater.restarts.stream().map(d -> d.file()).toList());
@@ -506,6 +509,8 @@ class UpdatesTest {
     updater.reading = new CountDownLatch(1);
     var app = app(updater, "0.1.0");
     run(app, "size 1200 760\nframe\n");
+    // Not Stable, the channel of the version that runs: the one kept is not read yet.
+    assertNull(app.state().updates.settingsChannel());
     app.state().updates.channel(app.state(), Channel.STABLE);
     run(app, "frame\n");
     updater.reading.countDown();
