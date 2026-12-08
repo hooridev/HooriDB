@@ -34,13 +34,7 @@ public final class Secrets {
     var hidden = new boolean[sql.length()];
     boolean any = false;
     for (var reading : Tokens.readings(provider)) {
-      int after = Integer.MAX_VALUE;
-      for (var token : Tokens.of(sql, provider, reading)) {
-        if (words.stream().anyMatch(token::is) || namesOption(sql, token, words)) {
-          after = token.start();
-          break;
-        }
-      }
+      int after = after(sql, provider, reading, words);
       for (var piece : Statements.pieces(sql, provider, reading.escapes())) {
         var text = sql.substring(piece.start(), piece.end());
         if (piece.kind() == Statements.Piece.Kind.STRING
@@ -59,6 +53,36 @@ public final class Secrets {
       }
     }
     return any ? replaced(sql, hidden) : sql;
+  }
+
+  /**
+   * Where the first word that a password follows starts, by any way of reading the text, as
+   * {@link #masked} goes by it; {@link Integer#MAX_VALUE} where there is none.
+   */
+  static int passwordFrom(String sql, Provider provider) {
+    if (provider.keepsDocuments()) {
+      return Integer.MAX_VALUE;
+    }
+    var words = provider.dialect().syntax().passwordWords();
+    if (words.isEmpty() || !mentions(sql, words)) {
+      return Integer.MAX_VALUE;
+    }
+    int from = Integer.MAX_VALUE;
+    for (var reading : Tokens.readings(provider)) {
+      from = Math.min(from, after(sql, provider, reading, words));
+    }
+    return from;
+  }
+
+  // Where the first word a password follows starts, as the text is read so.
+  private static int after(
+      String sql, Provider provider, Tokens.Reading reading, Set<String> words) {
+    for (var token : Tokens.of(sql, provider, reading)) {
+      if (words.stream().anyMatch(token::is) || namesOption(sql, token, words)) {
+        return token.start();
+      }
+    }
+    return Integer.MAX_VALUE;
   }
 
   // Whether a word is in the text, in any case, wherever it stands.

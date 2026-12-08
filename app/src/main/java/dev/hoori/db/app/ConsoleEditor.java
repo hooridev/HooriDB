@@ -8,6 +8,7 @@ import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Symbol;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.sql.Parameters;
 import dev.hoori.db.core.sql.Statement;
 import dev.hoori.db.core.sql.Statements;
 import java.time.Duration;
@@ -54,6 +55,8 @@ final class ConsoleEditor {
   private String sentFrom; // the text they were taken from
   // A text sent in place of one of those, as parameters or Explain rewrote it, to that one.
   private final Map<String, String> rewritten = new IdentityHashMap<>();
+  // The values parameters bound into such a text, to find the server's place in the one rewritten.
+  private final Map<String, Map<String, String>> bound = new IdentityHashMap<>();
   private final Map<String, Ran> outcomes = new HashMap<>(); // last outcome by exact statement text
   private Statements marked; // the statements scan markers were last built for, or null
   int markersBuilt; // how often statement markers were rebuilt, which a test counts
@@ -74,6 +77,7 @@ final class ConsoleEditor {
     clear();
     sent.clear();
     rewritten.clear();
+    bound.clear();
     sentFrom = text;
     var sql = new ArrayList<String>(statements.size());
     for (var at : statements) {
@@ -92,12 +96,20 @@ final class ConsoleEditor {
    * where they hold the password), and the caret goes there while the text has not changed.
    */
   void failed(String sql, Failure failure, Provider provider, String words) {
-    // A rewritten text's place is not one in the editor's.
-    Statement span = rewritten.containsKey(sql) ? null : sent.get(sql);
+    // A text that parameters rewrote has its place found in the one they were bound into; one
+    // rewritten otherwise has none in the editor's.
+    var values = bound.get(sql);
+    var template = values == null ? sql : rewritten.get(sql);
+    Statement span = values == null && rewritten.containsKey(sql) ? null : sent.get(template);
     var place =
         span == null || provider == null ? null : failure.place(sql, provider).orElse(null);
     if (place == null) {
       return;
+    }
+    if (values != null) {
+      place = new Failure.Place(
+          Parameters.unbound(template, provider, values, place.start(), false),
+          Parameters.unbound(template, provider, values, place.end(), true));
     }
     int from = span.start() + place.start();
     var error = new CodeEditor.Diagnostic(
@@ -108,12 +120,25 @@ final class ConsoleEditor {
     }
   }
 
-  /** {@code to} goes to the server in place of {@code from}, which {@link #sent} returned. */
-  String rewrite(String from, String to) {
+  /**
+   * {@code from}, which {@link #sent} returned, goes to the server with the parameters' values
+   * bound into it.
+   */
+  String bind(String from, Provider provider, Map<String, String> values) {
+    var to = Parameters.bind(from, provider, values);
     if (!to.equals(from)) {
-      rewritten.put(to, rewritten.getOrDefault(from, from));
+      rewritten.put(to, from);
+      bound.put(to, Map.copyOf(values));
     }
     return to;
+  }
+
+  /**
+   * The statement as the editor has it, where parameters rewrote the one sent: what the console
+   * shows and keeps of it, never the values bound, which may be a password.
+   */
+  String template(String sql) {
+    return sql == null ? null : rewritten.getOrDefault(sql, sql);
   }
 
   /** Records a statement's outcome for its gutter marker, keyed by the exact sent SQL. */
@@ -227,6 +252,7 @@ final class ConsoleEditor {
     tab.editor.foldRanges(List.of());
     sent.clear();
     rewritten.clear();
+    bound.clear();
     sentFrom = null;
     outcomes.clear();
     marked = null;

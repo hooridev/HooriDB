@@ -506,16 +506,19 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   /** Modal prompt collecting named SQL parameter values before executing a statement. */
   static final class ParameterPrompt {
     final List<String> names;
+    final Set<String> secret; // those that may give a password, typed unseen
     final Map<String, String> draft;
     final Runnable onCancel;
     final java.util.function.Consumer<Map<String, String>> onRun;
 
     ParameterPrompt(
         List<String> names,
+        Set<String> secret,
         Map<String, String> initial,
         Runnable onCancel,
         java.util.function.Consumer<Map<String, String>> onRun) {
       this.names = names;
+      this.secret = secret;
       this.draft = new LinkedHashMap<>();
       for (var name : names) {
         this.draft.put(name, initial.getOrDefault(name, ""));
@@ -963,13 +966,19 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     var provider = provider(s);
     if (!documents(s) && provider != null) {
       var names = new LinkedHashSet<String>();
+      var secret = new HashSet<String>();
       for (var stmt : chosen) {
         var one = text.substring(from + stmt.start(), from + stmt.end());
         names.addAll(Parameters.names(one, provider));
+        secret.addAll(Parameters.secret(one, provider));
       }
       if (!names.isEmpty()) {
         parameterPrompt = new ParameterPrompt(
-            List.copyOf(names), lastParameters, () -> parameterPrompt = null, values -> {
+            List.copyOf(names),
+            Set.copyOf(secret),
+            lastParameters,
+            () -> parameterPrompt = null,
+            values -> {
               if (working()) {
                 return; // as Run anyway: the console's call under way runs alone
               }
@@ -1015,9 +1024,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       sql = List.of(instead);
     }
     if (!params.isEmpty() && provider != null) {
-      sql = sql.stream()
-          .map(one -> help.rewrite(one, Parameters.bind(one, provider, params)))
-          .toList();
+      sql = sql.stream().map(one -> help.bind(one, provider, params)).toList();
     }
     // A session open goes on, also after the tree lost its connection.
     if (lane == null && !s.catalog.connected(id) && !s.catalog.active(id)) {
@@ -1072,7 +1079,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       if (profile != null && profile.readOnly()) {
         log.add(new Logged(
             Level.ERROR,
-            brief(sql),
+            briefOf(sql),
             null,
             "Explain Analyze cannot execute write statements on a read-only connection"));
         say(s, "Read-only connection: cannot analyze write statements");
@@ -1081,7 +1088,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       if (provider != null && !provider.dialect().plan().rollsBackWrites()) {
         log.add(new Logged(
             Level.ERROR,
-            brief(sql),
+            briefOf(sql),
             null,
             "Explain Analyze cannot execute write statements: the server may not roll them back"));
         say(s, "Cannot analyze write statements on this server");
@@ -1091,7 +1098,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       if (provider != null && !Reads.single(sql, provider)) {
         log.add(new Logged(
             Level.ERROR,
-            brief(sql),
+            briefOf(sql),
             null,
             "Explain Analyze executes one write statement at a time"));
         say(s, "Cannot analyze: more than one statement");
@@ -1101,7 +1108,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         confirming = new Confirm(
             sql,
             "Run EXPLAIN ANALYZE on a write statement?",
-            brief(sql)
+            briefOf(sql)
                 + " is not a plain read. EXPLAIN ANALYZE actually executes the statement inside a"
                 + " transaction that HooriDB rolls back afterwards, but sequences it advances and"
                 + " what its triggers or functions do outside the database stay done.",
@@ -1128,7 +1135,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     if (provider != null
         && database.isEmpty()
         && !provider.supports(Capability.CONNECTION_PER_DATABASE, ServerVersion.UNKNOWN)) {
-      log.add(new Logged(Level.ERROR, brief(sql), null, "No plan: choose a database first"));
+      log.add(new Logged(Level.ERROR, briefOf(sql), null, "No plan: choose a database first"));
       say(s, "No plan: choose a database first");
       return;
     }
@@ -1136,7 +1143,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         ? null
         : s.catalog.planner(s, id, database);
     if (planner == null) {
-      log.add(new Logged(Level.ERROR, brief(sql), null, "No plan: the connection is not open"));
+      log.add(new Logged(Level.ERROR, briefOf(sql), null, "No plan: the connection is not open"));
       say(s, "No plan: the connection is not open");
       return;
     }
@@ -1170,7 +1177,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           shown = output;
           var outcome = !analyze ? "Explained" : rolledBack ? "Analyzed (rolled back)" : "Analyzed";
           log.add(new Logged(
-              Level.RAN, brief(sql), Duration.ofNanos(System.nanoTime() - began), outcome));
+              Level.RAN, briefOf(sql), Duration.ofNanos(System.nanoTime() - began), outcome));
         },
         error -> {
           explaining = null;
@@ -1179,7 +1186,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           }
           // Checked against the password of the connection the plan was asked on.
           problem = new Problem("No plan", CatalogTree.words(asked, State.messageOf(error)));
-          log.add(new Logged(Level.ERROR, brief(sql), null, problem.title()));
+          log.add(new Logged(Level.ERROR, briefOf(sql), null, problem.title()));
           shown = null;
         });
   }
@@ -1325,7 +1332,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   }
 
   /** The question before a statement that would change every row, or document, it reaches. */
-  private static Confirm everyRow(String sql, EveryRow every, boolean documents) {
+  private Confirm everyRow(String sql, EveryRow every, boolean documents) {
     var verb = every.verb().equals("DELETE") ? "delete" : "update";
     var row = documents ? "document" : "row";
     var unbounded = documents ? " has an empty filter" : " has no WHERE clause";
@@ -1336,8 +1343,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         sql,
         (verb.equals("delete") ? "Delete" : "Update") + " every " + row + "?",
         every.certain()
-            ? brief(sql) + unbounded + ": it would " + verb + " every " + row + " of " + of + "."
-            : "Could not tell whether " + brief(sql) + " is limited by a WHERE clause; it may "
+            ? briefOf(sql) + unbounded + ": it would " + verb + " every " + row + " of " + of + "."
+            : "Could not tell whether " + briefOf(sql) + " is limited by a WHERE clause; it may "
                 + verb + " every row of " + of + ".",
         true);
   }
@@ -1388,18 +1395,19 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     var asked = mode;
     firstView = s.settings.documentView(); // as the setting is at the send
     if (s.settings.keepHistory() && !explainRun) { // as the setting is at the send
-      recording = new Sent(id, sql, Instant.now());
+      recording = new Sent(id, help.template(sql), Instant.now()); // never a value bound
     } else {
       recording = null;
       recorded = null; // a later failure of this statement's rows changes no earlier entry
     }
     var label = openSql;
+    var told = help.template(sql); // what a notice of it says
     boolean isPlain = plain;
     activity = new Running(ask(
         s,
         "run a statement",
         link -> {
-          label.set(new Left(sql, isPlain));
+          label.set(new Left(told, isPlain));
           return Session.start(
               link,
               new Session.Send(sql, values, statement, asked, lazy, kept, planner, on),
@@ -1429,7 +1437,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       confirming = new Confirm(
           sql,
           "Read about " + rows(e.rows) + "?",
-          brief(sql) + " may give about " + rows(e.rows) + ", as its plan estimates. In"
+          briefOf(sql) + " may give about " + rows(e.rows) + ", as its plan estimates. In"
               + " Manual, and while a transaction may be open, the console reads a result"
               + " whole: it would read all of them from the server and keep the first "
               + rows(KEPT) + ".",
@@ -1476,7 +1484,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     queue.clear();
     failedRun = true;
     problem = new Problem(NOT_RUN, why + ": nothing more runs until that is done.");
-    log.add(new Logged(Level.ERROR, brief(sql), null, NOT_RUN));
+    log.add(new Logged(Level.ERROR, briefOf(sql), null, NOT_RUN));
     return false;
   }
 
@@ -1809,7 +1817,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     messages(portion);
     if (incomplete(portion)) {
       partly(s, sql);
-      log.add(new Logged(Level.ERROR, brief(sql), null, PARTLY));
+      log.add(new Logged(Level.ERROR, briefOf(sql), null, PARTLY));
     }
     if (failure != null) {
       queue.clear();
@@ -1880,7 +1888,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         e.unverifiable
             ? "It was not sent, as Manual cannot be made sure of on this connection."
             : e.getMessage());
-    log.add(new Logged(Level.ERROR, brief(sql), null, NOT_RUN));
+    log.add(new Logged(Level.ERROR, briefOf(sql), null, NOT_RUN));
     knew(e.status);
     if (e.unverifiable) {
       unavailable = UNVERIFIABLE;
@@ -2017,7 +2025,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     s.guard.drop(this);
     problem = new Problem(
         PARTLY,
-        brief(sql) + " could not undo everything: changes to tables that keep no transactions,"
+        briefOf(sql) + " could not undo everything: changes to tables that keep no transactions,"
             + " such as MyISAM ones, stay as they were made. Check those tables.");
   }
 
@@ -2034,9 +2042,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * Messages keeps.
    */
   private void doubt(String sql, String why) {
-    doubt = brief(sql) + ": " + why + ". Whether it took effect is not known; check the data"
+    doubt = briefOf(sql) + ": " + why + ". Whether it took effect is not known; check the data"
         + " before relying on it.";
-    log.add(new Logged(Level.ERROR, brief(sql), null, "Outcome not known: " + why));
+    log.add(new Logged(Level.ERROR, briefOf(sql), null, "Outcome not known: " + why));
   }
 
   /**
@@ -2246,7 +2254,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * Messages, checked whole for the password.
    */
   private void heard(Level level, String sql, Duration took, String said) {
-    log.add(new Logged(level, sql == null ? "" : brief(sql), took, words(said)));
+    log.add(new Logged(level, sql == null ? "" : briefOf(sql), took, words(said)));
   }
 
   /** What the results area says went wrong, the server's part checked whole for the password. */
@@ -2346,7 +2354,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       s.guard.drop(this);
     }
     problem = problem(s, profile, error, lost);
-    log.add(new Logged(Level.ERROR, brief(sql), null, problem.title()));
+    log.add(new Logged(Level.ERROR, briefOf(sql), null, problem.title()));
     if (lost) {
       closeSession();
     } else {
@@ -2375,18 +2383,18 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       var gone = gone();
       problem = heard(
           DISCONNECTED,
-          brief(g.sql) + " could not be ended, and the connection was given up: "
+          briefOf(g.sql) + " could not be ended, and the connection was given up: "
               + Delivery.said(g.failure) + (gone == null ? "" : "\n" + gone));
-      log.add(new Logged(Level.ERROR, brief(sql), null, "Not run: the connection ended"));
+      log.add(new Logged(Level.ERROR, briefOf(sql), null, "Not run: the connection ended"));
       closeSession();
       return;
     }
     // Its notice is the app's already.
     problem = heard(
         NOT_RUN,
-        brief(g.sql) + " could not be ended, so " + brief(sql) + " was not sent and nothing"
+        briefOf(g.sql) + " could not be ended, so " + briefOf(sql) + " was not sent and nothing"
             + " more runs: " + Session.giveUpText(g.failure, g.plain));
-    log.add(new Logged(Level.ERROR, brief(sql), null, NOT_RUN));
+    log.add(new Logged(Level.ERROR, briefOf(sql), null, NOT_RUN));
     unsure(s);
   }
 
@@ -2543,7 +2551,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       closeSession();
     }
     cancelled = true;
-    log.add(new Logged(Level.WARNING, brief(running), null, CANCELLED_TEXT));
+    log.add(new Logged(Level.WARNING, briefOf(running), null, CANCELLED_TEXT));
     // Not where it was never sent, as one cancelled while the session opened.
     if (changes() && sent.get() != null) {
       doubt(running, "it was cancelled");
@@ -3144,7 +3152,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       }
       case GO_ON -> {
         s.guard.pending = null;
-        var cut = running;
+        var cut = help.template(running);
         if (teller != null) {
           teller.tell(cut, WENT_ON, true); // the app keeps it, whatever becomes of the console
         }
@@ -3162,7 +3170,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           queue.clear();
           leave();
           cancelled = true;
-          log.add(new Logged(Level.WARNING, brief(running), null, CANCELLED_TEXT));
+          log.add(new Logged(Level.WARNING, briefOf(running), null, CANCELLED_TEXT));
         }
         if (lane != null) {
           end(s, ROLLBACK);
@@ -3238,6 +3246,11 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     return password == null || Probe.contains(words, password)
         ? ConnectionException.WITHHELD
         : words;
+  }
+
+  /** A statement on one line, cut short, as the editor has it rather than with values bound. */
+  String briefOf(String sql) {
+    return brief(help.template(sql));
   }
 
   /** A statement on one line, cut short. */
@@ -3458,7 +3471,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     confirming = null;
     queue.clear();
     cancelled = true;
-    log.add(new Logged(Level.WARNING, brief(asked.sql()), null, NOT_RUN));
+    log.add(new Logged(Level.WARNING, briefOf(asked.sql()), null, NOT_RUN));
   }
 
   /** History: the statements run on the connection, to put one into the editor. */
