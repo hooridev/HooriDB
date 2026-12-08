@@ -54,7 +54,8 @@ the related table's tab filtered to its key values, keeping ORDER BY and asking 
 and Open in console to add its SELECT and applied clauses to the end of a console open on its
 database, or to a new console where none is or Settings asks for a new one; tabs move and tear off into
 windows of their own, and a tab's tooltip names its connection and the database, schema and
-object it shows. The columns of a table and of a console's result fit their
+object it shows; a table's and a console's toolbar move the actions that do not fit into a More
+menu, keeping a console's Run and a table's path and view switcher in place. The columns of a table and of a console's result fit their
 first rows once, and a table's fit again where a refresh finds other columns. A moment, a timestamp
 with a time zone, shows and is copied in the computer's time zone, with the offset it has there,
 and its tooltip shows it as the server gave it, with the offset the server wrote (a table's on

@@ -256,7 +256,8 @@ class DocumentsServerTest {
             frame
             key Enter
             frame
-            """ + SETTLE + "press #explain\nframe\n" + SETTLE
+            """ + SETTLE
+            + "press role=button label=\"Explain\" in #table-actions\nframe\n" + SETTLE
             + "snap explained\n");
     var explained = c.tree("explained");
     var summary = line(explained, "#plan-summary");
@@ -387,12 +388,13 @@ class DocumentsServerTest {
               Document.array(Document.of("_id", 1, "name", "Ada", "score", 42L))));
       try {
         hoori();
-        c.run(app, table(name) + SETTLE);
+        // Wide enough for the long name's path and all actions, none of them in More.
+        c.run(app, "size 1600 760\nframe\n" + table(name) + SETTLE);
 
         // Insert a new document.
         c.run(
             app,
-            "press #insert-document\nframe\n"
+            "press role=button label=\"Insert document\" in #table-actions\nframe\n"
                 + ConsoleTransactions.OPENED
                 + "press #document-editor\nkey A control\n"
                 + "clipboard \"{ _id: 2, name: 'Grace', score: Long('7') }\"\n"
@@ -408,7 +410,8 @@ class DocumentsServerTest {
         // Edit row 0, but change it behind the tab first: conflict keeps text and writes nothing.
         c.run(
             app,
-            "press #cell-0-1\nframe\npress #edit-document\nframe\n" + ConsoleTransactions.OPENED);
+            "press #cell-0-1\nframe\npress role=button label=\"Edit document\" in #table-actions\nframe\n"
+                + ConsoleTransactions.OPENED);
         var tab = app.state().tables(profile.id()).getFirst();
         var edited = tab.documentDialog.text.replace("Ada", "Alicia");
         session.command(
@@ -440,9 +443,9 @@ class DocumentsServerTest {
         // Refresh, then edit row 0 cleanly and delete row 1.
         c.run(
             app,
-            "press #refresh\nframe\n"
+            "press role=button label=\"Refresh\" in #table-actions\nframe\n"
                 + SETTLE
-                + "press #cell-0-1\nframe\npress #edit-document\nframe\n"
+                + "press #cell-0-1\nframe\npress role=button label=\"Edit document\" in #table-actions\nframe\n"
                 + ConsoleTransactions.OPENED);
         var fresh = tab.documentDialog.text.replace("Ada", "Ada Updated");
         var freshEscaped = fresh.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
@@ -460,7 +463,7 @@ class DocumentsServerTest {
 
         c.run(
             app,
-            "press #cell-1-1\nframe\npress #delete-document\nframe\n"
+            "press #cell-1-1\nframe\npress role=button label=\"Delete document\" in #table-actions\nframe\n"
                 + ConsoleTransactions.OPENED
                 + "press #document-preview-confirm\nframe\n"
                 + SETTLE

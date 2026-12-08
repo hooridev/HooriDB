@@ -11,7 +11,6 @@ import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.editor.CodeEditor;
-import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.Menu;
@@ -3280,7 +3279,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     var language = language(s);
     // No title: the tab names the connection or query; the database and the transaction's parts
     // are in the window's title bar.
-    El top = Card.toolbar(null, null, ui.actions(s).toArray(El[]::new));
+    El top = ui.toolbar(s);
     El line = ConnectionColors.line(s.color(id));
     El code = editor(s, app, language, provider, line != null);
     El panes = Split.split(

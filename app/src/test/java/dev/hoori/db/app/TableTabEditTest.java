@@ -143,7 +143,10 @@ class TableTabEditTest {
         line(committed, "#edit-status").contains(ResultEdits.TABLE_COMMITTED_HINT), committed);
 
     // Refresh asks nothing and reads the committed value back.
-    c.run(app, "press #refresh\nframe\n" + SETTLE + "snap refreshed\n");
+    c.run(
+        app,
+        "press role=button label=\"Refresh\" in #table-actions\nframe\n" + SETTLE
+            + "snap refreshed\n");
     assertFalse(c.tree("refreshed").contains("role=dialog"), c.tree("refreshed"));
     assertTrue(cell(c.tree("refreshed"), 0, 1).contains("\"Alicia\""), c.tree("refreshed"));
   }
@@ -197,7 +200,10 @@ class TableTabEditTest {
 
     // 1. Refresh asks "Discard 1 change?"; Cancel keeps changes, Discard refreshes with no write.
     int beforeRefresh = servers.calls.size();
-    c.run(app, "press #refresh\nframe\n" + OPENED + "snap refresh-asked\n");
+    c.run(
+        app,
+        "press role=button label=\"Refresh\" in #table-actions\nframe\n" + OPENED
+            + "snap refresh-asked\n");
     String refreshAsked = c.tree("refresh-asked");
     assertTrue(refreshAsked.contains("role=dialog label=\"Discard 1 change?\""), refreshAsked);
     c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE);
@@ -205,7 +211,8 @@ class TableTabEditTest {
     assertEquals(beforeRefresh, servers.calls.size(), "Cancel must not refresh");
     c.run(
         app,
-        "press #refresh\nframe\n" + OPENED + "press #answer-discard\nframe\n" + OPENED + SETTLE);
+        "press role=button label=\"Refresh\" in #table-actions\nframe\n" + OPENED
+            + "press #answer-discard\nframe\n" + OPENED + SETTLE);
     assertEquals(0, t.tab(app).pendingChanges());
     assertEquals(0, writeCount());
     assertTrue(cell(t.snapped(app, "after-refresh"), 0, 1).contains("\"Alice\""));

@@ -105,6 +105,24 @@ class ConsoleTest {
     return app.state().consoles(null).getFirst();
   }
 
+  @Test
+  void aNarrowWindowMovesWhatDoesNotFitIntoMoreButKeepsRun() throws Exception {
+    var app = console(SHOP);
+    c.run(app, "snap wide\n");
+    var wide = c.tree("wide");
+    assertTrue(wide.contains("role=button label=\"History\""), wide);
+    assertFalse(wide.contains("label=\"More\""), wide);
+    c.run(
+        app,
+        "size 640 760\nframe\nframe\nadvance 1\nframe\n"
+            + "press role=button label=\"More\" in #console-actions\n"
+            + "frame\nadvance 1\nframe\nsnap narrow\n");
+    var narrow = c.tree("narrow");
+    assertTrue(narrow.contains("role=menuitem label=\"History\""), narrow);
+    assertFalse(narrow.contains("role=button label=\"History\""), narrow);
+    assertTrue(narrow.contains("role=button label=\"Run\""), narrow);
+  }
+
   /** The line with the text, and the seven after it, as of an element and its children. */
   static String near(String tree, String text) {
     var lines = tree.lines().toList();
@@ -1051,7 +1069,7 @@ class ConsoleTest {
     // 3. Explain asks the planner with remembered parameters and shows the Plan tree.
     c.run(
         app,
-        "press #explain\nframe\nadvance 1\nframe\n"
+        "press role=button label=\"Explain\" in #console-actions\nframe\nadvance 1\nframe\n"
             + "press #parameters-run\nframe\nadvance 1\nframe\n"
             + SETTLE
             + "snap plan\n");
@@ -1105,7 +1123,8 @@ class ConsoleTest {
     var app = console(SHOP);
     c.run(
         app,
-        open(SHOP.name()) + SETTLE + type(update) + "press #explain\nframe\n" + SETTLE
+        open(SHOP.name()) + SETTLE + type(update)
+            + "press role=button label=\"Explain\" in #console-actions\nframe\n" + SETTLE
             + "snap explained\n");
     assertTrue(servers.calls.contains("explain " + PG + " " + update), servers.calls.toString());
     assertFalse(
@@ -1120,7 +1139,10 @@ class ConsoleTest {
   @Test
   void anExplainWaitsForTheConnection() throws Exception {
     var app = console(SHOP);
-    c.run(app, type(COUNT) + "press #explain\nframe\n" + SETTLE + SETTLE + "snap waited\n");
+    c.run(
+        app,
+        type(COUNT) + "press role=button label=\"Explain\" in #console-actions\nframe\n" + SETTLE
+            + SETTLE + "snap waited\n");
     assertTrue(servers.calls.contains("explain " + PG + " " + COUNT), servers.calls.toString());
   }
 
@@ -1132,7 +1154,7 @@ class ConsoleTest {
     c.run(
         app,
         open(SHOP.name()) + SETTLE + type(COUNT)
-            + "press #explain\nframe\nadvance 1\nframe\nsnap explaining\n");
+            + "press role=button label=\"Explain\" in #console-actions\nframe\nadvance 1\nframe\nsnap explaining\n");
     var tree = c.tree("explaining");
     assertTrue(tree.contains("Explaining…"), tree);
     assertTrue(tree.contains("#cancel"), tree);
