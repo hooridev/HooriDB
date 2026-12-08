@@ -239,6 +239,32 @@ class DocumentsServerTest {
     assertTrue(line(second, "role=button label=\"Next page\"").contains("disabled"), second);
   }
 
+  /** Explain of a collection's applied Filter and Sort sums up its plan in a console of its own. */
+  @Test
+  void explainOfTheAppliedFilterAndSortShowsItsPlanInAConsole() throws Exception {
+    hoori();
+    c.run(
+        app,
+        table("orders") + SETTLE + """
+            press role=textbox label="Filter"
+            clipboard "{ customer: 2 }"
+            key V control
+            frame
+            press role=textbox label="Sort"
+            clipboard "{ total: -1 }"
+            key V control
+            frame
+            key Enter
+            frame
+            """ + SETTLE + "press #explain\nframe\n" + SETTLE
+            + "snap explained\n");
+    var explained = c.tree("explained");
+    var summary = line(explained, "#plan-summary");
+    assertTrue(summary.contains("FETCH → SORT · index customer_1 · 84 keys examined"), explained);
+    assertTrue(summary.contains("84 returned"), explained);
+    assertTrue(explained.contains("label=\"Plan 1\""), explained);
+  }
+
   @Test
   void filterSortAndHeaderSortWorkAcrossGridJsonAndTree() throws Exception {
     hoori();

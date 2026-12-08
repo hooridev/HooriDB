@@ -1,0 +1,178 @@
+{
+  "explainVersion": "1",
+  "stages": [
+    {
+      "$cursor": {
+        "queryPlanner": {
+          "namespace": "hoori.orders",
+          "indexFilterSet": false,
+          "parsedQuery": {
+            "customer": {
+              "$eq": 1
+            }
+          },
+          "queryHash": "A49B1340",
+          "planCacheKey": "78CD28D4",
+          "maxIndexedOrSolutionsReached": false,
+          "maxIndexedAndSolutionsReached": false,
+          "maxScansToExplodeReached": false,
+          "winningPlan": {
+            "stage": "PROJECTION_SIMPLE",
+            "transformBy": {
+              "total": 1,
+              "_id": 0
+            },
+            "inputStage": {
+              "stage": "FETCH",
+              "inputStage": {
+                "stage": "IXSCAN",
+                "keyPattern": {
+                  "customer": 1
+                },
+                "indexName": "customer_1",
+                "isMultiKey": false,
+                "multiKeyPaths": {
+                  "customer": []
+                },
+                "isUnique": false,
+                "isSparse": false,
+                "isPartial": false,
+                "indexVersion": 2,
+                "direction": "forward",
+                "indexBounds": {
+                  "customer": [
+                    "[1, 1]"
+                  ]
+                }
+              }
+            }
+          },
+          "rejectedPlans": []
+        },
+        "executionStats": {
+          "executionSuccess": true,
+          "nReturned": 83,
+          "executionTimeMillis": 0,
+          "totalKeysExamined": 83,
+          "totalDocsExamined": 83,
+          "executionStages": {
+            "stage": "PROJECTION_SIMPLE",
+            "nReturned": 83,
+            "executionTimeMillisEstimate": 0,
+            "works": 84,
+            "advanced": 83,
+            "needTime": 0,
+            "needYield": 0,
+            "saveState": 1,
+            "restoreState": 1,
+            "isEOF": 1,
+            "transformBy": {
+              "total": 1,
+              "_id": 0
+            },
+            "inputStage": {
+              "stage": "FETCH",
+              "nReturned": 83,
+              "executionTimeMillisEstimate": 0,
+              "works": 84,
+              "advanced": 83,
+              "needTime": 0,
+              "needYield": 0,
+              "saveState": 1,
+              "restoreState": 1,
+              "isEOF": 1,
+              "docsExamined": 83,
+              "alreadyHasObj": 0,
+              "inputStage": {
+                "stage": "IXSCAN",
+                "nReturned": 83,
+                "executionTimeMillisEstimate": 0,
+                "works": 84,
+                "advanced": 83,
+                "needTime": 0,
+                "needYield": 0,
+                "saveState": 1,
+                "restoreState": 1,
+                "isEOF": 1,
+                "keyPattern": {
+                  "customer": 1
+                },
+                "indexName": "customer_1",
+                "isMultiKey": false,
+                "multiKeyPaths": {
+                  "customer": []
+                },
+                "isUnique": false,
+                "isSparse": false,
+                "isPartial": false,
+                "indexVersion": 2,
+                "direction": "forward",
+                "indexBounds": {
+                  "customer": [
+                    "[1, 1]"
+                  ]
+                },
+                "keysExamined": 83,
+                "seeks": 1,
+                "dupsTested": 0,
+                "dupsDropped": 0
+              }
+            }
+          }
+        }
+      },
+      "nReturned": 83,
+      "executionTimeMillisEstimate": 0
+    },
+    {
+      "$bucketAuto": {
+        "groupBy": "$total",
+        "buckets": 3,
+        "output": {
+          "count": {
+            "$sum": {
+              "$const": 1
+            }
+          }
+        }
+      },
+      "nReturned": 3,
+      "executionTimeMillisEstimate": 0
+    }
+  ],
+  "serverInfo": {
+    "host": "localhost",
+    "port": 27017,
+    "version": "6.0.28",
+    "gitVersion": "ef888a6df901622004aeb4b7362e007b8c4299da"
+  },
+  "serverParameters": {
+    "internalQueryFacetBufferSizeBytes": 104857600,
+    "internalQueryFacetMaxOutputDocSizeBytes": 104857600,
+    "internalLookupStageIntermediateDocumentMaxSizeBytes": 104857600,
+    "internalDocumentSourceGroupMaxMemoryBytes": 104857600,
+    "internalQueryMaxBlockingSortMemoryUsageBytes": 104857600,
+    "internalQueryProhibitBlockingMergeOnMongoS": 0,
+    "internalQueryMaxAddToSetBytes": 104857600,
+    "internalDocumentSourceSetWindowFieldsMaxMemoryBytes": 104857600
+  },
+  "command": {
+    "aggregate": "orders",
+    "pipeline": [
+      {
+        "$match": {
+          "customer": 1
+        }
+      },
+      {
+        "$bucketAuto": {
+          "groupBy": "$total",
+          "buckets": 3
+        }
+      }
+    ],
+    "cursor": {},
+    "$db": "hoori"
+  },
+  "ok": 1
+}

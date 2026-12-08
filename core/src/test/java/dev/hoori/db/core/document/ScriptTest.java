@@ -340,6 +340,65 @@ class ScriptTest {
   }
 
   @Test
+  void explainAsksForTheStatisticsOfAReadAlone() throws Exception {
+    var find = Script.Parsed.of("db.getSiblingDB('x').orders.find({ a: 1 })").explained();
+    assertTrue(find.explains());
+    assertEquals(Shape.REPLY, find.request().shape());
+    assertEquals("x", find.request().database());
+    assertEquals(
+        Document.of(
+            "explain",
+            Script.parse("db.orders.find({ a: 1 })").command(),
+            "verbosity",
+            "executionStats"),
+        find.request().command());
+    for (var read : List.of(
+        "db.a.aggregate([{ $match: { x: 1 } }])",
+        "db.a.countDocuments({ x: 1 })",
+        "db.a.find({ x: 1 }).count()",
+        "db.a.distinct('x')",
+        "db.a.findOne()")) {
+      var explained = Script.Parsed.of(read).explained();
+      assertEquals(
+          Script.parse(read).command(), explained.request().command().get("explain"), read);
+      assertTrue(Commands.reads(explained.request().command()), read);
+    }
+    // An explain already asked for takes the statistics in place of its own verbosity.
+    var again = Script.Parsed.of("db.a.find({ x: 1 }).explain()").explained();
+    assertEquals(
+        Document.of(
+            "explain",
+            Script.parse("db.a.find({ x: 1 })").command(),
+            "verbosity",
+            "executionStats"),
+        again.request().command());
+    assertFalse(Script.Parsed.of("db.a.find()").explains());
+    assertTrue(Script.Parsed.of("db.a.find().explain()").explains());
+  }
+
+  @Test
+  void explainRefusesWhatIsNoReadAndLeavesAnErrorAsItIs() {
+    for (var other : List.of(
+        "db.a.insertOne({ x: 1 })",
+        "db.a.deleteMany({})",
+        "use shop",
+        "db.getName()",
+        "db.runCommand({ ping: 1 })")) {
+      var explained = Script.Parsed.of(other).explained();
+      assertNull(explained.request(), other);
+      assertEquals(
+          "Explain takes a find, an aggregate, a count or a distinct",
+          explained.error().getMessage(),
+          other);
+    }
+    var writing = Script.Parsed.of("db.a.aggregate([{ $out: 'b' }])").explained();
+    assertNull(writing.request());
+    assertTrue(writing.error().getMessage().contains("$out"));
+    var broken = Script.Parsed.of("db.a.find({ x: })");
+    assertEquals(broken, broken.explained());
+  }
+
+  @Test
   void useAndShow() throws Exception {
     assertEquals("shop", Script.parse("use shop").use());
     assertEquals("shop", Script.parse("use 'shop';").use());

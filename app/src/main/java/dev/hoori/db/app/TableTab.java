@@ -1850,7 +1850,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
             .key("document-tab-problem"));
   }
 
-  /** The toolbar's actions: how documents show, document edits, Open in console, and Refresh. */
+  /**
+   * The toolbar's actions: how documents show, document edits, Explain, Open in console, and
+   * Refresh.
+   */
   private List<El> actions(State s, boolean connected, boolean ofDocuments) {
     Theme t = Theme.CURRENT.get();
     var actions = new ArrayList<El>();
@@ -1866,7 +1869,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       actions.add(toolbarDivider(t));
     }
     var buttons = row().gap(t.space().xs()).align(Style.Align.CENTER);
-    if (!ofDocuments) {
+    if (ofDocuments) {
+      buttons.child(
+          Button.icon(GHOST, Symbol.FLASH, "Explain", connected ? () -> explainInConsole(s) : null)
+              .key("explain"));
+    } else {
       buttons.child(exportMenu(s));
     }
     buttons
@@ -1929,6 +1936,14 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         ? documentStatement()
         : sqlStatement(profile.provider());
     s.openInConsole(id, group, table.container().database().name(), text);
+  }
+
+  /** Explain: the plan of the applied Filter and Sort, in a console of its own. */
+  private void explainInConsole(State s) {
+    var group = s.tabs.groupOf(this);
+    if (s.profile(id) != null && group != null) {
+      s.explainInConsole(id, group, table.container().database().name(), documentStatement());
+    }
   }
 
   private String sqlStatement(Provider provider) {

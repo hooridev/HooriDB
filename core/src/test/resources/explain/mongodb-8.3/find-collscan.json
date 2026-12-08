@@ -1,0 +1,125 @@
+{
+  "explainVersion": "1",
+  "queryPlanner": {
+    "namespace": "hoori.orders",
+    "parsedQuery": {
+      "paid": {
+        "$eq": true
+      }
+    },
+    "indexFilterSet": false,
+    "queryHash": "759AD679",
+    "planCacheShapeHash": "759AD679",
+    "planCacheKey": "EEDB991D",
+    "optimizationTimeMillis": 0,
+    "maxIndexedOrSolutionsReached": false,
+    "maxIndexedAndSolutionsReached": false,
+    "maxScansToExplodeReached": false,
+    "prunedSimilarIndexes": false,
+    "winningPlan": {
+      "isCached": false,
+      "stage": "SORT",
+      "sortPattern": {
+        "total": -1
+      },
+      "memLimit": 104857600,
+      "limitAmount": 5,
+      "type": "simple",
+      "inputStage": {
+        "stage": "COLLSCAN",
+        "filter": {
+          "paid": {
+            "$eq": true
+          }
+        },
+        "nss": "hoori.orders",
+        "direction": "forward"
+      }
+    },
+    "rejectedPlans": []
+  },
+  "executionStats": {
+    "executionSuccess": true,
+    "nReturned": 5,
+    "executionTimeMillis": 0,
+    "totalKeysExamined": 0,
+    "totalDocsExamined": 250,
+    "executionStages": {
+      "isCached": false,
+      "stage": "SORT",
+      "nReturned": 5,
+      "executionTimeMillisEstimate": 0,
+      "works": 257,
+      "advanced": 5,
+      "needTime": 251,
+      "needYield": 0,
+      "saveState": 0,
+      "restoreState": 0,
+      "isEOF": 1,
+      "sortPattern": {
+        "total": -1
+      },
+      "memLimit": 104857600,
+      "limitAmount": 5,
+      "type": "simple",
+      "totalDataSizeSorted": 445,
+      "usedDisk": false,
+      "spills": 0,
+      "spilledRecords": 0,
+      "spilledBytes": 0,
+      "spilledDataStorageSize": 0,
+      "peakTrackedMemBytes": 445,
+      "inputStage": {
+        "stage": "COLLSCAN",
+        "filter": {
+          "paid": {
+            "$eq": true
+          }
+        },
+        "nReturned": 125,
+        "executionTimeMillisEstimate": 0,
+        "works": 251,
+        "advanced": 125,
+        "needTime": 125,
+        "needYield": 0,
+        "saveState": 0,
+        "restoreState": 0,
+        "isEOF": 1,
+        "nss": "hoori.orders",
+        "direction": "forward",
+        "docsExamined": 250
+      }
+    }
+  },
+  "queryShapeHash": "EAFE9B4BEB7C6D95F5D32ED1F25B364C9A94945B0F74D1FFAA3DA43EF5851443",
+  "command": {
+    "find": "orders",
+    "filter": {
+      "paid": true
+    },
+    "sort": {
+      "total": -1
+    },
+    "limit": 5,
+    "$db": "hoori"
+  },
+  "serverInfo": {
+    "host": "localhost",
+    "port": 27017,
+    "version": "8.3.17",
+    "gitVersion": "0e98d1f48d12e4364176246ea81ff9583c48739b"
+  },
+  "serverParameters": {
+    "internalQueryFacetBufferSizeBytes": 104857600,
+    "internalDocumentSourceGroupMaxMemoryBytes": 104857600,
+    "internalQueryMaxBlockingSortMemoryUsageBytes": 104857600,
+    "internalDocumentSourceSetWindowFieldsMaxMemoryBytes": 104857600,
+    "internalQueryFacetMaxOutputDocSizeBytes": 104857600,
+    "internalLookupStageIntermediateDocumentMaxSizeBytes": 104857600,
+    "internalQueryProhibitBlockingMergeOnMongoS": 0,
+    "internalQueryMaxAddToSetBytes": 104857600,
+    "internalQueryFrameworkControl": "trySbeRestricted",
+    "internalQueryPlannerIgnoreIndexWithCollationForRegex": 1
+  },
+  "ok": 1
+}

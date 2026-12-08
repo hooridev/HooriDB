@@ -11,6 +11,7 @@ import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Len;
 import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Style;
+import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
@@ -31,6 +32,7 @@ import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.data.Export;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.document.Document;
+import dev.hoori.db.core.document.PlanSummary;
 import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.execution.Transaction;
 import java.time.ZoneId;
@@ -114,7 +116,7 @@ final class ResultsArea {
   private El tabs(State s, App<State> app) {
     var tabs = new ArrayList<Tabs.Tab>();
     for (var o : tab.outputs) {
-      var title = o.plan != null ? "Plan " + o.number : "Result " + o.number;
+      var title = o.plan != null || o.explained != null ? "Plan " + o.number : "Result " + o.number;
       tabs.add(new Tabs.Tab(title, false, false, icon(o)));
     }
     tabs.add(new Tabs.Tab("Messages", false, false, Symbol.TEXT_BULLET_LIST_LTR));
@@ -136,7 +138,7 @@ final class ResultsArea {
     if (o.pinned) {
       return Symbol.PIN;
     }
-    if (o.plan != null) {
+    if (o.plan != null || o.explained != null) {
       return Symbol.FLASH;
     }
     return o.fields == null ? Symbol.CHECKMARK_CIRCLE : Symbol.TABLE;
@@ -271,8 +273,27 @@ final class ResultsArea {
         .grow(1)
         .minSize(0, 0)
         .child(ResultEdits.writeProblemCallout(o.edits))
+        .child(o.explained == null ? null : explained(o.explained))
         .child(presented.body().grow(1))
         .child(Card.footer(status, footer.toArray(El[]::new)));
+  }
+
+  /** Above the reply of an explain: its plan in a line, and a mark where it reads every document. */
+  private static El explained(PlanSummary summary) {
+    Theme t = Theme.CURRENT.get();
+    var text = summary.text();
+    var header = row()
+        .padding(t.space().s(), t.space().xl())
+        .gap(t.space().m())
+        .align(Style.Align.CENTER)
+        .shrink(0)
+        .child(Icon.icon(Symbol.FLASH, Icon.Variant.ACCENT))
+        .child(
+            Tooltip.whenShortened(Label.label(text).key("plan-summary").grow(1).ellipsis(), text));
+    if (summary.collectionScan()) {
+      header.child(Badge.badge(Badge.Kind.WARNING, "Collection scan").key("collection-scan"));
+    }
+    return header.key("explained");
   }
 
   /** The text of the footer's edit status, or null where it has none. */

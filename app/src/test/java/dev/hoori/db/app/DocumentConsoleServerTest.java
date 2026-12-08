@@ -245,6 +245,35 @@ class DocumentConsoleServerTest {
     }
   }
 
+  /**
+   * Explain sums up the plan of the statement at the caret above the server's reply, also on a
+   * read-only connection: a filter that an index serves, and one that reads every document.
+   */
+  @Test
+  void explainSumsUpAnIndexScanAndMarksACollectionScan() throws Exception {
+    var app = console(docs().withReadOnly(true));
+    var explain = "press #explain\nframe\n" + SETTLE;
+    c.run(app, type("db.orders.find({ customer: 2 })") + explain + "snap index\n");
+    var index = c.tree("index");
+    assertTrue(
+        near(index, "#plan-summary")
+            .contains("IXSCAN → FETCH · index customer_1 · 84 keys examined"
+                + " · 84 documents examined · 84 returned · "),
+        index);
+    assertFalse(index.contains("#collection-scan"), index);
+    assertTrue(index.contains("label=\"Plan 1\""), index);
+    c.run(
+        app,
+        "press #sql\nkey A control\nkey Delete\n" + type("db.orders.find({ paid: true })") + explain
+            + "snap collection\n");
+    var scan = c.tree("collection");
+    assertTrue(
+        near(scan, "#plan-summary")
+            .contains("COLLSCAN · 0 keys examined · 250 documents examined · 125 returned · "),
+        scan);
+    assertTrue(near(scan, "#collection-scan").contains("Collection scan"), scan);
+  }
+
   @Test
   void aReadOnlyConnectionRefusesAWriteWithoutSendingIt() throws Exception {
     var app = console(docs().withReadOnly(true));

@@ -58,7 +58,54 @@ public final class Script {
     public String use() {
       return request == null ? null : request.use();
     }
+
+    /** Whether it asks for an explain, whose reply {@link PlanSummary} reads. */
+    public boolean explains() {
+      return request != null
+          && request.command() != null
+          && request.command().first().equals(EXPLAIN);
+    }
+
+    /**
+     * The same statement asked of explain with execution statistics: a find, an aggregate that
+     * only reads, a count or a distinct, also one that it explains already, whose verbosity this
+     * takes the place of. Any other statement is refused, as an error at its start; one that could
+     * not be read stays as it is.
+     */
+    public Parsed explained() {
+      if (request == null) {
+        return this;
+      }
+      var command = request.command();
+      if (explains() && command.get(EXPLAIN) instanceof Document explained) {
+        command = explained;
+      }
+      if (command == null || !EXPLAINED.contains(command.first())) {
+        return new Parsed(
+            statement,
+            null,
+            new SyntaxException("Explain takes a find, an aggregate, a count or a distinct", 0));
+      }
+      if (!Commands.reads(command)) {
+        return new Parsed(
+            statement,
+            null,
+            new SyntaxException("Explain runs no pipeline that writes, as $out or $merge", 0));
+      }
+      return new Parsed(
+          statement,
+          new Request(
+              request.database(),
+              Document.of(EXPLAIN, command, VERBOSITY, "executionStats"),
+              Shape.REPLY,
+              null),
+          null);
+    }
   }
+
+  // The commands that explain is asked of with execution statistics.
+  private static final Set<String> EXPLAINED = Set.of("find", "aggregate", "count", "distinct");
+  private static final String VERBOSITY = "verbosity";
 
   // The names of commands and of their fields that the methods share.
   private static final String ADMIN = "admin";
@@ -951,7 +998,7 @@ public final class Script {
       throws SyntaxException {
     return new Request(
         explained.database(),
-        Document.of(EXPLAIN, explained.command(), "verbosity", verbosity(args, r)),
+        Document.of(EXPLAIN, explained.command(), VERBOSITY, verbosity(args, r)),
         Shape.REPLY,
         null);
   }
