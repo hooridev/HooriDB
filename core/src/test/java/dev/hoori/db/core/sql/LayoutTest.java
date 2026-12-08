@@ -160,6 +160,13 @@ class LayoutTest {
                 + "(SELECT user_id, sum(amount) AS total FROM orders GROUP BY user_id) s "
                 + "WHERE s.total > 50;",
             POSTGRESQL));
+
+    assertEquals("""
+        SELECT *
+        FROM (
+          VALUES (1, 2),
+                 (3, 4)
+        ) AS t(a, b);""", format("SELECT * FROM (VALUES (1, 2), (3, 4)) AS t(a, b);", POSTGRESQL));
   }
 
   @Test
@@ -282,6 +289,27 @@ class LayoutTest {
         "UPDATE t\nSET data = 1,\n    title = 'x'\nWHERE id = 1",
         format("UPDATE t SET data=1, title='x' WHERE id=1", POSTGRESQL));
     assertEquals("CREATE VIEW v AS\nSELECT 1;", format("CREATE VIEW v AS SELECT 1;", POSTGRESQL));
+    assertEquals(
+        "SELECT 1 AS select,\n       2 AS total;",
+        format("SELECT 1 AS select, 2 AS total;", POSTGRESQL));
+    assertEquals(
+        "UPDATE t\nSET data[1] = 7,\n    title = 2\nWHERE id = 1",
+        format("UPDATE t SET data[1]=7, title=2 WHERE id=1", POSTGRESQL));
+    assertEquals(
+        "UPDATE t\nSET data.x = 7\nWHERE id = 1",
+        format("UPDATE t SET data.x=7 WHERE id=1", POSTGRESQL));
+    // MySQL does not reserve OFFSET, which may name a column there: a clause after LIMIT n alone.
+    assertEquals(
+        """
+        SELECT offset,
+               total
+        FROM t
+        WHERE offset = 1
+          AND qty > 2
+        LIMIT 10
+        OFFSET 20""",
+        format(
+            "SELECT offset, total FROM t WHERE offset = 1 AND qty > 2 LIMIT 10 OFFSET 20", MYSQL));
   }
 
   @Test
