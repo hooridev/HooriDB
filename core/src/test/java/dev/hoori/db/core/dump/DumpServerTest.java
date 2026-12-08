@@ -885,8 +885,17 @@ class DumpServerTest {
         // And of a partitioned table, which its partition's rows break.
         "CREATE TABLE lax (id integer, v integer, at date NOT NULL) PARTITION BY RANGE (at)",
         "CREATE TABLE lax_2024 PARTITION OF lax FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')",
-        "INSERT INTO lax VALUES (1, NULL, '2024-05-01')",
+        "CREATE TABLE lax_2025 PARTITION OF lax FOR VALUES FROM ('2025-01-01') TO ('2026-01-01')",
+        "INSERT INTO lax VALUES (1, NULL, '2024-05-01'), (2, 5, '2025-05-01')",
         "ALTER TABLE lax ADD CONSTRAINT lax_v_set NOT NULL v NOT VALID",
+        // Whose copy one partition validated on its own, as a child its copy of a CHECK.
+        "ALTER TABLE lax_2025 VALIDATE CONSTRAINT lax_v_set",
+        "CREATE TABLE checked (v integer)",
+        "CREATE TABLE checked_heir () INHERITS (checked)",
+        "INSERT INTO checked VALUES (-1)",
+        "INSERT INTO checked_heir VALUES (1)",
+        "ALTER TABLE checked ADD CONSTRAINT checked_positive CHECK (v > 0) NOT VALID",
+        "ALTER TABLE checked_heir VALIDATE CONSTRAINT checked_positive",
         // A circle of keys through a partitioned table, whose rows go in with its partition, after
         // those of the other table, which comes before the partition.
         "CREATE TABLE book (id integer, at date, entry_id integer, PRIMARY KEY (id, at))"

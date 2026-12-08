@@ -327,6 +327,28 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     return new Defining(sql, Mode.EDIT, known, Set.of(table), found, placement).table();
   }
 
+  /**
+   * What validates again the copies that a table, a partition or a child, validated on its own of
+   * its parent's constraints that are not valid: the parent's, added after the rows, give it them
+   * as not valid. After the parent's.
+   *
+   * @param table the table's qualified name
+   */
+  public static List<String> revalidated(Sql sql, String table) throws QueryException {
+    var provider = sql.provider();
+    return sql.rows(
+        """
+        SELECT co.conname FROM pg_catalog.pg_constraint co
+        WHERE co.conrelid = pg_catalog.to_regclass(?) AND NOT co.conislocal AND co.convalidated
+        AND co.contype IN ('c', 'n') AND EXISTS (SELECT FROM pg_catalog.pg_inherits h
+          JOIN pg_catalog.pg_constraint pc ON pc.conrelid = h.inhparent
+            AND pc.conname = co.conname AND pc.contype = co.contype
+          WHERE h.inhrelid = co.conrelid AND NOT pc.convalidated)
+        ORDER BY co.conname""",
+        rows -> ALTER + table + " VALIDATE CONSTRAINT " + provider.quote(rows.getString(1)),
+        table);
+  }
+
   // The definition of one object.
   private static final class Defining {
 
@@ -469,6 +491,9 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         // On before any row goes in, which without a policy yet lets no other role read the rows;
         // the policies follow them, and FORCE, which would hold the copy's own writes to them.
         statements.add(ALTER_ONLY + name + " ENABLE ROW LEVEL SECURITY");
+      }
+      if (!copied) {
+        afterRows.addAll(revalidated(sql, name));
       }
       afterRows.addAll(security(relation, !copied));
       return new Definition(
