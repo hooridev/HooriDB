@@ -200,15 +200,20 @@ class MonitorServerTest {
     }
   }
 
-  /** The session of the mark once two reads in a row see the same start of its statement. */
+  /**
+   * The session of the mark once it sleeps, which it does only after the server set its statement's
+   * start for the run, past its Parse and Bind.
+   */
   private static ServerSession settled(Monitor monitor, String mark) throws Exception {
+    long until = System.nanoTime() + TIMEOUT.toNanos();
     var found = waitFor(monitor, mark);
-    var again = waitFor(monitor, mark);
-    while (!again.operation().equals(found.operation())) {
-      found = again;
-      again = waitFor(monitor, mark);
+    while (!found.waiting().equals("Timeout: PgSleep")) {
+      if (System.nanoTime() > until) {
+        throw new AssertionError("Not asleep: " + found);
+      }
+      found = waitFor(monitor, mark);
     }
-    return again;
+    return found;
   }
 
   private static ServerSession with(

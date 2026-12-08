@@ -1373,9 +1373,8 @@ public final class PostgreSql implements Dialect {
               + " AND pg_catalog.encode(pg_catalog.sha256("
               + "pg_catalog.convert_to(a.query, 'UTF8')), 'hex')" + EQ + "?"
               + " AND pg_catalog.octet_length(a.query) OPERATOR(pg_catalog.<)"
-              + " (SELECT s.setting::pg_catalog.int4 OPERATOR(pg_catalog.-) 4"
-              + " FROM pg_catalog.pg_settings s"
-              + " WHERE s.name" + EQ + "'track_activity_query_size'))",
+              + " (pg_catalog.pg_size_bytes(pg_catalog.current_setting('track_activity_query_size'))"
+              + " OPERATOR(pg_catalog.-) 4))",
           List.copyOf(values));
     }
 
