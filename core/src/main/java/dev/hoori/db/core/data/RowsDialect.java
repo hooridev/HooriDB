@@ -44,9 +44,13 @@ public abstract class RowsDialect {
     return "";
   }
 
-  /** The planner's estimate of the rows that {@code select}, all rows of the table, gives. */
+  /**
+   * The planner's estimate of the rows that {@code select}, all rows of the table, gives, where
+   * {@code narrowed} by a condition of the user's.
+   */
   abstract OptionalLong estimate(
-      Connection connection, Provider provider, Table table, String select) throws QueryException;
+      Connection connection, Provider provider, Table table, String select, boolean narrowed)
+      throws QueryException;
 
   /** The expression that counts the rows. */
   abstract String count();

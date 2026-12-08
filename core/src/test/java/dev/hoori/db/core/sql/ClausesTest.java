@@ -131,4 +131,57 @@ class ClausesTest {
       refuses(provider, execBypass, true, Problem.UNCLOSED);
     }
   }
+
+  private static void orders(Provider provider, String clause, Optional<Problem> expected) {
+    assertEquals(expected, Clauses.orderProblem(clause, provider, false), provider + ": " + clause);
+  }
+
+  @Test
+  void orderClausesRefuseAPositionAndALockingClause() {
+    for (var provider : Provider.SQL) {
+      for (var clause : List.of(
+          "1",
+          "1 DESC",
+          "id, 2 ASC",
+          "(1) DESC",
+          "+1",
+          "-(1)",
+          "id DESC, 3 -- 4",
+          "(0x3) DESC",
+          "0o7",
+          "0b11",
+          "1_000")) {
+        orders(provider, clause, Optional.of(Problem.POSITION));
+        accepts(provider, clause, false);
+      }
+      for (var clause : List.of("id FOR UPDATE", "id DESC FOR SHARE", "id, a FOR NO KEY UPDATE")) {
+        orders(provider, clause, Optional.of(Problem.LOCKING));
+      }
+      for (var clause : List.of(
+          "",
+          "id DESC",
+          "id + 1",
+          "1.5",
+          "MOD(id, 3) DESC, id",
+          "CASE WHEN amount IS NULL THEN 1 ELSE 0 END, amount DESC",
+          "label = '1', '2'",
+          "id -- 1, FOR UPDATE",
+          "substring(label FROM 1 FOR 2)",
+          "ARRAY[sort_key, 0, id]",
+          "1 + nulls DESC",
+          "'2' + 1",
+          "1 + \"sort_key\" DESC",
+          "(1) + id",
+          "2fa_enabled DESC")) {
+        orders(provider, clause, Optional.empty());
+      }
+      orders(provider, "1; DROP TABLE x", Optional.of(Problem.MULTIPLE));
+      // A position under the reading where a backslash does not escape in plain strings.
+      orders(provider, "a = '\\', 1 -- '", Optional.of(Problem.POSITION));
+    }
+    orders(POSTGRESQL, "1 DESC NULLS LAST", Optional.of(Problem.POSITION));
+    orders(POSTGRESQL, "1 USING >", Optional.of(Problem.POSITION));
+    orders(POSTGRESQL, "\"1\" DESC NULLS FIRST", Optional.empty());
+    orders(MYSQL, "`1` DESC", Optional.empty());
+  }
 }

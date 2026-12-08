@@ -32,6 +32,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Function;
@@ -57,7 +58,8 @@ abstract class MySqlFamilyRows extends RowsDialect {
 
   // Rather than information_schema.TABLES.TABLE_ROWS, which MySQL keeps for a day.
   @Override
-  OptionalLong estimate(Connection connection, Provider provider, Table table, String select)
+  OptionalLong estimate(
+      Connection connection, Provider provider, Table table, String select, boolean narrowed)
       throws QueryException {
     if (table.kind() == Table.Kind.VIEW) {
       return OptionalLong.empty();
@@ -73,23 +75,35 @@ abstract class MySqlFamilyRows extends RowsDialect {
             return OptionalLong.empty();
           }
           var estimate = rows.getLong("rows");
-          return rows.wasNull()
-              ? OptionalLong.empty()
-              : OptionalLong.of(Math.round(estimate * filtered(rows) / 100));
+          if (rows.wasNull()) {
+            return OptionalLong.empty();
+          }
+          var filtered = filtered(rows);
+          if (filtered.isPresent()) {
+            return OptionalLong.of(Math.round(estimate * filtered.getAsDouble() / 100));
+          }
+          // The rows a scan of the whole table examines say nothing of those a condition keeps.
+          return narrowed && scans(rows) ? OptionalLong.empty() : OptionalLong.of(estimate);
         }));
   }
 
-  // The percent of the rows examined that a condition keeps, where the plan says, as of a filter.
+  // The percent of the rows examined that a condition keeps, where the plan says, as MySQL's does.
   // shortcut: MariaDB's EXPLAIN has no such column, and its EXPLAIN EXTENDED says 100 without the
-  // statistics of ANALYZE TABLE … PERSISTENT FOR ALL; ask its optimizer otherwise if a filtered
-  // estimate on MariaDB matters.
-  private static double filtered(ResultSet rows) {
+  // statistics of ANALYZE TABLE … PERSISTENT FOR ALL, so a range's rows stand for those a condition
+  // keeps, more where more of it holds beyond the range; ask its optimizer if that matters.
+  private static OptionalDouble filtered(ResultSet rows) {
     try {
       var filtered = rows.getDouble("filtered");
-      return rows.wasNull() ? 100 : filtered;
+      return rows.wasNull() ? OptionalDouble.empty() : OptionalDouble.of(filtered);
     } catch (SQLException _) {
-      return 100;
+      return OptionalDouble.empty();
     }
+  }
+
+  // Whether the plan reads every row of the table, or of an index of it.
+  private static boolean scans(ResultSet rows) throws SQLException {
+    var type = rows.getString("type");
+    return "ALL".equalsIgnoreCase(type) || "index".equalsIgnoreCase(type);
   }
 
   @Override
