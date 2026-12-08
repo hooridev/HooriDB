@@ -412,9 +412,16 @@ public final class PostgreSqlRows extends RowsDialect {
     };
   }
 
+  // In the database's collation where the column's is nondeterministic, which ILIKE and regular
+  // expressions refuse and under which = may take texts for equal that differ in more than case.
+  private static String inDefault(String column, Field field) {
+    var text = asText(column, field);
+    return field.nondeterministic() ? text + " COLLATE pg_catalog.\"default\"" : text;
+  }
+
   @Override
   String like(String column, Field field, String pattern) {
-    return asText(column, field) + " ILIKE " + literal(pattern) + " ESCAPE '!'";
+    return inDefault(column, field) + " ILIKE " + literal(pattern) + " ESCAPE '!'";
   }
 
   // By bytes, as equalsExactly compares, which in LIKE match characters alike.
@@ -426,7 +433,7 @@ public final class PostgreSqlRows extends RowsDialect {
 
   @Override
   String equalsIgnoringCase(String column, Field field, String value) {
-    return "LOWER(" + asText(column, field) + ") = LOWER(" + literal(value) + ")";
+    return "LOWER(" + inDefault(column, field) + ") = LOWER(" + literal(value) + ")";
   }
 
   // By bytes, as a case-insensitive collation of the column would make cases alike.
@@ -437,13 +444,14 @@ public final class PostgreSqlRows extends RowsDialect {
 
   @Override
   String matches(String column, Field field, String expression) {
-    return asText(column, field) + " ~* " + literal(expression);
+    return inDefault(column, field) + " ~* " + literal(expression);
   }
 
-  // In the column's collation, whose classes of characters a pattern's [[:alpha:]] and \w are.
+  // In the column's collation, whose classes of characters a pattern's [[:alpha:]] and \w are,
+  // unless it is nondeterministic.
   @Override
   String matchesExactly(String column, Field field, String expression) {
-    return asText(column, field) + " ~ " + literal(expression);
+    return inDefault(column, field) + " ~ " + literal(expression);
   }
 
   // A number as an untyped literal, which the server reads as the column's type: a real, also

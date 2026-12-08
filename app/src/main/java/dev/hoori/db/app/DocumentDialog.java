@@ -425,7 +425,7 @@ final class DocumentDialog {
           if (tab.documentDialog != this) {
             return;
           }
-          handleFailure(s, live, error);
+          handleFailure(s, live, lane, error);
         });
   }
 
@@ -469,7 +469,7 @@ final class DocumentDialog {
     }
   }
 
-  private void handleFailure(State s, Live live, Exception error) {
+  private void handleFailure(State s, Live live, Lane lane, Exception error) {
     var next = switch (error) {
       case InterruptedException _ ->
         new ConsoleTab.Problem(
@@ -479,7 +479,7 @@ final class DocumentDialog {
       case QueryException qe when lost(qe) -> lostProblem(CatalogTree.words(live, qe.detail()));
       case QueryException qe ->
         new ConsoleTab.Problem(failedTitle(qe), written(CatalogTree.words(live, qe.detail())));
-      case ConnectionException ce -> connectionProblem(s, live, ce);
+      case ConnectionException ce -> connectionProblem(s, live, lane, ce);
       default ->
         new ConsoleTab.Problem(failed(), written(CatalogTree.words(live, State.messageOf(error))));
     };
@@ -517,11 +517,12 @@ final class DocumentDialog {
     return detail.isEmpty() ? "Nothing was written." : detail;
   }
 
-  private ConsoleTab.Problem connectionProblem(State s, Live live, ConnectionException e) {
+  private ConsoleTab.Problem connectionProblem(
+      State s, Live live, Lane lane, ConnectionException e) {
     var profile = s.profile(tab.id);
     String detail = profile == null
         ? CatalogTree.words(live, e.detail())
-        : Words.note(e.failure(), profile, true, s.settings.connectTimeout());
+        : Words.note(e.failure(), profile, true, lane.connectTimeout());
     return new ConsoleTab.Problem(Words.title(e.failure()), detail);
   }
 

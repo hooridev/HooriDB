@@ -620,7 +620,8 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
             CASE WHEN UPPER(c.EXTRA) LIKE '%%VIRTUAL GENERATED%%'
               OR UPPER(c.EXTRA) LIKE '%%STORED GENERATED%%'
               OR UPPER(c.EXTRA) LIKE '%%PERSISTENT GENERATED%%'%s
-              THEN NULL ELSE c.COLUMN_DEFAULT END
+              THEN NULL ELSE c.COLUMN_DEFAULT END,
+            FALSE
           FROM information_schema.COLUMNS c
           LEFT JOIN information_schema.KEY_COLUMN_USAGE k
             ON k.TABLE_SCHEMA = CAST(c.TABLE_SCHEMA AS BINARY)

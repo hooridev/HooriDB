@@ -26,12 +26,15 @@ import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.Settings;
+import dev.hoori.db.core.connection.SettingsStore;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Result;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -791,6 +794,28 @@ class ConsoleTest {
     servers.heal("open " + PG + "/shop");
     c.run(app, "press #try-again\nframe\n" + SETTLE + "snap ran\n");
     assertTrue(status(c.tree("ran")).contains("\"Ran in 4.0 ms · 1 row\""), c.tree("ran"));
+  }
+
+  /** A change of the connect timeout while the console connects leaves what its failure names. */
+  @Test
+  void aConsolesTimeoutNamesTheTimeItsAttemptWasGiven() throws Exception {
+    new SettingsStore(dir.resolve("config"))
+        .save(Settings.DEFAULT.withConnectTimeout(Duration.ofSeconds(1)));
+    var app = c.app(SHOP);
+    c.ready(app, SHOP);
+    var key = "open " + PG + "/shop";
+    servers.hold(key, 1); // the tree's opening passes, the console's is held until it times out
+    c.run(
+        app,
+        START + open("shop-prod") + SETTLE + menu("shop-prod", "New console") + SETTLE + type(COUNT)
+            + "key Enter control\nframe\n");
+    eventually(() -> servers.calls.stream().filter(key::equals).count() >= 2);
+    app.post(
+        () -> app.state().choose(app.state().settings.withConnectTimeout(Duration.ofSeconds(30))));
+    c.run(app, SETTLE + "snap failed\n");
+    String failed = c.tree("failed");
+    assertTrue(failed.contains("did not answer on port 5432 within 1 second."), failed);
+    assertEquals(Duration.ofSeconds(30), app.state().settings.connectTimeout());
   }
 
   @Test

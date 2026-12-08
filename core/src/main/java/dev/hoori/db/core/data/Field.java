@@ -7,10 +7,16 @@ package dev.hoori.db.core.data;
  *     as the driver names it
  * @param origin the table column the field was read from, where known for a statement's result;
  *     null for an expression, a system column, or a table page
+ * @param nondeterministic whether the table column's collation is nondeterministic, as the catalog
+ *     read it; false for a statement's result
  */
-public record Field(String name, String type, Kind kind, Origin origin) {
+public record Field(String name, String type, Kind kind, Origin origin, boolean nondeterministic) {
 
   public Field(String name, String type, Kind kind) {
     this(name, type, kind, null);
+  }
+
+  public Field(String name, String type, Kind kind, Origin origin) {
+    this(name, type, kind, origin, false);
   }
 }

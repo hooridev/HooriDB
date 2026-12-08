@@ -520,7 +520,9 @@ public final class PostgreSql implements Dialect {
                 AND k.attnum OPERATOR(pg_catalog.=) a.attnum
                 AND k.n OPERATOR(pg_catalog.<=) i.indnkeyatts),
             CASE WHEN a.attgenerated OPERATOR(pg_catalog.=) '' AND a.attidentity OPERATOR(pg_catalog.=) ''
-              THEN pg_catalog.pg_get_expr(d.adbin, d.adrelid) END
+              THEN pg_catalog.pg_get_expr(d.adbin, d.adrelid) END,
+            EXISTS (SELECT FROM pg_catalog.pg_collation co
+              WHERE co.oid OPERATOR(pg_catalog.=) a.attcollation AND NOT co.collisdeterministic)
           FROM pg_catalog.pg_class c
           JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
           JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) c.oid
