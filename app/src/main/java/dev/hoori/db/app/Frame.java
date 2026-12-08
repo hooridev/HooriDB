@@ -1402,30 +1402,6 @@ final class Frame {
                                 s.openView(viewed.id(), viewed.view(), group, ViewTab.Then.NOTHING))
                     .icon(Symbol.CODE),
                 Menu.item(
-                        "Explain",
-                        !modal && group.activeTab() instanceof ConsoleTab c && c.canExplain(s)
-                            ? () -> c.explain(s)
-                            : null)
-                    .icon(Symbol.FLASH)
-                    .shortcut(Key.CONTROL | Key.SHIFT, "E"),
-                Menu.item(
-                        "Explain Analyze",
-                        !modal
-                                && group.activeTab() instanceof ConsoleTab c
-                                && c.canExplain(s)
-                                && !c.documents(s)
-                            ? () -> c.explainAnalyze(s)
-                            : null)
-                    .icon(Symbol.FLASH)
-                    .shortcut(Key.CONTROL | Key.SHIFT, "A"),
-                Menu.item(
-                        "Run to stage",
-                        !modal && group.activeTab() instanceof ConsoleTab c && c.canRunToStage(s)
-                            ? () -> c.runToStage(s)
-                            : null)
-                    .icon(Symbol.FILTER)
-                    .shortcut(Key.CONTROL | Key.ALT, "Enter"),
-                Menu.item(
                         "History…",
                         !modal && group.activeTab() instanceof ConsoleTab c && c.id != null
                             ? c::openHistory
@@ -1438,6 +1414,7 @@ final class Frame {
                 Menu.item("Close tab", close).icon(Symbol.DISMISS).shortcut(Key.CONTROL, "W"),
                 Menu.separator(),
                 Menu.item("Exit", s::quit))),
+        ConsoleView.editMenu(app(s, group), group.activeTab(), modal),
         Menu.submenu(
             "View",
             List.of(
@@ -1447,6 +1424,7 @@ final class Frame {
                 Menu.item("Statement log", inMain(s, () -> s.statements.panel.toggle(s)))
                     .icon(Symbol.TEXT_BULLET_LIST_LTR)
                     .checked(s.statements.panel.open()))),
+        ConsoleView.queryMenu(s, group.activeTab(), modal),
         Menu.submenu(
             "Go",
             List.of(

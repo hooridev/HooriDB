@@ -17,6 +17,9 @@ import static dev.hoori.db.app.ConsoleTest.RUN_ALL;
 import static dev.hoori.db.app.ConsoleTest.near;
 import static dev.hoori.db.app.ConsoleTest.status;
 import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.PaletteTest.PALETTE;
+import static dev.hoori.db.app.PaletteTest.SHOWN;
+import static dev.hoori.db.app.PaletteTest.options;
 import static dev.hoori.db.app.TableTabTest.tabs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -95,6 +98,58 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     assertEquals(
         2, servers.calls.stream().filter(x -> x.equals("run " + PG + " COMMIT")).count());
     assertFalse(servers.overlapped, "two calls ran at once on one connection");
+  }
+
+  /**
+   * The Query menu's Run all, Commit and Rollback, which the palette lists by its name, run on the
+   * console in front; the keys the console takes itself work as before.
+   */
+  @Test
+  void thePaletteRunsAllCommitsAndRollsBackTheConsoleInFront() throws Exception {
+    var app = k.console(SHOP);
+    app.state().theme = Theme.LIGHT; // for the menu's picture
+    c.run(
+        app,
+        MANUAL + type(PAY + ";\n" + PAY) + palette("run all", "listed") + "key Enter\n" + SHOWN
+            + SETTLE);
+    assertEquals("Query: Run all", options(c.tree("listed")).getFirst(), c.tree("listed"));
+    assertEquals(
+        2, servers.calls.stream().filter(x -> x.equals("run " + PG + " " + PAY)).count());
+    // The menu, open while the transaction is.
+    c.run(app, """
+        press #main-menu
+        frame
+        advance 1
+        frame
+        press role=menuitem label="Query"
+        frame
+        advance 1
+        frame
+        snap query-menu
+        key Escape
+        key Escape
+        frame
+        advance 1
+        frame
+        """);
+    var menu = c.tree("query-menu");
+    assertFalse(line(menu, "role=menuitem label=\"Commit\"").contains("disabled"), menu);
+    assertTrue(line(menu, "role=menuitem label=\"Cancel\"").contains("disabled"), menu);
+    c.run(app, palette("commit", "commit") + "key Enter\n" + SHOWN + SETTLE);
+    assertEquals("Query: Commit", options(c.tree("commit")).getFirst(), c.tree("commit"));
+    assertTrue(servers.calls.contains(COMMITTING), servers.calls.toString());
+    c.run(
+        app,
+        "press #sql\n" + RUN + palette("rollback", "rollback") + "key Enter\n" + SHOWN + SETTLE
+            + "snap undone\n");
+    assertEquals("Query: Rollback", options(c.tree("rollback")).getFirst(), c.tree("rollback"));
+    assertTrue(servers.calls.contains("run " + PG + " ROLLBACK"), servers.calls.toString());
+    assertTrue(badge(c.tree("undone")).contains("No transaction"), c.tree("undone"));
+  }
+
+  /** The palette, open with the text typed, snapped by the name. */
+  private static String palette(String text, String snap) {
+    return PALETTE + "type \"" + text + "\"\nframe\nsnap " + snap + "\n";
   }
 
   /** With Manual configured, both restored and new SQL consoles start in Manual. */
