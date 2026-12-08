@@ -492,6 +492,22 @@ class ContextTest {
     // A subquery that is no FROM item still sees the derived table around it.
     var where = at("SELECT * FROM (SELECT 1 AS a) d WHERE EXISTS (SELECT d.|)", POSTGRESQL);
     assertEquals(List.of(derived("d", null)), where.tables());
+    // Parentheses around a join group are no body of their own: its derived tables stay.
+    var group = at(
+        "SELECT * FROM ((SELECT 1 AS id) v CROSS JOIN LATERAL (SELECT v.|id AS n) q) v",
+        POSTGRESQL);
+    assertEquals(
+        List.of("id"),
+        group.virtual(derived("v", null), String::equals).orElseThrow().columns());
+    // Only the caret's arm of the outer scope is read.
+    var arm = at(
+        "SELECT * FROM (SELECT 1 AS id) v, LATERAL (SELECT * FROM (SELECT 2 AS bogus) v"
+            + " UNION ALL SELECT * FROM LATERAL (SELECT v.|id) v) q",
+        POSTGRESQL);
+    assertEquals(List.of(derived("v", null)), arm.tables());
+    assertEquals(
+        List.of("id"),
+        arm.virtual(derived("v", null), String::equals).orElseThrow().columns());
   }
 
   @Test

@@ -605,8 +605,11 @@ public record Context(
     if (cursor >= queryStart && cursor <= end) {
       var sub = enclosingSubquery(tokens, queryStart, end, cursor);
       if (sub.length == 2) {
-        // Of the outer scope, not the derived table whose body holds the caret.
-        var outerScan = scan(tokens, reserved, null, queryStart, end, -1, sub[0] - 1);
+        // Of the outer scope's arm the caret is in, without the derived table whose body holds it,
+        // unless the parentheses hold a join group rather than its body.
+        int own = tokens.get(sub[0]).kind() == Kind.OPEN ? -1 : sub[0] - 1;
+        var bounds = arm(tokens, queryStart, end, cursor);
+        var outerScan = scan(tokens, reserved, null, bounds[0], bounds[1], -1, own);
         var nextOuter = new ArrayList<Reference>(outerScan.tables.size() + outerTables.size());
         nextOuter.addAll(outerScan.tables);
         nextOuter.addAll(outerTables);
