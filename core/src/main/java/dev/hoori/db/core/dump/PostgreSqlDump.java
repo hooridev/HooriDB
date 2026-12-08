@@ -199,7 +199,8 @@ public final class PostgreSqlDump extends DumpDialect {
 
   // The table's constraints that are not valid, dropped before the rows and added again after
   // them, around what goes there already, and then the copies its partitions or children had
-  // validated of them validated again.
+  // validated of them validated again. One not enforced checks no row and stays, as do its
+  // partitions' copies that are enforced, which a drop would take.
   private static Around notValid(Sql sql, String name, Around around) throws QueryException {
     var provider = sql.provider();
     var before = new ArrayList<>(around.before());
@@ -209,6 +210,7 @@ public final class PostgreSqlDump extends DumpDialect {
         FROM pg_catalog.pg_constraint co
         WHERE co.conrelid = pg_catalog.to_regclass(?) AND NOT co.convalidated
         AND co.contype IN ('c', 'f', 'n') AND co.conislocal
+        AND pg_catalog.pg_get_constraintdef(co.oid) NOT LIKE '% NOT ENFORCED'
         ORDER BY co.conname""", rows -> new NotValid(rows.getString(1), rows.getString(2)), name);
     for (var check : checks) {
       var constraint = provider.quote(check.name());

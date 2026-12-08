@@ -659,8 +659,10 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       return statements;
     }
 
-    // Those that a partition or a child has from its table come with it. A NOT NULL that is not
-    // valid, of PostgreSQL 18, is one of them, which its column does not say.
+    // Those that a partition or a child has from its table come with it, but a CHECK that it
+    // enforces where no table it inherits from does, of PostgreSQL 18: written with it, the
+    // table's merges with it, of a child as its own too. A NOT NULL that is not valid is one of
+    // them, which its column does not say.
     private Constraints constraints(String only) throws QueryException {
       var constraints = rows(
           """
@@ -676,7 +678,12 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           LEFT JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace
           WHERE co.conrelid = %s
           AND (co.contype IN ('p', 'u', 'c', 'x', 'f') OR co.contype = 'n' AND NOT co.convalidated)
-          AND co.conislocal
+          AND (co.conislocal OR co.contype = 'c'
+            AND pg_catalog.pg_get_constraintdef(co.oid) NOT LIKE '%% NOT ENFORCED'
+            AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits h
+              JOIN pg_catalog.pg_constraint pc ON pc.conrelid = h.inhparent
+              WHERE h.inhrelid = co.conrelid AND pc.contype = 'c' AND pc.conname = co.conname
+              AND pg_catalog.pg_get_constraintdef(pc.oid) NOT LIKE '%% NOT ENFORCED'))
           ORDER BY co.contype = 'f', co.contype = 'c', co.conname""".formatted(oid),
           rows -> new Constraint(
               rows.getString(1),

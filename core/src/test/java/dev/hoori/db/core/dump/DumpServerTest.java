@@ -226,29 +226,6 @@ class DumpServerTest {
 
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
-  void aPartitionsCopyOfACheckThatIsNotEnforcedIsNotValidatedAgain(Provider provider)
-      throws Exception {
-    assumeTrue(provider == Provider.POSTGRESQL, "Only PostgreSQL has partitions of tables");
-    try (var databases = new Databases(provider)) {
-      // The partition's own CHECK, enforced and valid, merged with its table's, which is not
-      // enforced, and so not valid: the file reads back, the copy as the table's.
-      databases.inSource("""
-          CREATE TABLE unenforced (v integer, at date NOT NULL) PARTITION BY RANGE (at);
-          ALTER TABLE unenforced ADD CONSTRAINT unenforced_positive CHECK (v > 0) NOT ENFORCED;
-          CREATE TABLE unenforced_2024 (v integer CONSTRAINT unenforced_positive CHECK (v > 0),
-            at date NOT NULL);
-          ALTER TABLE unenforced ATTACH PARTITION unenforced_2024
-            FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')""");
-      var file = folder.resolve("unenforced.sql");
-      export(databases, Dump.Content.STRUCTURE_AND_DATA, Dump.Options.DEFAULT, file, l -> true);
-      var text = Files.readString(file);
-      assertFalse(text.contains("unenforced_2024 VALIDATE"), text);
-      databases.run(text);
-    }
-  }
-
-  @ParameterizedTest
-  @MethodSource("dev.hoori.db.core.TestServer#sql")
   void aFailedOrCancelledDumpLeavesTheChosenFileAsItWas(Provider provider) throws Exception {
     try (var databases = new Databases(provider)) {
       var file = folder.resolve("kept.sql");
@@ -964,6 +941,17 @@ class DumpServerTest {
         "ALTER TABLE aunt ADD CONSTRAINT kin_positive CHECK (v > 0) NO INHERIT NOT VALID",
         "ALTER TABLE uncle ADD CONSTRAINT kin_positive CHECK (v > 0) NOT VALID",
         "ALTER TABLE cousin VALIDATE CONSTRAINT kin_positive",
+        // A partition's own CHECK, enforced, merged with its table's, which is not, and another
+        // partition's copy of the table's.
+        "CREATE TABLE unenforced (v integer, at date NOT NULL) PARTITION BY RANGE (at)",
+        "ALTER TABLE unenforced ADD CONSTRAINT unenforced_positive CHECK (v > 0) NOT ENFORCED",
+        "CREATE TABLE unenforced_2023 PARTITION OF unenforced"
+            + " FOR VALUES FROM ('2023-01-01') TO ('2024-01-01')",
+        "CREATE TABLE unenforced_2024 (v integer CONSTRAINT unenforced_positive CHECK (v > 0),"
+            + " at date NOT NULL)",
+        "ALTER TABLE unenforced ATTACH PARTITION unenforced_2024"
+            + " FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')",
+        "INSERT INTO unenforced VALUES (-1, '2023-05-01'), (1, '2024-05-01')",
         // A circle of keys through a partitioned table, whose rows go in with its partition, after
         // those of the other table, which comes before the partition.
         "CREATE TABLE book (id integer, at date, entry_id integer, PRIMARY KEY (id, at))"
