@@ -26,8 +26,8 @@ import java.util.function.Supplier;
  * Local MCP Streamable HTTP server bound to {@code 127.0.0.1} on path {@value #PATH}, or to every
  * interface where asked, as for a client in WSL.
  * Handlers run on virtual threads and enforce Host/Origin (403), bearer token (401), Content-Type
- * (415), body size limit of 1 MiB counted as read (413), body read timeout of 10 s (408), and at
- * most 16 concurrent requests.
+ * (415), body size limit of 1 MiB counted as read (413, after dropping up to 64 KiB more of the
+ * body), body read timeout of 10 s (408), and at most 16 concurrent requests.
  */
 public final class McpServer {
 
@@ -35,6 +35,10 @@ public final class McpServer {
   public static final int MAX_BODY_BYTES = 1 << 20; // 1 MiB
   public static final int MAX_CONCURRENT = 16;
   public static final long BODY_READ_TIMEOUT_MILLIS = 10_000L;
+
+  // What is read and dropped of a body over the limit, within its read's time, so that a client
+  // still writing it reads the 413 rather than the reset of closing on bytes unread.
+  private static final int DRAIN_BYTES = 64 << 10;
 
   private static final String HEADER_HOST = "Host";
   private static final String HEADER_ORIGIN = "Origin";
@@ -302,13 +306,14 @@ public final class McpServer {
     return value;
   }
 
+  // A body that would still end within the drain is read and refused as counted.
   private static boolean contentLengthExceedsLimit(Map<String, List<String>> headers) {
     var raw = McpProtocol.singleHeader(headers, HEADER_CONTENT_LENGTH);
     if (raw == null) {
       return false;
     }
     try {
-      return Long.parseLong(raw.strip()) > MAX_BODY_BYTES;
+      return Long.parseLong(raw.strip()) > MAX_BODY_BYTES + DRAIN_BYTES;
     } catch (NumberFormatException _) {
       return false;
     }
@@ -339,6 +344,7 @@ public final class McpServer {
       while ((n = in.read(buffer)) >= 0) {
         total += n;
         if (total > MAX_BODY_BYTES) {
+          in.readNBytes(DRAIN_BYTES); // dropped; stops at the body's end
           return new BodyRead.TooLarge();
         }
         out.write(buffer, 0, n);

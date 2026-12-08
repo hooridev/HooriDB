@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -991,6 +992,9 @@ class McpServerTest {
               .build(),
           HttpResponse.BodyHandlers.ofString());
       assertEquals(413, chunkedBig.statusCode());
+
+      // A client still writing a body a little too large reads the 413, not a reset.
+      assertEquals("HTTP/1.1 413 Request Entity Too Large", postSlowly(server.port(), tooBig));
     }
   }
 
@@ -1512,6 +1516,22 @@ class McpServerTest {
       socket.getOutputStream().flush();
       var statusLine = readStatusLine(socket.getInputStream());
       return Integer.parseInt(statusLine.split(" ")[1]);
+    }
+  }
+
+  // A send buffer this small keeps the body in writing until the server has read it.
+  private static String postSlowly(int port, String body) throws IOException {
+    try (var socket = new Socket()) {
+      socket.setSendBufferSize(4096);
+      socket.connect(new InetSocketAddress("127.0.0.1", port));
+      socket.setSoTimeout(3000);
+      var out = socket.getOutputStream();
+      out.write(("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nAuthorization: Bearer "
+              + TOKEN + "\r\nContent-Type: application/json\r\nContent-Length: " + body.length()
+              + "\r\n\r\n" + body)
+          .getBytes(StandardCharsets.US_ASCII));
+      out.flush();
+      return readStatusLine(socket.getInputStream());
     }
   }
 
