@@ -175,7 +175,8 @@ statements are masked. "Run SQL file…", in a connection's and a database's men
 the palette, runs a file chosen in the system's dialog against a connection of SQL, chosen as a
 query's target is, and a database, on a session of its own: the file is read as it runs, never held
 whole, its comments dropped as they end and a statement at most 16 Mi characters, as UTF-8, and split by the
-console's rules, with the `DELIMITER` lines and `/*!…*/` comments of MySQL's and MariaDB's dumps;
+console's rules, with the `DELIMITER` lines and `/*!…*/` comments of MySQL's and MariaDB's dumps
+and the backslashes of the `sql_mode` a statement sets;
 the rows after PostgreSQL's `COPY … FROM stdin` go through the driver's copy API as they are read,
 psql's `\restrict` and `\unrestrict` are skipped and its other backslash commands refused, which
 stops the run. On an error it stops or goes on, optionally in one transaction, which an error or a

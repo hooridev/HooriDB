@@ -201,7 +201,7 @@ public final class PostgreSqlDump extends DumpDialect {
         SELECT co.conname, pg_catalog.pg_get_constraintdef(co.oid)
         FROM pg_catalog.pg_constraint co
         WHERE co.conrelid = pg_catalog.to_regclass(?) AND NOT co.convalidated
-        AND co.contype IN ('c', 'f') AND co.conislocal
+        AND co.contype IN ('c', 'f', 'n') AND co.conislocal
         ORDER BY co.conname""", rows -> new NotValid(rows.getString(1), rows.getString(2)), name);
     for (var check : checks) {
       var constraint = provider.quote(check.name());

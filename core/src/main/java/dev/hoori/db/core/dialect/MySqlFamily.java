@@ -774,6 +774,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         UNSIGNED USE VARIABLES VIRTUAL WAIT
         """);
 
+    private static final Pattern SQL_MODE = Pattern.compile(
+        "(?is)(?:/\\*!\\d*)?\\s*SET\\s+(?:SESSION\\s+|LOCAL\\s+|@@SESSION\\.|@@LOCAL\\.|@@)?"
+            + "sql_mode\\s*:?=\\s*");
+    private static final Pattern MODE_TEXT = Pattern.compile("(['\"])([^'\"\\\\]*)\\1");
+
     private final Set<String> reserved;
     private final Set<String> offered;
     private final List<String> executableComments;
@@ -799,6 +804,27 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     @Override
     public boolean backslashEscapes() {
       return true;
+    }
+
+    // A SET of the session's sql_mode, also in an executable comment as mysqldump writes it: a
+    // text of its words, or any other value, as a variable that puts the mode back as it was,
+    // which is taken for the default.
+    @Override
+    public Optional<Boolean> escapesAfter(CharSequence statement) {
+      var set = SQL_MODE.matcher(statement);
+      if (!set.lookingAt()) {
+        return Optional.empty();
+      }
+      var text = MODE_TEXT.matcher(statement).region(set.end(), statement.length());
+      if (!text.lookingAt()) {
+        return Optional.of(backslashEscapes());
+      }
+      for (var word : text.group(2).split(",")) {
+        if (word.strip().equalsIgnoreCase("NO_BACKSLASH_ESCAPES")) {
+          return Optional.of(false);
+        }
+      }
+      return Optional.of(true);
     }
 
     @Override

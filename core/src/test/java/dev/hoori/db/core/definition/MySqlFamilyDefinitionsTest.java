@@ -70,6 +70,33 @@ class MySqlFamilyDefinitionsTest {
   }
 
   @Test
+  void anIndexWithTheAutoIncrementColumnAsALaterKeyPartStaysInItsCreateTable() {
+    // MyISAM counts within a group, by the column's place in the index; a name or a text that
+    // says AUTO_INCREMENT counts nothing.
+    var created = MySqlFamilyDefinitions.Created.of(Provider.MARIADB, """
+        CREATE TABLE `t` (
+          `a AUTO_INCREMENT ` int DEFAULT NULL,
+          `grp` int NOT NULL DEFAULT ' AUTO_INCREMENT ',
+          `id` int NOT NULL AUTO_INCREMENT,
+          KEY `by_a` (`a AUTO_INCREMENT `),
+          KEY `id` (`grp`(4),`id` DESC),
+          KEY `by_sum` (((`grp` + `id`)))
+        ) ENGINE=MyISAM""", "`t`");
+    assertEquals("""
+        CREATE TABLE `t` (
+          `a AUTO_INCREMENT ` int DEFAULT NULL,
+          `grp` int NOT NULL DEFAULT ' AUTO_INCREMENT ',
+          `id` int NOT NULL AUTO_INCREMENT,
+          KEY `id` (`grp`(4),`id` DESC)
+        ) ENGINE=MyISAM""", created.create());
+    assertEquals(
+        List.of(
+            "ALTER TABLE `t` ADD KEY `by_a` (`a AUTO_INCREMENT `)",
+            "ALTER TABLE `t` ADD KEY `by_sum` (((`grp` + `id`)))"),
+        created.indexes());
+  }
+
+  @Test
   void aDefinitionGoesWithoutItsDefiner() {
     assertEquals(
         "CREATE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `v` AS select 1",

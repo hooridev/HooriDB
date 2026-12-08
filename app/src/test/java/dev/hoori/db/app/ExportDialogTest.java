@@ -217,17 +217,29 @@ class ExportDialogTest {
 
   @Test
   void dataOnlyWaitsForATableAndTheCalloutTellsWhatTheExportWrote() throws Exception {
+    // A view that is not materialized has no data, unlike one that is, whose refresh goes.
+    var none = OptionalLong.empty();
+    c.servers.objects(
+        PG,
+        Listed.of(new Item(PUBLIC, Item.Kind.FUNCTION, "total_of", "integer", "")),
+        Listed.of(Item.of(PUBLIC, Item.Kind.VIEW, "plain_totals")),
+        new Listed(Item.of(PUBLIC, Item.Kind.VIEW, "kept_totals"), none, none, true, true));
     var app = opened();
     c.run(
         app,
         choose(dir.resolve("data.sql")) + EXPORT_IT + SETTLE
             + "press role=radio label=\"Data only, of the tables\"\nframe\n"
             + "press role=button label=\"Check none of public\"\nframe\n"
-            + "press role=checkbox label=\"total_of(integer)\"\nframe\nadvance 1\nframe\n"
+            + "press role=checkbox label=\"total_of(integer)\"\nframe\n"
+            + "press role=checkbox label=\"plain_totals\"\nframe\nadvance 1\nframe\n"
             + "snap none\n");
-    var none = c.tree("none");
-    assertTrue(line(none, "role=button label=\"Export\"").contains("disabled"), none);
-    assertTrue(none.contains("none of them is checked"), none);
+    var nothing = c.tree("none");
+    assertTrue(line(nothing, "role=button label=\"Export\"").contains("disabled"), nothing);
+    assertTrue(nothing.contains("none of them is checked"), nothing);
+    c.run(app, "press role=checkbox label=\"kept_totals\"\nframe\nadvance 1\nframe\nsnap kept\n");
+    var kept = c.tree("kept");
+    assertFalse(line(kept, "role=button label=\"Export\"").contains("disabled"), kept);
+    assertFalse(kept.contains("none of them is checked"), kept);
     c.run(
         app,
         "press role=radio label=\"Structure only\"\nframe\nadvance 1\nframe\nsnap structure\n");

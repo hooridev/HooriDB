@@ -345,11 +345,12 @@ final class ExportDialog {
         .toList();
   }
 
-  // Of data alone, only tables and sequences have any, and none is checked.
+  // Of data alone, only tables, sequences and materialized views that hold rows have any, and
+  // none is checked.
   private boolean noData() {
     return !content.structure()
-        && checked().stream()
-            .noneMatch(i -> i.kind() == Item.Kind.TABLE || i.kind() == Item.Kind.SEQUENCE);
+        && (objects == null
+            || objects.stream().filter(l -> !unchecked.contains(l.item())).noneMatch(Listed::data));
   }
 
   /** Writes what is checked to the file chosen. */
@@ -837,8 +838,8 @@ final class ExportDialog {
     if (!checked.isEmpty() && noData()) {
       status.child(label(
               Label.Variant.MUTED,
-              "Data only writes the rows of tables and the values of sequences, and none of them"
-                  + " is checked.")
+              "Data only writes the rows of tables, the values of sequences and the refresh of"
+                  + " materialized views that hold rows, and none of them is checked.")
           .wrapText()
           .key("export-no-data"));
     }

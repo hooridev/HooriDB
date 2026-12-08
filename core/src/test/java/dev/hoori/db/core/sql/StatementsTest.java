@@ -280,6 +280,38 @@ class StatementsTest {
   }
 
   @Test
+  void aBackslashEscapesAsTheSessionsSqlModeSaysFromWhereItIsSet() {
+    // As a routine of that mode exports, and as mysqldump writes the mode in a comment it runs.
+    assertSplitMySqlFamily(
+        """
+        SELECT 'a\\\\';
+        SET SESSION sql_mode = 'STRICT_TRANS_TABLES,NO_BACKSLASH_ESCAPES';
+        DELIMITER ;;
+        CREATE PROCEDURE p() SELECT 'ends in \\';;
+        DELIMITER ;
+        SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO';
+        SELECT 'it\\'s; so';
+        /*!50003 SET sql_mode = "NO_BACKSLASH_ESCAPES" */;
+        SELECT '\\';
+        SET @@sql_mode = @saved;
+        SELECT 'b\\';c'""",
+        "SELECT 'a\\\\'",
+        "SET SESSION sql_mode = 'STRICT_TRANS_TABLES,NO_BACKSLASH_ESCAPES'",
+        "CREATE PROCEDURE p() SELECT 'ends in \\'",
+        "SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO'",
+        "SELECT 'it\\'s; so'",
+        "/*!50003 SET sql_mode = \"NO_BACKSLASH_ESCAPES\" */",
+        "SELECT '\\'",
+        "SET @@sql_mode = @saved",
+        "SELECT 'b\\';c'");
+    // Of all sessions, it reads nothing of this one.
+    assertSplitMySqlFamily(
+        "SET GLOBAL sql_mode = 'NO_BACKSLASH_ESCAPES'; SELECT 'a\\'; SELECT 1",
+        "SET GLOBAL sql_mode = 'NO_BACKSLASH_ESCAPES'",
+        "SELECT 'a\\'; SELECT 1");
+  }
+
+  @Test
   void delimiterWithRoutineBody() {
     var body = "CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\n  SELECT 2;\nEND";
     assertSplitMySqlFamily(

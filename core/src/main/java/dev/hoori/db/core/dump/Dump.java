@@ -395,7 +395,8 @@ public final class Dump {
       dialect.lock(
           sql, defined.stream().filter(i -> i.kind() == Item.Kind.TABLE).toList());
       var sorted = Order.sorted(provider.dialect().definitions().define(sql, defined, Mode.EXPORT));
-      heading();
+      var tables = content.data() ? tables(sorted) : List.<TableData>of();
+      heading(tables);
       statements(dialect.header(options));
       if (options.create()) {
         var containers = choice.items().stream().map(Item::container).distinct().toList();
@@ -410,7 +411,7 @@ public final class Dump {
         structure(sorted, created, late);
       }
       if (content.data()) {
-        data(sorted);
+        data(sorted, tables);
       }
       if (content.structure()) {
         afterData(sorted, created, late);
@@ -420,10 +421,20 @@ public final class Dump {
       return new Counts(objects, rows);
     }
 
-    private void heading() throws IOException {
+    // Of the tables whose rows go, those of engines without transactions, which the snapshot
+    // does not keep, are named.
+    private void heading(List<TableData> tables) throws IOException {
+      var outside = tables.stream()
+          .filter(t -> !t.data().map(DumpDialect.Data::transactional).orElse(true))
+          .map(t -> t.table().shown())
+          .toList();
       comment("Exported by HooriDB from " + provider.displayName() + ", database "
           + choice.database().name() + ", at "
-          + Instant.now().truncatedTo(ChronoUnit.SECONDS) + ", in one snapshot");
+          + Instant.now().truncatedTo(ChronoUnit.SECONDS) + ", in one snapshot"
+          + (outside.isEmpty()
+              ? ""
+              : " but for the rows of " + String.join(", ", outside)
+                  + ", whose engine keeps no transactions"));
       comment(
           switch (choice.content()) {
             case STRUCTURE_AND_DATA -> "Structure and data";
@@ -521,13 +532,10 @@ public final class Dump {
     // A table's rows as they are read and written.
     private record TableData(Item table, Optional<DumpDialect.Data> data) {}
 
-    // The tables' rows in the order their keys refer to each other, then the values of what
-    // counts with them: sequences and identity columns. Of the data alone, what goes around them
-    // so that the tables take them as they are, and the refresh of materialized views.
-    private void data(List<Definition> sorted) throws QueryException, IOException {
+    // How each table's rows go, which may refuse the data alone, before anything is written;
+    // those of engines without transactions first, which refer to no other.
+    private List<TableData> tables(List<Definition> sorted) throws QueryException {
       var alone = !choice.content().structure();
-      // How each table's rows go, which may refuse the data alone, before a row is read; those
-      // of engines without transactions first, which refer to no other.
       var tables = new ArrayList<TableData>();
       for (var definition : sorted) {
         var item = definition.item();
@@ -537,6 +545,15 @@ public final class Dump {
       }
       tables.sort(Comparator.comparing(
           t -> t.data().map(DumpDialect.Data::transactional).orElse(true)));
+      return tables;
+    }
+
+    // The tables' rows in the order their keys refer to each other, then the values of what
+    // counts with them: sequences and identity columns. Of the data alone, what goes around them
+    // so that the tables take them as they are, and the refresh of materialized views.
+    private void data(List<Definition> sorted, List<TableData> tables)
+        throws QueryException, IOException {
+      var alone = !choice.content().structure();
       var around = new ArrayList<DumpDialect.Around>();
       if (alone) {
         var circular = Order.circular(sorted);

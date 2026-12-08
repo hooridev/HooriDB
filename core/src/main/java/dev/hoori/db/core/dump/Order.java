@@ -2,7 +2,6 @@ package dev.hoori.db.core.dump;
 
 import dev.hoori.db.core.definition.Definition;
 import dev.hoori.db.core.definition.Item;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -42,36 +41,25 @@ final class Order {
   }
 
   /**
-   * The tables among the definitions whose foreign keys refer back to themselves, straight or
-   * through those of others among them: no order of their rows suits keys that are checked.
+   * The tables among the definitions, in the order that creates them, whose foreign keys refer to
+   * themselves or to a table after them, as a circle of what the objects wait for puts it, also one
+   * through what a table needs, as a table it inherits: no order of their rows suits keys that are
+   * checked, as the rows go in that order.
    */
-  static Set<Item> circular(List<Definition> definitions) {
-    var refers = new HashMap<Item, Set<Item>>();
-    for (var definition : definitions) {
-      refers.put(definition.item(), definition.refers());
+  static Set<Item> circular(List<Definition> sorted) {
+    var place = new HashMap<Item, Integer>();
+    for (var i = 0; i < sorted.size(); i++) {
+      place.putIfAbsent(sorted.get(i).item(), i);
     }
     var circular = new HashSet<Item>();
-    for (var item : refers.keySet()) {
-      if (reaches(item, refers)) {
-        circular.add(item);
+    for (var i = 0; i < sorted.size(); i++) {
+      var at = i;
+      var definition = sorted.get(i);
+      if (definition.refers().stream().map(place::get).anyMatch(to -> to != null && to >= at)) {
+        circular.add(definition.item());
       }
     }
     return circular;
-  }
-
-  private static boolean reaches(Item item, Map<Item, Set<Item>> refers) {
-    var seen = new HashSet<Item>();
-    var next = new ArrayDeque<>(refers.get(item));
-    while (!next.isEmpty()) {
-      var at = next.poll();
-      if (at.equals(item)) {
-        return true;
-      }
-      if (seen.add(at)) {
-        next.addAll(refers.getOrDefault(at, Set.of()));
-      }
-    }
-    return false;
   }
 
   // The definitions by their place in the list given, and for each what it still waits for.
