@@ -47,6 +47,9 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
   private static final String TYPE = "'pg_catalog.pg_type'::pg_catalog.regclass";
   private static final String ALTER = "ALTER TABLE ";
   private static final String ALTER_ONLY = "ALTER TABLE ONLY ";
+  private static final String LIKE_PARENT =
+      "CREATE TABLE %s (LIKE %s INCLUDING GENERATED INCLUDING STORAGE INCLUDING COMPRESSION,"
+          + " CONSTRAINT %s %s); ";
   private static final String ALTER_COLUMN = " ALTER COLUMN ";
   private static final String USING = " USING ";
 
@@ -327,18 +330,36 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     return new Defining(sql, Mode.EDIT, known, Set.of(table), found, placement).table();
   }
 
-  /** The statement that validates again a table's copy of a NOT NULL, and that table. */
-  public record Revalidation(long relation, String statement) {}
+  /** A statement on a table's copy of a constraint, that table, and the constraint's name. */
+  public record OnCopy(long relation, String statement, String constraint) {}
 
   /**
-   * What validates again, once a table's NOT NULLs that are not valid are added after the rows,
-   * the copies of them that its partitions or children, at any depth, had validated on their own:
-   * added, the table's gives them copies that are not valid, of its name. A copy of more than one
-   * parent's is left as it comes, as which name it takes is not told.
+   * A copy of a table's CHECK that is not enforced which a partition or child enforces: its table,
+   * the name of the CHECK, whether the copy is valid, the statement that adds it to its table, and
+   * the statements that add it as inherited, before the table's CHECK is added after the rows, and
+   * after it.
+   */
+  public record EnforcedCopy(
+      long relation,
+      String constraint,
+      boolean valid,
+      String added,
+      List<String> before,
+      List<String> after) {}
+
+  /**
+   * What adds again, around a table's CHECKs that are not enforced as they are added after the
+   * rows, the copies of them that its partitions or children, at any depth, enforce of their own,
+   * where no table they inherit from enforces it: added before, the table's merge with them, which
+   * keep being enforced, as they are valid or not. Added first, the table's would give them copies
+   * that are not enforced. A partition's copy, added to it, comes out of the merge as the table's;
+   * a child's comes from a parent of the moment, which it inherits from until the table's CHECK
+   * is added, so that it is the child's own no more than in the source.
    *
    * @param table the table's qualified name
    */
-  public static List<Revalidation> revalidations(Sql sql, String table) throws QueryException {
+  public static List<EnforcedCopy> enforcedCopies(Sql sql, String table) throws QueryException {
+    var provider = sql.provider();
     return sql.rows(
         """
         WITH RECURSIVE below (relid) AS (
@@ -347,23 +368,136 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           UNION SELECT h.inhrelid FROM pg_catalog.pg_inherits h JOIN below b ON h.inhparent = b.relid)
         SELECT b.relid::pg_catalog.int8,
           pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(c.relname),
-          pg_catalog.quote_ident(t.conname)
+          d.conname, pg_catalog.pg_get_constraintdef(d.oid), c.relispartition OR c.reloftype <> 0,
+          pg_catalog.quote_ident(n.nspname) || '.'
+            || pg_catalog.quote_ident('hooridb_inherit_' || pg_catalog.left(pg_catalog.md5(
+              pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(c.relname) || '.'
+              || pg_catalog.quote_ident(d.conname)), 16)),
+          (SELECT pg_catalog.string_agg(pg_catalog.quote_ident(a.attname) || ' '
+              || pg_catalog.format_type(a.atttypid, a.atttypmod)
+              || CASE WHEN a.attcollation <> ty.typcollation THEN ' COLLATE '
+                || pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(cl.collname)
+                ELSE '' END
+              -- generated as the child's, which may differ in its expression
+              || CASE a.attgenerated WHEN '' THEN '' ELSE ' GENERATED ALWAYS AS (NULL::'
+                || pg_catalog.format_type(a.atttypid, a.atttypmod) || ')'
+                || CASE a.attgenerated WHEN 's' THEN ' STORED' ELSE ' VIRTUAL' END END,
+              ', ' ORDER BY a.attnum)
+            FROM pg_catalog.pg_attribute a
+            JOIN pg_catalog.pg_type ty ON ty.oid = a.atttypid
+            LEFT JOIN pg_catalog.pg_collation cl ON cl.oid = a.attcollation
+            LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid = cl.collnamespace
+            WHERE a.attrelid = b.relid AND a.attnum > 0 AND a.attnum = ANY (d.conkey)),
+          d.convalidated
         FROM pg_catalog.pg_constraint t
-        JOIN pg_catalog.pg_attribute ta ON ta.attrelid = t.conrelid AND ta.attnum = t.conkey[1]
         CROSS JOIN below b
         JOIN pg_catalog.pg_class c ON c.oid = b.relid
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        JOIN pg_catalog.pg_attribute da ON da.attrelid = b.relid AND da.attname = ta.attname
-        JOIN pg_catalog.pg_constraint d ON d.conrelid = b.relid AND d.contype = 'n'
-          AND d.conkey[1] = da.attnum
-        WHERE t.conrelid = pg_catalog.to_regclass(?) AND t.contype = 'n' AND t.conislocal
-        AND NOT t.convalidated AND d.convalidated AND NOT d.conislocal AND d.coninhcount = 1
+        JOIN pg_catalog.pg_constraint d
+          ON d.conrelid = b.relid AND d.contype = 'c' AND d.conname = t.conname
+        WHERE t.conrelid = pg_catalog.to_regclass(?) AND t.contype = 'c' AND t.conislocal
+        AND NOT t.connoinherit AND pg_catalog.pg_get_constraintdef(t.oid) LIKE '% NOT ENFORCED'
+        AND NOT d.conislocal AND pg_catalog.pg_get_constraintdef(d.oid) NOT LIKE '% NOT ENFORCED'
+        AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits h
+          JOIN pg_catalog.pg_constraint p
+            ON p.conrelid = h.inhparent AND p.contype = 'c' AND p.conname = d.conname
+          WHERE h.inhrelid = b.relid AND NOT p.connoinherit
+          AND pg_catalog.pg_get_constraintdef(p.oid) NOT LIKE '% NOT ENFORCED')
         ORDER BY 2, 3""",
-        rows -> new Revalidation(
-            rows.getLong(1),
-            ALTER + rows.getString(2) + " VALIDATE CONSTRAINT " + rows.getString(3)),
+        rows -> {
+          var copy = rows.getString(2);
+          var constraint = rows.getString(3);
+          var add = " ADD CONSTRAINT " + provider.quote(constraint) + " " + rows.getString(4);
+          var added = ALTER + copy + add;
+          if (rows.getBoolean(5)) {
+            return new EnforcedCopy(
+                rows.getLong(1), constraint, rows.getBoolean(8), added, List.of(added), List.of());
+          }
+          var parent = rows.getString(6);
+          var columns = rows.getString(7);
+          var literals = provider.dialect().rows();
+          // Each a block that runs whole or not at all, so that a table that has the parent's name
+          // is neither changed nor dropped: the parent goes only where the copy inherits from it.
+          var inherit =
+              "BEGIN CREATE TABLE %s (%s); ALTER TABLE %s INHERIT %s; ALTER TABLE %s%s; END"
+                  .formatted(parent, columns == null ? "" : columns, copy, parent, parent, add);
+          var leave =
+              """
+              BEGIN IF EXISTS (SELECT FROM pg_catalog.pg_inherits
+                WHERE inhrelid = %s::pg_catalog.regclass AND inhparent = pg_catalog.to_regclass(%s))
+              THEN ALTER TABLE %s NO INHERIT %s; DROP TABLE %s; END IF; END""".formatted(literals.literal(copy), literals.literal(parent), copy, parent, parent);
+          return new EnforcedCopy(
+              rows.getLong(1),
+              constraint,
+              rows.getBoolean(8),
+              added,
+              List.of("DO " + literals.literal(inherit)),
+              List.of("DO " + literals.literal(leave)));
+        },
         table,
         table);
+  }
+
+  /**
+   * What validates again, once a table's NOT NULLs and CHECKs that are not valid are added after
+   * the rows, the copies of them that its partitions or children, at any depth, had validated on
+   * their own: added, the table's give them copies that are not valid. A NOT NULL's copy is found
+   * by its column, as it takes the name of the first constraint that reaches it as the file runs,
+   * a CHECK's keeps its own, also below a CHECK that is not enforced, whose copies a partition or
+   * child enforces, as they are valid or not, and a constraint that is not inherited has no copies.
+   *
+   * @param table the table's qualified name
+   */
+  public static List<OnCopy> revalidations(Sql sql, String table) throws QueryException {
+    var provider = sql.provider();
+    return sql.rows(
+        """
+        WITH RECURSIVE below (relid) AS (
+          SELECT h.inhrelid FROM pg_catalog.pg_inherits h
+          WHERE h.inhparent = pg_catalog.to_regclass(?)
+          UNION SELECT h.inhrelid FROM pg_catalog.pg_inherits h JOIN below b ON h.inhparent = b.relid)
+        SELECT b.relid::pg_catalog.int8,
+          pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(c.relname),
+          t.contype, t.conname, da.attname
+        FROM pg_catalog.pg_constraint t
+        CROSS JOIN below b
+        JOIN pg_catalog.pg_class c ON c.oid = b.relid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_constraint d ON d.conrelid = b.relid AND d.contype = t.contype
+        LEFT JOIN pg_catalog.pg_attribute ta
+          ON t.contype = 'n' AND ta.attrelid = t.conrelid AND ta.attnum = t.conkey[1]
+        LEFT JOIN pg_catalog.pg_attribute da
+          ON t.contype = 'n' AND da.attrelid = b.relid AND da.attnum = d.conkey[1]
+        WHERE t.conrelid = pg_catalog.to_regclass(?) AND t.conislocal AND NOT t.convalidated
+        AND NOT t.connoinherit
+        AND d.convalidated AND NOT d.conislocal
+        AND (t.contype = 'n' AND da.attname = ta.attname
+          OR t.contype = 'c' AND d.conname = t.conname)
+        ORDER BY 2, 4""",
+        rows -> {
+          var of = rows.getString(2);
+          var statement = rows.getString(3).equals("n")
+              ? validatedNotNull(provider, of, rows.getString(5))
+              : ALTER + of + " VALIDATE CONSTRAINT " + provider.quote(rows.getString(4));
+          return new OnCopy(rows.getLong(1), statement, rows.getString(4));
+        },
+        table,
+        table);
+  }
+
+  // What validates the table's NOT NULL of the column by the name it has as the file runs, that
+  // of the constraint that reached it first.
+  private static String validatedNotNull(Provider provider, String table, String column) {
+    var literals = provider.dialect().rows();
+    var relation = literals.literal(table);
+    // A literal, not dollar quotes, which a name could end.
+    var body = """
+        BEGIN EXECUTE pg_catalog.format('ALTER TABLE %%s VALIDATE CONSTRAINT %%I', %s,
+          (SELECT co.conname FROM pg_catalog.pg_constraint co
+          JOIN pg_catalog.pg_attribute a ON a.attrelid = co.conrelid AND a.attnum = co.conkey[1]
+          WHERE co.conrelid = %s::pg_catalog.regclass AND co.contype = 'n' AND a.attname = %s));
+        END""".formatted(relation, relation, literals.literal(column));
+    return "DO " + literals.literal(body);
   }
 
   // The definition of one object.
@@ -494,7 +628,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       }
       var constraints = constraints(relation.kind().equals("p") ? "" : "ONLY ");
       var statements = new ArrayList<String>();
-      statements.add(created(relation, parents, lines, constraints.inline()));
+      statements.add(creating(relation, parents, lines, constraints.inline()));
       statements.addAll(serials);
       statements.addAll(overrides);
       if (relation.comment() != null) {
@@ -502,11 +636,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       }
       statements.addAll(comments);
       statements.addAll(owned());
-      var afterRows = new ArrayList<>(constraints.notValid());
       var copied = placement != null;
-      if (!copied) {
-        afterRows.addAll(revalidated());
-      }
+      var afterRows = copied ? new ArrayList<>(constraints.notValid()) : afterRows(constraints);
       if (copied && relation.rowSecurity()) {
         // On before any row goes in, which without a policy yet lets no other role read the rows;
         // the policies follow them, and FORCE, which would hold the copy's own writes to them.
@@ -527,17 +658,115 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           copied ? Set.of() : constraints.refers());
     }
 
-    // Of the copies its partitions or children validated of its NOT NULLs that are not valid,
-    // those of the tables the export creates.
-    private List<String> revalidated() throws QueryException {
+    // Its constraints that are not valid, around them what adds again the copies that its
+    // partitions or children enforce, and after them what validates again those they validated,
+    // of the tables the export creates.
+    private List<String> afterRows(Constraints constraints) throws QueryException {
+      var copies = enforcedCopies(sql, name).stream()
+          .filter(copy -> isChosen(copy.relation()))
+          .toList();
       var statements = new ArrayList<String>();
+      copies.forEach(copy -> statements.addAll(copy.before()));
+      statements.addAll(constraints.notValid());
+      copies.forEach(copy -> statements.addAll(copy.after()));
       for (var revalidation : revalidations(sql, name)) {
-        var of = known.relations.get(revalidation.relation());
-        if (of != null && chosen.contains(of)) {
+        if (isChosen(revalidation.relation())) {
           statements.add(revalidation.statement());
         }
       }
       return statements;
+    }
+
+    // A CHECK it enforces, valid, as inherited from tables that do not, of which a table that the
+    // export does not create declares one: the parent that it is created under holds the CHECK,
+    // not enforced, which it would take. So it is created under one of the moment too, which
+    // enforces it, and leaves it at once; that one has that parent's columns, which it inherits.
+    // shortcut: a copy that is not valid stays not enforced, as the rows may break it; one of a
+    // partition takes its table's; upgrade when such a table is exported alone.
+    private record Under(String constraint, String definition, String parent, String temporary) {}
+
+    private List<Under> enforcedUnder() throws QueryException {
+      record Found(Under under, long declaring) {}
+      var found = rows(
+          """
+          WITH RECURSIVE above (relid) AS (
+            SELECT h.inhparent FROM pg_catalog.pg_inherits h WHERE h.inhrelid = %1$s
+            UNION SELECT h.inhparent FROM pg_catalog.pg_inherits h
+            JOIN above a ON h.inhrelid = a.relid)
+          SELECT d.conname, pg_catalog.pg_get_constraintdef(d.oid),
+            (SELECT h.inhparent::pg_catalog.regclass::pg_catalog.text
+              FROM pg_catalog.pg_inherits h
+              JOIN pg_catalog.pg_constraint p
+                ON p.conrelid = h.inhparent AND p.contype = 'c' AND p.conname = d.conname
+              WHERE h.inhrelid = d.conrelid AND NOT p.connoinherit
+              ORDER BY h.inhseqno LIMIT 1),
+            pg_catalog.quote_ident(n.nspname) || '.'
+              || pg_catalog.quote_ident('hooridb_inherit_' || pg_catalog.left(pg_catalog.md5(
+                pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(c.relname)
+                || '.' || pg_catalog.quote_ident(d.conname)), 16)),
+            t.conrelid::pg_catalog.int8
+          FROM pg_catalog.pg_constraint d
+          JOIN pg_catalog.pg_class c ON c.oid = d.conrelid
+          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+          JOIN pg_catalog.pg_constraint t
+            ON t.contype = 'c' AND t.conname = d.conname AND t.conislocal AND NOT t.connoinherit
+            AND pg_catalog.pg_get_constraintdef(t.oid) LIKE '%% NOT ENFORCED'
+          JOIN above a ON a.relid = t.conrelid
+          WHERE d.conrelid = %1$s AND d.contype = 'c' AND NOT d.conislocal AND d.convalidated
+          AND NOT c.relispartition AND c.reloftype = 0
+          AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits h
+            JOIN pg_catalog.pg_constraint p
+              ON p.conrelid = h.inhparent AND p.contype = 'c' AND p.conname = d.conname
+            WHERE h.inhrelid = d.conrelid AND NOT p.connoinherit
+            AND pg_catalog.pg_get_constraintdef(p.oid) NOT LIKE '%% NOT ENFORCED')
+          ORDER BY 1""".formatted(oid),
+          rows -> new Found(
+              new Under(rows.getString(1), rows.getString(2), rows.getString(3), rows.getString(4)),
+              rows.getLong(5)));
+      // Where one of them is there already: those the export creates add theirs after the rows.
+      var under = new ArrayList<Under>();
+      for (var each : found) {
+        if (!isChosen(each.declaring()) && !under.contains(each.under())) {
+          under.add(each.under());
+        }
+      }
+      return under;
+    }
+
+    // The CREATE TABLE, under the parents of the moment that it needs, if any: in a block then,
+    // which runs whole or not at all, so that a table that has the name of one of them is neither
+    // inherited from nor dropped.
+    private String creating(
+        Relation relation, List<Parent> parents, List<String> lines, List<String> constraints)
+        throws QueryException {
+      var under = placement == null ? enforcedUnder() : List.<Under>of();
+      if (under.isEmpty()) {
+        return created(relation, parents, lines, constraints);
+      }
+      var inheriting = new ArrayList<>(parents);
+      under.forEach(parent -> inheriting.add(new Parent(0, parent.temporary())));
+      var create = created(relation, inheriting, lines, constraints);
+      return "DO " + literal(createdUnder(create, under));
+    }
+
+    private String createdUnder(String create, List<Under> under) {
+      var block = new StringBuilder("BEGIN ");
+      for (var parent : under) {
+        // As the parent's in all that the columns of two parents must agree in.
+        block.append(LIKE_PARENT.formatted(
+            parent.temporary(), parent.parent(), quote(parent.constraint()), parent.definition()));
+      }
+      block.append(create).append("; ");
+      for (var parent : under) {
+        block.append("%s%s NO INHERIT %s; DROP TABLE %s; "
+            .formatted(ALTER, name, parent.temporary(), parent.temporary()));
+      }
+      return block.append("END").toString();
+    }
+
+    private boolean isChosen(long relation) {
+      var of = known.relations.get(relation);
+      return of != null && chosen.contains(of);
     }
 
     // What the table needs before it: what its definition names, and the tables it inherits from.
@@ -846,26 +1075,27 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     // another default, or none, NOT NULL, and another expression of a generated column, which a
     // partition or a child may have since PostgreSQL 17. Identity comes with the column.
     private List<String> overridden(Column column) {
-      var alter = ALTER_ONLY + name + ALTER_COLUMN + quote(column.name());
-      if (!column.generated().isEmpty()) {
-        return Objects.equals(column.expression(), column.inheritedDefault())
-            ? List.of()
-            : List.of(alter + " SET EXPRESSION AS (" + column.expression() + ")");
-      }
       if (!column.identity().isEmpty()) {
         return List.of();
       }
+      var alter = ALTER_ONLY + name + ALTER_COLUMN + quote(column.name());
       var statements = new ArrayList<String>();
       if (!Objects.equals(column.expression(), column.inheritedDefault())) {
-        statements.add(
-            column.expression() == null
-                ? alter + " DROP DEFAULT"
-                : alter + " SET DEFAULT " + column.expression());
+        statements.add(expressionOverridden(alter, column));
       }
       if (column.notNull() && !column.inheritedNotNull()) {
         statements.add(alter + " SET NOT NULL");
       }
       return statements;
+    }
+
+    private static String expressionOverridden(String alter, Column column) {
+      if (!column.generated().isEmpty()) {
+        return alter + " SET EXPRESSION AS (" + column.expression() + ")";
+      }
+      return column.expression() == null
+          ? alter + " DROP DEFAULT"
+          : alter + " SET DEFAULT " + column.expression();
     }
 
     // Of a column that counts by a sequence of its own, as serial makes it, the type that makes
@@ -956,6 +1186,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     // Of a column the table inherits, also whether a table it inherits it from has it NOT NULL,
     // and the default it has there, one that has one first. A column is NOT NULL only by a valid
     // constraint: one that is not follows the rows, as the table's other constraints that are not.
+    // A parent's that is not valid does not stand for the table's own, which the parent's merges
+    // with as it follows the rows.
     private List<Column> columns() throws QueryException {
       return rows(
           """
@@ -976,7 +1208,13 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
             CASE WHEN NOT a.attislocal THEN EXISTS (SELECT FROM pg_catalog.pg_inherits h
               JOIN pg_catalog.pg_attribute pa
                 ON pa.attrelid = h.inhparent AND pa.attname = a.attname
-              WHERE h.inhrelid = a.attrelid AND pa.attnotnull) END,
+              WHERE h.inhrelid = a.attrelid AND pa.attnotnull
+              AND NOT (EXISTS (SELECT FROM pg_catalog.pg_constraint pn
+                  WHERE pn.conrelid = pa.attrelid AND pn.contype = 'n'
+                  AND pn.conkey[1] = pa.attnum AND NOT pn.convalidated)
+                AND EXISTS (SELECT FROM pg_catalog.pg_constraint cn
+                  WHERE cn.conrelid = a.attrelid AND cn.contype = 'n'
+                  AND cn.conkey[1] = a.attnum AND cn.conislocal))) END,
             CASE WHEN NOT a.attislocal THEN (
               SELECT pg_catalog.pg_get_expr(pd.adbin, pd.adrelid) FROM pg_catalog.pg_inherits h
               JOIN pg_catalog.pg_attribute pa

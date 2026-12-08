@@ -1,5 +1,7 @@
 package dev.hoori.db.core.data;
 
+import static dev.hoori.db.core.connection.Provider.MARIADB;
+import static dev.hoori.db.core.connection.Provider.MYSQL;
 import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -7,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -79,5 +83,28 @@ class ExportTest {
         .endsWith("| a b |"));
     assertNotNull(Export.refusal(List.of(List.of("a\0b")), true));
     assertNull(Export.refusal(List.of(List.of("a\0b")), false));
+  }
+
+  // A moment as its server reads it back in any session, not as the grid shows it: MariaDB reads
+  // no offset in a literal, MySQL none of a whole hour without its minutes.
+  @Test
+  void writesAMomentAsItsServerReadsItInAnySession() {
+    var moment = OffsetDateTime.of(2026, 1, 15, 11, 30, 0, 123_456_000, ZoneOffset.ofHours(1));
+    List<List<Object>> row = List.of(List.of(moment));
+    var columns = List.of("m");
+    java.util.function.Function<Object, String> shown = _ -> "2026-01-15 11:30:00.123456+01";
+    assertEquals(
+        "INSERT INTO t (m) VALUES ('2026-01-15 10:30:00.123456+00:00');",
+        Export.sqlInserts("t", POSTGRESQL, columns, row, shown));
+    // MySQL reads the offset as the moment, MariaDB the seconds since 1970 as it.
+    assertEquals(
+        "INSERT INTO t (m) VALUES ('2026-01-15 10:30:00.123456+00:00');",
+        Export.sqlInserts("t", MYSQL, columns, row, shown));
+    assertEquals(
+        "INSERT INTO t (m) VALUES (FROM_UNIXTIME(1768473000.123456000));",
+        Export.sqlInserts("t", MARIADB, columns, row, shown));
+    assertEquals(
+        "INSERT INTO t (m) VALUES ('2026-01-15 11:30:00.123456+01');",
+        Export.sqlInserts("t", null, columns, row, shown));
   }
 }

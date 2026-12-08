@@ -35,7 +35,6 @@ import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.PlanSummary;
 import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.execution.Transaction;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -54,6 +53,7 @@ final class ResultsArea {
   private static final long COPY_LIMIT = 100_000;
 
   private final ConsoleTab tab;
+  private Cells.Moments momentsShown; // as the results' grids last showed moments
   private final DataGrid.Selection logSelection = new DataGrid.Selection(DataGrid.Mode.CELLS);
   // The whole document value last read for the value panel, reused across frames while on the same
   // cell so JSON is neither serialized nor formatted anew on every frame.
@@ -231,17 +231,19 @@ final class ResultsArea {
     }
     if (o.plan != null) {
       return PlanView.view(
-          app, o.plan, o.planState, o.statement, o.planRolledBack, pin, msg -> tab.say(s, msg));
+          app, o.plan, o.planState, o.shown, o.planRolledBack, pin, msg -> tab.say(s, msg));
     }
     boolean ofDocuments = o.ofDocuments;
     String about = about(o, ofDocuments);
     var presented = o.presentation.view(
-        app, s.zone, ofDocuments, () -> gridView(s, app, o), () -> documentPage(s, o));
+        app, Cells.Moments.of(s), ofDocuments, () -> gridView(s, app, o), () -> documentPage(s, o));
     var footer = new ArrayList<El>();
     if (ofDocuments) {
       footer.add(o.presentation.picker("result-shown", o.presentation::mode));
     }
-    ResultEdits.editControls(s, tab, o, footer, footer);
+    // The edit actions on a line of their own while there is something to commit, as a table's.
+    var edited = o.edits.barShown(o) ? new ArrayList<El>() : null;
+    ResultEdits.editControls(s, tab, o, footer, edited);
     // The edit feedback may shorten to nothing, so the status's tooltip has it too.
     String why = editStatus(footer);
     var actions = row().gap(t.space().xs()).align(Style.Align.CENTER);
@@ -269,13 +271,16 @@ final class ResultsArea {
         : Tooltip.tooltip(label, about + "\n" + why);
     // As in a table's tab: the status keeps half the footer, so the texts at the end shorten first.
     status.style().minWidth = Len.percent(0.5f);
-    return col()
+    var content = col()
         .grow(1)
         .minSize(0, 0)
         .child(ResultEdits.writeProblemCallout(o.edits))
         .child(o.explained == null ? null : explained(o.explained))
-        .child(presented.body().grow(1))
-        .child(Card.footer(status, footer.toArray(El[]::new)));
+        .child(presented.body().grow(1));
+    if (edited != null) {
+      ResultEdits.addBar(content, edited);
+    }
+    return content.child(Card.footer(status, footer.toArray(El[]::new)));
   }
 
   /** Above the reply of an explain: its plan in a line, and a mark where it reads every document. */
@@ -308,10 +313,9 @@ final class ResultsArea {
   }
 
   private El exportMenu(State s, App<State> app, ConsoleTab.Output o) {
-    var profile = tab.id == null ? null : s.profile(tab.id);
-    var provider = profile == null ? null : profile.provider();
     var cols = o.fields.stream().map(Field::name).toList();
-    Function<Object, String> text = v -> Cells.text(v, s.zone);
+    var moments = Cells.Moments.of(s);
+    Function<Object, String> text = v -> Cells.text(v, moments);
     var items = List.of(
         Menu.item(
             "Copy as CSV",
@@ -329,7 +333,7 @@ final class ResultsArea {
                 app,
                 o,
                 "SQL INSERT",
-                () -> Export.sqlInserts("results", provider, cols, o.rows, text))));
+                () -> Export.sqlInserts("results", o.provider, cols, o.rows, text))));
     El trigger = Button.icon(
             Button.Variant.GHOST, Symbol.ARROW_EXPORT_LTR, "Export", o.exportMenu::toggle)
         .expanded(o.exportMenu.isOpen())
@@ -360,7 +364,7 @@ final class ResultsArea {
                 null)
             .key("changed"))
         .child(Card.footer(
-            Label.label(Label.Variant.MUTED, ConsoleTab.brief(o.statement)).ellipsis(), pin));
+            Label.label(Label.Variant.MUTED, ConsoleTab.brief(o.shown)).ellipsis(), pin));
   }
 
   /** What a result's status line says: how many of its rows it holds, and its statement. */
@@ -390,7 +394,7 @@ final class ResultsArea {
       held = count;
     }
     // The rows first: a long statement is cut short at the end, not the state of its read.
-    return held + " · " + ConsoleTab.brief(o.statement);
+    return held + " · " + ConsoleTab.brief(o.shown);
   }
 
   /** The page of the result's documents for the JSON and Tree strategies. */
@@ -503,7 +507,7 @@ final class ResultsArea {
   // one
   // cell copies it whole here; drop this once they have a limit of their own (rethinkj/ui#511).
   private static boolean copiesOneWhole(
-      App<State> app, ConsoleTab.Output o, Key k, ZoneId zone, String nullText) {
+      App<State> app, ConsoleTab.Output o, Key k, Cells.Moments moments, String nullText) {
     boolean copy =
         k.modifiers() == Key.CONTROL && (k.name().equals("C") || k.name().equals("Insert"));
     if (!copy || o.selection.isEditing()) {
@@ -521,7 +525,7 @@ final class ResultsArea {
       return false;
     }
     var at = new DataGrid.Range(row, column, row, column);
-    copy(app, o, new DataGrid.Copy(List.of(at), false, 1), zone, nullText);
+    copy(app, o, new DataGrid.Copy(List.of(at), false, 1), moments, nullText);
     return true;
   }
 
@@ -534,7 +538,11 @@ final class ResultsArea {
 
   /** The result's rows, editable where core found the result editable, with the table tab's cells. */
   private El grid(State s, App<State> app, ConsoleTab.Output o) {
-    var zone = s.zone;
+    var moments = Cells.Moments.of(s);
+    if (momentsShown != null && !momentsShown.equals(moments)) {
+      tab.outputs.forEach(each -> each.find.refresh());
+    }
+    momentsShown = moments;
     var nullText = Cells.nullText(s.settings.copyNull());
     var editable = o.edits.editable;
     var changes = o.edits.changes;
@@ -547,10 +555,10 @@ final class ResultsArea {
       int at = c;
       var field = o.fields.get(c);
       var col = Cells.column(
-          field, o.widths, c, row -> row < o.rows.size() ? o.rows.get(row).get(at) : null, zone);
+          field, o.widths, c, row -> row < o.rows.size() ? o.rows.get(row).get(at) : null, moments);
       columns.add(
           editable != null && changes != null
-              ? ResultEdits.editedColumn(o, col, at, free, true)
+              ? ResultEdits.editedColumn(o, col, at, free, true, moments)
               : col);
     }
     var options = DataGrid.options()
@@ -565,7 +573,7 @@ final class ResultsArea {
         .nullText(nullText)
         // Every copy whole; an editable result keeps the kit's limit, which also bounds a paste or
         // clear of a selection (rethinkj/ui#511).
-        .copyLimit(editable == null ? 0 : 100_000, copy -> copy(app, o, copy, zone, nullText))
+        .copyLimit(editable == null ? 0 : 100_000, copy -> copy(app, o, copy, moments, nullText))
         .loading(row -> row < o.rows.size(), (_, last) -> tab.want(s, o, last));
     int count;
     if (editable != null && changes != null) {
@@ -589,7 +597,7 @@ final class ResultsArea {
         o.edits.revision);
     if (editable != null && changes != null) {
       Predicate<Key> guard = k ->
-          ResultEdits.rejectUnloadedKey(app, o, k) || copiesOneWhole(app, o, k, zone, nullText);
+          ResultEdits.rejectUnloadedKey(app, o, k) || copiesOneWhole(app, o, k, moments, nullText);
       grid.onKeyFirst(guard);
     }
     return grid;
@@ -601,7 +609,11 @@ final class ResultsArea {
    */
   // shortcut: the grid copies what it shows (rethinkj/ui#414); drop this once it copies it whole.
   private static void copy(
-      App<State> app, ConsoleTab.Output o, DataGrid.Copy copy, ZoneId zone, String nullText) {
+      App<State> app,
+      ConsoleTab.Output o,
+      DataGrid.Copy copy,
+      Cells.Moments moments,
+      String nullText) {
     if (copy.cells() > COPY_LIMIT) {
       return;
     }
@@ -621,8 +633,8 @@ final class ResultsArea {
           return changes.cell(row, at);
         }
         return one
-            ? Cells.text(cellValue(o, row, at), zone)
-            : Cells.cell(o.rows.get(row).get(at), zone);
+            ? Cells.text(cellValue(o, row, at), moments)
+            : Cells.cell(o.rows.get(row).get(at), moments);
       }));
     }
     app.clipboard().write(DataGrid.copyText(whole, copy.ranges(), copy.headers(), nullText));

@@ -2,8 +2,10 @@ package dev.hoori.db.app;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
@@ -57,6 +59,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -440,6 +444,163 @@ class AgentsTest {
   }
 
   @Test
+  void aRestartWhileRegenerateWritesTheTokenServesOnlyTheNewOne(@TempDir Path dir)
+      throws Exception {
+    var config = Files.createDirectories(dir.resolve("config"));
+    var out = dir.resolve("out");
+    var restarted = restartedWhileRegenerating(config, out, null);
+    var app = restarted.app();
+    var s = app.state();
+    assertTrue(s.agents.running());
+    var fresh = new TokenStore(config).loadExisting();
+    assertNotEquals(restarted.retired(), fresh);
+    var http = HttpClient.newHttpClient();
+    int port = s.agents.activePort(s);
+    assertEquals(401, statusOfGet(http, port, restarted.retired()), "the retired token is refused");
+    assertEquals(405, statusOfGet(http, port, fresh), "the new token is let in");
+    exit(app, out);
+  }
+
+  @Test
+  void aRestartWhileRegenerateFailsStaysOff(@TempDir Path dir) throws Exception {
+    var config = Files.createDirectories(dir.resolve("config"));
+    var out = dir.resolve("out");
+    var restarted = restartedWhileRegenerating(config, out, new IOException("disk full"));
+    var app = restarted.app();
+    var s = app.state();
+    assertFalse(s.agents.running(), "no start takes the retired token back into use");
+    assertFalse(s.agents.busy());
+    assertTrue(s.agents.error().contains("disk full"), s.agents.error());
+
+    // Try again with the server off writes a token, and the server stays off.
+    s.choose(s.settings.withMcpServer(false));
+    s.agents.retry(s);
+    Script.run("await\nframe\nawait\nframe\n", app, out);
+    assertEquals(2, restarted.writes().get());
+    assertNull(s.agents.error());
+    assertFalse(s.agents.running());
+    assertNotEquals(restarted.retired(), new TokenStore(config).loadExisting());
+    exit(app, out);
+  }
+
+  private record Restarted(App<State> app, String retired, AtomicInteger writes) {}
+
+  // Starts the server, holds Regenerate's write at a gate, restarts the server on all interfaces
+  // meanwhile, checks that no start reads the token file and no second Regenerate writes before
+  // the write ends, then lets it end with a new token, or with the failure given, once.
+  private static Restarted restartedWhileRegenerating(Path config, Path out, IOException failure)
+      throws Exception {
+    new SettingsStore(config).save(Settings.DEFAULT.withMcpServer(true));
+    var starts = new AtomicInteger();
+    McpServer.Starter starter = (port, allInterfaces, token, protocol) -> {
+      starts.incrementAndGet();
+      return McpServer.start(0, false, token, protocol);
+    };
+    var app = appWithStarter(config, starter);
+    Script.run("size 800 600\nframe\nawait\nframe\nawait\nframe\n", app, out);
+    var s = app.state();
+    assertTrue(s.agents.running());
+    var retired = new TokenStore(config).loadExisting();
+    var entered = new CountDownLatch(1);
+    var gate = new CountDownLatch(1);
+    var write = s.agents.rotate;
+    var writes = new AtomicInteger();
+    s.agents.rotate = () -> {
+      boolean first = writes.incrementAndGet() == 1;
+      entered.countDown();
+      if (!gate.await(10, TimeUnit.SECONDS)) {
+        throw new IllegalStateException("the gate was not opened");
+      }
+      if (first && failure != null) {
+        throw failure;
+      }
+      return write.call();
+    };
+    try {
+      s.agents.regenerateToken(s);
+      assertTrue(entered.await(10, TimeUnit.SECONDS));
+      s.choose(s.settings.withMcpAllInterfaces(true));
+      app.frame();
+      // A start asked for now would be under way: it is not, and none has read the token file.
+      app.await("start MCP server", Duration.ofSeconds(10));
+      assertEquals(1, starts.get(), "a start while the token is rewritten reads the retired one");
+      assertTrue(s.agents.busy(), "Regenerate is not offered again while it writes");
+      s.agents.regenerateToken(s);
+      app.frame();
+      assertEquals(1, writes.get(), "one write at a time");
+    } finally {
+      gate.countDown();
+    }
+    Script.run("await\nframe\nawait\nframe\nawait\nframe\n", app, out);
+    assertEquals(failure == null ? 2 : 1, starts.get());
+    assertEquals(1, writes.get());
+    return new Restarted(app, retired, writes);
+  }
+
+  private static int statusOfGet(HttpClient http, int port, String token) throws Exception {
+    var uri = URI.create("http://127.0.0.1:" + port + McpServer.PATH);
+    return http.send(
+            HttpRequest.newBuilder(uri)
+                .header("Authorization", "Bearer " + token)
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.discarding())
+        .statusCode();
+  }
+
+  @Test
+  void aCallLetInByAStoppedServerDoesNothingOnTheRestartedOne(@TempDir Path dir) throws Exception {
+    // Each server stays up when the app closes it, as a call that outlives its server's stop.
+    var listeners = new CopyOnWriteArrayList<McpServer.Handle>();
+    McpServer.Starter starter = (port, allInterfaces, token, protocol) -> {
+      var started = McpServer.start(0, false, token, protocol);
+      listeners.add(started);
+      return new McpServer.Handle() {
+        @Override
+        public int port() {
+          return started.port();
+        }
+
+        @Override
+        public void close() {
+          // the test closes it once it has called through it
+        }
+      };
+    };
+    Rig rig = null;
+    try {
+      rig = rig(dir, starter, Settings.DEFAULT.withMcpServer(true));
+      var s = rig.app.state();
+      var token = new TokenStore(rig.config).loadExisting();
+      var stopped = URI.create("http://127.0.0.1:" + listeners.getFirst().port() + McpServer.PATH);
+      s.choose(s.settings.withMcpServer(false));
+      Script.run("frame\nawait\nframe\n", rig.app, rig.out);
+      s.choose(s.settings.withMcpServer(true));
+      Script.run("frame\nawait\nframe\nawait\nframe\n", rig.app, rig.out);
+      assertTrue(s.agents.running(), "the server runs again");
+      assertEquals(2, listeners.size());
+      var running = URI.create("http://127.0.0.1:" + listeners.get(1).port() + McpServer.PATH);
+      var http = HttpClient.newHttpClient();
+
+      var call = CompletableFuture.supplyAsync(
+          () -> sendSocketTool(http, stopped, token, McpProtocol.TOOL_OPEN_SESSION, "{}"));
+      pumpUntil(rig.app, call::isDone);
+      assertEquals(List.of(), s.agents.sessions(), "the stopped server's call opened nothing");
+      var failure = assertThrows(ExecutionException.class, call::get);
+      // Let in by its token, it fails on the app's thread with no answer, where a 401 has one.
+      assertInstanceOf(IOException.class, failure.getCause().getCause(), failure.toString());
+
+      postSocket(http, running, token, rig.app, McpProtocol.TOOL_OPEN_SESSION, "{}");
+      assertEquals(1, s.agents.sessions().size(), "the same call opens one on the running server");
+    } finally {
+      if (rig != null) {
+        closeRig(rig);
+      }
+      listeners.forEach(McpServer.Handle::close);
+    }
+  }
+
+  @Test
   void portTakenAtStartKeepsPortUnchangedAndReportsError(@TempDir Path dir) throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
     var out = dir.resolve("out");
@@ -471,6 +632,7 @@ class AgentsTest {
 
     assertEquals(45678, attempted.get());
     assertFalse(app.state().agents.running());
+    assertTrue(app.state().agents.hasToken(), "the token read is shown while the port is taken");
     assertEquals(45678, app.state().settings.mcpPort(), "port must never change unasked");
     assertTrue(app.state().agents.error().contains("45678"), app.state().agents.error());
 

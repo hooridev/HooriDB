@@ -34,6 +34,38 @@ class LayoutTest {
   }
 
   @Test
+  void aTextThatSetsHowNamesAreQuotedPartWayIsLeftAsItIs() throws Exception {
+    // Read neither way alone: the name in brackets holds "FROM  a" once MSSQL is set.
+    var text = """
+        SELECT '\\' '"';
+
+        SET sql_mode = 'MSSQL';
+
+        SELECT '\\' a ', 1 AS [x" -- '
+        FROM  a];""";
+    assertEquals(text, Layout.of(text, MARIADB, new Quoting(false, false)));
+    var set = "SET sql_mode = 'MSSQL'; SELECT [a  b]  FROM  t;";
+    assertEquals(set, Layout.of(set, MARIADB));
+  }
+
+  @Test
+  void aSessionThatQuotesNamesInBracketsHasThemLaidOut() throws Exception {
+    var mssql = new Quoting(true, true);
+    assertEquals(
+        "SELECT 1 AS [O'Brien];\n\nSELECT 2;",
+        Layout.of("SELECT 1 AS [O'Brien];   SELECT 2;", MARIADB, mssql));
+    assertEquals(
+        "SELECT a,\n       [O'Brien]\nFROM t;",
+        Layout.of("SELECT a, [O'Brien] FROM t;", MARIADB, mssql));
+    // Read by default, as the session begins otherwise, the quote opens a string never closed.
+    assertThrows(
+        Layout.UnclosedException.class, () -> Layout.of("SELECT 1 AS [O'Brien];", MARIADB));
+    assertThrows(
+        Layout.UnclosedException.class,
+        () -> Layout.of("SELECT 1 AS [O'Brien];", MARIADB, new Quoting(true, false)));
+  }
+
+  @Test
   void selectWithListFromWhereAndOrderByLimit() throws Layout.UnclosedException {
     assertEquals(
         """

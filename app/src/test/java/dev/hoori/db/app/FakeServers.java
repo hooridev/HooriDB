@@ -74,6 +74,7 @@ import dev.hoori.db.core.nullability.Verdict;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.routine.Routines;
 import dev.hoori.db.core.sql.EditableQuery;
+import dev.hoori.db.core.sql.Quoting;
 import dev.hoori.db.core.sql.ReadWrite;
 import dev.hoori.db.core.sync.Generated;
 import dev.hoori.db.core.transfer.Batch;
@@ -493,6 +494,7 @@ final class FakeServers implements Servers {
 
   private final java.util.Set<String> turningOn = ConcurrentHashMap.newKeySet();
   private final java.util.Set<String> blind = ConcurrentHashMap.newKeySet();
+  private final Map<String, String> sqlModes = new ConcurrentHashMap<>();
   private final Map<String, Failure> givingUp = new ConcurrentHashMap<>();
   private final Map<String, Message> givingUpSays = new ConcurrentHashMap<>();
 
@@ -508,6 +510,15 @@ final class FakeServers implements Servers {
   /** The host's MariaDB or MySQL driver cannot read the server's status, as old ones cannot. */
   FakeServers cannotReport(String host) {
     blind.add(host);
+    return this;
+  }
+
+  /**
+   * A session of the host starts with this setting of how it reads strings and names, as MariaDB's
+   * and MySQL's {@code @@SESSION.sql_mode}, read keyed {@code quoting <host>}.
+   */
+  FakeServers sqlMode(String host, String mode) {
+    sqlModes.put(host, mode);
     return this;
   }
 
@@ -3243,6 +3254,29 @@ final class FakeServers implements Servers {
     public Status status() throws QueryException {
       return Journal.sql(
           made.provider(), Purpose.TRANSACTION, "DO 0", status -> Outcome.DONE, this::asked);
+    }
+
+    @Override
+    public Quoting quoting() throws QueryException {
+      var syntax = made.provider().dialect().syntax();
+      var query = syntax.quotingQuery();
+      if (query.isEmpty()) {
+        return syntax.quoting();
+      }
+      return Journal.sql(made.provider(), Purpose.SESSION, query.get(), _ -> Outcome.DONE, () -> {
+        var key = "quoting " + host;
+        note(key);
+        try {
+          call(key, queryFailure(QueryException.Failure.CANCELLED));
+        } catch (QueryException e) {
+          throw e;
+        } catch (Exception _) {
+          throw queryFailure(QueryException.Failure.OTHER);
+        }
+        done.add(key);
+        var mode = sqlModes.get(host);
+        return mode == null ? syntax.quoting() : syntax.quotingOf(mode);
+      });
     }
 
     private Status asked() throws QueryException {

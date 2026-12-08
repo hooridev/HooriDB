@@ -210,6 +210,101 @@ class DumpServerTest {
 
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aGrandchildsValidatedCopyOfACheckNotEnforcedComesBackValidated(Provider provider)
+      throws Exception {
+    assumeTrue(provider == Provider.POSTGRESQL, "Only PostgreSQL has CHECKs not enforced");
+    try (var databases = new Databases(provider)) {
+      // A child's copy, enforced but not valid over a row it refuses, inherited now only from a
+      // CHECK not enforced; and its child's copy, validated. Of the data alone, the child's copy
+      // goes in again as its own.
+      for (var sql : List.of(
+          "CREATE TABLE lax_root (v integer CONSTRAINT lax_positive CHECK (v > 0) NOT ENFORCED)",
+          "CREATE TABLE strict_root (v integer)",
+          "CREATE TABLE loose_heir () INHERITS (strict_root)",
+          "CREATE TABLE loose_heir_child () INHERITS (loose_heir)",
+          "INSERT INTO loose_heir VALUES (-1)",
+          "INSERT INTO loose_heir_child VALUES (1)",
+          "ALTER TABLE strict_root ADD CONSTRAINT lax_positive CHECK (v > 0) NOT VALID",
+          "ALTER TABLE loose_heir_child VALIDATE CONSTRAINT lax_positive",
+          "ALTER TABLE loose_heir INHERIT lax_root",
+          "ALTER TABLE loose_heir NO INHERIT strict_root")) {
+        databases.inSource(sql);
+      }
+      var file = folder.resolve("dump.sql");
+      var options = new Dump.Options(true, false, 2, true, false, true);
+      export(databases, Dump.Content.STRUCTURE_AND_DATA, options, file, l -> true);
+      databases.run(Files.readString(file));
+      databases.assertSame();
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void aChildExportedAloneKeepsTheChecksItEnforcesUnderAParentThatDoesNot(Provider provider)
+      throws Exception {
+    assumeTrue(provider == Provider.POSTGRESQL, "Only PostgreSQL has CHECKs not enforced");
+    try (var databases = new Databases(provider)) {
+      var parent = folder.resolve("parent.sql");
+      var children = folder.resolve("children.sql");
+      var options = new Dump.Options(true, false, 2, true, false, true);
+      export(
+          databases,
+          Dump.Content.STRUCTURE_AND_DATA,
+          options,
+          parent,
+          l -> l.item().name().equals("lax_parent"));
+      export(
+          databases,
+          Dump.Content.STRUCTURE_AND_DATA,
+          options,
+          children,
+          l -> l.item().name().startsWith("enforced_heir"));
+      databases.run(Files.readString(parent));
+      databases.run(Files.readString(children));
+      // Of the data alone, the parent's CHECK not enforced stays, and its children's copies too.
+      var data = folder.resolve("data.sql");
+      export(
+          databases, Dump.Content.DATA, options, data, l -> l.item().name().equals("lax_parent"));
+      assertFalse(Files.readString(data).contains("enforced_heir"), Files.readString(data));
+      var facts = """
+          SELECT c.relname, a.attname, a.attislocal, a.attinhcount, co.conname, co.conislocal,
+            co.coninhcount, co.convalidated, pg_catalog.pg_get_constraintdef(co.oid)
+          FROM pg_catalog.pg_class c
+          LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0
+          LEFT JOIN pg_catalog.pg_constraint co
+            ON co.conrelid = c.oid AND co.contype = 'c' AND co.conkey[1] = a.attnum
+          WHERE c.relname LIKE 'enforced_heir%' AND c.relkind = 'r'
+          AND c.relnamespace = 'public'::pg_catalog.regnamespace
+          ORDER BY 1, 2, 5""";
+      try (var from = databases.open(databases.source);
+          var to = databases.open(databases.target)) {
+        assertEquals(lines(from, facts), lines(to, facts));
+      }
+      for (var table : List.of("enforced_heir", "enforced_heir_child")) {
+        assertEquals(
+            databases.rows(databases.source, table), databases.rows(databases.target, table));
+      }
+    }
+  }
+
+  private static List<String> lines(Connection connection, String sql) throws SQLException {
+    var lines = new ArrayList<String>();
+    try (var statement = connection.createStatement();
+        var rows = statement.executeQuery(sql)) {
+      var columns = rows.getMetaData().getColumnCount();
+      while (rows.next()) {
+        var line = new StringBuilder();
+        for (var i = 1; i <= columns; i++) {
+          line.append(rows.getString(i)).append(' ');
+        }
+        lines.add(line.toString());
+      }
+    }
+    return lines;
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
   void theDataAloneOfATableWithTriggersIsRefusedWhereTheyCannotBeKeptFromFiring(Provider provider)
       throws Exception {
     assumeTrue(provider != Provider.POSTGRESQL, "PostgreSQL turns them off for the rows");
@@ -901,6 +996,78 @@ class DumpServerTest {
             + " at date NOT NULL)",
         "INSERT INTO lax_2026 VALUES (3, 6, '2026-05-01')",
         "ALTER TABLE lax ATTACH PARTITION lax_2026 FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
+        // A child's and a grandchild's copy of two parents' NOT NULL, which take the name of the
+        // first that reaches them, validated; a child's NOT NULL of its own that its parent's
+        // merged with, also of a generated column; a child's copy of a CHECK, each validated
+        // where the parent's is not; and a CHECK that is not inherited beside a copy of another
+        // parent's of its name.
+        "CREATE TABLE mother (v integer)",
+        "CREATE TABLE father (v integer)",
+        "CREATE TABLE twin () INHERITS (mother, father)",
+        "CREATE TABLE twin_child () INHERITS (twin)",
+        "INSERT INTO mother VALUES (NULL)",
+        "INSERT INTO father VALUES (NULL)",
+        "INSERT INTO twin VALUES (1)",
+        "ALTER TABLE mother ADD CONSTRAINT mother_v NOT NULL v NOT VALID",
+        "ALTER TABLE father ADD CONSTRAINT father_v NOT NULL v NOT VALID",
+        "ALTER TABLE twin VALIDATE CONSTRAINT mother_v",
+        "CREATE TABLE elder (v integer, w integer GENERATED ALWAYS AS (v) STORED)",
+        "CREATE TABLE younger () INHERITS (elder)",
+        "INSERT INTO elder VALUES (NULL)",
+        "INSERT INTO younger VALUES (1)",
+        "ALTER TABLE elder ADD CONSTRAINT elder_v NOT NULL v NOT VALID",
+        "ALTER TABLE elder ADD CONSTRAINT elder_w NOT NULL w NOT VALID",
+        "ALTER TABLE ONLY younger ALTER COLUMN v SET NOT NULL",
+        "ALTER TABLE ONLY younger ALTER COLUMN w SET NOT NULL",
+        "ALTER TABLE younger VALIDATE CONSTRAINT elder_v",
+        "ALTER TABLE younger VALIDATE CONSTRAINT elder_w",
+        "CREATE TABLE checked (v integer)",
+        "CREATE TABLE checked_heir () INHERITS (checked)",
+        "INSERT INTO checked VALUES (-1)",
+        "INSERT INTO checked_heir VALUES (1)",
+        "ALTER TABLE checked ADD CONSTRAINT checked_positive CHECK (v > 0) NOT VALID",
+        "ALTER TABLE checked_heir VALIDATE CONSTRAINT checked_positive",
+        "CREATE TABLE aunt (v integer)",
+        "CREATE TABLE uncle (v integer)",
+        "CREATE TABLE cousin () INHERITS (aunt, uncle)",
+        "INSERT INTO aunt VALUES (-1)",
+        "INSERT INTO uncle VALUES (-1)",
+        "INSERT INTO cousin VALUES (1)",
+        "ALTER TABLE aunt ADD CONSTRAINT kin_positive CHECK (v > 0) NO INHERIT NOT VALID",
+        "ALTER TABLE uncle ADD CONSTRAINT kin_positive CHECK (v > 0) NOT VALID",
+        "ALTER TABLE cousin VALIDATE CONSTRAINT kin_positive",
+        // A partition's own CHECK, enforced, merged with its table's, which is not, also one not
+        // valid over a row it refuses now; another partition's copy of the table's; and a foreign
+        // key not enforced, to its own table, over a row it would refuse.
+        "CREATE TABLE unenforced (v integer, at date NOT NULL) PARTITION BY RANGE (at)",
+        "ALTER TABLE unenforced ADD CONSTRAINT unenforced_positive CHECK (v > 0) NOT ENFORCED",
+        "CREATE TABLE unenforced_2023 PARTITION OF unenforced"
+            + " FOR VALUES FROM ('2023-01-01') TO ('2024-01-01')",
+        "CREATE TABLE unenforced_2024 (v integer CONSTRAINT unenforced_positive CHECK (v > 0),"
+            + " at date NOT NULL)",
+        "ALTER TABLE unenforced ATTACH PARTITION unenforced_2024"
+            + " FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')",
+        "INSERT INTO unenforced VALUES (-1, '2023-05-01'), (1, '2024-05-01')",
+        "CREATE TABLE unenforced_2022 (v integer, at date NOT NULL)",
+        "INSERT INTO unenforced_2022 VALUES (-2, '2022-05-01')",
+        "ALTER TABLE unenforced_2022 ADD CONSTRAINT unenforced_positive CHECK (v > 0) NOT VALID",
+        "ALTER TABLE unenforced ATTACH PARTITION unenforced_2022"
+            + " FOR VALUES FROM ('2022-01-01') TO ('2023-01-01')",
+        "CREATE TABLE unbound (id integer PRIMARY KEY, up integer)",
+        "INSERT INTO unbound VALUES (1, 2)",
+        "ALTER TABLE unbound ADD CONSTRAINT unbound_up FOREIGN KEY (up) REFERENCES unbound (id)"
+            + " NOT ENFORCED",
+        // A child's CHECKs, one of a generated column, enforced as one parent's were, inherited
+        // now only from a parent that does not enforce them, not its own; and its child's copies.
+        "CREATE TABLE lax_parent (v integer CONSTRAINT kept CHECK (v > 0) NOT ENFORCED,"
+            + " g integer GENERATED ALWAYS AS (v * 2) STORED"
+            + " CONSTRAINT doubled CHECK (g > 0) NOT ENFORCED)",
+        "CREATE TABLE strict_parent (v integer CONSTRAINT kept CHECK (v > 0),"
+            + " g integer GENERATED ALWAYS AS (v * 2) STORED CONSTRAINT doubled CHECK (g > 0))",
+        "CREATE TABLE enforced_heir (w integer) INHERITS (lax_parent, strict_parent)",
+        "CREATE TABLE enforced_heir_child () INHERITS (enforced_heir)",
+        "INSERT INTO enforced_heir (v, w) VALUES (1, 1)",
+        "ALTER TABLE enforced_heir NO INHERIT strict_parent",
         // A circle of keys through a partitioned table, whose rows go in with its partition, after
         // those of the other table, which comes before the partition.
         "CREATE TABLE book (id integer, at date, entry_id integer, PRIMARY KEY (id, at))"

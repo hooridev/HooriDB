@@ -49,9 +49,22 @@ public final class Script {
           : Commands.every(request.command());
     }
 
+    /**
+     * Whether it only reads, as {@link Commands#reads} lets through whatever its reply's shape: a
+     * find, an aggregate without $out or $merge, a count, a distinct or an explain of one of them.
+     * Not a use, which switches the database, nor a getMore of one's own, which may go on with an
+     * aggregate that writes.
+     */
+    public boolean reads() {
+      return request != null
+          && request.command() != null
+          && !request.command().first().equals("getMore")
+          && request.reads();
+    }
+
     /** Whether it is a cursor that only reads, as find and aggregate without $out give. */
     public boolean readsCursor() {
-      return request != null && request.shape() == Shape.CURSOR && request.reads();
+      return reads() && request.shape() == Shape.CURSOR;
     }
 
     /** The database that it switches to with use, or null for any other statement. */
@@ -81,7 +94,9 @@ public final class Script {
         return this;
       }
       var command = request.command();
+      Object limit = null; // an explain's own time limit, which that of what it explains yields to
       if (explains()) {
+        limit = command.first().equals(EXPLAIN) ? command.get(MAX_TIME_MS) : null;
         command = command.get(EXPLAIN) instanceof Document explained
             ? explained
             : command.without(EXPLAIN); // aggregate's option
@@ -102,7 +117,9 @@ public final class Script {
           statement,
           new Request(
               request.database(),
-              Document.of(EXPLAIN, command, VERBOSITY, "executionStats"),
+              limit == null
+                  ? explainOf(command, "executionStats")
+                  : explainOf(command, "executionStats").with(MAX_TIME_MS, limit),
               Shape.REPLY,
               null),
           null);
@@ -1124,9 +1141,19 @@ public final class Script {
       throws SyntaxException {
     return new Request(
         explained.database(),
-        Document.of(EXPLAIN, explained.command(), VERBOSITY, verbosity(args, r)),
+        explainOf(explained.command(), verbosity(args, r)),
         Shape.REPLY,
         null);
+  }
+
+  /**
+   * The explain of the command, which takes the command's time limit: the server keeps an explain
+   * to the limit of its own command alone, and runs what it explains whole.
+   */
+  private static Document explainOf(Document command, String verbosity) {
+    var explain = Document.of(EXPLAIN, command, VERBOSITY, verbosity);
+    var limit = command.get(MAX_TIME_MS);
+    return limit == null ? explain : explain.with(MAX_TIME_MS, limit);
   }
 
   // As explain(true) or explain(false), or explain('executionStats'): queryPlanner without one.

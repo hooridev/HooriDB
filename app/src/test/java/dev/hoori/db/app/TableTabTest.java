@@ -1646,56 +1646,84 @@ class TableTabTest {
 
   // Values
 
+  private static final Cells.Moments LOCAL = new Cells.Moments(ZONE, false);
+  private static final Cells.Moments DATABASE = new Cells.Moments(ZONE, true);
+
   @Test
   void anOffsetKeepsItsSecondsAndZeroItsSign() {
     assertEquals(
         "01:02:03+00:00:30",
-        Cells.text(java.time.OffsetTime.of(1, 2, 3, 0, ZoneOffset.ofTotalSeconds(30)), ZONE));
+        Cells.text(java.time.OffsetTime.of(1, 2, 3, 0, ZoneOffset.ofTotalSeconds(30)), LOCAL));
     assertEquals(
         "01:02:03+05:30",
-        Cells.text(java.time.OffsetTime.of(1, 2, 3, 0, ZoneOffset.ofHoursMinutes(5, 30)), ZONE));
-    assertEquals("-0", Cells.text(-0.0, ZONE));
-    assertEquals("-0", Cells.text(-0.0f, ZONE));
-    assertEquals("0", Cells.text(0.0, ZONE));
+        Cells.text(java.time.OffsetTime.of(1, 2, 3, 0, ZoneOffset.ofHoursMinutes(5, 30)), LOCAL));
+    assertEquals("-0", Cells.text(-0.0, LOCAL));
+    assertEquals("-0", Cells.text(-0.0f, LOCAL));
+    assertEquals("0", Cells.text(0.0, LOCAL));
   }
 
   @Test
   void aMomentShowsInTheLocalZoneWithTheOffsetOfItsOwnDate() {
     assertEquals(
         "2026-11-14 11:59:32+01",
-        Cells.text(OffsetDateTime.of(2026, 11, 14, 10, 59, 32, 0, ZoneOffset.UTC), ZONE));
+        Cells.text(OffsetDateTime.of(2026, 11, 14, 10, 59, 32, 0, ZoneOffset.UTC), LOCAL));
     assertEquals(
         "2026-07-14 12:59:32.5+02",
-        Cells.text(OffsetDateTime.of(2026, 7, 14, 10, 59, 32, 500_000_000, ZoneOffset.UTC), ZONE));
+        Cells.text(OffsetDateTime.of(2026, 7, 14, 10, 59, 32, 500_000_000, ZoneOffset.UTC), LOCAL));
     assertEquals(
         "2026-07-14 12:59:32+02",
-        Cells.text(OffsetDateTime.of(2026, 7, 14, 6, 59, 32, 0, ZoneOffset.ofHours(-4)), ZONE));
+        Cells.text(OffsetDateTime.of(2026, 7, 14, 6, 59, 32, 0, ZoneOffset.ofHours(-4)), LOCAL));
     // Without a zone there is no moment to move.
     assertEquals(
-        "2026-07-14 10:59:32", Cells.text(LocalDateTime.of(2026, 7, 14, 10, 59, 32), ZONE));
+        "2026-07-14 10:59:32", Cells.text(LocalDateTime.of(2026, 7, 14, 10, 59, 32), LOCAL));
   }
 
   @Test
   void aMomentsTooltipShowsItAsTheServerGaveIt() {
     assertEquals(
         "As the server gave it: 2026-11-14 10:59:32+00",
-        Cells.served(OffsetDateTime.of(2026, 11, 14, 10, 59, 32, 0, ZoneOffset.UTC)));
+        LOCAL.other(OffsetDateTime.of(2026, 11, 14, 10, 59, 32, 0, ZoneOffset.UTC)));
     assertEquals(
         "As the server gave it: 2026-07-14 15:59:32.5+05",
-        Cells.served(
+        LOCAL.other(
             OffsetDateTime.of(2026, 7, 14, 15, 59, 32, 500_000_000, ZoneOffset.ofHours(5))));
     assertEquals(
         "As the server gave it: 2026-07-14 06:59:32-03:30",
-        Cells.served(
+        LOCAL.other(
             OffsetDateTime.of(2026, 7, 14, 6, 59, 32, 0, ZoneOffset.ofHoursMinutes(-3, -30))));
     // Before 1893 Berlin's offset has seconds.
     assertEquals(
         "As the server gave it: 1800-01-01 00:53:28+00:53:28",
-        Cells.served(OffsetDateTime.of(
+        LOCAL.other(OffsetDateTime.of(
             1800, 1, 1, 0, 53, 28, 0, ZoneOffset.ofHoursMinutesSeconds(0, 53, 28))));
     // A time without a zone is as the server gave it already.
-    assertNull(Cells.served(LocalDateTime.of(2026, 7, 14, 10, 59, 32)));
-    assertNull(Cells.served(null));
+    assertNull(LOCAL.other(LocalDateTime.of(2026, 7, 14, 10, 59, 32)));
+    assertNull(LOCAL.other(null));
+  }
+
+  @Test
+  void inDatabaseTimeAMomentShowsAsTheServerGaveItAndItsTooltipInTheZone() {
+    var utc = OffsetDateTime.of(2026, 11, 14, 10, 59, 32, 0, ZoneOffset.UTC);
+    var five = OffsetDateTime.of(2026, 7, 14, 15, 59, 32, 500_000_000, ZoneOffset.ofHours(5));
+    assertEquals("2026-11-14 10:59:32+00", Cells.text(utc, DATABASE));
+    assertEquals("2026-11-14 10:59:32+00", Cells.cell(utc, DATABASE));
+    assertEquals("2026-07-14 15:59:32.5+05", Cells.text(five, DATABASE));
+    assertEquals("In Europe/Berlin: 2026-11-14 11:59:32+01", DATABASE.other(utc));
+    assertEquals("In Europe/Berlin: 2026-07-14 12:59:32.5+02", DATABASE.other(five));
+    // A time without a zone, as a MariaDB or MySQL TIMESTAMP in a console's result, is the same.
+    var local = LocalDateTime.of(2026, 7, 14, 10, 59, 32);
+    assertEquals(Cells.text(local, LOCAL), Cells.text(local, DATABASE));
+    assertNull(DATABASE.other(local));
+    assertNull(DATABASE.other(null));
+  }
+
+  @Test
+  void theSettingsChooseHowMomentsShow() {
+    var s = new State(dir, new Services(null, null, null, null, null), HooriDb.version());
+    s.zone = ZONE;
+    assertEquals(LOCAL, Cells.Moments.of(s));
+    s.settings = s.settings.withMomentTime(Settings.MomentTime.DATABASE);
+    assertEquals(DATABASE, Cells.Moments.of(s));
   }
 
   @Test

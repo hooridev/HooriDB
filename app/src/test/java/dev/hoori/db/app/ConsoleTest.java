@@ -549,6 +549,25 @@ class ConsoleTest {
     }
   }
 
+  /**
+   * The Edit menu, from the palette, acts on the editor of the console in front, also in a window
+   * of its own, whose app holds the editor.
+   */
+  @Test
+  void theEditMenuUndoesInTheEditorOfTheConsoleInFront() throws Exception {
+    var app = console(SHOP);
+    var window = "shop-prod: shop";
+    c.run(
+        app,
+        ConsoleTransactions.tearOff(window) + ConsoleTransactions.in(window) + "press #sql\n"
+            + type(COUNT) + PaletteTest.PALETTE + "type \"undo\"\nframe\nsnap undo\nkey Enter\n"
+            + PaletteTest.SHOWN + "snap undone\n");
+    var undo = c.tree("shop-prod-shop-undo");
+    assertEquals("Edit: Undo", PaletteTest.options(undo).getFirst(), undo);
+    var undone = c.tree("shop-prod-shop-undone");
+    assertFalse(line(undone, "#sql").contains("count"), undone);
+  }
+
   @Test
   void findAndReplaceWorkInTheEditor() throws Exception {
     var app = console(SHOP);
@@ -976,6 +995,23 @@ class ConsoleTest {
     assertEquals("SELECT 'open", tab(app).text);
     assertTrue(
         c.tree("unclosed").contains("A string without its closing quote"), c.tree("unclosed"));
+  }
+
+  @Test
+  void theSessionsSqlModeSetsHowItsTextIsRead() throws Exception {
+    servers.sqlMode(MARIA, "PIPES_AS_CONCAT,ANSI_QUOTES,IGNORE_SPACE,MSSQL,NO_KEY_OPTIONS");
+    var app = console(INVENTORY);
+    // Before the session opens, the dialect's default takes the quote for a string's.
+    var text = "SELECT 1 AS [O'Brien];   SELECT 2;";
+    c.run(app, type(text) + "key L control alt\nframe\n");
+    assertEquals(text, tab(app).text);
+    assertEquals(1, tab(app).statements(Provider.MARIADB).statements().size());
+    // Once it opened, the brackets quote a name, as its mode says.
+    c.run(app, "key A control\nkey Delete\n" + type(COUNT) + RUN);
+    assertTrue(servers.calls.contains("quoting " + MARIA), servers.calls.toString());
+    c.run(app, "key A control\nkey Delete\n" + type(text) + "key L control alt\nframe\n");
+    assertEquals("SELECT 1 AS [O'Brien];\n\nSELECT 2;", tab(app).text);
+    assertEquals(2, tab(app).statements(Provider.MARIADB).statements().size());
   }
 
   @Test

@@ -46,6 +46,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /** The value of the current cell beside the grid: whole, and JSON formatted. */
 class ValuePanelTest {
+  private static final Cells.Moments UTC = new Cells.Moments(ZoneOffset.UTC, false);
 
   /** A JSON value longer than a page holds. */
   static final String LONG = "{\"items\": ["
@@ -250,19 +251,19 @@ class ValuePanelTest {
     // Copying more cells gives what the grid shows, which bounds a large selection's text.
     t.c.run(app, "press #cell-0-0\nframe\nkey ArrowDown shift\nframe\nkey C control\nframe\n");
     var copied = DataGrid.parseText(app.clipboard().read());
-    assertEquals(Cells.cell(LONG, ZoneOffset.UTC), copied.getFirst().getFirst());
+    assertEquals(Cells.cell(LONG, UTC), copied.getFirst().getFirst());
     assertEquals(LONG.substring(0, Rows.LIMIT), copied.get(1).getFirst());
   }
 
   @Test
   void aGridCellShowsOnlyTheStartOfALongStringWithoutSplittingASurrogatePair() {
     var boundary = "a".repeat(Rows.LIMIT - 1) + "😀" + "z";
-    assertEquals("a".repeat(Rows.LIMIT - 1) + "😀", Cells.cell(boundary, ZoneOffset.UTC));
-    assertEquals(boundary, Cells.text(boundary, ZoneOffset.UTC));
+    assertEquals("a".repeat(Rows.LIMIT - 1) + "😀", Cells.cell(boundary, UTC));
+    assertEquals(boundary, Cells.text(boundary, UTC));
     var exact = "😀".repeat(Rows.LIMIT);
-    assertEquals(exact, Cells.cell(exact, ZoneOffset.UTC));
+    assertEquals(exact, Cells.cell(exact, UTC));
     var longer = exact + "😀";
-    assertEquals(exact, Cells.cell(longer, ZoneOffset.UTC));
+    assertEquals(exact, Cells.cell(longer, UTC));
   }
 
   @Test
