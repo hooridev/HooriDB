@@ -257,6 +257,8 @@ final class ResultsArea {
       actions.child(exportMenu(s, app, o));
     }
     for (El e : presented.footer()) {
+      // No Columns button: too wide for a narrow result, whose headers' menu opens the same chooser
+      // (rethinkj/ui#1231).
       if ("value-toggle".equals(e.key())) {
         actions.child(e);
       } else {
@@ -445,8 +447,9 @@ final class ResultsArea {
    * so, as the statement may not name a row to read it by.
    */
   private DocumentPresentation.GridView gridView(State s, App<State> app, ConsoleTab.Output o) {
+    o.layout.of(o.fields.stream().map(Field::name).toList());
     int row = o.selection.row();
-    int column = o.selection.column();
+    int column = o.layout.column(o.selection.column());
     ValuePanel.Cell cell = null;
     String note = null;
     if (!tab.value.open && wholeDocument != null) {
@@ -520,8 +523,8 @@ final class ResultsArea {
       return false;
     }
     int row = only == null ? o.selection.row() : only.top();
-    int column = only == null ? o.selection.column() : only.left();
-    if (row < 0 || row >= o.rows.size() || column < 0 || column >= o.fields.size()) {
+    int column = only == null ? o.selection.column() : only.left(); // of the columns shown
+    if (row < 0 || row >= o.rows.size() || column < 0 || column >= o.layout.shownCount()) {
       return false;
     }
     var at = new DataGrid.Range(row, column, row, column);
@@ -575,6 +578,7 @@ final class ResultsArea {
         // clear of a selection (rethinkj/ui#511).
         .copyLimit(editable == null ? 0 : 100_000, copy -> copy(app, o, copy, moments, nullText))
         .loading(row -> row < o.rows.size(), (_, last) -> tab.want(s, o, last));
+    o.layout.apply(options);
     int count;
     if (editable != null && changes != null) {
       ResultEdits.configureGrid(s, o, options, free, false);
@@ -587,14 +591,15 @@ final class ResultsArea {
     // After the grid has moved the selection with its rows. A result's rows only grow, or change in
     // place where a commit wrote them, which counts as a change of its edits.
     o.summed.build(
-        columns,
+        o.layout.shown(columns),
         o.selection,
         count,
         row -> row < o.rows.size(),
         List.of(),
         o.rows.size(),
         changes,
-        o.edits.revision);
+        o.edits.revision,
+        o.layout.key());
     if (editable != null && changes != null) {
       Predicate<Key> guard = k ->
           ResultEdits.rejectUnloadedKey(app, o, k) || copiesOneWhole(app, o, k, moments, nullText);
@@ -637,7 +642,9 @@ final class ResultsArea {
             : Cells.cell(o.rows.get(row).get(at), moments);
       }));
     }
-    app.clipboard().write(DataGrid.copyText(whole, copy.ranges(), copy.headers(), nullText));
+    // The selection's ranges are of the columns shown.
+    app.clipboard()
+        .write(DataGrid.copyText(o.layout.shown(whole), copy.ranges(), copy.headers(), nullText));
   }
 
   /** What ran, how long it took, what it gave, and what the server said along the way. */

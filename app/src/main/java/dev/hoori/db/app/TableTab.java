@@ -179,6 +179,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   String said; // what the tab says for a while in its status line, in its own window; or null
   private int says;
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
+  // Hides, moves and freezes the columns while they keep their names.
+  final GridLayout layout = new GridLayout();
   final DocumentPresentation.Summed summed = new DocumentPresentation.Summed();
   final DataGrid.Find find = new DataGrid.Find();
   private Cells.Moments momentsShown; // as the grid last showed moments
@@ -1612,7 +1614,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
             () -> gridView(s, app, ofDocuments),
             () -> documentPage(s))
         : null;
-    El top = toolbar(s, connected, ofDocuments);
+    El top = toolbar(s, connected, ofDocuments, showsGrid(presented, ofDocuments));
     El line = ConnectionColors.line(s.color(id));
     El content = col().grow(1).minSize(0, 0).child(top);
     content.child(Card.filters(filters(s, app, ofDocuments)).shrink(0));
@@ -1672,13 +1674,21 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .child(clauseGroup(s, app, order, 2, ofDocuments));
   }
 
+  /** Whether the tab shows its rows in the grid, whose columns the toolbar then chooses. */
+  private boolean showsGrid(DocumentPresentation.View presented, boolean ofDocuments) {
+    return presented != null && (!ofDocuments || presentation.isGrid());
+  }
+
   /** The tab's top toolbar: an interactive path breadcrumb at the start and its actions at the end. */
-  private El toolbar(State s, boolean connected, boolean ofDocuments) {
+  private El toolbar(State s, boolean connected, boolean ofDocuments, boolean grid) {
     Theme t = Theme.CURRENT.get();
     var bar =
         row().padding(t.space().m(), t.space().xl()).gap(t.space().m()).align(Style.Align.CENTER);
     bar.style().minHeight = Len.px(t.size().control() + 2 * t.space().m());
     bar.child(Breadcrumb.breadcrumb(breadcrumb, crumbs(s)).grow(1).minSize(0, 0));
+    if (grid) {
+      bar.child(layout.button().shrink(0));
+    }
     for (El action : actions(s, connected, ofDocuments)) {
       bar.child(action.shrink(0));
     }
@@ -2105,6 +2115,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    * key as the panel shows it, and given up once it shows another cell or closes.
    */
   private DocumentPresentation.GridView gridView(State s, App<State> app, boolean ofDocuments) {
+    layout.of(columns.stream().map(Column::name).toList());
     var shows = inPanel(s);
     // What was asked for a cell the panel no longer shows is given up.
     if (!shows.wanted() && whole != null) {
@@ -2153,14 +2164,14 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     return selection.isEditing()
         && selection.editingRow() == row
-        && selection.editingColumn() == column
+        && layout.column(selection.editingColumn()) == column
         && !Objects.equals(selection.draft(), changes.cell(row, column));
   }
 
   /** What the open value panel shows of the current cell, read where its page is not held. */
   private InPanel inPanel(State s) {
     int row = selection.row();
-    int column = selection.column();
+    int column = layout.column(selection.column());
     if (!value.open
         || fields == null
         || row < 0
@@ -2486,6 +2497,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .onRowsInView((from, to) -> {});
     sorting(s, options);
     filtering(s, options, ofDocuments);
+    layout.apply(options);
     // Only once the end is known: an estimate or a page past the end says nothing of it.
     if (count == 0
         && counted == Counted.EXACT
@@ -2506,13 +2518,14 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .onUserScroll(() -> toLast = false);
     // After the grid has moved the selection with its rows.
     summed.build(
-        shown,
+        layout.shown(shown),
         selection,
         count,
         this::gridRowLoaded,
-        selectedPages(count, shown.size()),
+        selectedPages(count, layout.shownCount()),
         changes,
-        edits.revision);
+        edits.revision,
+        layout.key());
     if (edited) {
       Predicate<Key> guard = k -> ResultEdits.rejectUnloadedKey(app, this, k);
       grid.onKeyFirst(guard);
@@ -3041,6 +3054,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   @Override
   public List<Field> fields() {
     return fields;
+  }
+
+  @Override
+  public GridLayout layout() {
+    return layout;
   }
 
   @Override
