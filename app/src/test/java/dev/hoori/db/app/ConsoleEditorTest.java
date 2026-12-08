@@ -126,6 +126,35 @@ class ConsoleEditorTest {
   }
 
   @Test
+  void anErrorOfAStatementWithParametersIsUnderlinedInTheTextTheyWereBoundInto() throws Exception {
+    var template = "SELECT id\nFROM orders\nWHERE status = :status WHERE id = 1";
+    var bound = "SELECT id\nFROM orders\nWHERE status = 'paid' WHERE id = 1";
+    servers.statement(
+        bound,
+        List.of(new Failure(
+            Failure.Kind.INVALID,
+            "syntax error at or near \"WHERE\"",
+            "42601",
+            0,
+            bound.indexOf("WHERE id") + 1,
+            "",
+            0,
+            0,
+            "",
+            "",
+            "",
+            "")));
+    var app = console.console(SHOP);
+    console.c.run(
+        app,
+        type(template) + "key Enter control\nframe\nadvance 1\nframe\n"
+            + "press #param-status\nframe\ntype \"paid\"\nframe\n"
+            + "press #parameters-run\nframe\nadvance 1\nframe\n" + SETTLE);
+    int at = template.indexOf("WHERE id");
+    assertEquals(new Failure.Place(at, at + 5), underlined(app));
+  }
+
+  @Test
   void anErrorInTheSecondStatementIsUnderlinedWhereTheServerSaysAndTheCaretGoesThere()
       throws Exception {
     var app = console.console(SHOP);

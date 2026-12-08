@@ -231,7 +231,7 @@ final class ResultsArea {
     }
     if (o.plan != null) {
       return PlanView.view(
-          app, o.plan, o.planState, o.statement, o.planRolledBack, pin, msg -> tab.say(s, msg));
+          app, o.plan, o.planState, o.shown, o.planRolledBack, pin, msg -> tab.say(s, msg));
     }
     boolean ofDocuments = o.ofDocuments;
     String about = about(o, ofDocuments);
@@ -365,7 +365,7 @@ final class ResultsArea {
                 null)
             .key("changed"))
         .child(Card.footer(
-            Label.label(Label.Variant.MUTED, ConsoleTab.brief(o.statement)).ellipsis(), pin));
+            Label.label(Label.Variant.MUTED, ConsoleTab.brief(o.shown)).ellipsis(), pin));
   }
 
   /** What a result's status line says: how many of its rows it holds, and its statement. */
@@ -395,7 +395,7 @@ final class ResultsArea {
       held = count;
     }
     // The rows first: a long statement is cut short at the end, not the state of its read.
-    return held + " · " + ConsoleTab.brief(o.statement);
+    return held + " · " + ConsoleTab.brief(o.shown);
   }
 
   /** The page of the result's documents for the JSON and Tree strategies. */
