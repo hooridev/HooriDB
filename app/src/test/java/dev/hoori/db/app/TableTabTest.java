@@ -799,10 +799,15 @@ class TableTabTest {
     c.run(app, "press #cell-999-2\nkey Enter shift\nadvance 1\nframe\nsnap value\n");
     assertTrue(c.tree("value").contains("label=\"Value of total\""), c.tree("value"));
     // Also in the frame that hides a column before it, built before the grid moves the selection.
-    c.run(
-        app,
-        "press #column-0 right\nframe\nadvance 1\nframe\npress label=\"Hide column\"\nframe\n"
-            + "snap hid\n");
+    c.run(app, """
+        press #column-0 right
+        frame
+        advance 1
+        frame
+        press label="Hide column"
+        frame
+        snap hid
+        """);
     assertFalse(c.tree("hid").contains("No cell"), c.tree("hid"));
     assertTrue(c.tree("hid").contains("label=\"Value of total\""), c.tree("hid"));
     c.run(app, "press #refresh\nframe\n" + SETTLE);
