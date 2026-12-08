@@ -3005,13 +3005,13 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   }
 
   @Override
-  public GridLayout layout() {
-    return layout;
+  public List<Field> fields() {
+    return fields;
   }
 
   @Override
-  public List<Field> fields() {
-    return fields;
+  public GridLayout layout() {
+    return layout;
   }
 
   @Override
