@@ -2327,7 +2327,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         "Documents of " + table.name(),
         paging,
         treeMenu,
-        () -> documentMenu(s, presentation.currentDocument()));
+        doc -> documentMenu(s, doc));
   }
 
   /** How many rows, and what the number rests on; empty before the first read. */
