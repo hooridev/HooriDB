@@ -199,11 +199,15 @@ public final class PostgreSqlDump extends DumpDialect {
 
   // The table's constraints that are not valid, dropped before the rows and added again after
   // them, around what goes there already, and then the copies its partitions or children had
-  // validated of them validated again.
+  // validated of them validated again. Before them, the copies of those not enforced that they
+  // enforce, which the drop takes.
   private static Around notValid(Sql sql, String name, Around around) throws QueryException {
     var provider = sql.provider();
     var before = new ArrayList<>(around.before());
     var after = new ArrayList<>(around.after());
+    for (var copy : PostgreSqlDefinitions.enforcedCopies(sql, name)) {
+      after.add(copy.statement());
+    }
     var checks = sql.rows("""
         SELECT co.conname, pg_catalog.pg_get_constraintdef(co.oid)
         FROM pg_catalog.pg_constraint co
