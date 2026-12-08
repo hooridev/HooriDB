@@ -112,7 +112,7 @@ final class ConsoleView {
             .key("console-actions")
             .grow(1)
             .basis(0)
-            .minSize(0, 0));
+            .minSize(t.size().control(), 0));
   }
 
   // Run all, run to stage (shell), explain, and the statements kept at the end.
@@ -138,13 +138,11 @@ final class ConsoleView {
   private Toolbar.Item explain(State s, String locked) {
     boolean disabled =
         tab.definition || tab.firm() || tab.working() || tab.explaining() || locked != null;
-    var items = List.of(
-        Menu.item(EXPLAIN_LABEL, disabled ? null : () -> tab.explain(s))
-            .icon(Symbol.FLASH)
-            .shortcut(Key.CONTROL | Key.SHIFT, "E"),
-        Menu.item("Explain Analyze", disabled ? null : () -> tab.explainAnalyze(s))
-            .icon(Symbol.FLASH)
-            .shortcut(Key.CONTROL | Key.SHIFT, "A"));
+    // Explain itself is the split's own action, which More lists before the alternates.
+    var items = List.of(Menu.item("Explain Analyze", disabled ? null : () -> tab.explainAnalyze(s))
+        .icon(Symbol.FLASH)
+        .shortcut(Key.CONTROL | Key.SHIFT, "A"));
+    boolean busy = tab.explaining() && !tab.firm() && locked == null;
     return Toolbar.split(
             Button.Variant.GHOST,
             Symbol.FLASH,
@@ -152,12 +150,16 @@ final class ConsoleView {
             disabled ? null : () -> tab.explain(s),
             explainMenu,
             items)
-        .options(Button.options()
-            .state(
-                tab.explaining() && !tab.firm() && locked == null
-                    ? Button.State.BUSY
-                    : Button.State.READY)
-            .shortcut(Key.CONTROL | Key.SHIFT, "E"));
+        .options(
+            Button.options().state(state(busy, disabled)).shortcut(Key.CONTROL | Key.SHIFT, "E"));
+  }
+
+  // Off rather than without an action, so that More shows an entry that opens no submenu.
+  private static Button.State state(boolean busy, boolean disabled) {
+    if (busy) {
+      return Button.State.BUSY;
+    }
+    return disabled ? Button.State.DISABLED : Button.State.READY;
   }
 
   /** The database to switch to, which its window's title bar shows while the console is in front. */

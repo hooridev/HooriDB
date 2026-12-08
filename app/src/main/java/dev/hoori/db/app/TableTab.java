@@ -1693,12 +1693,13 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       // No item of the kit's toolbar holds a switcher, so it stays where it is.
       bar.child(presentation.switcher("shown", v -> show(s, v)).shrink(0));
     }
-    // Of no width of its own, it takes what the rest leaves and shows what fits of it.
+    // Of no width of its own, it takes what the rest leaves and shows what fits of it, keeping
+    // room for More, so that a long path shortens before More goes.
     return bar.child(Toolbar.toolbar(tools, "Table", tools(s, connected, ofDocuments))
         .key("table-actions")
         .grow(1)
         .basis(0)
-        .minSize(0, 0));
+        .minSize(t.size().control(), 0));
   }
 
   private List<Breadcrumb.Crumb> crumbs(State s) {
