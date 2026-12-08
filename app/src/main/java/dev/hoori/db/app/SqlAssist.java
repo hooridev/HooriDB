@@ -771,14 +771,19 @@ final class SqlAssist {
     return direct == null ? null : findColumn(known, direct, sym.name());
   }
 
-  // A name without a prefix: an alias or table before a dot, a table where one is named, else a
-  // column of the statement's tables, an alias, a table, or a cached routine of that name.
+  // A name without a prefix: an alias or table before a dot, a table where one is named, a
+  // cached routine that it calls, else a column of the statement's tables, an alias, a table, or
+  // a cached routine of that name.
   private static Target bare(Suggestions.Known known, Context.Symbol sym) {
     if (sym.qualifier()) {
       return qualifier(known, sym);
     }
     if (sym.table()) {
       return ofTable(known.table(null, sym.name()));
+    }
+    var called = sym.call() ? known.routine(null, sym.name()) : null;
+    if (called != null) {
+      return new Target.OfRoutine(called);
     }
     var column = columnOfTables(known, sym);
     if (column != null) {

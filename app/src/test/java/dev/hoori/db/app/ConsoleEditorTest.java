@@ -2189,6 +2189,9 @@ class ConsoleEditorTest {
     // A derived table of the routine's name does not hide it.
     var call = quickDocOf(app, "SELECT calc_t|ax(100) FROM (SELECT 1) calc_tax");
     assertTrue(call.contains("Function public.calc_tax(numeric)"), call);
+    // Nor does a derived column of its name, where the name is called.
+    var column = quickDocOf(app, "SELECT calc_t|ax(100) FROM (SELECT 1 AS calc_tax) AS v");
+    assertTrue(column.contains("Function public.calc_tax(numeric)"), column);
 
     // Ctrl+B on calc_tax opens its RoutineTab.
     int fnAt = console.tab(app).text.indexOf("calc_tax") + 2;

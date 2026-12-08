@@ -147,9 +147,10 @@ public record Context(
 
   /**
    * The identifier at an offset in a statement, with any dot-separated qualifiers before it,
-   * whether it is quoted, whether it stands where a table is named, whether a dot follows it, the
-   * tables the statement names in the offset's scope, those of them that its own query scope names
-   * ({@link Context#own()}), and the CTEs and derived tables visible there.
+   * whether it is quoted, whether it stands where a table is named, whether a dot follows it,
+   * whether an opening parenthesis follows it, as a call's, the tables the statement names in the
+   * offset's scope, those of them that its own query scope names ({@link Context#own()}), and the
+   * CTEs and derived tables visible there.
    */
   public record Symbol(
       List<String> path,
@@ -157,6 +158,7 @@ public record Context(
       boolean quoted,
       boolean table,
       boolean qualifier,
+      boolean call,
       List<Reference> tables,
       List<Reference> own,
       List<Virtual> virtuals) {
@@ -503,6 +505,7 @@ public record Context(
       left -= 2;
     }
     boolean qualifier = index + 1 < tokens.size() && tokens.get(index + 1).kind() == Kind.DOT;
+    boolean call = index + 1 < tokens.size() && tokens.get(index + 1).kind() == Kind.OPEN;
     boolean table =
         tableTokens.contains(index) || !qualifier && left > 0 && introduces(tokens, left - 1);
     return Optional.of(new Symbol(
@@ -511,6 +514,7 @@ public record Context(
         token.kind() == Kind.QUOTED,
         table,
         qualifier,
+        call,
         resolved.tables,
         resolved.own,
         resolved.virtuals));
