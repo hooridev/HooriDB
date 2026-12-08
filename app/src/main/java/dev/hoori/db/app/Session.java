@@ -440,4 +440,17 @@ final class Session {
     }
     return cancel;
   }
+
+  /**
+   * The portion's lost connection, or null where it has none: also where it follows the
+   * statement's own failure, as ending its transaction then lost the connection.
+   */
+  static Failure lost(Portion portion) {
+    for (var result : portion.results()) {
+      if (result instanceof Failure f && f.kind() == Failure.Kind.CONNECTION_LOST) {
+        return f;
+      }
+    }
+    return null;
+  }
 }

@@ -28,6 +28,8 @@ abstract class ConsoleTransactions {
   static final String KILL = "SELECT pg_terminate_backend(pg_backend_pid())";
   // The server cancels it, and ending what it read then loses the connection.
   static final String CUT = "SELECT pg_sleep(60)";
+  // It fails by itself, and ending what it read then loses the connection.
+  static final String DOUBLED = "INSERT INTO orders (id) VALUES (1)";
   // On an open session the switch asks the server first.
   static final String MANUAL = "press role=radio label=\"Manual\"\nframe\n" + SETTLE;
   static final String CALL = "CALL report()"; // begins a transaction, and gives 250 rows
@@ -94,7 +96,12 @@ abstract class ConsoleTransactions {
             CUT,
             List.of(
                 FakeServers.serverError(Failure.Kind.CANCELLED, "canceling statement"),
-                FakeServers.serverError(Failure.Kind.CONNECTION_LOST, ""))); // as core's own
+                FakeServers.serverError(Failure.Kind.CONNECTION_LOST, ""))) // as core's own
+        .statement(
+            DOUBLED,
+            List.of(
+                FakeServers.serverError(Failure.Kind.CONSTRAINT, DUPLICATE),
+                FakeServers.serverError(Failure.Kind.CONNECTION_LOST, "")));
   }
 
   @AfterEach
