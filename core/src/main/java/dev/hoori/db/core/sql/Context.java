@@ -6,6 +6,7 @@ import dev.hoori.db.core.sql.Statements.Piece;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -1670,12 +1671,14 @@ public record Context(
       List<Token> tokens, Set<String> reserved, int start, int end, int skip, Found into) {
     int depth = 0; // of parentheses and brackets, from start
     boolean inFrom = false; // in a FROM list at depth 0, where a comma starts another table
+    var hiding = new ArrayDeque<Boolean>(); // per open parenthesis, whether an alias hides it
     int i = start;
     while (i < end) {
       if (opensSubquery(tokens, i, end)) {
         i = skipParens(tokens, i, end);
         continue;
       }
+      hide(tokens, reserved, i, end, into.caret, hiding);
       depth = Math.max(0, depth + nesting(tokens.get(i)));
       inFrom = inFrom(tokens, reserved, i, depth, inFrom);
       if (startsItem(tokens, i, depth, inFrom)
@@ -1686,9 +1689,24 @@ public record Context(
         if (parsed != null) {
           source(parsed, into.derived);
         }
-        readParen(tokens, reserved, i + 1, end, skip, false, into);
+        readParen(tokens, reserved, i + 1, end, skip, Boolean.TRUE.equals(hiding.peek()), into);
       }
       i++;
+    }
+  }
+
+  // Keeps, per open parenthesis, whether its group's alias, or that of a group around it, hides
+  // what it holds from a caret outside it.
+  private static void hide(
+      List<Token> tokens, Set<String> reserved, int i, int end, int caret, Deque<Boolean> hiding) {
+    var token = tokens.get(i);
+    if (token.kind() == Kind.OPEN) {
+      int close = skipParens(tokens, i, end);
+      boolean hides =
+          aliasAfter(tokens, reserved, close, end) >= 0 && (caret <= i || caret >= close);
+      hiding.push(hides || Boolean.TRUE.equals(hiding.peek()));
+    } else if (token.text().equals(")") && !hiding.isEmpty()) {
+      hiding.pop();
     }
   }
 

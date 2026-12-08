@@ -552,6 +552,11 @@ class ContextTest {
     assertFalse(
         hidden.tables().contains(ref(null, "orders", "o")), hidden.tables().toString());
     assertTrue(hidden.parenthesized().contains(ref(null, "orders", "o")));
+    var nested = at(
+        "SELECT o.| FROM (customers c JOIN (orders o JOIN items i ON true) ON true) AS g",
+        POSTGRESQL);
+    assertFalse(
+        nested.tables().contains(ref(null, "orders", "o")), nested.tables().toString());
   }
 
   @Test
