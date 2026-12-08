@@ -1026,18 +1026,19 @@ public record Context(
     return !distinct && fromCall(tokens, i) < 0 && !afterNthValue(tokens, i);
   }
 
-  // Whether the word at i is a keyword where it stands: the field of EXTRACT(YEAR FROM d), or the
-  // FIRST or LAST after the FROM of NTH_VALUE(…) FROM FIRST.
+  // Whether the name at i is a keyword where it stands: the field of EXTRACT(YEAR FROM d), quoted
+  // too as PostgreSQL takes it, or the FIRST or LAST after the FROM of NTH_VALUE(…) FROM FIRST.
   private static boolean keyword(List<Token> tokens, int i) {
-    if (tokens.get(i).kind() != Kind.WORD) {
-      return false;
-    }
-    boolean field = word(tokens, i - 2, "EXTRACT") && tokens.get(i - 1).kind() == Kind.OPEN;
-    return field || word(tokens, i - 1, "FROM") && afterNthValue(tokens, i - 1);
+    boolean field = word(tokens, i - 2, "EXTRACT")
+        && tokens.get(i - 1).kind() == Kind.OPEN
+        && word(tokens, i + 1, "FROM");
+    boolean end = word(tokens, i, "FIRST") || word(tokens, i, "LAST");
+    return field || end && word(tokens, i - 1, "FROM") && afterNthValue(tokens, i - 1);
   }
 
   // Whether the FROM at i follows the closing parenthesis of an NTH_VALUE call: its FROM FIRST or
-  // FROM LAST, as no table can follow the call, which an OVER must.
+  // FROM LAST, as no table can follow the call, which an OVER must; a function of a schema's that
+  // is named so, as app.nth_value(…), is no such call.
   private static boolean afterNthValue(List<Token> tokens, int i) {
     if (i == 0 || !tokens.get(i - 1).text().equals(")")) {
       return false;
@@ -1046,7 +1047,8 @@ public record Context(
     for (int k = i - 1; k >= 0; k--) {
       depth += nesting(tokens.get(k));
       if (depth == 0) {
-        return word(tokens, k - 1, "NTH_VALUE");
+        return word(tokens, k - 1, "NTH_VALUE")
+            && (k < 2 || !tokens.get(k - 2).text().equals("."));
       }
     }
     return false;

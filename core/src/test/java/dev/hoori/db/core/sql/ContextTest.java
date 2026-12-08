@@ -481,7 +481,14 @@ class ContextTest {
         Optional.empty(),
         symbolAt("SELECT EXTRACT(YE|AR FROM created_at) FROM orders", POSTGRESQL));
     assertEquals(
-        Optional.empty(), symbolAt("SELECT pg_catalog.extract(ye|ar FROM d) FROM t", POSTGRESQL));
+        Optional.empty(),
+        symbolAt("SELECT EXTRACT(\"ye|ar\" FROM created_at) FROM orders", POSTGRESQL));
+    // PostgreSQL's function extract(text, timestamp) takes a column of text as its field.
+    assertEquals(
+        "year",
+        symbolAt("SELECT pg_catalog.extract(ye|ar, created_at) FROM orders", POSTGRESQL)
+            .orElseThrow()
+            .name());
     assertEquals(
         "year", symbolAt("SELECT ye|ar FROM t", POSTGRESQL).orElseThrow().name());
     assertEquals(
@@ -554,6 +561,13 @@ class ContextTest {
     assertEquals(Asked.TABLE, at("SELECT count(*) FROM |", MYSQL).asked());
     assertEquals(
         true, symbolAt("SELECT count(*) FROM fi|rst", MYSQL).orElseThrow().table());
+    // A stored function of a schema's named nth_value is an ordinary call.
+    assertEquals(
+        List.of(ref(null, "first", null)),
+        Context.tables("SELECT app.nth_value(1, 2) FROM first", MYSQL));
+    assertEquals(
+        true,
+        symbolAt("SELECT app.nth_value(1, 2) FROM fi|rst", MYSQL).orElseThrow().table());
   }
 
   @Test
