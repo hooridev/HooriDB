@@ -885,8 +885,22 @@ class DumpServerTest {
         // And of a partitioned table, which its partition's rows break.
         "CREATE TABLE lax (id integer, v integer, at date NOT NULL) PARTITION BY RANGE (at)",
         "CREATE TABLE lax_2024 PARTITION OF lax FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')",
-        "INSERT INTO lax VALUES (1, NULL, '2024-05-01')",
+        "CREATE TABLE lax_2025 PARTITION OF lax FOR VALUES FROM ('2025-01-01') TO ('2026-01-01')",
+        "CREATE TABLE lax_2027 PARTITION OF lax FOR VALUES FROM ('2027-01-01') TO ('2028-01-01')"
+            + " PARTITION BY RANGE (at)",
+        "CREATE TABLE lax_2027_h1 PARTITION OF lax_2027"
+            + " FOR VALUES FROM ('2027-01-01') TO ('2027-07-01')",
+        "INSERT INTO lax VALUES (1, NULL, '2024-05-01'), (2, 5, '2025-05-01'),"
+            + " (4, 7, '2027-03-01')",
         "ALTER TABLE lax ADD CONSTRAINT lax_v_set NOT NULL v NOT VALID",
+        // Whose copies partitions validated on their own, also of a partition of a partition, and
+        // one attached with a NOT NULL of its own name.
+        "ALTER TABLE lax_2025 VALIDATE CONSTRAINT lax_v_set",
+        "ALTER TABLE lax_2027 VALIDATE CONSTRAINT lax_v_set",
+        "CREATE TABLE lax_2026 (id integer, v integer CONSTRAINT lax_2026_v NOT NULL,"
+            + " at date NOT NULL)",
+        "INSERT INTO lax_2026 VALUES (3, 6, '2026-05-01')",
+        "ALTER TABLE lax ATTACH PARTITION lax_2026 FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
         // A circle of keys through a partitioned table, whose rows go in with its partition, after
         // those of the other table, which comes before the partition.
         "CREATE TABLE book (id integer, at date, entry_id integer, PRIMARY KEY (id, at))"
