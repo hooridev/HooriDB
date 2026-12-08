@@ -54,6 +54,7 @@ import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.query.QueryException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -3100,10 +3101,12 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   @Override
   public void applyCommitted(Map<Integer, Map<Integer, Object>> applied, boolean reload) {
     whole = null;
+    // A moment as well, which the server gives with an offset of its own.
     reread = reload
         || applied.entrySet().stream().anyMatch(e -> {
           var original = originals.get(e.getKey());
-          return original != null && changesKey(original, e.getValue());
+          return original != null && changesKey(original, e.getValue())
+              || e.getValue().values().stream().anyMatch(OffsetDateTime.class::isInstance);
         });
     if (reread) {
       return; // read anew once settled, as the server holds them

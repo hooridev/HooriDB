@@ -52,12 +52,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -147,6 +149,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     final boolean ofDocuments; // from the console's language as it ran, also where none came
     final DocumentPresentation presentation;
     final ResultEdits edits = new ResultEdits();
+    // The cells a commit wrote, which hold the values written rather than the server's.
+    private final Set<Long> written = new HashSet<>();
 
     Explain.Plan plan;
     boolean planRolledBack;
@@ -224,8 +228,18 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           var updated = new ArrayList<>(rows.get(rowIndex));
           entry.getValue().forEach(updated::set);
           rows.set(rowIndex, Collections.unmodifiableList(updated));
+          entry.getValue().keySet().forEach(c -> written.add(cell(rowIndex, c)));
         }
       }
+    }
+
+    @Override
+    public boolean written(int position, int column) {
+      return written.contains(cell(position, column));
+    }
+
+    private static long cell(int row, int column) {
+      return (long) row << 32 | column;
     }
   }
 

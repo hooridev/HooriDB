@@ -32,8 +32,9 @@ public enum Kind {
   /** A date and time without a zone, as {@code LocalDateTime}; no zone is applied to it. */
   DATE_TIME,
   /**
-   * A moment, as {@code OffsetDateTime} in UTC: PostgreSQL's {@code timestamp with time zone}, and
-   * MariaDB's and MySQL's {@code timestamp}.
+   * A moment, as {@code OffsetDateTime} with the offset that the server wrote it in, UTC where it
+   * wrote none: PostgreSQL's {@code timestamp with time zone}, and MariaDB's and MySQL's {@code
+   * timestamp}. Two of them are the same moment where they are equal as instants.
    */
   DATE_TIME_ZONED,
   /** Binary data, as {@link Binary}, of at most {@link Rows#LIMIT} bytes. */

@@ -46,15 +46,21 @@ class ProviderTest {
   void postgresql() throws Exception {
     assertParameters(
         "jdbc:postgresql://db.example:5432/shop",
-        Map.of("sslmode", "disable"),
+        Map.of("sslmode", "disable", "binaryTransferDisable", "TIMESTAMPTZ"),
         parameters(POSTGRESQL, "db.example", "shop", Tls.OFF));
     assertParameters(
         "jdbc:postgresql://db.example:5432/shop",
-        Map.of("sslmode", "require"),
+        Map.of("sslmode", "require", "binaryTransferDisable", "TIMESTAMPTZ"),
         parameters(POSTGRESQL, "db.example", "shop", Tls.ENCRYPTED));
     assertParameters(
         "jdbc:postgresql://db.example:5432/shop",
-        Map.of("sslmode", "verify-full", "sslfactory", "org.postgresql.ssl.DefaultJavaSSLFactory"),
+        Map.of(
+            "sslmode",
+            "verify-full",
+            "sslfactory",
+            "org.postgresql.ssl.DefaultJavaSSLFactory",
+            "binaryTransferDisable",
+            "TIMESTAMPTZ"),
         parameters(POSTGRESQL, "db.example", "shop", Tls.VERIFIED));
   }
 
@@ -146,7 +152,7 @@ class ProviderTest {
   void anEmptyDatabaseIsLeftOut() throws Exception {
     assertParameters(
         "jdbc:postgresql://h:5432/",
-        Map.of("sslmode", "disable"),
+        Map.of("sslmode", "disable", "binaryTransferDisable", "TIMESTAMPTZ"),
         parameters(POSTGRESQL, "h", "", Tls.OFF));
     assertParameters(
         "jdbc:mariadb://h:3306/",

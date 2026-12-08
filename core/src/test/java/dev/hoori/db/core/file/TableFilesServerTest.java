@@ -678,9 +678,13 @@ class TableFilesServerTest {
     return rows;
   }
 
+  // By their keys, with their moments in UTC, whatever offset the session wrote them in.
   private static List<List<Object>> sorted(List<List<Object>> rows) {
     return rows.stream()
         .sorted(Comparator.comparingLong(row -> (Long) row.getFirst()))
+        .map(row -> row.stream()
+            .map(v -> v instanceof OffsetDateTime m ? m.withOffsetSameInstant(ZoneOffset.UTC) : v)
+            .toList())
         .toList();
   }
 

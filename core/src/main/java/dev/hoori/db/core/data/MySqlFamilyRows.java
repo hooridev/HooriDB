@@ -21,6 +21,7 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -41,6 +42,8 @@ import java.util.function.UnaryOperator;
 /** How MariaDB's and MySQL's tables and results are read alike; their drivers differ. */
 abstract class MySqlFamilyRows extends RowsDialect {
 
+  // The farthest an offset goes from UTC, in seconds, as ZoneOffset takes it.
+  private static final int MOST_OFFSET = 18 * 60 * 60;
   // The most moments that one statement of shifted() asks about.
   private static final int ASKED = 1000;
 
@@ -689,7 +692,8 @@ abstract class MySqlFamilyRows extends RowsDialect {
     return bytes.length == 1 && bytes[0] == 1 ? "1" : "0";
   }
 
-  // The moment of a timestamp's seconds since 1970, its text where they are 0, a zero date.
+  // The moment of a timestamp's seconds since 1970, with the offset of its text in the session's
+  // zone; its text where they are 0, a zero date.
   private static Object timestamp(ResultSet rows, int index) throws SQLException {
     var text = rows.getString(index);
     if (text == null) {
@@ -701,9 +705,27 @@ abstract class MySqlFamilyRows extends RowsDialect {
         return text;
       }
       var nanos = seconds.remainder(BigDecimal.ONE).movePointRight(9).longValue();
-      return Instant.ofEpochSecond(seconds.longValue(), nanos).atOffset(ZoneOffset.UTC);
+      return written(
+          Instant.ofEpochSecond(seconds.longValue(), nanos).atOffset(ZoneOffset.UTC),
+          Rows.dateTime(text));
     } catch (RuntimeException _) {
       return text;
     }
+  }
+
+  /**
+   * The moment, given in UTC, with the offset at which the session's zone wrote it as {@code
+   * local}; as it is where {@code local} is no time or no offset would write it so.
+   */
+  static OffsetDateTime written(OffsetDateTime moment, Object local) {
+    if (!(local instanceof LocalDateTime time)) {
+      return moment;
+    }
+    // The seconds the text runs ahead of the moment's own in UTC: in whole minutes since 1970, as
+    // offsets are, where a zone that counts leap seconds is not.
+    long offset = time.toEpochSecond(ZoneOffset.UTC) - moment.toEpochSecond();
+    return time.getNano() == moment.getNano() && offset % 60 == 0 && Math.abs(offset) <= MOST_OFFSET
+        ? moment.withOffsetSameInstant(ZoneOffset.ofTotalSeconds((int) offset))
+        : moment;
   }
 }

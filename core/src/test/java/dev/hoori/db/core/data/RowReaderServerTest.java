@@ -16,6 +16,8 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -85,6 +87,9 @@ class RowReaderServerTest {
             expected = expected instanceof String
                 ? expected
                 : LocalDateTime.of(2024, 3, 31, 7, 30, 0, 123_000_000);
+          } else if (expected instanceof OffsetDateTime moment) {
+            // In the session's zone, the JVM's, which pgjdbc sets, with the offset it has there.
+            expected = moment.atZoneSameInstant(ZoneId.of("Europe/Berlin")).toOffsetDateTime();
           } else if (!pg && typed.type().equals("float")) {
             // The server's text of six digits is all a statement's result has.
             expected = Float.valueOf(String.format(Locale.ROOT, "%.6g", expected));

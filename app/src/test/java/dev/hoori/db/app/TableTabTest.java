@@ -1655,6 +1655,45 @@ class TableTabTest {
   }
 
   @Test
+  void aMomentsTooltipShowsItAsTheServerGaveIt() {
+    assertEquals(
+        "As the server gave it: 2026-11-14 10:59:32+00",
+        Cells.served(OffsetDateTime.of(2026, 11, 14, 10, 59, 32, 0, ZoneOffset.UTC)));
+    assertEquals(
+        "As the server gave it: 2026-07-14 15:59:32.5+05",
+        Cells.served(
+            OffsetDateTime.of(2026, 7, 14, 15, 59, 32, 500_000_000, ZoneOffset.ofHours(5))));
+    assertEquals(
+        "As the server gave it: 2026-07-14 06:59:32-03:30",
+        Cells.served(
+            OffsetDateTime.of(2026, 7, 14, 6, 59, 32, 0, ZoneOffset.ofHoursMinutes(-3, -30))));
+    // Before 1893 Berlin's offset has seconds.
+    assertEquals(
+        "As the server gave it: 1800-01-01 00:53:28+00:53:28",
+        Cells.served(OffsetDateTime.of(
+            1800, 1, 1, 0, 53, 28, 0, ZoneOffset.ofHoursMinutesSeconds(0, 53, 28))));
+    // A time without a zone is as the server gave it already.
+    assertNull(Cells.served(LocalDateTime.of(2026, 7, 14, 10, 59, 32)));
+    assertNull(Cells.served(null));
+  }
+
+  @Test
+  void aMomentsCellTellsInItsTooltipHowTheServerGaveIt() throws Exception {
+    var app = shop();
+    servers.rows(ORDERS, 10, OptionalLong.of(10));
+    c.run(
+        app,
+        table("orders") + SETTLE
+            + "move #cell-1-2\nframe\nadvance 1\nframe\nframe\nadvance 1\nframe\nsnap moment\n");
+    String moment = c.tree("moment");
+    assertTrue(cell(moment, 1, 2).contains("\"2026-01-01 10:01:00+01\""), moment);
+    assertTrue(
+        ConnectionsTest.line(moment, "role=tooltip")
+            .contains("As the server gave it: 2026-01-01 09:01:00+00"),
+        moment);
+  }
+
+  @Test
   void aMomentIsCopiedAsItShows() throws Exception {
     var app = shop();
     servers.rows(ORDERS, 10, OptionalLong.of(10));
