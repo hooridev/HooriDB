@@ -193,6 +193,11 @@ public record Context(
       "FROM", WHERE, GROUP, ORDER, HAVING, LIMIT, UNION, EXCEPT, INTERSECT, WINDOW, "FOR", FETCH,
       "INTO");
   private static final Set<String> INTRODUCERS = Set.of("FROM", "JOIN", "INTO", UPDATE);
+  // Calls whose arguments a FROM separates: EXTRACT(YEAR FROM d), SUBSTRING(s FROM 2),
+  // TRIM(BOTH FROM s), OVERLAY(s PLACING r FROM 2); SUBSTR and MID are SUBSTRING on MySQL and
+  // MariaDB, and TRIM_ORACLE is a TRIM of MariaDB's.
+  private static final Set<String> FROM_CALLS =
+      Set.of("EXTRACT", "SUBSTRING", "SUBSTR", "MID", "TRIM", "TRIM_ORACLE", "OVERLAY");
   private static final Context NOTHING = new Context(
       Asked.NOTHING,
       Clause.NONE,
@@ -229,6 +234,8 @@ public record Context(
       n++;
     }
     int cursor = n;
+    // After the tokens before the caret are counted, as the ")" stands right at it.
+    tokens = closeCall(tokens, at);
     var path = new ArrayList<String>();
     while (n >= 2 && tokens.get(n - 1).kind() == Kind.DOT && tokens.get(n - 2).name()) {
       path.addFirst(tokens.get(n - 2).identifier());
@@ -920,8 +927,8 @@ public record Context(
     return new ClauseInfo(Clause.INSERT_COLUMNS, Set.copyOf(used));
   }
 
-  // Whether the token names a table after it: not the FROM of IS [NOT] DISTINCT FROM, nor the
-  // UPDATE of FOR UPDATE or ON UPDATE.
+  // Whether the token names a table after it: not the FROM of IS [NOT] DISTINCT FROM or of a call
+  // such as EXTRACT(YEAR FROM d), nor the UPDATE of FOR UPDATE or ON UPDATE.
   private static boolean introduces(List<Token> tokens, int i) {
     var upper = tokens.get(i).upper();
     if (!INTRODUCERS.contains(upper)) {
@@ -930,10 +937,48 @@ public record Context(
     if (upper.equals(UPDATE) && (word(tokens, i - 1, "FOR") || word(tokens, i - 1, "ON"))) {
       return false;
     }
-    boolean distinct = upper.equals("FROM")
-        && word(tokens, i - 1, "DISTINCT")
+    boolean distinct = word(tokens, i - 1, "DISTINCT")
         && (word(tokens, i - 2, "IS") || word(tokens, i - 2, "NOT") && word(tokens, i - 3, "IS"));
-    return !distinct;
+    return !upper.equals("FROM") || !distinct && fromCall(tokens, i) < 0;
+  }
+
+  // The index of the innermost parenthesis open before i where it holds the arguments of one of
+  // FROM_CALLS, else -1; not where it holds a query, as in INSERT INTO trim (SELECT …).
+  private static int fromCall(List<Token> tokens, int i) {
+    int depth = 0;
+    for (int k = i - 1; k >= 0; k--) {
+      int n = nesting(tokens.get(k));
+      if (n > 0 && depth == 0) {
+        boolean call = tokens.get(k).kind() == Kind.OPEN
+            && k > 0
+            && FROM_CALLS.contains(tokens.get(k - 1).upper())
+            && !word(tokens, k + 1, SELECT)
+            && !word(tokens, k + 1, "WITH");
+        return call ? k : -1;
+      }
+      depth -= n;
+    }
+    return -1;
+  }
+
+  // The tokens with a ")" at the caret where the innermost parenthesis open there holds the
+  // arguments of one of FROM_CALLS and nothing closes it, as while the call is typed before the
+  // statement's FROM in SELECT TRIM(o.| FROM orders o: its arguments end at the caret.
+  private static List<Token> closeCall(List<Token> tokens, int at) {
+    int caret = 0;
+    while (caret < tokens.size() && tokens.get(caret).start() < at) {
+      caret++;
+    }
+    int depth = 1;
+    for (int k = caret; k < tokens.size() && depth > 0; k++) {
+      depth += nesting(tokens.get(k));
+    }
+    if (depth == 0 || fromCall(tokens, caret) < 0) {
+      return tokens;
+    }
+    var closed = new ArrayList<>(tokens);
+    closed.add(caret, new Token(Kind.OTHER, ")", null, at, at));
+    return closed;
   }
 
   // Whether the token is a JOIN that takes an ON condition (not CROSS JOIN or NATURAL […] JOIN).
@@ -1094,10 +1139,7 @@ public record Context(
       if (startsItem(tokens, i, depth, inFrom)
           && !tryDerived(tokens, reserved, i + 1, end, i, found, spans, derived)) {
         readTable(tokens, reserved, i + 1, end, i, skip, found, spans, tableTokens);
-        // Not the parentheses after the FROM of EXTRACT(YEAR FROM (…)).
-        if (depth == 0 || !isFrom(tokens, i)) {
-          readParen(tokens, reserved, i + 1, end, skip, parenthesized);
-        }
+        readParen(tokens, reserved, i + 1, end, skip, parenthesized);
       }
       i++;
     }
