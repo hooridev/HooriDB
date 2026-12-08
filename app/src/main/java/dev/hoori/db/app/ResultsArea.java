@@ -253,8 +253,10 @@ final class ResultsArea {
       actions.child(exportMenu(s, app, o));
     }
     for (El e : presented.footer()) {
-      if ("value-toggle".equals(e.key())) { // the grid shows
-        actions.child(o.layout.button()).child(e);
+      // No Columns button: too wide for a narrow result, whose headers' menu opens the same chooser
+      // (rethinkj/ui#1231).
+      if ("value-toggle".equals(e.key())) {
+        actions.child(e);
       } else {
         footer.add(e);
       }
