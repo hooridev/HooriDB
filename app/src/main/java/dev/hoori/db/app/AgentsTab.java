@@ -828,15 +828,13 @@ final class AgentsTab implements Tab {
           .padding(t.space().m())
           .child(label(Label.Variant.MUTED, "No columns returned."));
     } else {
+      var moments = Cells.Moments.of(s);
+      data.shown = Cells.refreshed(data.find, data.shown, moments);
       var columns = new ArrayList<DataGrid.Column>(data.fields.size());
       for (int c = 0; c < data.fields.size(); c++) {
         int colIdx = c;
         columns.add(Cells.column(
-            data.fields.get(c),
-            data.widths,
-            c,
-            row -> data.rows.get(row).get(colIdx),
-            Cells.Moments.of(s)));
+            data.fields.get(c), data.widths, c, row -> data.rows.get(row).get(colIdx), moments));
       }
       var options = DataGrid.options()
           .select(data.selection)

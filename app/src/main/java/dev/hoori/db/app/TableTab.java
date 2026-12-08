@@ -180,6 +180,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
   final DocumentPresentation.Summed summed = new DocumentPresentation.Summed();
   final DataGrid.Find find = new DataGrid.Find();
+  private Cells.Moments shown; // as the grid last showed moments
   private final Breadcrumb.State breadcrumb = new Breadcrumb.State();
   final Menu.State menu = new Menu.State();
   final Menu.State treeMenu = new Menu.State();
@@ -2460,6 +2461,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   /** The rows in the grid, late: a row not read yet shows the grid's loading cells. */
   private El grid(State s, App<State> app, boolean ofDocuments) {
     var moments = Cells.Moments.of(s);
+    shown = Cells.refreshed(find, shown, moments);
     var editable = edits.editable;
     var changes = edits.changes;
     BooleanSupplier free = () ->

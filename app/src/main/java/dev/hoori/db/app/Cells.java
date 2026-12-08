@@ -109,6 +109,17 @@ final class Cells {
     }
   }
 
+  /**
+   * The moments a grid shows now; its find, which does not notice that cells show otherwise at the
+   * same rows, searches again where they showed otherwise before.
+   */
+  static Moments refreshed(DataGrid.Find find, Moments before, Moments now) {
+    if (before != null && !before.equals(now)) {
+      find.refresh();
+    }
+    return now;
+  }
+
   /** What copying a NULL cell puts on the clipboard. */
   static String nullText(Settings.CopyNull copyNull) {
     return switch (copyNull) {

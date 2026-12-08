@@ -406,8 +406,7 @@ final class SettingsRows {
         SettingsRows::timeZoneRow);
     data.add(
         "Show moments in",
-        "Local time is the time zone above; database time is as the server gave them, with its"
-            + " offset. They copy as shown, and the tooltip shows the other",
+        "In the time zone above, or as the server gave them; the tooltip shows the other",
         List.of("time", "zone", "moments", "database", "local", "offset", "tooltip"),
         Settings::momentTime,
         Settings::withMomentTime,

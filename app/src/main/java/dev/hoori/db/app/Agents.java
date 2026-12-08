@@ -127,6 +127,7 @@ final class Agents implements Guard.Guarded {
     final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
     final DataGrid.Fit fit = new DataGrid.Fit();
     final DataGrid.Find find = new DataGrid.Find();
+    Cells.Moments shown; // as the grid last showed moments
 
     ActionRows(List<Field> fields, List<List<Object>> rows) {
       this.fields = List.copyOf(fields);

@@ -53,6 +53,7 @@ final class ResultsArea {
   private static final long COPY_LIMIT = 100_000;
 
   private final ConsoleTab tab;
+  private Cells.Moments shown; // as the results' grids last showed moments
   private final DataGrid.Selection logSelection = new DataGrid.Selection(DataGrid.Mode.CELLS);
   // The whole document value last read for the value panel, reused across frames while on the same
   // cell so JSON is neither serialized nor formatted anew on every frame.
@@ -535,6 +536,10 @@ final class ResultsArea {
   /** The result's rows, editable where core found the result editable, with the table tab's cells. */
   private El grid(State s, App<State> app, ConsoleTab.Output o) {
     var moments = Cells.Moments.of(s);
+    if (shown != null && !shown.equals(moments)) {
+      tab.outputs.forEach(each -> each.find.refresh());
+    }
+    shown = moments;
     var nullText = Cells.nullText(s.settings.copyNull());
     var editable = o.edits.editable;
     var changes = o.edits.changes;
