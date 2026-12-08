@@ -13,8 +13,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
+import com.rethinkj.ui.Script;
+import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.document.Bson;
@@ -25,10 +28,13 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Editing, inserting, copying, and deleting MongoDB documents in a collection tab against
@@ -124,6 +130,9 @@ class DocumentEditTest {
         START + open(profile.name()) + SETTLE + open("hoori") + SETTLE + table("items") + SETTLE);
     return app;
   }
+
+  private static final String TREE = "press role=radio label=\"Tree\"\nframe\nadvance 1\nframe\n";
+  private static final String OPEN_FIRST = "press #cell-0-0\nkey ArrowRight\nframe\n";
 
   private static String replaceEditor(String text) {
     var escaped = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
@@ -335,14 +344,10 @@ class DocumentEditTest {
             + SETTLE + OPENED);
     assertEquals("Grace Hopper", c.servers.documentsOf(ITEMS).get(1).get("name"));
 
-    // 2. Switch to Tree view, expand first document, select nested 'meta' node, open Edit.
+    // 2. Switch to Tree view, expand first document, select nested 'meta' node (row 6, as
+    // theTreeShowsFieldValueAndTypeAndCopiesAValue finds it), open Edit.
     c.run(
-        app,
-        "press role=radio label=\"Tree\"\nframe\nadvance 1\nframe\n"
-            + "press role=treeitem label=\"ObjectId('64b7f0c2a1b2c3d4e5f60718')\"\n"
-            + "key ArrowRight\nframe\n"
-            + "press role=treeitem label=\"meta\"\nframe\n"
-            + "press #edit-document\nframe\n" + OPENED);
+        app, TREE + OPEN_FIRST + "press #cell-6-0\nframe\npress #edit-document\nframe\n" + OPENED);
     assertNotNull(tab.documentDialog);
     assertTrue(tab.documentDialog.text.contains("Ada"), tab.documentDialog.text);
     c.run(
@@ -354,13 +359,69 @@ class DocumentEditTest {
   }
 
   @Test
+  void theTreeShowsFieldValueAndTypeAndCopiesAValue() throws Exception {
+    var app = openItems(DOCS);
+    c.run(app, TREE + OPEN_FIRST + "press #cell-2-1\nkey C control\nframe\nsnap tree-open\n");
+    var tree = c.tree("tree-open");
+    assertTrue(line(tree, "#column-0 ").contains("label=\"Field\""), tree);
+    assertTrue(line(tree, "#column-1 ").contains("label=\"Value\""), tree);
+    assertTrue(line(tree, "#column-2 ").contains("label=\"Type\""), tree);
+    assertEquals(List.of("name", "Ada", "string"), cells(tree, 2));
+    // A date in the computer's zone, here Berlin's; a document and an array by what they hold.
+    assertEquals(List.of("createdAt", "2024-01-02 04:04:05+01", "date"), cells(tree, 4));
+    assertEquals(List.of("meta", "2 fields", "object"), cells(tree, 6));
+    assertEquals(List.of("tags", "2 items", "array"), cells(tree, 7));
+    assertEquals(
+        "Ada",
+        Files.readString(dir.resolve("out").resolve("tree-open.clipboard.txt")).strip());
+  }
+
+  /** Images of the tree with a document, its nested field and its array open, for a review. */
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void pictures(String look) throws Exception {
+    var review = System.getProperty("review");
+    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
+    var out = Files.createDirectories(Path.of(review));
+    var app = openItems(DOCS);
+    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
+    // meta, then tags, open; then past the toast of the connection
+    var steps = """
+        press #cell-6-0
+        key ArrowRight
+        frame
+        press #cell-9-0
+        key ArrowRight
+        frame
+        press #cell-2-1
+        frame
+        advance 10
+        frame
+        advance 1
+        frame
+        """;
+    Script.run(TREE + OPEN_FIRST + steps + "snap document-tree-" + look + "\n", app, out);
+  }
+
+  /** A row's cells of the tree, as they read. */
+  private static List<String> cells(String tree, int row) {
+    return IntStream.range(0, 3)
+        .mapToObj(c -> {
+          var text = cell(tree, row, c)
+              .lines()
+              .filter(l -> l.strip().startsWith("text \""))
+              .findFirst()
+              .orElseThrow();
+          return text.substring(text.indexOf('"') + 1, text.lastIndexOf('"'));
+        })
+        .toList();
+  }
+
+  @Test
   void aTreeSelectionDoesNotMoveToTheDocumentReadInItsPlace() throws Exception {
     var app = openItems(DOCS);
     var tab = app.state().tables(DOCS.id()).getFirst();
-    c.run(
-        app,
-        "press role=radio label=\"Tree\"\nframe\nadvance 1\nframe\n"
-            + "press role=treeitem label=\"ObjectId('64b7f0c2a1b2c3d4e5f60718')\"\nframe\n");
+    c.run(app, TREE + "press #cell-0-0\nframe\n");
     assertEquals(ID_ONE, tab.currentDocument().get("_id"));
 
     // Delete the selected document from Grid, which reads the page anew, and go back to Tree.

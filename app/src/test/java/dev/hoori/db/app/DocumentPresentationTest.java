@@ -195,8 +195,7 @@ class DocumentPresentationTest {
 
     var treeView = Files.readString(dir.resolve("tree.tree.txt"));
     assertTrue(treeView.contains("#documents"), treeView);
-    assertTrue(treeView.contains("role=treeitem label=\"1\""), treeView);
-    assertTrue(treeView.contains("role=treeitem label=\"2\""), treeView);
+    assertEquals(List.of("1", "2"), DocumentsServerTest.documents(treeView), treeView);
     assertEquals(1, turns.get());
     assertEquals(1, presentation.page());
 
@@ -277,14 +276,10 @@ class DocumentPresentationTest {
     Script.run("await\nframe\nadvance 1\nframe\n", app, dir);
     assertEquals(null, presentation.currentDocument());
 
-    Script.run(
-        "press role=treeitem label=\"1\"\nkey ArrowRight\nframe\n"
-            + "press role=treeitem label=\"nested\"\nframe\n",
-        app,
-        dir);
+    Script.run("press #cell-0-0\nkey ArrowRight\nframe\npress #cell-3-0\nframe\n", app, dir);
     assertEquals(first, presentation.currentDocument());
 
-    Script.run("press role=treeitem label=\"2\"\nframe\n", app, dir);
+    Script.run("press #cell-4-0\nframe\n", app, dir);
     assertEquals(second, presentation.currentDocument());
   }
 }
