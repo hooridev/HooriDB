@@ -1209,6 +1209,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
               false,
               DocumentPresentation.Mode.GRID);
           output.shown = help.template(sql);
+          output.provider = provider; // a plan with no text shows, and copies, as rows
           output.rows.add(List.of(plan));
           output.plan = Explain.parse(output.rows).orElse(null);
           output.planRolledBack = rolledBack;
