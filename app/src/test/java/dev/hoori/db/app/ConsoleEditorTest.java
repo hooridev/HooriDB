@@ -1780,6 +1780,13 @@ class ConsoleEditorTest {
   }
 
   @Test
+  void linesBreakAsTheEditorBreaksThem() {
+    var text = "SELECT 1\r\n+ 1;\rSELECT 2;\n";
+    assertEquals(2, ConsoleEditor.lines(text, 0, text.indexOf("SELECT 2")));
+    assertEquals(0, ConsoleEditor.lines(text, 0, text.indexOf('\n')));
+  }
+
+  @Test
   void liveChecksStatementFoldingNavigationAndCommentToggleWorkInConsole() throws Exception {
     var app = console.console(SHOP);
     // 1. Live warning on UPDATE without WHERE before running, cleared once WHERE is added.

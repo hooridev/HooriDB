@@ -218,11 +218,13 @@ final class ConsoleEditor {
   }
 
   /** The line breaks in {@code text} from {@code from} to before {@code to}. */
-  private static int lines(String text, int from, int to) {
+  // As the editor breaks lines: at a line feed, and at a carriage return without one after it.
+  static int lines(String text, int from, int to) {
     int line = 0;
     int limit = Math.min(to, text.length());
     for (int i = from; i < limit; i++) {
-      if (text.charAt(i) == '\n') {
+      char c = text.charAt(i);
+      if (c == '\n' || (c == '\r' && (i + 1 == text.length() || text.charAt(i + 1) != '\n'))) {
         line++;
       }
     }
