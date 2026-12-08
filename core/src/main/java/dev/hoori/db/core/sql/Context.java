@@ -1617,15 +1617,7 @@ public record Context(
     for (int i = start; i < cursor; i++) {
       var token = tokens.get(i);
       int nesting = nesting(token);
-      if (nesting > 0) {
-        open.push(i);
-      } else if (nesting < 0 && !open.isEmpty()) {
-        open.pop();
-      } else if (token.kind() == Kind.COMMA && !open.isEmpty()) {
-        // A comma of a group's own list, as MySQL's (a, b JOIN c ON …), begins another item.
-        open.pop();
-        open.push(i);
-      }
+      bound(token, i, nesting, open);
       depth = Math.max(0, depth + nesting);
       if (token.upper().equals("FROM") && introduces(tokens, i) && depth == 0) {
         item = i;
@@ -1639,6 +1631,19 @@ public record Context(
       }
     }
     return open.isEmpty() ? item : Math.max(item, open.peek());
+  }
+
+  // Keeps, per open parenthesis or bracket, where its last item begins: at itself, or at a comma of
+  // a group's own list, as MySQL's (a, b JOIN c ON …).
+  private static void bound(Token token, int i, int nesting, Deque<Integer> open) {
+    if (nesting > 0) {
+      open.push(i);
+    } else if (nesting < 0 && !open.isEmpty()) {
+      open.pop();
+    } else if (token.kind() == Kind.COMMA && !open.isEmpty()) {
+      open.pop();
+      open.push(i);
+    }
   }
 
   private static boolean endsFrom(List<Token> tokens, Set<String> reserved, int i) {

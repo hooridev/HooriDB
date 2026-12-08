@@ -517,13 +517,6 @@ class ContextTest {
 
   @Test
   void aJoinGroupWithoutAnAliasNamesTablesOfItsScope() {
-    for (var q : List.of(
-        "SELECT * FROM customers o WHERE EXISTS (SELECT * FROM LATERAL (SELECT o.|id) q CROSS JOIN orders o)",
-        "SELECT * FROM customers c WHERE EXISTS (SELECT 1 FROM orders c CROSS JOIN (categories ca JOIN order_items i ON i.order_id = c.|id))",
-        "SELECT * FROM customers c WHERE EXISTS (SELECT 1 FROM orders c CROSS JOIN categories ca JOIN order_items i ON i.order_id = c.|id)",
-        "SELECT 0 FROM orders o UNION ALL SELECT o.|id FROM customers o")) {
-      var c = at(q, POSTGRESQL);
-    }
     // Its first table, also to a subquery within or after the group.
     assertEquals(
         List.of(ref(null, "orders", "o"), ref(null, "items", "i")),
