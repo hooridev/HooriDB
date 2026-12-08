@@ -88,6 +88,7 @@ class McpServerTest {
     final List<String> endedTransports = new ArrayList<>();
     final List<String> cancelledRequests = new ArrayList<>();
     volatile String credential; // what McpServer.credential() gave the last list_connections
+    volatile String connectionName = "shop-prod"; // list_connections's, as long as a test needs
     // Where set, open_session counts down the first and waits for the second before it opens,
     // as a posted open queued behind other work on the app thread.
     volatile CountDownLatch openEntered;
@@ -131,7 +132,7 @@ class McpServerTest {
       root.putArray("connections")
           .addObject()
           .put("id", "00000000-0000-0000-0000-000000000001")
-          .put("name", "shop-prod")
+          .put("name", connectionName)
           .put("provider", "postgresql")
           .put("access", "read_only")
           .put("connected", true);
@@ -1206,6 +1207,43 @@ class McpServerTest {
         // The client, still connected, keeps the only slot no longer than its 408.
         assertSlotFree(slow.port());
       }
+    }
+  }
+
+  @Test
+  void anAnswerItsClientDoesNotReadLosesItsSlotAndConnection() throws Exception {
+    var tools = new FakeTools();
+    // Far more than the socket buffers hold, which on Linux grow to a few MiB.
+    tools.connectionName = "x".repeat(8 << 20);
+    var protocol = new McpProtocol("0.1.0", tools);
+    try (var server = McpServer.start(0, () -> TOKEN, protocol, 1, 150L, 300L);
+        var stalled = new Socket()) {
+      stalled.setReceiveBufferSize(16 << 10);
+      stalled.connect(new InetSocketAddress("127.0.0.1", server.port()));
+      var body = """
+          {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+           "params": {"name": "list_connections", "arguments": {}, "_meta": {
+             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+             "io.modelcontextprotocol/clientCapabilities": {}}}}""".getBytes(StandardCharsets.UTF_8);
+      var head = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + server.port()
+          + "\r\nAuthorization: Bearer " + TOKEN
+          + "\r\nContent-Type: " + JSON_TYPE
+          + "\r\n" + McpProtocol.HEADER_PROTOCOL_VERSION + ": " + McpProtocol.VERSION_2026_07_28
+          + "\r\n" + McpProtocol.HEADER_METHOD + ": tools/call"
+          + "\r\n" + McpProtocol.HEADER_NAME + ": list_connections"
+          + "\r\nContent-Length: " + body.length + "\r\n\r\n";
+      var out = stalled.getOutputStream();
+      out.write(head.getBytes(StandardCharsets.US_ASCII));
+      out.write(body);
+      out.flush();
+      // Its call has run: it holds the only slot while its answer is written, and reads none.
+      var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (tools.credential == null && System.nanoTime() < deadline) {
+        Thread.onSpinWait();
+      }
+      assertEquals(TOKEN, tools.credential);
+      assertSlotFree(server.port());
+      assertClosedBy(stalled, deadline);
     }
   }
 

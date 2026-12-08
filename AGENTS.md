@@ -459,7 +459,8 @@ refusing another host or an origin, a body over 1 MiB or read over 10 s and more
 at once, and closing a connection whose request has not come whole in 20 s, the body's 10 s
 within them, and those past 64, idle ones included, as the JDK's server does by the properties
 `sun.net.httpserver.maxReqTime` and `jdk.httpserver.maxConnections`, which `McpServer` sets
-where the JVM's launch did not; it speaks MCP 2025-11-25 and the stateless 2026-07-28, advertising the
+where the JVM's launch did not, and one whose answer has not been written in 30 s, as to a client
+that stops reading it, which frees its slot; it speaks MCP 2025-11-25 and the stateless 2026-07-28, advertising the
 `io.modelcontextprotocol/skills` extension and the `resources` capability it needs (without
 directory reads) on 2026-07-28 alone (`skills/list`, `skills/get`, `resources/list` and
 `resources/read` serving the static `hooridb` skill and its PostgreSQL, MariaDB/MySQL and MongoDB
@@ -930,7 +931,8 @@ start, not fixed in a review round after it:
 - The MCP server is tested in core over a socket on a free port with `java.net.http`
   (`McpServerTest`, both revisions, the HTTP checks, the tools, and the 2026-07-28 skills extension
   manifest, sizes, SHA-256 digests, frontmatter, `-32602` on unknown/outside-manifest URIs and
-  absence on 2025-11-25, a stalled request's connection closed within the request time;
+  absence on 2025-11-25, a stalled request's connection closed within the request time, an answer
+  its client does not read losing its slot and connection;
   `TokenStoreTest`;
   `AgentQueryTest`, SQL and MongoDB validation, JSON / Relaxed Extended JSON rendering and limits;
   `AgentQueryServerTest` against each SQL `TestServer` and MongoDB's `TestServer`, refusing writes,
