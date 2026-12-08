@@ -9,11 +9,13 @@ import static com.rethinkj.ui.kit.Button.button;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Style;
+import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.Dialog;
+import com.rethinkj.ui.kit.Find;
 import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
@@ -28,6 +30,7 @@ import dev.hoori.db.core.execution.Transaction;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
@@ -38,6 +41,7 @@ import java.util.function.Predicate;
 final class ConsoleView {
 
   private static final String ENTER = "Enter";
+  private static final String EXPLAIN = "Explain";
 
   private final ConsoleTab tab;
   private final Menu.State databases = new Menu.State(); // the database switch's menu
@@ -45,6 +49,95 @@ final class ConsoleView {
 
   ConsoleView(ConsoleTab tab) {
     this.tab = tab;
+  }
+
+  /**
+   * The Query menu: the runs of the console in front, its transaction's ends and its cancel, with
+   * the keys that the console takes itself, so that the palette lists them too and they work from
+   * elsewhere in its window; each off where that console cannot do it now, or none is in front.
+   */
+  static Menu.Item queryMenu(State s, Tab active, boolean modal) {
+    var c = !modal && active instanceof ConsoleTab console ? console : null;
+    return Menu.submenu(
+        "Query",
+        List.of(
+            Menu.item("Run", on(c, t -> t.canRun(s), t -> t.run(s)))
+                .icon(Symbol.PLAY)
+                .shortcut(Key.CONTROL, ENTER),
+            Menu.item("Run all", on(c, t -> t.canRun(s), t -> t.runAll(s)))
+                .icon(Symbol.PLAY)
+                .shortcut(Key.CONTROL | Key.SHIFT, ENTER),
+            Menu.item("Run to stage", on(c, t -> t.canRunToStage(s), t -> t.runToStage(s)))
+                .icon(Symbol.FILTER)
+                .shortcut(Key.CONTROL | Key.ALT, ENTER),
+            Menu.item(EXPLAIN, on(c, t -> t.canExplain(s), t -> t.explain(s)))
+                .icon(Symbol.FLASH)
+                .shortcut(Key.CONTROL | Key.SHIFT, "E"),
+            Menu.item("Explain Analyze", on(c, t -> t.canExplain(s), t -> t.explainAnalyze(s)))
+                .icon(Symbol.FLASH)
+                .shortcut(Key.CONTROL | Key.SHIFT, "A"),
+            Menu.item(ConsoleTab.CANCEL_BUTTON, on(c, ConsoleTab::stoppable, t -> t.cancel(s)))
+                .icon(Symbol.STOP),
+            Menu.separator(),
+            Menu.item("Commit", on(c, ConsoleTab::canCommit, t -> t.commitTransaction(s)))
+                .icon(Symbol.CHECKMARK)
+                .shortcut(Key.CONTROL | Key.SHIFT, "C"),
+            Menu.item(
+                    ConsoleTab.ROLLBACK_BUTTON,
+                    on(c, ConsoleTab::rollbackOffered, t -> t.rollBackTransaction(s)))
+                .icon(Symbol.ARROW_UNDO)
+                .shortcut(Key.CONTROL | Key.SHIFT, "R")));
+  }
+
+  /**
+   * The Edit menu of the console in front's editor. Its keys are shown, not bound: the editor takes
+   * them itself while it has the focus, and elsewhere they keep their own meaning.
+   */
+  static Menu.Item editMenu(State s, Tab active, boolean modal) {
+    var c = !modal && active instanceof ConsoleTab console ? console : null;
+    Predicate<ConsoleTab> editable = t -> t.field != null && !t.definition;
+    Predicate<ConsoleTab> shown = t -> t.field != null;
+    return Menu.submenu(
+        "Edit",
+        List.of(
+            Menu.item("Undo", on(c, editable, t -> s.app.undo(t.field)))
+                .icon(Symbol.ARROW_UNDO)
+                .shortcut(keys(Key.CONTROL, "Z")),
+            Menu.item("Redo", on(c, editable, t -> s.app.redo(t.field)))
+                .shortcut(keys(Key.CONTROL, "Y")),
+            Menu.separator(),
+            Menu.item("Find…", on(c, shown, t -> Find.open(t.editor.find())))
+                .icon(Symbol.SEARCH)
+                .shortcut(keys(Key.CONTROL, "F")),
+            Menu.item("Replace…", on(c, editable, t -> Find.openReplace(t.editor.find())))
+                .shortcut(keys(Key.CONTROL, "H")),
+            Menu.item("Go to line…", on(c, shown, t -> Find.goToLine(t.editor.find())))
+                .shortcut(keys(Key.CONTROL, "G")),
+            Menu.separator(),
+            Menu.item(
+                    "Format",
+                    on(
+                        c,
+                        editable,
+                        t -> CodeEditor.run(s.app, t.editor, CodeEditor.Command.FORMAT)))
+                .shortcut(keys(Key.CONTROL | Key.ALT, "L")),
+            Menu.item(
+                    "Toggle comment",
+                    on(
+                        c,
+                        editable,
+                        t -> CodeEditor.run(s.app, t.editor, CodeEditor.Command.TOGGLE_COMMENT)))
+                .shortcut(keys(Key.CONTROL, "/"))));
+  }
+
+  /** What a menu item does on the console, or null, which turns it off, where it cannot now. */
+  private static Runnable on(ConsoleTab c, Predicate<ConsoleTab> can, Consumer<ConsoleTab> act) {
+    return c != null && can.test(c) ? () -> act.accept(c) : null;
+  }
+
+  /** A combination as a menu shows it, without binding it. */
+  private static String keys(int modifiers, String name) {
+    return Menu.shortcutText(new Key(name, modifiers, false));
   }
 
   /** Keys go up from the focused element: these work from the editor and from the grids. */
@@ -118,7 +211,7 @@ final class ConsoleView {
     boolean disabled =
         tab.definition || tab.firm() || tab.working() || tab.explaining() || locked != null;
     var items = List.of(
-        Menu.item("Explain", disabled ? null : () -> tab.explain(s))
+        Menu.item(EXPLAIN, disabled ? null : () -> tab.explain(s))
             .icon(Symbol.FLASH)
             .shortcut(Key.CONTROL | Key.SHIFT, "E"),
         Menu.item("Explain Analyze", disabled ? null : () -> tab.explainAnalyze(s))
@@ -126,7 +219,7 @@ final class ConsoleView {
             .shortcut(Key.CONTROL | Key.SHIFT, "A"));
     return Button.split(
             Button.Variant.GHOST,
-            "Explain",
+            EXPLAIN,
             disabled ? null : () -> tab.explain(s),
             explainMenu,
             items,
@@ -218,13 +311,11 @@ final class ConsoleView {
   }
 
   private El rollbackButton(State s) {
-    // In Auto with nothing open, off: no Rollback could say what it undid.
-    boolean offered = tab.mode == ConsoleTab.Mode.MANUAL || tab.transaction != Transaction.NONE;
     return Button.icon(
             Button.Variant.GHOST,
             Symbol.ARROW_UNDO,
             ConsoleTab.ROLLBACK_BUTTON,
-            offered && tab.canRollback() ? () -> tab.rollBackTransaction(s) : null,
+            tab.rollbackOffered() ? () -> tab.rollBackTransaction(s) : null,
             Button.options()
                 .state(busyWith(ConsoleTab.ROLLBACK))
                 .tone(Button.Tone.ACCENT)

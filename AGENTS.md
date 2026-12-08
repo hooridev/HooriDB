@@ -125,7 +125,9 @@ non-blank text or alone after `@` (Control+P), where it also offers databases no
 one when chosen, and after them, on non-blank text without a prefix, a search of the text in the
 database or schema Find… would search, which opens or reuses that Find tab and searches its objects
 at once; the menus give keys to a new console, closing
-a tab, the next and previous tab, and the focus on the tree or the tab. Consoles and open workspace
+a tab, the next and previous tab, and the focus on the tree or the tab; a Query menu runs,
+explains, cancels, commits and rolls back the console in front with its keys, and an Edit menu
+undoes, redoes, finds, replaces, goes to a line, lays out and comments in its editor. Consoles and open workspace
 query tabs are kept: a console's text, connection and database, and a query tab's id and last
 target (with its text kept in `workspace.json` alone), are saved beside the workspace and reopened
 unconnected at the next start; each statement run from a console goes into its connection's history
@@ -162,7 +164,7 @@ as SQL's does. Its console runs statements of the shell without JavaScript (`db.
 its cursor's calls, `aggregate`, counts, `distinct`, the writes, indexes, `runCommand`, `use` and
 `show`), shows their documents in
 the same three ways, runs an aggregation up to the stage at the caret (Run to stage, its button,
-Control+Alt+Enter, the File menu or the palette), its pipeline cut where its tokens place that
+Control+Alt+Enter, the Query menu or the palette), its pipeline cut where its tokens place that
 stage, which only reads where the stages cut held `$out` or `$merge`, marks where a statement goes wrong in its own markup layer with its message
 after its line, puts run and last-outcome markers in the gutter on each statement's first line, lays
 its statements out with

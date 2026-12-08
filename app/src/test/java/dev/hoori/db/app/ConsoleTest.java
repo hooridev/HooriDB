@@ -524,6 +524,18 @@ class ConsoleTest {
     }
   }
 
+  /** The Edit menu, from the palette, acts on the editor of the console in front. */
+  @Test
+  void theEditMenuUndoesInTheEditorOfTheConsoleInFront() throws Exception {
+    var app = console(SHOP);
+    c.run(
+        app,
+        type(COUNT) + PaletteTest.PALETTE + "type \"undo\"\nframe\nsnap undo\nkey Enter\n"
+            + PaletteTest.SHOWN + "snap undone\n");
+    assertEquals("Edit: Undo", PaletteTest.options(c.tree("undo")).getFirst(), c.tree("undo"));
+    assertFalse(line(c.tree("undone"), "#sql").contains("count"), c.tree("undone"));
+  }
+
   @Test
   void findAndReplaceWorkInTheEditor() throws Exception {
     var app = console(SHOP);

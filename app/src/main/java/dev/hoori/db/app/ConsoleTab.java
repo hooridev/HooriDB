@@ -339,6 +339,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   String text = "";
   boolean definition; // a definition to read: its text is not edited or run, and it is not kept
   final CodeEditor.State editor = new CodeEditor.State().inlineDiagnostics(true);
+  // The editor's text field as the last build made it, which the Edit menu's Undo and Redo act on.
+  El field;
   final ConsoleEditor help = new ConsoleEditor(this); // the error's place, completions
   private final ResultsArea area = new ResultsArea(this);
   private final ConsoleView ui = new ConsoleView(this);
@@ -698,6 +700,11 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       return;
     }
     runOrChoose(s, new PendingRun.Stage(at));
+  }
+
+  /** Whether Run and Run all can be triggered right now in this console. */
+  boolean canRun(State s) {
+    return !definition && !firm() && !working() && s.guard.locked(this) == null;
   }
 
   /** Whether Run to stage can be triggered right now in this console. */
@@ -2891,6 +2898,14 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     return work() == null && lane != null && transactionAtStake();
   }
 
+  /**
+   * Whether Rollback is offered now: in Manual, or where a transaction may be open. In Auto with
+   * nothing open, off: no Rollback could say what it undid.
+   */
+  boolean rollbackOffered() {
+    return (mode == Mode.MANUAL || transaction != Transaction.NONE) && canRollback();
+  }
+
   /** Auto or Manual; asks first where something is at stake. */
   void switchMode(State s, Mode mode) {
     if (busy() || preview != null || mode == this.mode || locked(s) != null) {
@@ -3277,19 +3292,19 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     this.editor.block(at == null ? 0 : at.start(), at == null ? 0 : at.end()).blockOutline(false);
     this.editor.occurrences(s.settings.highlightOccurrences());
     help.prepare(s, language, provider);
-    El code = CodeEditor.embedded(CodeEditor.codeEditor(app, text, this.editor, syntax, v -> {
-              text = v;
-              if (queryId != null) {
-                s.queryEdited(queryId, v);
-              } else {
-                s.keeping.edited();
-              }
-            })
-            .key("sql")
-            .label(language.label())
-            .lineHeight(1.45f)
-            .autofocus(this))
-        .grow(1);
+    field = CodeEditor.codeEditor(app, text, this.editor, syntax, v -> {
+          text = v;
+          if (queryId != null) {
+            s.queryEdited(queryId, v);
+          } else {
+            s.keeping.edited();
+          }
+        })
+        .key("sql")
+        .label(language.label())
+        .lineHeight(1.45f)
+        .autofocus(this);
+    El code = CodeEditor.embedded(field).grow(1);
     if (hasColorLine) {
       code.border(0, 0, 0, 0, 0).whenFocused(null);
     }
