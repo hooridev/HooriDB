@@ -368,17 +368,23 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           d.conname, pg_catalog.pg_get_constraintdef(d.oid), c.relispartition OR c.reloftype <> 0,
           pg_catalog.quote_ident(n.nspname) || '.'
             || pg_catalog.quote_ident('hooridb_inherit_' || pg_catalog.left(pg_catalog.md5(
-              n.nspname || '.' || c.relname || '.' || d.conname), 16)),
+              pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(c.relname) || '.'
+              || pg_catalog.quote_ident(d.conname)), 16)),
           (SELECT pg_catalog.string_agg(pg_catalog.quote_ident(a.attname) || ' '
               || pg_catalog.format_type(a.atttypid, a.atttypmod)
               || CASE WHEN a.attcollation <> ty.typcollation THEN ' COLLATE '
                 || pg_catalog.quote_ident(cn.nspname) || '.' || pg_catalog.quote_ident(cl.collname)
-                ELSE '' END, ', ' ORDER BY a.attnum)
+                ELSE '' END
+              -- generated as the child's, which may differ in its expression
+              || CASE a.attgenerated WHEN '' THEN '' ELSE ' GENERATED ALWAYS AS (NULL::'
+                || pg_catalog.format_type(a.atttypid, a.atttypmod) || ')'
+                || CASE a.attgenerated WHEN 's' THEN ' STORED' ELSE ' VIRTUAL' END END,
+              ', ' ORDER BY a.attnum)
             FROM pg_catalog.pg_attribute a
             JOIN pg_catalog.pg_type ty ON ty.oid = a.atttypid
             LEFT JOIN pg_catalog.pg_collation cl ON cl.oid = a.attcollation
             LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid = cl.collnamespace
-            WHERE a.attrelid = b.relid AND a.attnum = ANY (d.conkey)),
+            WHERE a.attrelid = b.relid AND a.attnum > 0 AND a.attnum = ANY (d.conkey)),
           d.convalidated
         FROM pg_catalog.pg_constraint t
         CROSS JOIN below b
@@ -406,16 +412,24 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           }
           var parent = rows.getString(6);
           var columns = rows.getString(7);
+          var literals = provider.dialect().rows();
+          // Each a block that runs whole or not at all, so that a table that has the parent's name
+          // is neither changed nor dropped: the parent goes only where the copy inherits from it.
+          var inherit =
+              "BEGIN CREATE TABLE %s (%s); ALTER TABLE %s INHERIT %s; ALTER TABLE %s%s; END"
+                  .formatted(parent, columns == null ? "" : columns, copy, parent, parent, add);
+          var leave =
+              """
+              BEGIN IF EXISTS (SELECT FROM pg_catalog.pg_inherits
+                WHERE inhrelid = %s::pg_catalog.regclass AND inhparent = pg_catalog.to_regclass(%s))
+              THEN ALTER TABLE %s NO INHERIT %s; DROP TABLE %s; END IF; END""".formatted(literals.literal(copy), literals.literal(parent), copy, parent, parent);
           return new EnforcedCopy(
               rows.getLong(1),
               constraint,
               rows.getBoolean(8),
               added,
-              List.of(
-                  "CREATE TABLE " + parent + " (" + (columns == null ? "" : columns) + ")",
-                  ALTER + copy + " INHERIT " + parent,
-                  ALTER + parent + add),
-              List.of(ALTER + copy + " NO INHERIT " + parent, "DROP TABLE " + parent));
+              List.of("DO " + literals.literal(inherit)),
+              List.of("DO " + literals.literal(leave)));
         },
         table,
         table);

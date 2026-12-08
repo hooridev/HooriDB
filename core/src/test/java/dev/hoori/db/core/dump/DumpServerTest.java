@@ -962,13 +962,16 @@ class DumpServerTest {
         "INSERT INTO unbound VALUES (1, 2)",
         "ALTER TABLE unbound ADD CONSTRAINT unbound_up FOREIGN KEY (up) REFERENCES unbound (id)"
             + " NOT ENFORCED",
-        // A child's CHECK, enforced as one parent's was, inherited now only from a parent that
-        // does not enforce it, not its own; and its child's copy.
-        "CREATE TABLE lax_parent (v integer CONSTRAINT kept CHECK (v > 0) NOT ENFORCED)",
-        "CREATE TABLE strict_parent (v integer CONSTRAINT kept CHECK (v > 0))",
+        // A child's CHECKs, one of a generated column, enforced as one parent's were, inherited
+        // now only from a parent that does not enforce them, not its own; and its child's copies.
+        "CREATE TABLE lax_parent (v integer CONSTRAINT kept CHECK (v > 0) NOT ENFORCED,"
+            + " g integer GENERATED ALWAYS AS (v * 2) STORED"
+            + " CONSTRAINT doubled CHECK (g > 0) NOT ENFORCED)",
+        "CREATE TABLE strict_parent (v integer CONSTRAINT kept CHECK (v > 0),"
+            + " g integer GENERATED ALWAYS AS (v * 2) STORED CONSTRAINT doubled CHECK (g > 0))",
         "CREATE TABLE enforced_heir (w integer) INHERITS (lax_parent, strict_parent)",
         "CREATE TABLE enforced_heir_child () INHERITS (enforced_heir)",
-        "INSERT INTO enforced_heir VALUES (1, 1)",
+        "INSERT INTO enforced_heir (v, w) VALUES (1, 1)",
         "ALTER TABLE enforced_heir NO INHERIT strict_parent",
         // A circle of keys through a partitioned table, whose rows go in with its partition, after
         // those of the other table, which comes before the partition.
