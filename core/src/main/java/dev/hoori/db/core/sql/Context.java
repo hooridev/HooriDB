@@ -919,7 +919,8 @@ public record Context(
   }
 
   // Whether a column at the cursor goes in without its table: in the list of a join's USING or
-  // of ON CONFLICT, and in a target of SET where the server takes no table there.
+  // of ON CONFLICT, in a target of SET where the server takes no table there, and in the ORDER BY
+  // of a UNION, EXCEPT or INTERSECT, which sorts by the result's own column names.
   private static boolean bareAt(
       List<Token> tokens,
       int start,
@@ -932,9 +933,24 @@ public record Context(
     if (open > 0 && (word(tokens, open - 1, "USING") || word(tokens, open - 1, "CONFLICT"))) {
       return true;
     }
-    return clauseInfo.clause == Clause.SET
-        && !syntax.qualifiedSetTargets()
-        && setTarget(tokens, start, limit);
+    return switch (clauseInfo.clause) {
+      case SET -> !syntax.qualifiedSetTargets() && setTarget(tokens, start, limit);
+      case ORDER_BY -> setOperation(tokens, start, limit);
+      default -> false;
+    };
+  }
+
+  // Whether a UNION, EXCEPT or INTERSECT comes before limit at the top of the scope.
+  private static boolean setOperation(List<Token> tokens, int start, int limit) {
+    int depth = 0;
+    for (int i = start; i < limit; i++) {
+      if (depth == 0
+          && (word(tokens, i, UNION) || word(tokens, i, EXCEPT) || word(tokens, i, INTERSECT))) {
+        return true;
+      }
+      depth = Math.max(0, depth + nesting(tokens.get(i)));
+    }
+    return false;
   }
 
   // The index of the parenthesis from start that is still open at limit, the innermost, or -1.
@@ -968,7 +984,7 @@ public record Context(
         } else if (token.text().equals("=")) {
           target = false;
         }
-        listed = target;
+        listed = target && token.kind() == Kind.OPEN; // not a subscript, as a[i]
       }
       depth = Math.max(0, depth + nesting(token));
     }

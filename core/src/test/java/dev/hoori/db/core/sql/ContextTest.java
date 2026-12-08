@@ -285,6 +285,7 @@ class ContextTest {
     assertFalse(at(update.formatted("total = |"), POSTGRESQL).bare());
     assertFalse(at(update.formatted("total = coalesce(|, 0)"), POSTGRESQL).bare());
     assertFalse(at(update.formatted("(total, note) = (|"), POSTGRESQL).bare());
+    assertFalse(at(update.formatted("totals[|] = 1"), POSTGRESQL).bare());
     assertFalse(at("UPDATE orders SET total = 1 RETURNING id, |", POSTGRESQL).bare());
     // MySQL's UPDATE of a join tells its tables apart in SET.
     assertFalse(at("UPDATE orders o JOIN customers c ON c.id = o.customer_id SET |", MYSQL)
@@ -292,6 +293,16 @@ class ContextTest {
     assertFalse(at("SELECT | FROM orders o JOIN customers c", POSTGRESQL).bare());
     assertFalse(at("SELECT * FROM orders o JOIN customers c ON (|", POSTGRESQL).bare());
     assertFalse(at("SELECT * FROM orders o JOIN customers c USING (id) WHERE |", POSTGRESQL)
+        .bare());
+    // A set operation sorts by the names of its result.
+    var union = "SELECT id FROM orders o UNION ALL SELECT id FROM customers c ORDER BY |";
+    assertTrue(at(union, POSTGRESQL).bare());
+    assertTrue(at(union, MYSQL).bare());
+    assertFalse(
+        at("SELECT id FROM orders o JOIN customers c ORDER BY |", POSTGRESQL).bare());
+    assertFalse(at(
+            "SELECT * FROM (SELECT id FROM a UNION SELECT id FROM b) x JOIN c ORDER BY |",
+            POSTGRESQL)
         .bare());
   }
 
