@@ -439,8 +439,11 @@ record SqlCompletion() implements Suggestions.Strategy {
     if (virtual.wildcards().isEmpty()) {
       return true;
     }
+    if (virtual.renames() > 0) {
+      return renamesFit(known, virtual);
+    }
     // Its own columns before its wildcards' are known in order only where they rename the first.
-    if (!virtual.columns().isEmpty() && virtual.renames() == 0) {
+    if (!virtual.columns().isEmpty()) {
       return false;
     }
     for (var wc : virtual.wildcards()) {
@@ -450,6 +453,29 @@ record SqlCompletion() implements Suggestions.Strategy {
       }
     }
     return true;
+  }
+
+  /**
+   * Whether a column alias list over one table fits it: it names no more columns than the table
+   * has, and the columns it gives are all of other names.
+   */
+  private static boolean renamesFit(Suggestions.Known known, Context.Virtual virtual) {
+    if (virtual.wildcards().size() != 1) {
+      return false;
+    }
+    var wc = virtual.wildcards().getFirst();
+    var t = known.table(wc.schema(), wc.name());
+    if (t == null) {
+      return false;
+    }
+    var columns = known.columns(t);
+    if (columns.isEmpty() || virtual.renames() > columns.size()) {
+      return false;
+    }
+    var names = new ArrayList<>(virtual.columns());
+    columns.stream().skip(virtual.renames()).forEach(c -> names.add(c.name()));
+    var keys = new HashSet<String>();
+    return names.stream().allMatch(name -> keys.add(known.key(name)));
   }
 
   private static List<String> columnNamesOf(

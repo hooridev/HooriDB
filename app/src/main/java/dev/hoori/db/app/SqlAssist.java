@@ -739,6 +739,9 @@ final class SqlAssist {
       return ofTable(known.table(prefix, sym.name()));
     }
     if (!sym.table()) {
+      if (derived(known, sym.tables(), prefix)) {
+        return null;
+      }
       var refTable = referenced(known, sym.tables(), prefix);
       if (refTable != null) {
         return findColumn(known, refTable, sym.name());
@@ -760,6 +763,9 @@ final class SqlAssist {
   // column of the statement's tables, an alias, a table, or a cached routine of that name.
   private static Target bare(Suggestions.Known known, Context.Symbol sym) {
     if (sym.qualifier()) {
+      if (derived(known, sym.tables(), sym.name())) {
+        return null;
+      }
       var refTable = referenced(known, sym.tables(), sym.name());
       if (refTable != null) {
         return new Target.OfTable(refTable);
@@ -777,7 +783,7 @@ final class SqlAssist {
       return column;
     }
     for (var ref : sym.tables()) {
-      if (ref.alias() != null && known.same(ref.alias(), sym.name())) {
+      if (!ref.derived() && ref.alias() != null && known.same(ref.alias(), sym.name())) {
         var table = known.table(ref.schema(), ref.name());
         if (table != null) {
           return new Target.OfTable(table);
@@ -794,7 +800,7 @@ final class SqlAssist {
 
   private static Target.OfColumn columnOfTables(Suggestions.Known known, Context.Symbol sym) {
     for (var ref : sym.tables()) {
-      var table = known.table(ref.schema(), ref.name());
+      var table = ref.derived() ? null : known.table(ref.schema(), ref.name());
       var column = table == null ? null : findColumn(known, table, sym.name());
       if (column != null) {
         return column;
@@ -805,6 +811,14 @@ final class SqlAssist {
 
   private static Target ofTable(Table table) {
     return table == null ? null : new Target.OfTable(table);
+  }
+
+  // Whether the qualifier names a subquery's or a call's source, which no table stands behind.
+  private static boolean derived(
+      Suggestions.Known known, List<Context.Reference> tables, String qualifier) {
+    return tables.stream()
+        .anyMatch(ref ->
+            ref.derived() && known.same(ref.alias() != null ? ref.alias() : ref.name(), qualifier));
   }
 
   private static Table referenced(

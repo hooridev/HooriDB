@@ -1237,6 +1237,20 @@ class ConsoleEditorTest {
   }
 
   @Test
+  void aCallsSourceOpensNoTableOfTheCallsName() throws Exception {
+    var app = console.console(SHOP);
+    // The call orders() is no table orders: Control+B on a column of its alias opens nothing.
+    var sql = "SELECT g.total FROM orders(1) AS g(total)";
+    console.c.run(app, TREE + type(sql) + "frame\n");
+    int at = sql.indexOf("total") + 2;
+    console.tab(app).editor.select(at, at);
+    app.invalidate();
+    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap call-goto\n");
+    var tree = console.c.tree("call-goto");
+    assertFalse(tree.contains("role=tab label=\"orders\""), tree);
+  }
+
+  @Test
   void controlBOnColumnFollowsSingleOutgoingForeignKeyAndFallsBackForNoneOrSeveral()
       throws Exception {
     servers.serve(PG, Provider.POSTGRESQL, "16.4", """
@@ -1723,6 +1737,16 @@ class ConsoleEditorTest {
         "SELECT o.* FROM orders AS o(order_no)",
         "o.*",
         "SELECT o.order_no, o.customer_id, o.placed_at, o.total FROM orders AS o(order_no)");
+    // Not where the list gives a name twice, or more names than the table has columns.
+    assertEquals(List.of(), expansions(app, "SELECT o.* FROM orders AS o(customer_id)", "o.*"));
+    assertEquals(List.of(), expansions(app, "SELECT o.* FROM orders AS o(a, b, c, d, e)", "o.*"));
+    // A CTE's star alone over a renamed table keeps the names in their place.
+    assertExpands(
+        app,
+        "WITH x AS (SELECT * FROM orders AS o(order_no)) SELECT x.* FROM x",
+        "x.*",
+        "WITH x AS (SELECT * FROM orders AS o(order_no))"
+            + " SELECT x.order_no, x.customer_id, x.placed_at, x.total FROM x");
     var join = "SELECT * FROM orders AS o(order_no) JOIN ";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(join) + "frame\n");
     caretAfter(app, join, join);
