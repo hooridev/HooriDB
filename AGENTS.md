@@ -159,7 +159,9 @@ in console to add its `db.getCollection(…).find(…)` with the applied Filter 
 as SQL's does. Its console runs statements of the shell without JavaScript (`db.c.find(…)` with
 its cursor's calls, `aggregate`, counts, `distinct`, the writes, indexes, `runCommand`, `use` and
 `show`), shows their documents in
-the same three ways, marks where a statement goes wrong in its own markup layer with its message
+the same three ways, runs an aggregation up to the stage at the caret (Run to stage, its button,
+Control+Alt+Enter, the File menu or the palette), its pipeline cut where its tokens place that
+stage, which only reads where the stages cut held `$out` or `$merge`, marks where a statement goes wrong in its own markup layer with its message
 after its line, puts run and last-outcome markers in the gutter on each statement's first line, lays
 its statements out with
 Control+Alt+L, changing only white space, completes collections, methods, context-scoped operators

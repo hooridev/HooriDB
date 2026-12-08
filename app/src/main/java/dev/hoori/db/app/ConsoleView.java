@@ -102,7 +102,9 @@ final class ConsoleView {
     var actions = new ArrayList<El>();
     actions.add(runs(s, locked));
     actions.add(runAllButton(s, locked));
-    if (!tab.documents(s)) {
+    if (tab.documents(s)) {
+      actions.add(runToStageButton(s, locked));
+    } else {
       actions.add(explainButton(s, locked));
     }
     actions.add(Card.spacer());
@@ -135,6 +137,20 @@ final class ConsoleView {
                 .shortcut(Key.CONTROL | Key.SHIFT, "E"))
         .key("explain")
         .keepFocus();
+  }
+
+  private El runToStageButton(State s, String locked) {
+    return Tooltip.tooltip(
+        button(
+                Button.Variant.GHOST,
+                "Run to stage",
+                tab.definition || tab.firm() || tab.working() || locked != null
+                    ? null
+                    : () -> tab.runToStage(s),
+                Button.options().icon(Symbol.FILTER).shortcut(Key.CONTROL | Key.ALT, "Enter"))
+            .key("run-to-stage")
+            .keepFocus(),
+        "Runs the aggregation at the caret up to the stage the caret is in");
   }
 
   private El runAllButton(State s, String locked) {

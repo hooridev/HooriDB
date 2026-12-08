@@ -4,11 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.document.Request.Shape;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class ScriptTest {
@@ -395,6 +397,83 @@ class ScriptTest {
     assertTooDeepCall(
         "db".length() + maximum * ".getSiblingDB('a')".length() + 1,
         "db" + ".getSiblingDB('a')".repeat(5_000) + ".c.find()");
+  }
+
+  @Test
+  void anAggregationIsCutAfterTheStageAtTheCaret() {
+    var text = """
+        db.a.aggregate([
+          { $match: { x: '])' } }, // first
+          { $group: { _id: '$x', n: { $sum: 1 } } },
+          { $lookup: { from: 'b', pipeline: [{ $match: {} }, { $limit: 1 }], as: 'c' } }, /* ]) */
+          { $out: 'd' },
+        ]).maxTimeMS(5)""";
+    var parsed = Script.Parsed.of(text);
+    assertFalse(parsed.request().reads());
+    // In $group: the stages after it go, and with them $out, so that it only reads.
+    var group = parsed.upTo(text.indexOf("$sum")).orElseThrow();
+    assertEquals("""
+        db.a.aggregate([
+          { $match: { x: '])' } }, // first
+          { $group: { _id: '$x', n: { $sum: 1 } } }]).maxTimeMS(5)""", group.statement());
+    assertEquals(2, stages(Optional.of(group)));
+    assertEquals(5, group.request().command().get("maxTimeMS"));
+    assertTrue(group.request().reads());
+    assertTrue(group.readsCursor());
+    // A stage reaches from after the comma before it, as at the start of its line, to that after.
+    assertEquals(2, stages(parsed.upTo(text.indexOf("  { $group"))));
+    assertEquals(1, stages(parsed.upTo(text.indexOf(", // first"))));
+    // In a pipeline of a stage: that stage.
+    assertEquals(3, stages(parsed.upTo(text.indexOf("$limit"))));
+    // The last stage, up to the bracket that closes the pipeline: all of it, as it is.
+    assertSame(parsed, parsed.upTo(text.indexOf("$out")).orElseThrow());
+    assertSame(parsed, parsed.upTo(text.indexOf("]).max")).orElseThrow());
+    // Outside the pipeline: none.
+    assertTrue(parsed.upTo(text.indexOf("maxTimeMS")).isEmpty());
+    assertTrue(parsed.upTo(text.indexOf("aggregate")).isEmpty());
+    assertTrue(parsed.upTo(text.indexOf("[") + 1).isPresent());
+    assertTrue(parsed.upTo(text.indexOf("[")).isEmpty());
+  }
+
+  @Test
+  void stagesAsArgumentsAndAnAggregationOfTheDatabaseAreCutToo() {
+    var arguments = "db.a.aggregate({ $match: {} }, { $skip: 1 }, { $limit: 2 })";
+    assertEquals(
+        "db.a.aggregate({ $match: {} }, { $skip: 1 })",
+        Script.Parsed.of(arguments)
+            .upTo(arguments.indexOf("$skip"))
+            .orElseThrow()
+            .statement());
+    var database = "db.aggregate([{ $currentOp: {} }, { $match: {} }], { maxTimeMS: 5 })";
+    var cut = Script.Parsed.of(database).upTo(database.indexOf("$currentOp")).orElseThrow();
+    assertEquals("db.aggregate([{ $currentOp: {} }], { maxTimeMS: 5 })", cut.statement());
+    assertEquals(5, cut.request().command().get("maxTimeMS"));
+    // Outside the pipeline, in its options: none.
+    assertTrue(Script.Parsed.of(database).upTo(database.indexOf("maxTimeMS")).isEmpty());
+    // A collection named aggregate.
+    var named = "db.aggregate.aggregate([{ $match: {} }, { $skip: 1 }])";
+    assertEquals(
+        "db.aggregate.aggregate([{ $match: {} }])",
+        Script.Parsed.of(named).upTo(named.indexOf("$match")).orElseThrow().statement());
+  }
+
+  @Test
+  void onlyAnAggregationWhoseCursorIsReadIsCut() {
+    for (var statement : List.of(
+        "db.a.find({ x: 1 })",
+        "db.a.countDocuments({ x: 1 })",
+        "db.a.aggregate([{ $match: {} }, { $skip: 1 }], { explain: true })",
+        "db.a.explain().aggregate([{ $match: {} }, { $skip: 1 }])",
+        "db.a.aggregate([{ $match: {} }, { $skip: 1 }]).explain()",
+        "db.a.aggregate([{ $match: {} }, { $skip: 1 }",
+        "db.a.aggregate([])")) {
+      assertTrue(Script.Parsed.of(statement).upTo(statement.indexOf("{")).isEmpty(), statement);
+    }
+  }
+
+  // The number of stages of the pipeline cut.
+  private static int stages(Optional<Script.Parsed> cut) {
+    return ((List<?>) cut.orElseThrow().request().command().get("pipeline")).size();
   }
 
   private static void assertTooDeepCall(int offset, String statement) {
