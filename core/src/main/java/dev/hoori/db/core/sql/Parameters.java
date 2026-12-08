@@ -27,8 +27,13 @@ public final class Parameters {
 
   /** Unique parameter names in order of first appearance. */
   public static List<String> names(String sql, Provider provider) {
+    return names(sql, provider, quoting(provider));
+  }
+
+  /** As {@link #names(String, Provider)}, for a session that reads strings and names so. */
+  public static List<String> names(String sql, Provider provider, Quoting quoting) {
     var names = new LinkedHashSet<String>();
-    for (var occ : find(sql, provider)) {
+    for (var occ : find(sql, provider, quoting)) {
       names.add(occ.name());
     }
     return List.copyOf(names);
@@ -40,7 +45,12 @@ public final class Parameters {
    * {@code ALTER ROLE r PASSWORD :p}.
    */
   public static Set<String> secret(String sql, Provider provider) {
-    var found = find(sql, provider);
+    return secret(sql, provider, quoting(provider));
+  }
+
+  /** As {@link #secret(String, Provider)}, for a session that reads strings and names so. */
+  public static Set<String> secret(String sql, Provider provider, Quoting quoting) {
+    var found = find(sql, provider, quoting);
     if (found.isEmpty() || provider == null) {
       return Set.of();
     }
@@ -56,16 +66,16 @@ public final class Parameters {
 
   /** All parameter occurrences in {@code sql}, in ascending offset order. */
   public static List<Occurrence> find(String sql, Provider provider) {
-    return find(sql, provider, escapes(provider));
+    return find(sql, provider, quoting(provider));
   }
 
-  private static List<Occurrence> find(String sql, Provider provider, boolean escapes) {
+  private static List<Occurrence> find(String sql, Provider provider, Quoting quoting) {
     if (sql == null || sql.isEmpty()) {
       return List.of();
     }
     var pieces = provider == null
         ? Statements.pieces(sql, dev.hoori.db.core.dialect.SyntaxDialect.STANDARD)
-        : Statements.pieces(sql, provider, escapes);
+        : Statements.pieces(sql, provider, quoting);
     var found = new ArrayList<Occurrence>();
     // Whether each bracket open is an array's subscript, as vals[…], not a constructor's.
     var brackets = new ArrayDeque<Boolean>();
@@ -152,17 +162,19 @@ public final class Parameters {
    * provider}.
    */
   public static String bind(String sql, Provider provider, Map<String, String> values) {
-    return bind(sql, provider, values, escapes(provider));
+    return bind(sql, provider, values, quoting(provider));
   }
 
   /**
-   * As {@link #bind(String, Provider, Map)}, for a session where a backslash in a plain string
-   * escapes or not, as {@link Statements#escapesAt} tells from the statements before: MariaDB's and
-   * MySQL's {@code NO_BACKSLASH_ESCAPES}, PostgreSQL's {@code standard_conforming_strings}.
+   * As {@link #bind(String, Provider, Map)}, for a session that reads strings and names as {@link
+   * Statements#quotingAt} tells from the statements before: whether a backslash in a plain string
+   * escapes, as MariaDB's and MySQL's {@code NO_BACKSLASH_ESCAPES} and PostgreSQL's {@code
+   * standard_conforming_strings} say, and whether brackets quote a name.
    */
   public static String bind(
-      String sql, Provider provider, Map<String, String> values, boolean escapes) {
-    var occurrences = find(sql, provider, escapes);
+      String sql, Provider provider, Map<String, String> values, Quoting quoting) {
+    boolean escapes = quoting.escapes();
+    var occurrences = find(sql, provider, quoting);
     if (occurrences.isEmpty()) {
       return sql;
     }
@@ -179,7 +191,7 @@ public final class Parameters {
 
   /**
    * The offset in {@code sql} of an offset in its text as {@link #bind(String, Provider, Map,
-   * boolean)} binds the values with the same {@code escapes}: one
+   * Quoting)} binds the values with the same {@code quoting}: one
    * within a value's literal stands for its parameter, the start of its name for a range's start
    * and its end for a range's end, as the server's place of a failure in the text sent is shown in
    * the text it was bound from.
@@ -188,13 +200,14 @@ public final class Parameters {
       String sql,
       Provider provider,
       Map<String, String> values,
-      boolean escapes,
+      Quoting quoting,
       int at,
       boolean end) {
     int shift = 0; // how much longer the bound text is than sql, before the parameter
-    for (var occ : find(sql, provider, escapes)) {
+    for (var occ : find(sql, provider, quoting)) {
       int from = occ.start() + shift;
-      int to = from + literal(values.get(occ.name()), provider, escapes).length();
+      int to =
+          from + literal(values.get(occ.name()), provider, quoting.escapes()).length();
       if (at <= from) {
         return at - shift;
       }
@@ -208,7 +221,7 @@ public final class Parameters {
 
   /** Formats a user-entered parameter value as a SQL literal. */
   public static String literal(String raw, Provider provider) {
-    return literal(raw, provider, escapes(provider));
+    return literal(raw, provider, quoting(provider).escapes());
   }
 
   private static String literal(String raw, Provider provider, boolean escapes) {
@@ -233,11 +246,11 @@ public final class Parameters {
     return "'" + escaped.replace("'", "''") + "'";
   }
 
-  // As the dialect reads a plain string by default.
-  private static boolean escapes(Provider provider) {
-    return provider != null
-        && !provider.keepsDocuments()
-        && provider.dialect().syntax().backslashEscapes();
+  // As the dialect reads strings and names by default.
+  private static Quoting quoting(Provider provider) {
+    return provider == null || provider.keepsDocuments()
+        ? new Quoting(false, false)
+        : provider.dialect().syntax().quoting();
   }
 
   /**

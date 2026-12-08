@@ -34,23 +34,39 @@ final class Tokens {
    *     for the version they name reads them, or comments, as an older one does
    * @param quotedNames whether a double-quoted string is a quoted name, as under MariaDB's and
    *     MySQL's {@code ANSI_QUOTES}
+   * @param brackets whether brackets quote a name, as under MariaDB's {@code MSSQL} mode
    */
-  record Reading(boolean escapes, boolean code, boolean quotedNames) {
+  record Reading(boolean escapes, boolean code, boolean quotedNames, boolean brackets) {
 
     Reading(boolean escapes, boolean code) {
-      this(escapes, code, false);
+      this(escapes, code, false, false);
+    }
+
+    /**
+     * How it reads strings and names, as a session's settings may have it; double quotes as
+     * {@link #quotedName} takes them.
+     */
+    Quoting quoting() {
+      return new Quoting(escapes, brackets, false);
     }
   }
 
-  /** Every way it may be read, the provider's default first. */
+  /**
+   * Every way it may be read, the provider's default first: with a backslash an escape and not,
+   * executable comments as code and as comments, and where a session's mode may have brackets quote
+   * names, each also so. Double quotes stay around strings, as a statement without brackets reads
+   * by default; where they may be names, a caller adds that reading, as {@link TransactionControl}.
+   */
   static List<Reading> readings(Provider provider) {
     var syntax = provider.dialect().syntax();
     boolean executable = !syntax.executableComments().isEmpty();
     boolean backslash = syntax.backslashEscapes();
     var all = new ArrayList<Reading>();
-    for (boolean code : executable ? new boolean[] {true, false} : new boolean[] {false}) {
-      for (boolean escapes : new boolean[] {backslash, !backslash}) {
-        all.add(new Reading(escapes, code));
+    for (boolean brackets : syntax.bracketNames() ? new boolean[] {false, true} : new boolean[1]) {
+      for (boolean code : executable ? new boolean[] {true, false} : new boolean[] {false}) {
+        for (boolean escapes : new boolean[] {backslash, !backslash}) {
+          all.add(new Reading(escapes, code, false, brackets));
+        }
       }
     }
     return all;
@@ -73,7 +89,7 @@ final class Tokens {
       Provider provider,
       Reading reading,
       int depth) {
-    var pieces = Statements.pieces(sql.substring(from, to), provider, reading.escapes());
+    var pieces = Statements.pieces(sql.substring(from, to), provider, reading.quoting());
     int k = 0;
     while (k < pieces.size()) {
       var piece = pieces.get(k);

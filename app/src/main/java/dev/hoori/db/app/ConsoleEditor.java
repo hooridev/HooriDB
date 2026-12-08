@@ -9,6 +9,7 @@ import com.rethinkj.ui.kit.Symbol;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.sql.Parameters;
+import dev.hoori.db.core.sql.Quoting;
 import dev.hoori.db.core.sql.Statement;
 import dev.hoori.db.core.sql.Statements;
 import java.time.Duration;
@@ -58,7 +59,7 @@ final class ConsoleEditor {
   // How parameters were bound into such a text, to find the server's place in the one rewritten.
   private final Map<String, Binding> bound = new IdentityHashMap<>();
 
-  private record Binding(Map<String, String> values, boolean escapes) {}
+  private record Binding(Map<String, String> values, Quoting quoting) {}
 
   private final Map<String, Ran> outcomes = new HashMap<>(); // last outcome by exact statement text
   private Statements marked; // the statements scan markers were last built for, or null
@@ -111,10 +112,10 @@ final class ConsoleEditor {
     }
     if (binding != null) {
       var values = binding.values();
-      boolean escapes = binding.escapes();
+      var quoting = binding.quoting();
       place = new Failure.Place(
-          Parameters.unbound(template, provider, values, escapes, place.start(), false),
-          Parameters.unbound(template, provider, values, escapes, place.end(), true));
+          Parameters.unbound(template, provider, values, quoting, place.start(), false),
+          Parameters.unbound(template, provider, values, quoting, place.end(), true));
     }
     int from = span.start() + place.start();
     var error = new CodeEditor.Diagnostic(
@@ -129,11 +130,11 @@ final class ConsoleEditor {
    * {@code from}, which {@link #sent} returned, goes to the server with the parameters' values
    * bound into it.
    */
-  String bind(String from, Provider provider, Map<String, String> values, boolean escapes) {
-    var to = Parameters.bind(from, provider, values, escapes);
+  String bind(String from, Provider provider, Map<String, String> values, Quoting quoting) {
+    var to = Parameters.bind(from, provider, values, quoting);
     if (!to.equals(from)) {
       rewritten.put(to, from);
-      bound.put(to, new Binding(Map.copyOf(values), escapes));
+      bound.put(to, new Binding(Map.copyOf(values), quoting));
     }
     return to;
   }

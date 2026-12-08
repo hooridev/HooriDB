@@ -313,8 +313,6 @@ final class ResultsArea {
   }
 
   private El exportMenu(State s, App<State> app, ConsoleTab.Output o) {
-    var profile = tab.id == null ? null : s.profile(tab.id);
-    var provider = profile == null ? null : profile.provider();
     var cols = o.fields.stream().map(Field::name).toList();
     var moments = Cells.Moments.of(s);
     Function<Object, String> text = v -> Cells.text(v, moments);
@@ -335,7 +333,7 @@ final class ResultsArea {
                 app,
                 o,
                 "SQL INSERT",
-                () -> Export.sqlInserts("results", provider, cols, o.rows, text))));
+                () -> Export.sqlInserts("results", o.provider, cols, o.rows, text))));
     El trigger = Button.icon(
             Button.Variant.GHOST, Symbol.ARROW_EXPORT_LTR, "Export", o.exportMenu::toggle)
         .expanded(o.exportMenu.isOpen())

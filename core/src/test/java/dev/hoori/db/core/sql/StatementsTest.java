@@ -327,6 +327,51 @@ class StatementsTest {
   }
 
   @Test
+  void readsBracketsAndBackslashesAsTheSessionBegins() {
+    var text = "SELECT 1 AS [O'Brien]; SELECT 2";
+    // By default the quote in the brackets opens a string to the end.
+    assertEquals(1, Statements.split(text, MARIADB).size());
+    var mssql = MARIADB.dialect().syntax().quotingOf("PIPES_AS_CONCAT,ANSI_QUOTES,MSSQL");
+    assertEquals(new Quoting(true, true), mssql);
+    assertEquals(2, Statements.of(text, MARIADB, mssql).statements().size());
+    assertEquals(
+        2,
+        Statements.of("SELECT [a]]; b]; SELECT 2", MARIADB, mssql).statements().size());
+    // A SET in the text sets it from then on, as it does from the default.
+    var off = "SET sql_mode = ''; SELECT 1 AS [O'Brien]; SELECT 2";
+    var scan = Statements.of(off, MARIADB, mssql);
+    assertEquals(2, scan.statements().size());
+    assertEquals(mssql, scan.quotingAt(0));
+    assertEquals(new Quoting(true, false), scan.quotingAt(off.indexOf("SELECT")));
+    assertEquals(3, Statements.split("SET sql_mode = 'MSSQL'; " + text, MARIADB).size());
+    // A session without backslash escapes ends a string at one.
+    var path = "SELECT 'C:\\'; SELECT 2";
+    assertEquals(1, Statements.split(path, MYSQL).size());
+    var plain = MYSQL.dialect().syntax().quotingOf("NO_BACKSLASH_ESCAPES,STRICT_TRANS_TABLES");
+    assertEquals(new Quoting(false, false), plain);
+    assertEquals(2, Statements.of(path, MYSQL, plain).statements().size());
+    assertFalse(Statements.of(path, MYSQL, plain).escapesAt(0));
+  }
+
+  @Test
+  void readsDoubleQuotesAsNamesAndASetWithACommentAsTheModeHasThem() {
+    var mssql = new Quoting(true, true);
+    // MSSQL sets ANSI_QUOTES: the backslash is in the name, which the quote after it closes.
+    assertEquals(
+        2,
+        Statements.of("SELECT 1 AS \"x\\\"; SELECT 2;", MARIADB, mssql)
+            .statements()
+            .size());
+    assertEquals(1, Statements.split("SELECT 1 AS \"x\\\"; SELECT 2;", MARIADB).size());
+    assertEquals(
+        new Quoting(true, false, true), MARIADB.dialect().syntax().quotingOf("ansi_quotes"));
+    var set = "SET sql_mode = /* brackets */ 'MSSQL'; SELECT 1 AS [a;b]; SELECT 2;";
+    var scan = Statements.of(set, MARIADB);
+    assertEquals(3, scan.statements().size());
+    assertEquals(mssql, scan.quotingAt(set.indexOf("SELECT")));
+  }
+
+  @Test
   void delimiterWithRoutineBody() {
     var body = "CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\n  SELECT 2;\nEND";
     assertSplitMySqlFamily(
