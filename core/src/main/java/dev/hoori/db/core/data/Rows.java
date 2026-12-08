@@ -139,7 +139,7 @@ public final class Rows {
    *
    * @param where the condition of a {@code WHERE} clause, without {@code WHERE}
    * @param order the expressions of an {@code ORDER BY} clause, without {@code ORDER BY}
-   * @param now of a server of documents, what a date without an argument in them stands for,
+   * @param now of a server of documents, what a date or id without an argument in them stands for,
    *     fixed as they are applied so that each read of them means the same, or null for the moment
    *     each is read
    */
