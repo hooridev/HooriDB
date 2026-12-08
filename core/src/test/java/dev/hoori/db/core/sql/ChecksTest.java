@@ -137,6 +137,18 @@ class ChecksTest {
     assertEquals(1, found.size(), found.toString());
     assertEquals(
         "fake", derived.substring(found.getFirst().start(), found.getFirst().end()));
+    // A call's source is no table of its name, with an alias or without.
+    Function<Context.Reference, List<String>> series =
+        ref -> ref.name().equals("generate_series") ? List.of("n") : null;
+    assertEquals(
+        List.of(),
+        Checks.check(
+            "SELECT generate_series.generate_series FROM generate_series(1, 3)",
+            POSTGRESQL,
+            series));
+    assertEquals(
+        List.of(),
+        Checks.check("SELECT g.x FROM generate_series(1, 3) AS g(x)", POSTGRESQL, series));
   }
 
   @Test

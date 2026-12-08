@@ -64,6 +64,8 @@ final class Frame {
 
   /** The sidebar's title, the tree's label, and the item that focuses it. */
   private static final String WORKSPACE = "Workspace";
+  // A launchpad card is at least this wide, for its title beside its keys; two fit in its 540.
+  private static final int WELCOME_CARD = 240;
 
   private Frame() {}
 
@@ -364,11 +366,13 @@ final class Frame {
             .wrapText()
             .textAlign(Style.Align.CENTER));
 
+    // Two cards a line where they fit, else one a line, so a narrow pane cuts no label.
     El grid = col()
         .wFull()
         .gap(t.space().m())
         .child(row()
             .wFull()
+            .wrap()
             .gap(t.space().m())
             .child(welcomeAction(
                 t,
@@ -386,6 +390,7 @@ final class Frame {
                 free ? palette::open : null)))
         .child(row()
             .wFull()
+            .wrap()
             .gap(t.space().m())
             .child(welcomeAction(
                 t,
@@ -403,19 +408,23 @@ final class Frame {
                 free && !s.guard.exiting() ? () -> SettingsWindow.open(s) : null)));
 
     El inner =
-        col().w(540).align(Style.Align.CENTER).gap(t.space().xl()).child(hero).child(grid);
+        col().wFull().align(Style.Align.CENTER).gap(t.space().xl()).child(hero).child(grid);
+    inner.style().maxWidth = Len.px(540);
 
     if (!s.profiles.isEmpty()) {
       inner.child(quickConsole(s, group, free));
     }
 
     int glow = Colors.alpha(HooriDb.COLOR, 0.08f);
+    // Centered in the pane, at least as high as it, and scrolled where the pane is lower.
+    El page = col().wFull().center().padding(t.space().xxl()).child(inner);
+    page.style().minHeight = Len.percent(1);
     return col()
         .role("status")
         .label("No tabs open")
         .grow(1)
-        .center()
-        .padding(t.space().xxl())
+        .minSize(0, 0)
+        .scroll()
         .background(Background.radial(
             Len.percent(0.5f),
             Len.percent(0.32f),
@@ -423,13 +432,13 @@ final class Frame {
             Len.px(200),
             glow,
             Colors.alpha(HooriDb.COLOR, 0)))
-        .child(inner);
+        .child(page);
   }
 
   /** Launchers of a console on each of the first saved connections. */
   private static El quickConsole(State s, TabGroups.Group<Tab> group, boolean free) {
     Theme t = Theme.CURRENT.get();
-    El chips = row().wrap().justify(Style.Content.CENTER).gap(t.space().s());
+    El chips = row().wFull().wrap().justify(Style.Content.CENTER).gap(t.space().s());
     int limit = Math.min(4, s.profiles.size());
     for (int i = 0; i < limit; i++) {
       ConnectionProfile p = s.profiles.get(i);
@@ -446,12 +455,16 @@ final class Frame {
                   ? null
                   : el().size(6, 6).radius(3).fill(ConnectionColors.edge(p.color())))
           .child(Icon.icon(Logos.plain(p.provider()), Icon.Variant.MUTED))
-          .child(label(Label.Variant.STRONG, State.name(p)));
-      chips.child(Card.pressable(
+          .child(Tooltip.whenShortened(
+              label(Label.Variant.STRONG, State.name(p)).ellipsis().minSize(0, 0), State.name(p)));
+      El launcher = Card.pressable(
           chip,
           "Open console on " + State.name(p),
           false,
-          free ? () -> s.openConsole(p.id(), group) : null));
+          free ? () -> s.openConsole(p.id(), group) : null);
+      // A long name shortens rather than running past a narrow launchpad.
+      launcher.style().maxWidth = Len.percent(1);
+      chips.child(launcher);
     }
     return col()
         .wFull()
@@ -472,7 +485,7 @@ final class Frame {
         .child(shortcut == null ? null : Kbd.kbd(shortcut));
     El card = col()
         .grow(1)
-        .basis(0)
+        .basis(WELCOME_CARD)
         .padding(t.space().l())
         .gap(t.space().s())
         .radius(t.radius().medium())

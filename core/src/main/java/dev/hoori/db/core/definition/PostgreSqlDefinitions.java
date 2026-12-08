@@ -327,8 +327,50 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     return new Defining(sql, Mode.EDIT, known, Set.of(table), found, placement).table();
   }
 
-  /** The statement that validates again a table's copy of a constraint, and that table. */
-  public record Revalidation(long relation, String statement) {}
+  /** A statement on a table's copy of a constraint, and that table. */
+  public record OnCopy(long relation, String statement) {}
+
+  /**
+   * What adds again, before a table's CHECKs that are not enforced are added after the rows, the
+   * copies of them that its partitions or children, at any depth, enforce of their own, where no
+   * table they inherit from enforces it: added after, the table's merge with them, which keep
+   * being enforced, as they are valid or not. Added first, the table's would give them copies
+   * that are not enforced.
+   *
+   * @param table the table's qualified name
+   */
+  public static List<OnCopy> enforcedCopies(Sql sql, String table) throws QueryException {
+    return sql.rows(
+        """
+        WITH RECURSIVE below (relid) AS (
+          SELECT h.inhrelid FROM pg_catalog.pg_inherits h
+          WHERE h.inhparent = pg_catalog.to_regclass(?)
+          UNION SELECT h.inhrelid FROM pg_catalog.pg_inherits h JOIN below b ON h.inhparent = b.relid)
+        SELECT b.relid::pg_catalog.int8,
+          pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(c.relname),
+          d.conname, pg_catalog.pg_get_constraintdef(d.oid)
+        FROM pg_catalog.pg_constraint t
+        CROSS JOIN below b
+        JOIN pg_catalog.pg_class c ON c.oid = b.relid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_constraint d
+          ON d.conrelid = b.relid AND d.contype = 'c' AND d.conname = t.conname
+        WHERE t.conrelid = pg_catalog.to_regclass(?) AND t.contype = 'c' AND t.conislocal
+        AND NOT t.connoinherit AND pg_catalog.pg_get_constraintdef(t.oid) LIKE '% NOT ENFORCED'
+        AND NOT d.conislocal AND pg_catalog.pg_get_constraintdef(d.oid) NOT LIKE '% NOT ENFORCED'
+        AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits h
+          JOIN pg_catalog.pg_constraint p
+            ON p.conrelid = h.inhparent AND p.contype = 'c' AND p.conname = d.conname
+          WHERE h.inhrelid = b.relid AND NOT p.connoinherit
+          AND pg_catalog.pg_get_constraintdef(p.oid) NOT LIKE '% NOT ENFORCED')
+        ORDER BY 2, 3""",
+        rows -> new OnCopy(
+            rows.getLong(1),
+            ALTER + rows.getString(2) + " ADD CONSTRAINT " + sql.provider().quote(rows.getString(3))
+                + " " + rows.getString(4)),
+        table,
+        table);
+  }
 
   /**
    * What validates again, once a table's NOT NULLs and CHECKs that are not valid are added after
@@ -340,7 +382,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
    *
    * @param table the table's qualified name
    */
-  public static List<Revalidation> revalidations(Sql sql, String table) throws QueryException {
+  public static List<OnCopy> revalidations(Sql sql, String table) throws QueryException {
     var provider = sql.provider();
     return sql.rows(
         """
@@ -372,7 +414,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           var statement = rows.getString(3).equals("n")
               ? validatedNotNull(provider, of, rows.getString(5))
               : ALTER + of + " VALIDATE CONSTRAINT " + provider.quote(rows.getString(4));
-          return new Revalidation(rows.getLong(1), statement);
+          return new OnCopy(rows.getLong(1), statement);
         },
         table,
         table);
@@ -529,10 +571,14 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       }
       statements.addAll(comments);
       statements.addAll(owned());
-      var afterRows = new ArrayList<>(constraints.notValid());
       var copied = placement != null;
+      var afterRows = new ArrayList<String>();
       if (!copied) {
-        afterRows.addAll(revalidated());
+        afterRows.addAll(ofChosen(enforcedCopies(sql, name)));
+      }
+      afterRows.addAll(constraints.notValid());
+      if (!copied) {
+        afterRows.addAll(ofChosen(revalidations(sql, name)));
       }
       if (copied && relation.rowSecurity()) {
         // On before any row goes in, which without a policy yet lets no other role read the rows;
@@ -554,14 +600,13 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           copied ? Set.of() : constraints.refers());
     }
 
-    // Of the copies its partitions or children validated of its NOT NULLs and CHECKs that are not
-    // valid, those of the tables the export creates.
-    private List<String> revalidated() throws QueryException {
+    // Of the statements on copies of its constraints, those of the tables the export creates.
+    private List<String> ofChosen(List<OnCopy> onCopies) {
       var statements = new ArrayList<String>();
-      for (var revalidation : revalidations(sql, name)) {
-        var of = known.relations.get(revalidation.relation());
+      for (var onCopy : onCopies) {
+        var of = known.relations.get(onCopy.relation());
         if (of != null && chosen.contains(of)) {
-          statements.add(revalidation.statement());
+          statements.add(onCopy.statement());
         }
       }
       return statements;

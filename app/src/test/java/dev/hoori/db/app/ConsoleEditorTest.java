@@ -1250,6 +1250,42 @@ class ConsoleEditorTest {
   }
 
   @Test
+  void aLookupInFlightAsTheDatabaseSwitchesShowsNoPopover() throws Exception {
+    var app = whileLookingUp("SELECT * FROM customers", "customers", "Q");
+    console.c.run(app, "await\nframe\nadvance 1\nframe\nsnap switched\n");
+    String switched = console.c.tree("switched");
+    assertFalse(switched.contains("#documentation"), switched);
+  }
+
+  @Test
+  void aLookupInFlightAsTheDatabaseSwitchesOpensNoTab() throws Exception {
+    var app = whileLookingUp("SELECT email FROM customers", "email", "B");
+    console.c.run(app, "await\nframe\n" + SETTLE + "snap switched\n");
+    String switched = console.c.tree("switched");
+    assertFalse(switched.contains("role=tab label=\"customers\""), switched);
+  }
+
+  /**
+   * A console on shop whose lookup at the word, by Control and the key, waits for the columns of
+   * customers, while the console switches to analytics; the read is let go after.
+   */
+  private App<State> whileLookingUp(String sql, String word, String key) throws Exception {
+    var app = console.console(SHOP);
+    console.c.run(app, TREE + type(sql) + "frame\n");
+    var read = "columns " + PG + "/shop.public.customers";
+    var gate = servers.hold(read);
+    console.tab(app).editor.select(sql.indexOf(word) + 2, sql.indexOf(word) + 2);
+    app.invalidate();
+    console.c.run(app, "frame\nkey " + key + " control\nframe\n");
+    CatalogTreeTest.eventually(() -> servers.calls.contains(read));
+    console.tab(app).use(app.state(), "analytics");
+    app.invalidate();
+    console.c.run(app, "frame\n");
+    gate.countDown();
+    return app;
+  }
+
+  @Test
   void goToTableOpensTheTableOnControlBAndControlClick() throws Exception {
     var app = console.console(SHOP);
     var sql = "SELECT o.total, c.email FROM orders o JOIN customers c ON c.id = o.customer_id";
@@ -1283,6 +1319,29 @@ class ConsoleEditorTest {
     console.c.run(app, "press " + customersPt + " control\nframe\n" + SETTLE + "snap click-tab\n");
     String clickTab = console.c.tree("click-tab");
     assertTrue(line(clickTab, "role=tab label=\"customers\"").contains("selected"), clickTab);
+  }
+
+  @Test
+  void aCallsSourceOpensNoTableOfTheCallsName() throws Exception {
+    var app = console.console(SHOP);
+    // The call orders() is no table orders: Control+B on a column of its alias opens nothing.
+    var sql = "SELECT g.total FROM orders(1) AS g(total)";
+    console.c.run(app, TREE + type(sql) + "frame\n");
+    int at = sql.indexOf("total") + 2;
+    console.tab(app).editor.select(at, at);
+    app.invalidate();
+    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap call-goto\n");
+    var tree = console.c.tree("call-goto");
+    assertFalse(tree.contains("role=tab label=\"orders\""), tree);
+    // An inner table behind an outer derived table's alias still opens.
+    var inner = "SELECT * FROM (SELECT 1 AS id) o WHERE EXISTS (SELECT o.total FROM orders o)";
+    console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(inner) + "frame\n");
+    int total = inner.indexOf("total") + 2;
+    console.tab(app).editor.select(total, total);
+    app.invalidate();
+    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap inner-goto\n");
+    var opened = console.c.tree("inner-goto");
+    assertTrue(line(opened, "role=tab label=\"orders\"").contains("selected"), opened);
   }
 
   @Test
@@ -1758,9 +1817,30 @@ class ConsoleEditorTest {
         "\"O\".*",
         "SELECT 1 FROM (SELECT 2 AS fake) \"O\" WHERE EXISTS (SELECT \"O\".id,"
             + " \"O\".customer_id, \"O\".placed_at, \"O\".total FROM orders \"O\")");
-    // A column alias list renames the table's columns, so its own are no expansion, and its
-    // alias is no table to join.
-    assertEquals(List.of(), expansions(app, "SELECT o.* FROM orders AS o(order_no)", "o.*"));
+    // A column alias list renames the table's first columns, which it completes and expands in
+    // their place, and its alias is no table to join.
+    var renamed = "SELECT o. FROM orders AS o(order_no)";
+    console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(renamed) + "frame\n");
+    caretAfter(app, renamed, "o.");
+    console.c.run(app, "frame\n" + COMPLETE + "snap renamed\n");
+    assertEquals(
+        List.of("customer_id", "order_no", "placed_at", "total"),
+        options(console.c.tree("renamed")).stream().sorted().toList());
+    assertExpands(
+        app,
+        "SELECT o.* FROM orders AS o(order_no)",
+        "o.*",
+        "SELECT o.order_no, o.customer_id, o.placed_at, o.total FROM orders AS o(order_no)");
+    // Not where the list gives a name twice, or more names than the table has columns.
+    assertEquals(List.of(), expansions(app, "SELECT o.* FROM orders AS o(customer_id)", "o.*"));
+    assertEquals(List.of(), expansions(app, "SELECT o.* FROM orders AS o(a, b, c, d, e)", "o.*"));
+    // A CTE's star alone over a renamed table keeps the names in their place.
+    assertExpands(
+        app,
+        "WITH x AS (SELECT * FROM orders AS o(order_no)) SELECT x.* FROM x",
+        "x.*",
+        "WITH x AS (SELECT * FROM orders AS o(order_no))"
+            + " SELECT x.order_no, x.customer_id, x.placed_at, x.total FROM x");
     var join = "SELECT * FROM orders AS o(order_no) JOIN ";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(join) + "frame\n");
     caretAfter(app, join, join);
@@ -1812,6 +1892,27 @@ class ConsoleEditorTest {
     int at = sql.indexOf(before) + before.length();
     console.tab(app).editor.select(at, at);
     app.invalidate();
+  }
+
+  @Test
+  void aFoldEndsBeforeTheLineTheNextStatementBeginsOn() {
+    // "SELECT 1\nFROM a; SELECT 2\nFROM b;": the first statement keeps its last line open.
+    assertEquals(
+        List.of(new El.Fold(1, 2)),
+        ConsoleEditor.folds(List.of(new ConsoleEditor.Lines(0, 1), new ConsoleEditor.Lines(1, 2))));
+    assertEquals(
+        List.of(new El.Fold(0, 2), new El.Fold(3, 4)),
+        ConsoleEditor.folds(List.of(
+            new ConsoleEditor.Lines(0, 3),
+            new ConsoleEditor.Lines(3, 4),
+            new ConsoleEditor.Lines(5, 5))));
+  }
+
+  @Test
+  void linesBreakAsTheEditorBreaksThem() {
+    var text = "SELECT 1\r\n+ 1;\rSELECT 2;\n";
+    assertEquals(2, ConsoleEditor.lines(text, 0, text.indexOf("SELECT 2")));
+    assertEquals(0, ConsoleEditor.lines(text, 0, text.indexOf('\n')));
   }
 
   @Test

@@ -385,6 +385,27 @@ class ScriptTest {
   }
 
   @Test
+  void explainTakesTheTimeLimitOfWhatItExplains() throws Exception {
+    for (var read : List.of(
+        "db.a.find().maxTimeMS(5)",
+        "db.a.aggregate([], { maxTimeMS: 5 })",
+        "db.a.countDocuments({}, { maxTimeMS: 5 })")) {
+      var explained = Script.Parsed.of(read).explained().request().command();
+      assertEquals(5, explained.get("maxTimeMS"), read);
+      assertEquals(5, ((Document) explained.get("explain")).get("maxTimeMS"), read);
+    }
+    assertEquals(5, Script.parse("db.a.find().maxTimeMS(5).explain()").command().get("maxTimeMS"));
+    assertFalse(Script.Parsed.of("db.a.find()").explained().request().command().has("maxTimeMS"));
+    // An explain's own limit stays, whatever that of what it explains.
+    var own = Script.Parsed.of(
+            "db.runCommand({ explain: { find: 'a', maxTimeMS: 60000 }, maxTimeMS: 100 })")
+        .explained()
+        .request()
+        .command();
+    assertEquals(100, own.get("maxTimeMS"));
+  }
+
+  @Test
   void explainRefusesWhatIsNoReadAndLeavesAnErrorAsItIs() {
     for (var other : List.of(
         "db.a.insertOne({ x: 1 })",

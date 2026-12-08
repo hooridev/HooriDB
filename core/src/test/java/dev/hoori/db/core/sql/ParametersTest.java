@@ -42,6 +42,15 @@ class ParametersTest {
   }
 
   @Test
+  void writesABackslashAsTheSessionReadsIt() {
+    // As after SET sql_mode = 'NO_BACKSLASH_ESCAPES', where a literal may end in one.
+    assertEquals(
+        "SELECT 'C:\\tmp'", Parameters.bind("SELECT :p", MYSQL, Map.of("p", "C:\\tmp"), false));
+    assertEquals(
+        "SELECT 'C:\\'", Parameters.bind("SELECT :p", MYSQL, Map.of("p", "'C:\\'"), false));
+  }
+
+  @Test
   void keepsSignedNumbersAndQuotedTextFromChangingTheStatement() {
     assertEquals(
         "SELECT 100-(-3)", Parameters.bind("SELECT 100-:n", POSTGRESQL, Map.of("n", "-3")));
@@ -59,5 +68,24 @@ class ParametersTest {
     assertEquals(List.of(), Parameters.names("SELECT vals[ :upper] FROM t", POSTGRESQL));
     assertEquals(
         List.of("first", "second"), Parameters.names("SELECT ARRAY[ :first, :second]", POSTGRESQL));
+    // After a lower bound too, past a comment, but a name after an operator or a keyword in a
+    // subscript, in a constructor, or outside brackets, is one.
+    assertEquals(
+        List.of(),
+        Parameters.names(
+            "SELECT vals[1 :upper], m[1][(2) :n], v[1 /* lower */ :u], v[$$1$$ :u] FROM t",
+            POSTGRESQL));
+    assertEquals(List.of("lo"), Parameters.names("SELECT vals[${lo} :upper] FROM t", POSTGRESQL));
+    assertEquals(
+        List.of("i", "flag", "n"),
+        Parameters.names(
+            "SELECT vals[1 + -- add\n :i], vals[CASE WHEN :flag THEN 1 ELSE 2 END] FROM t"
+                + " WHERE x[1] = 2 LIMIT :n",
+            POSTGRESQL));
+    assertEquals(
+        List.of("a", "b", "c"),
+        Parameters.names(
+            "SELECT ARRAY[[CASE WHEN :a THEN 1 END]], ARRAY /* d */ [ :b], ARRAY[[ :c]]",
+            POSTGRESQL));
   }
 }
