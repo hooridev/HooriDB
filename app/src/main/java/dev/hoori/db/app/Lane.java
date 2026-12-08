@@ -66,6 +66,7 @@ final class Lane {
   private Future<?> opening; // the first call, and the copy of the password it is given
   private char[] copy;
   private Runnable release = () -> {}; // the hold on the driver, which the closing ends
+  private Duration connectTimeout; // what the opening was given to connect in; on the app's thread
   private final Consumer<Exception> lost; // told on the lane's thread when the connection is gone
 
   /**
@@ -107,6 +108,7 @@ final class Lane {
       LoadedDriver driver,
       Duration timeout,
       boolean forAgent) {
+    connectTimeout = timeout;
     if (driver != null) {
       release = driver.hold();
     }
@@ -125,6 +127,14 @@ final class Lane {
         Arrays.fill(given, '\0');
       }
     });
+  }
+
+  /**
+   * The time the opening was given to connect in, which its failure names, whatever the setting is
+   * now.
+   */
+  Duration connectTimeout() {
+    return connectTimeout;
   }
 
   /** Runs the call for what the user looks at, once the calls asked for before it have ended. */

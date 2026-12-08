@@ -374,7 +374,8 @@ public final class Catalog {
         rows.getString(offset + 2),
         rows.getBoolean(offset + 3),
         rows.getInt(offset + 4),
-        rows.getString(offset + 5));
+        rows.getString(offset + 5),
+        rows.getBoolean(offset + 6));
   }
 
   private static ReadKey readForeignKey(

@@ -401,12 +401,11 @@ final class Suggestions {
     targets = ranked.stream().map(Candidate::target).toList();
     // Where a name is that of two columns or tables, each says whose it is.
     var named = new HashMap<String, Integer>();
-    ranked.forEach(c -> named.merge(repeats(c), 1, Integer::sum));
+    ranked.forEach(c -> named.merge(repeats(c, known), 1, Integer::sum));
     return ranked.stream()
         .map(c -> {
-          boolean repeated = c.target() != null && named.getOrDefault(repeats(c), 0) >= 2;
-          String insert =
-              repeated && c.qualifier() != null ? c.qualifier() + "." + c.text() : c.text();
+          boolean repeated = c.qualifier() != null && named.getOrDefault(repeats(c, known), 0) >= 2;
+          String insert = repeated ? c.qualifier() + "." + c.text() : c.text();
           int from = c.from() >= 0 && offset + c.from() >= 0 ? offset + c.from() : -1;
           int to = from >= 0 && c.to() >= 0 ? offset + c.to() : -1;
           var extra = shiftEdits(c.additionalEdits(), offset);
@@ -444,7 +443,7 @@ final class Suggestions {
   }
 
   private static String tableOrColumnDetail(Candidate c, Map<String, Integer> named, Known known) {
-    if (named.getOrDefault(repeats(c), 0) >= 2) {
+    if (named.getOrDefault(repeats(c, known), 0) >= 2) {
       var whose = c.label() != null ? c.label() : whose(c.target());
       return c.shown().startsWith(whose + ".") ? null : whose;
     }
@@ -474,13 +473,15 @@ final class Suggestions {
     return parts.isEmpty() ? null : String.join(" · ", parts);
   }
 
-  // The key that tells a name repeated: a column's or a table's name as it is shown, or none.
-  private static String repeats(Candidate c) {
+  // The key that tells a name repeated: a column's name as the server compares it or a table's
+  // name as it is shown, or none; a column of a CTE or derived table has no target, but its table
+  // to go in after.
+  private static String repeats(Candidate c, Known known) {
     return switch (c.target()) {
-      case Target.OfColumn _ -> "column\0" + c.shown();
+      case Target.OfColumn _ -> "column\0" + known.key(c.shown());
       case Target.OfTable _ -> "table\0" + c.name();
       case Target.OfFunction _, Target.OfRoutine _, Target.OfDataType _, Target.OfShell _ -> "\0";
-      case null -> "\0";
+      case null -> c.qualifier() != null ? "column\0" + known.key(c.shown()) : "\0";
     };
   }
 

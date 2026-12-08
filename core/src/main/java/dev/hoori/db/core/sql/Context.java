@@ -38,6 +38,9 @@ import java.util.function.BiConsumer;
  *     parenthesized column list
  * @param selectAliases aliases defined in the active scope's {@code SELECT} list (for {@code ORDER
  *     BY}, {@code GROUP BY}, and {@code HAVING})
+ * @param bare whether a column at the caret goes in without its table, as SQL wants it in the list
+ *     of a join's {@code USING} or of {@code ON CONFLICT}, and in a target of {@code UPDATE}'s
+ *     {@code SET} where the server takes no table there
  */
 public record Context(
     Asked asked,
@@ -49,7 +52,8 @@ public record Context(
     List<Reference> parenthesized,
     List<Virtual> virtuals,
     Set<String> usedColumns,
-    List<String> selectAliases) {
+    List<String> selectAliases,
+    boolean bare) {
 
   /** What kind of name fits at the caret. */
   public enum Asked {
@@ -133,6 +137,8 @@ public record Context(
   private static final String FETCH = "FETCH";
   private static final String UPDATE = "UPDATE";
   private static final String VALUES = "VALUES";
+  private static final String USING = "USING";
+  private static final String RETURNING = "RETURNING";
   // Words that start a clause, so they are not taken for an alias without AS, nor for a condition
   // after ON.
   private static final Set<String> CLAUSES = Set.of(
@@ -146,7 +152,7 @@ public record Context(
       "NATURAL",
       "OUTER",
       "ON",
-      "USING",
+      USING,
       GROUP,
       ORDER,
       HAVING,
@@ -159,7 +165,7 @@ public record Context(
       "FOR",
       "SET",
       VALUES,
-      "RETURNING",
+      RETURNING,
       LATERAL,
       "STRAIGHT_JOIN",
       FETCH,
@@ -175,20 +181,8 @@ public record Context(
   // are not read as FROM-list items; only where the server reserves them, as a column may be named
   // LOCK, or on MySQL OFFSET or RETURNING.
   private static final Set<String> FROM_ENDERS = Set.of(
-      WHERE,
-      GROUP,
-      ORDER,
-      HAVING,
-      LIMIT,
-      UNION,
-      EXCEPT,
-      INTERSECT,
-      WINDOW,
-      "FOR",
-      "RETURNING",
-      FETCH,
-      SELECT,
-      "INTO");
+      WHERE, GROUP, ORDER, HAVING, LIMIT, UNION, EXCEPT, INTERSECT, WINDOW, "FOR", RETURNING, FETCH,
+      SELECT, "INTO");
   private static final Set<String> SELECT_ENDERS = Set.of(
       "FROM", WHERE, GROUP, ORDER, HAVING, LIMIT, UNION, EXCEPT, INTERSECT, WINDOW, "FOR", FETCH,
       "INTO");
@@ -208,7 +202,8 @@ public record Context(
       List.of(),
       List.of(),
       Set.of(),
-      List.of());
+      List.of(),
+      false);
 
   /**
    * What the caret, an offset in the statement's text, asks for. The text may hold comments
@@ -250,6 +245,8 @@ public record Context(
     var aliases = aliasClause(clauseInfo.clause, syntax)
         ? selectAliases(tokens, resolved.scopeStart, resolved.scopeEnd, reserved)
         : List.<String>of();
+    boolean bare =
+        bareAt(tokens, resolved.scopeStart, resolved.scopeEnd, cursor, clauseInfo, syntax);
     if (!path.isEmpty()) {
       return new Context(
           Asked.MEMBER,
@@ -261,7 +258,8 @@ public record Context(
           resolved.parenthesized,
           resolved.virtuals,
           clauseInfo.usedColumns,
-          aliases);
+          aliases,
+          bare);
     }
     var asked = asked(tokens, syntax, n, resolved.joinOn && free(statement, tokens, at));
     return new Context(
@@ -274,7 +272,8 @@ public record Context(
         resolved.parenthesized,
         resolved.virtuals,
         clauseInfo.usedColumns,
-        aliases);
+        aliases,
+        bare);
   }
 
   private static boolean aliasClause(Clause clause, SyntaxDialect syntax) {
@@ -344,7 +343,7 @@ public record Context(
 
   // Whether the token begins a join's condition.
   private static boolean condition(List<Token> tokens, int i) {
-    return word(tokens, i, "ON") || word(tokens, i, "USING");
+    return word(tokens, i, "ON") || word(tokens, i, USING);
   }
 
   // Whether no condition follows the caret: nothing, a clause (not the function LEFT() or
@@ -907,6 +906,79 @@ public record Context(
       case "CALL" -> Clause.CALL;
       default -> current;
     };
+  }
+
+  // Whether a column at the cursor goes in without its table: in the list of a join's USING or
+  // of ON CONFLICT, in a target of SET where the server takes no table there, and in the ORDER BY
+  // of a UNION, EXCEPT or INTERSECT, which sorts by the result's own column names.
+  private static boolean bareAt(
+      List<Token> tokens,
+      int start,
+      int end,
+      int cursor,
+      ClauseInfo clauseInfo,
+      SyntaxDialect syntax) {
+    int limit = Math.min(cursor, end);
+    int open = innermostOpen(tokens, start, limit);
+    if (open > 0 && (word(tokens, open - 1, USING) || word(tokens, open - 1, "CONFLICT"))) {
+      return true;
+    }
+    return switch (clauseInfo.clause) {
+      case SET -> !syntax.qualifiedSetTargets() && setTarget(tokens, start, limit);
+      case ORDER_BY -> setOperation(tokens, start, limit);
+      default -> false;
+    };
+  }
+
+  // Whether a UNION, EXCEPT or INTERSECT comes before limit at the top of the scope.
+  private static boolean setOperation(List<Token> tokens, int start, int limit) {
+    int depth = 0;
+    for (int i = start; i < limit; i++) {
+      if (depth == 0
+          && (word(tokens, i, UNION) || word(tokens, i, EXCEPT) || word(tokens, i, INTERSECT))) {
+        return true;
+      }
+      depth = Math.max(0, depth + nesting(tokens.get(i)));
+    }
+    return false;
+  }
+
+  // The index of the parenthesis from start that is still open at limit, the innermost, or -1.
+  private static int innermostOpen(List<Token> tokens, int start, int limit) {
+    var open = new ArrayDeque<Integer>();
+    for (int i = start; i < limit; i++) {
+      int n = nesting(tokens.get(i));
+      if (n > 0) {
+        open.push(i);
+      } else if (n < 0 && !open.isEmpty()) {
+        open.pop();
+      }
+    }
+    return open.isEmpty() ? -1 : open.peek();
+  }
+
+  // Whether limit is where SET names a column it assigns: after SET or a comma of its list and
+  // before the =, or in PostgreSQL's parenthesized list of them, as in SET (a, b) = (1, 2).
+  private static boolean setTarget(List<Token> tokens, int start, int limit) {
+    boolean target = false;
+    boolean listed = false; // whether the parenthesis open at depth 1 holds targets
+    int depth = 0;
+    for (int i = start; i < limit; i++) {
+      var token = tokens.get(i);
+      if (depth == 0) {
+        if (word(tokens, i, RETURNING)) {
+          return false;
+        }
+        if (token.kind() == Kind.COMMA || word(tokens, i, "SET")) {
+          target = true;
+        } else if (token.text().equals("=")) {
+          target = false;
+        }
+        listed = target && token.kind() == Kind.OPEN; // not a subscript, as a[i]
+      }
+      depth = Math.max(0, depth + nesting(token));
+    }
+    return depth == 0 ? target : depth == 1 && listed;
   }
 
   // Whether an INSERT's column list may still come after the word: from INSERT until its source,

@@ -80,6 +80,12 @@ public interface SyntaxDialect {
   /** Whether {@code SELECT} output aliases may be referenced in a {@code HAVING} clause. */
   boolean aliasesInHaving();
 
+  /**
+   * Whether a target of {@code UPDATE}'s {@code SET} may name its table, as in MySQL's {@code
+   * UPDATE a JOIN b ON … SET a.x = …}; PostgreSQL's takes a column of the updated table alone.
+   */
+  boolean qualifiedSetTargets();
+
   /** Whether {@code ::type} is a type-cast operator. */
   boolean doubleColonCast();
 
