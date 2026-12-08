@@ -3,6 +3,7 @@ package dev.hoori.db.core.document;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -13,7 +14,9 @@ import org.junit.jupiter.api.Test;
  * Replies of {@code explain} with execution statistics as MongoDB 4.4, 6.0 and 8.3 gave them, of a
  * collection of 250 orders with an index on customer (resources {@code /explain/<version>}): the
  * classic engine's plans, 8.3's slot-based plan of a pushed-down $group, the stages of a pipeline
- * after its $cursor, and the ways each version finds a document by its _id.
+ * after its $cursor, and the ways each version finds a document by its _id. A router's reply of a
+ * sharded aggregate ({@code /explain/sharded}) is written as the documentation shows it, with two
+ * shards' replies of 6.0's shape.
  */
 class PlanSummaryTest {
 
@@ -42,7 +45,8 @@ class PlanSummaryTest {
     for (var version : VERSIONS) {
       var summary = summary(version, "find-collscan");
       assertEquals(
-          new PlanSummary(List.of("COLLSCAN", "SORT"), List.of(), true, 0L, 250L, 5L, 0L),
+          new PlanSummary(
+              List.of("COLLSCAN", "SORT"), List.of(), true, 0L, 250L, 5L, 0L, false, null),
           summary,
           version);
     }
@@ -89,7 +93,51 @@ class PlanSummaryTest {
       assertEquals(83L, summary.keysExamined(), version);
       assertEquals(3L, summary.returned(), version);
       assertEquals(0L, summary.millis(), version);
+      assertTrue(summary.estimated(), version);
     }
+    // 4.4's cursor measured 1 ms, which its last stage estimates as 0.
+    assertEquals(
+        "IXSCAN → FETCH → PROJECTION_SIMPLE → $group · index customer_1 · 84 keys examined"
+            + " · 84 documents examined · 2 returned · 0 ms estimated",
+        summary("mongodb-4.4", "aggregate-group").text());
+    assertFalse(summary("mongodb-8.3", "aggregate-group").estimated());
+  }
+
+  @Test
+  void aShardedAggregateIsEachShardsPipelineAndThenTheStagesThatMergeThem() throws Exception {
+    var summary = summary("sharded", "aggregate-split");
+    assertEquals(
+        List.of(
+            "IXSCAN",
+            "FETCH",
+            "SHARDING_FILTER",
+            "PROJECTION_SIMPLE",
+            "$group",
+            "COLLSCAN",
+            "SHARDING_FILTER",
+            "PROJECTION_SIMPLE",
+            "$group",
+            "$mergeCursors",
+            "$group"),
+        summary.stages());
+    assertEquals(INDEX, summary.indexes());
+    assertTrue(summary.collectionScan());
+    assertEquals(40L, summary.keysExamined());
+    assertEquals(170L, summary.documentsExamined());
+    assertNull(summary.returned(), "the router counts nothing it merges");
+    assertNull(summary.millis());
+    assertFalse(summary.estimated());
+    var pushedDown = Shell.document("""
+        { mergeType: 'anyShard', splitPipeline: null, shards: { a: {
+          queryPlanner: { winningPlan: { queryPlan: { stage: 'GROUP',
+            inputStage: { stage: 'COLLSCAN' } } } },
+          executionStats: { nReturned: 2, executionTimeMillis: 3, totalKeysExamined: 0,
+            totalDocsExamined: 250 } } } }""");
+    assertEquals(
+        new PlanSummary(
+            List.of("COLLSCAN", "GROUP"), List.of(), true, 0L, 250L, null, null, false, null),
+        PlanSummary.of(pushedDown).orElseThrow());
+    assertEquals(Optional.empty(), PlanSummary.of(Shell.document("{ shards: { a: { ok: 1 } } }")));
   }
 
   @Test
@@ -111,7 +159,8 @@ class PlanSummaryTest {
     for (var version : VERSIONS) {
       var summary = summary(version, "find-planner");
       assertEquals(
-          new PlanSummary(List.of("IXSCAN", "FETCH"), INDEX, false, null, null, null, null),
+          new PlanSummary(
+              List.of("IXSCAN", "FETCH"), INDEX, false, null, null, null, null, false, null),
           summary,
           version);
       assertEquals("IXSCAN → FETCH · index customer_1", summary.text(), version);
@@ -143,12 +192,26 @@ class PlanSummaryTest {
             collectionScans: 84, indexesUsed: [], nReturned: 84,
             executionTimeMillisEstimate: 3 } ] }""");
     assertEquals(
-        new PlanSummary(List.of("IXSCAN", "FETCH", "$lookup"), INDEX, true, 84L, 924L, 84L, 3L),
+        new PlanSummary(
+            List.of("IXSCAN", "FETCH", "$lookup"), INDEX, true, 84L, 924L, 84L, 3L, true, null),
         PlanSummary.of(reply).orElseThrow());
     var near = Shell.document("""
         { stages: [ { $geoNearCursor: { queryPlanner: { winningPlan: { stage: 'GEO_NEAR_2DSPHERE',
             indexName: 'place_2dsphere' } } } } ] }""");
     assertEquals(List.of("place_2dsphere"), PlanSummary.of(near).orElseThrow().indexes());
+  }
+
+  @Test
+  void aRunStoppedBeforeItsEndSaysWhy() throws Exception {
+    var reply = Shell.document("""
+        { queryPlanner: { winningPlan: { stage: 'COLLSCAN' } },
+          executionStats: { executionSuccess: false, errorMessage: 'operation exceeded time limit',
+            errorCode: 50, nReturned: 0, executionTimeMillis: 100, totalKeysExamined: 0,
+            totalDocsExamined: 20 } }""");
+    assertEquals(
+        "COLLSCAN · 0 keys examined · 20 documents examined · 0 returned · 100 ms"
+            + " · stopped: operation exceeded time limit",
+        PlanSummary.of(reply).orElseThrow().text());
   }
 
   @Test

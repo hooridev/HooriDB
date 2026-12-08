@@ -100,11 +100,7 @@ public final class Script {
       }
       return new Parsed(
           statement,
-          new Request(
-              request.database(),
-              Document.of(EXPLAIN, command, VERBOSITY, "executionStats"),
-              Shape.REPLY,
-              null),
+          new Request(request.database(), explain(command, "executionStats"), Shape.REPLY, null),
           null);
     }
 
@@ -1123,10 +1119,17 @@ public final class Script {
   private static Request explain(Request explained, List<Object> args, Shell.Reader r)
       throws SyntaxException {
     return new Request(
-        explained.database(),
-        Document.of(EXPLAIN, explained.command(), VERBOSITY, verbosity(args, r)),
-        Shape.REPLY,
-        null);
+        explained.database(), explain(explained.command(), verbosity(args, r)), Shape.REPLY, null);
+  }
+
+  /**
+   * The explain of the command, which takes the command's time limit: the server keeps an explain
+   * to the limit of its own command alone, and runs what it explains whole.
+   */
+  private static Document explain(Document command, String verbosity) {
+    var explain = Document.of(EXPLAIN, command, VERBOSITY, verbosity);
+    var limit = command.get(MAX_TIME_MS);
+    return limit == null ? explain : explain.with(MAX_TIME_MS, limit);
   }
 
   // As explain(true) or explain(false), or explain('executionStats'): queryPlanner without one.

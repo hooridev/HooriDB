@@ -3,6 +3,7 @@ package dev.hoori.db.core.document;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.execution.Failure;
@@ -116,5 +117,43 @@ class DocumentRunServerTest {
       assertEquals(List.of(), portion.results());
       assertFalse(portion.more());
     }
+  }
+
+  /**
+   * The server keeps an explain to the time limit of its own command, not of the command it
+   * explains, which it runs whole with execution statistics; an explain that the console sends
+   * takes the limit outside.
+   */
+  @Test
+  void anExplainKeepsTheTimeLimitOfWhatItExplains() throws Exception {
+    try (var session = DocumentSessionServerTest.session(true)) {
+      var slow = "db.orders.find({ $where: 'sleep(4) || true' }).maxTimeMS(100)";
+      var inside = explain(
+          session,
+          Script.Parsed.of("db.runCommand({ explain: { find: 'orders', filter: { $where:"
+              + " 'sleep(4) || true' }, maxTimeMS: 100 }, verbosity: 'executionStats' })"));
+      assertEquals(
+          true, statistics(inside).get("executionSuccess"), "the limit inside is not kept");
+      assertNull(PlanSummary.of(inside).orElseThrow().stopped());
+      for (var parsed : List.of(
+          Script.Parsed.of(slow + ".explain('executionStats')"),
+          Script.Parsed.of(slow).explained())) {
+        var outside = explain(session, parsed);
+        assertEquals(false, statistics(outside).get("executionSuccess"), parsed.statement());
+        assertEquals(50, statistics(outside).get("errorCode"), parsed.statement());
+        var summary = PlanSummary.of(outside).orElseThrow();
+        assertTrue(summary.text().contains("stopped: "), summary.text());
+      }
+    }
+  }
+
+  private static Document explain(DocumentSession session, Script.Parsed parsed) throws Exception {
+    var rows = (Result.Rows)
+        new DocumentRun(session, "hoori", parsed, x -> {}).next(10).results().getFirst();
+    return rows.documents().getFirst();
+  }
+
+  private static Document statistics(Document reply) {
+    return (Document) reply.get("executionStats");
   }
 }
