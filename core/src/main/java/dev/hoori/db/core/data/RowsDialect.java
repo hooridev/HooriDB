@@ -133,11 +133,9 @@ public abstract class RowsDialect {
 
   /**
    * The value given for the column, as {@link #bind} and {@link #literal} take it so that the
-   * column holds what was given: here as it is.
+   * column holds what was given.
    */
-  public Object into(Column column, Object value) {
-    return value;
-  }
+  public abstract Object into(Column column, Object value);
 
   /**
    * Binds the value, of the Java type of its kind or null, to the parameter, so that the server
