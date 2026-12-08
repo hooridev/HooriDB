@@ -1273,7 +1273,8 @@ public final class PostgreSql implements Dialect {
     private static final String EQ = " OPERATOR(pg_catalog.=) ";
 
     // The backends of clients, not the server's own workers; the time in the state measured on
-    // the server, whose clock the computer's may not match.
+    // the server, whose clock the computer's may not match. A Parse or Bind shows as active just
+    // before its transaction begins, which then takes the statement's start as its own.
     @Override
     public String sessions() {
       return "SELECT a.pid, a.pid" + EQ + "pg_catalog.pg_backend_pid(), a.usename,"
@@ -1283,7 +1284,7 @@ public final class PostgreSql implements Dialect {
           + " a.state_change),"
           + " a.wait_event_type, a.wait_event,"
           + " a.backend_start::pg_catalog.text, a.query_start::pg_catalog.text,"
-          + " a.xact_start::pg_catalog.text"
+          + " COALESCE(a.xact_start, a.query_start)::pg_catalog.text"
           + " FROM pg_catalog.pg_stat_activity a"
           + " WHERE a.backend_type" + EQ + "'client backend' ORDER BY a.pid";
     }
