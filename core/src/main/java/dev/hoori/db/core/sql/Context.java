@@ -137,6 +137,8 @@ public record Context(
   private static final String FETCH = "FETCH";
   private static final String UPDATE = "UPDATE";
   private static final String VALUES = "VALUES";
+  private static final String USING = "USING";
+  private static final String RETURNING = "RETURNING";
   // Words that start a clause, so they are not taken for an alias without AS, nor for a condition
   // after ON.
   private static final Set<String> CLAUSES = Set.of(
@@ -150,7 +152,7 @@ public record Context(
       "NATURAL",
       "OUTER",
       "ON",
-      "USING",
+      USING,
       GROUP,
       ORDER,
       HAVING,
@@ -163,7 +165,7 @@ public record Context(
       "FOR",
       "SET",
       VALUES,
-      "RETURNING",
+      RETURNING,
       LATERAL,
       "STRAIGHT_JOIN",
       FETCH,
@@ -179,20 +181,8 @@ public record Context(
   // are not read as FROM-list items; only where the server reserves them, as a column may be named
   // LOCK, or on MySQL OFFSET or RETURNING.
   private static final Set<String> FROM_ENDERS = Set.of(
-      WHERE,
-      GROUP,
-      ORDER,
-      HAVING,
-      LIMIT,
-      UNION,
-      EXCEPT,
-      INTERSECT,
-      WINDOW,
-      "FOR",
-      "RETURNING",
-      FETCH,
-      SELECT,
-      "INTO");
+      WHERE, GROUP, ORDER, HAVING, LIMIT, UNION, EXCEPT, INTERSECT, WINDOW, "FOR", RETURNING, FETCH,
+      SELECT, "INTO");
   private static final Set<String> SELECT_ENDERS = Set.of(
       "FROM", WHERE, GROUP, ORDER, HAVING, LIMIT, UNION, EXCEPT, INTERSECT, WINDOW, "FOR", FETCH,
       "INTO");
@@ -353,7 +343,7 @@ public record Context(
 
   // Whether the token begins a join's condition.
   private static boolean condition(List<Token> tokens, int i) {
-    return word(tokens, i, "ON") || word(tokens, i, "USING");
+    return word(tokens, i, "ON") || word(tokens, i, USING);
   }
 
   // Whether no condition follows the caret: nothing, a clause (not the function LEFT() or
@@ -930,7 +920,7 @@ public record Context(
       SyntaxDialect syntax) {
     int limit = Math.min(cursor, end);
     int open = innermostOpen(tokens, start, limit);
-    if (open > 0 && (word(tokens, open - 1, "USING") || word(tokens, open - 1, "CONFLICT"))) {
+    if (open > 0 && (word(tokens, open - 1, USING) || word(tokens, open - 1, "CONFLICT"))) {
       return true;
     }
     return switch (clauseInfo.clause) {
@@ -976,7 +966,7 @@ public record Context(
     for (int i = start; i < limit; i++) {
       var token = tokens.get(i);
       if (depth == 0) {
-        if (word(tokens, i, "RETURNING")) {
+        if (word(tokens, i, RETURNING)) {
           return false;
         }
         if (token.kind() == Kind.COMMA || word(tokens, i, "SET")) {
