@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -76,7 +77,7 @@ public final class McpServer {
 
     record TooLarge() implements BodyRead {}
 
-    record TimedOut() implements BodyRead {}
+    record TimedOut(Future<BodyRead> reader) implements BodyRead {}
 
     record Failed() implements BodyRead {}
   }
@@ -200,7 +201,7 @@ public final class McpServer {
     }
   }
 
-  private McpResponse route(HttpExchange exchange) {
+  private McpResponse route(HttpExchange exchange) throws IOException {
     var headers = exchange.getRequestHeaders();
     if (!validHostAndOrigin(headers)) {
       return McpResponse.empty(403);
@@ -225,22 +226,54 @@ public final class McpServer {
     return handlePost(exchange, headers);
   }
 
-  private McpResponse handlePost(HttpExchange exchange, Map<String, List<String>> headers) {
+  private McpResponse handlePost(HttpExchange exchange, Map<String, List<String>> headers)
+      throws IOException {
     if (!validJsonContentType(headers)) {
       return McpResponse.empty(415);
     }
     if (contentLengthExceedsLimit(headers)) {
-      return McpResponse.empty(413, Map.of(HEADER_CONNECTION, CONNECTION_CLOSE));
+      return refuse(exchange, 413, "Request body over 1 MiB", null);
     }
     return switch (readBodyBounded(exchange)) {
       // The token again: it may have been regenerated while the body was read.
       case BodyRead.Ok(var bytes) -> dispatch(headers, bytes.array());
-      case BodyRead.TooLarge _ ->
-        McpResponse.empty(413, Map.of(HEADER_CONNECTION, CONNECTION_CLOSE));
-      case BodyRead.TimedOut _ ->
-        McpResponse.empty(408, Map.of(HEADER_CONNECTION, CONNECTION_CLOSE));
+      case BodyRead.TooLarge _ -> refuse(exchange, 413, "Request body over 1 MiB", null);
+      case BodyRead.TimedOut(var reader) ->
+        refuse(exchange, 408, "Request body not read in time", reader);
       case BodyRead.Failed _ -> McpResponse.empty(400, Map.of(HEADER_CONNECTION, CONNECTION_CLOSE));
     };
+  }
+
+  // Answers a refused body that may not have ended, then closes the connection rather than let the
+  // JDK read on, without a deadline, from a client that may never send the rest. The answer has a
+  // body: one without would end the exchange, and start that read, at once. Once it is out, the
+  // reader and this thread, interrupted, close the channel at their next read. Returns null, as
+  // the answer is sent.
+  private static McpResponse refuse(
+      HttpExchange exchange, int status, String reason, Future<BodyRead> reader)
+      throws IOException {
+    var body = (reason + "\n").getBytes(StandardCharsets.UTF_8);
+    exchange.getResponseHeaders().set(HEADER_CONTENT_TYPE, "text/plain; charset=utf-8");
+    exchange.getResponseHeaders().set(HEADER_CONNECTION, CONNECTION_CLOSE);
+    try {
+      exchange.sendResponseHeaders(status, body.length);
+      var out = exchange.getResponseBody();
+      out.write(body);
+      out.flush();
+    } finally {
+      if (reader != null) {
+        reader.cancel(true);
+      }
+      Thread.currentThread().interrupt();
+      try {
+        exchange.getRequestBody().close(); // drains what is buffered, up to the channel
+      } catch (IOException _) {
+        // The channel closed, as meant.
+      } finally {
+        Thread.interrupted();
+      }
+    }
+    return null;
   }
 
   // The token again, as it may have been regenerated while the body was read; the calls of the
@@ -324,9 +357,8 @@ public final class McpServer {
     try {
       return task.get(bodyReadTimeoutMillis, TimeUnit.MILLISECONDS);
     } catch (TimeoutException _) {
-      // Do not interrupt the reader before sending 408: interrupting a SocketChannel closes it
-      // immediately. Closing the exchange after sending 408 unblocks the reader cleanly.
-      return new BodyRead.TimedOut();
+      // The reader is stopped once the 408 is out: interrupting it closes the channel.
+      return new BodyRead.TimedOut(task);
     } catch (InterruptedException _) {
       Thread.currentThread().interrupt();
       return new BodyRead.Failed();

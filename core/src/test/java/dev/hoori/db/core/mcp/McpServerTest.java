@@ -1141,6 +1141,14 @@ class McpServerTest {
         out.flush();
         var line = readStatusLine(socket.getInputStream());
         assertTrue(line.contains("408"), line);
+
+        // The client, still connected, keeps the only slot no longer than its 408.
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        int status;
+        do {
+          status = send(uri(slow.port()), "GET", Map.of(), null).statusCode();
+        } while (status == 503 && System.nanoTime() < deadline);
+        assertEquals(405, status);
       }
     }
   }
