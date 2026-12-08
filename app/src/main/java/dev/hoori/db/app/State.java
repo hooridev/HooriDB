@@ -1235,7 +1235,11 @@ final class State {
 
   /** What was on its way has ended: the window closes now if it was asked to. */
   void settled() {
-    if (!guard.quitting() || keyringBusy() || saving != null || updates.busy()) {
+    if (!guard.quitting()
+        || keyringBusy()
+        || saving != null
+        || updates.busy()
+        || agents.rotating()) {
       return;
     }
     // The one way out: the file saved, unless the user chose to go without it ("anyway" waives
