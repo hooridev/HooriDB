@@ -184,6 +184,10 @@ public record Context(
   private static final String USING = "USING";
   private static final String NATURAL = "NATURAL";
   private static final String RETURNING = "RETURNING";
+  // What may follow a parenthesized query within its group: a set operation, what orders and
+  // limits the group's result, or a locking clause (FOR UPDATE, MySQL's LOCK IN SHARE MODE).
+  private static final Set<String> QUERY_GOES_ON =
+      Set.of(UNION, EXCEPT, INTERSECT, ORDER, LIMIT, "OFFSET", FETCH, "FOR", "LOCK");
   // Words that start a clause, so they are not taken for an alias without AS, nor for a condition
   // after ON.
   private static final Set<String> CLAUSES = Set.of(
@@ -605,11 +609,9 @@ public record Context(
     if (cursor >= queryStart && cursor <= end) {
       var sub = enclosingSubquery(tokens, queryStart, end, cursor);
       if (sub.length == 2) {
-        // Of the outer scope's arm the caret is in, without the derived table whose body holds it,
-        // unless the parentheses hold a join group rather than its body.
-        int own = tokens.get(sub[0]).kind() == Kind.OPEN ? -1 : sub[0] - 1;
+        // Of the outer scope's arm the caret is in, without the derived table whose body holds it.
         var bounds = arm(tokens, queryStart, end, cursor);
-        var outerScan = scan(tokens, reserved, null, bounds[0], bounds[1], -1, own);
+        var outerScan = scan(tokens, reserved, null, bounds[0], bounds[1], -1, sub[0] - 1);
         var nextOuter = new ArrayList<Reference>(outerScan.tables.size() + outerTables.size());
         nextOuter.addAll(outerScan.tables);
         nextOuter.addAll(outerTables);
@@ -795,13 +797,38 @@ public record Context(
     return new int[0];
   }
 
-  // Whether the tokens at from (ignoring nested opening parentheses) begin a SELECT or WITH query.
+  // Whether the tokens at from (ignoring nested opening parentheses) begin a query: a SELECT, a
+  // WITH, or a VALUES list, whose rows a derived table may be made of too. A group whose first
+  // parenthesized query is joined to more is a parenthesized join, as in
+  // ((VALUES (1)) AS v CROSS JOIN orders), not a query.
   private static boolean startsQuery(List<Token> tokens, int from, int end) {
     int i = from;
     while (i < end && tokens.get(i).kind() == Kind.OPEN) {
       i++;
     }
-    return i < end && (word(tokens, i, SELECT) || word(tokens, i, "WITH"));
+    return i < end && opensQuery(tokens, i, end) && (i == from || !joins(tokens, from, end));
+  }
+
+  // Whether the word at i opens a query: a SELECT, a WITH, or a VALUES before its first row, as
+  // PostgreSQL's (…) and MySQL's ROW(…) are, where a column named values is none.
+  private static boolean opensQuery(List<Token> tokens, int i, int end) {
+    if (word(tokens, i, SELECT) || word(tokens, i, "WITH")) {
+      return true;
+    }
+    return word(tokens, i, VALUES)
+        && i + 1 < end
+        && (tokens.get(i + 1).kind() == Kind.OPEN || word(tokens, i + 1, "ROW"));
+  }
+
+  // Whether the parenthesized query at from goes on after its close with more than the close of its
+  // group, a set operation or what orders and limits it: a join.
+  private static boolean joins(List<Token> tokens, int from, int end) {
+    int after = skipParens(tokens, from, end);
+    if (after >= end) {
+      return false;
+    }
+    var next = tokens.get(after);
+    return !next.text().equals(")") && !QUERY_GOES_ON.contains(next.upper());
   }
 
   // A SELECT list's item: a column's name, or a star with its qualifier, null for a bare one.

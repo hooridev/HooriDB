@@ -1155,6 +1155,7 @@ class ConsoleEditorTest {
     for (var marked : List.of(
         "SELECT o.customer_|id FROM orders AS o(customer_id, buyer_id)",
         "SELECT orders.i|d FROM (SELECT 1 AS id) orders",
+        "SELECT orders.i|d FROM (VALUES (1)) AS orders(id)",
         "SELECT order|s.id FROM (SELECT 1 AS id) orders",
         "SELECT ord|ers FROM (SELECT 1 AS orders) d",
         "WITH orders AS (SELECT 1 AS id) SELECT |o.id FROM orders AS o(id)",

@@ -4,6 +4,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Names;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.time.OffsetDateTime;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -166,7 +167,11 @@ public final class Export {
     }
   }
 
-  /** SQL {@code INSERT INTO} statements for each row, into {@code target} as SQL names it. */
+  /**
+   * SQL {@code INSERT INTO} statements for each row, into {@code target} as SQL names it. A moment
+   * is written as the provider's server reads it back in any session, not as {@code format} shows
+   * it, where a provider is given.
+   */
   public static String sqlInserts(
       String target,
       Provider provider,
@@ -177,6 +182,7 @@ public final class Export {
         .map(c -> provider == null ? c : Names.quoted(c, provider))
         .collect(java.util.stream.Collectors.joining(", "));
     boolean escapeBackslash = provider != null && provider.dialect().syntax().backslashEscapes();
+    var literals = provider == null ? null : provider.dialect().rows();
     var sb = new StringBuilder();
     for (int r = 0; r < rows.size(); r++) {
       if (r > 0) {
@@ -189,7 +195,7 @@ public final class Export {
           sb.append(", ");
         }
         Object val = c < row.size() ? row.get(c) : null;
-        sb.append(sqlValue(val, format, escapeBackslash));
+        sb.append(sqlValue(val, format, escapeBackslash, literals));
       }
       sb.append(");");
     }
@@ -197,9 +203,11 @@ public final class Export {
   }
 
   private static String sqlValue(
-      Object val, Function<Object, String> format, boolean escapeBackslash) {
+      Object val, Function<Object, String> format, boolean escapeBackslash, RowsDialect literals) {
     return switch (val) {
       case null -> "NULL";
+      // Not the grid's text, in a zone of its own and with an offset the server may not read.
+      case OffsetDateTime moment when literals != null -> literals.copiedLiteral(moment);
       case Boolean b -> b ? "TRUE" : "FALSE";
       // Infinity and NaN are no SQL numbers; PostgreSQL takes them as quoted text.
       case Double d when !Double.isFinite(d) -> "'" + d + "'";

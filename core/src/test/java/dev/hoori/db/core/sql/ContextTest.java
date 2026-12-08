@@ -492,13 +492,11 @@ class ContextTest {
     // A subquery that is no FROM item still sees the derived table around it.
     var where = at("SELECT * FROM (SELECT 1 AS a) d WHERE EXISTS (SELECT d.|)", POSTGRESQL);
     assertEquals(List.of(derived("d", null)), where.tables());
-    // Parentheses around a join group are no body of their own: its derived tables stay.
+    // Parentheses around a join group are no body of their own: what is beside the group stays.
     var group = at(
-        "SELECT * FROM ((SELECT 1 AS id) v CROSS JOIN LATERAL (SELECT v.|id AS n) q) v",
+        "SELECT * FROM (SELECT 1 AS id) v CROSS JOIN (orders o CROSS JOIN LATERAL (SELECT v.|) q)",
         POSTGRESQL);
-    assertEquals(
-        List.of("id"),
-        group.virtual(derived("v", null), String::equals).orElseThrow().columns());
+    assertEquals(List.of(derived("v", null)), group.tables());
     // Only the caret's arm of the outer scope is read.
     var arm = at(
         "SELECT * FROM (SELECT 1 AS id) v, LATERAL (SELECT * FROM (SELECT 2 AS bogus) v"
@@ -508,6 +506,51 @@ class ContextTest {
     assertEquals(
         List.of("id"),
         arm.virtual(derived("v", null), String::equals).orElseThrow().columns());
+    // A group of queries is the body too, and so is a VALUES list.
+    var queries = at("SELECT * FROM ((SELECT 1 AS a) UNION (SELECT d.|)) d", POSTGRESQL);
+    assertTrue(queries.tables().isEmpty(), queries.tables().toString());
+    var values =
+        at("SELECT * FROM orders o CROSS JOIN LATERAL (VALUES (i|d)) AS v(id)", POSTGRESQL);
+    assertEquals(List.of(ref(null, "orders", "o")), values.tables());
+  }
+
+  @Test
+  void aValuesListInFromIsADerivedTableOfItsListsNames() {
+    var sql = "SELECT orders.id FROM (VALUES (1, 'a')) AS orders(id, name)";
+    var symbol = Context.symbol(sql, POSTGRESQL, sql.indexOf("id")).orElseThrow();
+    assertEquals(List.of(derived("orders", null)), symbol.tables());
+    assertEquals(
+        List.of("id", "name"),
+        symbol.virtual(symbol.tables().getFirst(), String::equals).orElseThrow().columns());
+    // MySQL's VALUES lists its rows by ROW.
+    var rows = at("SELECT t.| FROM (VALUES ROW(1, 2), ROW(3, 4)) AS t(a, b)", MYSQL);
+    assertEquals(List.of(derived("t", null)), rows.tables());
+    assertEquals(
+        List.of("a", "b"),
+        rows.virtual(rows.tables().getFirst(), String::equals).orElseThrow().columns());
+    // An INSERT's VALUES is no derived table, nor is a column named values.
+    assertEquals(
+        List.of(ref(null, "orders", null)),
+        Context.tables("INSERT INTO orders (id) VALUES (1)", POSTGRESQL));
+    var column = at("INSERT INTO orders (values, |id) VALUES (1, 2)", POSTGRESQL);
+    assertEquals(Clause.INSERT_COLUMNS, column.clause());
+    assertTrue(column.usedColumns().contains("values"), column.usedColumns().toString());
+    // A group that joins a parenthesized query to a table is a join, whose table is the scope's.
+    for (var first : List.of("(VALUES (1)) AS v(n)", "(SELECT 1) AS v")) {
+      var grouped = at("SELECT o.| FROM (" + first + " CROSS JOIN orders AS o)", POSTGRESQL);
+      assertTrue(
+          grouped.tables().contains(ref(null, "orders", "o")), grouped.tables().toString());
+    }
+    // A group of queries, or of one query with its order, is still a query.
+    assertEquals(
+        List.of(derived("d", null)),
+        at("SELECT d.| FROM ((SELECT 1 AS a) UNION (SELECT 2)) d", POSTGRESQL).tables());
+    assertEquals(
+        List.of(derived("d", null)),
+        at("SELECT d.| FROM ((VALUES (1)) ORDER BY 1) AS d(a)", POSTGRESQL).tables());
+    assertEquals(
+        List.of(derived("d", null)),
+        at("SELECT d.| FROM ((SELECT id FROM orders) FOR UPDATE) d", POSTGRESQL).tables());
   }
 
   @Test
