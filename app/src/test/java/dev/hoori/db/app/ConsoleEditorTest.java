@@ -1555,7 +1555,14 @@ class ConsoleEditorTest {
     // A star among a call's arguments is one value: no expansion.
     assertEquals(
         List.of(), expansions(app, "SELECT json_build_object('order', o.*) FROM orders o", "o.*"));
-    // After DISTINCT ON (…), in a subquery and in a CTE's body, over the tables of its own query.
+    assertEquals(
+        List.of(), expansions(app, "SELECT count(DISTINCT o.*) FROM orders o", "DISTINCT o.*"));
+    // Nor is one after a name or a string, which it multiplies.
+    assertEquals(
+        List.of(),
+        expansions(app, "SELECT DISTINCT ON (id) \"total\" * 2 FROM orders", "\"total\" *"));
+    // After DISTINCT ON (…), in a subquery, a CTE's body and an arm of a UNION, over the tables
+    // of its own query.
     assertExpands(
         app,
         "SELECT DISTINCT ON (id) * FROM orders",
@@ -1572,6 +1579,11 @@ class ConsoleEditorTest {
         "WITH x AS (SELECT * FROM orders) SELECT * FROM x",
         "(SELECT *",
         "WITH x AS (SELECT id, customer_id, placed_at, total FROM orders) SELECT * FROM x");
+    assertExpands(
+        app,
+        "SELECT * FROM orders UNION ALL SELECT * FROM customers",
+        "SELECT *",
+        "SELECT id, customer_id, placed_at, total FROM orders UNION ALL SELECT * FROM customers");
     // A later CTE's star over a CTE named like a table takes the CTE's columns.
     assertExpands(
         app,

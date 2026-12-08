@@ -267,6 +267,17 @@ class JoinCompletionTest {
             + "snap cte-with\n");
     var with = options(console.c.tree("cte-with"));
     assertEquals("oi.order_id = o.id", with.getFirst(), with.toString());
+
+    // A table that a CTE of its name would take the place of goes in with its schema.
+    console.c.run(
+        app,
+        "key Escape\nkey A control\nkey Delete\n"
+            + type("WITH orders AS (SELECT 1 AS n) SELECT * FROM order_items oi JOIN ")
+            + READ
+            + "snap cte-shadows\n");
+    var shadows = options(console.c.tree("cte-shadows"));
+    assertTrue(shadows.contains("public.orders o ON o.id = oi.order_id"), shadows.toString());
+    assertFalse(shadows.contains("orders o ON o.id = oi.order_id"), shadows.toString());
   }
 
   @Test

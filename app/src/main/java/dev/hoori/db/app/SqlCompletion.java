@@ -272,13 +272,17 @@ record SqlCompletion() implements Suggestions.Strategy {
     return qStart < qEnd ? qStart : pos - 1;
   }
 
-  /** The text with its comments, strings and quoted names turned into white space. */
+  /**
+   * The text with its comments turned into white space, and its strings and quoted names into
+   * a value that holds no parentheses.
+   */
   private static String codeOnly(String text, Provider provider) {
     var code = new StringBuilder(text);
     for (var piece : Statements.pieces(text, provider)) {
+      char fill = piece.kind() == Statements.Piece.Kind.COMMENT ? ' ' : 'x';
       if (piece.kind() != Statements.Piece.Kind.CODE) {
         for (int i = piece.start(); i < piece.end(); i++) {
-          code.setCharAt(i, ' ');
+          code.setCharAt(i, fill);
         }
       }
     }
@@ -286,8 +290,8 @@ record SqlCompletion() implements Suggestions.Strategy {
   }
 
   // Only a projection's star: after SELECT, DISTINCT, DISTINCT ON (…), ALL or a comma of a
-  // SELECT's own list, not count(*), a product or an argument of a call, which would turn one
-  // value into several; comments, strings and quoted names before it count as white space.
+  // SELECT's own list, not count(*), a product or an argument of a call, as count(DISTINCT o.*),
+  // which would turn one value into several; comments before it count as white space.
   private static boolean startsProjectionItem(String code) {
     int before = code.length();
     while (before > 0 && Character.isWhitespace(code.charAt(before - 1))) {
@@ -297,22 +301,25 @@ record SqlCompletion() implements Suggestions.Strategy {
       return false;
     }
     char last = code.charAt(before - 1);
+    int start = before - 1; // of what the star follows
+    boolean follows;
     if (last == ',') {
-      int open = unclosed(code, before - 1);
-      return open < 0 || QUERY.matcher(code).region(open + 1, before - 1).lookingAt();
+      follows = true;
+    } else if (last == ')') {
+      start = unclosed(code, before - 1);
+      follows = start >= 0 && DISTINCT_ON.matcher(code.substring(0, start)).find();
+    } else {
+      while (start >= 0 && Character.isLetter(code.charAt(start))) {
+        start--;
+      }
+      start++;
+      var previous = code.substring(start, before);
+      follows = previous.equalsIgnoreCase("SELECT")
+          || previous.equalsIgnoreCase("DISTINCT")
+          || previous.equalsIgnoreCase("ALL");
     }
-    if (last == ')') {
-      int open = unclosed(code, before - 1);
-      return open >= 0 && DISTINCT_ON.matcher(code.substring(0, open)).find();
-    }
-    int word = before;
-    while (word > 0 && Character.isLetter(code.charAt(word - 1))) {
-      word--;
-    }
-    var previous = code.substring(word, before);
-    return previous.equalsIgnoreCase("SELECT")
-        || previous.equalsIgnoreCase("DISTINCT")
-        || previous.equalsIgnoreCase("ALL");
+    int open = follows ? unclosed(code, start) : -1;
+    return follows && (open < 0 || QUERY.matcher(code).region(open + 1, before).lookingAt());
   }
 
   // The innermost parenthesis before end that is not closed before it, or -1.
@@ -382,7 +389,13 @@ record SqlCompletion() implements Suggestions.Strategy {
   private static boolean expandable(
       Suggestions.Known known, Context context, Context.Reference ref) {
     var virtual = findVirtual(known, context, ref);
-    if (virtual == null || virtual.wildcards().isEmpty()) {
+    if (virtual == null) {
+      return true;
+    }
+    if (!virtual.ordered()) {
+      return false;
+    }
+    if (virtual.wildcards().isEmpty()) {
       return true;
     }
     if (!virtual.columns().isEmpty()) {
@@ -559,6 +572,7 @@ record SqlCompletion() implements Suggestions.Strategy {
       for (var key : ForeignKeys.outgoing(table, keys)) {
         addJoin(
             known,
+            context,
             used,
             aliased,
             source,
@@ -568,6 +582,7 @@ record SqlCompletion() implements Suggestions.Strategy {
       for (var key : ForeignKeys.incoming(table, keys)) {
         addJoin(
             known,
+            context,
             used,
             aliased,
             source,
@@ -579,6 +594,7 @@ record SqlCompletion() implements Suggestions.Strategy {
 
   private static void addJoin(
       Suggestions.Known known,
+      Context context,
       List<Context.Reference> used,
       boolean aliased,
       Side source,
@@ -588,7 +604,10 @@ record SqlCompletion() implements Suggestions.Strategy {
       return;
     }
     var provider = known.provider;
-    var tableRef = tableName(link.other(), known);
+    // A CTE of the table's name would take its place, so it goes in with its schema.
+    boolean shadowed = context.virtuals().stream()
+        .anyMatch(v -> !v.derived() && known.same(v.name(), link.other().name()));
+    var tableRef = tableName(link.other(), known, shadowed);
     boolean needsAlias = aliased || alreadyUnaliased(used, known, link.other());
     String tableClause;
     String newQual;
@@ -720,12 +739,12 @@ record SqlCompletion() implements Suggestions.Strategy {
   }
 
   /**
-   * How a joined table is written: as it is where its name alone finds it, else with its schema,
-   * or on a server without schemas its database.
+   * How a joined table is written: as it is where its name alone finds it and no CTE of the
+   * statement takes its place, else with its schema, or on a server without schemas its database.
    */
-  private static String tableName(Table other, Suggestions.Known known) {
+  private static String tableName(Table other, Suggestions.Known known, boolean shadowed) {
     var name = Names.quoted(other.name(), known.provider);
-    return other.equals(known.table(null, other.name()))
+    return !shadowed && other.equals(known.table(null, other.name()))
         ? name
         : Names.quoted(other.container().name(), known.provider) + "." + name;
   }

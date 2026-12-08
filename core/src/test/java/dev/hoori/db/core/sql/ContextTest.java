@@ -197,7 +197,7 @@ class ContextTest {
     assertEquals(List.of("o"), cte.path());
     assertEquals(List.of(ref(null, "orders", "o")), cte.tables());
     assertEquals(
-        List.of(new Context.Virtual("orders", List.of("cte_only"), List.of(), false)),
+        List.of(new Context.Virtual("orders", List.of("cte_only"), List.of(), false, true)),
         cte.virtuals());
 
     // An outer query ignores inner subquery aliases, while a subquery sees its own and outer
@@ -219,7 +219,7 @@ class ContextTest {
     assertEquals(Asked.MEMBER, derived.asked());
     assertEquals(List.of("s"), derived.path());
     assertEquals(
-        List.of(new Context.Virtual("s", List.of("id", "rev"), List.of(), true)),
+        List.of(new Context.Virtual("s", List.of("id", "rev"), List.of(), true, true)),
         derived.virtuals());
 
     // CTEs with SELECT * retain wildcard references to their source tables.
@@ -227,15 +227,15 @@ class ContextTest {
         "WITH recent AS (SELECT * FROM orders WHERE total > 10) SELECT r.| FROM recent r",
         POSTGRESQL);
     assertEquals(
-        List.of(
-            new Context.Virtual("recent", List.of(), List.of(ref(null, "orders", null)), false)),
+        List.of(new Context.Virtual(
+            "recent", List.of(), List.of(ref(null, "orders", null)), false, true)),
         wildcardCte.virtuals());
 
     // Explicit CTE column lists override SELECT projection names.
     var explicitCols =
         at("WITH totals(cid, amt) AS (SELECT 1, 2) SELECT t.| FROM totals t", POSTGRESQL);
     assertEquals(
-        List.of(new Context.Virtual("totals", List.of("cid", "amt"), List.of(), false)),
+        List.of(new Context.Virtual("totals", List.of("cid", "amt"), List.of(), false, true)),
         explicitCols.virtuals());
   }
 
@@ -248,20 +248,60 @@ class ContextTest {
             + " SELECT l.| FROM later l",
         POSTGRESQL);
     assertEquals(
-        new Context.Virtual("later", List.of("extra", "cte_only"), List.of(), false),
+        new Context.Virtual("later", List.of("extra", "cte_only"), List.of(), false, true),
         later.virtuals().getFirst());
     assertEquals(
-        List.of(
-            new Context.Virtual("orders", List.of(), List.of(ref(null, "orders", null)), false)),
+        List.of(new Context.Virtual(
+            "orders", List.of(), List.of(ref(null, "orders", null)), false, true)),
         at("WITH orders AS (SELECT * FROM orders) SELECT o.| FROM orders o", POSTGRESQL)
             .virtuals());
     // Only a UNION's first arm names its columns.
     assertEquals(
-        List.of(new Context.Virtual("x", List.of(), List.of(ref(null, "a", null)), false)),
+        List.of(new Context.Virtual("x", List.of(), List.of(ref(null, "a", null)), false, true)),
         at("WITH x AS (SELECT * FROM a UNION ALL SELECT * FROM b) SELECT x.| FROM x", POSTGRESQL)
             .virtuals());
 
-    // A bare star in a subquery or a CTE's body takes the tables of its own query alone.
+    // A star over a join's merged columns, or a list with an item of no name or two of one name,
+    // does not give the columns in their order.
+    assertEquals(
+        false,
+        at(
+                "WITH a(total, id) AS (SELECT 1, 2), b(id) AS (SELECT 2),"
+                    + " x AS (SELECT * FROM a JOIN b USING (id)) SELECT x.| FROM x",
+                POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .ordered());
+    var unnamed = at("WITH x AS (SELECT 1 + 1, 2 AS id) SELECT x.| FROM x", POSTGRESQL);
+    assertEquals(
+        new Context.Virtual("x", List.of("id"), List.of(), false, false),
+        unnamed.virtuals().getFirst());
+    // A CTE's body sees the CTEs of its own WITH first, and a recursive one its first arm's.
+    assertEquals(
+        List.of("new_id"),
+        at(
+                "WITH x(old_id) AS (SELECT 1), y AS (WITH x(new_id) AS (SELECT 2) SELECT * FROM x)"
+                    + " SELECT y.| FROM y",
+                POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .columns());
+    var recursive = at(
+        "WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT r.| + 1 FROM r) SELECT * FROM r",
+        POSTGRESQL);
+    assertEquals(
+        List.of("n"),
+        recursive.virtual(ref(null, "r", null), String::equals).orElseThrow().columns());
+
+    // A bare star in a subquery, a CTE's body or an arm of a UNION takes the tables of its own
+    // query alone.
+    assertEquals(
+        List.of(ref(null, "a", null)),
+        at("WITH x AS (SELECT *| FROM a UNION ALL SELECT * FROM b) SELECT * FROM x", POSTGRESQL)
+            .own());
+    assertEquals(
+        List.of(ref(null, "b", null)),
+        at("SELECT * FROM a UNION SELECT *| FROM b", POSTGRESQL).own());
     var sub = at("SELECT * FROM orders o WHERE EXISTS (SELECT *| FROM items i)", POSTGRESQL);
     assertEquals(List.of(ref(null, "items", "i"), ref(null, "orders", "o")), sub.tables());
     assertEquals(List.of(ref(null, "items", "i")), sub.own());
@@ -591,7 +631,7 @@ class ContextTest {
                 MYSQL)
             .selectAliases());
     assertEquals(
-        List.of(new Context.Virtual("x", List.of("second_total"), List.of(), false)),
+        List.of(new Context.Virtual("x", List.of("second_total"), List.of(), false, true)),
         at(
                 "WITH x AS (SELECT NTH_VALUE(total, 2) FROM FIRST OVER (ORDER BY id) AS"
                     + " second_total FROM orders) SELECT * FROM x WHERE |",
