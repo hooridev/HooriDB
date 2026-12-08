@@ -576,6 +576,8 @@ class ScriptTest {
         "db.runCommand({ insert: 'big', documents: [{ x: 1 }] })",
         "db.big.aggregate([{ $match: {} }, { $out: 'copy' }])",
         "db.big.aggregate([{ $merge: { into: 'copy' } }])",
+        "db.runCommand({ getMore: NumberLong(1), collection: 'big' })",
+        "use other",
         "db.big.find({ x: { $gt: ")) {
       var parsed = Script.Parsed.of(write);
       assertFalse(parsed.reads(), write);

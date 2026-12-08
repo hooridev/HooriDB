@@ -2802,7 +2802,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     if (lane == null) {
       return false;
     }
-    if (work() != null && writes() || probe != null) {
+    // A read of the shell's, also one read whole, holds no transaction.
+    boolean shellRead = plain && parsed != null;
+    if (work() != null && writes() && !shellRead || probe != null) {
       return true;
     }
     return switch (transaction) {
