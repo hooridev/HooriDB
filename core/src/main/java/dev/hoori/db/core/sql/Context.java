@@ -632,7 +632,7 @@ public record Context(
         scan.parenthesized,
         List.copyOf(virtuals),
         scan.joinOn,
-        anonymous(tokens, reserved, queryStart, end));
+        unnamed(tokens, reserved, queryStart, end, cursor));
   }
 
   // What a CTE's body sees: the CTEs before it, and itself where they are recursive, with the
@@ -652,6 +652,12 @@ public record Context(
     if (cursor < start || !setOperation(tokens, start, end)) {
       return all;
     }
+    var arm = arm(tokens, start, end, cursor);
+    return scan(tokens, reserved, null, arm[0], arm[1], -1, -1);
+  }
+
+  // Where the arm of a UNION, EXCEPT or INTERSECT that the cursor is in begins and ends.
+  private static int[] arm(List<Token> tokens, int start, int end, int cursor) {
     int from = start;
     int to = end;
     int depth = 0;
@@ -665,7 +671,7 @@ public record Context(
       }
       depth = Math.max(0, depth + nesting(tokens.get(k)));
     }
-    return scan(tokens, reserved, null, from, to, -1, -1);
+    return new int[] {from, to};
   }
 
   // Parses "WITH [RECURSIVE] name [(col, …)] AS [[NOT] MATERIALIZED] (body), …" starting at start.
@@ -881,18 +887,31 @@ public record Context(
     return ref.alias() != null ? ref.alias() : ref.name();
   }
 
-  // Whether a FROM item of the query from start to end is a subquery without an alias.
+  // Whether the arm the cursor is in of the query from start to end reads a subquery without an
+  // alias.
+  private static boolean unnamed(
+      List<Token> tokens, Set<String> reserved, int start, int end, int cursor) {
+    var arm = arm(tokens, start, end, cursor);
+    return anonymous(tokens, reserved, arm[0], arm[1]);
+  }
+
+  // Whether a FROM item of the query from start to end, or of a parenthesized join in it, is a
+  // subquery without an alias.
   private static boolean anonymous(List<Token> tokens, Set<String> reserved, int start, int end) {
     int depth = 0;
     boolean inFrom = false;
+    boolean item = false; // whether a FROM item begins after the token before
     int i = start;
     while (i < end) {
       if (opensSubquery(tokens, i, end)) {
         i = skipParens(tokens, i, end);
+        item = false;
       } else {
         depth = Math.max(0, depth + nesting(tokens.get(i)));
         inFrom = inFrom(tokens, reserved, i, depth, inFrom);
-        if (startsItem(tokens, i, depth, inFrom) && unaliased(tokens, reserved, i + 1, end)) {
+        boolean group = item && tokens.get(i).kind() == Kind.OPEN;
+        item = group || startsItem(tokens, i, depth, inFrom);
+        if (item && unaliased(tokens, reserved, i + 1, end)) {
           return true;
         }
         i++;
@@ -1033,7 +1052,8 @@ public record Context(
             == before + source.columns().size() + source.wildcards().size();
   }
 
-  // Adds what a star over the table or CTE gives, and whether that keeps the order.
+  // Adds what a star over the table or CTE gives, and whether that keeps the order: not where the
+  // CTE renames its table's first columns, as for a derived source.
   private static boolean starred(
       Reference ref, Ctes visible, Set<String> columns, Set<Reference> wildcards) {
     var cte = ref.schema() == null ? visible.latest(ref.name()) : null;
@@ -1042,7 +1062,7 @@ public record Context(
     int before = columns.size() + wildcards.size();
     columns.addAll(columnsOf);
     wildcards.addAll(tables);
-    return (cte == null || cte.ordered())
+    return (cte == null || cte.ordered() && cte.renames() == 0)
         && columns.size() + wildcards.size() == before + columnsOf.size() + tables.size();
   }
 

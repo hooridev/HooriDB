@@ -450,11 +450,29 @@ class ContextTest {
         at("SELECT *| FROM orders CROSS JOIN (SELECT 2 AS b) d", POSTGRESQL).unnamed());
     assertFalse(at("SELECT * FROM (SELECT *| FROM orders) d CROSS JOIN (SELECT 2 AS b)", POSTGRESQL)
         .unnamed());
+    // Also first in a parenthesized join, but not in another arm of a UNION.
+    assertTrue(at(
+            "SELECT *| FROM orders o CROSS JOIN (LATERAL (SELECT 2 AS b) JOIN orders i ON TRUE)",
+            POSTGRESQL)
+        .unnamed());
+    assertFalse(
+        at("SELECT *| FROM orders UNION ALL SELECT * FROM (SELECT * FROM orders)", POSTGRESQL)
+            .unnamed());
     // A star beside other items keeps the first columns its source renames, in no order.
     assertEquals(
         new Context.Virtual(
             "x", List.of("k", "order_no"), List.of(ref(null, "orders", null)), false, false, 1),
         at("WITH x AS (SELECT 1 AS k, * FROM orders AS o(order_no)) SELECT x.| FROM x", POSTGRESQL)
+            .virtuals()
+            .getFirst());
+    // So does one over a CTE that renames them.
+    assertEquals(
+        new Context.Virtual(
+            "x", List.of("n", "k"), List.of(ref(null, "orders", null)), false, false, 1),
+        at(
+                "WITH base AS (SELECT * FROM orders AS r(n)), x AS (SELECT *, 1 AS k FROM base)"
+                    + " SELECT x.| FROM x",
+                POSTGRESQL)
             .virtuals()
             .getFirst());
   }
