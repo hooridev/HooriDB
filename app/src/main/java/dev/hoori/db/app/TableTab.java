@@ -1632,21 +1632,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     // What the rows rest on keeps half the footer, so the texts at its end give way first; a
     // longer status, such as an estimate, is still cut and leaves the paging inside the card.
     rowsStatus.style().minWidth = Len.percent(0.5f);
-    // The edit actions on a line of their own while there is something to commit: the status line
-    // has no room for them beside the paging.
-    boolean bar = edits.changes != null && (edits.changes.count() > 0 || edits.writing != null);
-    var edited = bar ? new ArrayList<El>() : null;
+    var edited = ResultEdits.barShown(edits) ? new ArrayList<El>() : null;
     var footer = footer(s, ofDocuments, presented, edited);
-    if (bar) {
-      content
-          .child(Divider.divider())
-          .child(row()
-              .key("edit-bar")
-              .padding(t.space().s(), t.space().xl())
-              .gap(t.space().s())
-              .align(Style.Align.CENTER)
-              .shrink(0)
-              .children(edited.toArray(El[]::new)));
+    if (edited != null) {
+      ResultEdits.addBar(content, edited);
     }
     return content.child(Card.footer(rowsStatus, footer.toArray(El[]::new)));
   }

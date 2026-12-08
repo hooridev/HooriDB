@@ -16,6 +16,7 @@ import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Dialog;
+import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.GridChanges;
 import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
@@ -1367,6 +1368,28 @@ final class ResultEdits {
                     .text(edits.writeProblem.text())
                     .onClose(() -> edits.writeProblem = null))
             .key("write-problem"));
+  }
+
+  /**
+   * Whether a grid's edit actions take a line of their own: while there is something to commit,
+   * as a status line has no room for them beside its texts.
+   */
+  static boolean barShown(ResultEdits edits) {
+    return edits.changes != null && (edits.changes.count() > 0 || edits.writing != null);
+  }
+
+  /** Adds the edit actions to {@code content} on their line, above its footer. */
+  static void addBar(El content, List<El> actions) {
+    Theme t = Theme.CURRENT.get();
+    content
+        .child(Divider.divider())
+        .child(row()
+            .key("edit-bar")
+            .padding(t.space().s(), t.space().xl())
+            .gap(t.space().s())
+            .align(Style.Align.CENTER)
+            .shrink(0)
+            .children(actions.toArray(El[]::new)));
   }
 
   /**
