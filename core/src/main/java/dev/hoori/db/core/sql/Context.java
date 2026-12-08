@@ -389,7 +389,9 @@ public record Context(
   /**
    * The identifier at the character {@code offset} in the statement, or empty where the offset
    * lies outside an identifier (such as in whitespace, punctuation, a number, a comment or a
-   * string).
+   * string) or in a word that is a keyword where it stands, though the server does not reserve it:
+   * the field of {@code EXTRACT(YEAR FROM d)} and the {@code FIRST} of {@code NTH_VALUE(…) FROM
+   * FIRST}.
    */
   public static Optional<Symbol> symbol(String statement, Provider provider, int offset) {
     if (offset < 0 || offset >= statement.length()) {
@@ -403,7 +405,8 @@ public record Context(
     }
     var token = tokens.get(index);
     if (!token.name()
-        || token.kind() == Kind.WORD && Character.isDigit(token.text().charAt(0))) {
+        || token.kind() == Kind.WORD && Character.isDigit(token.text().charAt(0))
+        || keyword(tokens, index)) {
       return Optional.empty();
     }
     var tableTokens = new HashSet<Integer>();
@@ -1023,8 +1026,19 @@ public record Context(
     return !distinct && fromCall(tokens, i) < 0 && !afterNthValue(tokens, i);
   }
 
+  // Whether the name at i is a keyword where it stands: the field of EXTRACT(YEAR FROM d), quoted
+  // too as PostgreSQL takes it, or the FIRST or LAST after the FROM of NTH_VALUE(…) FROM FIRST.
+  private static boolean keyword(List<Token> tokens, int i) {
+    boolean field = word(tokens, i - 2, "EXTRACT")
+        && tokens.get(i - 1).kind() == Kind.OPEN
+        && word(tokens, i + 1, "FROM");
+    boolean end = word(tokens, i, "FIRST") || word(tokens, i, "LAST");
+    return field || end && word(tokens, i - 1, "FROM") && afterNthValue(tokens, i - 1);
+  }
+
   // Whether the FROM at i follows the closing parenthesis of an NTH_VALUE call: its FROM FIRST or
-  // FROM LAST, as no table can follow the call, which an OVER must.
+  // FROM LAST, as no table can follow the call, which an OVER must; a function of a schema's that
+  // is named so, as app.nth_value(…), is no such call.
   private static boolean afterNthValue(List<Token> tokens, int i) {
     if (i == 0 || !tokens.get(i - 1).text().equals(")")) {
       return false;
@@ -1033,7 +1047,8 @@ public record Context(
     for (int k = i - 1; k >= 0; k--) {
       depth += nesting(tokens.get(k));
       if (depth == 0) {
-        return word(tokens, k - 1, "NTH_VALUE");
+        return word(tokens, k - 1, "NTH_VALUE")
+            && (k < 2 || !tokens.get(k - 2).text().equals("."));
       }
     }
     return false;
