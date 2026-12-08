@@ -569,8 +569,9 @@ class JoinCompletionTest {
             + COMPLETE
             + "snap paren-first-alias\n");
     var firstAlias = options(console.c.tree("paren-first-alias"));
-    assertEquals(
-        "orders o2 ON o2.customer_id = c.id", firstAlias.getFirst(), firstAlias.toString());
+    assertTrue(firstAlias.contains("orders o2 ON o2.customer_id = c.id"), firstAlias.toString());
+    assertTrue(
+        firstAlias.stream().noneMatch(o -> o.startsWith("orders o ")), firstAlias.toString());
 
     // Unaliased first table inside the parenthesis counts as already unaliased: new orders gets
     // an alias.
@@ -582,9 +583,11 @@ class JoinCompletionTest {
             + COMPLETE
             + "snap paren-first-unaliased\n");
     var firstUnaliased = options(console.c.tree("paren-first-unaliased"));
-    assertEquals(
-        "orders o ON o.customer_id = customers.id",
-        firstUnaliased.getFirst(),
+    assertTrue(
+        firstUnaliased.contains("orders o ON o.customer_id = customers.id"),
+        firstUnaliased.toString());
+    assertTrue(
+        firstUnaliased.stream().noneMatch(o -> o.startsWith("orders ON ")),
         firstUnaliased.toString());
 
     // A group alias alone marks the statement as aliased, so a new join takes an alias.

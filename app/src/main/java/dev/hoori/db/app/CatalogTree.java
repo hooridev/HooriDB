@@ -33,6 +33,7 @@ import dev.hoori.db.core.query.QueryException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -99,6 +100,11 @@ final class CatalogTree {
 
   CatalogTree(Servers servers) {
     this.servers = servers;
+  }
+
+  /** The drivers the tree asks for, one per kind of connection, as the taskbar shows them. */
+  Collection<Fetch> fetches() {
+    return fetches.values();
   }
 
   /** Whether the connection is connected or connecting. */
@@ -902,9 +908,16 @@ final class CatalogTree {
     return first(live, database) ? live.lane : further(s, live, database);
   }
 
-  /** That lane where it is open already, else null. */
+  /**
+   * That lane where it is open or opening, else null, also where its opening failed: a lookup then
+   * asks the tree, which opens it anew.
+   */
   private static Lane laneOf(Live live, String database) {
-    return first(live, database) ? live.lane : live.lanes.get(database);
+    if (first(live, database)) {
+      return live.lane;
+    }
+    var lane = live.lanes.get(database);
+    return lane == null || lane.broken() ? null : lane;
   }
 
   // Whether the first connection reads the database's content.

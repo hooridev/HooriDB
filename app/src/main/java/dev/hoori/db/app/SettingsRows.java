@@ -405,6 +405,15 @@ final class SettingsRows {
         Settings::withTimeZone,
         SettingsRows::timeZoneRow);
     data.add(
+        "Show moments in",
+        "In the time zone above, or as the server gave them; the tooltip shows the other",
+        List.of("time", "zone", "moments", "database", "local", "offset", "tooltip"),
+        Settings::momentTime,
+        Settings::withMomentTime,
+        segmentedRow(
+            List.of(Settings.MomentTime.LOCAL, Settings.MomentTime.DATABASE),
+            m -> m == Settings.MomentTime.LOCAL ? "Local time" : "Database time"));
+    data.add(
         "Copy NULL as",
         "Text placed on the clipboard when copying a NULL cell",
         List.of("copy", NULL_KEYWORD, "clipboard", "empty", "backslash", "grid"),

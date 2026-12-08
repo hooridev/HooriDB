@@ -70,7 +70,8 @@ public final class TransactionControl {
     var readings = new ArrayList<>(Tokens.readings(provider));
     if (provider.dialect().syntax().doubleQuotedStrings()) {
       for (var reading : Tokens.readings(provider)) {
-        readings.add(new Tokens.Reading(reading.escapes(), reading.code(), true));
+        readings.add(
+            new Tokens.Reading(reading.escapes(), reading.code(), true, reading.brackets()));
       }
     }
     return readings;

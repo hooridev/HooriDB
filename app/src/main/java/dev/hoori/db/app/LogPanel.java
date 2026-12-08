@@ -42,7 +42,8 @@ import java.util.UUID;
  * The statement log at the bottom of the main window, below the workspace and the tabs: what
  * HooriDB sent, the newest last, as a console's Messages lists what ran, and the chosen entry's
  * statement whole, in its dialect's colors. It is collapsed until it is opened, from the status
- * line, the View menu or the palette.
+ * line, the View menu, the palette, or its divider at the bottom edge by a double press or a drag,
+ * and keeps its height while collapsed.
  */
 final class LogPanel {
 
@@ -52,6 +53,9 @@ final class LogPanel {
   /** The panel's height where it was never moved. */
   static final Split.Position SPLIT = Split.Position.second(220);
 
+  /** What a double press of its divider does: collapse it, or bring it back, at its height. */
+  private static final Split.Position COLLAPSE = SPLIT.collapse(Split.Part.SECOND);
+
   /** The detail split's share where it was never moved. */
   static final Split.Position DETAIL_SHARE = Split.Position.share(0.6f);
 
@@ -59,8 +63,7 @@ final class LogPanel {
   private static final List<Purpose> PARTS = List.of(Purpose.values());
   private static final List<LogFilter.Ended> ENDINGS = List.of(LogFilter.Ended.values());
 
-  boolean open;
-  Split.Position split = SPLIT;
+  Split.Position pane = COLLAPSE; // its height, collapsed while it is closed
   Split.Position detail = DETAIL_SHARE;
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.ROWS);
   final DataGrid.Find find = new DataGrid.Find();
@@ -83,31 +86,34 @@ final class LogPanel {
 
   /** Applies the open state, height and detail split kept from the last run. */
   void restore(UiState ui) {
-    if (ui.logOpen() != null) {
-      open = ui.logOpen();
-    }
-    if (ui.logHeight() != null) {
-      split = Split.Position.second(ui.logHeight());
-    }
+    var height = ui.logHeight() == null ? SPLIT : Split.Position.second(ui.logHeight());
+    pane = Boolean.TRUE.equals(ui.logOpen()) ? height : height.collapse(Split.Part.SECOND);
     if (ui.logDetail() != null) {
       detail = Split.Position.share(ui.logDetail());
     }
   }
 
-  /** Opens it, or closes it, and keeps the choice. */
-  void toggle(State s) {
-    open = !open;
-    s.keeping.uiState(s.keeping.uiState().withLogOpen(open));
+  /** Whether it is open, not collapsed. */
+  boolean open() {
+    return !pane.isCollapsed();
   }
 
+  /** Opens it, or closes it, at its height, and keeps the choice. */
+  void toggle(State s) {
+    resize(s, open() ? pane.collapse(Split.Part.SECOND) : pane.restore());
+  }
+
+  // Keeps whether it is open and its height, which collapsing it keeps.
   private void resize(State s, Split.Position position) {
-    if (position.equals(split)) {
+    if (position.equals(pane)) {
       return;
     }
-    split = position;
+    pane = position;
+    var ui = s.keeping.uiState().withLogOpen(open());
     if (position.kind() == Split.Position.Kind.SECOND) {
-      s.keeping.uiState(s.keeping.uiState().withLogHeight(position.value()));
+      ui = ui.withLogHeight(position.value());
     }
+    s.keeping.uiState(ui);
   }
 
   private void detail(State s, Split.Position position) {
@@ -120,20 +126,18 @@ final class LogPanel {
     }
   }
 
-  /** The workspace and the tabs, with the panel below them while it is open. */
+  /** The workspace and the tabs, with the panel below them, collapsed while it is closed. */
   El around(State s, El work) {
-    if (!open) {
-      return work;
-    }
     Theme t = Theme.CURRENT.get();
     return Split.split(
         Split.Direction.COLUMN,
-        split,
-        SPLIT,
+        pane,
+        COLLAPSE,
         p -> resize(s, p),
         work,
         8 * t.size().control(),
-        view(s).margin(t.space().m(), 0, 0, 0),
+        // A collapsed pane leaves the tree: nothing of it is built.
+        open() ? view(s).margin(t.space().m(), 0, 0, 0) : col(),
         4 * t.size().control());
   }
 
@@ -141,7 +145,7 @@ final class LogPanel {
   El toggle(State s, boolean modal) {
     return StatusBar.item(Symbol.TEXT_BULLET_LIST_LTR, TITLE, modal ? null : () -> toggle(s))
         .key("statement-log-toggle")
-        .expanded(open);
+        .expanded(open());
   }
 
   private El view(State s) {

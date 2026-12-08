@@ -8,6 +8,8 @@ import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Symbol;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.sql.Parameters;
+import dev.hoori.db.core.sql.Quoting;
 import dev.hoori.db.core.sql.Statement;
 import dev.hoori.db.core.sql.Statements;
 import java.time.Duration;
@@ -54,6 +56,11 @@ final class ConsoleEditor {
   private String sentFrom; // the text they were taken from
   // A text sent in place of one of those, as parameters or Explain rewrote it, to that one.
   private final Map<String, String> rewritten = new IdentityHashMap<>();
+  // How parameters were bound into such a text, to find the server's place in the one rewritten.
+  private final Map<String, Binding> bound = new IdentityHashMap<>();
+
+  private record Binding(Map<String, String> values, Quoting quoting) {}
+
   private final Map<String, Ran> outcomes = new HashMap<>(); // last outcome by exact statement text
   private Statements marked; // the statements scan markers were last built for, or null
   int markersBuilt; // how often statement markers were rebuilt, which a test counts
@@ -74,6 +81,7 @@ final class ConsoleEditor {
     clear();
     sent.clear();
     rewritten.clear();
+    bound.clear();
     sentFrom = text;
     var sql = new ArrayList<String>(statements.size());
     for (var at : statements) {
@@ -92,12 +100,22 @@ final class ConsoleEditor {
    * where they hold the password), and the caret goes there while the text has not changed.
    */
   void failed(String sql, Failure failure, Provider provider, String words) {
-    // A rewritten text's place is not one in the editor's.
-    Statement span = rewritten.containsKey(sql) ? null : sent.get(sql);
+    // A text that parameters rewrote has its place found in the one they were bound into; one
+    // rewritten otherwise has none in the editor's.
+    var binding = bound.get(sql);
+    var template = binding == null ? sql : rewritten.get(sql);
+    Statement span = binding == null && rewritten.containsKey(sql) ? null : sent.get(template);
     var place =
         span == null || provider == null ? null : failure.place(sql, provider).orElse(null);
     if (place == null) {
       return;
+    }
+    if (binding != null) {
+      var values = binding.values();
+      var quoting = binding.quoting();
+      place = new Failure.Place(
+          Parameters.unbound(template, provider, values, quoting, place.start(), false),
+          Parameters.unbound(template, provider, values, quoting, place.end(), true));
     }
     int from = span.start() + place.start();
     var error = new CodeEditor.Diagnostic(
@@ -108,12 +126,25 @@ final class ConsoleEditor {
     }
   }
 
-  /** {@code to} goes to the server in place of {@code from}, which {@link #sent} returned. */
-  String rewrite(String from, String to) {
+  /**
+   * {@code from}, which {@link #sent} returned, goes to the server with the parameters' values
+   * bound into it.
+   */
+  String bind(String from, Provider provider, Map<String, String> values, Quoting quoting) {
+    var to = Parameters.bind(from, provider, values, quoting);
     if (!to.equals(from)) {
-      rewritten.put(to, rewritten.getOrDefault(from, from));
+      rewritten.put(to, from);
+      bound.put(to, new Binding(Map.copyOf(values), quoting));
     }
     return to;
+  }
+
+  /**
+   * The statement as the editor has it, where parameters rewrote the one sent: what the console
+   * shows and keeps of it, never the values bound, which may be a password.
+   */
+  String template(String sql) {
+    return sql == null ? null : rewritten.getOrDefault(sql, sql);
   }
 
   /** Records a statement's outcome for its gutter marker, keyed by the exact sent SQL. */
@@ -167,7 +198,7 @@ final class ConsoleEditor {
       return;
     }
     var markers = new ArrayList<CodeEditor.Marker>(statements.size());
-    var folds = new ArrayList<El.Fold>();
+    var spans = new ArrayList<Lines>();
     int counted = 0; // lines are counted on from the statement before, which comes earlier
     int line = 0;
     for (var stmt : statements) {
@@ -177,13 +208,32 @@ final class ConsoleEditor {
       counted = Math.max(counted, stmt.start());
       int firstLine = line;
       int lastLine = firstLine + lines(tab.text, stmt.start(), stmt.end() - 1);
-      if (lastLine > firstLine) {
-        folds.add(new El.Fold(firstLine, lastLine));
-      }
+      spans.add(new Lines(firstLine, lastLine));
     }
     tab.editor.markup(STATEMENTS_LAYER, tab.text, markers);
-    tab.editor.foldRanges(folds);
+    tab.editor.foldRanges(folds(spans));
   }
+
+  /**
+   * The folds of the statements that span these lines, in order: each of more than one line, up to
+   * the line before its last where the next statement begins on that line, so that folding it
+   * does not hide that statement and its marker.
+   */
+  static List<El.Fold> folds(List<Lines> spans) {
+    var folds = new ArrayList<El.Fold>();
+    for (int k = 0; k < spans.size(); k++) {
+      var span = spans.get(k);
+      boolean shared = k + 1 < spans.size() && spans.get(k + 1).first() == span.last();
+      int last = shared ? span.last() - 1 : span.last();
+      if (last > span.first()) {
+        folds.add(new El.Fold(span.first(), last));
+      }
+    }
+    return folds;
+  }
+
+  /** The first and last line of a statement, from 0. */
+  record Lines(int first, int last) {}
 
   /** A statement's gutter marker: to run it, or its last outcome, to run it again. */
   private static CodeEditor.Marker marker(int start, Ran ran, Runnable runIt) {
@@ -199,11 +249,13 @@ final class ConsoleEditor {
   }
 
   /** The line breaks in {@code text} from {@code from} to before {@code to}. */
-  private static int lines(String text, int from, int to) {
+  // As the editor breaks lines: at a line feed, and at a carriage return without one after it.
+  static int lines(String text, int from, int to) {
     int line = 0;
     int limit = Math.min(to, text.length());
     for (int i = from; i < limit; i++) {
-      if (text.charAt(i) == '\n') {
+      char c = text.charAt(i);
+      if (c == '\n' || (c == '\r' && (i + 1 == text.length() || text.charAt(i + 1) != '\n'))) {
         line++;
       }
     }
@@ -227,6 +279,7 @@ final class ConsoleEditor {
     tab.editor.foldRanges(List.of());
     sent.clear();
     rewritten.clear();
+    bound.clear();
     sentFrom = null;
     outcomes.clear();
     marked = null;

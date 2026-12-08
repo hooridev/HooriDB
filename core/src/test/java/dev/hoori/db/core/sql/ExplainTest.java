@@ -295,6 +295,86 @@ class ExplainTest {
   }
 
   @Test
+  void parsesMySqlJsonOfVersionTwo() {
+    // EXPLAIN ANALYZE FORMAT=JSON of MySQL 9.7, whose default explain_json_format_version is 2.
+    var json = """
+        {"query": "select `u`.`User` AS `User` from `mysql`.`user` `u` join `mysql`.`db` `d`",
+         "query_plan": {"inputs": [
+           {"inputs": [{"alias": "u", "operation": "Covering index scan on u using PRIMARY",
+              "table_name": "user", "access_type": "index", "actual_rows": 5.0,
+              "actual_loops": 1, "estimated_rows": 5.0, "actual_last_row_ms": 0.042162,
+              "actual_first_row_ms": 0.038373, "estimated_total_cost": 0.17509155347943306}],
+            "condition": "(u.`Host` <> 'x')", "operation": "Filter: (u.`Host` <> 'x')",
+            "access_type": "filter", "actual_rows": 5.0, "actual_loops": 1,
+            "estimated_rows": 1.0000000149011612, "actual_last_row_ms": 0.049825,
+            "actual_first_row_ms": 0.045353, "estimated_total_cost": 0.17509155347943306},
+           {"alias": "d", "heading": "Hash", "operation": "Covering index scan on d using User",
+            "table_name": "db", "access_type": "index", "actual_rows": 2.0, "actual_loops": 1,
+            "estimated_rows": 2.0, "actual_last_row_ms": 0.019754, "actual_first_row_ms": 0.015915,
+            "estimated_total_cost": 0.45}],
+          "join_type": "inner join", "operation": "Inner hash join (u.`User` = d.`User`)",
+          "access_type": "join", "actual_rows": 2.0, "actual_loops": 1,
+          "estimated_rows": 0.40000001192092904, "actual_last_row_ms": 3.789572,
+          "actual_first_row_ms": 3.785771, "estimated_total_cost": 0.9001831084489822},
+         "query_type": "select", "json_schema_version": "2.0"}
+        """;
+    var plan = Explain.parse(List.of(List.of(json))).orElseThrow();
+    assertTrue(plan.json());
+    assertTrue(plan.analyzed());
+    var root = plan.root();
+    assertEquals("Inner hash join (u.`User` = d.`User`)", root.operation());
+    assertEquals(3.789572, root.actualTimeMs(), 0.000001);
+    assertEquals(0.9001831084489822, root.totalCost(), 0.000001);
+    var filter = root.children().get(0);
+    assertEquals("Filter", filter.operation());
+    assertEquals("Covering index scan on u", filter.children().getFirst().title());
+    assertEquals(5L, filter.children().getFirst().totalActualRows());
+    // A heading is a node above the one it heads, and costs what that does.
+    var hash = root.children().get(1);
+    assertEquals("Hash", hash.operation());
+    assertEquals(0.45, hash.totalCost(), 0.000001);
+    assertEquals("Covering index scan on d", hash.children().getFirst().title());
+  }
+
+  @Test
+  void readsWhatMySqlJsonOfVersionTwoPlacesBesideAndBelow() {
+    // A subquery of the select list beside its query, a branch of a union that did not run, and
+    // names that hold a line's end or the text of an actual.
+    var json = """
+        {"query_plan": {"operation": "Limit: 1 row(s)", "actual_rows": 1.0, "actual_loops": 1,
+          "actual_last_row_ms": 0.5, "actual_first_row_ms": 0.4,
+          "inputs": [{"operation": "Append", "actual_rows": 1.0, "actual_loops": 1,
+            "actual_last_row_ms": 0.3, "actual_first_row_ms": 0.2, "inputs": [
+              {"operation": "Table scan on `a\\nb`", "actual_rows": 1.0, "actual_loops": 1,
+               "actual_last_row_ms": 0.1, "actual_first_row_ms": 0.1},
+              {"operation": "Filter: (d.`User` = '(actual time=1..2 rows=3 loops=1)')",
+               "actual_rows": null, "actual_loops": null, "actual_last_row_ms": null,
+               "actual_first_row_ms": null}]}],
+          "inputs_from_select_list": [{"heading": "Select #2 (subquery in projection)",
+            "operation": "Aggregate: max(db.Db)", "actual_rows": 1.0, "actual_loops": 1,
+            "actual_last_row_ms": 0.05, "actual_first_row_ms": 0.05}]},
+         "json_schema_version": "2.0"}
+        """;
+    var root = Explain.parse(List.of(List.of(json))).orElseThrow().root();
+    assertEquals("Query Plan", root.operation());
+    assertEquals("Select #2 (subquery in projection)", root.children().get(1).operation());
+    var append = root.children().getFirst().children().getFirst();
+    assertEquals(2, append.children().size());
+    assertEquals("Table scan", append.children().getFirst().operation());
+    var notRun = append.children().get(1);
+    assertEquals(0L, notRun.actualLoops());
+    assertTrue(notRun.detail().contains("(actual time=1..2 rows=3 loops=1)"));
+  }
+
+  @Test
+  void leavesJsonThatIsNoPlanOfVersionTwoToTheText() {
+    assertTrue(ExplainParsers.parseJson("{\"query_plan\": {\"operation\": \"Refresh\"}}")
+        .isEmpty());
+    assertTrue(ExplainParsers.parseJson("{\"json_schema_version\": \"2.0\", \"query_plan\": {}}")
+        .isEmpty());
+  }
+
+  @Test
   void findsTheScanInAMaterializedSubquery() {
     var json = """
         {
@@ -645,6 +725,162 @@ class ExplainTest {
     assertEquals(0.85, root.totalCost(), 0.001);
     assertEquals(0.002, root.actualTimeMs(), 0.0001);
     assertEquals(0.0015, root.actualStartupTimeMs(), 0.0001);
+  }
+
+  /** A tree line's estimates and actuals are those at its end, not the text of a literal. */
+  @Test
+  void aTreeLineReadsItsFiguresAtItsEndNotInALiteral() {
+    var tree = """
+        -> Filter: ((u.`User` = '(actual time=1..2 rows=3 loops=1)') and (u.`Host` = '(cost=9 rows=9)') and (u.`plugin` = '(never executed)'))  (cost=0.35 rows=1)
+            -> Table scan on u  (cost=0.35 rows=1)
+        """;
+    var plan = Explain.parse(List.of(List.of(tree))).orElseThrow();
+    assertFalse(plan.analyzed());
+    var filter = plan.root();
+    assertNull(filter.actualTimeMs());
+    assertNull(filter.actualLoops());
+    assertEquals(0.35, filter.totalCost(), 0.001);
+    assertEquals(1L, filter.planRows());
+    assertEquals(
+        "((u.`User` = '(actual time=1..2 rows=3 loops=1)') and (u.`Host` = '(cost=9 rows=9)')"
+            + " and (u.`plugin` = '(never executed)'))",
+        filter.detail());
+  }
+
+  /** MySQL 8.0 writes a note after a line's figures, which stays in its text. */
+  @Test
+  void aTreeLineReadsItsFiguresBeforeANote() {
+    // MySQL 8.0.26's explain_tree.result.
+    var tree = """
+        -> Sort: alias1.f1
+            -> Filter: <nop>((alias1.f1 <= (select #3)))  (cost=2.62 rows=2) [other sub-iterators not shown]
+                -> Table scan on alias1  (cost=2.62 rows=2)
+        """;
+    var filter =
+        Explain.parse(List.of(List.of(tree))).orElseThrow().root().children().getFirst();
+    assertEquals(2.62, filter.totalCost(), 0.001);
+    assertEquals(2L, filter.planRows());
+    assertEquals(
+        "<nop>((alias1.f1 <= (select #3))) [other sub-iterators not shown]", filter.detail());
+
+    var analyzed = """
+        -> Filter: (a.x > 1)  (cost=2.62 rows=2) (actual time=0.1..2 rows=1 loops=1) [other sub-iterators not shown]
+            -> Table scan on a  (cost=2.62 rows=2) (actual time=0.1..1 rows=2 loops=1)
+        """;
+    var root = Explain.parse(List.of(List.of(analyzed))).orElseThrow().root();
+    assertEquals(2.0, root.actualTimeMs(), 0.001);
+    assertEquals(1.0, root.selfTimeMs(), 0.001);
+  }
+
+  /** MySQL writes a count from a million on with an exponent, also of loops. */
+  @Test
+  void aTreeLineReadsLoopsWrittenWithAnExponent() {
+    var tree = """
+        -> Nested loop inner join  (cost=1.1e+06 rows=1e+06) (actual time=0.05..900 rows=1e+06 loops=1)
+            -> Table scan on a  (cost=101e+03 rows=1e+06) (actual time=0.02..300 rows=1e+06 loops=1)
+            -> Single-row index lookup on b using PRIMARY (id=a.id)  (cost=0.25 rows=1) (actual time=250e-6..500e-6 rows=1 loops=1e+06)
+        """;
+    var join = Explain.parse(List.of(List.of(tree))).orElseThrow().root();
+    var lookup = join.children().get(1);
+    assertEquals(1_000_000L, lookup.actualLoops());
+    assertEquals(1_000_000L, lookup.totalActualRows());
+    assertEquals(500.0, lookup.actualTimeMs(), 0.001);
+    assertEquals(100.0, join.selfTimeMs(), 0.001);
+  }
+
+  /** A name holds white space, and one in angle brackets, as a temporary table's, is read whole. */
+  @Test
+  void aTreeLineReadsANameWithWhiteSpaceOrInAngleBrackets() {
+    var tree = """
+        -> Nested loop inner join  (cost=1.05 rows=2)
+            -> Table scan on a b  (cost=0.45 rows=2)
+            -> Single-row index lookup on c d using PRIMARY (id=`a b`.id)  (cost=0.3 rows=1)
+        """;
+    var join = Explain.parse(List.of(List.of(tree))).orElseThrow().root();
+    var scan = join.children().getFirst();
+    assertEquals("Table scan", scan.operation());
+    assertEquals("a b", scan.relation());
+    var lookup = join.children().get(1);
+    assertEquals("Single-row index lookup", lookup.operation());
+    assertEquals("c d", lookup.relation());
+    assertEquals("using PRIMARY (id=`a b`.id)", lookup.detail());
+
+    var union = """
+        -> Table scan on <union temporary>  (cost=2.5..2.5 rows=2)
+            -> Union materialize with deduplication  (cost=0.2..0.2 rows=2)
+                -> Rows fetched before execution  (cost=0..0 rows=1)
+                -> Rows fetched before execution  (cost=0..0 rows=1)
+        """;
+    var root = Explain.parse(List.of(List.of(union))).orElseThrow().root();
+    assertEquals("Table scan", root.operation());
+    assertEquals("<union temporary>", root.relation());
+
+    // A comma ends a name only where MySQL puts what follows it, and an "on" in a condition is no
+    // relation's.
+    var commas = """
+        -> Left hash join (b.id = a.id), extra conditions: (concat(a.s,b.s) like '% on %, off %')  (cost=1.2 rows=2)
+            -> Table scan on orders, archived  (cost=0.45 rows=2)
+            -> Hash
+                -> Index range scan on b using idx over (2 < s), with index condition: (b.s > 1)  (cost=0.45 rows=1)
+        """;
+    var hashJoin = Explain.parse(List.of(List.of(commas))).orElseThrow().root();
+    assertNull(hashJoin.relation());
+    assertEquals(
+        "Left hash join (b.id = a.id), extra conditions: (concat(a.s,b.s) like '% on %, off %')",
+        hashJoin.operation());
+    assertEquals("orders, archived", hashJoin.children().getFirst().relation());
+    var range = hashJoin.children().get(1).children().getFirst();
+    assertEquals("b", range.relation());
+    assertEquals("using idx over (2 < s), with index condition: (b.s > 1)", range.detail());
+  }
+
+  /** "Hash" has no cost of its own: it costs what it heads, so the shares add up to the whole. */
+  @Test
+  void aHashCostsWhatItHeads() {
+    var tree = """
+        -> Inner hash join (t2.a = t1.a)  (cost=10.5 rows=10) (actual time=0.5..4 rows=10 loops=1)
+            -> Table scan on t2  (cost=1.5 rows=10) (actual time=0.1..1 rows=10 loops=1)
+            -> Hash
+                -> Table scan on t1  (cost=2.5 rows=5) (actual time=0.1..2 rows=5 loops=1)
+        """;
+    var join = Explain.parse(List.of(List.of(tree))).orElseThrow().root();
+    var hash = join.children().get(1);
+    assertEquals("Hash", hash.operation());
+    assertEquals(2.5, hash.totalCost(), 0.001);
+    assertEquals(0.0, hash.selfCost(), 0.001);
+    assertEquals(2.0, hash.actualTimeMs(), 0.001);
+    assertEquals(6.5, join.selfCost(), 0.001);
+    assertEquals(1.0, join.selfTimeMs(), 0.001);
+    assertEquals(1.0, costShares(join), 0.001);
+  }
+
+  /** An operator that writes no figures, as an aggregate into a temporary table, takes none. */
+  @Test
+  void anOperatorWithoutFiguresTakesNoneOfItsInput() {
+    // MySQL's group_by.result, and an analysis of an INSERT as explain_tree.result has it.
+    var tree = """
+        -> Table scan on <temporary>
+            -> Aggregate using temporary table
+                -> Nested loop inner join  (cost=2.05 rows=4)
+                    -> Filter: (t1.userID is not null)  (cost=0.65 rows=4)
+                        -> Table scan on t1  (cost=0.65 rows=4)
+                    -> Single-row covering index lookup on t2 using PRIMARY (userID = t1.userID)  (cost=0.275 rows=1)
+        """;
+    var scan = Explain.parse(List.of(List.of(tree))).orElseThrow().root();
+    assertNull(scan.totalCost());
+    assertNull(scan.planRows());
+    assertNull(scan.children().getFirst().totalCost());
+    var insert = """
+        -> Insert into t1
+            -> Limit: 2 row(s)  (actual time=0.1..0.2 rows=2 loops=1)
+                -> Table scan on t1  (cost=1.15 rows=9) (actual time=0.01..0.05 rows=9 loops=1)
+        """;
+    assertNull(Explain.parse(List.of(List.of(insert))).orElseThrow().root().actualTimeMs());
+  }
+
+  private static double costShares(Explain.Node node) {
+    double own = node.costShare() == null ? 0.0 : node.costShare();
+    return own + node.children().stream().mapToDouble(ExplainTest::costShares).sum();
   }
 
   /** MariaDB's join buffer counts row combinations that came in, which are no loops. */

@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -87,10 +88,26 @@ class McpServerTest {
     final List<String> endedTransports = new ArrayList<>();
     final List<String> cancelledRequests = new ArrayList<>();
     volatile String credential; // what McpServer.credential() gave the last list_connections
+    volatile String connectionName = "shop-prod"; // list_connections's, as long as a test needs
+    // Where set, open_session counts down the first and waits for the second before it opens,
+    // as a posted open queued behind other work on the app thread.
+    volatile CountDownLatch openEntered;
+    volatile CountDownLatch openRelease;
     private final AtomicInteger seq = new AtomicInteger();
 
     @Override
     public ToolResult openSession(String client, String transportSessionId) {
+      if (openRelease != null) {
+        openEntered.countDown();
+        try {
+          if (!openRelease.await(30, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("The open_session gate stayed shut");
+          }
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IllegalStateException("The open_session gate was interrupted", e);
+        }
+      }
       var handle = "sess-" + seq.incrementAndGet();
       sessions.put(handle, client == null ? "Unknown" : client);
       if (transportSessionId != null) {
@@ -115,7 +132,7 @@ class McpServerTest {
       root.putArray("connections")
           .addObject()
           .put("id", "00000000-0000-0000-0000-000000000001")
-          .put("name", "shop-prod")
+          .put("name", connectionName)
           .put("provider", "postgresql")
           .put("access", "read_only")
           .put("connected", true);
@@ -416,6 +433,52 @@ class McpServerTest {
       assertEquals(404, afterExpiry.statusCode());
       // Expiry forgets the transport alone; its agent sessions expire by the app's idle check.
       assertFalse(tools.endedTransports.contains(secondTransportId));
+    }
+  }
+
+  @Test
+  void openSessionThatEndsAfterItsTransportSessionIsDeletedLeavesNoAgentSession() throws Exception {
+    var tools = new FakeTools();
+    var protocol = new McpProtocol("0.1.0", tools);
+    try (var server = McpServer.start(0, () -> TOKEN, protocol);
+        var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      var uri = uri(server.port());
+      var init = post(uri, Map.of(), """
+          {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-11-25", "capabilities": {} }
+          }""");
+      var transport = init.headers().firstValue(McpProtocol.HEADER_SESSION_ID).orElseThrow();
+      var headers = Map.of(
+          McpProtocol.HEADER_SESSION_ID,
+          transport,
+          McpProtocol.HEADER_PROTOCOL_VERSION,
+          "2025-11-25");
+      tools.openEntered = new CountDownLatch(1);
+      tools.openRelease = new CountDownLatch(1);
+      var opening = pool.submit(() -> post(uri, headers, """
+          {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "open_session", "arguments": {} }
+          }"""));
+      assertTrue(tools.openEntered.await(5, TimeUnit.SECONDS));
+
+      // The DELETE ends its transport session's agent sessions before the open makes its own.
+      try {
+        assertEquals(204, send(uri, "DELETE", headers, null).statusCode());
+      } finally {
+        tools.openRelease.countDown();
+      }
+
+      var opened = opening.get(5, TimeUnit.SECONDS);
+      assertEquals(200, opened.statusCode());
+      assertEquals(Map.of(), tools.sessions, "the session it opened was ended");
+      assertTrue(json(opened).at("/result/isError").booleanValue(), opened.body());
+      assertTrue(opened.body().contains("left no agent session open"), opened.body());
     }
   }
 
@@ -1148,6 +1211,75 @@ class McpServerTest {
   }
 
   @Test
+  void anAnswerItsClientDoesNotReadLosesItsSlotAndConnection() throws Exception {
+    var tools = new FakeTools();
+    // Far more than the socket buffers hold, which on Linux grow to a few MiB.
+    tools.connectionName = "x".repeat(8 << 20);
+    var protocol = new McpProtocol("0.1.0", tools);
+    // One slot, the body's time as shipped, and a short time for the answer alone.
+    try (var server =
+            McpServer.start(0, () -> TOKEN, protocol, 1, McpServer.BODY_READ_TIMEOUT_MILLIS, 300L);
+        var stalled = new Socket()) {
+      stalled.setReceiveBufferSize(16 << 10);
+      stalled.connect(new InetSocketAddress("127.0.0.1", server.port()));
+      var body = """
+          {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+           "params": {"name": "list_connections", "arguments": {}, "_meta": {
+             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+             "io.modelcontextprotocol/clientCapabilities": {}}}}""".getBytes(StandardCharsets.UTF_8);
+      var head = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + server.port()
+          + "\r\nAuthorization: Bearer " + TOKEN
+          + "\r\nContent-Type: " + JSON_TYPE
+          + "\r\n" + McpProtocol.HEADER_PROTOCOL_VERSION + ": " + McpProtocol.VERSION_2026_07_28
+          + "\r\n" + McpProtocol.HEADER_METHOD + ": tools/call"
+          + "\r\n" + McpProtocol.HEADER_NAME + ": list_connections"
+          + "\r\nContent-Length: " + body.length + "\r\n\r\n";
+      var out = stalled.getOutputStream();
+      out.write(head.getBytes(StandardCharsets.US_ASCII));
+      out.write(body);
+      out.flush();
+      // Its call has run: it holds the only slot while its answer is written, and reads none.
+      var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (tools.credential == null && System.nanoTime() < deadline) {
+        Thread.onSpinWait();
+      }
+      assertEquals(TOKEN, tools.credential);
+      assertSlotFree(server.port());
+      assertClosedBy(stalled, deadline);
+    }
+  }
+
+  @Test
+  void aStalledHeadOrABodyStalledAfterARefusalLosesItsConnection() throws Exception {
+    var protocol = new McpProtocol("0.1.0", new FakeTools());
+    try (var server = McpServer.start(0, () -> TOKEN, protocol);
+        var head = new Socket("127.0.0.1", server.port());
+        var sized = new Socket("127.0.0.1", server.port());
+        var chunked = new Socket("127.0.0.1", server.port())) {
+      // McpServer's time, as it set it, and a few seconds for the JDK's timer and a busy machine.
+      long seconds = Long.getLong("sun.net.httpserver.maxReqTime", McpServer.REQUEST_SECONDS);
+      var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds + 5);
+      var start = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + server.port() + "\r\n";
+      head.getOutputStream().write(start.getBytes(StandardCharsets.US_ASCII));
+      head.getOutputStream().flush();
+      var refused = start + "Authorization: Bearer wrong\r\n";
+      var line = stall(sized, refused);
+      assertTrue(line.contains(" 401 "), line);
+      chunked.setSoTimeout(10_000);
+      chunked
+          .getOutputStream()
+          .write((refused + "Transfer-Encoding: chunked\r\n\r\n64\r\n{")
+              .getBytes(StandardCharsets.US_ASCII));
+      chunked.getOutputStream().flush();
+      line = readStatusLine(chunked.getInputStream());
+      assertTrue(line.contains(" 401 "), line);
+      assertClosedBy(head, deadline);
+      assertClosedBy(sized, deadline);
+      assertClosedBy(chunked, deadline);
+    }
+  }
+
+  @Test
   void requestsRefusedByTheirHeadTakeNoSlotWhileTheirBodyStalls() throws Exception {
     var protocol = new McpProtocol("0.1.0", new FakeTools());
     // Slots to spare: a request that found one free may still hold it as the next comes, and a
@@ -1572,11 +1704,22 @@ class McpServerTest {
 
   // Sends a request head with a body that never comes, and reads the answer's status line.
   private static String stall(Socket socket, String head) throws IOException {
-    socket.setSoTimeout(3000);
+    socket.setSoTimeout(10_000);
     var out = socket.getOutputStream();
     out.write((head + "Content-Length: 100\r\n\r\n{").getBytes(StandardCharsets.US_ASCII));
     out.flush();
     return readStatusLine(socket.getInputStream());
+  }
+
+  // The server closes the connection by the deadline, of System.nanoTime().
+  private static void assertClosedBy(Socket socket, long deadline) throws IOException {
+    socket.setSoTimeout(
+        (int) Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
+    try {
+      socket.getInputStream().readAllBytes(); // what is left of an answer; a timeout fails
+    } catch (SocketException _) {
+      // reset as it closed
+    }
   }
 
   // A request finds a slot of the server free, if need be once the one before has ended.

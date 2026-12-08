@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
+import com.rethinkj.ui.window.Window;
 import dev.hoori.db.core.connect.ConnectionException.Failure;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.SettingsStore;
@@ -463,10 +464,13 @@ class TestConnectionTest {
         frame
         """);
     assertTrue(repository.halfway.await(10, TimeUnit.SECONDS), "the transfer began");
+    // The taskbar's button shows the download from its start; its progress posts arrive at await.
+    assertEquals(new Taskbar.Shown(Window.Progress.NORMAL, 0), Taskbar.of(app.state()));
     run(app, """
         press role=button label="Cancel download"
         frame
         """ + SETTLE + "snap end\n");
+    assertEquals(Taskbar.Shown.NONE, Taskbar.of(app.state()));
     assertFalse(tree("end").contains("Downloading"), tree("end"));
     assertFalse(line(tree("end"), "label=\"Test connection\"").contains("busy"));
     assertNothingIn(drivers());

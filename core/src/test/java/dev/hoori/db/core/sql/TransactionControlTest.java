@@ -14,6 +14,17 @@ import org.junit.jupiter.api.Test;
 class TransactionControlTest {
 
   @Test
+  void aNameInBracketsIsReadAsMssqlModeHasItAndDoubleQuotesAsBefore() {
+    assertTrue(TransactionControl.in("SET SESSION [autocommit] = 0", MARIADB));
+    // Double quotes around strings read as before in the readings that brackets add.
+    assertTrue(EditableQuery.singleTable("SELECT id FROM items WHERE name = \"draft\"", MARIADB)
+        .isPresent());
+    assertFalse(ReadWrite.in("SELECT \"START\" \"TRANSACTION\"", MARIADB));
+    var label = "SELECT \"password\" 'label'";
+    assertEquals(label, Secrets.masked(label, MARIADB));
+  }
+
+  @Test
   void postgreSqlsStatementsThatBeginOrEndATransaction() {
     for (var sql : List.of(
         "BEGIN",

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.dialect.SyntaxDialect;
 import dev.hoori.db.core.sql.Context.Asked;
 import dev.hoori.db.core.sql.Context.Clause;
 import dev.hoori.db.core.sql.Context.Reference;
@@ -29,6 +30,11 @@ class ContextTest {
 
   static Reference ref(String schema, String name, String alias) {
     return new Reference(schema, name, alias);
+  }
+
+  /** A derived table's reference, or a table's whose column alias list renames its columns. */
+  static Reference derived(String name, String alias) {
+    return new Reference(null, name, alias, true);
   }
 
   @Test
@@ -351,7 +357,7 @@ class ContextTest {
     assertEquals(Optional.empty(), derived.virtual(ref(null, "orders", "o"), String::equals));
     assertEquals(
         List.of("fake"),
-        derived.virtual(ref(null, "orders", null), String::equals).orElseThrow().columns());
+        derived.virtual(derived("orders", null), String::equals).orElseThrow().columns());
     var cte = at("WITH orders AS (SELECT 1 AS c) SELECT o.| FROM orders o", POSTGRESQL);
     assertEquals(
         List.of("c"),
@@ -375,6 +381,351 @@ class ContextTest {
     assertEquals(
         Asked.MEMBER,
         at("SELECT o.| FROM orders o WHERE o.id IN (1, 2)", POSTGRESQL).asked());
+  }
+
+  @Test
+  void aCallsAliasNamesItsListsColumns() {
+    var call = at("SELECT g.| FROM generate_series(1, 3) AS g(n)", POSTGRESQL);
+    assertEquals(List.of(derived("generate_series", "g")), call.tables());
+    // The list names the first of the result's columns, which may have more.
+    assertEquals(
+        new Context.Virtual("g", List.of("n"), List.of(), true, false),
+        call.virtual(call.tables().getFirst(), String::equals).orElseThrow());
+    // Without a list, the alias still names the call's source, whose columns are not known.
+    var bare = at("SELECT g.| FROM generate_series(1, 3) g", POSTGRESQL);
+    assertEquals(List.of(derived("generate_series", "g")), bare.tables());
+    assertEquals(
+        List.of(),
+        bare.virtual(bare.tables().getFirst(), String::equals).orElseThrow().columns());
+    // Without an alias, the call's name names its source, no table of that name.
+    var unaliased = at("SELECT generate_series.| FROM generate_series(1, 3)", POSTGRESQL);
+    assertEquals(List.of(derived("generate_series", null)), unaliased.tables());
+    assertTrue(unaliased.virtual(unaliased.tables().getFirst(), String::equals).isPresent());
+    // A column definition list gives each column's name, not its type.
+    assertEquals(
+        List.of("id", "total"),
+        at(
+                "SELECT r.| FROM json_to_record('{}') AS r(id integer, total numeric(10, 2))",
+                POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .columns());
+    // LATERAL before a call, and WITH ORDINALITY after it.
+    var lateral =
+        at("SELECT g.| FROM orders o, LATERAL generate_series(1, o.id) AS g(n)", POSTGRESQL);
+    assertEquals(
+        List.of(ref(null, "orders", "o"), derived("generate_series", "g")), lateral.tables());
+    assertEquals(List.of("n"), lateral.virtuals().getFirst().columns());
+    assertEquals(
+        List.of("n", "pos"),
+        at("SELECT g.| FROM generate_series(1, 3) WITH ORDINALITY AS g(n, pos)", POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .columns());
+  }
+
+  @Test
+  void aStarOverANestedDerivedTableTakesItsColumns() {
+    var nested = at("WITH x AS (SELECT * FROM (SELECT 1 AS a) d) SELECT x.| FROM x", POSTGRESQL);
+    assertEquals(
+        new Context.Virtual("x", List.of("a"), List.of(), false, true),
+        nested.virtuals().getFirst());
+    // One over a renamed table takes the list's names and the table's columns after them.
+    assertEquals(
+        new Context.Virtual("x", List.of("n"), List.of(ref(null, "orders", null)), false, true, 1),
+        at("WITH x AS (SELECT * FROM orders AS o(n)) SELECT x.| FROM x", POSTGRESQL)
+            .virtuals()
+            .getFirst());
+    // A bare star over a subquery without an alias takes columns it cannot name.
+    assertFalse(at(
+            "WITH x AS (SELECT * FROM (SELECT 1 AS a) d CROSS JOIN (SELECT 2 AS b))"
+                + " SELECT x.| FROM x",
+            POSTGRESQL)
+        .virtuals()
+        .getFirst()
+        .ordered());
+    // So does one of the query itself, not one of a query within it.
+    assertTrue(
+        at("SELECT *| FROM orders CROSS JOIN (SELECT 2 AS b)", POSTGRESQL).unnamed());
+    assertFalse(
+        at("SELECT *| FROM orders CROSS JOIN (SELECT 2 AS b) d", POSTGRESQL).unnamed());
+    assertFalse(at("SELECT * FROM (SELECT *| FROM orders) d CROSS JOIN (SELECT 2 AS b)", POSTGRESQL)
+        .unnamed());
+    // Also first in a parenthesized join, but not in another arm of a UNION.
+    assertTrue(at(
+            "SELECT *| FROM orders o CROSS JOIN (LATERAL (SELECT 2 AS b) JOIN orders i ON TRUE)",
+            POSTGRESQL)
+        .unnamed());
+    assertFalse(
+        at("SELECT *| FROM orders UNION ALL SELECT * FROM (SELECT * FROM orders)", POSTGRESQL)
+            .unnamed());
+    // A star beside other items keeps the first columns its source renames, in no order.
+    assertEquals(
+        new Context.Virtual(
+            "x", List.of("k", "order_no"), List.of(ref(null, "orders", null)), false, false, 1),
+        at("WITH x AS (SELECT 1 AS k, * FROM orders AS o(order_no)) SELECT x.| FROM x", POSTGRESQL)
+            .virtuals()
+            .getFirst());
+    // So does one over a CTE that renames them.
+    assertEquals(
+        new Context.Virtual(
+            "x", List.of("n", "k"), List.of(ref(null, "orders", null)), false, false, 1),
+        at(
+                "WITH base AS (SELECT * FROM orders AS r(n)), x AS (SELECT *, 1 AS k FROM base)"
+                    + " SELECT x.| FROM x",
+                POSTGRESQL)
+            .virtuals()
+            .getFirst());
+  }
+
+  @Test
+  void aDerivedTableIsNoSourceWithinItsOwnBody() {
+    var own = at("SELECT * FROM orders o CROSS JOIN LATERAL (SELECT i|d) AS v(id)", POSTGRESQL);
+    assertEquals(List.of(ref(null, "orders", "o")), own.tables());
+    assertTrue(own.virtuals().stream().noneMatch(v -> v.name().equals("v")));
+    // Without LATERAL too, and one nested deeper still sees the others of the outer scope.
+    var nested =
+        at("SELECT * FROM (SELECT 1 AS a) d, (SELECT * FROM (SELECT d.|) x) v", POSTGRESQL);
+    assertEquals(List.of(derived("d", null)), nested.tables());
+    assertEquals(
+        List.of("a"),
+        nested.virtual(derived("d", null), String::equals).orElseThrow().columns());
+    // A subquery that is no FROM item still sees the derived table around it.
+    var where = at("SELECT * FROM (SELECT 1 AS a) d WHERE EXISTS (SELECT d.|)", POSTGRESQL);
+    assertEquals(List.of(derived("d", null)), where.tables());
+    // Parentheses around a join group are no body of their own: what is beside the group stays.
+    var group = at(
+        "SELECT * FROM (SELECT 1 AS id) v CROSS JOIN (orders o CROSS JOIN LATERAL (SELECT v.|) q)",
+        POSTGRESQL);
+    assertEquals(List.of(derived("v", null), ref(null, "orders", "o")), group.tables());
+    // Only the caret's arm of the outer scope is read.
+    var arm = at(
+        "SELECT * FROM (SELECT 1 AS id) v, LATERAL (SELECT * FROM (SELECT 2 AS bogus) v"
+            + " UNION ALL SELECT * FROM LATERAL (SELECT v.|id) v) q",
+        POSTGRESQL);
+    assertEquals(List.of(derived("v", null)), arm.tables());
+    assertEquals(
+        List.of("id"),
+        arm.virtual(derived("v", null), String::equals).orElseThrow().columns());
+    // A group of queries is the body too, and so is a VALUES list.
+    var queries = at("SELECT * FROM ((SELECT 1 AS a) UNION (SELECT d.|)) d", POSTGRESQL);
+    assertTrue(queries.tables().isEmpty(), queries.tables().toString());
+    var values =
+        at("SELECT * FROM orders o CROSS JOIN LATERAL (VALUES (i|d)) AS v(id)", POSTGRESQL);
+    assertEquals(List.of(ref(null, "orders", "o")), values.tables());
+  }
+
+  @Test
+  void aJoinGroupWithoutAnAliasNamesTablesOfItsScope() {
+    // Its first table, also to a subquery within or after the group.
+    assertEquals(
+        List.of(ref(null, "orders", "o"), ref(null, "items", "i")),
+        at("SELECT o.| FROM (orders o CROSS JOIN items i)", POSTGRESQL).tables());
+    assertEquals(
+        List.of(ref(null, "orders", "o")),
+        at("SELECT * FROM (orders o CROSS JOIN LATERAL (SELECT o.| AS n) q)", POSTGRESQL)
+            .tables());
+    assertEquals(
+        List.of(ref(null, "orders", "o"), ref(null, "items", "i")),
+        at("SELECT * FROM (orders o CROSS JOIN items i) WHERE EXISTS (SELECT o.|)", POSTGRESQL)
+            .tables());
+    // A derived table that opens the group gives its columns, also to a LATERAL beside it.
+    var first = at("SELECT v.| FROM ((SELECT 1 AS id) v CROSS JOIN orders o)", POSTGRESQL);
+    assertEquals(List.of(derived("v", null), ref(null, "orders", "o")), first.tables());
+    assertEquals(
+        List.of("id"),
+        first.virtual(derived("v", null), String::equals).orElseThrow().columns());
+    var lateral = at(
+        "SELECT * FROM ((SELECT 1 AS id) v CROSS JOIN LATERAL (SELECT v.|id AS n) q) w",
+        POSTGRESQL);
+    assertEquals(
+        List.of("id"),
+        lateral.virtual(derived("v", null), String::equals).orElseThrow().columns());
+    // An alias hides them outside its group alone, also one of a group around them.
+    var inside =
+        at("SELECT * FROM ((SELECT 1 AS id) v JOIN orders o ON o.id = v.|) AS w", POSTGRESQL);
+    assertEquals(
+        List.of("id"),
+        inside.virtual(derived("v", null), String::equals).orElseThrow().columns());
+    var hidden = at(
+        "SELECT * FROM ((orders o CROSS JOIN items i) AS g CROSS JOIN users u) WHERE o.|",
+        POSTGRESQL);
+    assertFalse(
+        hidden.tables().contains(ref(null, "orders", "o")), hidden.tables().toString());
+    assertTrue(hidden.parenthesized().contains(ref(null, "orders", "o")));
+    var nested = at(
+        "SELECT o.| FROM (customers c JOIN (orders o JOIN items i ON true) ON true) AS g",
+        POSTGRESQL);
+    assertFalse(
+        nested.tables().contains(ref(null, "orders", "o")), nested.tables().toString());
+  }
+
+  @Test
+  void aValuesListInFromIsADerivedTableOfItsListsNames() {
+    var sql = "SELECT orders.id FROM (VALUES (1, 'a')) AS orders(id, name)";
+    var symbol = Context.symbol(sql, POSTGRESQL, sql.indexOf("id")).orElseThrow();
+    assertEquals(List.of(derived("orders", null)), symbol.tables());
+    assertEquals(
+        List.of("id", "name"),
+        symbol.virtual(symbol.tables().getFirst(), String::equals).orElseThrow().columns());
+    // MySQL's VALUES lists its rows by ROW.
+    var rows = at("SELECT t.| FROM (VALUES ROW(1, 2), ROW(3, 4)) AS t(a, b)", MYSQL);
+    assertEquals(List.of(derived("t", null)), rows.tables());
+    assertEquals(
+        List.of("a", "b"),
+        rows.virtual(rows.tables().getFirst(), String::equals).orElseThrow().columns());
+    // An INSERT's VALUES is no derived table, nor is a column named values.
+    assertEquals(
+        List.of(ref(null, "orders", null)),
+        Context.tables("INSERT INTO orders (id) VALUES (1)", POSTGRESQL));
+    var column = at("INSERT INTO orders (values, |id) VALUES (1, 2)", POSTGRESQL);
+    assertEquals(Clause.INSERT_COLUMNS, column.clause());
+    assertTrue(column.usedColumns().contains("values"), column.usedColumns().toString());
+    // A group that joins a parenthesized query to a table is a join, whose table is the scope's.
+    for (var first : List.of("(VALUES (1)) AS v(n)", "(SELECT 1) AS v")) {
+      var grouped = at("SELECT o.| FROM (" + first + " CROSS JOIN orders AS o)", POSTGRESQL);
+      assertTrue(
+          grouped.tables().contains(ref(null, "orders", "o")), grouped.tables().toString());
+    }
+    // A group of queries, or of one query with its order, is still a query.
+    assertEquals(
+        List.of(derived("d", null)),
+        at("SELECT d.| FROM ((SELECT 1 AS a) UNION (SELECT 2)) d", POSTGRESQL).tables());
+    assertEquals(
+        List.of(derived("d", null)),
+        at("SELECT d.| FROM ((VALUES (1)) ORDER BY 1) AS d(a)", POSTGRESQL).tables());
+    assertEquals(
+        List.of(derived("d", null)),
+        at("SELECT d.| FROM ((SELECT id FROM orders) FOR UPDATE) d", POSTGRESQL).tables());
+  }
+
+  @Test
+  void aValuesListNamesTheColumnsNoListNamesAsItsServerDoes() {
+    // PostgreSQL's column1, column2…, the first of them renamed by an alias list.
+    assertEquals(
+        List.of("first", "column2"),
+        columnsOf(at("SELECT v.| FROM (VALUES (1, f(2, 3)), (4, 5)) AS v(first)", POSTGRESQL)));
+    assertEquals(
+        List.of("column1", "column2"),
+        columnsOf(at("SELECT v.| FROM (VALUES (1, 2)) AS v", POSTGRESQL)));
+    assertEquals(
+        List.of("column1"), columnsOf(at("WITH v AS (VALUES (1)) SELECT v.| FROM v", POSTGRESQL)));
+    assertEquals(
+        List.of("first", "column2"),
+        columnsOf(at("WITH v(first) AS (VALUES (1, 2)) SELECT v.| FROM v", POSTGRESQL)));
+    // A body whose columns are not known by their place leaves the list alone to name them.
+    assertEquals(
+        List.of("x", "y"),
+        columnsOf(at("WITH c(x, y) AS (SELECT 1 + 1, 2 AS old) SELECT c.| FROM c", POSTGRESQL)));
+    // A row's value that expands to several columns leaves them unknown.
+    assertEquals(
+        List.of(), columnsOf(at("SELECT v.| FROM (VALUES ((ROW(1, 2)).*)) AS v", POSTGRESQL)));
+    // MySQL's column_0, column_1…
+    assertEquals(
+        List.of("column_0", "column_1"),
+        columnsOf(at("SELECT t.| FROM (VALUES ROW(1, 2), ROW(3, 4)) AS t", MYSQL)));
+    // MariaDB's first row's values as written, a string's without its quotes.
+    assertEquals(
+        List.of("1", "a'b", "1 + 2"),
+        columnsOf(at("SELECT t.| FROM (VALUES (1, 'a''b', 1 + 2)) AS t", MARIADB)));
+    // A string it names otherwise leaves them unknown: joined to another, escaped or prefixed.
+    for (var value : List.of("'ab' /* c */ 'cd'", "'x\\'y'", "N'a'", "_utf8mb4'a'")) {
+      assertEquals(
+          List.of(),
+          columnsOf(at("SELECT t.| FROM (VALUES (1, " + value + ")) AS t", MARIADB)),
+          value);
+    }
+    // The standard leaves them to the server.
+    var standard = Context.at(
+        "SELECT v. FROM (VALUES (1, 2)) AS v(a)", SyntaxDialect.STANDARD, "SELECT v.".length());
+    assertEquals(List.of("a"), columnsOf(standard));
+  }
+
+  private static List<String> columnsOf(Context context) {
+    return context
+        .virtual(context.tables().getFirst(), String::equals)
+        .orElseThrow()
+        .columns();
+  }
+
+  @Test
+  void derivedSourcesAndColumnAliasListsGiveTheirOwnColumns() {
+    // A derived table's alias is no source of a nested query's table of that name.
+    var nested = at(
+        "SELECT 1 FROM (SELECT 2 AS fake) orders WHERE EXISTS (SELECT orders.| FROM orders)",
+        POSTGRESQL);
+    assertEquals(List.of(ref(null, "orders", null), derived("orders", null)), nested.tables());
+    assertEquals(Optional.empty(), nested.virtual(nested.tables().getFirst(), String::equals));
+    assertEquals(
+        List.of("fake"),
+        nested.virtual(nested.tables().getLast(), String::equals).orElseThrow().columns());
+    // A derived table's star takes a CTE of the name the body reads, as the server does.
+    var lateral = at(
+        "WITH orders AS (SELECT 1 AS n) SELECT d.| FROM LATERAL (SELECT * FROM orders) d",
+        POSTGRESQL);
+    assertEquals(
+        new Context.Virtual("d", List.of("n"), List.of(), true, true),
+        lateral.virtual(derived("d", null), String::equals).orElseThrow());
+    // A column alias list renames a table's first columns: its names, then the table's after as
+    // many; an INSERT's list names the columns it fills.
+    var renamed = at("SELECT o.| FROM orders AS o(order_no)", POSTGRESQL);
+    assertEquals(List.of(derived("orders", "o")), renamed.tables());
+    assertEquals(
+        new Context.Virtual(
+            "o", List.of("order_no"), List.of(ref(null, "orders", null)), true, true, 1),
+        renamed.virtual(renamed.tables().getFirst(), String::equals).orElseThrow());
+    var insert = at("INSERT INTO orders AS o (id) VALUES (1) RETURNING o.|", POSTGRESQL);
+    assertEquals(List.of(ref(null, "orders", "o")), insert.tables());
+    assertEquals(List.of(), insert.virtuals());
+    var overriding =
+        at("INSERT INTO orders (id) OVERRIDING SYSTEM VALUE VALUES (1) RETURNING |", POSTGRESQL);
+    assertEquals(List.of(ref(null, "orders", null)), overriding.tables());
+    assertEquals(List.of(), overriding.virtuals());
+    // A list over a CTE whose columns are known renames them in order.
+    var cte = at(
+        "WITH orders AS (SELECT 1 AS id, 2 AS total) SELECT o.| FROM orders AS o(order_no)",
+        POSTGRESQL);
+    assertEquals(
+        new Context.Virtual("o", List.of("order_no", "total"), List.of(), true, true),
+        cte.virtual(cte.tables().getFirst(), String::equals).orElseThrow());
+    // A derived table's list renames its first columns and keeps the rest.
+    assertEquals(
+        new Context.Virtual("d", List.of("x", "b"), List.of(), true, true),
+        at("SELECT d.| FROM (SELECT 1 AS a, 2 AS b) d(x)", POSTGRESQL)
+            .virtuals()
+            .getFirst());
+    assertEquals(
+        new Context.Virtual("d", List.of("x", "tail"), List.of(), true, false),
+        at("SELECT d.| FROM (SELECT 1 + 1, 2 AS tail) d(x)", POSTGRESQL)
+            .virtuals()
+            .getFirst());
+    assertEquals(
+        new Context.Virtual("d", List.of("x"), List.of(ref(null, "orders", null)), true, true, 1),
+        at("SELECT d.| FROM (SELECT * FROM orders) d(x)", POSTGRESQL).virtuals().getFirst());
+    // A star over nothing the body names keeps no order.
+    assertFalse(
+        at("SELECT d.| FROM (SELECT 1 AS a, 2 AS b) o, LATERAL (SELECT o.*) d(x)", POSTGRESQL)
+            .virtual(derived("d", null), String::equals)
+            .orElseThrow()
+            .ordered());
+    // The caret's arm finds its own source of an alias another arm also has.
+    var arms = at(
+        "WITH base AS (SELECT 2 AS id) SELECT * FROM (SELECT 1 AS bogus) AS d"
+            + " UNION ALL SELECT d.| FROM base AS d(id)",
+        POSTGRESQL);
+    assertEquals(
+        List.of("id"),
+        arms.virtual(arms.own().getFirst(), String::equals).orElseThrow().columns());
+    // A star over a CTE behind a column alias list takes the CTE's columns.
+    assertEquals(
+        List.of("id", "total"),
+        at(
+                "WITH a AS (SELECT 1 AS id, 2 AS total), b AS (SELECT r.* FROM a AS r(id))"
+                    + " SELECT b.| FROM b",
+                POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .columns());
   }
 
   @Test
@@ -729,7 +1080,7 @@ class ContextTest {
         Asked.TABLE,
         at("SELECT * FROM orders o WHERE EXISTS (SELECT 1 FROM |)", POSTGRESQL).asked());
     assertEquals(
-        List.of(ref(null, "items", "i"), ref(null, "d", null)),
+        List.of(ref(null, "items", "i")),
         at("SELECT * FROM (SELECT * FROM items i WHERE i.|) d", POSTGRESQL).tables());
     assertEquals(
         List.of(ref(null, "items", null)),
@@ -983,9 +1334,13 @@ class ContextTest {
     assertEquals(
         List.of(ref("partition", "orders", "o")),
         at("SELECT * FROM partition.orders o JOIN |", POSTGRESQL).left());
-    // LATERAL names no table.
+    // LATERAL names no table: its call's source goes by the call's alias.
     assertEquals(
-        List.of(ref(null, "a", null), ref(null, "b", null), ref(null, "orders", "customers")),
+        List.of(
+            ref(null, "a", null),
+            ref(null, "b", null),
+            derived("customers", "feed"),
+            ref(null, "orders", "customers")),
         Context.tables(
             "SELECT * FROM a JOIN b ON true, LATERAL customers() AS feed"
                 + " JOIN orders AS customers ON true",
@@ -1102,22 +1457,23 @@ class ContextTest {
                 POSTGRESQL)
             .left());
 
-    // A parenthesized join without an alias keeps the tables its JOINs name.
+    // A parenthesized join without an alias keeps its tables.
     var unaliased =
         at("SELECT * FROM (orders o JOIN customers c ON c.id = o.customer_id) JOIN |", POSTGRESQL);
     assertEquals(Asked.JOIN, unaliased.asked());
-    assertEquals(List.of(ref(null, "customers", "c")), unaliased.left());
+    assertEquals(List.of(ref(null, "orders", "o"), ref(null, "customers", "c")), unaliased.left());
 
     // Inside a group, its own tables alone: the ON there cannot see those before the group.
     var insideOn = at(
         "SELECT * FROM orders o JOIN (categories ca JOIN order_items oi ON |) AS j ON true",
         POSTGRESQL);
     assertEquals(Asked.ON, insideOn.asked());
-    assertEquals(List.of(ref(null, "order_items", "oi")), insideOn.left());
+    assertEquals(
+        List.of(ref(null, "categories", "ca"), ref(null, "order_items", "oi")), insideOn.left());
   }
 
   @Test
-  void parenthesizedFromItemsKeepGroupAliasesAndFirstTablesOutOfTables() {
+  void parenthesizedFromItemsKeepGroupAliasesAndTheTablesTheyHideOutOfTables() {
     var groupAlias = at(
         "SELECT * FROM (orders io JOIN customers ic ON ic.id = io.customer_id) AS c"
             + " JOIN orders o ON o.customer_id = c.id JOIN cu|",
@@ -1135,27 +1491,37 @@ class ContextTest {
                 POSTGRESQL)
             .parenthesized());
 
-    // First table right after "(" with or without an alias.
+    // Without an alias, the table right after "(" is one of the scope's, with or without its own.
     var unaliasedGroup =
         at("SELECT * FROM (orders o JOIN customers c ON c.id = o.customer_id) JOIN |", POSTGRESQL);
-    assertEquals(List.of(ref(null, "customers", "c")), unaliasedGroup.tables());
-    assertEquals(List.of(ref(null, "orders", "o")), unaliasedGroup.parenthesized());
     assertEquals(
-        List.of(ref(null, "orders", null)),
+        List.of(ref(null, "orders", "o"), ref(null, "customers", "c")), unaliasedGroup.tables());
+    assertEquals(List.of(), unaliasedGroup.parenthesized());
+    assertEquals(
+        List.of(ref(null, "orders", null), ref(null, "customers", null)),
         at(
                 "SELECT * FROM (orders JOIN customers ON customers.id = orders.customer_id) JOIN |",
                 POSTGRESQL)
-            .parenthesized());
+            .tables());
 
-    // MySQL's UPDATE ( and a group's own comma list.
+    // MySQL's UPDATE ( and a group's own comma list, in the order they are named.
+    var update =
+        at("UPDATE (orders o JOIN customers c ON c.id = o.customer_id) JOIN | SET x = 1", MYSQL);
+    assertTrue(
+        update.tables().contains(ref(null, "orders", "o")), update.tables().toString());
+    assertEquals(List.of(), update.parenthesized());
+    var list =
+        at("SELECT * FROM customers c LEFT JOIN (categories ca, orders o) ON true JOIN |", MYSQL);
     assertEquals(
-        List.of(ref(null, "orders", "o")),
-        at("UPDATE (orders o JOIN customers c ON c.id = o.customer_id) JOIN | SET x = 1", MYSQL)
-            .parenthesized());
+        List.of(
+            ref(null, "customers", "c"), ref(null, "categories", "ca"), ref(null, "orders", "o")),
+        list.tables());
+    assertEquals(List.of(), list.parenthesized());
+    // A JOIN within the group's list joins the item after its last comma alone.
     assertEquals(
-        List.of(ref(null, "orders", "o"), ref(null, "categories", "ca")),
-        at("SELECT * FROM customers c LEFT JOIN (categories ca, orders o) ON true JOIN |", MYSQL)
-            .parenthesized());
+        List.of(ref(null, "categories", "ca"), ref(null, "order_items", "oi")),
+        at("SELECT * FROM (orders o, categories ca JOIN order_items oi ON |)", MYSQL)
+            .left());
 
     // Nested parentheses, JOIN (, and a parenthesized FROM-list item after a comma.
     assertEquals(
@@ -1197,7 +1563,7 @@ class ContextTest {
     // a column alias list hides the table and a plain alias is kept.
     var colAlias = at("SELECT * FROM customers AS lock(customer_pk) JOIN |", POSTGRESQL);
     assertEquals(Asked.JOIN, colAlias.asked());
-    assertEquals(List.of(ref(null, "customers", "lock")), colAlias.tables());
+    assertEquals(List.of(new Reference(null, "customers", "lock", true)), colAlias.tables());
     assertEquals(List.of(), colAlias.left());
 
     var plainAlias = at("SELECT * FROM a JOIN b ON true, lock AS partition JOIN |", POSTGRESQL);
@@ -1263,12 +1629,13 @@ class ContextTest {
         Asked.JOIN,
         at("SELECT * FROM a JOIN b ON true, lock l JOIN |lock USING (id)", MYSQL)
             .asked());
+    // MySQL reserves lock, which is then no alias that hides the group's tables.
     assertEquals(
-        List.of(ref(null, "orders", "o")),
+        List.of(ref(null, "orders", "o"), ref(null, "customers", "c")),
         at(
                 "SELECT * FROM (orders o JOIN customers c ON c.id = o.customer_id) AS lock JOIN |",
                 MYSQL)
-            .parenthesized());
+            .tables());
   }
 
   @Test

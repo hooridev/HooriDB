@@ -357,9 +357,10 @@ class ConsoleConfirmationTest {
     assertEquals("analytics", tab(pg).database);
     assertTrue(c.tree("pg").contains(LARGE), c.tree("pg"));
     assertEquals("analytics", servers.estimatedOn);
-    // The console's session and the estimates' connection to it; the tree reads none there.
+    // The console's session, the estimates' connection to it and the tree's, which the console
+    // opened ahead for its quick documentation.
     assertEquals(
-        2,
+        3,
         servers.calls.stream()
             .filter(k -> k.equals("open " + PG + "/analytics"))
             .count());

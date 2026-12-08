@@ -51,6 +51,15 @@ class EveryRowTest {
   }
 
   @Test
+  void aWhereThatANameInBracketsMayHideAsks() {
+    // In MSSQL mode the quote is in a name, and the WHERE in a comment.
+    var sql = "UPDATE orders SET [note'] = 1 -- ' WHERE id = 1";
+    unsure(MARIADB, sql, "UPDATE", "orders");
+    unsure(MYSQL, sql, "UPDATE", "orders");
+    bounded(MARIADB, "UPDATE orders SET [note] = 1 WHERE id = 1");
+  }
+
+  @Test
   void aWhereInASubqueryDoesNotCount() {
     every(
         POSTGRESQL,
