@@ -401,6 +401,35 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     assertTrue(app.windows().all().isEmpty());
   }
 
+  /** Exit waits for a session that does not say it closed only so long, then once more. */
+  @Test
+  void exitWaitsForASilentSessionOnlySoLong() throws Exception {
+    var app = k.console(SHOP);
+    c.run(app, type(ORDERS) + RUN);
+    servers.dead = true; // the held call ends only once its gate opens, interrupted or not
+    var gate = servers.hold("run " + PG + " " + COUNT);
+    c.run(app, type(";\n" + COUNT) + "key Enter control\nframe\nframe\n");
+    eventually(() -> servers.calls.contains("run " + PG + " " + COUNT));
+    c.run(app, EXIT + "advance " + State.EXIT_SECONDS + "\nframe\nsnap silent\n");
+    assertFalse(app.windows().all().isEmpty());
+    assertTrue(c.tree("silent").contains("did not say in time"), c.tree("silent"));
+    // The second Exit saves the consoles and the history and writes the statement log, then goes.
+    // A change that comes while a file is written, as the log's entries from the console's lane,
+    // is written after it, so how many writes that takes depends on when each came in; they are
+    // awaited by name until the window closes, as an await of all would wait for the session too.
+    c.run(app, EXIT);
+    for (int round = 0; round < 5 && !app.windows().all().isEmpty(); round++) {
+      c.run(app, """
+          await "save history"
+          await "save consoles"
+          await "write the statement log"
+          frame
+          """);
+    }
+    assertTrue(app.windows().all().isEmpty(), "the second Exit goes");
+    gate.countDown();
+  }
+
   /** Delivered, then the tab closed: the console showed it, and no notice repeats it. */
   @Test
   void anOutcomeTakenIsNoNotice() throws Exception {
