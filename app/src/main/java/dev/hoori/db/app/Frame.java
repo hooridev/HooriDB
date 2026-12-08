@@ -1467,21 +1467,17 @@ final class Frame {
 
   /**
    * Gives the focus to the content of the window's active tab: where it was there last, else its
-   * default, a table's grid as soon as it is built or the console's editor.
+   * default, a table's grid as soon as it is built or the console's editor. Also from a handler, in
+   * that window or another, that has just made the tab active.
    */
-  private static void focusContent(State s, TabGroups.Group<Tab> group) {
+  static void focusContent(State s, TabGroups.Group<Tab> group) {
     var app = app(s, group);
+    if (app.tree() == null) {
+      // A window opened in this frame has nothing built yet: focus once it is.
+      app.after(0, () -> focusContent(s, group));
+      return;
+    }
     focus(app, find(find(app.tree(), "tabs"), "panel"));
-  }
-
-  /**
-   * Gives the focus to the content of the window's active tab once the window has built it anew: a
-   * handler, in that window or another, has just made the tab active.
-   */
-  static void focusContentSoon(State s, TabGroups.Group<Tab> group) {
-    var app = app(s, group);
-    app.invalidate();
-    app.after(0, () -> focusContent(s, group));
   }
 
   private static void focus(App<State> app, El el) {
