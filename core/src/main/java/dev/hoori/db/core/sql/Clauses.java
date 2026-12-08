@@ -2,9 +2,11 @@ package dev.hoori.db.core.sql;
 
 import dev.hoori.db.core.connection.Provider;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Whether a SQL clause typed by the user, such as a {@code WHERE} or {@code ORDER BY} clause, stays
@@ -19,9 +21,13 @@ public final class Clauses {
   // FIRST or LAST and its USING operator.
   private static final Set<String> DIRECTIONS = Set.of("ASC", "DESC", "NULLS", "USING");
 
-  // What may stand around a number that the servers still read as a position: parentheses, and on
+  // What may stand before a number that the servers still read as a position: parentheses, and on
   // MariaDB and MySQL a unary plus; a minus makes no order either way.
-  private static final Set<String> AROUND = Set.of("(", ")", "+", "-");
+  private static final Set<String> BEFORE = Set.of("(", "+", "-");
+
+  // A whole number as the servers write one, PostgreSQL since 16 also in hex, octal and binary and
+  // with underscores, which on MariaDB and MySQL are a string or a name.
+  private static final Pattern INTEGER = Pattern.compile("\\d[\\d_]*|0[xXoObB][0-9a-fA-F_]+");
 
   private Clauses() {}
 
@@ -83,7 +89,7 @@ public final class Clauses {
       return problem;
     }
     for (var reading : Tokens.readings(provider)) {
-      var found = order(Tokens.of(clause, provider, reading));
+      var found = order(withStrings(clause, provider, reading));
       if (found != null) {
         return Optional.of(found);
       }
@@ -91,13 +97,29 @@ public final class Clauses {
     return Optional.empty();
   }
 
+  // The tokens of the code, with each string among them as a token of its own, which is no word.
+  private static List<Tokens.Token> withStrings(
+      String clause, Provider provider, Tokens.Reading reading) {
+    var tokens = new ArrayList<>(Tokens.of(clause, provider, reading));
+    for (var piece : Statements.pieces(clause, provider, reading.escapes())) {
+      if (piece.kind() == Statements.Piece.Kind.STRING) {
+        tokens.add(new Tokens.Token(
+            clause.substring(piece.start(), piece.end()), piece.start(), piece.end(), 0, true));
+      }
+    }
+    tokens.sort(Comparator.comparingInt(Tokens.Token::start));
+    return tokens;
+  }
+
   // A number alone as an item of the order, or a FOR that begins a locking clause after it; null
   // where neither.
   private static Problem order(List<Tokens.Token> tokens) {
     var item = new ArrayList<Tokens.Token>(); // the tokens of the item's expression
     var directed = false; // past its expression
+    var brackets = 0; // of an array, whose commas part no items
     for (var token : tokens) {
-      var top = token.depth() == 0;
+      brackets += bracket(token);
+      var top = token.depth() == 0 && brackets == 0;
       if (top && token.is(",")) {
         if (position(item)) {
           return Problem.POSITION;
@@ -115,10 +137,23 @@ public final class Clauses {
     return position(item) ? Problem.POSITION : null;
   }
 
-  // Whether the expression is a whole number, which the servers take for a position.
+  private static int bracket(Tokens.Token token) {
+    if (token.is("[")) {
+      return 1;
+    }
+    return token.is("]") ? -1 : 0;
+  }
+
+  // Whether the expression is a whole number, in parentheses or after a sign, which the servers
+  // take for a position.
   private static boolean position(List<Tokens.Token> expression) {
-    var rest = expression.stream().filter(t -> !AROUND.contains(t.text())).toList();
-    return rest.size() == 1 && rest.getFirst().text().chars().allMatch(c -> c >= '0' && c <= '9');
+    int at = 0;
+    while (at < expression.size() && BEFORE.contains(expression.get(at).text())) {
+      at++;
+    }
+    return at < expression.size()
+        && INTEGER.matcher(expression.get(at).text()).matches()
+        && expression.subList(at + 1, expression.size()).stream().allMatch(t -> t.is(")"));
   }
 
   // A semicolon, or parentheses that do not balance, among the tokens; null where neither.

@@ -139,7 +139,18 @@ class ClausesTest {
   @Test
   void orderClausesRefuseAPositionAndALockingClause() {
     for (var provider : Provider.SQL) {
-      for (var clause : List.of("1", "1 DESC", "id, 2 ASC", "(1) DESC", "+1", "id DESC, 3 -- 4")) {
+      for (var clause : List.of(
+          "1",
+          "1 DESC",
+          "id, 2 ASC",
+          "(1) DESC",
+          "+1",
+          "-(1)",
+          "id DESC, 3 -- 4",
+          "(0x3) DESC",
+          "0o7",
+          "0b11",
+          "1_000")) {
         orders(provider, clause, Optional.of(Problem.POSITION));
         accepts(provider, clause, false);
       }
@@ -155,7 +166,13 @@ class ClausesTest {
           "CASE WHEN amount IS NULL THEN 1 ELSE 0 END, amount DESC",
           "label = '1', '2'",
           "id -- 1, FOR UPDATE",
-          "substring(label FROM 1 FOR 2)")) {
+          "substring(label FROM 1 FOR 2)",
+          "ARRAY[sort_key, 0, id]",
+          "1 + nulls DESC",
+          "'2' + 1",
+          "1 + \"sort_key\" DESC",
+          "(1) + id",
+          "2fa_enabled DESC")) {
         orders(provider, clause, Optional.empty());
       }
       orders(provider, "1; DROP TABLE x", Optional.of(Problem.MULTIPLE));
