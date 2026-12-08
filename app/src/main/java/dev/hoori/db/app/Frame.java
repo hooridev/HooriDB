@@ -1371,7 +1371,7 @@ final class Frame {
                 Menu.item("Close tab", close).icon(Symbol.DISMISS).shortcut(Key.CONTROL, "W"),
                 Menu.separator(),
                 Menu.item("Exit", s::quit))),
-        ConsoleView.editMenu(s, group.activeTab(), modal),
+        ConsoleView.editMenu(app(s, group), group.activeTab(), modal),
         Menu.submenu(
             "View",
             List.of(

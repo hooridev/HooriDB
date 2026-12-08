@@ -6,6 +6,7 @@ import static com.rethinkj.ui.kit.Button.Variant.PRIMARY;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
 
+import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Style;
@@ -42,6 +43,7 @@ final class ConsoleView {
 
   private static final String ENTER = "Enter";
   private static final String EXPLAIN = "Explain";
+  private static final String COMMIT_LABEL = "Commit";
 
   private final ConsoleTab tab;
   private final Menu.State databases = new Menu.State(); // the database switch's menu
@@ -52,9 +54,10 @@ final class ConsoleView {
   }
 
   /**
-   * The Query menu: the runs of the console in front, its transaction's ends and its cancel, with
-   * the keys that the console takes itself, so that the palette lists them too and they work from
-   * elsewhere in its window; each off where that console cannot do it now, or none is in front.
+   * The Query menu: the runs of the console in front, its transaction's ends and its cancel, so
+   * that the palette lists them; each off where that console cannot do it now, or none is in front.
+   * The keys the console takes itself are shown, not bound, so that they act in the console alone,
+   * as before; Explain and Run to stage keep the keys the File menu bound for them.
    */
   static Menu.Item queryMenu(State s, Tab active, boolean modal) {
     var c = !modal && active instanceof ConsoleTab console ? console : null;
@@ -63,10 +66,10 @@ final class ConsoleView {
         List.of(
             Menu.item("Run", on(c, t -> t.canRun(s), t -> t.run(s)))
                 .icon(Symbol.PLAY)
-                .shortcut(Key.CONTROL, ENTER),
+                .shortcut(keys(Key.CONTROL, ENTER)),
             Menu.item("Run all", on(c, t -> t.canRun(s), t -> t.runAll(s)))
                 .icon(Symbol.PLAY)
-                .shortcut(Key.CONTROL | Key.SHIFT, ENTER),
+                .shortcut(keys(Key.CONTROL | Key.SHIFT, ENTER)),
             Menu.item("Run to stage", on(c, t -> t.canRunToStage(s), t -> t.runToStage(s)))
                 .icon(Symbol.FILTER)
                 .shortcut(Key.CONTROL | Key.ALT, ENTER),
@@ -79,31 +82,34 @@ final class ConsoleView {
             Menu.item(ConsoleTab.CANCEL_BUTTON, on(c, ConsoleTab::stoppable, t -> t.cancel(s)))
                 .icon(Symbol.STOP),
             Menu.separator(),
-            Menu.item("Commit", on(c, ConsoleTab::canCommit, t -> t.commitTransaction(s)))
+            Menu.item(
+                    COMMIT_LABEL,
+                    on(c, t -> t.canCommit() && free(s, t), t -> t.commitTransaction(s)))
                 .icon(Symbol.CHECKMARK)
-                .shortcut(Key.CONTROL | Key.SHIFT, "C"),
+                .shortcut(keys(Key.CONTROL | Key.SHIFT, "C")),
             Menu.item(
                     ConsoleTab.ROLLBACK_BUTTON,
-                    on(c, ConsoleTab::rollbackOffered, t -> t.rollBackTransaction(s)))
+                    on(c, t -> t.rollbackOffered() && free(s, t), t -> t.rollBackTransaction(s)))
                 .icon(Symbol.ARROW_UNDO)
-                .shortcut(Key.CONTROL | Key.SHIFT, "R")));
+                .shortcut(keys(Key.CONTROL | Key.SHIFT, "R"))));
   }
 
   /**
-   * The Edit menu of the console in front's editor. Its keys are shown, not bound: the editor takes
-   * them itself while it has the focus, and elsewhere they keep their own meaning.
+   * The Edit menu of the console in front's editor, in the window of {@code app}. Its keys are
+   * shown, not bound: the editor takes them itself while it has the focus, and elsewhere they keep
+   * their own meaning.
    */
-  static Menu.Item editMenu(State s, Tab active, boolean modal) {
+  static Menu.Item editMenu(App<State> app, Tab active, boolean modal) {
     var c = !modal && active instanceof ConsoleTab console ? console : null;
     Predicate<ConsoleTab> editable = t -> t.field != null && !t.definition;
     Predicate<ConsoleTab> shown = t -> t.field != null;
     return Menu.submenu(
         "Edit",
         List.of(
-            Menu.item("Undo", on(c, editable, t -> s.app.undo(t.field)))
+            Menu.item("Undo", on(c, editable, t -> app.undo(t.field)))
                 .icon(Symbol.ARROW_UNDO)
                 .shortcut(keys(Key.CONTROL, "Z")),
-            Menu.item("Redo", on(c, editable, t -> s.app.redo(t.field)))
+            Menu.item("Redo", on(c, editable, t -> app.redo(t.field)))
                 .shortcut(keys(Key.CONTROL, "Y")),
             Menu.separator(),
             Menu.item("Find…", on(c, shown, t -> Find.open(t.editor.find())))
@@ -116,18 +122,20 @@ final class ConsoleView {
             Menu.separator(),
             Menu.item(
                     "Format",
-                    on(
-                        c,
-                        editable,
-                        t -> CodeEditor.run(s.app, t.editor, CodeEditor.Command.FORMAT)))
+                    on(c, editable, t -> CodeEditor.run(app, t.editor, CodeEditor.Command.FORMAT)))
                 .shortcut(keys(Key.CONTROL | Key.ALT, "L")),
             Menu.item(
                     "Toggle comment",
                     on(
                         c,
                         editable,
-                        t -> CodeEditor.run(s.app, t.editor, CodeEditor.Command.TOGGLE_COMMENT)))
+                        t -> CodeEditor.run(app, t.editor, CodeEditor.Command.TOGGLE_COMMENT)))
                 .shortcut(keys(Key.CONTROL, "/"))));
+  }
+
+  /** Whether no act of the app holds the console's connection, which Commit and Rollback wait for. */
+  private static boolean free(State s, ConsoleTab t) {
+    return s.guard.locked(t) == null;
   }
 
   /** What a menu item does on the console, or null, which turns it off, where it cannot now. */
@@ -300,7 +308,7 @@ final class ConsoleView {
     return Button.icon(
             Button.Variant.GHOST,
             Symbol.CHECKMARK,
-            "Commit",
+            COMMIT_LABEL,
             tab.canCommit() ? () -> tab.commitTransaction(s) : null,
             Button.options()
                 .state(busyWith(ConsoleTab.COMMIT))
@@ -638,7 +646,7 @@ final class ConsoleView {
         List.of(
             button(SECONDARY, ConsoleTab.ROLLBACK_BUTTON, () -> tab.answer(s, ConsoleTab.ROLLBACK))
                 .key("answer-rollback"),
-            button(PRIMARY, "Commit", () -> tab.answer(s, ConsoleTab.COMMIT))
+            button(PRIMARY, COMMIT_LABEL, () -> tab.answer(s, ConsoleTab.COMMIT))
                 .key("answer-commit")));
   }
 
