@@ -87,7 +87,7 @@ class DocumentConsoleServerTest {
     assertTrue(json.contains("\\\"$numberDecimal\\\": \\\"375\\\""), json);
     c.run(app, show("Tree") + "snap tree\n");
     var tree = c.tree("tree");
-    assertTrue(tree.contains("role=treeitem label=\"250\""), tree);
+    assertTrue(DocumentsServerTest.documents(tree).contains("250"), tree);
   }
 
   @Test

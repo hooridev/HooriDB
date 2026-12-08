@@ -20,8 +20,10 @@ import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentSession;
 import dev.hoori.db.core.secret.Keyring;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,9 +61,38 @@ class DocumentsServerTest {
     c.tearDown();
   }
 
-  /** The rows of the tree of documents, after those of the connections' tree. */
+  private static final Pattern ROW_LEVEL = Pattern.compile(" role=row .* level=(\\d+)");
+
+  /**
+   * The rows of the tree of documents, after those of the connections' tree: each its field, two
+   * spaces deeper a level.
+   */
   static List<String> documents(String tree) {
-    return rows(tree.substring(tree.indexOf("#documents")));
+    var rows = new ArrayList<String>();
+    int level = 0;
+    boolean field = false;
+    for (var l : tree.substring(tree.indexOf("#documents")).lines().toList()) {
+      var at = ROW_LEVEL.matcher(l);
+      if (at.find()) {
+        level = Integer.parseInt(at.group(1));
+      } else if (l.contains(" role=gridcell")) {
+        field = l.contains("-0 role=gridcell");
+      } else if (field && l.strip().startsWith("text \"")) {
+        rows.add("  ".repeat(level - 1) + l.substring(l.indexOf('"') + 1, l.lastIndexOf('"')));
+        field = false;
+      }
+    }
+    return rows;
+  }
+
+  /** What a row of the tree of documents and of its cells reads: its text. */
+  static String cellText(String tree, int row, int column) {
+    var text = cell(tree, row, column)
+        .lines()
+        .filter(l -> l.strip().startsWith("text \""))
+        .findFirst()
+        .orElseThrow();
+    return text.substring(text.indexOf('"') + 1, text.lastIndexOf('"'));
   }
 
   /** The app with the database hoori open in the tree. */
@@ -196,22 +227,20 @@ class DocumentsServerTest {
     var tree = c.tree("tree");
     assertEquals(List.of("1", "2", "3"), documents(tree));
     c.run(app, """
-        press role=treeitem label="1"
+        press #cell-0-0
         key ArrowRight
         frame
         snap open
         """);
+    var open = c.tree("open");
     assertEquals(
         List.of("1", "  _id", "  name", "  email", "  born", "  tags", "  address", "2", "3"),
-        documents(c.tree("open")));
-    assertTrue(
-        line(c.tree("open"), "role=treeitem label=\"name\"").contains("value=\"'Ada'\""),
-        c.tree("open"));
+        documents(open));
+    assertEquals("Ada", cellText(open, 2, 1), open);
+    assertEquals("string", cellText(open, 2, 2), open);
     // A moment as the grid shows it, in the computer's zone, here Berlin's of 1815.
-    assertTrue(
-        line(c.tree("open"), "role=treeitem label=\"born\"")
-            .contains("value=\"1815-12-10 00:53:28+00:53:28 · date\""),
-        c.tree("open"));
+    assertEquals("1815-12-10 00:53:28+00:53:28", cellText(open, 4, 1), open);
+    assertEquals("date", cellText(open, 4, 2), open);
   }
 
   @Test

@@ -24,6 +24,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 
@@ -173,7 +174,7 @@ final class DocumentPresentation {
       String label,
       Paging paging,
       Menu.State treeMenu,
-      Supplier<List<Menu.Item>> treeMenuItems) {
+      Function<Document, List<Menu.Item>> treeMenuItems) {
 
     DocumentPage(
         String scope,
@@ -372,7 +373,7 @@ final class DocumentPresentation {
           .grow(1)
           .minSize(0, 0)
           .child(documentTree
-              .view(zone, page.label(), page.treeMenu(), page.treeMenuItems())
+              .view(app, zone, page.label(), page.treeMenu(), page.treeMenuItems())
               .grow(1));
       return new View(body, footer);
     }
