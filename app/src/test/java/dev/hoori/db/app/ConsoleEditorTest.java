@@ -13,6 +13,7 @@ import static dev.hoori.db.app.ConsoleTest.type;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -26,6 +27,7 @@ import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
+import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
@@ -1028,7 +1030,9 @@ class ConsoleEditorTest {
     // Hover over table name `orders`: shows kind, schema and columns with types.
     String ordersPt = pointAt(app, sql.indexOf("orders") + 2);
     console.c.run(
-        app, "move " + ordersPt + "\nframe\nadvance 1\nframe\nadvance 1\nframe\nsnap table-doc\n");
+        app,
+        "move " + ordersPt
+            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap table-doc\n");
     String tableDoc = console.c.tree("table-doc");
     assertTrue(tableDoc.contains("#documentation"), tableDoc);
     assertTrue(tableDoc.contains("Table public.orders"), tableDoc);
@@ -1040,7 +1044,7 @@ class ConsoleEditorTest {
     console.c.run(
         app,
         "leave\nframe\nadvance 1\nframe\nframe\nadvance 1\nframe\nmove " + totalPt
-            + "\nframe\nadvance 1\nframe\nadvance 1\nframe\nsnap col-doc\n");
+            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap col-doc\n");
     String colDoc = console.c.tree("col-doc");
     assertTrue(colDoc.contains("#documentation"), colDoc);
     assertTrue(colDoc.contains("Column total numeric(12,2)"), colDoc);
@@ -1049,31 +1053,31 @@ class ConsoleEditorTest {
     // Ctrl+Q on unqualified column `customer_id` shows its documentation too.
     console.tab(app).editor.select(sql.indexOf("customer_id") + 2, sql.indexOf("customer_id") + 2);
     app.invalidate();
-    console.c.run(app, "frame\nkey Q control\nframe\nadvance 1\nframe\nsnap key-doc\n");
+    console.c.run(
+        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap key-doc\n");
     String keyDoc = console.c.tree("key-doc");
     assertTrue(keyDoc.contains("#documentation"), keyDoc);
     assertTrue(keyDoc.contains("Column customer_id integer"), keyDoc);
     assertTrue(keyDoc.contains("In table public.orders"), keyDoc);
 
-    // Unread table (`customers` has no columns read yet): first hover shows the table and triggers
-    // reading its columns on the tree's connection; next hover shows the columns.
+    // Unread table (`customers` has no columns read yet): the first hover waits for its columns,
+    // read on the tree's connection, which the tree keeps.
     var customersSql = "SELECT * FROM customers";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(customersSql) + "frame\n");
     String custPt = pointAt(app, customersSql.indexOf("customers") + 2);
     console.c.run(
-        app, "move " + custPt + "\nframe\nadvance 1\nframe\nadvance 1\nframe\nsnap cust-first\n");
+        app,
+        "move " + custPt
+            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap cust-first\n");
     String custFirst = console.c.tree("cust-first");
     assertTrue(custFirst.contains("Table public.customers"), custFirst);
-    assertFalse(custFirst.contains("email"), custFirst);
-    console.c.run(
-        app,
-        SETTLE + "leave\nframe\nadvance 1\nframe\nframe\nadvance 1\nframe\nmove " + custPt
-            + "\nframe\nadvance 1\nframe\nadvance 1\nframe\nsnap cust-second\n");
+    assertTrue(custFirst.contains("email character varying(255)"), custFirst);
     assertTrue(
         servers.calls.contains("columns " + PG + "/shop.public.customers"),
         servers.calls.toString());
-    String custSecond = console.c.tree("cust-second");
-    assertTrue(custSecond.contains("email character varying(255)"), custSecond);
+    var customers = new Table(
+        new Schema(new Database("shop", false), "public", false), "customers", Table.Kind.TABLE);
+    assertNotNull(app.state().catalog.columns(SHOP.id(), customers));
   }
 
   @Test
@@ -1084,11 +1088,47 @@ class ConsoleEditorTest {
     console.c.run(app, open("shop-prod") + SETTLE + type(sql) + "frame\n");
     String at = pointAt(app, sql.indexOf("orders") + 2);
     String hover = "move " + at + "\nframe\nadvance 1\nframe\nadvance 1\nframe\n";
-    String away = "leave\nframe\nadvance 1\nframe\nframe\nadvance 1\nframe\n";
-    console.c.run(app, hover + "snap first\n");
-    assertFalse(console.c.tree("first").contains("Table public.orders"), console.c.tree("first"));
-    console.c.run(app, SETTLE + away + hover + SETTLE + away + hover + "snap read\n");
-    assertTrue(console.c.tree("read").contains("Table public.orders"), console.c.tree("read"));
+    console.c.run(app, hover + "await\nframe\nadvance 1\nframe\nsnap first\n");
+    String first = console.c.tree("first");
+    assertTrue(first.contains("Table public.orders"), first);
+    assertTrue(first.contains("id bigint"), first);
+  }
+
+  @Test
+  void aLookupReadsTheOtherTablesWhereOneFails() throws Exception {
+    var app = console.console(SHOP);
+    var sql = "SELECT email FROM order_totals CROSS JOIN customers";
+    console.c.run(app, TREE + type(sql) + "frame\n");
+    servers.fail(
+        "columns " + PG + "/shop.public.order_totals",
+        FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
+    console.tab(app).editor.select(sql.indexOf("email") + 2, sql.indexOf("email") + 2);
+    app.invalidate();
+    console.c.run(
+        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap email-doc\n");
+    var doc = console.c.tree("email-doc");
+    assertTrue(doc.contains("Column email character varying(255)"), doc);
+    assertTrue(doc.contains("In table public.customers"), doc);
+  }
+
+  @Test
+  void whatALookupReadOfATableRefreshedMeanwhileStaysOutOfTheTree() throws Exception {
+    var app = console.console(SHOP);
+    var sql = "SELECT * FROM customers";
+    console.c.run(app, TREE + type(sql) + "frame\n");
+    var key = "columns " + PG + "/shop.public.customers";
+    var gate = servers.hold(key);
+    console.tab(app).editor.select(sql.indexOf("customers") + 2, sql.indexOf("customers") + 2);
+    app.invalidate();
+    console.c.run(app, "frame\nkey Q control\nframe\n");
+    CatalogTreeTest.eventually(() -> servers.calls.contains(key));
+    var shop = new Database("shop", false);
+    var s = app.state();
+    s.catalog.refresh(s, new Node.OfSchema(SHOP.id(), new Schema(shop, "public", false)));
+    gate.countDown();
+    console.c.run(app, SETTLE);
+    var customers = new Table(new Schema(shop, "public", false), "customers", Table.Kind.TABLE);
+    assertNull(app.state().catalog.columns(SHOP.id(), customers));
   }
 
   @Test
@@ -1120,7 +1160,7 @@ class ConsoleEditorTest {
     // Switch back to the console; Ctrl+hover marks `customers` navigable, Ctrl+click opens it.
     console.c.run(app, "press role=tab label=\"shop-prod: shop\"\nframe\nadvance 1\nframe\n");
     String customersPt = pointAt(app, sql.indexOf("customers") + 2);
-    console.c.run(app, "move " + customersPt + " control\nframe\n");
+    console.c.run(app, "move " + customersPt + " control\nframe\nadvance 1\nframe\nawait\nframe\n");
     assertEquals(Cursor.POINTER, app.cursor());
     console.c.run(app, "press " + customersPt + " control\nframe\n" + SETTLE + "snap click-tab\n");
     String clickTab = console.c.tree("click-tab");
@@ -1285,7 +1325,7 @@ class ConsoleEditorTest {
     console.c.run(
         app,
         "move " + ordersPt
-            + "\nframe\nadvance 1\nframe\nadvance 1\nframe\nsnap foreign-keys-doc\n");
+            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap foreign-keys-doc\n");
     String tableDoc = console.c.tree("foreign-keys-doc");
     assertTrue(tableDoc.contains("#documentation"), tableDoc);
     assertTrue(tableDoc.contains("Table public.orders"), tableDoc);
@@ -1303,7 +1343,8 @@ class ConsoleEditorTest {
     // Ctrl+Q on outgoing key column `o.customer_id`: lists its target and non-default rule.
     console.tab(app).editor.select(sql.indexOf("customer_id") + 2, sql.indexOf("customer_id") + 2);
     app.invalidate();
-    console.c.run(app, "frame\nkey Q control\nframe\nadvance 1\nframe\nsnap fk-col-out\n");
+    console.c.run(
+        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap fk-col-out\n");
     String outColDoc = console.c.tree("fk-col-out");
     assertTrue(outColDoc.contains("Column customer_id integer"), outColDoc);
     assertTrue(outColDoc.contains("References"), outColDoc);
@@ -1312,7 +1353,8 @@ class ConsoleEditorTest {
     // Ctrl+Q on referenced key column `o.id`: lists incoming keys that reference it.
     console.tab(app).editor.select(sql.indexOf("o.id") + 3, sql.indexOf("o.id") + 3);
     app.invalidate();
-    console.c.run(app, "frame\nkey Q control\nframe\nadvance 1\nframe\nsnap fk-col-in\n");
+    console.c.run(
+        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap fk-col-in\n");
     String inColDoc = console.c.tree("fk-col-in");
     assertTrue(inColDoc.contains("Column id bigint"), inColDoc);
     assertTrue(inColDoc.contains("Referenced by"), inColDoc);
@@ -1320,25 +1362,18 @@ class ConsoleEditorTest {
     assertTrue(inColDoc.contains("order_items(order_id) → (id) · ON DELETE CASCADE"), inColDoc);
     assertTrue(inColDoc.contains("orders_parent_id_fkey"), inColDoc);
 
-    // Unread table (`customers`): first hover triggers reading columns and foreign keys; next shows
-    // them.
+    // Unread table (`customers`): the first hover waits for its columns and foreign keys.
     var custSql = "SELECT c.id FROM customers c";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(custSql) + "frame\n");
     String custPt = pointAt(app, custSql.indexOf("customers") + 2);
     console.c.run(
-        app, "move " + custPt + "\nframe\nadvance 1\nframe\nadvance 1\nframe\nsnap cust-first\n");
-    assertFalse(
-        console.c.tree("cust-first").contains("Referenced by"), console.c.tree("cust-first"));
-    console.c.run(
         app,
-        SETTLE
-            + "leave\nframe\nadvance 1\nframe\nframe\nadvance 1\nframe\nmove "
-            + custPt
-            + "\nframe\nadvance 1\nframe\nadvance 1\nframe\nsnap cust-second\n");
-    String custSecond = console.c.tree("cust-second");
-    assertTrue(custSecond.contains("Referenced by"), custSecond);
-    assertTrue(custSecond.contains("orders_customer_id_fkey"), custSecond);
-    assertTrue(custSecond.contains("orders(customer_id) → (id) · ON DELETE CASCADE"), custSecond);
+        "move " + custPt
+            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap cust-first\n");
+    String cust = console.c.tree("cust-first");
+    assertTrue(cust.contains("Referenced by"), cust);
+    assertTrue(cust.contains("orders_customer_id_fkey"), cust);
+    assertTrue(cust.contains("orders(customer_id) → (id) · ON DELETE CASCADE"), cust);
   }
 
   @Test
@@ -1366,16 +1401,14 @@ class ConsoleEditorTest {
     console.c.run(app, TREE + type(sql) + "frame\n");
     servers.heal(keysCall);
 
-    // First Ctrl+Q on `o.id` sees columns already Read, but triggers a scan to fetch missing keys.
+    // Ctrl+Q on `o.id` sees its columns read, waits for the keys they lack, and shows both
+    // outgoing and incoming keys for the column.
     console.tab(app).editor.select(sql.indexOf("o.id") + 3, sql.indexOf("o.id") + 3);
     app.invalidate();
-    console.c.run(app, "frame\nkey Q control\nframe\nadvance 1\nframe\n" + SETTLE);
+    console.c.run(
+        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap both-col\n");
     assertEquals(
         2, servers.calls.stream().filter(keysCall::equals).count(), servers.calls.toString());
-
-    // Next Ctrl+Q on `o.id` shows both outgoing and incoming keys for the column.
-    console.c.run(
-        app, "key Escape\nframe\nkey Q control\nframe\nadvance 1\nframe\nsnap both-col\n");
     String both = console.c.tree("both-col");
     assertTrue(both.contains("Column id integer"), both);
     assertTrue(both.contains("References"), both);
@@ -1395,7 +1428,9 @@ class ConsoleEditorTest {
     // Hover over already-read table `orders`: lists Indexes with columns and unique / primary key.
     String ordersPt = pointAt(app, sql.indexOf("orders") + 2);
     console.c.run(
-        app, "move " + ordersPt + "\nframe\nadvance 1\nframe\nadvance 1\nframe\nsnap orders-idx\n");
+        app,
+        "move " + ordersPt
+            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap orders-idx\n");
     String ordersTree = console.c.tree("orders-idx");
     assertTrue(ordersTree.contains("#documentation"), ordersTree);
     String ordersDoc = ordersTree.substring(ordersTree.indexOf("#documentation"));
@@ -1407,28 +1442,19 @@ class ConsoleEditorTest {
     assertTrue(
         ordersDoc.contains("orders_customer_placed_idx (customer_id, placed_at)"), ordersDoc);
 
-    // Unread table (`customers`): first hover triggers reading columns/keys/indexes; next shows
-    // them.
+    // Unread table (`customers`): the first hover waits for its columns, keys and indexes.
     var custSql = "SELECT c.id FROM customers c";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(custSql) + "frame\n");
     String custPt = pointAt(app, custSql.indexOf("customers") + 2);
     console.c.run(
-        app, "move " + custPt + "\nframe\nadvance 1\nframe\nadvance 1\nframe\nsnap cust-first\n");
-    String custFirstTree = console.c.tree("cust-first");
-    assertTrue(custFirstTree.contains("#documentation"), custFirstTree);
-    String custFirst = custFirstTree.substring(custFirstTree.indexOf("#documentation"));
-    assertFalse(custFirst.contains("Indexes"), custFirst);
-    console.c.run(
         app,
-        SETTLE
-            + "leave\nframe\nadvance 1\nframe\nframe\nadvance 1\nframe\nmove "
-            + custPt
-            + "\nframe\nadvance 1\nframe\nadvance 1\nframe\nsnap cust-second\n");
-    String custSecondTree = console.c.tree("cust-second");
-    String custSecond = custSecondTree.substring(custSecondTree.indexOf("#documentation"));
-    assertTrue(custSecond.contains("Indexes"), custSecond);
-    assertTrue(custSecond.contains("customers_pkey (id) · primary key"), custSecond);
-    assertTrue(custSecond.contains("customers_email_uidx (email) · unique"), custSecond);
+        "move " + custPt
+            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap cust-first\n");
+    String custTree = console.c.tree("cust-first");
+    String cust = custTree.substring(custTree.indexOf("#documentation"));
+    assertTrue(cust.contains("Indexes"), cust);
+    assertTrue(cust.contains("customers_pkey (id) · primary key"), cust);
+    assertTrue(cust.contains("customers_email_uidx (email) · unique"), cust);
   }
 
   @Test
@@ -1444,16 +1470,13 @@ class ConsoleEditorTest {
     console.c.run(app, TREE + type(sql) + "frame\n");
     servers.heal(idxCall);
 
-    // First Ctrl+Q on `orders` triggers a scan for the missing indexes.
+    // Ctrl+Q on `orders` waits for the indexes its columns lack and shows them.
     console.tab(app).editor.select(sql.indexOf("orders") + 2, sql.indexOf("orders") + 2);
     app.invalidate();
-    console.c.run(app, "frame\nkey Q control\nframe\nadvance 1\nframe\n" + SETTLE);
+    console.c.run(
+        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap idx-loaded\n");
     assertEquals(
         2, servers.calls.stream().filter(idxCall::equals).count(), servers.calls.toString());
-
-    // Next Ctrl+Q on `orders` shows the Indexes section.
-    console.c.run(
-        app, "key Escape\nframe\nkey Q control\nframe\nadvance 1\nframe\nsnap idx-loaded\n");
     String loadedTree = console.c.tree("idx-loaded");
     String loaded = loadedTree.substring(loadedTree.indexOf("#documentation"));
     assertTrue(loaded.contains("Indexes"), loaded);
@@ -1478,7 +1501,8 @@ class ConsoleEditorTest {
     console.c.run(app, TREE + type(sql) + "frame\n");
     console.tab(app).editor.select(sql.indexOf("orders") + 2, sql.indexOf("orders") + 2);
     app.invalidate();
-    console.c.run(app, "frame\nkey Q control\nframe\nadvance 1\nframe\nsnap detail-doc\n");
+    console.c.run(
+        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap detail-doc\n");
     String docTree = console.c.tree("detail-doc");
     String doc = docTree.substring(docTree.indexOf("#documentation"));
     assertTrue(doc.contains("orders_pkey (id) · primary key"), doc);

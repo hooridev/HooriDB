@@ -85,8 +85,8 @@ fixes (replacing misspelled qualified columns and adding a missing `WHERE`), inl
 for `INSERT … VALUES` column names and multi-argument function or routine parameters, quick
 documentation on hover or
 Control+Q for a table's kind, schema, columns, foreign keys and indexes, a column's type, table and
-foreign key references, or a cached stored routine (reading what the
-tree lacks for the next hover), Control+B and Control+click on a table, column or routine name to
+foreign key references, or a cached stored routine (looked up off the app's thread, which waits
+for what the tree lacks, read on the tree's connection and kept there), Control+B and Control+click on a table, column or routine name to
 open its table or routine in a tab (or the referenced table where the column is in one outgoing
 foreign key), Control+Alt+L to lay its SQL out, changing only white space, and completions of
 keywords, functions, stored routines (including procedures after `CALL`), dialect cast data types
@@ -724,7 +724,9 @@ start, not fixed in a review round after it:
   row, which keeps it open with nothing to show, and what the read brings shows in the frame after
   the `await` that ends it, without another keystroke; a list with nothing to show and nothing to
   wait for closes. The documentation beside it is made in the background after the tooltip's
-  delay, so a script runs `advance 1`, `frame`, `await` and `frame` before it looks.
+  delay, so a script runs `advance 1`, `frame`, `await` and `frame` before it looks. So are quick
+  documentation and Control+B, after the hover's delay or the key, and so is what the tree lacks
+  for them, read before they answer.
 - A data grid tells the rows it built in the frame after the one that built them, so a script runs
   `frame` twice after `scroll`, and only then do the reads of those rows start. `FakeServers` makes
   up a table's rows from their position (`rows`, `values`), whose moments show in Europe/Berlin, as

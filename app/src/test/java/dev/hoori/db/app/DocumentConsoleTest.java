@@ -252,29 +252,25 @@ class DocumentConsoleTest {
     var app = console();
     var text = "db.orders.find({ customer: 'Ada' });\ndb.getCollection('customers').find()";
     c.run(app, type(text) + "frame\n");
-    var docs = "frame\nkey Q control\nframe\nadvance 1\nframe\n";
+    var docs = "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n";
 
-    // The tree read the collection's indexes; the first Control+Q samples its fields.
+    // The tree read the collection's indexes; the first Control+Q waits for a sample of its fields
+    // and shows each with how many of the sampled documents have it.
     int ordersAt = text.indexOf("orders") + 2;
     tab(app).editor.select(ordersAt, ordersAt);
     app.invalidate();
-    c.run(app, docs + "snap first\n" + SETTLE + "key Escape\n");
-    var first = c.tree("first");
-    assertTrue(first.contains("Collection hoori.orders"), first);
-    assertTrue(first.contains("customer_1 (customer: 1) · unique · sparse"), first);
-    assertFalse(first.contains("Sampled fields"), first);
-    assertTrue(
-        c.servers.calls.contains("paths " + MONGO + "/hoori.orders"), c.servers.calls.toString());
-
-    // The next shows each field with how many of the sampled documents have it.
     c.run(app, docs + "snap fields\n");
     var tree = c.tree("fields");
     var doc = tree.substring(tree.indexOf("#documentation"));
+    assertTrue(doc.contains("Collection hoori.orders"), doc);
+    assertTrue(doc.contains("customer_1 (customer: 1) · unique · sparse"), doc);
     assertTrue(doc.contains("Sampled fields"), doc);
     assertTrue(doc.contains("_id int · in 2 of 2"), doc);
     assertTrue(doc.contains("customer string · in 2 of 2"), doc);
     assertTrue(doc.contains("address.city string | null · in 1 of 2"), doc);
     assertTrue(doc.contains("_id_ (_id: 1) · primary key"), doc);
+    assertTrue(
+        c.servers.calls.contains("paths " + MONGO + "/hoori.orders"), c.servers.calls.toString());
 
     // Control+B on a collection that getCollection names opens it in a tab.
     int customersAt = text.indexOf("customers") + 2;

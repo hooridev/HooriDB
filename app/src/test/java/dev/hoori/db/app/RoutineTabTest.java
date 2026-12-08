@@ -578,7 +578,7 @@ class RoutineTabTest {
     int ordersAt = tab.text.indexOf("orders") + 2;
     tab.editor.select(ordersAt, ordersAt);
     app.invalidate();
-    c.run(app, "frame\nkey Q control\nframe\nadvance 1\nframe\nsnap routine-doc\n");
+    c.run(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap routine-doc\n");
     var doc = c.tree("routine-doc");
     assertTrue(doc.contains("#documentation"), doc);
     assertTrue(doc.contains("Table public.orders"), doc);
