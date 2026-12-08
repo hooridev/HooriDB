@@ -8,6 +8,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -31,6 +32,26 @@ public final class Parameters {
       names.add(occ.name());
     }
     return List.copyOf(names);
+  }
+
+  /**
+   * The names of the parameters that may give a password, as {@link Secrets} would mask the strings
+   * in their place: those that stand after the first word a password follows, as {@code :p} in
+   * {@code ALTER ROLE r PASSWORD :p}.
+   */
+  public static Set<String> secret(String sql, Provider provider) {
+    var found = find(sql, provider);
+    if (found.isEmpty() || provider == null) {
+      return Set.of();
+    }
+    int from = Secrets.passwordFrom(sql, provider);
+    var names = new LinkedHashSet<String>();
+    for (var occ : found) {
+      if (occ.end() > from) { // also :password, whose name is the word itself
+        names.add(occ.name());
+      }
+    }
+    return Set.copyOf(names);
   }
 
   /** All parameter occurrences in {@code sql}, in ascending offset order. */
@@ -154,6 +175,35 @@ public final class Parameters {
     }
     out.append(sql, cursor, sql.length());
     return out.toString();
+  }
+
+  /**
+   * The offset in {@code sql} of an offset in its text as {@link #bind(String, Provider, Map,
+   * boolean)} binds the values with the same {@code escapes}: one
+   * within a value's literal stands for its parameter, the start of its name for a range's start
+   * and its end for a range's end, as the server's place of a failure in the text sent is shown in
+   * the text it was bound from.
+   */
+  public static int unbound(
+      String sql,
+      Provider provider,
+      Map<String, String> values,
+      boolean escapes,
+      int at,
+      boolean end) {
+    int shift = 0; // how much longer the bound text is than sql, before the parameter
+    for (var occ : find(sql, provider, escapes)) {
+      int from = occ.start() + shift;
+      int to = from + literal(values.get(occ.name()), provider, escapes).length();
+      if (at <= from) {
+        return at - shift;
+      }
+      if (at < to) {
+        return end ? occ.end() : occ.start();
+      }
+      shift = to - occ.end();
+    }
+    return at - shift;
   }
 
   /** Formats a user-entered parameter value as a SQL literal. */
