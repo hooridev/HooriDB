@@ -496,6 +496,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     /** The English message of the driver that says that the server has no TLS. */
     abstract String noTls();
 
+    // MariaDB names itself in its version, as in 12.3.3-MariaDB-ubu2404; MySQL does not.
+    static boolean mariaDb(String version) {
+      return version != null && version.toLowerCase(Locale.ROOT).contains("mariadb");
+    }
+
     @Override
     public String ipv6(String address) {
       return address;

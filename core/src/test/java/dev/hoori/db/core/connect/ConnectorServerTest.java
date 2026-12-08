@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /** Connecting to real servers, and how they refuse. */
@@ -152,6 +153,30 @@ class ConnectorServerTest {
         Failure.CERTIFICATE_REJECTED,
         () -> Connector.test(
             profile.withTls(Tls.VERIFIED), TestServer.password(), encrypted.driver(), TIMEOUT));
+  }
+
+  // MariaDB's and MySQL's drivers each reach the other's server, whose SQL differs.
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"MARIADB", "MYSQL"})
+  void theOtherProvidersServerIsRefusedAndLeft(Provider provider) throws Exception {
+    var server = TestServer.of(provider == Provider.MARIADB ? Provider.MYSQL : Provider.MARIADB);
+    var profile = server.profile().withProvider(provider);
+    var said = "The server is " + server.provider().displayName() + ".";
+    var tested = assertFailure(
+        Failure.OTHER_SERVER,
+        () -> Connector.test(profile, TestServer.password(), TestServer.driver(provider), TIMEOUT));
+    assertEquals(said, tested.detail());
+    var opened = assertFailure(
+        Failure.OTHER_SERVER,
+        () -> Connector.open(
+            profile.withReadOnly(true),
+            TestServer.password(),
+            TestServer.driver(provider),
+            TIMEOUT));
+    assertEquals(said, opened.detail());
+    assertEquals(0, otherSessions(server, false));
   }
 
   @ParameterizedTest

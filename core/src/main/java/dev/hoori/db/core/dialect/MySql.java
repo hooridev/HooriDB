@@ -271,6 +271,11 @@ public final class MySql extends MySqlFamily {
     }
 
     @Override
+    public Optional<Provider> otherServer(String version, Ask ask) {
+      return mariaDb(version) ? Optional.of(Provider.MARIADB) : Optional.empty();
+    }
+
+    @Override
     public Map<String, String> tls(Tls tls) {
       return TLS.get(tls);
     }

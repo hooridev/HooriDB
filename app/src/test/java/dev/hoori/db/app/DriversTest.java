@@ -688,8 +688,8 @@ class DriversTest {
   /** A version used since HooriDB started stays too, closed, and is loaded anew when needed. */
   @Test
   void aDeleteThatFailsKeepsTheVersion() throws Exception {
-    // Before the load: on Windows, a driver loaded by a test that stops later keeps its file open,
-    // and the test's folder cannot be deleted.
+    // Its deletes fail on a read-only folder, which Windows does not make of one: skipped there
+    // before anything is loaded.
     assumeTrue(
         dir.getFileSystem().supportedFileAttributeViews().contains("posix"),
         "a folder can be read-only");

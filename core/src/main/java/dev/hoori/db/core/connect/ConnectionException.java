@@ -35,6 +35,8 @@ public final class ConnectionException extends Exception {
     TLS_UNAVAILABLE,
     /** The server's certificate is not trusted, or not for the host, under the verified level. */
     CERTIFICATE_REJECTED,
+    /** The driver reached another provider's server, whose SQL differs; the detail names it. */
+    OTHER_SERVER,
     /** The thread was interrupted. */
     CANCELLED,
     /** Anything else; the detail says what. */

@@ -19,6 +19,7 @@ final class Words {
       case TIMED_OUT -> "No answer in time";
       case TLS_UNAVAILABLE -> "The server offers no TLS";
       case CERTIFICATE_REJECTED -> "The certificate was not accepted";
+      case OTHER_SERVER -> "The server is of another type";
       case UNFIT, CANCELLED, OTHER -> "The connection failed";
     };
   }
@@ -77,6 +78,10 @@ final class Words {
       case CERTIFICATE_REJECTED ->
         "The server's certificate is not trusted, or not for " + p.host()
             + ". “Encrypted, any certificate” accepts it, without verifying the server.";
+      case OTHER_SERVER ->
+        "Its type is " + p.provider().displayName()
+            + ", whose SQL the server does not speak. Edit the connection and choose the server's"
+            + " type.";
       case UNFIT, CANCELLED, OTHER -> null;
     };
   }
