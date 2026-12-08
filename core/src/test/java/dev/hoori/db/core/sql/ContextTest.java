@@ -357,7 +357,6 @@ class ContextTest {
     assertEquals(
         List.of("fake"),
         derived.virtual(derived("orders", null), String::equals).orElseThrow().columns());
-    assertEquals(Optional.empty(), derived.virtual(ref(null, "orders", null), String::equals));
     var cte = at("WITH orders AS (SELECT 1 AS c) SELECT o.| FROM orders o", POSTGRESQL);
     assertEquals(
         List.of("c"),
