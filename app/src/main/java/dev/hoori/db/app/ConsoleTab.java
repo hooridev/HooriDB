@@ -1589,6 +1589,10 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       "\\s*(COMMIT|END|ABORT|ROLLBACK)\\b(?!.*\\bTO\\b).*",
       Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
+  // A statement that commits the transaction when it ends well, as Commit does.
+  private static final Pattern COMMITS =
+      Pattern.compile("\\s*(COMMIT|END)\\b.*", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
   /**
    * Whether the statement, typed, ends the transaction as Commit and Rollback do, so that one the
    * server begins after it, as with chained completion, holds nothing.
@@ -1772,6 +1776,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     if (failure != null) {
       queue.clear();
       failedRun = true;
+      notDone(s, sql);
       if (changes() && failure.kind() == Failure.Kind.CONNECTION_LOST) {
         doubt(sql, "the connection was lost while it ran");
       }
@@ -1902,15 +1907,18 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   }
 
   /** A statement that ran long asks for its window's attention, which the user may have left. */
-  private void tookLong(State s, Duration took) {
-    if (took.compareTo(Taskbar.LONG) >= 0) {
+  private void tookLong(State s, Duration elapsed) {
+    if (elapsed.compareTo(Taskbar.LONG) >= 0) {
       Taskbar.attention(s, this);
     }
   }
 
-  /** A Commit that did not commit asks for its window's attention, which the user may have left. */
+  /**
+   * A Commit or a typed COMMIT that did not commit asks for its window's attention, which the user
+   * may have left.
+   */
   private void notDone(State s, String sql) {
-    if (sql.equals(COMMIT)) {
+    if (COMMITS.matcher(sql).matches()) {
       Taskbar.attention(s, this);
     }
   }
@@ -2428,6 +2436,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
               heard(Level.RAN, sql, portion.elapsed(), outcome(portion));
             }
           }
+          tookLong(s, portion.elapsed());
           if (transaction == Transaction.UNKNOWN && !portion.more() && lane != null) {
             check(s);
           }

@@ -31,7 +31,7 @@ final class Taskbar {
    */
   static Shown of(State s) {
     var sum = new Sum();
-    sum.any = s.updates.downloading != null;
+    sum.unknown = s.updates.downloading != null;
     s.catalog.fetches().forEach(sum::add);
     if (s.dialogs.dialog != null) {
       sum.add(s.dialogs.dialog.probe.fetch);
@@ -43,11 +43,11 @@ final class Taskbar {
     return sum.shown();
   }
 
-  /** The downloads' bytes so far and in all, of those whose size is known. */
+  /** The downloads' bytes so far and in all, while the size of each is known. */
   private static final class Sum {
     long done;
     long total;
-    boolean any; // whether something downloads, of a known size or not
+    boolean unknown; // whether one downloads whose size is not known, which leaves all unknown
 
     void add(Fetch fetch) {
       if (fetch.step instanceof Fetch.Downloading(var _, var bytes, var size)) {
@@ -62,18 +62,21 @@ final class Taskbar {
     }
 
     private void add(long bytes, long size) {
-      any = true;
       if (size > 0) {
         done += bytes;
         total += size;
+      } else {
+        unknown = true;
       }
     }
 
     Shown shown() {
-      if (total > 0) {
-        return new Shown(Window.Progress.NORMAL, Math.clamp((float) done / total, 0, 1));
+      if (unknown) {
+        return Shown.UNKNOWN;
       }
-      return any ? Shown.UNKNOWN : Shown.NONE;
+      return total > 0
+          ? new Shown(Window.Progress.NORMAL, Math.clamp((float) done / total, 0, 1))
+          : Shown.NONE;
     }
   }
 
