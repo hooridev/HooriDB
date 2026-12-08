@@ -331,7 +331,7 @@ class RowsTest {
           "CAST(LOWER(CONVERT(`name` USING utf8mb4)) AS BINARY) = CAST(LOWER(CONVERT('Ada' USING"
               + " utf8mb4)) AS BINARY) AND CAST(CONVERT(`name` USING utf8mb4) AS BINARY) ="
               + " CAST(CONVERT('Ada' USING utf8mb4) AS BINARY) AND UNIX_TIMESTAMP(`moment`) ="
-              + " 1778761800.000000000 AND `ratio` <= 0.10000000149011612",
+              + " 1778761800.000000000 AND `ratio` <= CAST(0.1 AS FLOAT)",
           exact);
       Rows.check(provider, new Rows.Filter(exact, ""), true);
     }

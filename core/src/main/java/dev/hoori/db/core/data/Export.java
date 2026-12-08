@@ -204,6 +204,7 @@ public final class Export {
       // Infinity and NaN are no SQL numbers; PostgreSQL takes them as quoted text.
       case Double d when !Double.isFinite(d) -> "'" + d + "'";
       case Float f when !Float.isFinite(f) -> "'" + f + "'";
+      case Float f -> Rows.text(f, false);
       case Number n -> n.toString();
       default -> {
         var text = format.apply(val);

@@ -718,13 +718,15 @@ class ChangesServerTest {
             .edit(read.get(1), 3, 0.25)
             .edit(read.get(1), 4, 1.5f)
             .edit(read.get(2), 2, 1f)
+            // A float goes into a DOUBLE as the number it shows, as Compare data writes one.
+            .edit(read.get(2), 3, 0.1f)
             .edit(query, 2, 2f);
         assertEquals(new Changes.Outcome.Committed(), changes.write(connection, provider));
         assertEquals(
             List.of(
                 row(1L, null, 0.2f, 2.5, 2.5f),
                 row(2L, null, 0.5f, 0.25, 1.5f),
-                row(3L, null, 1f, 0d, null),
+                row(3L, null, 1f, 0.1, null),
                 row(4L, null, 2f, 0d, null)),
             rows(provider, table));
       } finally {

@@ -322,8 +322,8 @@ abstract class MySqlFamilyRows extends RowsDialect {
   }
 
   // Numbers as numbers, as the servers compare a number with a text as floating point, a float as
-  // the double it is, as literal() writes it; binary data as bytes, and anything else as the
-  // server's text, which it reads as the column's type.
+  // the double that names it; binary data as bytes, and anything else as the server's text, which
+  // it reads as the column's type.
   @Override
   void bind(PreparedStatement statement, int index, Object value) throws SQLException {
     switch (value) {
@@ -331,7 +331,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
       case Long number -> statement.setLong(index, number);
       case BigInteger number -> statement.setBigDecimal(index, new BigDecimal(number));
       case BigDecimal number -> statement.setBigDecimal(index, number);
-      case Float number -> statement.setDouble(index, number);
+      case Float number -> statement.setDouble(index, Rows.named(number));
       case Double number -> statement.setDouble(index, number);
       case Boolean truth -> statement.setBoolean(index, truth);
       case Binary binary -> statement.setBytes(index, binary.bytes());
@@ -349,9 +349,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
 
   // A text as the servers read it unless their SQL mode says NO_BACKSLASH_ESCAPES, a NUL as an
   // escape that clients read in any text, and a moment with its offset, as MySQL reads it, which
-  // tells that it is in UTC. A float as the double it is, which the servers compare a FLOAT with
-  // and store as itself, where they read its shortest text as a double first, which can round to
-  // the next float, as 7.038531E-26.
+  // tells that it is in UTC.
   @Override
   public String literal(Object value) {
     return switch (value) {
@@ -360,7 +358,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
       case Long number -> Rows.text(number, false);
       case BigInteger number -> Rows.text(number, false);
       case BigDecimal number -> Rows.text(number, false);
-      case Float number -> Rows.text(number.doubleValue(), false);
+      case Float number -> Rows.text(number, false);
       case Double number -> Rows.text(number, false);
       case Binary binary -> "X'" + HexFormat.of().formatHex(binary.bytes()) + "'";
       default ->
@@ -453,7 +451,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
   }
 
   // A moment as the seconds it stores, as unchanged() compares it: MariaDB reads no offset in a
-  // literal. A FLOAT with the float the number names, as a table's rows show it.
+  // literal. A FLOAT with the float the number names, as a table's rows show it, as a float.
   @Override
   String compare(String column, Field field, String operator, Object value) {
     if (value instanceof OffsetDateTime moment) {
@@ -463,7 +461,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
         && field.type().toLowerCase(Locale.ROOT).startsWith("float")
         && value instanceof BigDecimal number
         && Float.isFinite(number.floatValue())) {
-      return column + " " + operator + " " + literal(number.floatValue());
+      return column + " " + operator + " CAST(" + literal(number.floatValue()) + " AS FLOAT)";
     }
     return super.compare(column, field, operator, value);
   }
@@ -481,7 +479,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
   // (including bit(n) and spatial types) compare as bytes, as MariaDB compares BIT with a bound
   // binary value numerically otherwise. A FLOAT that six digits name may be a statement's
   // result, which has the server's text of six digits alone: as that text, which the server reads
-  // as it reads the value's; one of more digits was read whole and is the value itself.
+  // as it reads the value's; one of more digits was read whole and is compared as a float.
   @Override
   String unchanged(String column, Object value, Function<Object, String> parameter) {
     if (value == null) {
@@ -500,6 +498,9 @@ abstract class MySqlFamilyRows extends RowsDialect {
     // As the moment it stores, which the session's zone may show alike for two.
     if (value instanceof OffsetDateTime moment) {
       return unixTimestamp(column) + " = " + parameter.apply(seconds(moment));
+    }
+    if (value instanceof Float) {
+      return column + " = CAST(" + parameter.apply(value) + " AS FLOAT)";
     }
     return column + " = " + parameter.apply(value);
   }

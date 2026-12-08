@@ -209,7 +209,8 @@ class ChangesTest {
     assertEquals("'0000-01-01'", my.literal(LocalDate.of(0, 1, 1)));
     assertEquals("'NaN'", pg.literal(Double.NaN));
     assertEquals("0.1", pg.literal(0.1f));
-    // The double a float is, as MariaDB and MySQL read 7.038531E-26 as the next float.
+    assertEquals("0.1", my.literal(0.1f));
+    // The float itself, as MariaDB and MySQL read 7.038531E-26 as the next float.
     assertEquals("7.038530691851209E-26", my.literal(7.038531E-26f));
     assertEquals("1234567890.000", pg.literal(new BigDecimal("1234567890.000")));
     assertEquals("'\\x00ff'", pg.literal(new Binary(new byte[] {0, -1}, 2)));
