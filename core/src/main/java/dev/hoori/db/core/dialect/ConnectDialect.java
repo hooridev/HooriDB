@@ -1,6 +1,7 @@
 package dev.hoori.db.core.dialect;
 
 import dev.hoori.db.core.connect.ConnectionException;
+import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Tls;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -44,6 +45,14 @@ public interface ConnectDialect {
    * @param tls whether the profile asks for TLS
    */
   ConnectionException.Failure refusal(SQLException e, String state, String message, boolean tls);
+
+  /**
+   * The provider of the server that reports this version, as the driver gives it, where it is not
+   * this one: MariaDB's and MySQL's drivers each reach the other's server, whose SQL differs.
+   */
+  default Optional<Provider> otherServer(String version) {
+    return Optional.empty();
+  }
 
   /** Whether the server opens the database named after the user where none is given. */
   boolean defaultDatabaseIsUser();

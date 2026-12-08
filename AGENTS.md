@@ -12,7 +12,8 @@ in the workspace (`workspace.json`), a tree
 of folders and connections, which the first start fills from an earlier version's `connections.json`
 where it is missing, and tested from their dialog, which downloads the JDBC driver from Maven
 Central after asking: the recommended version, or one the connection chose from the repository's
-list. The sidebar, Workspace, which the rail closes and opens again, shows folders, nested to any
+list; a connection of MariaDB that reaches a server of MySQL, or the reverse, as their drivers can,
+is refused before anything is sent, naming the server, as their SQL differs. The sidebar, Workspace, which the rail closes and opens again, shows folders, nested to any
 depth up to 240, beside the connections and queries: its "+", the File menu and a folder's menu make a folder, named in a dialog, a connection,
 or a query (SQL or MongoDB shell, not bound to a connection), which go into the folder selected or
 that of the entry selected, and a duplicate goes right after its original; a folder or query is

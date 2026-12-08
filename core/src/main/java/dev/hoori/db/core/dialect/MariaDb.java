@@ -317,6 +317,11 @@ public final class MariaDb extends MySqlFamily {
       return "mariadb";
     }
 
+    @Override
+    public Optional<Provider> otherServer(String version) {
+      return mariaDb(version) ? Optional.empty() : Optional.of(Provider.MYSQL);
+    }
+
     // These start the session over with the server's defaults.
     @Override
     public Set<String> readWrite() {
