@@ -307,7 +307,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         error -> {
           opening = null;
           // Columns the tree read may be old; those read just now are not worth a second try.
-          failed(s, error, !anew, live);
+          failed(s, error, !anew, live, lane);
         });
   }
 
@@ -450,7 +450,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         },
         error -> {
           reading.remove(page);
-          failed(s, error, true, live);
+          failed(s, error, true, live, lane);
         });
     reading.put(page, asked);
   }
@@ -681,7 +681,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     } else if (error instanceof InterruptedException
         || !separate
             && Set.of(Problem.LOST, Problem.DISCARDED, Problem.UNOPENED).contains(problem(error))) {
-      failed(s, error, false, live); // the tab's own connection, which its pages need too
+      failed(s, error, false, live, lane); // the tab's own connection, which its pages need too
     } else {
       // The count failed, or the connection of its own, as one the server refused: the tab's
       // connection may be well, so the pages stay and paging goes on.
@@ -720,11 +720,12 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    * A read failed. A lane closed under it while connected, as by a refresh in the tree, is asked
    * again; a lost connection marks the connection lost in the tree; a table not found, or whose
    * columns changed, is opened anew where that may help, which says whether it is gone. The
-   * failure's words are checked against the password of the connection the read was asked of.
+   * failure's words are checked against the password of the connection the read was asked of,
+   * and a failure to open it names the time that lane was given to connect in.
    *
    * @param again whether opening anew may help: not after the columns were just read
    */
-  private void failed(State s, Exception error, boolean again, Live live) {
+  private void failed(State s, Exception error, boolean again, Live live, Lane lane) {
     stop();
     if (closed) {
       return;
@@ -745,7 +746,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     var detail = CatalogTree.words(live, detail(error));
     if (error instanceof ConnectionException e) {
-      detail = CatalogTree.join(unopened(s, e), detail);
+      detail = CatalogTree.join(unopened(s, e, lane.connectTimeout()), detail);
     }
     failure = new Failure(problem, detail);
     if (problem == Problem.LOST || problem == Problem.DISCARDED) {
@@ -781,15 +782,12 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   }
 
   /** What the user can do where the table's database could not be opened, or null. */
-  private String unopened(State s, ConnectionException e) {
+  private String unopened(State s, ConnectionException e, Duration timeout) {
     var profile = s.profile(id);
     return profile == null
         ? null
         : Words.note(
-            e.failure(),
-            profile.withDatabase(table.container().database().name()),
-            true,
-            s.settings.connectTimeout());
+            e.failure(), profile.withDatabase(table.container().database().name()), true, timeout);
   }
 
   private static Problem problem(Exception error) {
@@ -2212,7 +2210,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
               || error instanceof QueryException e
                   && (e.failure() == QueryException.Failure.CONNECTION_LOST
                       || e.failure() == QueryException.Failure.ABORTED)) {
-            failed(s, error, false, live);
+            failed(s, error, false, live, lane);
             return;
           }
           var detail = CatalogTree.words(live, detail(error));

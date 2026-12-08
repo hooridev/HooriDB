@@ -448,6 +448,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   private int learned; // what was learned of it, counted: an answer that comes late is dropped
   // The user's statement sent and not yet ended, for the history; null for none.
   private Sent recording;
+  // How the documents of the statement sent last show first, as the setting was at its send.
+  private Settings.DocumentView firstView;
   private HistoryEntry recorded; // the last statement that went into the history, or null
   HistoryDialog history; // the History dialog, null while closed
   // The values bound to the statements of a routine's call, by their text, as Run put them there:
@@ -1276,6 +1278,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     var held = new AtomicReference<Servers.Run>();
     sent = held;
     var asked = mode;
+    firstView = s.settings.documentView(); // as the setting is at the send
     if (s.settings.keepHistory()) { // as the setting is at the send
       recording = new Sent(id, sql, Instant.now());
     } else {
@@ -2023,9 +2026,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           detectManualExplain(s, reading);
           finished();
           boolean ofDocuments = documents(s);
-          var initial = ofDocuments
-              ? DocumentPresentation.of(s.settings.documentView())
-              : DocumentPresentation.Mode.GRID;
+          var initial =
+              ofDocuments ? DocumentPresentation.of(firstView) : DocumentPresentation.Mode.GRID;
           var output = new Output(++results, sql, r.fields(), 0, ofDocuments, initial);
           output.rows.addAll(r.rows());
           output.documents.addAll(r.documents());
@@ -2243,7 +2245,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       var on = database.isEmpty() ? profile : profile.withDatabase(database);
       return heard(
           Words.title(e.failure()),
-          lines(Words.note(e.failure(), on, true, s.settings.connectTimeout()), e.detail()));
+          lines(Words.note(e.failure(), on, true, lane.connectTimeout()), e.detail()));
     }
     if (lost) {
       var detail = error instanceof QueryException e ? e.detail() : State.messageOf(error);
