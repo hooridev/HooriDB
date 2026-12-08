@@ -439,6 +439,10 @@ record SqlCompletion() implements Suggestions.Strategy {
     if (virtual.wildcards().isEmpty()) {
       return true;
     }
+    if (virtual.renames() > 0) {
+      return renamesFit(known, virtual);
+    }
+    // Its own columns before its wildcards' are known in order only where they rename the first.
     if (!virtual.columns().isEmpty()) {
       return false;
     }
@@ -451,6 +455,29 @@ record SqlCompletion() implements Suggestions.Strategy {
     return true;
   }
 
+  /**
+   * Whether a column alias list over one table fits it: it names no more columns than the table
+   * has, and the columns it gives are all of other names.
+   */
+  private static boolean renamesFit(Suggestions.Known known, Context.Virtual virtual) {
+    if (virtual.wildcards().size() != 1) {
+      return false;
+    }
+    var wc = virtual.wildcards().getFirst();
+    var t = known.table(wc.schema(), wc.name());
+    if (t == null) {
+      return false;
+    }
+    var columns = known.columns(t);
+    if (columns.isEmpty() || virtual.renames() > columns.size()) {
+      return false;
+    }
+    var names = new ArrayList<>(virtual.columns());
+    columns.stream().skip(virtual.renames()).forEach(c -> names.add(c.name()));
+    var keys = new HashSet<String>();
+    return names.stream().allMatch(name -> keys.add(known.key(name)));
+  }
+
   private static List<String> columnNamesOf(
       Suggestions.Known known, Context context, Context.Reference ref) {
     var virtual = findVirtual(known, context, ref);
@@ -459,7 +486,7 @@ record SqlCompletion() implements Suggestions.Strategy {
       for (var wc : virtual.wildcards()) {
         var t = known.table(wc.schema(), wc.name());
         if (t != null) {
-          known.columns(t).forEach(c -> names.add(c.name()));
+          known.columns(t).stream().skip(virtual.renames()).forEach(c -> names.add(c.name()));
         }
       }
       return List.copyOf(names);
@@ -514,7 +541,8 @@ record SqlCompletion() implements Suggestions.Strategy {
       if (table == null) {
         continue;
       }
-      for (var column : known.columns(table)) {
+      // The first columns that a column alias list renames go by its names alone.
+      for (var column : known.columns(table).stream().skip(virtual.renames()).toList()) {
         if (seen.add(known.key(column.name()))) {
           var name = column.name();
           into.add(new Suggestions.Candidate(

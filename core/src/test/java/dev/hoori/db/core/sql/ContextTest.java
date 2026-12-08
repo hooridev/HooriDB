@@ -383,6 +383,69 @@ class ContextTest {
   }
 
   @Test
+  void aCallsAliasNamesItsListsColumns() {
+    var call = at("SELECT g.| FROM generate_series(1, 3) AS g(n)", POSTGRESQL);
+    assertEquals(List.of(derived("generate_series", "g")), call.tables());
+    // The list names the first of the result's columns, which may have more.
+    assertEquals(
+        new Context.Virtual("g", List.of("n"), List.of(), true, false),
+        call.virtual(call.tables().getFirst(), String::equals).orElseThrow());
+    // Without a list, the alias still names the call's source, whose columns are not known.
+    var bare = at("SELECT g.| FROM generate_series(1, 3) g", POSTGRESQL);
+    assertEquals(List.of(derived("generate_series", "g")), bare.tables());
+    assertEquals(
+        List.of(),
+        bare.virtual(bare.tables().getFirst(), String::equals).orElseThrow().columns());
+    // Without an alias, the call's name names its source, no table of that name.
+    var unaliased = at("SELECT generate_series.| FROM generate_series(1, 3)", POSTGRESQL);
+    assertEquals(List.of(derived("generate_series", null)), unaliased.tables());
+    assertTrue(unaliased.virtual(unaliased.tables().getFirst(), String::equals).isPresent());
+    // A column definition list gives each column's name, not its type.
+    assertEquals(
+        List.of("id", "total"),
+        at(
+                "SELECT r.| FROM json_to_record('{}') AS r(id integer, total numeric(10, 2))",
+                POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .columns());
+    // LATERAL before a call, and WITH ORDINALITY after it.
+    var lateral =
+        at("SELECT g.| FROM orders o, LATERAL generate_series(1, o.id) AS g(n)", POSTGRESQL);
+    assertEquals(
+        List.of(ref(null, "orders", "o"), derived("generate_series", "g")), lateral.tables());
+    assertEquals(List.of("n"), lateral.virtuals().getFirst().columns());
+    assertEquals(
+        List.of("n", "pos"),
+        at("SELECT g.| FROM generate_series(1, 3) WITH ORDINALITY AS g(n, pos)", POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .columns());
+  }
+
+  @Test
+  void aStarOverANestedDerivedTableTakesItsColumns() {
+    var nested = at("WITH x AS (SELECT * FROM (SELECT 1 AS a) d) SELECT x.| FROM x", POSTGRESQL);
+    assertEquals(
+        new Context.Virtual("x", List.of("a"), List.of(), false, true),
+        nested.virtuals().getFirst());
+    // One over a renamed table takes the list's names and the table's columns after them.
+    assertEquals(
+        new Context.Virtual("x", List.of("n"), List.of(ref(null, "orders", null)), false, true, 1),
+        at("WITH x AS (SELECT * FROM orders AS o(n)) SELECT x.| FROM x", POSTGRESQL)
+            .virtuals()
+            .getFirst());
+    // A bare star over a subquery without an alias takes columns it cannot name.
+    assertFalse(at(
+            "WITH x AS (SELECT * FROM (SELECT 1 AS a) d CROSS JOIN (SELECT 2 AS b))"
+                + " SELECT x.| FROM x",
+            POSTGRESQL)
+        .virtuals()
+        .getFirst()
+        .ordered());
+  }
+
+  @Test
   void derivedSourcesAndColumnAliasListsGiveTheirOwnColumns() {
     // A derived table's alias is no source of a nested query's table of that name.
     var nested = at(
@@ -400,17 +463,28 @@ class ContextTest {
     assertEquals(
         new Context.Virtual("d", List.of("n"), List.of(), true, true),
         lateral.virtual(derived("d", null), String::equals).orElseThrow());
-    // A column alias list renames a table's first columns: its names beside the table's, in no
-    // known order; an INSERT's list names the columns it fills.
+    // A column alias list renames a table's first columns: its names, then the table's after as
+    // many; an INSERT's list names the columns it fills.
     var renamed = at("SELECT o.| FROM orders AS o(order_no)", POSTGRESQL);
     assertEquals(List.of(derived("orders", "o")), renamed.tables());
     assertEquals(
         new Context.Virtual(
-            "o", List.of("order_no"), List.of(ref(null, "orders", null)), true, false),
+            "o", List.of("order_no"), List.of(ref(null, "orders", null)), true, true, 1),
         renamed.virtual(renamed.tables().getFirst(), String::equals).orElseThrow());
     var insert = at("INSERT INTO orders AS o (id) VALUES (1) RETURNING o.|", POSTGRESQL);
     assertEquals(List.of(ref(null, "orders", "o")), insert.tables());
     assertEquals(List.of(), insert.virtuals());
+    var overriding =
+        at("INSERT INTO orders (id) OVERRIDING SYSTEM VALUE VALUES (1) RETURNING |", POSTGRESQL);
+    assertEquals(List.of(ref(null, "orders", null)), overriding.tables());
+    assertEquals(List.of(), overriding.virtuals());
+    // A list over a CTE whose columns are known renames them in order.
+    var cte = at(
+        "WITH orders AS (SELECT 1 AS id, 2 AS total) SELECT o.| FROM orders AS o(order_no)",
+        POSTGRESQL);
+    assertEquals(
+        new Context.Virtual("o", List.of("order_no", "total"), List.of(), true, true),
+        cte.virtual(cte.tables().getFirst(), String::equals).orElseThrow());
     // A derived table's list renames its first columns and keeps the rest.
     assertEquals(
         new Context.Virtual("d", List.of("x", "b"), List.of(), true, true),
@@ -423,7 +497,7 @@ class ContextTest {
             .virtuals()
             .getFirst());
     assertEquals(
-        new Context.Virtual("d", List.of("x"), List.of(ref(null, "orders", null)), true, false),
+        new Context.Virtual("d", List.of("x"), List.of(ref(null, "orders", null)), true, true, 1),
         at("SELECT d.| FROM (SELECT * FROM orders) d(x)", POSTGRESQL).virtuals().getFirst());
     // A star over nothing the body names keeps no order.
     assertFalse(
@@ -1057,9 +1131,13 @@ class ContextTest {
     assertEquals(
         List.of(ref("partition", "orders", "o")),
         at("SELECT * FROM partition.orders o JOIN |", POSTGRESQL).left());
-    // LATERAL names no table.
+    // LATERAL names no table: its call's source goes by the call's alias.
     assertEquals(
-        List.of(ref(null, "a", null), ref(null, "b", null), ref(null, "orders", "customers")),
+        List.of(
+            ref(null, "a", null),
+            ref(null, "b", null),
+            derived("customers", "feed"),
+            ref(null, "orders", "customers")),
         Context.tables(
             "SELECT * FROM a JOIN b ON true, LATERAL customers() AS feed"
                 + " JOIN orders AS customers ON true",
