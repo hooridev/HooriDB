@@ -265,7 +265,7 @@ final class Probe {
       // With SRV there is no port to show it under.
       case UNREACHABLE, TIMED_OUT -> profile.srv() ? At.HOST : At.PORT;
       case TLS_UNAVAILABLE, CERTIFICATE_REJECTED -> At.TLS;
-      case UNFIT, CANCELLED, OTHER -> null;
+      case UNFIT, OTHER_SERVER, CANCELLED, OTHER -> null;
     };
   }
 

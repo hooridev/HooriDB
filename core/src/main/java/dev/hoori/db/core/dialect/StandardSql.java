@@ -2,6 +2,7 @@ package dev.hoori.db.core.dialect;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -35,6 +36,11 @@ final class StandardSql implements SyntaxDialect {
   @Override
   public boolean backslashEscapes() {
     return false;
+  }
+
+  @Override
+  public Optional<Boolean> escapesAfter(CharSequence statement) {
+    return Optional.empty();
   }
 
   @Override
@@ -125,6 +131,11 @@ final class StandardSql implements SyntaxDialect {
 
   @Override
   public boolean qualifiedSetTargets() {
+    return false;
+  }
+
+  @Override
+  public boolean bareOffset() {
     return false;
   }
 

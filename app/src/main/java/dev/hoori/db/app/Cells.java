@@ -166,7 +166,17 @@ final class Cells {
     if (kind == Kind.TEXT || kind == Kind.JSON || kind == Kind.OTHER) {
       column = column.cellIcon(row -> icon(valueAt.apply(row)));
     }
+    if (kind == Kind.DATE_TIME_ZONED) {
+      column = column.cellTooltip(row -> served(valueAt.apply(row)));
+    }
     return column;
+  }
+
+  /** A moment as the server gave it, with the offset it wrote; null for any other value. */
+  static String served(Object value) {
+    return value instanceof OffsetDateTime moment
+        ? "As the server gave it: " + DATE_TIME_OFFSET.format(moment)
+        : null;
   }
 
   /**
@@ -237,7 +247,7 @@ final class Cells {
             : Parsed.error(
                 "Expected a date and time without an offset, such as 2026-11-13 14:30:00");
       }
-      case DATE_TIME_ZONED -> parseDateTimeZoned(text, zone);
+      case DATE_TIME_ZONED -> asRead(parseDateTimeZoned(text, zone), original);
       case BINARY -> Parsed.error("Binary values cannot be edited inline");
     };
   }
@@ -286,6 +296,16 @@ final class Cells {
     } catch (DateTimeParseException _) {
       return Parsed.error(local.error());
     }
+  }
+
+  // The moment as it was read where the edit names it again, in whatever offset the server wrote
+  // it, so that the grid and core agree that nothing changed.
+  private static Parsed asRead(Parsed parsed, Object original) {
+    return parsed.value() instanceof OffsetDateTime moment
+            && original instanceof OffsetDateTime read
+            && moment.isEqual(read)
+        ? Parsed.of(read)
+        : parsed;
   }
 
   private static Parsed parseDateTimeZoned(String text, ZoneId zone) {

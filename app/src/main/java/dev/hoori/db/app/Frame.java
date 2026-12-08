@@ -45,6 +45,7 @@ import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.kit.Tree;
 import com.rethinkj.ui.window.Windows;
 import dev.hoori.db.core.catalog.Routine;
+import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.update.Channel;
@@ -55,6 +56,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /** The main window: menus in the title bar, the catalog beside the tabs, the status line. */
 final class Frame {
@@ -222,76 +225,99 @@ final class Frame {
         tab -> switch (tab) {
           case TableTab x ->
             new Tabs.Tab(
-                s.title(x),
-                true,
-                x.atStake(),
-                CatalogModel.tableIcon(s, x.id, x.table),
-                ConnectionColors.hue(s.color(x.id)),
-                x.opening != null || x.counting != null || x.writingChanges());
+                    s.title(x),
+                    true,
+                    x.atStake(),
+                    CatalogModel.tableIcon(s, x.id, x.table),
+                    ConnectionColors.hue(s.color(x.id)),
+                    x.opening != null || x.counting != null || x.writingChanges())
+                .tooltip(tip(s, x.id, x.path()));
           // What may be open is changes not yet committed: the tab's dot.
           case ConsoleTab x ->
             new Tabs.Tab(
-                s.title(x),
-                true,
-                x.atStake(),
-                x.isQuery() ? Glyphs.query(x.queryLanguage) : Symbol.CODE,
-                ConnectionColors.hue(s.color(x.id)),
-                x.busy());
+                    s.title(x),
+                    true,
+                    x.atStake(),
+                    x.isQuery() ? Glyphs.query(x.queryLanguage) : Symbol.CODE,
+                    ConnectionColors.hue(s.color(x.id)),
+                    x.busy())
+                .tooltip(tip(s, x.id, x.database));
           case MonitorTab x ->
             new Tabs.Tab(s.title(x))
                 .icon(Symbol.SERVER)
                 .hue(ConnectionColors.hue(s.color(x.id)))
-                .busy(x.busy());
+                .busy(x.busy())
+                .tooltip(tip(s, x.id));
           // What is at stake is the edited definition: the tab's dot.
           case ViewTab x ->
             new Tabs.Tab(
-                s.title(x),
-                true,
-                x.edited(),
-                x.view == null ? Glyphs.VIEW : Glyphs.table(x.view.kind()),
-                ConnectionColors.hue(s.color(x.id)),
-                x.busy());
+                    s.title(x),
+                    true,
+                    x.edited(),
+                    x.view == null ? Glyphs.VIEW : Glyphs.table(x.view.kind()),
+                    ConnectionColors.hue(s.color(x.id)),
+                    x.busy())
+                .tooltip(tip(
+                    s,
+                    x.id,
+                    FindTab.place(x.container),
+                    x.view == null ? x.name.strip() : x.view.name()));
           case TransferTab x ->
             new Tabs.Tab(s.title(x))
                 .icon(Symbol.COPY)
                 .hue(ConnectionColors.hue(s.color(x.id())))
-                .busy(x.busy());
+                .busy(x.busy())
+                .tooltip(tip(s, x.id(), x.source.database, x.source.schema));
           case SyncTab x ->
             new Tabs.Tab(s.title(x))
                 .icon(Symbol.ARROW_SYNC)
                 .hue(ConnectionColors.hue(s.color(x.id)))
-                .busy(x.busy());
+                .busy(x.busy())
+                .tooltip(tip(s, x.id, FindTab.place(x.table.container()), x.table.name()));
           // What is edited and not saved: the tab's dot.
           case RoutineTab x ->
             new Tabs.Tab(
-                s.title(x),
-                true,
-                x.atStake(Guard.Scope.BOTH),
-                x.routine != null && x.routine.kind() == Routine.Kind.PROCEDURE
-                    ? Symbol.CODE
-                    : Symbol.MATH_FORMULA,
-                ConnectionColors.hue(s.color(x.id)),
-                x.busy());
+                    s.title(x),
+                    true,
+                    x.atStake(Guard.Scope.BOTH),
+                    x.routine != null && x.routine.kind() == Routine.Kind.PROCEDURE
+                        ? Symbol.CODE
+                        : Symbol.MATH_FORMULA,
+                    ConnectionColors.hue(s.color(x.id)),
+                    x.busy())
+                .tooltip(tip(s, x.id, x.path(), x.routine == null ? "" : x.name()));
           case FindTab x ->
             new Tabs.Tab(s.title(x))
                 .icon(Symbol.SEARCH)
                 .hue(ConnectionColors.hue(s.color(x.id)))
-                .busy(x.busy());
+                .busy(x.busy())
+                .tooltip(tip(s, x.id, x.place()));
           case TypesTab x ->
             new Tabs.Tab(s.title(x))
                 .icon(Symbol.BRACES)
                 .hue(ConnectionColors.hue(s.color(x.id)))
-                .busy(x.busy());
+                .busy(x.busy())
+                .tooltip(tip(
+                    s,
+                    x.id,
+                    FindTab.place(x.container),
+                    x.table.map(Table::name).orElse("")));
           case DiagramTab x ->
             new Tabs.Tab(x.tabTitle(s))
                 .icon(Symbol.SHAPES)
                 .hue(ConnectionColors.hue(s.color(x.id)))
-                .busy(x.busy());
+                .busy(x.busy())
+                .tooltip(tip(s, x.id, x.database, x.schema, x.tableName));
           case NullabilityTab x ->
             new Tabs.Tab(x.tabTitle(s))
                 .icon(Symbol.CHECKMARK_CIRCLE)
                 .hue(ConnectionColors.hue(s.color(x.id)))
-                .busy(x.busy());
+                .busy(x.busy())
+                .tooltip(tip(
+                    s,
+                    x.id,
+                    FindTab.place(x.container),
+                    x.table.map(Table::name).orElse("")));
           case AgentsTab x -> new Tabs.Tab(x.tabTitle(s)).icon(Symbol.PLUG_CONNECTED);
         },
         tab -> switch (tab) {
@@ -475,6 +501,20 @@ final class Frame {
       case NullabilityTab x -> x.tabTitle(s);
       case AgentsTab x -> x.tabTitle(s);
     };
+  }
+
+  /**
+   * A tab's tooltip: its connection's name, which alone of the connection it shows, and where in it
+   * the tab is, the names joined by dots; either alone where the other is not known, as for a
+   * connection that is gone; null for neither.
+   */
+  private static String tip(State s, UUID id, String... names) {
+    var profile = s.profile(id);
+    var where = Arrays.stream(names).filter(x -> !x.isEmpty()).collect(Collectors.joining("."));
+    var tip = Stream.of(profile == null ? "" : State.name(profile), where)
+        .filter(x -> !x.isEmpty())
+        .collect(Collectors.joining(" · "));
+    return tip.isEmpty() ? null : tip;
   }
 
   /** The window of tabs torn off: its title bar over its tabs, whose status lines they show. */
@@ -1376,6 +1416,13 @@ final class Frame {
                     .icon(Symbol.FLASH)
                     .shortcut(Key.CONTROL | Key.SHIFT, "A"),
                 Menu.item(
+                        "Run to stage",
+                        !modal && group.activeTab() instanceof ConsoleTab c && c.canRunToStage(s)
+                            ? () -> c.runToStage(s)
+                            : null)
+                    .icon(Symbol.FILTER)
+                    .shortcut(Key.CONTROL | Key.ALT, "Enter"),
+                Menu.item(
                         "History…",
                         !modal && group.activeTab() instanceof ConsoleTab c && c.id != null
                             ? c::openHistory
@@ -1470,21 +1517,17 @@ final class Frame {
 
   /**
    * Gives the focus to the content of the window's active tab: where it was there last, else its
-   * default, a table's grid as soon as it is built or the console's editor.
+   * default, a table's grid as soon as it is built or the console's editor. Also from a handler, in
+   * that window or another, that has just made the tab active.
    */
-  private static void focusContent(State s, TabGroups.Group<Tab> group) {
+  static void focusContent(State s, TabGroups.Group<Tab> group) {
     var app = app(s, group);
+    if (app.tree() == null) {
+      // A window opened in this frame has nothing built yet: focus once it is.
+      app.after(0, () -> focusContent(s, group));
+      return;
+    }
     focus(app, find(find(app.tree(), "tabs"), "panel"));
-  }
-
-  /**
-   * Gives the focus to the content of the window's active tab once the window has built it anew: a
-   * handler, in that window or another, has just made the tab active.
-   */
-  static void focusContentSoon(State s, TabGroups.Group<Tab> group) {
-    var app = app(s, group);
-    app.invalidate();
-    app.after(0, () -> focusContent(s, group));
   }
 
   private static void focus(App<State> app, El el) {

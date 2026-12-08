@@ -53,18 +53,19 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -149,6 +150,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     final boolean ofDocuments; // from the console's language as it ran, also where none came
     final DocumentPresentation presentation;
     final ResultEdits edits = new ResultEdits();
+    // The cells a commit wrote, which hold the values written rather than the server's.
+    private final Set<Long> written = new HashSet<>();
 
     Explain.Plan plan;
     PlanSummary explained; // of an explain's reply on a server of documents, or null
@@ -227,8 +230,18 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           var updated = new ArrayList<>(rows.get(rowIndex));
           entry.getValue().forEach(updated::set);
           rows.set(rowIndex, Collections.unmodifiableList(updated));
+          entry.getValue().keySet().forEach(c -> written.add(cell(rowIndex, c)));
         }
       }
+    }
+
+    @Override
+    public boolean written(int position, int column) {
+      return written.contains(cell(position, column));
+    }
+
+    private static long cell(int row, int column) {
+      return (long) row << 32 | column;
     }
   }
 
@@ -320,6 +333,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   // What the console says in more than one place.
   static final String NOT_RUN = "Not run";
+  static final String NO_STAGE = "Put the caret in a stage of an aggregation's pipeline";
   static final String CANCELLED_TEXT = "Cancelled";
   static final String DISCONNECTED = "Disconnected";
   static final String CHANGED = " changed";
@@ -482,6 +496,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
     // Explain (or Explain Analyze) the selected statement or the statement at the caret.
     record ExplainRun(int from, int to, int caret, boolean analyze) implements PendingRun {}
+
+    // The aggregation at the caret, up to the stage the caret is in.
+    record Stage(int at) implements PendingRun {}
   }
 
   /** Modal prompt collecting named SQL parameter values before executing a statement. */
@@ -506,7 +523,14 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     }
   }
 
-  private record ResolvedRun(int from, List<Statement> chosen, boolean explain, boolean analyze) {}
+  // What runs; instead, where not null, goes to the server in place of the one statement chosen.
+  private record ResolvedRun(
+      int from, List<Statement> chosen, boolean explain, boolean analyze, String instead) {
+
+    ResolvedRun(int from, List<Statement> chosen, boolean explain, boolean analyze) {
+      this(from, chosen, explain, analyze, null);
+    }
+  }
 
   ConsoleTab(UUID id, String database, Mode initial) {
     this(id, database, initial, null, null);
@@ -677,6 +701,28 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         s, new PendingRun.ExplainRun(selectionStart(), selectionEnd(), editor.caret(), true));
   }
 
+  /**
+   * Control+Alt+Enter and Run to stage: the aggregation at the caret with its pipeline cut after
+   * the stage the caret is in, which shows what that stage gives.
+   */
+  void runToStage(State s) {
+    if (!documents(s)) {
+      return;
+    }
+    int at = editor.caret();
+    // Before a query's target is chosen, which ends its session and clears its results.
+    if (stage(statements(language(s), provider(s)), at).instead() == null) {
+      say(s, NO_STAGE);
+      return;
+    }
+    runOrChoose(s, new PendingRun.Stage(at));
+  }
+
+  /** Whether Run to stage can be triggered right now in this console. */
+  boolean canRunToStage(State s) {
+    return !definition && documents(s) && !firm() && !working() && s.guard.locked(this) == null;
+  }
+
   /** Runs one statement from the editor's current text, as its gutter marker does. */
   void runStatement(State s, Statement statement) {
     runOrChoose(
@@ -790,7 +836,17 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   private void executePending(State s, Provider provider, PendingRun pending) {
     var resolved = resolve(provider, pending);
-    start(s, resolved.from(), resolved.chosen(), resolved.explain(), resolved.analyze());
+    if (pending instanceof PendingRun.Stage && resolved.instead() == null) {
+      say(s, NO_STAGE);
+      return;
+    }
+    start(
+        s,
+        resolved.from(),
+        resolved.chosen(),
+        resolved.explain(),
+        resolved.analyze(),
+        resolved.instead());
   }
 
   private ResolvedRun resolve(Provider provider, PendingRun pending) {
@@ -833,7 +889,25 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
             true,
             analyze);
       }
+      case PendingRun.Stage(var at) -> stage(statements(provider), at);
     };
+  }
+
+  /**
+   * The statement at the caret, sent with its aggregation's pipeline cut after the stage the caret
+   * is in, as its tokens place it; one that cannot be read is sent as it is, which shows why. Its
+   * instead is null where the caret is in no stage of an aggregation.
+   */
+  private ResolvedRun stage(Statements statements, int at) {
+    int caret = Math.min(at, text.length());
+    var statement = statements.at(caret).orElse(null);
+    if (statement == null) {
+      return new ResolvedRun(0, List.of(), false, false);
+    }
+    var read = Script.Parsed.of(text.substring(statement.start(), statement.end()));
+    var cut = read.error() != null ? read : read.upTo(caret - statement.start()).orElse(null);
+    return new ResolvedRun(
+        0, List.of(statement), false, false, cut == null ? null : cut.statement());
   }
 
   private Provider provider(State s) {
@@ -856,7 +930,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   }
 
   /** The statements, with offsets from {@code from} in the text, run once the console takes them. */
-  private void start(State s, int from, List<Statement> chosen, boolean explain, boolean analyze) {
+  private void start(
+      State s, int from, List<Statement> chosen, boolean explain, boolean analyze, String instead) {
     s.acted();
     if (definition) {
       say(s, "A definition to read is not run");
@@ -874,7 +949,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         new Guard.Act("run", this),
         "the statement runs",
         List.of(this),
-        () -> start(s, from, chosen, explain, analyze),
+        () -> start(s, from, chosen, explain, analyze, instead),
         Guard.Scope.CHANGES)) {
       return;
     }
@@ -893,12 +968,12 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
               }
               parameterPrompt = null;
               lastParameters.putAll(values);
-              startBound(s, from, chosen, explain, analyze, values);
+              startBound(s, from, chosen, explain, analyze, values, instead);
             });
         return;
       }
     }
-    startBound(s, from, chosen, explain, analyze, Map.of());
+    startBound(s, from, chosen, explain, analyze, Map.of(), instead);
   }
 
   private void startBound(
@@ -907,7 +982,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       List<Statement> chosen,
       boolean explain,
       boolean analyze,
-      Map<String, String> params) {
+      Map<String, String> params,
+      String instead) {
     var provider = provider(s);
     // The shell's statement is explained on the console's session, as it runs.
     explainRun = explain && documents(s);
@@ -927,6 +1003,10 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     stopExplain();
     // where an error of each is, from now on
     var sql = help.sent(text, from, explainRun ? chosen.subList(0, 1) : chosen);
+    if (instead != null && !instead.equals(sql.getFirst())) {
+      // Apart from the statement: its gutter marker runs all of it, which may write.
+      sql = List.of(instead);
+    }
     if (!params.isEmpty() && provider != null) {
       sql = sql.stream()
           .map(one -> help.rewrite(one, Parameters.bind(one, provider, params)))
@@ -3246,21 +3326,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     if (hasColorLine) {
       code.border(0, 0, 0, 0, 0).whenFocused(null);
     }
-    Predicate<Key> keys = key -> {
-      if (!key.name().equals("Enter")) {
-        return false;
-      }
-      if (key.modifiers() == Key.CONTROL) {
-        run(s);
-        return true;
-      }
-      if (key.modifiers() == (Key.CONTROL | Key.SHIFT)) {
-        runAll(s);
-        return true;
-      }
-      return false;
-    };
-    code.onKeyFirst(keys);
+    code.onKeyFirst(key -> runKey(s, key));
     if (targets.isOpen()) {
       code.overlay(Menu.menu(targets, targetItems)
           .key("targets")
@@ -3269,6 +3335,26 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           .side(Side.BOTTOM, Style.Align.START, Theme.CURRENT.get().space().xs()));
     }
     return help.editor(s, app, language, provider, code);
+  }
+
+  /**
+   * Control+Enter runs, Control+Shift+Enter runs all and, of the shell's statements,
+   * Control+Alt+Enter runs to the stage at the caret.
+   */
+  private boolean runKey(State s, Key key) {
+    if (!key.name().equals("Enter")) {
+      return false;
+    }
+    if (key.modifiers() == Key.CONTROL) {
+      run(s);
+    } else if (key.modifiers() == (Key.CONTROL | Key.SHIFT)) {
+      runAll(s);
+    } else if (key.modifiers() == (Key.CONTROL | Key.ALT) && documents(s)) {
+      runToStage(s);
+    } else {
+      return false;
+    }
+    return true;
   }
 
   /**

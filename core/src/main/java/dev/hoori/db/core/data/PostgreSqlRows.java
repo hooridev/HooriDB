@@ -290,15 +290,15 @@ public final class PostgreSqlRows extends RowsDialect {
       case DATE -> Rows.plain(source, Kind.DATE, Rows::date);
       case TIME_OF_DAY, TIMETZ -> Rows.plain(source, Kind.TIME, Rows::time);
       case TIMESTAMP -> Rows.plain(source, Kind.DATE_TIME, Rows::dateTime);
-      // In UTC rather than in the session's zone, whose offsets in the past have seconds; a
-      // statement's result has them, and they are taken off here.
+      // A table's in UTC rather than in the session's zone, whose offsets in the past have
+      // seconds; a statement's result in the session's zone, with the offset it has there.
       case TIMESTAMPTZ ->
         Rows.plain(
             source,
             Kind.DATE_TIME_ZONED,
             name -> "(" + name + " AT TIME ZONE 'UTC')",
             ResultSet::getString,
-            PostgreSqlRows::utc);
+            PostgreSqlRows::moment);
       case JSON, JSONB -> anyText(source, Kind.JSON);
       // Any other type as its own output function writes it, which a cast may not: concat() calls
       // that, where a cast to text can be a user's function; it gives NULL as an empty text, which
@@ -575,16 +575,14 @@ public final class PostgreSqlRows extends RowsDialect {
     };
   }
 
-  // A moment in UTC, or with the offset it was written in.
-  private static Object utc(String text) {
+  // A moment with the offset it was written in, UTC where it has none.
+  static Object moment(String text) {
     return Rows.parsed(text, Rows.MOMENT, m -> {
       if (m.group(4) == null) {
         return null;
       }
       var offset = m.group(8) == null ? ZoneOffset.UTC : ZoneOffset.of(m.group(8));
-      return LocalDateTime.of(Rows.localDate(m), Rows.localTime(m, 4))
-          .atOffset(offset)
-          .withOffsetSameInstant(ZoneOffset.UTC);
+      return LocalDateTime.of(Rows.localDate(m), Rows.localTime(m, 4)).atOffset(offset);
     });
   }
 }

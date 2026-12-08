@@ -12,6 +12,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 
 /**
  * What a caret in a statement asks for, the active SQL clause, and the tables and virtual sources
@@ -26,6 +27,8 @@ import java.util.function.BiConsumer;
  * @param tables the tables named in the caret's query scope (followed by outer scopes' tables for
  *     correlated subqueries), also after the caret, but not the word typed where a JOIN asks for a
  *     table
+ * @param own the tables of {@code tables} that the caret's own query scope names, without those
+ *     of the outer scopes
  * @param left the tables of the FROM item the caret is in, named before its word: those a JOIN
  *     there joins to, the last of them the one an ON there joins; not one whose column alias list
  *     renames its columns, nor one in a parenthesized join that carries an alias
@@ -48,6 +51,7 @@ public record Context(
     List<String> path,
     String typed,
     List<Reference> tables,
+    List<Reference> own,
     List<Reference> left,
     List<Reference> parenthesized,
     List<Virtual> virtuals,
@@ -106,9 +110,18 @@ public record Context(
   /**
    * A CTE or derived table visible in the current scope: its name (or derived-table alias), its
    * explicitly named or projected output columns, and any table references expanded via {@code *}
-   * or {@code alias.*} in its SELECT list.
+   * or {@code alias.*} in its SELECT list; a star over an earlier CTE takes that CTE's columns
+   * and references instead. A derived table is the source of its own FROM item alone. It is
+   * {@code ordered} where its columns, then those of its wildcards' tables, are all of its output
+   * in order: not where an item has no name, two have one, or a star covers a join's merged
+   * columns ({@code USING}, {@code NATURAL}).
    */
-  public record Virtual(String name, List<String> columns, List<Reference> wildcards) {}
+  public record Virtual(
+      String name,
+      List<String> columns,
+      List<Reference> wildcards,
+      boolean derived,
+      boolean ordered) {}
 
   /**
    * The identifier at an offset in a statement, with any dot-separated qualifiers before it,
@@ -138,6 +151,7 @@ public record Context(
   private static final String UPDATE = "UPDATE";
   private static final String VALUES = "VALUES";
   private static final String USING = "USING";
+  private static final String NATURAL = "NATURAL";
   private static final String RETURNING = "RETURNING";
   // Words that start a clause, so they are not taken for an alias without AS, nor for a condition
   // after ON.
@@ -149,7 +163,7 @@ public record Context(
       "RIGHT",
       "FULL",
       "CROSS",
-      "NATURAL",
+      NATURAL,
       "OUTER",
       "ON",
       USING,
@@ -201,6 +215,7 @@ public record Context(
       List.of(),
       List.of(),
       List.of(),
+      List.of(),
       Set.of(),
       List.of(),
       false);
@@ -240,7 +255,7 @@ public record Context(
     int skip = path.isEmpty() && !typed.isEmpty() && asked(tokens, syntax, n, false) == Asked.JOIN
         ? cursor
         : -1;
-    var resolved = resolveScope(tokens, reserved, null, cursor, skip);
+    var resolved = resolveScope(tokens, syntax, null, cursor, skip);
     var clauseInfo = activeClause(tokens, resolved.scopeStart, resolved.scopeEnd, cursor);
     var aliases = aliasClause(clauseInfo.clause, syntax)
         ? selectAliases(tokens, resolved.scopeStart, resolved.scopeEnd, reserved)
@@ -254,6 +269,7 @@ public record Context(
           List.copyOf(path),
           typed,
           resolved.tables,
+          resolved.own,
           resolved.left,
           resolved.parenthesized,
           resolved.virtuals,
@@ -268,6 +284,7 @@ public record Context(
         List.of(),
         typed,
         resolved.tables,
+        resolved.own,
         resolved.left,
         resolved.parenthesized,
         resolved.virtuals,
@@ -378,11 +395,28 @@ public record Context(
     return from;
   }
 
+  /**
+   * The CTE or derived table that a reference of {@link #tables()} names, if any: a derived table
+   * for its own FROM item alone, a CTE for a reference without a schema that has its name, the
+   * innermost first.
+   *
+   * @param same whether two names are the same as the server compares them
+   */
+  public Optional<Virtual> virtual(Reference reference, BiPredicate<String, String> same) {
+    if (reference.schema() != null) {
+      return Optional.empty();
+    }
+    return virtuals.stream()
+        .filter(v ->
+            (!v.derived() || reference.alias() == null) && same.test(v.name(), reference.name()))
+        .findFirst();
+  }
+
   /** The tables the statement's top-level query names, in order. */
   public static List<Reference> tables(String statement, Provider provider) {
     var syntax = provider.dialect().syntax();
     var tokens = tokens(statement, Statements.pieces(statement, provider), syntax);
-    var resolved = resolveScope(tokens, syntax.reservedWords(), null, -1, -1);
+    var resolved = resolveScope(tokens, syntax, null, -1, -1);
     return resolved.tables;
   }
 
@@ -410,8 +444,8 @@ public record Context(
       return Optional.empty();
     }
     var tableTokens = new HashSet<Integer>();
-    var reserved = provider.dialect().syntax().reservedWords();
-    var resolved = resolveScope(tokens, reserved, tableTokens, index, -1);
+    var syntax = provider.dialect().syntax();
+    var resolved = resolveScope(tokens, syntax, tableTokens, index, -1);
     var path = new ArrayList<String>();
     int left = index;
     while (left >= 2
@@ -442,15 +476,46 @@ public record Context(
       int scopeStart,
       int scopeEnd,
       List<Reference> tables,
+      List<Reference> own,
       List<Reference> left,
       List<Reference> parenthesized,
       List<Virtual> virtuals,
       boolean joinOn) {}
 
   private static Resolved resolveScope(
-      List<Token> tokens, Set<String> reserved, Set<Integer> tableTokens, int cursor, int skip) {
+      List<Token> tokens, SyntaxDialect syntax, Set<Integer> tableTokens, int cursor, int skip) {
+    var ctes = new Ctes(List.of(), syntax.caseSensitiveNames());
     return resolveIn(
-        tokens, reserved, tableTokens, 0, tokens.size(), cursor, skip, List.of(), List.of());
+        tokens,
+        syntax.reservedWords(),
+        tableTokens,
+        0,
+        tokens.size(),
+        cursor,
+        skip,
+        List.of(),
+        ctes);
+  }
+
+  // The CTEs visible in a scope, the latest last, and whether their names tell case apart.
+  private record Ctes(List<Virtual> visible, boolean exact) {
+    Ctes with(List<Virtual> others) {
+      return new Ctes(others, exact);
+    }
+
+    // The CTE of the name that is the innermost and latest of those visible, or null.
+    Virtual latest(String name) {
+      for (var virtual : visible.reversed()) {
+        if (!virtual.derived() && same(virtual.name(), name)) {
+          return virtual;
+        }
+      }
+      return null;
+    }
+
+    boolean same(String a, String b) {
+      return exact ? a.equals(b) : a.equalsIgnoreCase(b);
+    }
   }
 
   private static Resolved resolveIn(
@@ -462,8 +527,8 @@ public record Context(
       int cursor,
       int skip,
       List<Reference> outerTables,
-      List<Virtual> outerVirtuals) {
-    var visibleVirtuals = new ArrayList<>(outerVirtuals);
+      Ctes outer) {
+    var visibleVirtuals = new ArrayList<>(outer.visible());
     int queryStart = start;
 
     // 1. Parse leading WITH [RECURSIVE] CTEs in this scope.
@@ -481,9 +546,9 @@ public record Context(
               cursor,
               skip,
               outerTables,
-              cteScope(visibleVirtuals, block.recursive, cte));
+              cteScope(tokens, reserved, outer.with(visibleVirtuals), block.recursive, cte));
         }
-        visibleVirtuals.add(toVirtual(tokens, cte, reserved));
+        visibleVirtuals.add(toVirtual(tokens, cte, reserved, outer.with(visibleVirtuals)));
       }
       queryStart = Math.min(block.after, end);
     }
@@ -500,35 +565,75 @@ public record Context(
         var nextVirtuals = new ArrayList<>(visibleVirtuals);
         nextVirtuals.addAll(outerScan.derived);
         return resolveIn(
-            tokens, reserved, tableTokens, sub[0], sub[1], cursor, skip, nextOuter, nextVirtuals);
+            tokens,
+            reserved,
+            tableTokens,
+            sub[0],
+            sub[1],
+            cursor,
+            skip,
+            nextOuter,
+            outer.with(nextVirtuals));
       }
     }
 
     // 3. Scan the innermost active scope [queryStart, end).
     var scan = scan(tokens, reserved, tableTokens, queryStart, end, cursor, skip);
+    var own = ownArm(tokens, reserved, queryStart, end, cursor, scan.tables);
     var tables = new ArrayList<Reference>(scan.tables.size() + outerTables.size());
     tables.addAll(scan.tables);
     tables.addAll(outerTables);
     var virtuals = new ArrayList<Virtual>(visibleVirtuals.size() + scan.derived.size());
     virtuals.addAll(scan.derived);
-    virtuals.addAll(visibleVirtuals);
+    // The innermost and latest first, as a name finds them.
+    virtuals.addAll(visibleVirtuals.reversed());
     return new Resolved(
         queryStart,
         end,
         List.copyOf(tables),
+        own,
         scan.left,
         scan.parenthesized,
         List.copyOf(virtuals),
         scan.joinOn);
   }
 
-  // What a CTE's body sees: the CTEs before it, and itself where they are recursive.
-  private static List<Virtual> cteScope(List<Virtual> before, boolean recursive, CteDef cte) {
-    var visible = new ArrayList<>(before);
+  // What a CTE's body sees: the CTEs before it, and itself where they are recursive, with the
+  // columns of its first arm.
+  private static Ctes cteScope(
+      List<Token> tokens, Set<String> reserved, Ctes before, boolean recursive, CteDef cte) {
+    var visible = new ArrayList<>(before.visible());
     if (recursive) {
-      visible.add(new Virtual(cte.name, cte.explicitColumns, List.of()));
+      visible.add(toVirtual(tokens, cte, reserved, before));
     }
-    return visible;
+    return before.with(visible);
+  }
+
+  // The tables of the arm of a UNION, EXCEPT or INTERSECT that the cursor is in, else all.
+  private static List<Reference> ownArm(
+      List<Token> tokens,
+      Set<String> reserved,
+      int start,
+      int end,
+      int cursor,
+      List<Reference> all) {
+    if (cursor < start || !setOperation(tokens, start, end)) {
+      return all;
+    }
+    int from = start;
+    int to = end;
+    int depth = 0;
+    for (int k = start; k < end; k++) {
+      if (depth == 0 && setOperator(tokens, k)) {
+        if (k >= cursor) {
+          to = k;
+          break;
+        }
+        from = k + 1;
+      }
+      depth = Math.max(0, depth + nesting(tokens.get(k)));
+    }
+    return scan(tokens, reserved, null, from, to, -1, -1).tables;
   }
 
   // Parses "WITH [RECURSIVE] name [(col, …)] AS [[NOT] MATERIALIZED] (body), …" starting at start.
@@ -601,11 +706,12 @@ public record Context(
     return names;
   }
 
-  private static Virtual toVirtual(List<Token> tokens, CteDef cte, Set<String> reserved) {
+  private static Virtual toVirtual(
+      List<Token> tokens, CteDef cte, Set<String> reserved, Ctes visible) {
     if (!cte.explicitColumns.isEmpty()) {
-      return new Virtual(cte.name, cte.explicitColumns, List.of());
+      return new Virtual(cte.name, cte.explicitColumns, List.of(), false, true);
     }
-    return extractVirtual(tokens, cte.name, cte.bodyStart, cte.bodyEnd, reserved);
+    return extractVirtual(tokens, cte.name, cte.bodyStart, cte.bodyEnd, reserved, visible, false);
   }
 
   // Finds the outermost parenthesized subquery (starting with SELECT or WITH) inside [start, end)
@@ -640,25 +746,115 @@ public record Context(
     return i < end && (word(tokens, i, SELECT) || word(tokens, i, "WITH"));
   }
 
-  // Extracts projected column names and wildcard source references from a SELECT / WITH body.
+  // A SELECT list's item: a column's name, or a star with its qualifier, null for a bare one.
+  private record Projected(String name, boolean star) {}
+
+  // Extracts projected column names and wildcard source references from a SELECT / WITH body, of
+  // its first arm alone, which names the columns of a UNION; a star over a CTE of those visible
+  // takes its columns and references.
   private static Virtual extractVirtual(
-      List<Token> tokens, String name, int from, int to, Set<String> reserved) {
+      List<Token> tokens,
+      String name,
+      int from,
+      int to,
+      Set<String> reserved,
+      Ctes visible,
+      boolean derived) {
     int start = from;
+    var seen = visible;
     if (start < to && word(tokens, start, "WITH")) {
-      start = Math.min(parseCtes(tokens, start, to).after, to);
+      var block = parseCtes(tokens, start, to);
+      seen = withCtes(tokens, reserved, visible, block);
+      start = Math.min(block.after, to);
     }
     while (start < to && tokens.get(start).kind() == Kind.OPEN) {
       start++;
     }
     if (start >= to || !word(tokens, start, SELECT)) {
-      return new Virtual(name, List.of(), List.of());
+      return new Virtual(name, List.of(), List.of(), derived, false);
     }
-    int i = selectListStart(tokens, start + 1, to);
+    int end = armEnd(tokens, start, to);
+    var items = new ArrayList<Projected>();
+    readProjection(tokens, selectListStart(tokens, start + 1, end), end, items);
+    boolean stars = items.stream().anyMatch(Projected::star);
+    var inner =
+        stars ? scan(tokens, reserved, null, start, end, -1, -1).tables : List.<Reference>of();
     var columns = new LinkedHashSet<String>();
-    var wildcardQualifiers = new ArrayList<String>();
-    boolean allWildcard = readProjection(tokens, i, to, columns, wildcardQualifiers);
-    var wildcards = wildcardSources(tokens, reserved, start, to, allWildcard, wildcardQualifiers);
-    return new Virtual(name, List.copyOf(columns), List.copyOf(wildcards));
+    var wildcards = new LinkedHashSet<Reference>();
+    boolean ordered = !stars || !mergesColumns(tokens, start, end);
+    for (var item : items) {
+      if (item.star()) {
+        ordered &= starred(inner, item.name(), seen, columns, wildcards);
+      } else {
+        ordered &= item.name() != null && columns.add(item.name());
+      }
+    }
+    return new Virtual(name, List.copyOf(columns), List.copyOf(wildcards), derived, ordered);
+  }
+
+  // The CTEs that a body's own WITH adds to those visible, each seeing those before it.
+  private static Ctes withCtes(
+      List<Token> tokens, Set<String> reserved, Ctes visible, CteBlock block) {
+    var seen = new ArrayList<>(visible.visible());
+    for (var cte : block.ctes) {
+      seen.add(toVirtual(tokens, cte, reserved, visible.with(seen)));
+    }
+    return visible.with(seen);
+  }
+
+  // Whether a query from start to end joins with USING or NATURAL, whose columns a star gives once.
+  private static boolean mergesColumns(List<Token> tokens, int start, int end) {
+    for (int k = start; k < end; k++) {
+      if (word(tokens, k, USING) || word(tokens, k, NATURAL)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Where the first arm of the query at start ends: at its UNION, EXCEPT or INTERSECT, or where
+  // the parentheses around it close.
+  private static int armEnd(List<Token> tokens, int start, int to) {
+    int depth = 0;
+    for (int k = start; k < to; k++) {
+      depth += nesting(tokens.get(k));
+      if (depth < 0 || depth == 0 && setOperator(tokens, k)) {
+        return k;
+      }
+    }
+    return to;
+  }
+
+  // Whether the token at k is a UNION, EXCEPT or INTERSECT.
+  private static boolean setOperator(List<Token> tokens, int k) {
+    return word(tokens, k, UNION) || word(tokens, k, EXCEPT) || word(tokens, k, INTERSECT);
+  }
+
+  // What a star takes of each table it covers, all of them for a bare one: the columns and
+  // references of a CTE of its name where one is visible, else the table. Whether what it adds
+  // keeps its order, each once.
+  private static boolean starred(
+      List<Reference> inner,
+      String qualifier,
+      Ctes visible,
+      Set<String> columns,
+      Set<Reference> wildcards) {
+    boolean ordered = true;
+    for (var ref : inner) {
+      var named = ref.alias() != null ? ref.alias() : ref.name();
+      if (qualifier != null && !visible.same(qualifier, named)) {
+        continue;
+      }
+      var cte = ref.schema() == null ? visible.latest(ref.name()) : null;
+      var columnsOf = cte == null ? List.<String>of() : cte.columns();
+      var tables = cte == null ? List.of(ref) : cte.wildcards();
+      int before = columns.size() + wildcards.size();
+      columns.addAll(columnsOf);
+      wildcards.addAll(tables);
+      ordered &= (cte == null || cte.ordered())
+          && columns.size() + wildcards.size() == before + columnsOf.size() + tables.size();
+    }
+    return ordered;
   }
 
   // Where a SELECT's list starts after its word at i - 1: past DISTINCT [ON (…)] or ALL.
@@ -674,11 +870,8 @@ public record Context(
     return i;
   }
 
-  // Reads a SELECT's list from i into its columns and the qualifiers of its "t.*": whether an
-  // item is a bare "*".
-  private static boolean readProjection(
-      List<Token> tokens, int i, int to, Set<String> columns, List<String> wildcardQualifiers) {
-    boolean allWildcard = false;
+  // Reads a SELECT's list from i into its items, in their order.
+  private static void readProjection(List<Token> tokens, int i, int to, List<Projected> items) {
     int itemStart = i;
     int depth = 0;
     int selectEnd = to;
@@ -686,8 +879,7 @@ public record Context(
       var token = tokens.get(k);
       int n = nesting(token);
       if (depth == 0 && (token.kind() == Kind.COMMA || isSelectEnder(tokens, k))) {
-        collectProjectionItem(tokens, itemStart, k, columns, wildcardQualifiers);
-        allWildcard |= isAllWildcard(tokens, itemStart, k);
+        collectProjectionItem(tokens, itemStart, k, items);
         if (token.kind() == Kind.COMMA) {
           itemStart = k + 1;
         } else {
@@ -699,39 +891,8 @@ public record Context(
       }
     }
     if (selectEnd == to && itemStart < to) {
-      collectProjectionItem(tokens, itemStart, to, columns, wildcardQualifiers);
-      allWildcard |= isAllWildcard(tokens, itemStart, to);
+      collectProjectionItem(tokens, itemStart, to, items);
     }
-    return allWildcard;
-  }
-
-  // The tables a SELECT's stars take their columns from: all of them for a bare "*", else those
-  // a "t.*" names.
-  private static List<Reference> wildcardSources(
-      List<Token> tokens,
-      Set<String> reserved,
-      int start,
-      int to,
-      boolean allWildcard,
-      List<String> wildcardQualifiers) {
-    if (!allWildcard && wildcardQualifiers.isEmpty()) {
-      return List.of();
-    }
-    var inner = scan(tokens, reserved, null, start, to, -1, -1);
-    if (allWildcard) {
-      return inner.tables;
-    }
-    var wildcards = new ArrayList<Reference>();
-    for (var q : wildcardQualifiers) {
-      for (var ref : inner.tables) {
-        if (ref.alias() != null
-            ? ref.alias().equalsIgnoreCase(q)
-            : ref.name().equalsIgnoreCase(q)) {
-          wildcards.add(ref);
-        }
-      }
-    }
-    return wildcards;
   }
 
   // Whether the token at k ends a SELECT's list: not a FROM that names no table, as that of
@@ -744,49 +905,48 @@ public record Context(
             && (!token.upper().equals("FROM") || introduces(tokens, k));
   }
 
-  private static boolean isAllWildcard(List<Token> tokens, int a, int b) {
-    return b == a + 1 && tokens.get(a).text().equals("*");
-  }
-
+  // The item from a to b, of a null name where the server makes one up for it.
   private static void collectProjectionItem(
-      List<Token> tokens, int a, int b, Set<String> columns, List<String> wildcardQualifiers) {
+      List<Token> tokens, int a, int b, List<Projected> items) {
     if (a >= b) {
       return;
     }
     if (tokens.get(b - 1).text().equals("*")) {
-      collectWildcardQualifier(tokens, a, b, wildcardQualifiers);
-      return;
+      items.add(star(tokens, a, b));
+    } else {
+      items.add(new Projected(itemName(tokens, a, b), false));
     }
+  }
+
+  // The name of a column item from a to b, or null.
+  private static String itemName(List<Token> tokens, int a, int b) {
     // Explicit "AS alias".
     if (b >= a + 2 && word(tokens, b - 2, "AS") && tokens.get(b - 1).name()) {
-      columns.add(tokens.get(b - 1).identifier());
-      return;
+      return tokens.get(b - 1).identifier();
     }
     var last = tokens.get(b - 1);
-    if (!last.name()) {
-      return;
+    if (!last.name() || !columnName(last)) {
+      return null;
     }
     // Bare identifier or qualified "t.col" (not a keyword like TRUE/NULL unless alone).
     if (b == a + 1 || (b >= a + 2 && tokens.get(b - 2).kind() == Kind.DOT)) {
-      if (columnName(last)) {
-        columns.add(last.identifier());
-      }
-      return;
+      return last.identifier();
     }
     // Implicit alias "expr alias" (e.g. "sum(total) rev" or "count(*) cnt").
     var prev = tokens.get(b - 2);
     boolean prevEndsExpr = prev.name() || prev.text().equals(")") || prev.text().equals("]");
-    if (prevEndsExpr && columnName(last)) {
-      columns.add(last.identifier());
-    }
+    return prevEndsExpr ? last.identifier() : null;
   }
 
-  // The qualifier of a "t.*" item from a to b.
-  private static void collectWildcardQualifier(
-      List<Token> tokens, int a, int b, List<String> wildcardQualifiers) {
-    if (b >= a + 3 && tokens.get(b - 2).kind() == Kind.DOT && tokens.get(b - 3).name()) {
-      wildcardQualifiers.add(tokens.get(b - 3).identifier());
+  // The star of a "*" or "t.*" item from a to b, or an item of no name for another.
+  private static Projected star(List<Token> tokens, int a, int b) {
+    if (b == a + 1) {
+      return new Projected(null, true);
     }
+    if (b >= a + 3 && tokens.get(b - 2).kind() == Kind.DOT && tokens.get(b - 3).name()) {
+      return new Projected(tokens.get(b - 3).identifier(), true);
+    }
+    return new Projected(null, false);
   }
 
   // Aliases defined in the SELECT list of [from, to): explicit "AS alias" or implicit "expr alias"
@@ -942,8 +1102,7 @@ public record Context(
   private static boolean setOperation(List<Token> tokens, int start, int limit) {
     int depth = 0;
     for (int i = start; i < limit; i++) {
-      if (depth == 0
-          && (word(tokens, i, UNION) || word(tokens, i, EXCEPT) || word(tokens, i, INTERSECT))) {
+      if (depth == 0 && setOperator(tokens, i)) {
         return true;
       }
       depth = Math.max(0, depth + nesting(tokens.get(i)));
@@ -1108,7 +1267,7 @@ public record Context(
         || word(tokens, k, "FULL")) {
       k--;
     }
-    return !word(tokens, k, "NATURAL");
+    return !word(tokens, k, NATURAL);
   }
 
   private static boolean word(List<Token> tokens, int i, String upper) {
@@ -1309,7 +1468,10 @@ public record Context(
     int after = aliasAfter(tokens, reserved, close, end);
     if (after >= 0) {
       var alias = tokens.get(after - 1).identifier();
-      var virtual = extractVirtual(tokens, alias, j + 1, innerEnd, reserved);
+      // shortcut: a derived table's body sees no CTEs and compares names ignoring case. Upgrade
+      // by passing the scope's CTEs through scan.
+      var virtual = extractVirtual(
+          tokens, alias, j + 1, innerEnd, reserved, new Ctes(List.of(), false), true);
       derived.add(virtual);
       found.add(new Reference(null, alias, null));
       spans.add(new Span(introducer, j, after, true));

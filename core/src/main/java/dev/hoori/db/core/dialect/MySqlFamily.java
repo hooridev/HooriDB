@@ -496,6 +496,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     /** The English message of the driver that says that the server has no TLS. */
     abstract String noTls();
 
+    // MariaDB names itself in its version, as in 12.3.3-MariaDB-ubu2404; MySQL does not.
+    static boolean mariaDb(String version) {
+      return version != null && version.toLowerCase(Locale.ROOT).contains("mariadb");
+    }
+
     @Override
     public String ipv6(String address) {
       return address;
@@ -797,6 +802,14 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         UNSIGNED USE VARIABLES VIRTUAL WAIT
         """);
 
+    private static final Pattern EXECUTABLE = Pattern.compile("/\\*!(\\d*)");
+    private static final Pattern SQL_MODE =
+        Pattern.compile("(?is)\\s*SET\\s+(?:SESSION\\s+|LOCAL\\s+|@@SESSION\\.|@@LOCAL\\.|@@)?"
+            + "sql_mode\\s*:?=\\s*");
+    private static final Pattern MODE_TEXT = Pattern.compile("(['\"])([^'\"\\\\]*)\\1");
+    // MariaDB takes executable comments of MySQL 5.7 and later for MySQL's alone.
+    private static final int BOTH_RUN = 50700;
+
     private final Set<String> reserved;
     private final Set<String> offered;
     private final List<String> executableComments;
@@ -822,6 +835,41 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     @Override
     public boolean backslashEscapes() {
       return true;
+    }
+
+    // A SET of the session's sql_mode, also in an executable comment as mysqldump writes it: a
+    // text of its words, or any other value, as a variable that puts the mode back as it was,
+    // which is taken for the default.
+    @Override
+    public Optional<Boolean> escapesAfter(CharSequence statement) {
+      var comment = EXECUTABLE.matcher(statement);
+      var from = 0;
+      if (comment.lookingAt()) {
+        if (!bothRun(comment.group(1))) {
+          return Optional.empty();
+        }
+        from = comment.end();
+      }
+      var set = SQL_MODE.matcher(statement).region(from, statement.length());
+      if (!set.lookingAt()) {
+        return Optional.empty();
+      }
+      var text = MODE_TEXT.matcher(statement).region(set.end(), statement.length());
+      if (!text.lookingAt()) {
+        return Optional.of(backslashEscapes());
+      }
+      for (var word : text.group(2).split(",")) {
+        if (word.strip().equalsIgnoreCase("NO_BACKSLASH_ESCAPES")) {
+          return Optional.of(false);
+        }
+      }
+      return Optional.of(true);
+    }
+
+    // Of an executable comment, whether MariaDB and MySQL both run it, as mysqldump's of 4.1 and
+    // 5.0; one of another version, which one of them skips, is not followed.
+    private static boolean bothRun(String version) {
+      return version.isEmpty() || version.length() == 5 && Integer.parseInt(version) < BOTH_RUN;
     }
 
     @Override
@@ -909,6 +957,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     @Override
     public boolean qualifiedSetTargets() {
       return true;
+    }
+
+    @Override
+    public boolean bareOffset() {
+      return false;
     }
 
     @Override

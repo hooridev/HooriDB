@@ -73,7 +73,8 @@ class DumpServerTest {
         co.convalidated, pg_catalog.pg_get_constraintdef(co.oid)
       FROM pg_catalog.pg_constraint co JOIN pg_catalog.pg_class t ON t.oid = co.conrelid
       JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
-      WHERE n.nspname = 'public' AND co.contype <> 'n' ORDER BY 1, 2""", """
+      WHERE n.nspname = 'public' AND (co.contype <> 'n' OR NOT co.convalidated)
+      ORDER BY 1, 2""", """
       SELECT c.relname, pg_catalog.pg_get_viewdef(c.oid)
       FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'public' AND c.relkind IN ('v', 'm') ORDER BY 1""", """
@@ -126,6 +127,15 @@ class DumpServerTest {
       var written = export(databases, Dump.Content.STRUCTURE_AND_DATA, options, file, l -> true);
       assertTrue(written.rows() > 0, written.toString());
       var text = Files.readString(file);
+      // MyISAM keeps no snapshot, which the heading says of its tables.
+      var heading = text.lines().findFirst().orElseThrow();
+      assertEquals(provider == Provider.POSTGRESQL, heading.endsWith(", in one snapshot"), heading);
+      if (provider != Provider.POSTGRESQL) {
+        assertTrue(
+            heading.endsWith(
+                " but for the rows of grouped, plain, whose engine keeps no transactions"),
+            heading);
+      }
       // Named without their database, so that it reads into another.
       assertFalse(
           text.lines().filter(l -> !l.startsWith("--")).anyMatch(l -> l.contains(databases.source)),
@@ -177,6 +187,20 @@ class DumpServerTest {
       }
       assertFalse(Files.readString(structure).contains("INSERT INTO"));
       assertFalse(Files.readString(data).contains("CREATE TABLE"));
+      // Of the data alone, a materialized view's refresh goes where it holds rows, which the
+      // listing tells as it does a table's and a sequence's.
+      try (var connection = databases.open(databases.source)) {
+        var withData = Dump.list(connection, provider, databases.container()).stream()
+            .filter(Listed::data)
+            .map(l -> l.item().name())
+            .toList();
+        assertTrue(withData.contains("parent"), withData.toString());
+        assertFalse(withData.contains("z_base"), withData.toString());
+        if (provider == Provider.POSTGRESQL) {
+          assertTrue(withData.containsAll(List.of("counted", "counter")), withData.toString());
+          assertFalse(withData.contains("never_read"), withData.toString());
+        }
+      }
       databases.run(Files.readString(structure));
       assertEquals(0, databases.rows(databases.target, "parent").size());
       databases.run(Files.readString(data));
@@ -368,6 +392,33 @@ class DumpServerTest {
         heldTableFailsTheExport(databases, other, provider, file);
       } finally {
         PostgreSqlDump.lockWait = PostgreSqlDump.LOCK_WAIT;
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void anExportWaitsForNoLockOnATableItDoesNotWrite(Provider provider) throws Exception {
+    assumeTrue(provider == Provider.POSTGRESQL, "Only PostgreSQL's export locks its tables");
+    try (var databases = new Databases(provider);
+        var other = databases.open(databases.source);
+        var executor = Executors.newSingleThreadExecutor()) {
+      var file = folder.resolve("unlocked.sql");
+      var choice = new Dump.Choice(
+          new Database(databases.source, false),
+          List.of(Item.of(databases.container(), Item.Kind.TABLE, "parent")),
+          Dump.Content.STRUCTURE_AND_DATA,
+          Dump.Options.DEFAULT);
+      execute(other, "BEGIN");
+      execute(other, "LOCK TABLE scratch IN ACCESS EXCLUSIVE MODE");
+      try (var connection = databases.open(databases.source)) {
+        var written = executor.submit(
+            () -> Dump.write(connection, provider, choice, file, (item, rows) -> {}));
+        try {
+          assertEquals(3, written.get(TIMEOUT.toSeconds(), TimeUnit.SECONDS).rows());
+        } finally {
+          execute(other, "ROLLBACK");
+        }
       }
     }
   }
@@ -826,7 +877,43 @@ class DumpServerTest {
         // Constraints that rows already there break, which are not valid for them.
         "ALTER TABLE child ADD CONSTRAINT note_short CHECK (length(note) < 3) NOT VALID",
         "ALTER TABLE bumps ADD CONSTRAINT bumps_parent FOREIGN KEY (v) REFERENCES parent (id)"
-            + " NOT VALID");
+            + " NOT VALID",
+        // A NOT NULL that rows already there break, which is not valid for them.
+        "CREATE TABLE loose (id integer, v integer)",
+        "INSERT INTO loose VALUES (1, NULL), (2, 3)",
+        "ALTER TABLE loose ADD CONSTRAINT loose_v_set NOT NULL v NOT VALID",
+        // And of a partitioned table, which its partition's rows break.
+        "CREATE TABLE lax (id integer, v integer, at date NOT NULL) PARTITION BY RANGE (at)",
+        "CREATE TABLE lax_2024 PARTITION OF lax FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')",
+        "INSERT INTO lax VALUES (1, NULL, '2024-05-01')",
+        "ALTER TABLE lax ADD CONSTRAINT lax_v_set NOT NULL v NOT VALID",
+        // A circle of keys through a partitioned table, whose rows go in with its partition, after
+        // those of the other table, which comes before the partition.
+        "CREATE TABLE book (id integer, at date, entry_id integer, PRIMARY KEY (id, at))"
+            + " PARTITION BY RANGE (at)",
+        "CREATE TABLE z_book_2024 PARTITION OF book"
+            + " FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')",
+        "CREATE TABLE book_entry (id integer PRIMARY KEY, book_id integer, book_at date)",
+        "INSERT INTO book_entry VALUES (1, 1, '2024-05-01')",
+        "INSERT INTO book VALUES (1, '2024-05-01', 1)",
+        "ALTER TABLE book_entry ADD CONSTRAINT book_entry_book FOREIGN KEY (book_id, book_at)"
+            + " REFERENCES book (id, at)",
+        "ALTER TABLE book ADD CONSTRAINT book_entry FOREIGN KEY (entry_id)"
+            + " REFERENCES book_entry (id)",
+        // And without a circle, a table whose key refers to the partitioned table: its rows after
+        // the partition's.
+        "CREATE TABLE book_note (book_id integer, book_at date,"
+            + " FOREIGN KEY (book_id, book_at) REFERENCES book (id, at))",
+        "INSERT INTO book_note VALUES (1, '2024-05-01')",
+        // A circle through what a table inherits: the heir's rows after those of the table it
+        // inherits, whose key refers to the heir.
+        "CREATE TABLE inherited (id integer PRIMARY KEY, heir_id integer)",
+        "CREATE TABLE heir (note text) INHERITS (inherited)",
+        "ALTER TABLE heir ADD PRIMARY KEY (id)",
+        "ALTER TABLE inherited ADD CONSTRAINT inherited_heir FOREIGN KEY (heir_id)"
+            + " REFERENCES heir (id)",
+        "INSERT INTO heir (id, note) VALUES (1, 'heir')",
+        "INSERT INTO inherited (id, heir_id) VALUES (2, 1)");
   }
 
   private static final String MYSQL_TRIGGER =
@@ -877,7 +964,16 @@ class DumpServerTest {
         "CREATE VIEW a_reader AS SELECT a_reader FROM z_alias",
         // A name that breaks the line of SHOW CREATE TABLE.
         "CREATE TABLE wrapped_names (`first\nsecond` integer, k integer, KEY by_k (k))",
-        "INSERT INTO wrapped_names VALUES (1, 2)"));
+        "INSERT INTO wrapped_names VALUES (1, 2)",
+        // Counting within a group, by an index with the counted column as its later part.
+        "CREATE TABLE grouped (k char(1) NOT NULL, grp integer NOT NULL,"
+            + " id integer NOT NULL AUTO_INCREMENT, KEY by_group (grp, id)) ENGINE=MyISAM",
+        "INSERT INTO grouped (k, grp) VALUES ('a', 1), ('b', 1), ('c', 2)",
+        // A routine whose text ends in a backslash, which its mode reads as no escape.
+        "SET @mode = @@SESSION.sql_mode",
+        "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@mode, ''), 'NO_BACKSLASH_ESCAPES')",
+        "CREATE PROCEDURE slashed() SELECT 'ends in \\' AS t",
+        "SET SESSION sql_mode = @mode"));
     if (provider == Provider.MARIADB) {
       statements.add("CREATE SEQUENCE counter START WITH 5");
       statements.add("SELECT NEXTVAL(counter), NEXTVAL(counter)");

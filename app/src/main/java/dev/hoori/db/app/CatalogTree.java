@@ -580,14 +580,21 @@ final class CatalogTree {
     }
     var database = node.database();
     boolean schemas = c.schemas();
-    record Found(List<Schema> schemas, List<Table> tables) {}
     return scan(
         s,
         live,
         node,
         "read the tables of " + database.name(),
-        link -> new Found(schemas ? link.schemas(database) : null, link.allTables(database)),
-        found -> fill(live, node, found.schemas(), found.tables()));
+        link -> readDatabase(link, database, schemas),
+        found -> fill(live, node, found));
+  }
+
+  /** A database's schemas, null where the server has none, and the tables of all of them. */
+  private record Found(List<Schema> schemas, List<Table> tables) {}
+
+  private static Found readDatabase(Servers.Link link, Database database, boolean schemas)
+      throws CatalogException {
+    return new Found(schemas ? link.schemas(database) : null, link.allTables(database));
   }
 
   /**
@@ -602,7 +609,6 @@ final class CatalogTree {
         || live.levels.get(node) instanceof Reading) {
       return null; // the tree reads them already
     }
-    var id = live.id();
     var table = node.table();
     var asked = live.forgetting;
     return scan(
@@ -611,18 +617,83 @@ final class CatalogTree {
         node,
         "read the columns of " + table.name(),
         link -> readTable(link, table),
-        found -> {
-          var columnsUnread = unread(live.levels.get(node));
-          if (columnsUnread) {
-            live.levels.put(node, new Read(columnNodes(id, found.columns())));
-          }
-          if (found.keys() != null && !forgottenSince(live, table, asked)) {
-            live.keys.put(table, found.keys());
-          }
-          if (found.indexes() != null && (columnsUnread || !live.indexes.containsKey(table))) {
-            live.indexes.put(table, found.indexes());
-          }
-        });
+        found -> fill(live, node, found, asked));
+  }
+
+  /** Puts what was read of the table where the tree has not read it; its keys unless forgotten. */
+  private static void fill(Live live, Node.OfTable node, TableRead found, long asked) {
+    var table = node.table();
+    var columnsUnread = unread(live.levels.get(node));
+    if (columnsUnread) {
+      live.levels.put(node, new Read(columnNodes(live.id(), found.columns())));
+    }
+    if (found.keys() != null && !forgottenSince(live, table, asked)) {
+      live.keys.put(table, found.keys());
+    }
+    if (found.indexes() != null && (columnsUnread || !live.indexes.containsKey(table))) {
+      live.indexes.put(table, found.indexes());
+    }
+  }
+
+  /**
+   * Reads what a lookup off the app's thread lacks, a database's tables or a table's columns, keys
+   * and indexes, on the lane of the copy ({@link Live#copy}) that reads it, waiting for it, and
+   * puts it into the copy. Returns what puts it into the tree on the app's thread, through {@link
+   * #lookedUp}; null where the copy has no lane for it, as a database not opened yet.
+   */
+  static Consumer<Live> readInto(Live copy, Node node) throws Exception {
+    var lane = laneOf(copy, database(node));
+    if (lane == null) {
+      return null;
+    }
+    long asked = copy.forgetting;
+    Consumer<Live> put = switch (node) {
+      case Node.OfTable t -> {
+        var found = Lane.await(lane.submit(link -> readTable(link, t.table())));
+        yield live -> fill(live, t, found, asked);
+      }
+      case Node.OfDatabase d -> {
+        boolean schemas = ((Live.Connected) copy.phase).schemas();
+        var found = Lane.await(lane.submit(link -> readDatabase(link, d.database(), schemas)));
+        yield live -> fill(live, d, found);
+      }
+      default -> null; // a lookup lacks nothing else
+    };
+    if (put != null) {
+      if (copy.levels.get(node) instanceof Reading) {
+        copy.levels.remove(node); // the tree's own read, which the copy does not wait for
+      }
+      put.accept(copy);
+    }
+    return put;
+  }
+
+  /** Reads a collection's sampled field paths for a lookup off the app's thread, as above. */
+  static Consumer<Live> readPathsInto(Live copy, Table table) throws Exception {
+    var lane = laneOf(copy, table.container().database().name());
+    if (lane == null) {
+      return null;
+    }
+    var found = Lane.await(lane.submit(link -> link.paths(table)));
+    List<SampledPath> paths = found == null ? List.of() : List.copyOf(found);
+    Consumer<Live> put = live -> live.paths.putIfAbsent(table, paths);
+    put.accept(copy);
+    return put;
+  }
+
+  /**
+   * Puts what a lookup off the app's thread read of the node into the tree, while it is still the
+   * connection that was copied and nothing at or above the node was forgotten since the copy, as
+   * by a refresh.
+   */
+  void lookedUp(Live copy, Node node, Consumer<Live> put) {
+    var live = lives.get(copy.id());
+    if (live != null
+        && live.lane == copy.lane
+        && live.phase instanceof Live.Connected
+        && !forgottenSince(live, node, copy.forgetting)) {
+      put.accept(live);
+    }
   }
 
   /**
@@ -773,8 +844,9 @@ final class CatalogTree {
   }
 
   /** Puts what a scan read where the tree has not read it. */
-  private static void fill(
-      Live live, Node.OfDatabase node, List<Schema> schemas, List<Table> tables) {
+  private static void fill(Live live, Node.OfDatabase node, Found found) {
+    var schemas = found.schemas();
+    var tables = found.tables();
     var id = live.id();
     if (unread(live.levels.get(node))) {
       live.levels.put(
@@ -827,13 +899,21 @@ final class CatalogTree {
    * reads one database only, the database's own; null as the database stands for the first's.
    */
   private Lane lane(State s, Live live, String database) {
+    return first(live, database) ? live.lane : further(s, live, database);
+  }
+
+  /** That lane where it is open already, else null. */
+  private static Lane laneOf(Live live, String database) {
+    return first(live, database) ? live.lane : live.lanes.get(database);
+  }
+
+  // Whether the first connection reads the database's content.
+  private static boolean first(Live live, String database) {
     if (database == null) {
-      return live.lane; // the databases themselves, read also while it opens
+      return true; // the databases themselves, read also while it opens
     }
     var c = (Live.Connected) live.phase;
-    return c.database() == null || database.equals(c.database())
-        ? live.lane
-        : further(s, live, database);
+    return c.database() == null || database.equals(c.database());
   }
 
   /**
@@ -1147,9 +1227,13 @@ final class CatalogTree {
 
   /** The table's columns as the tree read them, or null where it has not. */
   List<Column> columns(UUID id, Table table) {
-    var live = lives.get(id);
+    return columns(lives.get(id), table);
+  }
+
+  /** The table's columns as read of the connection, which may be null, or null where they are not. */
+  static List<Column> columns(Live live, Table table) {
     if (live != null
-        && live.levels.get(new Node.OfTable(id, table)) instanceof Read(var children)) {
+        && live.levels.get(new Node.OfTable(live.id(), table)) instanceof Read(var children)) {
       return children.stream().map(n -> ((Node.OfColumn) n).column()).toList();
     }
     return null; // not read, which differs from a table without columns
@@ -1157,27 +1241,40 @@ final class CatalogTree {
 
   /** The table's foreign keys as the tree read them, or null where it has not. */
   List<ForeignKey> foreignKeys(UUID id, Table table) {
-    var live = lives.get(id);
+    return foreignKeys(lives.get(id), table);
+  }
+
+  static List<ForeignKey> foreignKeys(Live live, Table table) {
     return live == null ? null : live.keys.get(table);
   }
 
   /** The table's indexes as the tree read them, or null where it has not. */
   List<Index> indexes(UUID id, Table table) {
-    var live = lives.get(id);
+    return indexes(lives.get(id), table);
+  }
+
+  static List<Index> indexes(Live live, Table table) {
     return live == null ? null : live.indexes.get(table);
   }
 
   /** The collection's sampled nested field paths as read, or null where none were cached. */
   List<SampledPath> paths(UUID id, Table table) {
-    var live = lives.get(id);
+    return paths(lives.get(id), table);
+  }
+
+  static List<SampledPath> paths(Live live, Table table) {
     return live == null ? null : live.paths.get(table);
   }
 
   /** The container's routines as the tree read them, or null where it has not. */
   List<Routine> routines(UUID id, Container container) {
-    var live = lives.get(id);
+    return routines(lives.get(id), container);
+  }
+
+  static List<Routine> routines(Live live, Container container) {
     if (live != null
-        && live.levels.get(new Node.OfRoutines(id, container)) instanceof Read(var children)) {
+        && live.levels.get(new Node.OfRoutines(live.id(), container))
+            instanceof Read(var children)) {
       return children.stream().map(n -> ((Node.OfRoutine) n).routine()).toList();
     }
     return null; // not read, which differs from a container without routines
@@ -1200,7 +1297,10 @@ final class CatalogTree {
   }
 
   private static boolean forgottenSince(Live live, Table table, long asked) {
-    var node = new Node.OfTable(live.id(), table);
+    return forgottenSince(live, new Node.OfTable(live.id(), table), asked);
+  }
+
+  private static boolean forgottenSince(Live live, Node node, long asked) {
     return live.forgotten.entrySet().stream()
         .anyMatch(e -> e.getValue() > asked && node.within(e.getKey()));
   }

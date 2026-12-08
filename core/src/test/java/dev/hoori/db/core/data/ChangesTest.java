@@ -51,6 +51,23 @@ class ChangesTest {
     assertSame(none, none.edit(ROW, 2, "old"));
   }
 
+  // A moment is the same whatever offset the server wrote it in, as a key and as a value.
+  @Test
+  void aMomentIsItsInstantAsAKeyAndAsAValue() {
+    var columns = List.of(
+        new Column(TABLE, "at", "timestamptz", false, 1),
+        new Column(TABLE, "t", "timestamptz", true, 0));
+    var at = OffsetDateTime.of(2024, 3, 31, 2, 30, 0, 0, ZoneOffset.UTC);
+    var written = at.withOffsetSameInstant(ZoneOffset.ofHours(5));
+    var read = row(at, written);
+    var none = Changes.of(TABLE, columns).orElseThrow();
+    assertSame(none, none.edit(read, 1, at));
+    var edited = none.edit(read, 1, at.plusHours(1));
+    // The same row as another session read it.
+    var again = row(written, at);
+    assertEquals(List.of(new Change.Delete(again)), edited.delete(again).changes());
+  }
+
   @Test
   void aDeletionTakesThePlaceOfItsRowsUpdate() {
     var deleted = changes().edit(ROW, 2, "new").edit(OTHER, 2, "other").delete(ROW);

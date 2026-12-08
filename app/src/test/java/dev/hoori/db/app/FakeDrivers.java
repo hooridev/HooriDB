@@ -232,8 +232,8 @@ final class FakeDrivers implements Repository {
   }
 
   /**
-   * Makes the version's folder read-only, so that its file cannot be deleted, as Windows keeps a
-   * loaded driver's file; false where the file system cannot, or the test runs as root.
+   * Makes the version's folder read-only, so that its file cannot be deleted, as where HooriDB may
+   * not write to it; false where the file system cannot, or the test runs as root.
    */
   static boolean lock(Path drivers, String version) throws IOException {
     var dir = drivers.resolve(DRIVER.group()).resolve(DRIVER.artifact()).resolve(version);

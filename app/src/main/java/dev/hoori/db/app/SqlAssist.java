@@ -25,11 +25,17 @@ import dev.hoori.db.core.sql.Hints;
 import dev.hoori.db.core.sql.Keywords;
 import dev.hoori.db.core.sql.Statements;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -43,6 +49,10 @@ final class SqlAssist {
   private static final String DOCUMENTATION = "document a completion";
   private static final String LIVE_LAYER = "live";
   private static final String HINTS_LAYER = "hints";
+  private static final String LOOK_UP = "look up the documentation";
+  private static final String GO_TO = "look up a declaration";
+  // A database's tables, then a table's columns, then what is shown of them.
+  private static final int ROUNDS = 3;
 
   /** One statement slice in an editor's text, with its start offset in the full text. */
   record Slice(int start, int end, String text) {}
@@ -73,10 +83,13 @@ final class SqlAssist {
     }
   }
 
+  // Of the connection it was looked up on, which may no longer be the editor's when it is opened.
   private sealed interface NavTarget {
-    record OfTable(Table table) implements NavTarget {}
+    UUID id();
 
-    record OfRoutine(Routine routine) implements NavTarget {}
+    record OfTable(UUID id, Table table) implements NavTarget {}
+
+    record OfRoutine(UUID id, Routine routine) implements NavTarget {}
   }
 
   private final Tab owner;
@@ -85,16 +98,17 @@ final class SqlAssist {
   final Suggestions suggestions;
   final Completion.State completion = new Completion.State().openAfter(".");
   private final boolean routineBody;
-  private final Map<String, NavTarget> navigable = new HashMap<>();
+  // Put in off the app's thread, as declarations are looked up there.
+  private final Map<String, NavTarget> navigable = new ConcurrentHashMap<>();
   private final Map<String, List<Checks.Finding>> columnFindings = new HashMap<>();
   private Described described;
+  // What lookups off the app's thread start from, taken anew where the tree read more or forgot.
+  private Object snapshotStamp;
+  private Suggestions.Snapshot snapshot;
   private String checkedText;
   private Provider checkedProvider;
   private long checkedCatalog = -1;
   private String checkedDatabase;
-  private String splitText;
-  private Provider splitProvider;
-  private Statements splitStatements;
 
   SqlAssist(
       Tab owner,
@@ -118,9 +132,19 @@ final class SqlAssist {
       boolean navigate,
       boolean checkLive) {
     if (navigate && provider != null) {
+      var known = suggestions.known(s, provider, database);
+      var stamp = known.stamp();
+      if (stamp == null || !stamp.equals(snapshotStamp)) {
+        snapshotStamp = stamp;
+        snapshot = known.snapshot();
+      }
+      var taken = snapshot;
+      var app = s.app;
       editor
-          .documentation(offset -> documentation(s, provider, database, text, offset))
-          .declaration(offset -> declaration(s, provider, database, text, offset))
+          .documentationInBackground(
+              LOOK_UP, offset -> waiting(app, taken, at -> documentation(at, text, offset)))
+          .declarationInBackground(
+              GO_TO, offset -> waiting(app, taken, at -> declaration(at, text, offset)))
           .onOpen(location -> open(s, location));
     } else {
       navigable.clear();
@@ -214,9 +238,8 @@ final class SqlAssist {
     clearLiveChecks();
     navigable.clear();
     described = null;
-    splitText = null;
-    splitProvider = null;
-    splitStatements = null;
+    snapshotStamp = null;
+    snapshot = null;
     completion.close();
     suggestions.close();
     suggestions.forget();
@@ -440,10 +463,104 @@ final class SqlAssist {
         || table.container().database().name().equalsIgnoreCase(database);
   }
 
+  /**
+   * What a lookup off the app's thread finds in what the tree had read when it began, as {@code
+   * lookup} asks it of a copy, and where that lacked a database's tables, a table's columns or a
+   * collection's fields, what it finds once it has read them on the connection's lane, which the
+   * tree takes too; null while not connected, or where it was given up.
+   */
+  private <T> T waiting(
+      App<State> app, Suggestions.Snapshot from, Function<Suggestions.Known, T> lookup) {
+    if (from == null) {
+      return null;
+    }
+    var copy = from.live().copy();
+    var failed = new HashSet<Node>(); // not read again within the lookup
+    for (int round = 1; ; round++) {
+      var known = suggestions.known(from, copy);
+      var found = lookup.apply(known);
+      try {
+        if (round == ROUNDS || !read(app, copy, known, failed)) {
+          return found;
+        }
+      } catch (InterruptedException _) {
+        Thread.currentThread().interrupt();
+        return null; // asked anew, or the editor or its lane went
+      }
+    }
+  }
+
+  /**
+   * Reads what the lookup lacked into the copy, and for the tree; whether it read anything. What
+   * fails is left out, and the others read; what it has no lane for, as a database whose
+   * connection the tree has not opened, the tree reads for the next lookup, as for completions.
+   */
+  // shortcut: the first lookup in such a database shows what the tree had read; open its lane
+  // ahead once consoles there need the first one complete.
+  private static boolean read(App<State> app, Live copy, Suggestions.Known known, Set<Node> failed)
+      throws InterruptedException {
+    boolean read = false;
+    for (var node : known.lacking()) {
+      if (!failed.contains(node)) {
+        read |= lookUp(app, copy, node, failed, () -> CatalogTree.readInto(copy, node), s -> {
+          switch (node) {
+            case Node.OfTable t -> s.catalog.scan(s, t);
+            case Node.OfDatabase d -> s.catalog.scan(s, d);
+            default -> {
+              // A lookup lacks nothing else.
+            }
+          }
+        });
+      }
+    }
+    for (var table : known.lackingPaths()) {
+      var node = new Node.OfTable(copy.id(), table);
+      if (!failed.contains(node)) {
+        read |= lookUp(
+            app,
+            copy,
+            node,
+            failed,
+            () -> CatalogTree.readPathsInto(copy, table),
+            s -> s.catalog.scanPaths(s, copy.id(), table));
+      }
+    }
+    return read;
+  }
+
+  // Reads one thing that a lookup lacked and posts it to the tree, or what the tree is to read
+  // where there was no lane for it; whether it read it.
+  private static boolean lookUp(
+      App<State> app,
+      Live copy,
+      Node node,
+      Set<Node> failed,
+      Callable<Consumer<Live>> read,
+      Consumer<State> otherwise)
+      throws InterruptedException {
+    Consumer<Live> put;
+    try {
+      put = read.call();
+    } catch (InterruptedException e) {
+      throw e;
+    } catch (Exception _) {
+      failed.add(node);
+      return false; // the tree says what fails when it reads it
+    }
+    app.post(() -> {
+      var s = app.state();
+      if (put != null) {
+        s.catalog.lookedUp(copy, node, put);
+      } else {
+        otherwise.accept(s);
+      }
+    });
+    return put != null;
+  }
+
   /** Quick documentation for a SQL table, column, or function at the character offset, or null. */
-  private MarkdownDocument documentation(
-      State s, Provider provider, String database, String text, int offset) {
-    var known = suggestions.known(s, provider, database);
+  private MarkdownDocument documentation(Suggestions.Known known, String text, int offset) {
+    var provider = known.provider;
     var target = resolve(known, provider, text, offset);
     if (target == null) {
       return null;
@@ -465,16 +582,14 @@ final class SqlAssist {
   }
 
   /** Go-to-table or go-to-routine location for a SQL symbol at the character offset, or null. */
-  private CodeEditor.Location declaration(
-      State s, Provider provider, String database, String text, int offset) {
-    var known = suggestions.known(s, provider, database);
-    var target = resolve(known, provider, text, offset);
+  private CodeEditor.Location declaration(Suggestions.Known known, String text, int offset) {
+    var target = resolve(known, known.provider, text, offset);
     if (target == null) {
       return null;
     }
     if (target instanceof Target.OfRoutine(var routine)) {
       String key = routineKey(routine);
-      navigable.put(key, new NavTarget.OfRoutine(routine));
+      navigable.put(key, new NavTarget.OfRoutine(known.connection(), routine));
       return new CodeEditor.Location(key, 0, 0, routine.label());
     }
     Table table = switch (target) {
@@ -489,7 +604,7 @@ final class SqlAssist {
       return null;
     }
     String key = tableKey(table);
-    navigable.put(key, new NavTarget.OfTable(table));
+    navigable.put(key, new NavTarget.OfTable(known.connection(), table));
     return new CodeEditor.Location(key, 0, 0, table.name());
   }
 
@@ -497,48 +612,23 @@ final class SqlAssist {
   private void open(State s, CodeEditor.Location location) {
     var id = connection.get();
     var target = navigable.get(location.document());
-    if (target == null || id == null || s.profile(id) == null) {
+    if (target == null || !target.id().equals(id) || s.profile(id) == null) {
       return;
     }
     switch (target) {
-      case NavTarget.OfTable(var table) -> {
+      case NavTarget.OfTable(var _, var table) -> {
         var group = s.tabs.groupOf(owner);
-        Frame.focusContentSoon(
+        Frame.focusContent(
             s, s.openTable(id, table, group == null ? s.tabs.main().active() : group));
       }
-      case NavTarget.OfRoutine(var routine) -> {
+      case NavTarget.OfRoutine(var _, var routine) -> {
         var opened = s.openRoutine(id, routine);
         var group = s.tabs.groupOf(opened);
         if (group != null) {
-          Frame.focusContentSoon(s, group);
+          Frame.focusContent(s, group);
         }
       }
     }
-  }
-
-  /** Cached statement split for {@code text} and {@code provider} so hover does not re-split. */
-  private Statements statements(String text, Provider provider) {
-    if (!text.equals(splitText) || provider != splitProvider) {
-      splitText = text;
-      splitProvider = provider;
-      splitStatements = Statements.of(text, provider);
-    }
-    return splitStatements;
-  }
-
-  private Slice sliceCached(String text, Provider provider, int offset) {
-    int clamped = Math.clamp(offset, 0, text.length());
-    if (routineBody && provider != null && provider.dialect().syntax().dollarQuotedStrings()) {
-      var unwrapped = dollarQuotedBody(text, provider, clamped);
-      if (unwrapped != null) {
-        var around = Statements.of(unwrapped.text(), provider).around(clamped - unwrapped.start());
-        int start = unwrapped.start() + around.start();
-        int end = unwrapped.start() + around.end();
-        return new Slice(start, end, text.substring(start, end));
-      }
-    }
-    var around = statements(text, provider).around(clamped);
-    return new Slice(around.start(), around.end(), text.substring(around.start(), around.end()));
   }
 
   /**
@@ -595,7 +685,7 @@ final class SqlAssist {
       var collection = ShellCompletion.collectionAt(text, offset);
       return collection == null ? null : ofTable(known.table(null, collection));
     }
-    var slice = sliceCached(text, provider, offset);
+    var slice = slice(text, provider, offset, routineBody);
     var found = Context.symbol(slice.text(), provider, offset - slice.start());
     if (found.isEmpty()) {
       return null;

@@ -5,12 +5,11 @@ import static dev.hoori.db.core.connection.Provider.MYSQL;
 import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Statements.Piece;
-import java.time.Duration;
+import java.lang.management.ManagementFactory;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -160,6 +159,13 @@ class LayoutTest {
                 + "(SELECT user_id, sum(amount) AS total FROM orders GROUP BY user_id) s "
                 + "WHERE s.total > 50;",
             POSTGRESQL));
+
+    assertEquals("""
+        SELECT *
+        FROM (
+          VALUES (1, 2),
+                 (3, 4)
+        ) AS t(a, b);""", format("SELECT * FROM (VALUES (1, 2), (3, 4)) AS t(a, b);", POSTGRESQL));
   }
 
   @Test
@@ -259,6 +265,10 @@ class LayoutTest {
     assertEquals(
         "SELECT 1 AS [gross  /* x */  net];",
         format("SELECT 1 AS [gross  /* x */  net];", MARIADB));
+    // A name in brackets opens no subquery, whose lines would change it.
+    assertEquals(
+        "SELECT *\nFROM [Customer (Values)]", format("SELECT * FROM [Customer (Values)]", MARIADB));
+    assertEquals("SELECT *\nFROM [a (Select) b]", format("SELECT * FROM [a (Select) b]", MARIADB));
     assertEquals("SELECT \\N,\n       1;", format("SELECT \\N, 1;", MARIADB));
     assertEquals("SELECT /* x */ \\N,\n       1;", format("SELECT /* x */ \\N, 1;", MARIADB));
     // An escape string's continuation keeps its escapes: no code in it to lay out.
@@ -282,6 +292,34 @@ class LayoutTest {
         "UPDATE t\nSET data = 1,\n    title = 'x'\nWHERE id = 1",
         format("UPDATE t SET data=1, title='x' WHERE id=1", POSTGRESQL));
     assertEquals("CREATE VIEW v AS\nSELECT 1;", format("CREATE VIEW v AS SELECT 1;", POSTGRESQL));
+    assertEquals(
+        "SELECT 1 AS select,\n       2 AS total;",
+        format("SELECT 1 AS select, 2 AS total;", POSTGRESQL));
+    assertEquals(
+        "UPDATE t\nSET data[1] = 7,\n    title = 2\nWHERE id = 1",
+        format("UPDATE t SET data[1]=7, title=2 WHERE id=1", POSTGRESQL));
+    assertEquals(
+        "UPDATE t\nSET data.x = 7\nWHERE id = 1",
+        format("UPDATE t SET data.x=7 WHERE id=1", POSTGRESQL));
+    // MySQL, and MariaDB before 10.6, may name a column OFFSET: a clause after LIMIT n or before
+    // ROWS.
+    for (var provider : List.of(MYSQL, MARIADB)) {
+      assertEquals(
+          """
+          SELECT offset,
+                 total
+          FROM t
+          WHERE offset = 1
+            AND qty > 2
+          LIMIT 10
+          OFFSET 20""",
+          format(
+              "SELECT offset, total FROM t WHERE offset = 1 AND qty > 2 LIMIT 10 OFFSET 20",
+              provider));
+    }
+    assertEquals(
+        "SELECT a\nFROM t\nORDER BY a\nOFFSET 2 ROWS\nFETCH FIRST 3 ROWS ONLY",
+        format("SELECT a FROM t ORDER BY a OFFSET 2 ROWS FETCH FIRST 3 ROWS ONLY", MARIADB));
   }
 
   @Test
@@ -289,8 +327,32 @@ class LayoutTest {
     Layout.of("SELECT * FROM a " + "NATURAL ".repeat(10_000) + "JOIN b", POSTGRESQL);
     var deep = Layout.of("SELECT " + "(SELECT ".repeat(2_000) + "1" + ")".repeat(2_000), MYSQL);
     assertTrue(deep.lines().allMatch(line -> line.length() < 200), deep.substring(0, 400));
-    var comments = "SELECT\n" + "/* x */\n".repeat(80_000) + "1;";
-    assertTimeout(Duration.ofSeconds(2), () -> Layout.of(comments, POSTGRESQL));
+  }
+
+  @Test
+  void aRunOfCommentsLaysOutInLinearTime() throws Layout.UnclosedException {
+    // Four times the comments take about four times as long where the layout is linear and 16 times
+    // where it is quadratic. Compared as this thread's CPU time, the fastest of a few runs each, to
+    // which a busy machine adds no waiting for a core or a collection, as it would to a bound of
+    // time.
+    var some = "SELECT\n" + "/* x */\n".repeat(20_000) + "1;";
+    var more = "SELECT\n" + "/* x */\n".repeat(80_000) + "1;";
+    cpuNanos(some);
+    cpuNanos(more);
+    long fewest = Long.MAX_VALUE;
+    long most = Long.MAX_VALUE;
+    for (int run = 0; run < 7; run++) {
+      fewest = Math.min(fewest, cpuNanos(some));
+      most = Math.min(most, cpuNanos(more));
+    }
+    assertTrue(most < 10 * fewest, most / 1_000_000 + " ms against " + fewest / 1_000_000 + " ms");
+  }
+
+  private static long cpuNanos(String sql) throws Layout.UnclosedException {
+    var threads = ManagementFactory.getThreadMXBean();
+    long began = threads.getCurrentThreadCpuTime();
+    Layout.of(sql, POSTGRESQL);
+    return threads.getCurrentThreadCpuTime() - began;
   }
 
   @Test

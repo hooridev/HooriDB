@@ -4,6 +4,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.dialect.SyntaxDialect;
 import dev.hoori.db.core.document.Lexer;
 import dev.hoori.db.core.document.Script;
+import java.nio.CharBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -23,7 +24,10 @@ import java.util.OptionalLong;
  * BEGIN ATOMIC … END}, a terminator does not count inside one: in a statement that begins {@code
  * CREATE [OR REPLACE] FUNCTION} or {@code PROCEDURE}, each {@code BEGIN ATOMIC} outside parentheses
  * opens a block, and so does a {@code CASE} within one, which an {@code END} closes; a word after a
- * period is a name, as {@code public.begin}, and opens or closes nothing.
+ * period is a name, as {@code public.begin}, and opens or closes nothing. A statement that sets
+ * for its session whether a backslash escapes in a plain string, as {@link
+ * SyntaxDialect#escapesAfter} tells, sets it for the strings of the text after it, as the session
+ * then reads them.
  *
  * <p>The scan is linear in the length of the text and never throws.
  */
@@ -105,7 +109,7 @@ public final class Statements {
   }
 
   // Whether a backslash escapes in a plain string: as MariaDB and MySQL read one by default, and
-  // PostgreSQL only with standard_conforming_strings off.
+  // PostgreSQL only with standard_conforming_strings off, or as a statement before set it.
   private boolean escapes;
 
   /**
@@ -116,8 +120,9 @@ public final class Statements {
    * @param after the offset after its terminator, or after its line for a command, or its end
    *     where the text ends first
    * @param delimiter the terminator from after it on
+   * @param escapes whether a backslash escapes in a plain string from after it on
    */
-  record Part(Kind kind, int start, int end, int after, String delimiter) {
+  record Part(Kind kind, int start, int end, int after, String delimiter, boolean escapes) {
 
     /** What a part is. */
     enum Kind {
@@ -369,11 +374,15 @@ public final class Statements {
    * as {@link #split}, from the delimiter given on, and the lines of client commands, where the
    * provider's client has commands that begin with a backslash. The text before the offset is only
    * looked at as what a token there follows.
+   *
+   * @param escapes whether a backslash escapes in a plain string from the offset on
    */
-  static List<Part> parts(String text, int from, Provider provider, String delimiter) {
+  static List<Part> parts(
+      String text, int from, Provider provider, String delimiter, boolean escapes) {
     var scan = new Statements(text, provider.dialect().syntax());
     scan.parts = new ArrayList<>();
     scan.delimiter = delimiter;
+    scan.escapes = escapes;
     scan.backslashCommands = provider.dialect().client().backslashCommands();
     scan.i = from;
     scan.run();
@@ -538,7 +547,7 @@ public final class Statements {
     int from = i;
     if (syntax.clientDelimiter() && delimiterCommand()) {
       if (parts != null) {
-        parts.add(new Part(Part.Kind.DELIMITER, from, i, i, delimiter));
+        parts.add(new Part(Part.Kind.DELIMITER, from, i, i, delimiter, escapes));
       }
       return true;
     }
@@ -553,8 +562,9 @@ public final class Statements {
     if (start >= 0) {
       found.add(new Statement(start, end));
       afters.add(after);
+      syntax.escapesAfter(CharBuffer.wrap(text, start, end)).ifPresent(set -> escapes = set);
       if (parts != null) {
-        parts.add(new Part(Part.Kind.STATEMENT, start, end, after, delimiter));
+        parts.add(new Part(Part.Kind.STATEMENT, start, end, after, delimiter, escapes));
       }
     }
   }
@@ -574,7 +584,7 @@ public final class Statements {
     if (i < n && text.charAt(i) == '\n') {
       i++;
     }
-    parts.add(new Part(Part.Kind.COMMAND, from, end, i, delimiter));
+    parts.add(new Part(Part.Kind.COMMAND, from, end, i, delimiter, escapes));
   }
 
   // Skips what begins at i: a comment, a quoted string or identifier, or one character. Whether

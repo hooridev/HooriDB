@@ -163,6 +163,7 @@ public final class Connector {
           Connection connection = null;
           try {
             connection = driver.connect(url, properties);
+            refuseOtherServer(provider, connection);
             if (result.complete(step.apply(connection))) {
               connection = null;
             }
@@ -180,7 +181,37 @@ public final class Connector {
           }
         }));
     return await(
-        result, worker, timeout.plus(GRACE), thrown -> Failures.of(profile, secret, thrown));
+        result,
+        worker,
+        timeout.plus(GRACE),
+        thrown ->
+            thrown instanceof ConnectionException e ? e : Failures.of(profile, secret, thrown));
+  }
+
+  // Before the session is set up: the provider's SQL is not the other server's, as MySQL 9 answers
+  // MariaDB's EXPLAIN of a table's rows as a tree, without the estimate it reads.
+  private static void refuseOtherServer(Provider provider, Connection connection)
+      throws SQLException, ConnectionException {
+    var version = connection.getMetaData().getDatabaseProductVersion();
+    var other = provider
+        .dialect()
+        .connecting()
+        .otherServer(version, sql -> value(provider, connection, sql));
+    if (other.isPresent()) {
+      throw new ConnectionException(
+          Failure.OTHER_SERVER, "The server is " + other.get().displayName() + ".", null);
+    }
+  }
+
+  // The first column of the first row, or null.
+  private static String value(Provider provider, Connection connection, String sql)
+      throws SQLException {
+    return Journal.sql(provider, Purpose.SESSION, sql, _ -> Outcome.rows(1), () -> {
+      try (var statement = connection.createStatement();
+          var rows = statement.executeQuery(sql)) {
+        return rows.next() ? rows.getString(1) : null;
+      }
+    });
   }
 
   /**

@@ -339,9 +339,11 @@ public final class PostgreSql implements Dialect {
       return TLS.get(tls);
     }
 
+    // A moment as text alone, in the session's zone as the server writes it: pgjdbc writes one it
+    // took in binary in the JVM's zone.
     @Override
     public Map<String, String> properties() {
-      return Map.of();
+      return Map.of("binaryTransferDisable", "TIMESTAMPTZ");
     }
 
     @Override
@@ -893,6 +895,12 @@ public final class PostgreSql implements Dialect {
       return false;
     }
 
+    // Not followed: standard_conforming_strings is on by default, as pg_dump's files set it.
+    @Override
+    public Optional<Boolean> escapesAfter(CharSequence statement) {
+      return Optional.empty();
+    }
+
     @Override
     public boolean doubleQuotedStrings() {
       return false;
@@ -967,6 +975,11 @@ public final class PostgreSql implements Dialect {
     @Override
     public boolean qualifiedSetTargets() {
       return false;
+    }
+
+    @Override
+    public boolean bareOffset() {
+      return true;
     }
 
     @Override

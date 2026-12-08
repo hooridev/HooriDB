@@ -16,6 +16,7 @@ import static dev.hoori.db.app.LayoutTest.widthOf;
 import static dev.hoori.db.app.TableTabTest.cell;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
@@ -466,6 +467,24 @@ class ConsoleEditTest {
     assertEquals("2026-01-15 12:00:00-05:00", staged);
     var utc = ResultEdits.staged(field, parsed.value(), null, "x", java.time.ZoneOffset.UTC);
     assertEquals("2026-01-15 17:00:00+00:00", utc);
+  }
+
+  @Test
+  void aMomentEditedToItselfStaysAsTheServerGaveIt() {
+    var field = new Field("at", "timestamptz", Kind.DATE_TIME_ZONED);
+    var column = new dev.hoori.db.core.catalog.Column(null, "at", "timestamptz", true, 0);
+    var york = java.time.ZoneId.of("America/New_York");
+    // 12:00 in New York, as a server in +05:30 wrote it.
+    var read = java.time.OffsetDateTime.of(
+        2026, 1, 15, 22, 30, 0, 0, java.time.ZoneOffset.ofHoursMinutes(5, 30));
+    var parsed = Cells.parse(field, column, "2026-01-15 12:00:00", read, york);
+    assertSame(read, parsed.value());
+    assertEquals(
+        Cells.cell(read, york),
+        ResultEdits.staged(field, parsed.value(), read, "2026-01-15 12:00:00", york));
+    // Another moment is one of its own.
+    var other = Cells.parse(field, column, "2026-01-15 12:00:01", read, york);
+    assertFalse(read.isEqual((java.time.OffsetDateTime) other.value()));
   }
 
   @Test

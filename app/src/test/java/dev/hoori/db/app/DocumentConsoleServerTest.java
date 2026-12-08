@@ -34,6 +34,7 @@ import org.junit.jupiter.api.io.TempDir;
 class DocumentConsoleServerTest {
 
   static final String MESSAGES = "press role=tab label=\"Messages\"\nframe\n";
+  static final String RUN_TO_STAGE = "key Enter control alt\n" + SETTLE;
 
   @TempDir
   Path dir;
@@ -180,6 +181,36 @@ class DocumentConsoleServerTest {
     assertTrue(cell(aggregate, 1, 1).contains("\"84\""), aggregate);
     c.run(app, "key A control\nkey Delete\n" + type("use admin") + RUN + "snap use\n");
     assertTrue(near(c.tree("use"), "#database").contains("\"admin\""), c.tree("use"));
+  }
+
+  /**
+   * Run to stage runs the aggregation at the caret up to the stage the caret is in and shows what
+   * that stage gives, also on a read-only connection where a stage left out writes.
+   */
+  @Test
+  void aRunToTheStageAtTheCaretShowsWhatThatStageGives() throws Exception {
+    var app = console(docs().withReadOnly(true));
+    c.run(
+        app, type("""
+                db.orders.aggregate([
+                { $group: { _id: '$customer', n: { $sum: 1 } } },
+                { $sort: { _id: 1 } },
+                { $limit: 1 },
+                { $out: 'counted' }
+                ])""") + "key ArrowUp\nkey ArrowUp\nkey ArrowUp\n" + RUN_TO_STAGE + "snap sort\n");
+    // In $sort: the customers' counts, before $limit takes the first.
+    var sort = c.tree("sort");
+    assertTrue(near(sort, "#result-status").contains("3 documents"), sort);
+    assertTrue(cell(sort, 0, 1).contains("\"83\""), sort);
+    assertTrue(cell(sort, 1, 1).contains("\"84\""), sort);
+    // In $out, the last stage: all of it, which writes.
+    c.run(app, "key ArrowDown\nkey ArrowDown\n" + RUN_TO_STAGE + MESSAGES + "snap out\n");
+    assertTrue(c.tree("out").contains("The connection is read-only"), c.tree("out"));
+    // In no stage.
+    c.run(app, "press #sql\nkey Home control\n" + RUN_TO_STAGE + "snap none\n");
+    assertTrue(
+        c.tree("none").contains("Put the caret in a stage of an aggregation's pipeline"),
+        c.tree("none"));
   }
 
   /** A use takes effect for the statements after it in the same run. */

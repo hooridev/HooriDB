@@ -153,7 +153,9 @@ public final class KeyedRead {
       case OffsetTime x
       when b instanceof OffsetTime y ->
         x.isEqual(y) ? x.getOffset().compareTo(y.getOffset()) : x.compareTo(y);
-      case OffsetDateTime x when b instanceof OffsetDateTime y -> x.compareTo(y);
+      // By the moment alone, whatever offset each server wrote it in.
+      case OffsetDateTime x
+      when b instanceof OffsetDateTime y -> x.toInstant().compareTo(y.toInstant());
       case Binary x when b instanceof Binary y -> Arrays.compareUnsigned(x.bytes(), y.bytes());
       case null, default -> {
         var by = String.valueOf(a == null ? null : a.getClass().getName())

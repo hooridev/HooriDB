@@ -2248,7 +2248,7 @@ final class State {
         window.raise();
       }
     }
-    Frame.focusContentSoon(this, group);
+    Frame.focusContent(this, group);
     tab.applyWhere(this, where);
   }
 

@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * What a console of SQL suggests, by what the statement asks for at the caret: after {@code
@@ -62,6 +63,10 @@ record SqlCompletion() implements Suggestions.Strategy {
       Set.of("DISTINCT", "AS", "CASE", "WHEN", "THEN", "ELSE", "END", "CAST", "FROM");
   private static final Set<String> GROUP_BY_WORDS = Set.of("HAVING", "ORDER", "ROLLUP", "CUBE");
   private static final Set<String> SET_WORDS = Set.of("DEFAULT", "NULL", "WHERE", "RETURNING");
+  private static final Pattern DISTINCT_ON =
+      Pattern.compile("\\bDISTINCT\\s+ON\\s*$", Pattern.CASE_INSENSITIVE);
+  private static final Pattern QUERY =
+      Pattern.compile("[\\s(]*(SELECT|WITH)\\b", Pattern.CASE_INSENSITIVE);
 
   @Override
   public boolean exactNames(Provider provider) {
@@ -226,11 +231,13 @@ record SqlCompletion() implements Suggestions.Strategy {
     if (!startsProjectionItem(code)) {
       return;
     }
-    boolean multi = context.tables().size() > 1;
-    if (qualName == null && bareStarBlocked(code, statement, multi)) {
+    // A bare star takes the tables of its own query alone, not those of the queries around it.
+    var refs = qualName == null ? context.own() : context.tables();
+    boolean multi = refs.size() > 1;
+    if (qualName == null && joinsShared(statement, multi)) {
       return;
     }
-    var expanded = expandedColumns(known, context, qualName, multi);
+    var expanded = expandedColumns(known, context, refs, qualName, multi);
     if (expanded.isEmpty()) {
       return;
     }
@@ -265,52 +272,81 @@ record SqlCompletion() implements Suggestions.Strategy {
     return qStart < qEnd ? qStart : pos - 1;
   }
 
-  /** The text with its comments, strings and quoted names turned into white space. */
+  /**
+   * The text with its comments turned into white space, and its strings and quoted names into
+   * a value that holds no parentheses.
+   */
   private static String codeOnly(String text, Provider provider) {
     var code = new StringBuilder(text);
     for (var piece : Statements.pieces(text, provider)) {
+      char fill = piece.kind() == Statements.Piece.Kind.COMMENT ? ' ' : 'x';
       if (piece.kind() != Statements.Piece.Kind.CODE) {
         for (int i = piece.start(); i < piece.end(); i++) {
-          code.setCharAt(i, ' ');
+          code.setCharAt(i, fill);
         }
       }
     }
     return code.toString();
   }
 
-  // Only a projection's star: after SELECT, DISTINCT, ALL or a comma, not count(*) or a
-  // product; comments, strings and quoted names before it count as white space.
+  // Only a projection's star: after SELECT, DISTINCT, DISTINCT ON (…), ALL or a comma of a
+  // SELECT's own list, not count(*), a product or an argument of a call, as count(DISTINCT o.*),
+  // which would turn one value into several; comments before it count as white space.
   private static boolean startsProjectionItem(String code) {
     int before = code.length();
     while (before > 0 && Character.isWhitespace(code.charAt(before - 1))) {
       before--;
     }
-    int word = before;
-    while (word > 0 && Character.isLetter(code.charAt(word - 1))) {
-      word--;
+    if (before == 0) {
+      return false;
     }
-    var previous = code.substring(word, before);
-    return before > 0 && code.charAt(before - 1) == ','
-        || previous.equalsIgnoreCase("SELECT")
-        || previous.equalsIgnoreCase("DISTINCT")
-        || previous.equalsIgnoreCase("ALL");
+    // Where what the star follows starts: the comma, the parentheses of DISTINCT ON, the word.
+    int start = switch (code.charAt(before - 1)) {
+      case ',' -> before - 1;
+      case ')' -> unclosed(code, before - 1);
+      default -> {
+        int word = before;
+        while (word > 0 && Character.isLetter(code.charAt(word - 1))) {
+          word--;
+        }
+        yield word;
+      }
+    };
+    var previous = code.substring(Math.max(start, 0), before);
+    boolean follows = switch (code.charAt(before - 1)) {
+      case ',' -> true;
+      case ')' -> start >= 0 && DISTINCT_ON.matcher(code.substring(0, start)).find();
+      default ->
+        previous.equalsIgnoreCase("SELECT")
+            || previous.equalsIgnoreCase("DISTINCT")
+            || previous.equalsIgnoreCase("ALL");
+    };
+    int open = follows ? unclosed(code, start) : -1;
+    return follows && (open < 0 || QUERY.matcher(code).region(open + 1, before).lookingAt());
   }
 
-  // A bare star in parentheses, as a subquery's, would take the outer query's tables too; one
-  // over USING or NATURAL joins gives their shared columns once, which a list cannot.
-  private static boolean bareStarBlocked(String code, String statement, boolean multi) {
+  // The innermost parenthesis before end that is not closed before it, or -1.
+  private static int unclosed(String code, int end) {
     int depth = 0;
-    for (int i = 0; i < code.length(); i++) {
-      if (code.charAt(i) == '(') {
+    for (int k = end - 1; k >= 0; k--) {
+      char c = code.charAt(k);
+      if (c == ')') {
         depth++;
-      } else if (code.charAt(i) == ')') {
+      } else if (c == '(') {
+        if (depth == 0) {
+          return k;
+        }
         depth--;
       }
     }
-    var words = statement.toUpperCase(java.util.Locale.ROOT);
-    return depth > 0
-        || multi
-            && (words.matches("(?s).*\\bUSING\\b.*") || words.matches("(?s).*\\bNATURAL\\b.*"));
+    return -1;
+  }
+
+  // A bare star over USING or NATURAL joins gives their shared columns once, which a list cannot.
+  private static boolean joinsShared(String statement, boolean multi) {
+    var words = statement.toUpperCase(Locale.ROOT);
+    return multi
+        && (words.matches("(?s).*\\bUSING\\b.*") || words.matches("(?s).*\\bNATURAL\\b.*"));
   }
 
   /**
@@ -318,9 +354,13 @@ record SqlCompletion() implements Suggestions.Strategy {
    * none where a source's columns are not known in their order or not read yet.
    */
   private static List<String> expandedColumns(
-      Suggestions.Known known, Context context, String qualName, boolean multi) {
+      Suggestions.Known known,
+      Context context,
+      List<Context.Reference> refs,
+      String qualName,
+      boolean multi) {
     var expanded = new ArrayList<String>();
-    for (var ref : context.tables()) {
+    for (var ref : refs) {
       if (qualName != null && !named(known, ref, qualName)) {
         continue;
       }
@@ -352,7 +392,13 @@ record SqlCompletion() implements Suggestions.Strategy {
   private static boolean expandable(
       Suggestions.Known known, Context context, Context.Reference ref) {
     var virtual = findVirtual(known, context, ref);
-    if (virtual == null || virtual.wildcards().isEmpty()) {
+    if (virtual == null) {
+      return true;
+    }
+    if (!virtual.ordered()) {
+      return false;
+    }
+    if (virtual.wildcards().isEmpty()) {
       return true;
     }
     if (!virtual.columns().isEmpty()) {
@@ -389,15 +435,7 @@ record SqlCompletion() implements Suggestions.Strategy {
 
   private static Context.Virtual findVirtual(
       Suggestions.Known known, Context context, Context.Reference ref) {
-    if (ref.schema() != null) {
-      return null;
-    }
-    for (var v : context.virtuals()) {
-      if (known.same(v.name(), ref.name())) {
-        return v;
-      }
-    }
-    return null;
+    return context.virtual(ref, known::same).orElse(null);
   }
 
   private static void virtualTables(
@@ -487,13 +525,20 @@ record SqlCompletion() implements Suggestions.Strategy {
     return reference.name();
   }
 
-  private record Side(Context.Reference ref, Table table, String qualifier) {
-    boolean matches(Table candidate, Suggestions.Known known) {
+  // A table of a join, or a CTE or derived table, with the names of its columns as the server
+  // compares them, else null.
+  private record Side(Context.Reference ref, Table table, String qualifier, Set<String> columns) {
+    // Whether a key's table on this side is its own: its table, or one of its name where that is
+    // not read yet or, for a CTE, where the CTE has the key's columns.
+    boolean matches(Table candidate, List<String> keyColumns, Suggestions.Known known) {
       if (table != null) {
         return candidate.equals(table);
       }
       if (!known.same(candidate.name(), ref.name())) {
         return false;
+      }
+      if (columns != null) {
+        return keyColumns.stream().allMatch(c -> columns.contains(known.key(c)));
       }
       if (ref.schema() != null) {
         return known.same(candidate.container().name(), ref.schema());
@@ -526,10 +571,11 @@ record SqlCompletion() implements Suggestions.Strategy {
         continue;
       }
       var keys = known.foreignKeys(table);
-      var source = new Side(ref, table, qualifier(ref, known.provider));
+      var source = new Side(ref, table, qualifier(ref, known.provider), null);
       for (var key : ForeignKeys.outgoing(table, keys)) {
         addJoin(
             known,
+            context,
             used,
             aliased,
             source,
@@ -539,6 +585,7 @@ record SqlCompletion() implements Suggestions.Strategy {
       for (var key : ForeignKeys.incoming(table, keys)) {
         addJoin(
             known,
+            context,
             used,
             aliased,
             source,
@@ -550,6 +597,7 @@ record SqlCompletion() implements Suggestions.Strategy {
 
   private static void addJoin(
       Suggestions.Known known,
+      Context context,
       List<Context.Reference> used,
       boolean aliased,
       Side source,
@@ -559,7 +607,10 @@ record SqlCompletion() implements Suggestions.Strategy {
       return;
     }
     var provider = known.provider;
-    var tableRef = tableName(link.other(), known);
+    // A CTE of the table's name would take its place, so it goes in with its schema.
+    boolean shadowed = context.virtuals().stream()
+        .anyMatch(v -> !v.derived() && known.same(v.name(), link.other().name()));
+    var tableRef = tableName(link.other(), known, shadowed);
     boolean needsAlias = aliased || alreadyUnaliased(used, known, link.other());
     String tableClause;
     String newQual;
@@ -589,27 +640,26 @@ record SqlCompletion() implements Suggestions.Strategy {
     if (left.size() < 2) {
       return;
     }
-    var joinedRef = left.getLast();
-    var joined = new Side(
-        joinedRef,
-        findVirtual(known, context, joinedRef) != null
-            ? null
-            : known.table(joinedRef.schema(), joinedRef.name()),
-        qualifier(joinedRef, known.provider));
+    var joined = side(known, context, left.getLast());
     var joinedKeys =
         joined.table() == null ? List.<ForeignKey>of() : known.foreignKeys(joined.table());
     for (var prevRef : left.subList(0, left.size() - 1)) {
-      var prev = new Side(
-          prevRef,
-          findVirtual(known, context, prevRef) != null
-              ? null
-              : known.table(prevRef.schema(), prevRef.name()),
-          qualifier(prevRef, known.provider));
+      var prev = side(known, context, prevRef);
       addConditions(joined, prev, joinedKeys, known, into);
       if (prev.table() != null) {
         addConditions(joined, prev, known.foreignKeys(prev.table()), known, into);
       }
     }
+  }
+
+  private static Side side(Suggestions.Known known, Context context, Context.Reference ref) {
+    var qualifier = qualifier(ref, known.provider);
+    if (findVirtual(known, context, ref) == null) {
+      return new Side(ref, known.table(ref.schema(), ref.name()), qualifier, null);
+    }
+    var columns = new HashSet<String>();
+    columnNamesOf(known, context, ref).forEach(c -> columns.add(known.key(c)));
+    return new Side(ref, null, qualifier, columns);
   }
 
   private static void addConditions(
@@ -619,7 +669,8 @@ record SqlCompletion() implements Suggestions.Strategy {
       Suggestions.Known known,
       List<Suggestions.Candidate> into) {
     for (var key : keys) {
-      if (joined.matches(key.table(), known) && prev.matches(key.referenced(), known)) {
+      if (joined.matches(key.table(), key.columns(), known)
+          && prev.matches(key.referenced(), key.referencedColumns(), known)) {
         addCondition(
             joined.qualifier(),
             key.columns(),
@@ -628,7 +679,8 @@ record SqlCompletion() implements Suggestions.Strategy {
             known,
             into);
       }
-      if (joined.matches(key.referenced(), known) && prev.matches(key.table(), known)) {
+      if (joined.matches(key.referenced(), key.referencedColumns(), known)
+          && prev.matches(key.table(), key.columns(), known)) {
         addCondition(
             joined.qualifier(),
             key.referencedColumns(),
@@ -690,12 +742,12 @@ record SqlCompletion() implements Suggestions.Strategy {
   }
 
   /**
-   * How a joined table is written: as it is where its name alone finds it, else with its schema,
-   * or on a server without schemas its database.
+   * How a joined table is written: as it is where its name alone finds it and no CTE of the
+   * statement takes its place, else with its schema, or on a server without schemas its database.
    */
-  private static String tableName(Table other, Suggestions.Known known) {
+  private static String tableName(Table other, Suggestions.Known known, boolean shadowed) {
     var name = Names.quoted(other.name(), known.provider);
-    return other.equals(known.table(null, other.name()))
+    return !shadowed && other.equals(known.table(null, other.name()))
         ? name
         : Names.quoted(other.container().name(), known.provider) + "." + name;
   }
