@@ -1,6 +1,7 @@
 package dev.hoori.db.core.document;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,7 +15,9 @@ import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.log.Sent;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -216,6 +219,64 @@ class DocumentSessionTest {
     }
     assertEquals(2, logged.size());
     assertTrue(logged.stream().allMatch(s -> s.purpose() == Purpose.CATALOG), logged.toString());
+  }
+
+  @Test
+  void aCursorReadsOnAcrossBatchesAndStopsAtAnEmptyOneWhileTheServerHasMore() throws Exception {
+    // Each getMore answers with the next of these, the last of which ends the cursor.
+    var batches = new ArrayDeque<>(List.of(
+        List.of(3, 4), List.<Integer>of(), List.of(5, 6))); // 3 and 4 in one: 4 waits behind
+    var asked = new ArrayList<Object>();
+    var client = new DocumentClient() {
+      @Override
+      public Document command(String database, Document command) {
+        asked.add(command.get("batchSize"));
+        var batch = batches.removeFirst();
+        return Document.of(
+            "ok",
+            1,
+            "cursor",
+            Document.of(
+                "id",
+                batches.isEmpty() ? 0L : 42L,
+                "ns",
+                "hoori.orders",
+                "nextBatch",
+                Document.array(batch.stream().map(n -> Document.of("n", n)).toList())));
+      }
+
+      @Override
+      public void close() {
+        // A made-up client holds nothing to release.
+      }
+    };
+    var reply = Document.of(
+        "ok",
+        1,
+        "cursor",
+        Document.of(
+            "id",
+            42L,
+            "ns",
+            "hoori.orders",
+            "firstBatch",
+            Document.array(Document.of("n", 1), Document.of("n", 2))));
+    try (var session = new DocumentSession(client, Provider.MONGODB.documents(), true)) {
+      var cursor = session.cursor("hoori", reply);
+      assertEquals(numbers(1, 2, 3), cursor.next(3));
+      assertEquals(numbers(4), cursor.next(1));
+      // An empty batch while the server keeps the cursor, as a tailable one's for now.
+      assertEquals(List.of(), cursor.next(5));
+      assertTrue(cursor.more());
+      assertEquals(numbers(5, 6), cursor.next(5));
+      assertFalse(cursor.more());
+      assertEquals(List.of(), cursor.next(5));
+    }
+    assertEquals(List.of(1, 5, 5), asked);
+  }
+
+  private static List<Document> numbers(int... values) {
+    return Arrays.stream(values).mapToObj(n -> Document.of("n", n)).toList();
   }
 
   @Test
