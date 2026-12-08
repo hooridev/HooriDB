@@ -40,6 +40,7 @@ public final class DocumentFilters {
     LONG,
     DOUBLE,
     DECIMAL,
+    DECIMAL_AND_DOUBLE,
     BOOL,
     DATE,
     OBJECT_ID,
@@ -68,7 +69,7 @@ public final class DocumentFilters {
             ColumnFilter.Operator.IS_NOT_NULL,
             ColumnFilter.Operator.EXISTS,
             ColumnFilter.Operator.DOES_NOT_EXIST);
-      case INT, LONG, DOUBLE, DECIMAL, DATE, OBJECT_ID ->
+      case INT, LONG, DOUBLE, DECIMAL, DECIMAL_AND_DOUBLE, DATE, OBJECT_ID ->
         List.of(
             ColumnFilter.Operator.EQUALS,
             ColumnFilter.Operator.NOT_EQUAL,
@@ -295,7 +296,10 @@ public final class DocumentFilters {
       if (type == ValueType.STRING && match == ColumnFilter.Match.EQUALS) {
         return new Document.Entry(name, regex("^" + escapeRegex(value) + "\\z"));
       }
-      return new Document.Entry(name, parseValue(field, type, value, zone));
+      var parsed = parseValue(field, type, value, zone);
+      return new Document.Entry(
+          name,
+          parsed instanceof Both both ? Document.of("$in", Document.array(both.forms())) : parsed);
     }
     if (type != ValueType.STRING) {
       throw refused(
@@ -319,10 +323,10 @@ public final class DocumentFilters {
     }
     var range = Document.EMPTY;
     if (!lo.isEmpty()) {
-      range = range.with("$gte", parseValue(field, type, lo, zone));
+      range = range.with("$gte", bound(parseValue(field, type, lo, zone), true));
     }
     if (!hi.isEmpty()) {
-      range = range.with("$lte", parseValue(field, type, hi, zone));
+      range = range.with("$lte", bound(parseValue(field, type, hi, zone), false));
     }
     return new Document.Entry(name, range);
   }
@@ -334,7 +338,8 @@ public final class DocumentFilters {
     }
     var parsed = new ArrayList<Object>(values.size());
     for (var v : values) {
-      parsed.add(parseValue(field, type, v, zone));
+      var value = parseValue(field, type, v, zone);
+      parsed.addAll(value instanceof Both both ? both.forms() : List.of(value));
     }
     return new Document.Entry(field.name(), Document.of("$in", Document.array(parsed)));
   }
@@ -368,7 +373,7 @@ public final class DocumentFilters {
   // The widest of number types, so that every sampled value fits.
   private static ValueType widest(Set<String> numbers) {
     if (numbers.contains("double")) {
-      return ValueType.DOUBLE;
+      return numbers.contains("decimal") ? ValueType.DECIMAL_AND_DOUBLE : ValueType.DOUBLE;
     }
     if (numbers.contains("decimal")) {
       return ValueType.DECIMAL;
@@ -385,6 +390,7 @@ public final class DocumentFilters {
       case LONG -> parseLong(name, raw);
       case DOUBLE -> parseDouble(name, raw);
       case DECIMAL -> parseDecimal(name, raw);
+      case DECIMAL_AND_DOUBLE -> parseBoth(name, raw);
       case BOOL -> Rows.parseBoolean(name, raw);
       case DATE -> parseDate(name, raw, zone);
       case OBJECT_ID -> parseObjectId(name, raw);
@@ -440,6 +446,42 @@ public final class DocumentFilters {
       throw refused(name, "expects a finite number: " + raw);
     }
     return d;
+  }
+
+  // A number that a double rounds, as of a field that holds doubles and decimals, as both, which
+  // the server takes for two numbers; one that a double or a long holds exactly, as of doubles.
+  private static Object parseBoth(String name, String raw) throws QueryException {
+    var value = parseDouble(name, raw);
+    if (value instanceof Double approximate) {
+      try {
+        var exact = parseDecimal(name, raw);
+        int order = new BigDecimal(approximate).compareTo(new BigDecimal(exact.text()));
+        if (order != 0) {
+          return new Both(approximate, exact, order < 0);
+        }
+      } catch (QueryException _) {
+        // More digits than a decimal keeps: the double alone.
+      }
+    }
+    return value;
+  }
+
+  // A number as a double and as a decimal, which the server orders by their exact values, the
+  // double below or above the decimal.
+  private record Both(double approximate, Bson.Decimal128 exact, boolean below) {
+
+    List<Object> forms() {
+      return List.of(approximate, exact);
+    }
+
+    // The lower of the two at a lower bound and the higher at an upper, so that both stay in.
+    Object bound(boolean lower) {
+      return below == lower ? approximate : exact;
+    }
+  }
+
+  private static Object bound(Object value, boolean lower) {
+    return value instanceof Both both ? both.bound(lower) : value;
   }
 
   private static Bson.Decimal128 parseDecimal(String name, String raw) throws QueryException {
