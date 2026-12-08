@@ -501,11 +501,7 @@ public final class McpProtocol {
       String transportSessionId,
       String transportRequestId) {
     return switch (toolName) {
-      case TOOL_OPEN_SESSION -> {
-        var client = optionalString(args, "client");
-        yield tools.openSession(
-            client != null && !client.isBlank() ? client : fallbackClient, transportSessionId);
-      }
+      case TOOL_OPEN_SESSION -> openSession(args, fallbackClient, transportSessionId);
       case TOOL_END_SESSION -> tools.endSession(requiredString(args, FIELD_SESSION));
       case TOOL_LIST_CONNECTIONS -> tools.listConnections();
       case TOOL_LIST_OBJECTS ->
@@ -563,6 +559,20 @@ public final class McpProtocol {
             transportRequestId);
       default -> null;
     };
+  }
+
+  private McpTools.ToolResult openSession(
+      ObjectNode args, String fallbackClient, String transportSessionId) {
+    var client = optionalString(args, "client");
+    var opened = tools.openSession(
+        client != null && !client.isBlank() ? client : fallbackClient, transportSessionId);
+    if (transportSessionId == null || transportSessions.containsKey(transportSessionId)) {
+      return opened;
+    }
+    // Its transport session ended while it opened, maybe before the open: end what it opened too.
+    tools.transportSessionEnded(transportSessionId);
+    return McpTools.ToolResult.error(
+        "The MCP session ended while open_session ran, so no agent session is open.");
   }
 
   private static String optionalString(ObjectNode args, String field) {
