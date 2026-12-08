@@ -678,17 +678,41 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     if (retry && lane.broken()) {
       counted(s, true, false);
-    } else if (ending
-        || error instanceof InterruptedException
-        || Set.of(Problem.LOST, Problem.DISCARDED, Problem.UNOPENED).contains(problem(error))) {
-      failed(s, error, false, live, !separate);
+    } else if (error instanceof InterruptedException
+        || !separate
+            && Set.of(Problem.LOST, Problem.DISCARDED, Problem.UNOPENED).contains(problem(error))) {
+      failed(s, error, false, live); // the tab's own connection, which its pages need too
     } else {
-      // The count itself failed, not the connection: keep the pages and let paging go on.
+      // The count failed, or the connection of its own, as one the server refused: the tab's
+      // connection may be well, so the pages stay and paging goes on.
       toLast = false;
+      if (ending) {
+        endUnknown(s); // also where a count before was exact, and the table shrank since
+      }
       // A page that found the end meanwhile left nothing to count.
       countFailure = counted == Counted.EXACT
           ? null
           : Objects.requireNonNullElse(CatalogTree.words(live, detail(error)), "");
+    }
+  }
+
+  /**
+   * The count that was to find the end failed: the rows of the pages read are all that is known,
+   * and those after them are read a page at a time as they come into view, as without an estimate,
+   * not by a count again for each page found empty on the way back.
+   */
+  private void endUnknown(State s) {
+    ending = false;
+    rows = pages.entrySet().stream()
+        .mapToLong(e -> e.getKey() * PAGE + e.getValue().size())
+        .max()
+        .orElse(0);
+    counted = Counted.AT_LEAST;
+    more = true;
+    if (presentation.isGrid()) {
+      want(s, first, last);
+    } else {
+      turn(s, Math.min(presentation.page(), rows / PAGE));
     }
   }
 
@@ -701,10 +725,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    * @param again whether opening anew may help: not after the columns were just read
    */
   private void failed(State s, Exception error, boolean again, Live live) {
-    failed(s, error, again, live, true);
-  }
-
-  private void failed(State s, Exception error, boolean again, Live live, boolean onTree) {
     stop();
     if (closed) {
       return;
@@ -728,7 +748,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       detail = CatalogTree.join(unopened(s, e), detail);
     }
     failure = new Failure(problem, detail);
-    if (onTree && (problem == Problem.LOST || problem == Problem.DISCARDED)) {
+    if (problem == Problem.LOST || problem == Problem.DISCARDED) {
       s.catalog.lost(s, live, detail, problem == Problem.DISCARDED);
     }
   }

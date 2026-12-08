@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.kit.Split;
+import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.data.Binary;
@@ -1404,6 +1405,51 @@ class TableTabTest {
     String healed = c.tree("healed");
     assertTrue(status(healed).contains("\"1,000 rows\""), healed);
     assertFalse(status(healed).contains("Count failed"), healed);
+  }
+
+  /**
+   * A count connection the server refuses, as at its connection limit, fails the count alone, also
+   * where it was to find the end past an estimate far too high: the tab keeps the rows it read and
+   * pages on on its own connection.
+   */
+  @Test
+  void aRefusedCountConnectionKeepsPagingAfterTheLastPage() throws Exception {
+    servers.rows(BIG, 1000, OptionalLong.of(1_000_000));
+    var app = shop();
+    c.run(app, table("big") + SETTLE + "press #cell-0-0\nadvance 1\nframe\n");
+    // The tab's own connection is open: only the count's is refused.
+    var refused = FakeServers.notConnected(ConnectionException.Failure.OTHER);
+    servers.fail("open " + PG + "/shop", refused);
+    c.run(app, page("Last page") + SETTLE + SETTLE + "advance 1\nframe\nsnap refused\n");
+    String tree = c.tree("refused");
+    assertNull(tab(app).failure, tree);
+    assertFalse(tree.contains("role=note"), tree);
+    // The rows read are all that is known: the row that asks for more, at the end, reads on.
+    assertTrue(status(tree).contains("\"Count failed · at least 800 rows\""), tree);
+    assertFalse(servers.calls.contains("count " + BIG), servers.calls.toString());
+
+    // Scrolling on reads the pages after those, on the tab's own connection, to the end.
+    c.run(app, scroll(799) + SETTLE + "snap paged\n");
+    String paged = c.tree("paged");
+    assertTrue(servers.linked.contains("1 read " + BIG + " 800-1000"), servers.linked.toString());
+    assertTrue(cell(paged, 800, 0).contains("\"801\""), paged);
+    assertTrue(status(paged).contains("\"1,000 rows\""), paged);
+  }
+
+  /** A table counted before that shrank since says that the count to find its end failed. */
+  @Test
+  void aRefusedCountConnectionAfterTheTableShrankSaysSo() throws Exception {
+    servers.rows(BIG, 10_000, OptionalLong.of(10_000));
+    var app = shop();
+    c.run(app, table("big") + SETTLE + "press #cell-0-0\nadvance 1\nframe\nsnap counted\n");
+    assertTrue(status(c.tree("counted")).contains("\"10,000 rows\""), c.tree("counted"));
+    servers.rows(BIG, 5_000, OptionalLong.of(5_000));
+    servers.fail(
+        "open " + PG + "/shop", FakeServers.notConnected(ConnectionException.Failure.OTHER));
+    c.run(app, page("Last page") + SETTLE + SETTLE + "advance 1\nframe\nsnap shrank\n");
+    String tree = c.tree("shrank");
+    assertNull(tab(app).failure, tree);
+    assertTrue(status(tree).contains("\"Count failed · at least "), tree);
   }
 
   /** In a narrow tab the status line keeps room for the count; the texts at its end give way. */
