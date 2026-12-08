@@ -983,6 +983,13 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     startBound(s, from, chosen, explain, analyze, Map.of(), instead);
   }
 
+  // The statement at the offset with its parameters' values, a backslash written as the session
+  // reads one after what the text before it set.
+  private String bound(Provider provider, int at, String one, Map<String, String> params) {
+    boolean escapes = statements(provider).escapesAt(at);
+    return Parameters.bind(one, provider, params, escapes);
+  }
+
   private void startBound(
       State s,
       int from,
@@ -1000,7 +1007,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       explain(
           s,
           provider,
-          params.isEmpty() ? one : Parameters.bind(one, provider, params),
+          params.isEmpty() ? one : bound(provider, from + first.start(), one, params),
           analyze,
           false);
       return;
@@ -1015,9 +1022,12 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       sql = List.of(instead);
     }
     if (!params.isEmpty() && provider != null) {
-      sql = sql.stream()
-          .map(one -> help.rewrite(one, Parameters.bind(one, provider, params)))
-          .toList();
+      var bound = new ArrayList<String>(sql.size());
+      for (int k = 0; k < sql.size(); k++) {
+        var one = sql.get(k);
+        bound.add(help.rewrite(one, bound(provider, from + chosen.get(k).start(), one, params)));
+      }
+      sql = bound;
     }
     // A session open goes on, also after the tree lost its connection.
     if (lane == null && !s.catalog.connected(id) && !s.catalog.active(id)) {

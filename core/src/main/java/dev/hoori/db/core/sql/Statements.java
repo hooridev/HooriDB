@@ -43,6 +43,8 @@ public final class Statements {
   private final List<Statement> found = new ArrayList<>();
   // For each statement, the offset after its terminator, or its end if it has none.
   private final List<Integer> afters = new ArrayList<>();
+  // Whether a backslash escapes in a plain string after each statement found, as escapes says.
+  private final List<Boolean> escaping = new ArrayList<>();
   private String delimiter = ";";
   private int i;
   // A file's scan: what it finds, its client's commands among them; null for a text of the editor.
@@ -197,6 +199,20 @@ public final class Statements {
   /** The statements of the text, in order. */
   public List<Statement> statements() {
     return Collections.unmodifiableList(found);
+  }
+
+  /**
+   * Whether a backslash escapes in a plain string at the offset, as a session reads it after the
+   * statements of the text that end before it: as the dialect reads one by default, or as the last
+   * of them that sets it, as MariaDB's and MySQL's {@code sql_mode} or PostgreSQL's {@code
+   * standard_conforming_strings} do. Never in the shell's text.
+   */
+  public boolean escapesAt(int offset) {
+    boolean at = syntax != null && syntax.backslashEscapes();
+    for (int k = 0; k < escaping.size() && found.get(k).end() <= offset; k++) {
+      at = escaping.get(k);
+    }
+    return at;
   }
 
   /** The statement that runs for a caret at the offset, as {@link #at(String, Provider, int)}. */
@@ -563,6 +579,7 @@ public final class Statements {
       found.add(new Statement(start, end));
       afters.add(after);
       syntax.escapesAfter(CharBuffer.wrap(text, start, end)).ifPresent(set -> escapes = set);
+      escaping.add(escapes);
       if (parts != null) {
         parts.add(new Part(Part.Kind.STATEMENT, start, end, after, delimiter, escapes));
       }

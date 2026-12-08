@@ -317,6 +317,16 @@ class StatementsTest {
   }
 
   @Test
+  void tellsHowABackslashReadsWhereAStatementBegins() {
+    var text = "SELECT :p; SET sql_mode = 'NO_BACKSLASH_ESCAPES'; SELECT :p";
+    var scan = Statements.of(text, MYSQL);
+    assertTrue(scan.escapesAt(0));
+    assertTrue(scan.escapesAt(text.indexOf("SET")));
+    assertFalse(scan.escapesAt(text.lastIndexOf("SELECT")));
+    assertFalse(Statements.of(text, POSTGRESQL).escapesAt(0));
+  }
+
+  @Test
   void delimiterWithRoutineBody() {
     var body = "CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\n  SELECT 2;\nEND";
     assertSplitMySqlFamily(

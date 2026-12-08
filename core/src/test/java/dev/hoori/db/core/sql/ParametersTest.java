@@ -42,6 +42,15 @@ class ParametersTest {
   }
 
   @Test
+  void writesABackslashAsTheSessionReadsIt() {
+    // As after SET sql_mode = 'NO_BACKSLASH_ESCAPES', where a literal may end in one.
+    assertEquals(
+        "SELECT 'C:\\tmp'", Parameters.bind("SELECT :p", MYSQL, Map.of("p", "C:\\tmp"), false));
+    assertEquals(
+        "SELECT 'C:\\'", Parameters.bind("SELECT :p", MYSQL, Map.of("p", "'C:\\'"), false));
+  }
+
+  @Test
   void keepsSignedNumbersAndQuotedTextFromChangingTheStatement() {
     assertEquals(
         "SELECT 100-(-3)", Parameters.bind("SELECT 100-:n", POSTGRESQL, Map.of("n", "-3")));
