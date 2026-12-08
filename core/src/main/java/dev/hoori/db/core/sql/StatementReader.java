@@ -93,6 +93,7 @@ public final class StatementReader implements Closeable {
   private IOException broken; // why it has not, where it stopped being UTF-8
   private boolean started;
   private String delimiter = ";";
+  private boolean escapes; // whether a backslash escapes in a plain string from the reader on
   // The chars to have read before the next scan: more while a part goes on past the window.
   private int wanted;
   private final ArrayDeque<Taken> ready = new ArrayDeque<>();
@@ -100,8 +101,9 @@ public final class StatementReader implements Closeable {
   private volatile boolean cancelled;
 
   // A part that the last scan found, its step or none for a DELIMITER line, and where the reader
-  // is after it, with the terminator from there on.
-  private record Taken(Optional<Step> step, int after, long line, long offset, String delimiter) {}
+  // is after it, with the terminator and the reading of backslashes from there on.
+  private record Taken(
+      Optional<Step> step, int after, long line, long offset, String delimiter, boolean escapes) {}
 
   /**
    * Reads the text, whose size in bytes is given for {@link #size}, or -1 where it is not known.
@@ -123,6 +125,7 @@ public final class StatementReader implements Closeable {
     this.windowSize = windowSize;
     this.limit = limit;
     this.wanted = windowSize;
+    this.escapes = provider.dialect().syntax().backslashEscapes();
   }
 
   /** Opens the file, UTF-8. */
@@ -245,6 +248,7 @@ public final class StatementReader implements Closeable {
       line = taken.line();
       offset = taken.offset();
       delimiter = taken.delimiter();
+      escapes = taken.escapes();
       if (taken.step().orElse(null) instanceof Copy copy) {
         boolean followed = restOfLine();
         rows = new Rows();
@@ -305,7 +309,7 @@ public final class StatementReader implements Closeable {
     int n = buffer.length();
     int context = Math.max(at - 1, 0); // what a token at the reader follows
     var window = buffer.substring(context);
-    queue(Statements.parts(window, at - context, provider, delimiter), window, context);
+    queue(Statements.parts(window, at - context, provider, delimiter, escapes), window, context);
     if (!ready.isEmpty()) {
       wanted = windowSize;
       return true;
@@ -381,7 +385,7 @@ public final class StatementReader implements Closeable {
       lineAt += lines(start, after);
       offsetAt += bytes(start, after);
       position = after;
-      ready.add(new Taken(step, after, lineAt, offsetAt, part.delimiter()));
+      ready.add(new Taken(step, after, lineAt, offsetAt, part.delimiter(), part.escapes()));
       if (step.orElse(null) instanceof Copy) {
         return;
       }

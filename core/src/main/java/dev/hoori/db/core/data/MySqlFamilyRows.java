@@ -74,10 +74,11 @@ abstract class MySqlFamilyRows extends RowsDialect {
           if (!rows.next()) {
             return OptionalLong.empty();
           }
-          var estimate = rows.getLong("rows");
-          if (rows.wasNull()) {
-            return OptionalLong.empty();
+          var examined = examined(rows);
+          if (examined.isEmpty()) {
+            return examined;
           }
+          var estimate = examined.getAsLong();
           var filtered = filtered(rows);
           if (filtered.isPresent()) {
             return OptionalLong.of(Math.round(estimate * filtered.getAsDouble() / 100));
@@ -85,6 +86,17 @@ abstract class MySqlFamilyRows extends RowsDialect {
           // The rows a scan of the whole table examines say nothing of those a condition keeps.
           return narrowed && scans(rows) ? OptionalLong.empty() : OptionalLong.of(estimate);
         }));
+  }
+
+  // The rows the plan examines, if it says: MySQL answers a plain EXPLAIN, as MariaDB's, as a tree
+  // where its explain_format says so, without a column of them.
+  private static OptionalLong examined(ResultSet rows) {
+    try {
+      var examined = rows.getLong("rows");
+      return rows.wasNull() ? OptionalLong.empty() : OptionalLong.of(examined);
+    } catch (SQLException _) {
+      return OptionalLong.empty();
+    }
   }
 
   // The percent of the rows examined that a condition keeps, where the plan says, as MySQL's does.

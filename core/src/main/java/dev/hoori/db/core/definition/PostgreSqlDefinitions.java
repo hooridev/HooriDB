@@ -7,6 +7,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.query.QueryException;
+import java.sql.Array;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -110,10 +111,12 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
 
   @Override
   public List<Listed> list(Sql sql, Container container) throws QueryException {
-    return found(sql, container).stream().map(Found::listed).toList();
+    return found(sql, container, true).stream().map(Found::listed).toList();
   }
 
-  private static List<Found> found(Sql sql, Container container) throws QueryException {
+  // With the sizes of the tables where asked, which waits for a lock another session holds on one.
+  private static List<Found> found(Sql sql, Container container, boolean sized)
+      throws QueryException {
     var schemas = new ArrayList<Schema>();
     switch (container) {
       case Schema schema -> schemas.add(schema);
@@ -128,20 +131,23 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     }
     var found = new ArrayList<Found>();
     for (var schema : schemas) {
-      found.addAll(found(sql, schema));
+      found.addAll(found(sql, schema, sized));
     }
     return found;
   }
 
-  private static List<Found> found(Sql sql, Schema schema) throws QueryException {
-    var relations = sql.rows("""
-        SELECT c.oid, c.relname, c.relkind, c.reltuples, pg_catalog.pg_table_size(c.oid)
+  private static List<Found> found(Sql sql, Schema schema, boolean sized) throws QueryException {
+    var size =
+        sized ? "CASE WHEN c.relkind = 'r' THEN pg_catalog.pg_table_size(c.oid) END" : "NULL";
+    var relations =
+        sql.rows("""
+        SELECT c.oid, c.relname, c.relkind, c.reltuples, %s, c.relispopulated
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = ? AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
         AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d WHERE d.classid = %s
           AND d.objid = c.oid AND d.objsubid = 0 AND d.deptype IN ('e', 'i'))
-        ORDER BY c.relname""".formatted(CLASS), rows -> relation(schema, rows), schema.name());
+        ORDER BY c.relname""".formatted(size, CLASS), rows -> relation(schema, rows), schema.name());
     var routines = sql.rows(
         """
         SELECT p.oid, p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid), p.prokind
@@ -183,7 +189,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
   }
 
   // A relation as listed: a table with the server's estimates, which a table never analyzed
-  // has as -1 rows.
+  // has as -1 rows; a materialized view with the data of its refresh where it holds rows.
   private static Found relation(Schema schema, ResultSet rows) throws SQLException {
     var relkind = rows.getString(3);
     var kind = switch (relkind) {
@@ -192,15 +198,21 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       default -> Item.Kind.TABLE;
     };
     var item = Item.of(schema, kind, rows.getString(2));
+    if (relkind.equals("m")) {
+      var none = OptionalLong.empty();
+      return new Found(new Listed(item, none, none, true, rows.getBoolean(6)), rows.getLong(1));
+    }
     if (!relkind.equals("r")) {
       return new Found(Listed.of(item), rows.getLong(1));
     }
     var estimate = rows.getDouble(4);
+    var bytes = rows.getLong(5);
     return new Found(
         new Listed(
             item,
             estimate < 0 ? OptionalLong.empty() : OptionalLong.of((long) estimate),
-            OptionalLong.of(rows.getLong(5)),
+            rows.wasNull() ? OptionalLong.empty() : OptionalLong.of(bytes),
+            true,
             true),
         rows.getLong(1));
   }
@@ -275,7 +287,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     var known = new Known();
     if (mode == Mode.EXPORT) {
       for (var schema : items.stream().map(Item::container).distinct().toList()) {
-        for (var found : found(sql, schema)) {
+        for (var found : found(sql, schema, false)) {
           known.add(found);
         }
       }
@@ -375,8 +387,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
 
     private record Parent(long oid, String name) {}
 
-    // Of a foreign key, also the schema and name of the table it refers to, and that table as its
-    // definition writes it.
+    // Of a foreign key, also the schema and name of the table it refers to, that table as its
+    // definition writes it, and its partitions, which hold its rows.
     private record Constraint(
         String name,
         String type,
@@ -385,7 +397,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         boolean valid,
         String referredSchema,
         String referredName,
-        String referredAs) {}
+        String referredAs,
+        List<Long> partitions) {}
 
     // A table's constraints: those that go into its CREATE TABLE, its foreign keys apart, and
     // those that are not valid, which follow its rows.
@@ -564,18 +577,24 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       return statements;
     }
 
-    // Those that a partition or a child has from its table come with it.
+    // Those that a partition or a child has from its table come with it. A NOT NULL that is not
+    // valid, of PostgreSQL 18, is one of them, which its column does not say.
     private Constraints constraints(String only) throws QueryException {
       var constraints = rows(
           """
           SELECT co.conname, co.contype, pg_catalog.pg_get_constraintdef(co.oid), co.confrelid,
             co.convalidated, rn.nspname, rc.relname,
-            pg_catalog.quote_ident(rn.nspname) || '.' || pg_catalog.quote_ident(rc.relname)
+            pg_catalog.quote_ident(rn.nspname) || '.' || pg_catalog.quote_ident(rc.relname),
+            CASE WHEN co.contype = 'f' THEN ARRAY(
+              SELECT pt.relid::pg_catalog.oid::pg_catalog.int8
+              FROM pg_catalog.pg_partition_tree(co.confrelid) pt WHERE pt.relid <> co.confrelid)
+            END
           FROM pg_catalog.pg_constraint co
           LEFT JOIN pg_catalog.pg_class rc ON rc.oid = co.confrelid
           LEFT JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace
           WHERE co.conrelid = %s
-          AND co.contype IN ('p', 'u', 'c', 'x', 'f') AND co.conislocal
+          AND (co.contype IN ('p', 'u', 'c', 'x', 'f') OR co.contype = 'n' AND NOT co.convalidated)
+          AND co.conislocal
           ORDER BY co.contype = 'f', co.contype = 'c', co.conname""".formatted(oid),
           rows -> new Constraint(
               rows.getString(1),
@@ -585,7 +604,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
               rows.getBoolean(5),
               rows.getString(6),
               rows.getString(7),
-              rows.getString(8)));
+              rows.getString(8),
+              longs(rows.getArray(9))));
       var inline = new ArrayList<String>();
       var keys = new ArrayList<String>();
       var dropKeys = new ArrayList<String>();
@@ -609,12 +629,24 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         }
         dropKeys.add("ALTER TABLE IF EXISTS " + only + name + " DROP CONSTRAINT IF EXISTS "
             + quote(constraint.name()));
-        var to = known.relations.get(constraint.refers());
-        if (to != null) {
-          refers.add(to);
-        }
+        refers.addAll(referred(constraint));
       }
       return new Constraints(inline, keys, dropKeys, notValid, refers);
+    }
+
+    // The tables of the export that a foreign key refers to: its table, and the partitions of a
+    // partitioned one, whose rows go in with them, so that the table comes after them too.
+    private List<Item> referred(Constraint constraint) {
+      var referred = new ArrayList<>(constraint.partitions());
+      referred.add(constraint.refers());
+      return referred.stream()
+          .map(known.relations::get)
+          .filter(Objects::nonNull)
+          .toList();
+    }
+
+    private static List<Long> longs(Array array) throws SQLException {
+      return array == null ? List.of() : List.of((Long[]) array.getArray());
     }
 
     // Whether the copy's constraint goes without its name: where the table goes under another,
@@ -867,11 +899,15 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
         String serial) {}
 
     // Of a column the table inherits, also whether a table it inherits it from has it NOT NULL,
-    // and the default it has there, one that has one first.
+    // and the default it has there, one that has one first. A column is NOT NULL only by a valid
+    // constraint: one that is not follows the rows, as the table's other constraints that are not.
     private List<Column> columns() throws QueryException {
       return rows(
           """
-          SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), a.attnotnull,
+          SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
+            a.attnotnull AND NOT EXISTS (SELECT FROM pg_catalog.pg_constraint nn
+              WHERE nn.conrelid = a.attrelid AND nn.contype = 'n' AND nn.conkey[1] = a.attnum
+              AND NOT nn.convalidated),
             pg_catalog.pg_get_expr(d.adbin, d.adrelid), a.attidentity, a.attgenerated,
             CASE WHEN a.attcollation <> t.typcollation AND a.attcollation <> 0 THEN
               (SELECT pg_catalog.quote_ident(cn.nspname) || '.'

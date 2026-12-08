@@ -559,6 +559,18 @@ class RowsServerTest {
     }
   }
 
+  // As where MariaDB's SQL reached a server of MySQL that was not known as one, as behind a proxy.
+  @Test
+  void anExplainWithoutRowsGivesNoEstimate() throws Exception {
+    try (var connection = open(Provider.MYSQL)) {
+      execute(connection, "SET SESSION explain_format = TREE");
+      assertEquals(
+          OptionalLong.empty(),
+          Rows.estimate(
+              connection, Provider.MARIADB, table(Provider.MYSQL, "reading", Table.Kind.TABLE)));
+    }
+  }
+
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void anInterruptCancelsAReadAndACountAndKeepsTheConnection(Provider provider) throws Exception {

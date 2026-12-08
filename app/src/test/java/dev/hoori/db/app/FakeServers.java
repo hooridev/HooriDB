@@ -4082,6 +4082,7 @@ final class FakeServers implements Servers {
                                 item,
                                 estimates.getOrDefault(at, OptionalLong.of(3)),
                                 OptionalLong.of(100 * counts.getOrDefault(at, 3L)),
+                                true,
                                 true));
                   }
                   for (var more : objects.getOrDefault(host, List.of())) {

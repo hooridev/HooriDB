@@ -195,6 +195,28 @@ class StatementReaderTest {
   }
 
   @Test
+  void aBackslashGoesOnAsTheSqlModeSetItFromWindowToWindow() throws IOException {
+    var text = """
+        SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES';
+        DELIMITER ;;
+        CREATE PROCEDURE p() SELECT 'ends in \\';;
+        DELIMITER ;
+        SET SESSION sql_mode = '';
+        INSERT INTO a VALUES ('x;\\'y');
+        """;
+    for (var provider : List.of(MARIADB, MYSQL)) {
+      assertRead(
+          provider,
+          text,
+          List.of(
+              at(text, "sql", "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'", 0, null),
+              at(text, "sql", "CREATE PROCEDURE p() SELECT 'ends in \\'", 0, null),
+              at(text, "sql", "SET SESSION sql_mode = ''", 0, null),
+              at(text, "sql", "INSERT INTO a VALUES ('x;\\'y')", 0, null)));
+    }
+  }
+
+  @Test
   void theRowsOfACopyAreTheLinesUpToItsEnd() throws IOException {
     var text = """
         SET x = 1;

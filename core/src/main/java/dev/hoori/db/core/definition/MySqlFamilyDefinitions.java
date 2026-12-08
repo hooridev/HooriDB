@@ -154,7 +154,8 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
         item,
         unknown ? OptionalLong.empty() : OptionalLong.of(estimate),
         rows.wasNull() ? OptionalLong.empty() : OptionalLong.of(bytes),
-        "YES".equalsIgnoreCase(rows.getString(5)));
+        "YES".equalsIgnoreCase(rows.getString(5)),
+        true);
   }
 
   @Override
@@ -579,8 +580,8 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
   /**
    * A {@code CREATE TABLE} as {@code SHOW CREATE TABLE} writes it, each column, key and constraint
    * on a line of its own: without the foreign keys and the indexes that are no keys, which follow
-   * as {@code ALTER TABLE}s, but an index on the {@code AUTO_INCREMENT} column, which the table
-   * cannot be created without.
+   * as {@code ALTER TABLE}s, but an index on the {@code AUTO_INCREMENT} column, in any of its key
+   * parts as MyISAM allows, which the table cannot be created without.
    */
   record Created(String create, List<String> indexes, List<String> keys) {
 
@@ -607,15 +608,15 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
         from = comma + 1;
       }
       parts.add(created.substring(from, close).strip());
-      var counted = counted(parts);
+      var counted = counted(provider, parts);
       var kept = new ArrayList<String>();
       var indexes = new ArrayList<String>();
       var keys = new ArrayList<String>();
       for (var part : parts) {
         if (foreignKey(part)) {
           keys.add("ALTER TABLE " + name + " ADD " + withoutName(part, unnamed));
-        } else if (index(part)
-            .filter(first -> counted.isEmpty() || !first.equals(counted))
+        } else if (index(provider, part)
+            .filter(columns -> !columns.contains(counted))
             .isPresent()) {
           indexes.add("ALTER TABLE " + name + " ADD " + part);
         } else {
@@ -662,17 +663,32 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
     }
 
     // The AUTO_INCREMENT column's quoted name, or empty: a column's part, which begins with its
-    // name, says so before its comment.
-    private static String counted(List<String> parts) {
+    // name, says so in its code, outside its name, texts and comments.
+    private static String counted(Provider provider, List<String> parts) {
       for (var part : parts) {
         var end = quotedEnd(part, 0);
-        var comment = part.indexOf(" COMMENT '");
-        var before = comment < 0 ? part : part.substring(0, comment);
-        if (end > 0 && before.contains(" AUTO_INCREMENT")) {
+        if (end > 0 && code(provider, part).contains(" AUTO_INCREMENT ")) {
           return part.substring(0, end);
         }
       }
       return "";
+    }
+
+    // The part's code, words apart by single spaces, with a space for each name, text or comment.
+    private static String code(Provider provider, String part) {
+      var code = new StringBuilder(" ");
+      var end = 0;
+      for (var piece : Statements.pieces(part, provider)) {
+        var isCode = piece.kind() == Statements.Piece.Kind.CODE;
+        if (!isCode || piece.start() > end) {
+          code.append(' ');
+        }
+        if (isCode) {
+          code.append(part.charAt(piece.start()));
+        }
+        end = piece.end();
+      }
+      return code.append(' ').toString();
     }
 
     // The part without the CONSTRAINT `name` it begins with, where it does and the name is to go.
@@ -697,8 +713,9 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
       return end > 0 && part.startsWith(" FOREIGN KEY ", end);
     }
 
-    // Of an index that is no key, its first column's quoted name, empty for an expression.
-    private static Optional<String> index(String part) {
+    // Of an index that is no key, the quoted names of the columns its key parts are, but those
+    // within an expression: the names right within the parenthesis of its key parts.
+    private static Optional<List<String>> index(Provider provider, String part) {
       var rest = part;
       for (var kind : List.of("FULLTEXT ", "SPATIAL ", "VECTOR ")) {
         if (rest.startsWith(kind)) {
@@ -710,8 +727,24 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
         return Optional.empty();
       }
       var named = quotedEnd(rest, word.get().length());
-      var column = named > 0 && rest.startsWith(" (", named) ? quotedEnd(rest, named + 2) : -1;
-      return Optional.of(column > 0 ? rest.substring(named + 2, column) : "");
+      if (named < 0) {
+        return Optional.of(List.of());
+      }
+      var parts = rest.substring(named);
+      var columns = new ArrayList<String>();
+      var depth = 0;
+      for (var piece : Statements.pieces(parts, provider)) {
+        var c = piece.kind() == Statements.Piece.Kind.CODE ? parts.charAt(piece.start()) : ' ';
+        depth += switch (c) {
+          case '(' -> 1;
+          case ')' -> -1;
+          default -> 0;
+        };
+        if (depth == 1 && piece.kind() == Statements.Piece.Kind.QUOTED) {
+          columns.add(parts.substring(piece.start(), piece.end()));
+        }
+      }
+      return Optional.of(columns);
     }
   }
 }
