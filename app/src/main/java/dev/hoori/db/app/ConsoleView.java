@@ -9,6 +9,7 @@ import static com.rethinkj.ui.kit.Button.button;
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
+import com.rethinkj.ui.Len;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Badge;
@@ -25,6 +26,7 @@ import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Toolbar;
 import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.text.Font;
 import dev.hoori.db.core.execution.Transaction;
@@ -48,6 +50,7 @@ final class ConsoleView {
   private final ConsoleTab tab;
   private final Menu.State databases = new Menu.State(); // the database switch's menu
   private final Menu.State explainMenu = new Menu.State(); // Explain / Explain Analyze menu
+  private final Toolbar.State tools = new Toolbar.State(); // what does not fit goes into More
 
   ConsoleView(ConsoleTab tab) {
     this.tab = tab;
@@ -196,86 +199,69 @@ final class ConsoleView {
     return true;
   }
 
-  /** The toolbar's actions: the runs, run to stage (shell), explain, and the statements kept. */
-  List<El> actions(State s) {
+  /**
+   * The toolbar: Run, or Cancel in its place, and the other runs, explain and the statements kept,
+   * which move into a More menu where they do not fit.
+   */
+  El toolbar(State s) {
+    Theme t = Theme.CURRENT.get();
     String locked = s.guard.locked(tab);
-    var actions = new ArrayList<El>();
-    actions.add(runs(s, locked));
-    actions.add(runAllButton(s, locked));
+    var bar =
+        row().padding(t.space().m(), t.space().xl()).gap(t.space().m()).align(Style.Align.CENTER);
+    bar.style().minHeight = Len.px(t.size().control() + 2 * t.space().m());
+    return bar.child(runs(s, locked).shrink(0))
+        .child(Toolbar.toolbar(tools, "Console", tools(s, locked))
+            .key("console-actions")
+            .grow(1)
+            .basis(0)
+            .minSize(t.size().control(), 0));
+  }
+
+  // Run all, run to stage (shell), explain, and the statements kept at the end.
+  private List<Toolbar.Item> tools(State s, String locked) {
+    boolean off = tab.definition || tab.firm() || tab.working() || locked != null;
+    var items = new ArrayList<Toolbar.Item>();
+    items.add(Toolbar.text(Symbol.PLAY, "Run all", off ? null : () -> tab.runAll(s))
+        .options(Button.options().shortcut(Key.CONTROL | Key.SHIFT, ENTER)));
     if (tab.documents(s)) {
-      actions.add(runToStageButton(s, locked));
-      actions.add(documentExplainButton(s, locked));
+      items.add(Toolbar.text(Symbol.FILTER, "Run to stage", off ? null : () -> tab.runToStage(s))
+          .options(Button.options().shortcut(Key.CONTROL | Key.ALT, ENTER)));
+      // The shell's explain, always with execution statistics: no Analyze beside it.
+      items.add(Toolbar.text(Symbol.FLASH, EXPLAIN_LABEL, off ? null : () -> tab.explain(s))
+          .options(Button.options().shortcut(Key.CONTROL | Key.SHIFT, "E")));
     } else {
-      actions.add(explainButton(s, locked));
+      items.add(explain(s, locked));
     }
-    actions.add(Card.spacer());
-    actions.addAll(kept(s));
-    return actions;
+    items.add(Toolbar.spacer());
+    items.addAll(kept(s));
+    return items;
   }
 
-  // The shell's explain, always with execution statistics: no Analyze beside it.
-  private El documentExplainButton(State s, String locked) {
-    boolean disabled = tab.definition || tab.firm() || tab.working() || locked != null;
-    return Button.button(
-            Button.Variant.GHOST,
-            EXPLAIN_LABEL,
-            disabled ? null : () -> tab.explain(s),
-            Button.options().icon(Symbol.FLASH).shortcut(Key.CONTROL | Key.SHIFT, "E"))
-        .key("explain")
-        .keepFocus();
-  }
-
-  private El explainButton(State s, String locked) {
+  private Toolbar.Item explain(State s, String locked) {
     boolean disabled =
         tab.definition || tab.firm() || tab.working() || tab.explaining() || locked != null;
-    var items = List.of(
-        Menu.item(EXPLAIN_LABEL, disabled ? null : () -> tab.explain(s))
-            .icon(Symbol.FLASH)
-            .shortcut(Key.CONTROL | Key.SHIFT, "E"),
-        Menu.item("Explain Analyze", disabled ? null : () -> tab.explainAnalyze(s))
-            .icon(Symbol.FLASH)
-            .shortcut(Key.CONTROL | Key.SHIFT, "A"));
-    return Button.split(
+    // Explain itself is the split's own action, which More lists before the alternates.
+    var items = List.of(Menu.item("Explain Analyze", disabled ? null : () -> tab.explainAnalyze(s))
+        .icon(Symbol.FLASH)
+        .shortcut(Key.CONTROL | Key.SHIFT, "A"));
+    boolean busy = tab.explaining() && !tab.firm() && locked == null;
+    return Toolbar.split(
             Button.Variant.GHOST,
+            Symbol.FLASH,
             EXPLAIN_LABEL,
             disabled ? null : () -> tab.explain(s),
             explainMenu,
-            items,
-            Button.options()
-                .icon(Symbol.FLASH)
-                .state(
-                    tab.explaining() && !tab.firm() && locked == null
-                        ? Button.State.BUSY
-                        : Button.State.READY)
-                .shortcut(Key.CONTROL | Key.SHIFT, "E"))
-        .key("explain")
-        .keepFocus();
+            items)
+        .options(
+            Button.options().state(state(busy, disabled)).shortcut(Key.CONTROL | Key.SHIFT, "E"));
   }
 
-  private El runToStageButton(State s, String locked) {
-    return Tooltip.tooltip(
-        button(
-                Button.Variant.GHOST,
-                "Run to stage",
-                tab.definition || tab.firm() || tab.working() || locked != null
-                    ? null
-                    : () -> tab.runToStage(s),
-                Button.options().icon(Symbol.FILTER).shortcut(Key.CONTROL | Key.ALT, ENTER))
-            .key("run-to-stage")
-            .keepFocus(),
-        "Runs the aggregation at the caret up to the stage the caret is in");
-  }
-
-  private El runAllButton(State s, String locked) {
-    return button(
-            Button.Variant.GHOST,
-            "Run all",
-            tab.definition || tab.firm() || tab.working() || locked != null
-                ? null
-                : () -> tab.runAll(s),
-            Button.options().icon(Symbol.PLAY).shortcut(Key.CONTROL | Key.SHIFT, ENTER))
-        .key("run-all")
-        .keepFocus();
+  // Off rather than without an action, so that More shows an entry that opens no submenu.
+  private static Button.State state(boolean busy, boolean disabled) {
+    if (busy) {
+      return Button.State.BUSY;
+    }
+    return disabled ? Button.State.DISABLED : Button.State.READY;
   }
 
   /** The database to switch to, which its window's title bar shows while the console is in front. */
@@ -391,28 +377,13 @@ final class ConsoleView {
   }
 
   /** Save to workspace (for consoles not already in the workspace) and History. */
-  private List<El> kept(State s) {
-    var items = new ArrayList<El>();
+  private List<Toolbar.Item> kept(State s) {
+    var items = new ArrayList<Toolbar.Item>();
     if (!tab.isQuery()) {
-      items.add(Tooltip.tooltip(
-          Button.icon(
-                  Button.Variant.GHOST,
-                  Symbol.SAVE,
-                  "Save to workspace",
-                  s.canChange() ? () -> tab.saveToWorkspace(s) : null)
-              .key("query-save-open")
-              .keepFocus(),
-          "Save to workspace: the selection, or else the whole text"));
+      items.add(Toolbar.button(
+          Symbol.SAVE, "Save to workspace", s.canChange() ? () -> tab.saveToWorkspace(s) : null));
     }
-    items.add(Tooltip.tooltip(
-        Button.icon(
-                Button.Variant.GHOST,
-                Symbol.HISTORY,
-                "History",
-                tab.id != null ? tab::openHistory : null)
-            .key("history-open")
-            .keepFocus(),
-        "History"));
+    items.add(Toolbar.button(Symbol.HISTORY, "History", tab.id != null ? tab::openHistory : null));
     return items;
   }
 

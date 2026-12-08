@@ -355,7 +355,7 @@ class DocumentConsoleServerTest {
   @Test
   void explainSumsUpAnIndexScanAndMarksACollectionScan() throws Exception {
     var app = console(docs().withReadOnly(true));
-    var explain = "press #explain\nframe\n" + SETTLE;
+    var explain = "press role=button label=\"Explain\" in #console-actions\nframe\n" + SETTLE;
     c.run(app, type("db.orders.find({ customer: 2 })") + explain + "snap index\n");
     var index = c.tree("index");
     assertTrue(

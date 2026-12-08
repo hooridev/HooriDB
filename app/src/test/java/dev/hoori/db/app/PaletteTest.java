@@ -364,11 +364,11 @@ class PaletteTest {
     c.run(
         app,
         "press role=treeitem label=\"shop-prod\"\nframe\nkey N control\nframe\n" + SETTLE
-            + "snap new\nfocus #history-open\nframe\nkey 0 control\nframe\nsnap tree\n"
+            + "snap new\nfocus role=button label=\"History\" in #console-actions\nframe\nkey 0 control\nframe\nsnap tree\n"
             + "key 1 control\nframe\nsnap back\n");
     assertTrue(focused(c.tree("new")).contains("#sql"), focused(c.tree("new")));
     assertTrue(focused(c.tree("tree")).contains("role=tree "), focused(c.tree("tree")));
-    assertTrue(focused(c.tree("back")).contains("#history-open"), focused(c.tree("back")));
+    assertTrue(focused(c.tree("back")).contains("label=\"History\""), focused(c.tree("back")));
   }
 
   @Test

@@ -107,6 +107,15 @@ class TableTabTest {
 
   static final String ORDERS = PG + "/shop.public.orders";
   static final String KINDS = PG + "/shop.public.kinds";
+  // Refresh where the window is too narrow for it beside the path.
+  private static final String REFRESH_FROM_MORE = """
+      press role=button label="More" in #table-actions
+      frame
+      advance 1
+      frame
+      press role=menuitem label="Refresh"
+      frame
+      """;
   static final String BIG = PG + "/shop.public.big";
 
   @TempDir
@@ -214,7 +223,7 @@ class TableTabTest {
     String loading = c.tree("loading");
     assertTrue(line(loading, "#column-0").contains("label=\"id\""), loading);
     assertTrue(cell(loading, 0, 0).contains("\"…\""), loading);
-    assertTrue(line(loading, "#refresh").contains("busy"), loading);
+    assertTrue(line(loading, "label=\"Refresh\"").contains("busy"), loading);
     assertTrue(line(loading, "role=tab label=\"orders\"").contains("busy"), loading);
     assertTrue(loading.contains("role=progressbar label=\"Reading\""), loading);
     held.countDown();
@@ -455,7 +464,10 @@ class TableTabTest {
         """);
     assertTrue(line(c.tree("found"), "#count").contains("\"1 of 2\""), c.tree("found"));
     servers.values(ORDERS, List.of(r1, List.of(2L, 10, at, new BigDecimal("10.00")), r3));
-    c.run(app, "press #refresh\nframe\n" + SETTLE + "frame\nsnap refreshed\n");
+    c.run(
+        app,
+        "press role=button label=\"Refresh\" in #table-actions\nframe\n" + SETTLE
+            + "frame\nsnap refreshed\n");
     String refreshed = c.tree("refreshed");
     assertTrue(line(refreshed, "#count").contains("\"1 of 1\""), refreshed);
   }
@@ -477,7 +489,7 @@ class TableTabTest {
         """);
     assertTrue(line(c.tree("found"), "#count").contains("\"1 of 1\""), c.tree("found"));
     var held = servers.hold("columns " + ORDERS);
-    c.run(app, "press #refresh\nframe\nframe\nsnap held\n");
+    c.run(app, "press role=button label=\"Refresh\" in #table-actions\nframe\nframe\nsnap held\n");
     String during = c.tree("held");
     assertFalse(line(during, "#count").contains("\"1 of 1\""), during);
     held.countDown();
@@ -726,7 +738,10 @@ class TableTabTest {
     c.run(app, table("big") + SETTLE + scroll(500) + SETTLE);
     servers.rows(BIG, 900, OptionalLong.of(900));
     int before = servers.calls.size();
-    c.run(app, "press #refresh\nframe\n" + SETTLE + "snap refreshed\n");
+    c.run(
+        app,
+        "press role=button label=\"Refresh\" in #table-actions\nframe\n" + SETTLE
+            + "snap refreshed\n");
     String refreshed = c.tree("refreshed");
     var again = servers.calls.stream().skip(before).toList();
     assertEquals("columns " + BIG, again.getFirst(), again.toString());
@@ -756,12 +771,12 @@ class TableTabTest {
     // The same columns keep every width, also one set by hand.
     tab.widths[3] = 333.5f;
     float[] kept = tab.widths.clone();
-    c.run(app, "press #refresh\nframe\n" + SETTLE);
+    c.run(app, "press role=button label=\"Refresh\" in #table-actions\nframe\n" + SETTLE);
     assertTrue(Arrays.equals(kept, tab.widths), Arrays.toString(tab.widths));
     // A column gone: all of them fit again.
     servers.serve(
         PG, Provider.POSTGRESQL, "16.4", OUTLINE.replace("      customer_id: integer\n", ""));
-    c.run(app, "press #refresh\nframe\n" + SETTLE);
+    c.run(app, "press role=button label=\"Refresh\" in #table-actions\nframe\n" + SETTLE);
     assertFalse(tab.fit.isPending());
     assertEquals(3, tab.widths.length, Arrays.toString(tab.widths));
     assertTrue(tab.widths[2] != 333.5f, Arrays.toString(tab.widths));
@@ -810,13 +825,13 @@ class TableTabTest {
         """);
     assertFalse(c.tree("hid").contains("No cell"), c.tree("hid"));
     assertTrue(c.tree("hid").contains("label=\"Value of total\""), c.tree("hid"));
-    c.run(app, "press #refresh\nframe\n" + SETTLE);
+    c.run(app, REFRESH_FROM_MORE + SETTLE);
     assertTrue(tab.layout.isHidden(1), "the same columns keep their layout");
     assertEquals(1, tab.layout.frozen());
     // A column gone: all of them show again, none frozen.
     servers.serve(
         PG, Provider.POSTGRESQL, "16.4", OUTLINE.replace("      customer_id: integer\n", ""));
-    c.run(app, "press #refresh\nframe\n" + SETTLE + "snap changed\n");
+    c.run(app, REFRESH_FROM_MORE + SETTLE + "snap changed\n");
     assertEquals(0, tab.layout.frozen());
     assertEquals(3, tab.layout.shownCount());
     assertTrue(line(c.tree("changed"), "#column-1 ").contains("label=\"placed_at\""));
@@ -879,7 +894,10 @@ class TableTabTest {
     c.run(app, table("orders") + SETTLE);
     for (var x : cases) {
       servers.fail(key, FakeServers.queryFailure(QueryException.Failure.valueOf(x[0])));
-      c.run(app, "press #refresh\nframe\n" + SETTLE + "advance 1\nframe\nsnap " + x[0] + "\n");
+      c.run(
+          app,
+          "press role=button label=\"Refresh\" in #table-actions\nframe\n" + SETTLE
+              + "advance 1\nframe\nsnap " + x[0] + "\n");
       String tree = c.tree(x[0]);
       assertTrue(line(tree, "role=note").contains("label=\"" + x[1] + "\""), tree);
       assertTrue(tree.contains(x[2]), tree);
@@ -919,7 +937,10 @@ class TableTabTest {
     c.run(app, table("orders") + SETTLE);
     servers.fail(
         "read " + ORDERS + " 0-200", FakeServers.queryFailure(QueryException.Failure.ABORTED));
-    c.run(app, "press #refresh\nframe\n" + SETTLE + "advance 1\nframe\nsnap discarded\n");
+    c.run(
+        app,
+        "press role=button label=\"Refresh\" in #table-actions\nframe\n" + SETTLE
+            + "advance 1\nframe\nsnap discarded\n");
     String discarded = c.tree("discarded");
     assertEquals(List.of("shop-prod", "  Disconnected"), rows(discarded));
     assertTrue(
@@ -937,7 +958,7 @@ class TableTabTest {
     assertTrue(line(off, "role=note").contains("label=\"Disconnected\""), off);
     assertTrue(off.contains("Its connection is closed. What shows was read before"), off);
     assertTrue(cell(off, 0, 0).contains("\"1\""), off);
-    assertTrue(line(off, "#refresh").contains("disabled"), off);
+    assertTrue(line(off, "label=\"Refresh\"").contains("disabled"), off);
   }
 
   @Test
@@ -1070,7 +1091,7 @@ class TableTabTest {
             QueryException.Failure.ACCESS_DENIED,
             "the server repeats " + ConnectionsTest.PASSWORD));
     app.state().rememberPassword(SHOP.id(), "another".toCharArray());
-    c.run(app, "advance 1\nframe\npress #refresh\nframe\n");
+    c.run(app, "advance 1\nframe\npress role=button label=\"Refresh\" in #table-actions\nframe\n");
     eventually(() -> servers.calls.stream().filter(key::equals).count() == 2);
     // Disconnect, and connect again with the other password, whose opening waits and then fails,
     // so that nothing read anew hides what the old failure left.
@@ -1184,7 +1205,10 @@ class TableTabTest {
     // count asked again, once; its loss leaves the tree's connection intact. A refresh counts again
     // what was counted.
     servers.fail(key, FakeServers.queryFailure(QueryException.Failure.CONNECTION_LOST));
-    c.run(app, "advance 1\nframe\npress #refresh\nframe\n" + SETTLE);
+    c.run(
+        app,
+        "advance 1\nframe\npress role=button label=\"Refresh\" in #table-actions\nframe\n"
+            + SETTLE);
     assertTrue(app.state().catalog.connected(SHOP.id()));
     assertEquals(
         3,
@@ -1222,7 +1246,10 @@ class TableTabTest {
     var app = shop();
     c.run(app, table("orders") + SETTLE);
     servers.rows(ORDERS, 250, OptionalLong.of(50));
-    c.run(app, "advance 1\nframe\npress #refresh\nframe\n" + SETTLE + scroll(100) + SETTLE);
+    c.run(
+        app,
+        "advance 1\nframe\npress role=button label=\"Refresh\" in #table-actions\nframe\n" + SETTLE
+            + scroll(100) + SETTLE);
     c.run(app, "snap grown\n");
     String grown = c.tree("grown");
     assertTrue(status(grown).contains("\"250 rows\""), grown);
@@ -1240,7 +1267,10 @@ class TableTabTest {
     }
     assertTrue(status(snapped(app, "far")).contains("At least"), c.tree("far"));
     servers.rows(BIG, 350, OptionalLong.empty());
-    c.run(app, "advance 1\nframe\npress #refresh\nframe\n" + SETTLE + "snap refreshed\n");
+    c.run(
+        app,
+        "advance 1\nframe\npress role=button label=\"Refresh\" in #table-actions\nframe\n" + SETTLE
+            + "snap refreshed\n");
     String refreshed = c.tree("refreshed");
     assertTrue(status(refreshed).contains("\"350 rows\""), refreshed);
     assertTrue(cell(refreshed, 349, 0).contains("\"350\""), refreshed);
@@ -2198,7 +2228,10 @@ class TableTabTest {
         sent.toString());
     // Refresh keeps the applied filter.
     int beforeRefresh = servers.calls.size();
-    c.run(app, "press #refresh\nframe\n" + SETTLE + "snap refreshed\n");
+    c.run(
+        app,
+        "press role=button label=\"Refresh\" in #table-actions\nframe\n" + SETTLE
+            + "snap refreshed\n");
     var refreshed = servers.calls.stream().skip(beforeRefresh).toList();
     assertTrue(
         refreshed.contains("read " + ORDERS + " 0-200 WHERE total > 50 ORDER BY total DESC"),
@@ -2335,6 +2368,34 @@ class TableTabTest {
     c.ready(app, DocumentConsoleTest.DOCS);
     c.run(app, START + open("docs") + SETTLE + open("hoori") + SETTLE + table("orders") + SETTLE);
     return app;
+  }
+
+  @Test
+  void aNarrowWindowMovesTheActionsThatDoNotFitIntoMore() throws Exception {
+    var app = mongoOrders();
+    c.run(app, "snap wide\n");
+    var wide = c.tree("wide");
+    assertTrue(wide.contains("role=button label=\"Refresh\""), wide);
+    assertFalse(wide.contains("label=\"More\""), wide);
+    c.run(app, """
+        size 760 760
+        frame
+        frame
+        advance 1
+        frame
+        press role=button label="More" in #table-actions
+        frame
+        advance 1
+        frame
+        snap narrow
+        """);
+    var narrow = c.tree("narrow");
+    assertTrue(narrow.contains("role=menuitem label=\"Refresh\""), narrow);
+    assertFalse(narrow.contains("role=button label=\"Refresh\""), narrow);
+    assertTrue(narrow.contains("label=\"Show documents as\""), narrow);
+    // What moved still does what it did.
+    c.run(app, "press role=menuitem label=\"Open in console\"\nframe\nadvance 1\nframe\n");
+    assertEquals(1, app.state().consoles(DocumentConsoleTest.DOCS.id()).size());
   }
 
   @Test
@@ -2923,6 +2984,8 @@ class TableTabTest {
     c.run(
         app,
         START
+            // Wide, so that Open in console fits beside the long path.
+            + "size 1600 760\nframe\n"
             + open("docs")
             + SETTLE
             + open("hoori")
@@ -4239,7 +4302,7 @@ class TableTabTest {
     assertEquals(expectedFilter, tab(app).filter.where());
 
     // 3. Refresh clears cached paths; Cancel gives up a sample of paths under way.
-    c.run(app, "press #refresh\nframe\n" + SETTLE);
+    c.run(app, "press role=button label=\"Refresh\" in #table-actions\nframe\n" + SETTLE);
     var paths = "paths " + path;
     var cancelGate = servers.hold(paths);
     long sampled = servers.calls.stream().filter(paths::equals).count();

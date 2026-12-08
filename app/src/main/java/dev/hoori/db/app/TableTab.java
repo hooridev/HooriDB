@@ -29,6 +29,7 @@ import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Toolbar;
 import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
@@ -188,6 +189,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   final Menu.State menu = new Menu.State();
   final Menu.State treeMenu = new Menu.State();
   private final Menu.State exportMenu = new Menu.State();
+  private final Toolbar.State tools = new Toolbar.State(); // what does not fit goes into More
   final ValuePanel value = new ValuePanel();
   Rows.Filter filter = Rows.Filter.NONE; // the clauses applied to reads and counts
   private int query; // counts the applied queries, so that JSON and Tree start anew with each
@@ -1679,20 +1681,31 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     return presented != null && (!ofDocuments || presentation.isGrid());
   }
 
-  /** The tab's top toolbar: an interactive path breadcrumb at the start and its actions at the end. */
+  /**
+   * The tab's top toolbar: an interactive path breadcrumb at the start, the chooser of the columns
+   * and how documents show, and its actions at the end, which move into a More menu where they do
+   * not fit.
+   */
   private El toolbar(State s, boolean connected, boolean ofDocuments, boolean grid) {
     Theme t = Theme.CURRENT.get();
     var bar =
         row().padding(t.space().m(), t.space().xl()).gap(t.space().m()).align(Style.Align.CENTER);
     bar.style().minHeight = Len.px(t.size().control() + 2 * t.space().m());
-    bar.child(Breadcrumb.breadcrumb(breadcrumb, crumbs(s)).grow(1).minSize(0, 0));
+    bar.child(Breadcrumb.breadcrumb(breadcrumb, crumbs(s)).minSize(0, 0));
+    // No item of the kit's toolbar holds a popover's button or a switcher, so they stay in place.
     if (grid) {
       bar.child(layout.button().shrink(0));
     }
-    for (El action : actions(s, connected, ofDocuments)) {
-      bar.child(action.shrink(0));
+    if (ofDocuments) {
+      bar.child(presentation.switcher("shown", v -> show(s, v)).shrink(0));
     }
-    return bar;
+    // Of no width of its own, it takes what the rest leaves and shows what fits of it, keeping
+    // room for More, so that a long path shortens before More goes.
+    return bar.child(Toolbar.toolbar(tools, "Table", tools(s, connected, ofDocuments))
+        .key("table-actions")
+        .grow(1)
+        .basis(0)
+        .minSize(t.size().control(), 0));
   }
 
   private List<Breadcrumb.Crumb> crumbs(State s) {
@@ -1880,76 +1893,44 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
             .key("document-tab-problem"));
   }
 
-  /**
-   * The toolbar's actions: how documents show, document edits, Explain, Open in console, and
-   * Refresh.
-   */
-  private List<El> actions(State s, boolean connected, boolean ofDocuments) {
-    Theme t = Theme.CURRENT.get();
-    var actions = new ArrayList<El>();
-    if (ofDocuments) {
-      actions.add(presentation.switcher("shown", v -> show(s, v)));
-      if (canEditDocuments(s)) {
-        actions.add(toolbarDivider(t));
-        actions.add(row()
-            .gap(t.space().xs())
-            .align(Style.Align.CENTER)
-            .children(documentActions(s, connected).toArray(El[]::new)));
-      }
-      actions.add(toolbarDivider(t));
+  /** The toolbar's actions, at its end: document edits, Explain, Open in console, and Refresh. */
+  private List<Toolbar.Item> tools(State s, boolean connected, boolean ofDocuments) {
+    var items = new ArrayList<Toolbar.Item>();
+    items.add(Toolbar.spacer());
+    if (ofDocuments && canEditDocuments(s)) {
+      items.addAll(documentActions(s, connected));
     }
-    var buttons = row().gap(t.space().xs()).align(Style.Align.CENTER);
     if (ofDocuments) {
-      buttons.child(
-          Button.icon(GHOST, Symbol.FLASH, "Explain", connected ? () -> explainInConsole(s) : null)
-              .key("explain"));
+      items.add(
+          Toolbar.button(Symbol.FLASH, "Explain", connected ? () -> explainInConsole(s) : null));
     } else {
-      buttons.child(exportMenu(s));
+      items.add(exportMenu(s));
     }
-    buttons
-        .child(Button.icon(GHOST, Symbol.CODE, "Open in console", () -> openInConsole(s))
-            .key("open-in-console"))
-        .child(Button.icon(
-                GHOST,
-                Symbol.ARROW_CLOCKWISE,
-                "Refresh",
-                connected ? () -> refresh(s) : null,
-                Button.options()
-                    .state(opening != null && connected ? Button.State.BUSY : Button.State.READY))
-            .key("refresh"));
-    actions.add(buttons);
-    return actions;
-  }
-
-  private static El toolbarDivider(Theme t) {
-    return Divider.vertical().h(t.size().control() * 0.6f).alignSelf(Style.Align.CENTER);
+    items.add(Toolbar.button(Symbol.CODE, "Open in console", () -> openInConsole(s)));
+    items.add(Toolbar.button(Symbol.ARROW_CLOCKWISE, "Refresh", connected ? () -> refresh(s) : null)
+        .options(Button.options()
+            .state(opening != null && connected ? Button.State.BUSY : Button.State.READY)));
+    return items;
   }
 
   // Insert, and Edit, Copy and Delete of the current document.
-  private List<El> documentActions(State s, boolean connected) {
+  private List<Toolbar.Item> documentActions(State s, boolean connected) {
     boolean free = connected && documentDialog == null && s.guard.locked(this) == null;
     Document current = free ? currentDocument() : null;
     return List.of(
-        Button.icon(GHOST, Symbol.ADD, "Insert document", free ? () -> openInsertDocument(s) : null)
-            .key("insert-document"),
-        Button.icon(
-                GHOST,
-                Symbol.EDIT,
-                "Edit document",
-                current != null ? () -> openEditDocument(s, current) : null)
-            .key("edit-document"),
-        Button.icon(
-                GHOST,
-                Symbol.COPY,
-                "Copy document",
-                current != null ? () -> openCopyDocument(s, current) : null)
-            .key("copy-document"),
-        Button.icon(
-                GHOST,
-                Symbol.DELETE,
-                "Delete document",
-                current != null ? () -> openDeleteDocument(s, current) : null)
-            .key("delete-document"));
+        Toolbar.button(Symbol.ADD, "Insert document", free ? () -> openInsertDocument(s) : null),
+        Toolbar.button(
+            Symbol.EDIT,
+            "Edit document",
+            current != null ? () -> openEditDocument(s, current) : null),
+        Toolbar.button(
+            Symbol.COPY,
+            "Copy document",
+            current != null ? () -> openCopyDocument(s, current) : null),
+        Toolbar.button(
+            Symbol.DELETE,
+            "Delete document",
+            current != null ? () -> openDeleteDocument(s, current) : null));
   }
 
   /**
@@ -2053,7 +2034,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     return end;
   }
 
-  private El exportMenu(State s) {
+  private Toolbar.Item exportMenu(State s) {
     boolean ready = columns != null && !pages.isEmpty();
     var profile = s.profile(id);
     var provider = profile == null ? null : profile.provider();
@@ -2085,11 +2066,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
                     loaded -> Export.sqlInserts(
                         target, provider, cols, loaded, v -> Cells.text(v, moments)))))
         : List.<Menu.Item>of();
-    El trigger = Button.icon(
-            GHOST, Symbol.ARROW_EXPORT_LTR, "Export", ready ? exportMenu::toggle : null)
-        .expanded(exportMenu.isOpen())
-        .key("export");
-    return Menu.dropdown(trigger, exportMenu, items, Side.BOTTOM, Style.Align.END);
+    return Toolbar.menu(Symbol.ARROW_EXPORT_LTR, "Export", exportMenu, items)
+        .options(Button.options()
+            .state(ready ? Button.State.READY : Button.State.DISABLED)
+            .opens(Side.BOTTOM, Style.Align.END));
   }
 
   private void copyExport(

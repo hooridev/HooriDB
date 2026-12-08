@@ -61,11 +61,13 @@ database, or to a new console where none is or Settings asks for a new one; tabs
 groups side by side or stacked (Control+\, a tab's menu, or a drop on a group's edge; F6 goes from
 group to group), and tear off into windows of their own; a tab bar's "+" and Control+T open a
 console on the connection of the tab in front, a tab's menu reveals it in Workspace, and a tab's
-tooltip names its connection and the database, schema and object it shows. The columns of a table and of a console's result fit their
-first rows once, and a table's fit again where a refresh finds other columns; they are hidden,
-moved and frozen at the left from their headers' menu, by dragging a header or in the chooser of
-Columns, which a table's toolbar opens too, and keep that layout while their columns keep their
-names. A moment, a timestamp
+tooltip names its connection and the database, schema and object it shows; a table's and a
+console's toolbar move the actions that do not fit into a More menu, keeping a console's Run and a
+table's path, Columns and view switcher in place. The columns of a table and of a console's result
+fit their first rows once, and a table's fit again where a refresh finds other columns; they are
+hidden, moved and frozen at the left from their headers' menu, by dragging a header or in the
+chooser of Columns, which a table's toolbar opens too, and keep that layout while their columns
+keep their names. A moment, a timestamp
 with a time zone, shows and is copied in the computer's time zone, or the one Settings picks, with
 the offset it has there, or, where Settings asks for database time, as the server gave it, with the
 offset the server wrote (a table's on PostgreSQL in UTC, as core asks for it); its tooltip shows the
