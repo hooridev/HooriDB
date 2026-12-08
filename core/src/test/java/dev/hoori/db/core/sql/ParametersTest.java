@@ -54,6 +54,13 @@ class ParametersTest {
   }
 
   @Test
+  void namesParametersAsTheSessionReadsTheText() {
+    var sql = "SELECT [O'Brien], :p";
+    assertEquals(List.of(), Parameters.names(sql, MARIADB));
+    assertEquals(List.of("p"), Parameters.names(sql, MARIADB, new Quoting(true, true)));
+  }
+
+  @Test
   void writesABackslashAsTheSessionReadsIt() {
     // As after SET sql_mode = 'NO_BACKSLASH_ESCAPES', where a literal may end in one.
     assertEquals(

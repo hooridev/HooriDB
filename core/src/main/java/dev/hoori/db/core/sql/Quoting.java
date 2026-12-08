@@ -7,5 +7,13 @@ package dev.hoori.db.core.sql;
  * @param escapes whether a backslash escapes in a plain string
  * @param brackets whether {@code [name]} quotes a name, with {@code ]]} for a bracket in it, as
  *     MariaDB's {@code MSSQL} mode reads it
+ * @param quotedNames whether double quotes quote a name rather than a string, as {@code
+ *     ANSI_QUOTES} and the modes that set it, {@code MSSQL} among them, have them
  */
-public record Quoting(boolean escapes, boolean brackets) {}
+public record Quoting(boolean escapes, boolean brackets, boolean quotedNames) {
+
+  /** As a session reads them with brackets around names or none, and double quotes so too. */
+  public Quoting(boolean escapes, boolean brackets) {
+    this(escapes, brackets, brackets);
+  }
+}

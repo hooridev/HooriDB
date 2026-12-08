@@ -7,10 +7,12 @@ import dev.hoori.db.core.document.Script;
 import java.nio.CharBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 
 /**
  * Where the statements of a text of SQL begin and end, by the lexical rules of a provider's server.
@@ -47,7 +49,7 @@ public final class Statements {
   // say.
   private final List<Quoting> quotings = new ArrayList<>();
   // How it reads them before the first, as the session is set when the text begins.
-  private Quoting start;
+  private Quoting initial;
   private String delimiter = ";";
   private int i;
   // A file's scan: what it finds, its client's commands among them; null for a text of the editor.
@@ -116,8 +118,10 @@ public final class Statements {
   // Whether a backslash escapes in a plain string: as MariaDB and MySQL read one by default, and
   // PostgreSQL only with standard_conforming_strings off, or as a statement before set it.
   private boolean escapes;
-  // Whether brackets quote a name, as MariaDB's MSSQL mode has it; never in a file's scan.
+  // Whether brackets quote a name, as MariaDB's MSSQL mode has it, and whether double quotes do,
+  // as ANSI_QUOTES has it; never in a file's scan.
   private boolean brackets;
+  private boolean quotedNames;
 
   /**
    * What the scan of part of a file found, in order, as offsets in its text: a statement, which ends
@@ -142,9 +146,10 @@ public final class Statements {
   private Statements(String text, SyntaxDialect syntax) {
     this.text = text;
     this.syntax = syntax;
-    this.start = syntax == null ? new Quoting(false, false) : syntax.quoting();
-    this.escapes = start.escapes();
-    this.brackets = start.brackets();
+    this.initial = syntax == null ? new Quoting(false, false) : syntax.quoting();
+    this.escapes = initial.escapes();
+    this.brackets = initial.brackets();
+    this.quotedNames = initial.quotedNames();
   }
 
   /** The statements of the text, in order. */
@@ -198,9 +203,10 @@ public final class Statements {
       return ofShell(text);
     }
     var scan = new Statements(text, provider.dialect().syntax());
-    scan.start = Objects.requireNonNull(start, "start");
+    scan.initial = Objects.requireNonNull(start, "start");
     scan.escapes = start.escapes();
     scan.brackets = start.brackets();
+    scan.quotedNames = start.quotedNames();
     scan.run();
     return scan;
   }
@@ -240,11 +246,18 @@ public final class Statements {
    * escapes nor brackets in the shell's text.
    */
   public Quoting quotingAt(int offset) {
-    var at = start;
+    var at = initial;
     for (int k = 0; k < quotings.size() && found.get(k).end() <= offset; k++) {
       at = quotings.get(k);
     }
     return at;
+  }
+
+  /** Each way the text is read: as the session is set where it begins, and as its statements set. */
+  public Set<Quoting> quotings() {
+    var all = new HashSet<>(quotings);
+    all.add(initial);
+    return all;
   }
 
   /** The statement that runs for a caret at the offset, as {@link #at(String, Provider, int)}. */
@@ -382,6 +395,7 @@ public final class Statements {
     var scan = new Statements(text, syntax);
     scan.escapes = quoting.escapes();
     scan.brackets = quoting.brackets();
+    scan.quotedNames = quoting.quotedNames();
     var pieces = new ArrayList<Piece>();
     int n = text.length();
     while (scan.i < n) {
@@ -448,6 +462,7 @@ public final class Statements {
     scan.delimiter = delimiter;
     scan.escapes = escapes;
     scan.brackets = false;
+    scan.quotedNames = false;
     scan.backslashCommands = provider.dialect().client().backslashCommands();
     scan.i = from;
     scan.run();
@@ -628,7 +643,7 @@ public final class Statements {
       found.add(new Statement(start, end));
       afters.add(after);
       syntax.quotingAfter(CharBuffer.wrap(text, start, end)).ifPresent(this::follow);
-      quotings.add(new Quoting(escapes, brackets));
+      quotings.add(new Quoting(escapes, brackets, quotedNames));
       if (parts != null) {
         parts.add(new Part(Part.Kind.STATEMENT, start, end, after, delimiter, escapes));
       }
@@ -658,6 +673,7 @@ public final class Statements {
   private void follow(Quoting set) {
     escapes = set.escapes();
     brackets = parts == null && set.brackets();
+    quotedNames = parts == null && set.quotedNames();
   }
 
   // Skips what begins at i: a comment, a quoted string or identifier, or one character. Whether
@@ -702,7 +718,7 @@ public final class Statements {
 
   // Skips a string, a quoted identifier or one character of code.
   private void skipCode(char c, char next) {
-    if (c == '\'' || c == '"' && syntax.doubleQuotedStrings()) {
+    if (c == '\'' || c == '"' && syntax.doubleQuotedStrings() && !quotedNames) {
       kind = Piece.Kind.STRING;
       skipQuoted(c, escapes);
     } else if (syntax.escapeStrings()
@@ -717,7 +733,7 @@ public final class Statements {
         i = at;
         skipQuoted('\'', true);
       }
-    } else if (c == syntax.identifierQuote()) {
+    } else if (c == syntax.identifierQuote() || c == '"' && quotedNames) {
       kind = Piece.Kind.QUOTED;
       skipQuoted(c, false);
     } else if (c == '[' && brackets) {

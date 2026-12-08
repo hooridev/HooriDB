@@ -866,8 +866,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       case PendingRun.Selection(var from, var to) -> {
         int end = Math.min(to, text.length());
         int start = Math.min(from, end);
-        var selected = text.substring(start, end);
-        yield new ResolvedRun(start, Statements.split(selected, provider), false, false);
+        yield new ResolvedRun(start, split(provider, start, end), false, false);
       }
       case PendingRun.Caret(var at) ->
         new ResolvedRun(
@@ -891,7 +890,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         if (from < to) {
           int end = Math.min(to, text.length());
           int start = Math.min(from, end);
-          var split = Statements.split(text.substring(start, end), provider);
+          var split = split(provider, start, end);
           yield new ResolvedRun(
               start, split.isEmpty() ? List.of() : List.of(split.getFirst()), true, analyze);
         }
@@ -970,7 +969,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       var names = new LinkedHashSet<String>();
       for (var stmt : chosen) {
         var one = text.substring(from + stmt.start(), from + stmt.end());
-        names.addAll(Parameters.names(one, provider));
+        var quoted = statements(provider).quotingAt(from + stmt.start());
+        names.addAll(Parameters.names(one, provider, quoted));
       }
       if (!names.isEmpty()) {
         parameterPrompt = new ParameterPrompt(
@@ -1429,6 +1429,16 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           sendFailed(s, sql, wasEmpty, error);
         }));
     open = held; // after ask, which gives up the one open before
+    if (setsQuoting(provider, sql)) {
+      readQuoting(s); // as it set the session, which its text may no longer say
+    }
+  }
+
+  // Whether the statement of SQL sets how the session reads strings and names, as sql_mode.
+  private boolean setsQuoting(Provider provider, String sql) {
+    return parsed == null
+        && !provider.keepsDocuments()
+        && provider.dialect().syntax().quotingAfter(sql).isPresent();
   }
 
   /**
@@ -1503,21 +1513,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         return null;
       }
       lane = session.lane();
-      var opened = lane;
       // Read first on the session, before any statement; one split meanwhile reads by default.
-      opened.ask(
-          s.app,
-          "read how a console's session quotes",
-          Lane.Priority.VIEW,
-          Servers.Link::quoting,
-          read -> {
-            if (lane == opened) {
-              quoting = read;
-            }
-          },
-          _ -> {
-            // The dialect's default stands; the statement after says what failed.
-          });
+      readQuoting(s);
       sessionLive = s.catalog.live(id);
       driver = session.driver();
       password = session.password();
@@ -1530,6 +1527,34 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           this);
     }
     return lane;
+  }
+
+  /**
+   * Reads how the session reads strings and names, on its lane after what was asked of it before:
+   * when it opens, and after a statement that sets it. What it was before stands where the read
+   * fails, which the statement after says, and a read of a session since ended is dropped.
+   */
+  private void readQuoting(State s) {
+    var opened = lane;
+    opened.ask(
+        s.app,
+        "read how a console's session quotes",
+        Lane.Priority.VIEW,
+        Servers.Link::quoting,
+        read -> {
+          if (lane == opened) {
+            quoting = read;
+          }
+        },
+        _ -> {
+          // What it was before stands.
+        });
+  }
+
+  // The statements of the text between the offsets, read as the session reads them there.
+  private List<Statement> split(Provider provider, int start, int end) {
+    var at = statements(provider).quotingAt(start);
+    return Statements.of(text.substring(start, end), provider, at).statements();
   }
 
   /**

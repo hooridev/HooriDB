@@ -261,10 +261,16 @@ public final class Layout {
   public static String of(String text, Provider provider, Quoting quoting)
       throws UnclosedException {
     var syntax = provider.dialect().syntax();
+    var split = Statements.of(text, provider, quoting);
+    for (var read : split.quotings()) {
+      if (read.brackets() != quoting.brackets() || read.quotedNames() != quoting.quotedNames()) {
+        return text; // names read otherwise part way, as no one reading of the whole text has them
+      }
+    }
     var pieces = Statements.pieces(text, provider, quoting);
     var open = unclosed(text, pieces);
     if (open != null) {
-      var other = new Quoting(!quoting.escapes(), quoting.brackets());
+      var other = new Quoting(!quoting.escapes(), quoting.brackets(), quoting.quotedNames());
       if (unclosed(text, Statements.pieces(text, provider, other)) == null) {
         return text; // closed as a server in the other mode reads it, as 'C:\tmp\'
       }
@@ -274,7 +280,6 @@ public final class Layout {
     if (tokens.isEmpty()) {
       return "";
     }
-    var split = Statements.of(text, provider, quoting);
     var statements = split.statements();
     var laid = new Layout(text, syntax, tokens, statements).write();
     return same(text, tokens, split, laid, provider, syntax, quoting) ? laid : text;
@@ -467,8 +472,8 @@ public final class Layout {
   }
 
   // Whether the laid-out text has the same strings, names and comments under either reading of a
-  // backslash, as the server's mode may choose, and of brackets where a statement of the text sets
-  // them otherwise than the session began, the same tokens, and the same statements.
+  // backslash, as the server's mode may have changed since it was read, the same tokens, and the
+  // same statements.
   private static boolean same(
       String text,
       List<Token> tokens,
@@ -477,21 +482,14 @@ public final class Layout {
       Provider provider,
       SyntaxDialect syntax,
       Quoting quoting) {
-    boolean switched = false;
-    for (var statement : split.statements()) {
-      switched |= split.quotingAt(statement.end()).brackets() != quoting.brackets();
-    }
-    var brackets = switched ? new boolean[] {true, false} : new boolean[] {quoting.brackets()};
-    for (boolean quoted : brackets) {
-      for (boolean escapes : new boolean[] {true, false}) {
-        var each = new Quoting(escapes, quoted);
-        if (!samePieces(
-            text,
-            Statements.pieces(text, provider, each),
-            laid,
-            Statements.pieces(laid, provider, each))) {
-          return false;
-        }
+    for (boolean escapes : new boolean[] {true, false}) {
+      var each = new Quoting(escapes, quoting.brackets(), quoting.quotedNames());
+      if (!samePieces(
+          text,
+          Statements.pieces(text, provider, each),
+          laid,
+          Statements.pieces(laid, provider, each))) {
+        return false;
       }
     }
     var statements = split.statements();

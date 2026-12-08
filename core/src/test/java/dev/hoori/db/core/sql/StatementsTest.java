@@ -354,6 +354,24 @@ class StatementsTest {
   }
 
   @Test
+  void readsDoubleQuotesAsNamesAndASetWithACommentAsTheModeHasThem() {
+    var mssql = new Quoting(true, true);
+    // MSSQL sets ANSI_QUOTES: the backslash is in the name, which the quote after it closes.
+    assertEquals(
+        2,
+        Statements.of("SELECT 1 AS \"x\\\"; SELECT 2;", MARIADB, mssql)
+            .statements()
+            .size());
+    assertEquals(1, Statements.split("SELECT 1 AS \"x\\\"; SELECT 2;", MARIADB).size());
+    assertEquals(
+        new Quoting(true, false, true), MARIADB.dialect().syntax().quotingOf("ansi_quotes"));
+    var set = "SET sql_mode = /* brackets */ 'MSSQL'; SELECT 1 AS [a;b]; SELECT 2;";
+    var scan = Statements.of(set, MARIADB);
+    assertEquals(3, scan.statements().size());
+    assertEquals(mssql, scan.quotingAt(set.indexOf("SELECT")));
+  }
+
+  @Test
   void delimiterWithRoutineBody() {
     var body = "CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\n  SELECT 2;\nEND";
     assertSplitMySqlFamily(

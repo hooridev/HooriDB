@@ -162,13 +162,14 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     }
 
     // Whether the word at i is autocommit, unquoted or quoted by backticks or, as under
-    // ANSI_QUOTES, double quotes, as the target of = or :=.
+    // ANSI_QUOTES, double quotes, or as under MSSQL brackets, as the target of = or :=.
     private static boolean assigns(List<String> words, int i) {
       var word = words.get(i);
       var next = wordAt(words, i + 1);
       return (word.equals("autocommit")
               || word.equals("`autocommit`")
-              || word.equals("\"autocommit\""))
+              || word.equals("\"autocommit\"")
+              || word.equals("[autocommit]"))
           && (next.equals("=") || next.equals(COLON));
     }
 
@@ -807,7 +808,13 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     private static final Pattern SQL_MODE =
         Pattern.compile("(?is)\\s*SET\\s+(?:SESSION\\s+|LOCAL\\s+|@@SESSION\\.|@@LOCAL\\.|@@)?"
             + "sql_mode\\s*:?=\\s*");
-    private static final Pattern MODE_TEXT = Pattern.compile("(['\"])([^'\"\\\\]*)\\1");
+    // The value, after any comments, which a SET may have before it.
+    private static final Pattern MODE_TEXT =
+        Pattern.compile("(?:/\\*(?!!)(?:[^*]|\\*(?!/))*\\*/\\s*|(?:--[ \\t]|#)[^\\n]*\\n\\s*)*"
+            + "(['\"])([^'\"\\\\]*)\\1");
+    // ANSI_QUOTES and the modes that set it.
+    private static final Set<String> QUOTED_NAMES =
+        Set.of("ANSI_QUOTES", "ANSI", "DB2", "MAXDB", "MSSQL", "ORACLE", "POSTGRESQL");
     // MariaDB takes executable comments of MySQL 5.7 and later for MySQL's alone.
     private static final int BOTH_RUN = 50700;
 
@@ -880,11 +887,14 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     public Quoting quotingOf(String setting) {
       boolean escapes = true;
       boolean brackets = false;
+      boolean names = false;
       for (var word : setting.split(",")) {
-        escapes &= !word.strip().equalsIgnoreCase("NO_BACKSLASH_ESCAPES");
-        brackets |= word.strip().equalsIgnoreCase("MSSQL");
+        var mode = word.strip().toUpperCase(Locale.ROOT);
+        escapes &= !mode.equals("NO_BACKSLASH_ESCAPES");
+        brackets |= mode.equals("MSSQL");
+        names |= QUOTED_NAMES.contains(mode);
       }
-      return new Quoting(escapes, brackets);
+      return new Quoting(escapes, brackets, names);
     }
 
     // MariaDB's MSSQL mode; MySQL 5.7's, which had no brackets, is read so all the same.

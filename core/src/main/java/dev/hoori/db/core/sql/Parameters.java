@@ -26,8 +26,13 @@ public final class Parameters {
 
   /** Unique parameter names in order of first appearance. */
   public static List<String> names(String sql, Provider provider) {
+    return names(sql, provider, quoting(provider));
+  }
+
+  /** As {@link #names(String, Provider)}, for a session that reads strings and names so. */
+  public static List<String> names(String sql, Provider provider, Quoting quoting) {
     var names = new LinkedHashSet<String>();
-    for (var occ : find(sql, provider)) {
+    for (var occ : find(sql, provider, quoting)) {
       names.add(occ.name());
     }
     return List.copyOf(names);

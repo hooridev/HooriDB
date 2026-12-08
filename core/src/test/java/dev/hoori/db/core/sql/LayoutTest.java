@@ -34,6 +34,21 @@ class LayoutTest {
   }
 
   @Test
+  void aTextThatSetsHowNamesAreQuotedPartWayIsLeftAsItIs() throws Exception {
+    // Read neither way alone: the name in brackets holds "FROM  a" once MSSQL is set.
+    var text = """
+        SELECT '\\' '"';
+
+        SET sql_mode = 'MSSQL';
+
+        SELECT '\\' a ', 1 AS [x" -- '
+        FROM  a];""";
+    assertEquals(text, Layout.of(text, MARIADB, new Quoting(false, false)));
+    var set = "SET sql_mode = 'MSSQL'; SELECT [a  b]  FROM  t;";
+    assertEquals(set, Layout.of(set, MARIADB));
+  }
+
+  @Test
   void aSessionThatQuotesNamesInBracketsHasThemLaidOut() throws Exception {
     var mssql = new Quoting(true, true);
     assertEquals(

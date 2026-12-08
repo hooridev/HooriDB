@@ -42,16 +42,20 @@ final class Tokens {
       this(escapes, code, false, false);
     }
 
-    /** How it reads strings and names, as a session's settings may have it. */
+    /**
+     * How it reads strings and names, as a session's settings may have it; double quotes as
+     * {@link #quotedName} takes them.
+     */
     Quoting quoting() {
-      return new Quoting(escapes, brackets);
+      return new Quoting(escapes, brackets, false);
     }
   }
 
   /**
    * Every way it may be read, the provider's default first: with a backslash an escape and not,
    * executable comments as code and as comments, and where a session's mode may have brackets quote
-   * names, each also so, with double quotes around names as MariaDB's {@code MSSQL} mode has them.
+   * names, each also so. Double quotes stay around strings, as a statement without brackets reads
+   * by default; where they may be names, a caller adds that reading, as {@link TransactionControl}.
    */
   static List<Reading> readings(Provider provider) {
     var syntax = provider.dialect().syntax();
@@ -61,7 +65,7 @@ final class Tokens {
     for (boolean brackets : syntax.bracketNames() ? new boolean[] {false, true} : new boolean[1]) {
       for (boolean code : executable ? new boolean[] {true, false} : new boolean[] {false}) {
         for (boolean escapes : new boolean[] {backslash, !backslash}) {
-          all.add(new Reading(escapes, code, brackets, brackets));
+          all.add(new Reading(escapes, code, false, brackets));
         }
       }
     }
