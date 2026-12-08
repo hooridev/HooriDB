@@ -98,9 +98,12 @@ class McpServerTest {
       if (openRelease != null) {
         openEntered.countDown();
         try {
-          openRelease.await(5, TimeUnit.SECONDS);
-        } catch (InterruptedException _) {
+          if (!openRelease.await(30, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("The open_session gate stayed shut");
+          }
+        } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
+          throw new IllegalStateException("The open_session gate was interrupted", e);
         }
       }
       var handle = "sess-" + seq.incrementAndGet();
@@ -463,14 +466,17 @@ class McpServerTest {
       assertTrue(tools.openEntered.await(5, TimeUnit.SECONDS));
 
       // The DELETE ends its transport session's agent sessions before the open makes its own.
-      assertEquals(204, send(uri, "DELETE", headers, null).statusCode());
-      tools.openRelease.countDown();
+      try {
+        assertEquals(204, send(uri, "DELETE", headers, null).statusCode());
+      } finally {
+        tools.openRelease.countDown();
+      }
 
       var opened = opening.get(5, TimeUnit.SECONDS);
       assertEquals(200, opened.statusCode());
       assertEquals(Map.of(), tools.sessions, "the session it opened was ended");
       assertTrue(json(opened).at("/result/isError").booleanValue(), opened.body());
-      assertTrue(opened.body().contains("no agent session is open"), opened.body());
+      assertTrue(opened.body().contains("left no agent session open"), opened.body());
     }
   }
 

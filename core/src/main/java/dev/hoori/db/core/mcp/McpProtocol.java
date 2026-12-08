@@ -155,6 +155,7 @@ public final class McpProtocol {
     final String clientName;
     volatile boolean initialized;
     volatile Instant lastActivity;
+    volatile boolean deleted; // set before its DELETE ends its agent sessions
 
     TransportSession(String id, String clientName, Instant now) {
       this.id = id;
@@ -226,6 +227,7 @@ public final class McpProtocol {
     if (removed == null) {
       return McpResponse.empty(404);
     }
+    removed.deleted = true;
     tools.transportSessionEnded(sessionId);
     return McpResponse.empty(204);
   }
@@ -356,7 +358,7 @@ public final class McpProtocol {
     return switch (method) {
       case METHOD_PING -> resultResponse(200, Map.of(), id, MAPPER.createObjectNode());
       case METHOD_TOOLS_LIST -> resultResponse(200, Map.of(), id, toolsListResult(false));
-      case METHOD_TOOLS_CALL -> handleToolCall(id, params, session.clientName, session.id, false);
+      case METHOD_TOOLS_CALL -> handleToolCall(id, params, session.clientName, session, false);
       default -> errorResponse(200, id, METHOD_NOT_FOUND, "Method not found: " + method, null);
     };
   }
@@ -469,7 +471,7 @@ public final class McpProtocol {
       JsonNode id,
       ObjectNode params,
       String fallbackClient,
-      String transportSessionId,
+      TransportSession transport,
       boolean modern) {
     var nameNode = params.get(FIELD_NAME);
     if (nameNode == null || !nameNode.isString() || nameNode.stringValue().isEmpty()) {
@@ -484,7 +486,7 @@ public final class McpProtocol {
     var requestId = id.toString(); // as JSON text, so that the string "7" and the number 7 differ
     McpTools.ToolResult outcome;
     try {
-      outcome = invokeTool(toolName, args, fallbackClient, transportSessionId, requestId);
+      outcome = invokeTool(toolName, args, fallbackClient, transport, requestId);
     } catch (IllegalArgumentException invalid) {
       return errorResponse(200, id, INVALID_PARAMS, invalid.getMessage(), null);
     }
@@ -498,10 +500,11 @@ public final class McpProtocol {
       String toolName,
       ObjectNode args,
       String fallbackClient,
-      String transportSessionId,
+      TransportSession transport,
       String transportRequestId) {
+    var transportSessionId = transport == null ? null : transport.id;
     return switch (toolName) {
-      case TOOL_OPEN_SESSION -> openSession(args, fallbackClient, transportSessionId);
+      case TOOL_OPEN_SESSION -> openSession(args, fallbackClient, transport);
       case TOOL_END_SESSION -> tools.endSession(requiredString(args, FIELD_SESSION));
       case TOOL_LIST_CONNECTIONS -> tools.listConnections();
       case TOOL_LIST_OBJECTS ->
@@ -562,17 +565,19 @@ public final class McpProtocol {
   }
 
   private McpTools.ToolResult openSession(
-      ObjectNode args, String fallbackClient, String transportSessionId) {
+      ObjectNode args, String fallbackClient, TransportSession transport) {
     var client = optionalString(args, "client");
     var opened = tools.openSession(
-        client != null && !client.isBlank() ? client : fallbackClient, transportSessionId);
-    if (transportSessionId == null || transportSessions.containsKey(transportSessionId)) {
+        client != null && !client.isBlank() ? client : fallbackClient,
+        transport == null ? null : transport.id);
+    if (transport == null || !transport.deleted || opened.isError()) {
       return opened;
     }
-    // Its transport session ended while it opened, maybe before the open: end what it opened too.
-    tools.transportSessionEnded(transportSessionId);
+    // Its DELETE may have ended the transport's agent sessions before this one was opened.
+    tools.transportSessionEnded(transport.id);
     return McpTools.ToolResult.error(
-        "The MCP session ended while open_session ran, so no agent session is open.");
+        "The MCP session was deleted while open_session ran, so this call left no agent session"
+            + " open.");
   }
 
   private static String optionalString(ObjectNode args, String field) {
