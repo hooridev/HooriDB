@@ -87,7 +87,7 @@ class ChangesServerTest {
                 row(1L, "x", T1, "old", 7L),
                 row(2L, "x", T2, "kept", 9L),
                 row(1L, "y", T1, "gone", 8L)),
-            read);
+            utc(read));
 
         var changes = Changes.of(table, columns)
             .orElseThrow()
@@ -103,7 +103,7 @@ class ChangesServerTest {
                 row(1L, "x", T1, "new", null),
                 row(4L, "x", T2, "kept", 9L),
                 row(3L, "z", T3, null, null)),
-            Rows.read(connection, provider, table, columns, 0, 10).rows());
+            utc(Rows.read(connection, provider, table, columns, 0, 10).rows()));
         assertLeftAsItWas(connection, provider);
       } finally {
         dropAfter(provider, "DROP TABLE " + qualified(provider, name));
@@ -878,9 +878,18 @@ class ChangesServerTest {
   // The table's rows as another connection reads them.
   private static List<List<Object>> rows(Provider provider, Table table) throws Exception {
     try (var other = open(provider)) {
-      return Rows.read(other, provider, table, columns(other, provider, table), 0, 100)
-          .rows();
+      return utc(Rows.read(other, provider, table, columns(other, provider, table), 0, 100)
+          .rows());
     }
+  }
+
+  // The rows with their moments in UTC, whatever offset the session wrote them in.
+  private static List<List<Object>> utc(List<List<Object>> rows) {
+    return rows.stream()
+        .map(row -> row.stream()
+            .map(v -> v instanceof OffsetDateTime m ? m.withOffsetSameInstant(ZoneOffset.UTC) : v)
+            .toList())
+        .toList();
   }
 
   private static String unique(String name) {

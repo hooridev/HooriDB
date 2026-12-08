@@ -280,12 +280,12 @@ class RowsServerTest {
                 Kind.DATE_TIME,
                 LocalDateTime.of(2024, 3, 31, 2, 30, 0, 123_456_000)),
             typed("datetime", "'0000-00-00 00:00:00'", Kind.DATE_TIME, "0000-00-00 00:00:00"),
-            // Written in the session's zone of +05:00, which the test sets.
+            // Written in the session's zone of +05:00, which the test sets, and read with it.
             typed(
                 "timestamp(3) NULL",
                 "'2024-03-31 07:30:00.123'",
                 Kind.DATE_TIME_ZONED,
-                OffsetDateTime.of(2024, 3, 31, 2, 30, 0, 123_000_000, utc)),
+                OffsetDateTime.of(2024, 3, 31, 7, 30, 0, 123_000_000, ZoneOffset.ofHours(5))),
             typed(
                 "timestamp NULL",
                 "'0000-00-00 00:00:00'",

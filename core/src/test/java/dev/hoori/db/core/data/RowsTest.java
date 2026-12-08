@@ -29,6 +29,32 @@ class RowsTest {
 
   private static final Database HOORI = new Database("hoori", false);
 
+  // A moment keeps the offset that the server wrote it in, which the tooltip of its cell shows.
+  @Test
+  void aMomentKeepsTheOffsetTheServerWroteItIn() {
+    var at = OffsetDateTime.of(2024, 3, 31, 2, 30, 0, 123_000_000, ZoneOffset.UTC);
+    var summer = ZoneOffset.ofHours(2);
+    assertEquals(
+        at.withOffsetSameInstant(summer), PostgreSqlRows.moment("2024-03-31 04:30:00.123+02"));
+    // A table's, in UTC, as core asks for it.
+    assertEquals(at, PostgreSqlRows.moment("2024-03-31 02:30:00.123"));
+    // Before 1893 Berlin's offset has seconds.
+    assertEquals(
+        OffsetDateTime.of(1800, 1, 1, 0, 53, 28, 0, ZoneOffset.ofHoursMinutesSeconds(0, 53, 28)),
+        PostgreSqlRows.moment("1800-01-01 00:53:28+00:53:28"));
+    // MariaDB and MySQL write the time in the session's zone, beside the seconds since 1970.
+    var written = MySqlFamilyRows.written(at, LocalDateTime.of(2024, 3, 31, 7, 30, 0, 123_000_000));
+    assertEquals(at.withOffsetSameInstant(ZoneOffset.ofHours(5)), written);
+    assertEquals(
+        at.withOffsetSameInstant(ZoneOffset.ofHoursMinutes(-3, -30)),
+        MySqlFamilyRows.written(at, LocalDateTime.of(2024, 3, 30, 23, 0, 0, 123_000_000)));
+    // A time no offset writes so, or no time at all, leaves the moment in UTC.
+    assertEquals(at, MySqlFamilyRows.written(at, LocalDateTime.of(2024, 3, 31, 2, 30)));
+    assertEquals(
+        at, MySqlFamilyRows.written(at, LocalDateTime.of(2024, 4, 1, 2, 30, 0, 123_000_000)));
+    assertEquals(at, MySqlFamilyRows.written(at, "0000-00-00 00:00:00"));
+  }
+
   @Test
   void positionsGoForwardFromZeroAndColumnsAreTheTables() {
     var table = new Table(HOORI, "t", Table.Kind.TABLE);

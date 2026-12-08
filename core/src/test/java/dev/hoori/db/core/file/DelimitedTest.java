@@ -253,6 +253,10 @@ class DelimitedTest {
     assertEquals(
         "2024-03-31T02:30:00.123+00:00",
         Texts.of(OffsetDateTime.of(2024, 3, 31, 2, 30, 0, 123_000_000, ZoneOffset.UTC)));
+    // In UTC whatever offset the server wrote it in.
+    assertEquals(
+        "2024-03-31T02:30:00.123+00:00",
+        Texts.of(OffsetDateTime.of(2024, 3, 31, 7, 30, 0, 123_000_000, ZoneOffset.ofHours(5))));
     assertEquals("00ff10", Texts.of(new Binary(new byte[] {0, -1, 16}, 3)));
     assertEquals("0000-00-00", Texts.of("0000-00-00"));
     assertNull(Texts.of(null));

@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.OffsetTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.util.HexFormat;
@@ -49,7 +50,7 @@ public final class Texts {
       case LocalTime time -> DateTimeFormatter.ISO_LOCAL_TIME.format(time);
       case OffsetTime time -> DateTimeFormatter.ISO_OFFSET_TIME.format(time);
       case LocalDateTime moment -> DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(moment);
-      case OffsetDateTime moment -> MOMENT.format(moment);
+      case OffsetDateTime moment -> MOMENT.format(moment.withOffsetSameInstant(ZoneOffset.UTC));
       case Binary binary when !binary.cut() -> HexFormat.of().formatHex(binary.bytes());
       case Binary _, Cut _ -> throw new IllegalArgumentException("A value read only in part");
       default ->

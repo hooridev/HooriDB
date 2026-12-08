@@ -1482,16 +1482,10 @@ final class ResultEdits {
       }
     }
     if (field.kind() == Kind.TEXT || field.kind() == Kind.JSON || field.kind() == Kind.OTHER) {
-      col = col.cellIcon(row -> {
-        int pos = position(changes, row);
-        if (pos < 0
-            || !target.rowLoaded(pos)
-            || !changes.isEmpty() && changes.cellStatus(row, at) != DataGrid.Status.UNCHANGED) {
-          return null;
-        }
-        var values = target.rowAt(pos);
-        return values != null ? Cells.icon(values.get(at)) : null;
-      });
+      col = col.cellIcon(row -> Cells.icon(asRead(target, row, at)));
+    }
+    if (field.kind() == Kind.DATE_TIME_ZONED) {
+      col = col.cellTooltip(row -> Cells.served(asRead(target, row, at)));
     }
     if (!inserted.isEmpty()) {
       Theme.TextStyle style = col.mono() ? theme.type().mono() : theme.type().body();
@@ -1512,6 +1506,19 @@ final class ResultEdits {
       });
     }
     return col;
+  }
+
+  // The value read of a cell that shows it unchanged; null for any other cell.
+  private static Object asRead(Target target, int row, int at) {
+    var changes = target.edits().changes;
+    int pos = position(changes, row);
+    if (pos < 0
+        || !target.rowLoaded(pos)
+        || !changes.isEmpty() && changes.cellStatus(row, at) != DataGrid.Status.UNCHANGED) {
+      return null;
+    }
+    var values = target.rowAt(pos);
+    return values != null ? values.get(at) : null;
   }
 
   /**
