@@ -828,22 +828,23 @@ final class SqlAssist {
 
   // The statement's table that the qualifier names by its alias, or by its name where it has none:
   // one of the qualifier's own query scope first, as a set operation's arms and the outer scopes
-  // may name another the same; of those, one of the catalog first, as a parenthesized join hides
-  // the aliases within it.
+  // may name another the same, and of those one of the catalog, as a parenthesized join hides the
+  // aliases within it; else the nearest scope's.
   private static Context.Reference named(
       Suggestions.Known known, Context.Symbol sym, String qualifier) {
     Context.Reference found = null;
-    for (var tables : List.of(sym.own(), sym.tables())) {
-      for (var ref : tables) {
-        if (names(known, ref, qualifier) && (found == null || found.derived() && !ref.derived())) {
-          found = ref;
-        }
-      }
-      if (found != null) {
-        return found;
+    for (var ref : sym.own()) {
+      if (names(known, ref, qualifier) && (found == null || found.derived() && !ref.derived())) {
+        found = ref;
       }
     }
-    return null;
+    if (found != null) {
+      return found;
+    }
+    return sym.tables().stream()
+        .filter(ref -> names(known, ref, qualifier))
+        .findFirst()
+        .orElse(null);
   }
 
   private static boolean names(Suggestions.Known known, Context.Reference ref, String qualifier) {

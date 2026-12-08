@@ -1121,19 +1121,21 @@ class ConsoleEditorTest {
   void quickDocumentationTakesNoDerivedSourceForTheTableOfItsName() throws Exception {
     var app = console.console(SHOP);
     console.c.run(app, TREE);
-    var union = "SELECT orders.id FROM (SELECT 1 AS id) orders"
-        + " UNION ALL SELECT orders.id FROM public.orders";
+    var union = "SELECT orders.%s FROM (SELECT 1 AS id) orders"
+        + " UNION ALL SELECT orders.%s FROM public.orders";
     for (var marked : List.of(
         "SELECT o.customer_|id FROM orders AS o(customer_id, buyer_id)",
         "SELECT orders.i|d FROM (SELECT 1 AS id) orders",
         "SELECT order|s.id FROM (SELECT 1 AS id) orders",
         "SELECT ord|ers FROM (SELECT 1 AS orders) d",
         "WITH orders AS (SELECT 1 AS id) SELECT |o.id FROM orders AS o(id)",
-        union.replaceFirst("orders\\.id", "orders.i|d"))) {
+        union.formatted("i|d", "id"),
+        "SELECT 1 FROM public.orders AS x WHERE EXISTS"
+            + " (SELECT 1 FROM (SELECT 1 AS id) AS x WHERE EXISTS (SELECT x.i|d))")) {
       String doc = quickDocOf(app, marked);
       assertFalse(doc.contains("#documentation"), marked + "\n" + doc);
     }
-    String column = quickDocOf(app, union.replaceFirst("(.*)orders\\.id", "$1orders.i|d"));
+    String column = quickDocOf(app, union.formatted("id", "i|d"));
     assertTrue(column.contains("Column id bigint"), column);
     // A parenthesized join hides the aliases within it.
     String hidden = quickDocOf(
