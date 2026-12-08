@@ -266,6 +266,10 @@ class LayoutTest {
     assertEquals(
         "SELECT 1 AS [gross  /* x */  net];",
         format("SELECT 1 AS [gross  /* x */  net];", MARIADB));
+    // A name in brackets opens no subquery, whose lines would change it.
+    assertEquals(
+        "SELECT *\nFROM [Customer (Values)]", format("SELECT * FROM [Customer (Values)]", MARIADB));
+    assertEquals("SELECT *\nFROM [a (Select) b]", format("SELECT * FROM [a (Select) b]", MARIADB));
     assertEquals("SELECT \\N,\n       1;", format("SELECT \\N, 1;", MARIADB));
     assertEquals("SELECT /* x */ \\N,\n       1;", format("SELECT /* x */ \\N, 1;", MARIADB));
     // An escape string's continuation keeps its escapes: no code in it to lay out.
@@ -298,18 +302,25 @@ class LayoutTest {
     assertEquals(
         "UPDATE t\nSET data.x = 7\nWHERE id = 1",
         format("UPDATE t SET data.x=7 WHERE id=1", POSTGRESQL));
-    // MySQL does not reserve OFFSET, which may name a column there: a clause after LIMIT n alone.
+    // MySQL, and MariaDB before 10.6, may name a column OFFSET: a clause after LIMIT n or before
+    // ROWS.
+    for (var provider : List.of(MYSQL, MARIADB)) {
+      assertEquals(
+          """
+          SELECT offset,
+                 total
+          FROM t
+          WHERE offset = 1
+            AND qty > 2
+          LIMIT 10
+          OFFSET 20""",
+          format(
+              "SELECT offset, total FROM t WHERE offset = 1 AND qty > 2 LIMIT 10 OFFSET 20",
+              provider));
+    }
     assertEquals(
-        """
-        SELECT offset,
-               total
-        FROM t
-        WHERE offset = 1
-          AND qty > 2
-        LIMIT 10
-        OFFSET 20""",
-        format(
-            "SELECT offset, total FROM t WHERE offset = 1 AND qty > 2 LIMIT 10 OFFSET 20", MYSQL));
+        "SELECT a\nFROM t\nORDER BY a\nOFFSET 2 ROWS\nFETCH FIRST 3 ROWS ONLY",
+        format("SELECT a FROM t ORDER BY a OFFSET 2 ROWS FETCH FIRST 3 ROWS ONLY", MARIADB));
   }
 
   @Test

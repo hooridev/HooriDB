@@ -970,6 +970,11 @@ public final class PostgreSql implements Dialect {
     }
 
     @Override
+    public boolean bareOffset() {
+      return true;
+    }
+
+    @Override
     public boolean doubleColonCast() {
       return true;
     }

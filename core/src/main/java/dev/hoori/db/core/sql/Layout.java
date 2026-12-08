@@ -926,11 +926,17 @@ public final class Layout {
       case "FETCH" -> isWord(nextCode(k), "FIRST") || isWord(nextCode(k), "NEXT");
       case "FOR" -> isLockingFor(k);
       case "UPDATE" -> isUpdateClause();
-      // Where the server does not reserve it, as MySQL, OFFSET may name a column: only LIMIT n's.
-      case "OFFSET" ->
-        syntax.reservedWords().contains("OFFSET") || isWord(prevCode(prevCode(k)), "LIMIT");
+      case "OFFSET" -> startsOffset(k);
       default -> true;
     };
+  }
+
+  // Where OFFSET may name a column, as on MySQL, it starts a clause after LIMIT n or before n ROWS.
+  private boolean startsOffset(int k) {
+    int count = nextCode(k);
+    return syntax.bareOffset()
+        || isWord(prevCode(prevCode(k)), "LIMIT")
+        || count >= 0 && (isWord(nextCode(count), "ROW") || isWord(nextCode(count), "ROWS"));
   }
 
   private boolean startsConditionOp(int k, Frame frame) {
@@ -1021,6 +1027,9 @@ public final class Layout {
   }
 
   private boolean opensSubquery(int k) {
+    if (frames.peek().bracketDepth > 0) {
+      return false; // within a name in brackets, as MSSQL mode's [Customer (Values)]
+    }
     int next = nextCode(k);
     while (next >= 0 && isPunct(next, '(')) {
       next = nextCode(next);

@@ -894,6 +894,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     }
 
     @Override
+    public boolean bareOffset() {
+      return false;
+    }
+
+    @Override
     public boolean doubleColonCast() {
       return false;
     }
