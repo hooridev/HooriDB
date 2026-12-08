@@ -51,6 +51,11 @@ public final class Bson {
       return new ObjectId(HexFormat.of().formatHex(bytes));
     }
 
+    /** One of the time alone, to the second, its other bytes zero, as createFromTime makes it. */
+    public static ObjectId of(Instant time) {
+      return of(ByteBuffer.allocate(12).putInt((int) time.getEpochSecond()).array());
+    }
+
     /** A new one, as a driver makes it: the time in seconds, this process, and a counter. */
     public static ObjectId next() {
       var buffer = ByteBuffer.allocate(12);

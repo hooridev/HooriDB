@@ -705,7 +705,7 @@ interface Servers {
 
     /**
      * Parses the filter and sort documents, refusing invalid syntax before anything is sent; a date
-     * without an argument is the filter's now.
+     * or an ObjectId without an argument is of the filter's now.
      */
     static Parsed parse(Rows.Filter filter) throws QueryException {
       if (filter == null || filter.empty()) {
