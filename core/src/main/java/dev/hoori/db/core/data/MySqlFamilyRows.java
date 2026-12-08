@@ -461,7 +461,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
         && field.type().toLowerCase(Locale.ROOT).startsWith("float")
         && value instanceof BigDecimal number
         && Float.isFinite(number.floatValue())) {
-      return column + " " + operator + " CAST(" + literal(number.floatValue()) + " AS FLOAT)";
+      return column + " " + operator + " " + asFloat(literal(number.floatValue()));
     }
     return super.compare(column, field, operator, value);
   }
@@ -492,17 +492,21 @@ abstract class MySqlFamilyRows extends RowsDialect {
       return bytes(column) + " = " + bytes(parameter.apply(value));
     }
     if (value instanceof Float number && sixDigits(number)) {
-      return "CAST(CAST(" + column + " AS CHAR) AS FLOAT) = CAST("
-          + parameter.apply(number.toString()) + " AS FLOAT)";
+      return asFloat("CAST(" + column + " AS CHAR)") + " = "
+          + asFloat(parameter.apply(number.toString()));
     }
     // As the moment it stores, which the session's zone may show alike for two.
     if (value instanceof OffsetDateTime moment) {
       return unixTimestamp(column) + " = " + parameter.apply(seconds(moment));
     }
     if (value instanceof Float) {
-      return column + " = CAST(" + parameter.apply(value) + " AS FLOAT)";
+      return column + " = " + asFloat(parameter.apply(value));
     }
     return column + " = " + parameter.apply(value);
+  }
+
+  private static String asFloat(String expression) {
+    return "CAST(" + expression + " AS FLOAT)";
   }
 
   private static boolean sixDigits(Float number) {
