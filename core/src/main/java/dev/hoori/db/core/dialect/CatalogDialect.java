@@ -67,6 +67,14 @@ public interface CatalogDialect {
    */
   String columnsOf(int tables);
 
+  /**
+   * The parameters that {@link #columns} and {@link #columnsOf} take, given the container name and
+   * then the table names: here those once.
+   */
+  default String[] columnsParameters(String... names) {
+    return names;
+  }
+
   /** One row where the table in the schema or database named exists. */
   String tableExists();
 

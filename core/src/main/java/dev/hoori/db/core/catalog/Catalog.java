@@ -160,8 +160,7 @@ public final class Catalog {
         provider,
         catalog.columns(),
         rows -> readColumn(rows, 0, table),
-        schema,
-        table.name());
+        catalog.columnsParameters(schema, table.name()));
     // A PostgreSQL table may have no columns at all.
     if (columns.isEmpty()) {
       requireExists(connection, provider, catalog.tableExists(), schema, table.name());
@@ -203,7 +202,7 @@ public final class Catalog {
             var table = byName.get(name);
             return table == null ? null : new Named<>(name, readColumn(rows, 1, table));
           },
-          batchParameters(container, slice));
+          catalog.columnsParameters(batchParameters(container, slice)));
       for (var item : read) {
         if (item != null) {
           grouped.get(item.table()).add(item.value());
