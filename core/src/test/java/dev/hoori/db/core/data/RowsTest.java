@@ -316,7 +316,7 @@ class RowsTest {
       Rows.check(provider, new Rows.Filter(regex, ""), true);
 
       // Equals ignores case, Equals exactly does not, both by UTF-8 bytes; a moment as the
-      // seconds it stores, as MariaDB reads no offset; a FLOAT at its own precision.
+      // seconds it stores, as MariaDB reads no offset; a FLOAT with the float the number names.
       var real = new Field("ratio", "float", Kind.DECIMAL);
       var exact = Rows.where(
           provider,
@@ -331,7 +331,7 @@ class RowsTest {
           "CAST(LOWER(CONVERT(`name` USING utf8mb4)) AS BINARY) = CAST(LOWER(CONVERT('Ada' USING"
               + " utf8mb4)) AS BINARY) AND CAST(CONVERT(`name` USING utf8mb4) AS BINARY) ="
               + " CAST(CONVERT('Ada' USING utf8mb4) AS BINARY) AND UNIX_TIMESTAMP(`moment`) ="
-              + " 1778761800.000000000 AND CAST(CAST(`ratio` AS CHAR) AS FLOAT) <= CAST(0.1 AS FLOAT)",
+              + " 1778761800.000000000 AND `ratio` <= CAST(0.1 AS FLOAT)",
           exact);
       Rows.check(provider, new Rows.Filter(exact, ""), true);
     }

@@ -403,6 +403,104 @@ class ContextTest {
   }
 
   @Test
+  void theFromOfACallNamesNoTable() {
+    var orders = List.of(ref(null, "orders", "o"));
+    // Completion asks for a column there, closed or still being typed.
+    var closed = at("SELECT EXTRACT(YEAR FROM |) FROM orders o", POSTGRESQL);
+    assertEquals(Asked.ANY, closed.asked());
+    assertEquals(orders, closed.tables());
+    assertEquals(Asked.ANY, at("SELECT EXTRACT(YEAR FROM |", POSTGRESQL).asked());
+    var typed = at("SELECT EXTRACT(YEAR FROM o.cr| FROM orders o", POSTGRESQL);
+    assertEquals(Asked.MEMBER, typed.asked());
+    assertEquals(orders, typed.tables());
+    assertEquals(orders, at("SELECT TRIM(BOTH FROM | FROM orders o", POSTGRESQL).tables());
+    // A call typed before the statement's FROM ends at the caret, so that FROM names a table.
+    var trim = at("SELECT TRIM(o.| FROM orders o", POSTGRESQL);
+    assertEquals(Asked.MEMBER, trim.asked());
+    assertEquals(orders, trim.tables());
+    assertEquals(orders, at("SELECT SUBSTRING(o.name, o.| FROM orders o", MYSQL).tables());
+    assertEquals(orders, at("SELECT lower(TRIM(o.na| FROM orders o", POSTGRESQL).tables());
+    assertEquals(
+        Asked.TABLE, at("SELECT EXTRACT(YEAR FROM d) FROM |", POSTGRESQL).asked());
+    // Each call that takes one, of any provider.
+    assertEquals(
+        orders,
+        Context.tables(
+            "SELECT EXTRACT(YEAR FROM created_at), SUBSTRING(name FROM 2 FOR 3),"
+                + " TRIM(BOTH 'x' FROM name), TRIM(FROM name),"
+                + " OVERLAY(name PLACING 'x' FROM 2),"
+                + " TRIM(CASE WHEN a IS DISTINCT FROM b THEN 'x' END FROM name) FROM orders o"
+                + " WHERE pg_catalog.extract(MONTH FROM created_at) = 1",
+            POSTGRESQL));
+    assertEquals(
+        orders,
+        Context.tables(
+            "SELECT SUBSTR(name FROM 2), MID(name FROM 2), TRIM_ORACLE(BOTH FROM name)"
+                + " FROM orders o",
+            MARIADB));
+    // Quick documentation and Ctrl+B take the name for a column.
+    var column = symbolAt("SELECT EXTRACT(YEAR FROM created|_at) FROM orders o", POSTGRESQL)
+        .orElseThrow();
+    assertEquals(false, column.table());
+    assertEquals(orders, column.tables());
+    assertEquals(
+        false,
+        symbolAt("SELECT * FROM orders WHERE SUBSTRING(na|me FROM 2) = 'x'", MYSQL)
+            .orElseThrow()
+            .table());
+  }
+
+  @Test
+  void aFromInParenthesesThatAreNoSuchCallNamesATable() {
+    // A query within a call's arguments, or around the call, names its tables.
+    assertEquals(
+        true,
+        symbolAt("SELECT SUBSTRING((SELECT name FROM custo|mers) FROM 2)", POSTGRESQL)
+            .orElseThrow()
+            .table());
+    assertEquals(
+        true,
+        symbolAt("SELECT EXTRACT(YEAR FROM (SELECT max(d) FROM ite|ms))", POSTGRESQL)
+            .orElseThrow()
+            .table());
+    assertEquals(
+        List.of(ref(null, "items", "i"), ref(null, "orders", "o")),
+        at("SELECT (SELECT EXTRACT(YEAR FROM i.|) FROM items i) FROM orders o", POSTGRESQL)
+            .tables());
+    // Subqueries after IN and EXISTS, derived tables, CTEs and INSERT … SELECT.
+    assertEquals(
+        true,
+        symbolAt("SELECT * FROM orders WHERE id IN (SELECT order_id FROM ite|ms)", POSTGRESQL)
+            .orElseThrow()
+            .table());
+    assertEquals(
+        Asked.TABLE,
+        at("SELECT * FROM orders o WHERE EXISTS (SELECT 1 FROM |)", POSTGRESQL).asked());
+    assertEquals(
+        List.of(ref(null, "items", "i"), ref(null, "d", null)),
+        at("SELECT * FROM (SELECT * FROM items i WHERE i.|) d", POSTGRESQL).tables());
+    assertEquals(
+        List.of(ref(null, "items", null)),
+        at("WITH x AS (SELECT * FROM items WHERE |) SELECT * FROM x", POSTGRESQL)
+            .tables());
+    assertEquals(
+        true,
+        symbolAt("INSERT INTO items (SELECT * FROM ord|ers)", POSTGRESQL)
+            .orElseThrow()
+            .table());
+    assertEquals(
+        Asked.TABLE, at("WITH d AS (DELETE FROM |) SELECT * FROM d", POSTGRESQL).asked());
+    // A table named as such a call.
+    assertEquals(
+        true,
+        symbolAt("INSERT INTO substr (SELECT * FROM ord|ers)", POSTGRESQL)
+            .orElseThrow()
+            .table());
+    assertEquals(
+        Asked.TABLE, at("INSERT INTO trim (SELECT * FROM |", POSTGRESQL).asked());
+  }
+
+  @Test
   void symbolReadsListsQuotedNamesAndNothingOutsideAName() {
     // Second table in a comma-separated FROM list is also in table position.
     var second = symbolAt("SELECT id FROM orders, cust|omers", POSTGRESQL).orElseThrow();
@@ -669,8 +767,7 @@ class ContextTest {
     assertEquals(
         List.of(ref(null, "a", null), ref(null, "b", null)),
         at("SELECT * FROM a JOIN b ON EXTRACT(YEAR FROM a.at) = 2020 JOIN |", POSTGRESQL)
-            .left()
-            .subList(0, 2));
+            .left());
     // A FROM after a call still being typed names its tables.
     assertEquals(
         List.of(ref(null, "orders", "o")),

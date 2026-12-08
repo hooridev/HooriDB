@@ -66,6 +66,11 @@ class ExportTest {
     assertEquals(
         "INSERT INTO t (n, d) VALUES (42, 'Infinity');",
         Export.sqlInserts("t", POSTGRESQL, List.of("n", "d"), row, Object::toString));
+    // A float that MariaDB and MySQL read as the next float from its shortest text, as itself.
+    assertEquals(
+        "INSERT INTO t (f) VALUES (7.038530691851209E-26);",
+        Export.sqlInserts(
+            "t", POSTGRESQL, List.of("f"), List.of(List.of(7.038531E-26f)), Object::toString));
   }
 
   @Test

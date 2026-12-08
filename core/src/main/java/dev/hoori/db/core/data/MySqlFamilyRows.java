@@ -266,7 +266,9 @@ abstract class MySqlFamilyRows extends RowsDialect {
                 source, Kind.BOOLEAN, name -> name + " + 0", MySqlFamilyRows::bit, "1"::equals)
             : Rows.binary(source, name -> name, "LENGTH");
       case "decimal", "numeric" -> Rows.plain(source, Kind.DECIMAL, BigDecimal::new);
-      case "float" -> Rows.plain(source, Kind.DECIMAL, Float::valueOf);
+      // As a double, which holds it exactly: the servers write a float with six digits, which
+      // need not name it, and a double with as many as name it.
+      case "float" -> Rows.plain(source, Kind.DECIMAL, name -> name + " + 0e0", Float::valueOf);
       case "double", "real" -> Rows.plain(source, Kind.DECIMAL, Double::valueOf);
       // As the server writes them.
       case "date" -> Rows.plain(source, Kind.DATE, asText, raw, Rows::date);
@@ -319,8 +321,9 @@ abstract class MySqlFamilyRows extends RowsDialect {
     return "=";
   }
 
-  // Numbers as numbers, as the servers compare a number with a text as floating point; binary data
-  // as bytes, and anything else as the server's text, which it reads as the column's type.
+  // Numbers as numbers, as the servers compare a number with a text as floating point, a float as
+  // the double that names it; binary data as bytes, and anything else as the server's text, which
+  // it reads as the column's type.
   @Override
   void bind(PreparedStatement statement, int index, Object value) throws SQLException {
     switch (value) {
@@ -328,7 +331,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
       case Long number -> statement.setLong(index, number);
       case BigInteger number -> statement.setBigDecimal(index, new BigDecimal(number));
       case BigDecimal number -> statement.setBigDecimal(index, number);
-      case Float number -> statement.setFloat(index, number);
+      case Float number -> statement.setDouble(index, Rows.named(number));
       case Double number -> statement.setDouble(index, number);
       case Boolean truth -> statement.setBoolean(index, truth);
       case Binary binary -> statement.setBytes(index, binary.bytes());
@@ -448,15 +451,17 @@ abstract class MySqlFamilyRows extends RowsDialect {
   }
 
   // A moment as the seconds it stores, as unchanged() compares it: MariaDB reads no offset in a
-  // literal. A FLOAT as the text it was read as, of six digits.
+  // literal. A FLOAT with the float the number names, as a table's rows show it, as a float.
   @Override
   String compare(String column, Field field, String operator, Object value) {
     if (value instanceof OffsetDateTime moment) {
       return unixTimestamp(column) + " " + operator + " " + literal(seconds(moment));
     }
-    if (field.type() != null && field.type().toLowerCase(Locale.ROOT).startsWith("float")) {
-      return "CAST(CAST(" + column + " AS CHAR) AS FLOAT) " + operator + " CAST(" + literal(value)
-          + " AS FLOAT)";
+    if (field.type() != null
+        && field.type().toLowerCase(Locale.ROOT).startsWith("float")
+        && value instanceof BigDecimal number
+        && Float.isFinite(number.floatValue())) {
+      return column + " " + operator + " " + asFloat(literal(number.floatValue()));
     }
     return super.compare(column, field, operator, value);
   }
@@ -472,8 +477,9 @@ abstract class MySqlFamilyRows extends RowsDialect {
 
   // Texts compare by their UTF-8 bytes so no collation or PAD SPACE blurs them; binary values
   // (including bit(n) and spatial types) compare as bytes, as MariaDB compares BIT with a bound
-  // binary value numerically otherwise; a FLOAT as the text it was read as, of six digits, which
-  // a number of more digits does not equal.
+  // binary value numerically otherwise. A FLOAT that six digits name may be a statement's
+  // result, which has the server's text of six digits alone: as that text, which the server reads
+  // as it reads the value's; one of more digits was read whole and is compared as a float.
   @Override
   String unchanged(String column, Object value, Function<Object, String> parameter) {
     if (value == null) {
@@ -485,15 +491,27 @@ abstract class MySqlFamilyRows extends RowsDialect {
     if (value instanceof Binary) {
       return bytes(column) + " = " + bytes(parameter.apply(value));
     }
-    if (value instanceof Float) {
-      return "CAST(CAST(" + column + " AS CHAR) AS FLOAT) = CAST(" + parameter.apply(value)
-          + " AS FLOAT)";
+    if (value instanceof Float number && sixDigits(number)) {
+      return asFloat("CAST(" + column + " AS CHAR)") + " = "
+          + asFloat(parameter.apply(number.toString()));
     }
     // As the moment it stores, which the session's zone may show alike for two.
     if (value instanceof OffsetDateTime moment) {
       return unixTimestamp(column) + " = " + parameter.apply(seconds(moment));
     }
+    if (value instanceof Float) {
+      return column + " = " + asFloat(parameter.apply(value));
+    }
     return column + " = " + parameter.apply(value);
+  }
+
+  private static String asFloat(String expression) {
+    return "CAST(" + expression + " AS FLOAT)";
+  }
+
+  private static boolean sixDigits(Float number) {
+    return !Float.isFinite(number)
+        || new BigDecimal(number.toString()).stripTrailingZeros().precision() <= 6;
   }
 
   private static String utf8(String expression) {
