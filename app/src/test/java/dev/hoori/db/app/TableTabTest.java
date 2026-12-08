@@ -3130,6 +3130,7 @@ class TableTabTest {
   @Test
   void aWhereThatMatchesNothingKeepsTheHeaderFiltersAndClearsThemAll() throws Exception {
     var customers = PG + "/shop.public.customers";
+    var noRows = "\"No rows match\"";
     var none = "id < 0";
     var both = "(" + none + ") AND \"name\" ILIKE '%a%' ESCAPE '!'";
     servers.values(customers + " WHERE " + none, List.of());
@@ -3144,7 +3145,7 @@ class TableTabTest {
             + SETTLE
             + "snap no-match\n");
     String noMatch = c.tree("no-match");
-    assertTrue(noMatch.contains("\"No rows match\""), noMatch);
+    assertTrue(noMatch.contains(noRows), noMatch);
     assertTrue(noMatch.contains("role=columnheader label=\"name\""), noMatch);
 
     // The header's filter still opens and applies while no row shows.
@@ -3157,12 +3158,12 @@ class TableTabTest {
     assertEquals(both, tab(app).filter.where());
     String filtered = c.tree("filtered");
     assertTrue(filtered.contains("name contains a"), filtered);
-    assertTrue(filtered.contains("\"No rows match\""), filtered);
+    assertTrue(filtered.contains(noRows), filtered);
 
     c.run(app, "press #unfilter\nframe\nadvance 1\nframe\n" + SETTLE + "snap unfiltered\n");
     assertEquals("", tab(app).filter.where());
     String unfiltered = c.tree("unfiltered");
-    assertFalse(unfiltered.contains("\"No rows match\""), unfiltered);
+    assertFalse(unfiltered.contains(noRows), unfiltered);
     assertFalse(unfiltered.contains("#filters "), unfiltered);
   }
 

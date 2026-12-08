@@ -171,21 +171,22 @@ final class LogPanel {
                 Button.options().confirm(clearConfirm, "Clear log?"))
             .key("statement-log-clear"),
         Button.close(() -> toggle(s)).key("statement-log-close"));
-    El body;
-    if (entries.isEmpty()) {
-      // Under the grid's header, which stays as it is while no entry shows.
-      body = grid(s, entries, empty(s, log, all.isEmpty()));
-    } else {
-      body = Split.split(
-          Split.Direction.ROW,
-          detail,
-          DETAIL_SHARE,
-          p -> detail(s, p),
-          grid(s, entries, null),
-          12 * t.size().control(),
-          statement(s),
-          6 * t.size().control());
-    }
+    boolean none = entries.isEmpty();
+    // While no entry shows, the statement's pane collapses and the grid's header stays, with what
+    // it says under it; the grid keeps its place in the split, and so its find bar, as entries go.
+    El body = Split.split(
+        Split.Direction.ROW,
+        none ? detail.collapse(Split.Part.SECOND) : detail,
+        DETAIL_SHARE,
+        p -> {
+          if (!none) {
+            detail(s, p);
+          }
+        },
+        grid(s, entries, none ? empty(s, log, all.isEmpty()) : null),
+        12 * t.size().control(),
+        statement(s),
+        6 * t.size().control());
     return Card.flush(
             top,
             Card.filters(filters(s, all)),

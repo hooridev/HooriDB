@@ -2466,7 +2466,9 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .onRowsInView((from, to) -> {});
     sorting(s, options);
     filtering(s, options, ofDocuments);
+    // Only once the end is known: an estimate or a page past the end says nothing of it.
     if (count == 0
+        && counted == Counted.EXACT
         && !filter.where().isEmpty()
         && fields != null
         && opening == null

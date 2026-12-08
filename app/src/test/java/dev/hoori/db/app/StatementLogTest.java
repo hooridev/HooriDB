@@ -218,10 +218,15 @@ class StatementLogTest {
     assertTrue(c.tree("none").contains("\"No entry matches\""), c.tree("none"));
     assertTrue(c.tree("none").contains("role=columnheader label=\"Statement\""), c.tree("none"));
     // The empty view under the grid's header scrolls where the panel is short.
-    c.run(
-        app,
-        "wheel #statement-log-entries 0 200\nframe\npress #statement-log-unfilter\nframe\n"
-            + "advance 1\nframe\nsnap all\n");
+    c.run(app, """
+        wheel #statement-log-entries 0 200
+        frame
+        press #statement-log-unfilter
+        frame
+        advance 1
+        frame
+        snap all
+        """);
     assertTrue(panel(c.tree("all")).contains("\"Tree\""), c.tree("all"));
   }
 
