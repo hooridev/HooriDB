@@ -1373,6 +1373,13 @@ final class Frame {
                     .icon(Symbol.FLASH)
                     .shortcut(Key.CONTROL | Key.SHIFT, "A"),
                 Menu.item(
+                        "Run to stage",
+                        !modal && group.activeTab() instanceof ConsoleTab c && c.canRunToStage(s)
+                            ? () -> c.runToStage(s)
+                            : null)
+                    .icon(Symbol.FILTER)
+                    .shortcut(Key.CONTROL | Key.ALT, "Enter"),
+                Menu.item(
                         "History…",
                         !modal && group.activeTab() instanceof ConsoleTab c && c.id != null
                             ? c::openHistory

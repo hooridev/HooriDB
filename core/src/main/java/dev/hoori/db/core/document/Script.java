@@ -58,6 +58,121 @@ public final class Script {
     public String use() {
       return request == null ? null : request.use();
     }
+
+    /**
+     * The aggregation read with its pipeline cut after the stage that the offset in its statement
+     * is in, as its tokens place the stages: the statement without the stages after that one, whose
+     * request only reads where those held {@code $out} or {@code $merge}. A stage reaches from
+     * after the comma before it to that after it, the last to the bracket that closes the pipeline.
+     * The same where it is the last stage; empty where it is no aggregation whose cursor is read, or
+     * the offset is in none of its stages.
+     */
+    public Optional<Parsed> upTo(int at) {
+      if (request == null
+          || request.shape() != Shape.CURSOR
+          || !AGGREGATE.equals(request.command().first())
+          || !(request.command().get(PIPELINE) instanceof List<?> pipeline)) {
+        return Optional.empty();
+      }
+      int last = pipeline.size() - 1;
+      return Stages.of(statement)
+          .filter(stages -> stages.ends().size() == pipeline.size())
+          .flatMap(stages -> stages
+              .stage(at)
+              .map(stage -> stage == last ? this : of(stages.cut(statement, stage))))
+          .filter(cut -> cut.request() != null);
+    }
+  }
+
+  /**
+   * The stages of a statement's aggregate call, as its tokens place them, in its array or as its
+   * arguments: where the part of each starts, after the bracket or the comma before it; where each
+   * ends; and where the bracket that closes them starts.
+   */
+  private record Stages(List<Integer> from, List<Integer> ends, int close) {
+
+    static Optional<Stages> of(String text) {
+      var code = Lexer.tokens(text).stream()
+          .filter(token -> token.kind() != Lexer.Kind.COMMENT)
+          .toList();
+      int call = call(text, code);
+      if (call < 0) {
+        return Optional.empty();
+      }
+      boolean array = call + 1 < code.size() && code.get(call + 1).is(text, '[');
+      return read(text, code, array ? call + 1 : call, array ? ']' : ')');
+    }
+
+    // The index of the parenthesis that opens the call of aggregate, outside any brackets.
+    private static int call(String text, List<Lexer.Token> code) {
+      int depth = 0;
+      for (int k = 0; k + 1 < code.size(); k++) {
+        var token = code.get(k);
+        if (depth == 0
+            && k > 0
+            && token.kind() == Lexer.Kind.NAME
+            && text.substring(token.start(), token.end()).equals(AGGREGATE)
+            && code.get(k - 1).is(text, '.')
+            && code.get(k + 1).is(text, '(')) {
+          return k + 1;
+        }
+        depth += opens(text, token);
+      }
+      return -1;
+    }
+
+    // The stages after the bracket at the index, up to the one that closes it.
+    private static Optional<Stages> read(
+        String text, List<Lexer.Token> code, int open, char closing) {
+      var parts = new ArrayList<Integer>(List.of(code.get(open).end()));
+      var closed = new ArrayList<Integer>();
+      int depth = 0;
+      for (int k = open + 1; k < code.size(); k++) {
+        var token = code.get(k);
+        int change = opens(text, token);
+        if (depth == 0 && token.is(text, closing)) {
+          return Optional.of(new Stages(parts, closed, token.start()));
+        }
+        if (depth == 0 && token.is(text, ',')) {
+          parts.add(token.end());
+        }
+        depth += change;
+        if (depth == 0 && change < 0) {
+          closed.add(token.end());
+        }
+      }
+      return Optional.empty();
+    }
+
+    // 1 where the token opens a bracket, -1 where it closes one, else 0.
+    private static int opens(String text, Lexer.Token token) {
+      if (token.kind() != Lexer.Kind.PUNCTUATION) {
+        return 0;
+      }
+      return switch (text.charAt(token.start())) {
+        case '(', '[', '{' -> 1;
+        case ')', ']', '}' -> -1;
+        default -> 0;
+      };
+    }
+
+    // The index of the stage whose part the offset is in, the last up to the closing bracket.
+    Optional<Integer> stage(int at) {
+      if (ends.isEmpty() || at < from.getFirst() || at > close) {
+        return Optional.empty();
+      }
+      int stage = 0;
+      while (stage + 1 < ends.size() && from.get(stage + 1) <= at) {
+        stage++;
+      }
+      return Optional.of(stage);
+    }
+
+    // The text without the stages after the one at the index, nor what lies between that one and
+    // the bracket that closes them.
+    String cut(String text, int stage) {
+      return text.substring(0, ends.get(stage)) + text.substring(close);
+    }
   }
 
   // The names of commands and of their fields that the methods share.
@@ -558,7 +673,10 @@ public final class Script {
 
   private static Request aggregate(Call c) throws SyntaxException {
     var command = aggregation(c.on(), pipeline(c.args(), c.method(), c.r()));
-    if (c.has(1) && c.args().get(1) instanceof Document options) {
+    // Options only after an array: aggregate({ … }, { … }) takes its arguments as stages.
+    if (c.has(1)
+        && c.args().get(0) instanceof List<?>
+        && c.args().get(1) instanceof Document options) {
       command = merged(command, notReplacing(options, command, c.method(), c.at(1)));
     }
     return aggregate(c.r(), command);

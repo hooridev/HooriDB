@@ -37,6 +37,8 @@ import java.util.function.Predicate;
  */
 final class ConsoleView {
 
+  private static final String ENTER = "Enter";
+
   private final ConsoleTab tab;
   private final Menu.State databases = new Menu.State(); // the database switch's menu
   private final Menu.State explainMenu = new Menu.State(); // Explain / Explain Analyze menu
@@ -102,7 +104,9 @@ final class ConsoleView {
     var actions = new ArrayList<El>();
     actions.add(runs(s, locked));
     actions.add(runAllButton(s, locked));
-    if (!tab.documents(s)) {
+    if (tab.documents(s)) {
+      actions.add(runToStageButton(s, locked));
+    } else {
       actions.add(explainButton(s, locked));
     }
     actions.add(Card.spacer());
@@ -137,6 +141,20 @@ final class ConsoleView {
         .keepFocus();
   }
 
+  private El runToStageButton(State s, String locked) {
+    return Tooltip.tooltip(
+        button(
+                Button.Variant.GHOST,
+                "Run to stage",
+                tab.definition || tab.firm() || tab.working() || locked != null
+                    ? null
+                    : () -> tab.runToStage(s),
+                Button.options().icon(Symbol.FILTER).shortcut(Key.CONTROL | Key.ALT, ENTER))
+            .key("run-to-stage")
+            .keepFocus(),
+        "Runs the aggregation at the caret up to the stage the caret is in");
+  }
+
   private El runAllButton(State s, String locked) {
     return button(
             Button.Variant.GHOST,
@@ -144,7 +162,7 @@ final class ConsoleView {
             tab.definition || tab.firm() || tab.working() || locked != null
                 ? null
                 : () -> tab.runAll(s),
-            Button.options().icon(Symbol.PLAY).shortcut(Key.CONTROL | Key.SHIFT, "Enter"))
+            Button.options().icon(Symbol.PLAY).shortcut(Key.CONTROL | Key.SHIFT, ENTER))
         .key("run-all")
         .keepFocus();
   }
@@ -249,7 +267,7 @@ final class ConsoleView {
                       tab.working() && !tab.firm() && locked == null
                           ? Button.State.BUSY
                           : Button.State.READY)
-                  .shortcut(Key.CONTROL, "Enter"))
+                  .shortcut(Key.CONTROL, ENTER))
           .w(width)
           .key("run");
     }
