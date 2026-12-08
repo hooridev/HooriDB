@@ -158,13 +158,12 @@ class MonitorServerTest {
         assertTrue(monitor.cancel(
             with(found, found.started(), earlier, found.transaction(), found.digest())));
         sleeping.handle((done, failed) -> null).get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-        // Idle now, its statement's start stays as it was: no statement to cancel.
-        long until = System.nanoTime() + TIMEOUT.toNanos();
-        while (!monitor.sessions().stream()
-            .anyMatch(s -> s.id().equals(found.id()) && s.state().equals("idle"))) {
-          assertTrue(System.nanoTime() < until, "Session " + found.id() + " did not go idle");
-          Thread.sleep(50);
-        }
+        // Idle now, as the server says so before its answer, and its statement's start stays as it
+        // was: no statement to cancel.
+        assertTrue(
+            monitor.sessions().stream()
+                .anyMatch(s -> s.id().equals(found.id()) && s.state().equals("idle")),
+            "Session " + found.id() + " went idle");
         assertFalse(monitor.cancel(found));
       } finally {
         sleeping.cancel(true);

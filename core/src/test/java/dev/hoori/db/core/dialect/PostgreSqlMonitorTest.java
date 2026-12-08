@@ -16,7 +16,7 @@ class PostgreSqlMonitorTest {
   private static final MonitorDialect MONITOR = Provider.POSTGRESQL.dialect().monitor();
 
   // A row of the sessions' query: pid, own, user, program, address, port, database, state,
-  // query, seconds, wait type, wait, backend_start, query_start.
+  // query, seconds, wait type, wait, backend_start, query_start, the transaction's start.
   private static ServerSession session(String state, String started) throws SQLException {
     Object[] values = {
       null,
@@ -33,6 +33,7 @@ class PostgreSqlMonitorTest {
       null,
       null,
       started,
+      "2026-11-21 10:00:00+00",
       "2026-11-21 10:00:00+00"
     };
     boolean[] none = {false};
