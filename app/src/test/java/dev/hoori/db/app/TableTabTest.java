@@ -107,6 +107,15 @@ class TableTabTest {
 
   static final String ORDERS = PG + "/shop.public.orders";
   static final String KINDS = PG + "/shop.public.kinds";
+  // Refresh where the window is too narrow for it beside the path.
+  private static final String REFRESH_FROM_MORE = """
+      press role=button label="More" in #table-actions
+      frame
+      advance 1
+      frame
+      press role=menuitem label="Refresh"
+      frame
+      """;
   static final String BIG = PG + "/shop.public.big";
 
   @TempDir
@@ -772,6 +781,60 @@ class TableTabTest {
     assertEquals(3, tab.widths.length, Arrays.toString(tab.widths));
     assertTrue(tab.widths[2] != 333.5f, Arrays.toString(tab.widths));
     assertEquals(kept[0], tab.widths[0], Arrays.toString(tab.widths));
+  }
+
+  /** Chooses an item of the context menu of the header cell of the grid's column shown at. */
+  static String header(int shown, String item) {
+    return "press #column-" + shown + " right\nframe\nadvance 1\nframe\npress label=\"" + item
+        + "\"\nframe\nadvance 1\nframe\n";
+  }
+
+  @Test
+  void hiddenAndFrozenColumnsStayAcrossPagesAndGoWhenTheColumnsChange() throws Exception {
+    servers.rows(ORDERS, 1000, OptionalLong.of(1000));
+    var app = shop();
+    // Narrow, so that the columns shown scroll sideways.
+    c.run(
+        app,
+        "size 800 760\nframe\n" + table("orders") + SETTLE + header(1, "Hide column")
+            + header(0, "Freeze up to here"));
+    var tab = tab(app);
+    assertTrue(tab.layout.isHidden(1), "customer_id");
+    assertEquals(1, tab.layout.frozen());
+    c.run(app, page("Last page") + SETTLE + "frame\nsnap last\n");
+    String last = c.tree("last");
+    assertTrue(cell(last, 999, 0).contains("\"1000\""), last);
+    assertFalse(last.contains("label=\"customer_id\""), last);
+    assertTrue(line(last, "#column-2 ").contains("label=\"total\""), last);
+    c.run(app, "wheel #rows 400 0\nframe\nframe\nsnap scrolled\n");
+    String scrolled = c.tree("scrolled");
+    assertEquals(end(last, "#column-0 "), end(scrolled, "#column-0 "), scrolled);
+    assertTrue(end(scrolled, "#column-2 ") < end(last, "#column-2 "), scrolled);
+    // The value panel shows the column the selection is on, not the one at its place of all.
+    c.run(app, "press #cell-999-2\nkey Enter shift\nadvance 1\nframe\nsnap value\n");
+    assertTrue(c.tree("value").contains("label=\"Value of total\""), c.tree("value"));
+    // Also in the frame that hides a column before it, built before the grid moves the selection.
+    c.run(app, """
+        press #column-0 right
+        frame
+        advance 1
+        frame
+        press label="Hide column"
+        frame
+        snap hid
+        """);
+    assertFalse(c.tree("hid").contains("No cell"), c.tree("hid"));
+    assertTrue(c.tree("hid").contains("label=\"Value of total\""), c.tree("hid"));
+    c.run(app, REFRESH_FROM_MORE + SETTLE);
+    assertTrue(tab.layout.isHidden(1), "the same columns keep their layout");
+    assertEquals(1, tab.layout.frozen());
+    // A column gone: all of them show again, none frozen.
+    servers.serve(
+        PG, Provider.POSTGRESQL, "16.4", OUTLINE.replace("      customer_id: integer\n", ""));
+    c.run(app, REFRESH_FROM_MORE + SETTLE + "snap changed\n");
+    assertEquals(0, tab.layout.frozen());
+    assertEquals(3, tab.layout.shownCount());
+    assertTrue(line(c.tree("changed"), "#column-1 ").contains("label=\"placed_at\""));
   }
 
   @Test
@@ -2921,6 +2984,8 @@ class TableTabTest {
     c.run(
         app,
         START
+            // Wide, so that Open in console fits beside the long path.
+            + "size 1600 760\nframe\n"
             + open("docs")
             + SETTLE
             + open("hoori")

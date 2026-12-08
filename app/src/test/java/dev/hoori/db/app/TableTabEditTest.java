@@ -152,6 +152,26 @@ class TableTabEditTest {
   }
 
   @Test
+  void aHiddenColumnLeavesEditsAndRevertsOnTheColumnsShown() throws Exception {
+    var app = openCustomers();
+    // With id hidden, name shows first.
+    c.run(app, TableTabTest.header(0, "Hide column") + """
+        press #cell-0-0
+        type "Alicia"
+        key Enter
+        frame
+        snap edited
+        """);
+    String edited = c.tree("edited");
+    assertTrue(cell(edited, 0, 0).contains("\"Alicia\""), edited);
+    assertTrue(line(edited, "#pending-changes").contains("1 change"), edited);
+    c.run(app, "press #cell-0-0\nframe\npress #revert-selection\nframe\nsnap reverted\n");
+    String reverted = c.tree("reverted");
+    assertTrue(cell(reverted, 0, 0).contains("\"Alice\""), reverted);
+    assertFalse(reverted.contains("#pending-changes"), reverted);
+  }
+
+  @Test
   void revertSelectionAndRevertAllSendNothing() throws Exception {
     var app = openCustomers();
     c.run(app, """

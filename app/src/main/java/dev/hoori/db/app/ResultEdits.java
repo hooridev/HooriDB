@@ -106,6 +106,9 @@ final class ResultEdits {
 
     DataGrid.Selection selection();
 
+    /** The columns the grid shows, whose places the selection counts. */
+    GridLayout layout();
+
     List<Field> fields();
 
     /** Total base rows (excluding staged new rows, including any loading row at the end). */
@@ -281,7 +284,7 @@ final class ResultEdits {
       return false;
     }
     int r = selection.editingRow();
-    int c = selection.editingColumn();
+    int c = t.layout().column(selection.editingColumn());
     var fields = t.fields();
     if (fields == null || r < 0 || r >= changes.rowCount() || c < 0 || c >= fields.size()) {
       return false;
@@ -569,7 +572,7 @@ final class ResultEdits {
     }
     var selection = t.selection();
     int row = selection.row();
-    int col = selection.column();
+    int col = t.layout().column(selection.column());
     var fields = t.fields();
     if (fields == null || row < 0 || row >= gridRowCount(t) || col < 0 || col >= fields.size()) {
       return null;
@@ -844,14 +847,16 @@ final class ResultEdits {
     // large one by the changes.
     int gridCount = changes.rowCount();
     int colCount = t.fields().size();
+    var layout = t.layout();
     var selection = t.selection();
     var ranges = selection.ranges();
     if (ranges.isEmpty()) {
-      return changed(changes, selection.row(), selection.column(), gridCount, colCount);
+      return changed(
+          changes, selection.row(), layout.column(selection.column()), gridCount, colCount);
     }
     // A whole row or column reaches to the end, which the grid's bounds cut.
     int lastRow = gridCount - 1;
-    int lastColumn = colCount - 1;
+    int lastColumn = layout.shownCount() - 1;
     long area = 0;
     for (var range : ranges) {
       long rows = Math.max(0, Math.min(range.bottom(), lastRow) - range.top() + 1);
@@ -867,7 +872,8 @@ final class ResultEdits {
     for (var range : ranges) {
       for (int r = range.top(); r <= Math.min(range.bottom(), lastRow); r++) {
         for (int c = range.left(); c <= Math.min(range.right(), lastColumn); c++) {
-          if (selection.contains(r, c) && changed(changes, r, c, gridCount, colCount)) {
+          if (selection.contains(r, c)
+              && changed(changes, r, layout.column(c), gridCount, colCount)) {
             return true;
           }
         }
@@ -906,9 +912,10 @@ final class ResultEdits {
   private static List<int[]> selectedChanges(Target t, List<DataGrid.Range> rows, boolean any) {
     var cells = new ArrayList<int[]>();
     var changes = t.edits().changes;
+    var layout = t.layout();
     var selection = t.selection();
     var ranges = selection.ranges();
-    int columns = t.fields().size();
+    int columns = layout.shownCount();
     for (var change : changes.changes()) {
       int gridRow = changes.rowOf(change.key());
       if (gridRow >= 0 && change.kind() != GridChanges.Kind.UPDATE) {
@@ -917,9 +924,10 @@ final class ResultEdits {
         }
       } else if (gridRow >= 0 && t.rowLoaded((int) change.key())) {
         for (int c : change.values().keySet()) {
+          int at = layout.place(c); // -1 where its column is hidden, which no selection holds
           boolean selected = ranges.isEmpty()
-              ? gridRow == selection.row() && c == selection.column()
-              : selection.contains(gridRow, c);
+              ? gridRow == selection.row() && at >= 0 && at == selection.column()
+              : at >= 0 && selection.contains(gridRow, at);
           if (selected) {
             cells.add(new int[] {gridRow, c, (int) change.key()});
           }
