@@ -22,6 +22,7 @@ import dev.hoori.db.core.mcp.McpServer;
 import dev.hoori.db.core.mcp.McpTools;
 import dev.hoori.db.core.mcp.TokenStore;
 import dev.hoori.db.core.sql.Reads;
+import java.io.IOException;
 import java.net.BindException;
 import java.nio.file.Path;
 import java.security.SecureRandom;
@@ -383,7 +384,10 @@ final class Agents implements Guard.Guarded {
     }
   }
 
-  private record Started(String token, McpServer.Handle handle, McpProtocol protocol) {}
+  // What a start read and opened; failure where the listener did not open, its token read all the
+  // same.
+  private record Started(
+      String token, McpServer.Handle handle, McpProtocol protocol, IOException failure) {}
 
   private record AwaitKey(String transportSessionId, String transportRequestId) {}
 
@@ -429,7 +433,7 @@ final class Agents implements Guard.Guarded {
   private int sessionSeq;
   private int requestSeq;
   private boolean rotationFailed; // the last Regenerate failed; Try again regenerates
-  private int rotation; // the generation of the Regenerate that writes a token, 0 for none
+  private boolean rotating; // Regenerate writes a token
   private boolean ready;
 
   Agents(Path folder, McpServer.Starter starter, String serverVersion) {
@@ -443,8 +447,14 @@ final class Agents implements Guard.Guarded {
     return running;
   }
 
+  // Also while Regenerate writes: one write at a time, and no Try again meanwhile.
   boolean busy() {
-    return busy;
+    return busy || rotating;
+  }
+
+  /** Whether Regenerate is writing a token, which Exit waits for. */
+  boolean rotating() {
+    return rotating;
   }
 
   String error() {
@@ -501,7 +511,12 @@ final class Agents implements Guard.Guarded {
 
   /** Retries starting the MCP server after a start failure (for example once the port is free). */
   void retry(State s) {
-    if (s.settings.mcpServer() && !running && !busy) {
+    if (busy()) {
+      return;
+    }
+    if (rotationFailed) {
+      regenerateToken(s); // also with the server off, which then stays off
+    } else if (s.settings.mcpServer() && !running) {
       startServer(s);
     }
   }
@@ -511,11 +526,13 @@ final class Agents implements Guard.Guarded {
       return;
     }
     var store = tokenStore;
+    int gen = generation;
     s.app.background(
         "read MCP token",
         store::loadExisting,
         loaded -> {
-          if (loaded != null && token.get() == null) {
+          // Not after a start, which sets the token it read, or a Regenerate, which retires it.
+          if (loaded != null && gen == generation && token.get() == null) {
             token.set(loaded);
           }
         },
@@ -525,7 +542,7 @@ final class Agents implements Guard.Guarded {
   }
 
   private void startServer(State s) {
-    if (rotation != 0) {
+    if (rotating) {
       busy = true; // it would read the token Regenerate retires: it starts once that is written
       return;
     }
@@ -553,22 +570,35 @@ final class Agents implements Guard.Guarded {
           previous.join();
           var loadedToken = store.loadOrCreate();
           if (serverStarter == null) {
-            return new Started(loadedToken, null, null);
+            return new Started(loadedToken, null, null, null);
           }
-          var handle = serverStarter.start(requestedPort, allInterfaces, token::get, posted);
-          return new Started(loadedToken, handle, posted);
+          try {
+            var handle = serverStarter.start(requestedPort, allInterfaces, token::get, posted);
+            return new Started(loadedToken, handle, posted, null);
+          } catch (IOException e) {
+            return new Started(loadedToken, null, null, e);
+          }
         },
-        started -> onStarted(s, gen, started, mine),
+        started -> {
+          if (started.failure() == null) {
+            onStarted(s, gen, started, mine);
+          } else {
+            mine.complete(null);
+            onStartFailed(gen, requestedPort, started.failure(), started.token());
+          }
+        },
         failed -> {
           mine.complete(null);
-          onStartFailed(gen, requestedPort, failed);
+          onStartFailed(gen, requestedPort, failed, null);
         });
   }
 
   private void onStarted(State s, int gen, Started started, CompletableFuture<Void> mine) {
-    if (gen != generation || !s.settings.mcpServer() || s.guard.exiting()) {
+    // Exit closes a server started while it asks, or before it stops the server.
+    if (gen != generation || !s.settings.mcpServer()) {
       if (gen == generation) {
         listener = null; // its server closes unused; a newer start or stop has set its own
+        busy = false;
       }
       if (started.handle() != null) {
         CompletableFuture.runAsync(started.handle()::close, Thread.ofVirtual()::start)
@@ -591,9 +621,12 @@ final class Agents implements Guard.Guarded {
     }
   }
 
-  private void onStartFailed(int gen, int requestedPort, Exception failed) {
+  private void onStartFailed(int gen, int requestedPort, Exception failed, String loaded) {
     if (gen != generation) {
       return;
+    }
+    if (loaded != null) {
+      token.set(loaded); // shown and copied while the port is taken
     }
     busy = false;
     running = false;
@@ -681,6 +714,9 @@ final class Agents implements Guard.Guarded {
    * open or possibly open.
    */
   void regenerateToken(State s) {
+    if (rotating) {
+      return; // one write at a time, so that the file and the server keep the same token
+    }
     if (s.guard.asks(
         s,
         REGENERATE_ACT,
@@ -695,31 +731,28 @@ final class Agents implements Guard.Guarded {
     clearTransportSessions();
     error = null;
     busy = true;
-    int gen = ++generation;
-    rotation = gen;
+    ++generation; // a start under way reads the token retired
+    rotating = true;
     var write = rotate;
     s.app.background(
         "regenerate MCP token",
         write,
         fresh -> {
-          if (!rotated(gen)) {
-            return; // a later Regenerate writes the token that counts
-          }
+          rotating = false;
           busy = false;
           rotationFailed = false;
           token.set(fresh);
           s.tell(Callout.Kind.SUCCESS, "Regenerated the MCP token");
           // Also a start asked for meanwhile, which reads the new token from its file.
-          if (s.settings.mcpServer() && !running && !s.guard.exiting()) {
+          if (s.settings.mcpServer() && !running) {
             startServer(s);
           }
+          s.settled(); // an Exit waits for the write
         },
         failed -> {
-          if (!rotated(gen)) {
-            return;
-          }
-          // The file may still hold the retired token: no start reads it, also one asked for
-          // meanwhile; Try again regenerates before it starts again.
+          rotating = false;
+          // The retired token may be left in its file where that could not be deleted: no start
+          // reads it, also one asked for meanwhile; Try again regenerates first.
           stopServer(s);
           rotationFailed = true;
           error = State.messageOf(failed);
@@ -727,16 +760,8 @@ final class Agents implements Guard.Guarded {
               Callout.Kind.DANGER,
               "Could not regenerate the MCP token",
               Toasts.options().text(error));
+          s.settled();
         });
-  }
-
-  /** Ends the rotation of {@code gen}; false where a later Regenerate has begun. */
-  private boolean rotated(int gen) {
-    if (rotation != gen) {
-      return false;
-    }
-    rotation = 0;
-    return true;
   }
 
   // Guard.Guarded: open or possibly open agent transactions across all sessions.
