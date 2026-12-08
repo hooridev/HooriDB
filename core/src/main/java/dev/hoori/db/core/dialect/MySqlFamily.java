@@ -17,6 +17,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -836,20 +837,44 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     }
 
     // MariaDB's: each its first row's value as written, a string's without its quotes, as a
-    // SELECT item without an alias is named.
-    // shortcut: a string's backslash escapes and character set introducer stay as written, rare in
-    // a column's name; read them where completion needs such a name.
+    // SELECT item without an alias is named; none where a string is of another form.
     static List<String> byValue(List<String> firstRow) {
-      return firstRow.stream().map(Syntax::valueName).toList();
+      var names = new ArrayList<String>();
+      for (var value : firstRow) {
+        var name = valueName(value);
+        if (name == null) {
+          return List.of();
+        }
+        names.add(name);
+      }
+      return names;
     }
 
+    // A value's name, or null for a string that the server names otherwise: one with a backslash,
+    // joined to another or after a prefix, as 'a' 'b', N'a' and _utf8mb4'a'.
     private static String valueName(String value) {
-      if (value.length() < 2) {
+      int at = firstQuote(value);
+      if (at < 0) {
         return value;
       }
+      if (at > 0) {
+        char before = value.charAt(at - 1);
+        return Character.isLetterOrDigit(before) || before == '_' ? null : value;
+      }
       var quote = value.substring(0, 1);
-      boolean string = (quote.equals("'") || quote.equals("\"")) && value.endsWith(quote);
-      return string ? value.substring(1, value.length() - 1).replace(quote + quote, quote) : value;
+      if (value.length() < 2 || !value.endsWith(quote)) {
+        return null;
+      }
+      var inner = value.substring(1, value.length() - 1);
+      boolean plain =
+          inner.indexOf('\\') < 0 && inner.replace(quote + quote, "").indexOf(quote.charAt(0)) < 0;
+      return plain ? inner.replace(quote + quote, quote) : null;
+    }
+
+    private static int firstQuote(String value) {
+      int single = value.indexOf('\'');
+      int dual = value.indexOf('"');
+      return single < 0 || dual >= 0 && dual < single ? dual : single;
     }
 
     @Override

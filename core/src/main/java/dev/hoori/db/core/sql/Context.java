@@ -779,10 +779,15 @@ public record Context(
 
   private static Virtual toVirtual(
       List<Token> tokens, CteDef cte, Set<String> reserved, Ctes visible) {
-    if (!cte.explicitColumns.isEmpty()) {
-      return new Virtual(cte.name, cte.explicitColumns, List.of(), false, true);
+    var body =
+        extractVirtual(tokens, cte.name, cte.bodyStart, cte.bodyEnd, reserved, visible, false);
+    if (cte.explicitColumns.isEmpty()) {
+      return body;
     }
-    return extractVirtual(tokens, cte.name, cte.bodyStart, cte.bodyEnd, reserved, visible, false);
+    // Its list renames the body's first columns; on PostgreSQL the list may name fewer.
+    var named = renamed(body, cte.explicitColumns);
+    return new Virtual(
+        cte.name, named.columns(), named.wildcards(), false, named.ordered(), named.renames());
   }
 
   // Finds the outermost parenthesized subquery (starting with SELECT or WITH) inside [start, end)
@@ -880,25 +885,33 @@ public record Context(
   private static Virtual valuesList(
       List<Token> tokens, String name, int from, int to, Ctes seen, boolean derived) {
     int open = word(tokens, from, "ROW") ? from + 1 : from;
-    var row = new ArrayList<String>();
-    if (open < to && tokens.get(open).kind() == Kind.OPEN) {
-      int item = open + 1;
-      int depth = 0;
-      int k = item;
-      while (k < to && depth >= 0) {
-        var token = tokens.get(k);
-        depth += nesting(token);
-        if (depth < 0 || depth == 0 && token.kind() == Kind.COMMA) {
-          row.add(seen.text(tokens, item, k));
-          item = k + 1;
-        }
-        k++;
-      }
-    }
+    var row = open < to && tokens.get(open).kind() == Kind.OPEN
+        ? firstRow(tokens, open + 1, to, seen)
+        : List.<String>of();
     var names = seen.syntax().valuesColumns(row);
     var columns = List.copyOf(new LinkedHashSet<>(names));
     boolean ordered = !names.isEmpty() && columns.size() == names.size();
     return new Virtual(name, columns, List.of(), derived, ordered);
+  }
+
+  // The values of a VALUES list's first row, from its first token, as the statement writes them;
+  // none where one expands to several columns, as PostgreSQL's (ROW(1, 2)).* does.
+  private static List<String> firstRow(List<Token> tokens, int from, int to, Ctes seen) {
+    var row = new ArrayList<String>();
+    int item = from;
+    int depth = 0;
+    for (int k = from; k < to && depth >= 0; k++) {
+      var token = tokens.get(k);
+      depth += nesting(token);
+      if (depth < 0 || depth == 0 && token.kind() == Kind.COMMA) {
+        if (k > item && tokens.get(k - 1).text().equals("*")) {
+          return List.of();
+        }
+        row.add(seen.text(tokens, item, k));
+        item = k + 1;
+      }
+    }
+    return row;
   }
 
   // The columns and wildcard sources of the SELECT at start, to its arm's end.

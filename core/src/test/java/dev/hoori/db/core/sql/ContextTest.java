@@ -528,6 +528,12 @@ class ContextTest {
         columnsOf(at("SELECT v.| FROM (VALUES (1, 2)) AS v", POSTGRESQL)));
     assertEquals(
         List.of("column1"), columnsOf(at("WITH v AS (VALUES (1)) SELECT v.| FROM v", POSTGRESQL)));
+    assertEquals(
+        List.of("first", "column2"),
+        columnsOf(at("WITH v(first) AS (VALUES (1, 2)) SELECT v.| FROM v", POSTGRESQL)));
+    // A row's value that expands to several columns leaves them unknown.
+    assertEquals(
+        List.of(), columnsOf(at("SELECT v.| FROM (VALUES ((ROW(1, 2)).*)) AS v", POSTGRESQL)));
     // MySQL's column_0, column_1…
     assertEquals(
         List.of("column_0", "column_1"),
@@ -536,6 +542,13 @@ class ContextTest {
     assertEquals(
         List.of("1", "a'b", "1 + 2"),
         columnsOf(at("SELECT t.| FROM (VALUES (1, 'a''b', 1 + 2)) AS t", MARIADB)));
+    // A string it names otherwise leaves them unknown: joined to another, escaped or prefixed.
+    for (var value : List.of("'ab' /* c */ 'cd'", "'x\\'y'", "N'a'", "_utf8mb4'a'")) {
+      assertEquals(
+          List.of(),
+          columnsOf(at("SELECT t.| FROM (VALUES (1, " + value + ")) AS t", MARIADB)),
+          value);
+    }
     // The standard leaves them to the server.
     var standard = Context.at(
         "SELECT v. FROM (VALUES (1, 2)) AS v(a)", SyntaxDialect.STANDARD, "SELECT v.".length());
