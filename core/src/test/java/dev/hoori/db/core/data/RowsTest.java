@@ -48,7 +48,10 @@ class RowsTest {
     assertEquals(
         at.withOffsetSameInstant(ZoneOffset.ofHoursMinutes(-3, -30)),
         MySqlFamilyRows.written(at, LocalDateTime.of(2024, 3, 30, 23, 0, 0, 123_000_000)));
-    // A time no offset writes so, or no time at all, leaves the moment in UTC.
+    // A time no offset writes so, as a zone that counts leap seconds does, or no time at all,
+    // leaves the moment in UTC.
+    assertEquals(
+        at, MySqlFamilyRows.written(at, LocalDateTime.of(2024, 3, 31, 2, 29, 33, 123_000_000)));
     assertEquals(at, MySqlFamilyRows.written(at, LocalDateTime.of(2024, 3, 31, 2, 30)));
     assertEquals(
         at, MySqlFamilyRows.written(at, LocalDateTime.of(2024, 4, 1, 2, 30, 0, 123_000_000)));

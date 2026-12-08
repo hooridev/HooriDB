@@ -156,6 +156,11 @@ final class ResultEdits {
      * @param reload true when inserts or deletes were committed, so a table tab reads anew
      */
     void applyCommitted(Map<Integer, Map<Integer, Object>> applied, boolean reload);
+
+    /** Whether the cell holds a value a commit wrote here rather than one the server gave. */
+    default boolean written(int position, int column) {
+      return false;
+    }
   }
 
   /** The tab hosting an editable grid: owns the preview dialog, write outcomes, and guard state. */
@@ -1508,12 +1513,13 @@ final class ResultEdits {
     return col;
   }
 
-  // The value read of a cell that shows it unchanged; null for any other cell.
+  // The value the server gave of a cell that shows it unchanged; null for any other cell.
   private static Object asRead(Target target, int row, int at) {
     var changes = target.edits().changes;
     int pos = position(changes, row);
     if (pos < 0
         || !target.rowLoaded(pos)
+        || target.written(pos, at)
         || !changes.isEmpty() && changes.cellStatus(row, at) != DataGrid.Status.UNCHANGED) {
       return null;
     }

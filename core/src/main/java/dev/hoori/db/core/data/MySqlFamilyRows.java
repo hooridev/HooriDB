@@ -20,7 +20,6 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Types;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -43,8 +42,8 @@ import java.util.function.UnaryOperator;
 /** How MariaDB's and MySQL's tables and results are read alike; their drivers differ. */
 abstract class MySqlFamilyRows extends RowsDialect {
 
-  // The farthest an offset goes from UTC, as ZoneOffset takes it.
-  private static final Duration MOST_OFFSET = Duration.ofHours(18);
+  // The farthest an offset goes from UTC, in seconds, as ZoneOffset takes it.
+  private static final int MOST_OFFSET = 18 * 60 * 60;
   // The most moments that one statement of shifted() asks about.
   private static final int ASKED = 1000;
 
@@ -710,9 +709,11 @@ abstract class MySqlFamilyRows extends RowsDialect {
     if (!(local instanceof LocalDateTime time)) {
       return moment;
     }
-    var offset = Duration.between(moment.toLocalDateTime(), time);
-    return offset.getNano() == 0 && offset.abs().compareTo(MOST_OFFSET) <= 0
-        ? moment.withOffsetSameInstant(ZoneOffset.ofTotalSeconds((int) offset.getSeconds()))
+    // The seconds the text runs ahead of the moment's own in UTC: in whole minutes since 1970, as
+    // offsets are, where a zone that counts leap seconds is not.
+    long offset = time.toEpochSecond(ZoneOffset.UTC) - moment.toEpochSecond();
+    return time.getNano() == moment.getNano() && offset % 60 == 0 && Math.abs(offset) <= MOST_OFFSET
+        ? moment.withOffsetSameInstant(ZoneOffset.ofTotalSeconds((int) offset))
         : moment;
   }
 }
