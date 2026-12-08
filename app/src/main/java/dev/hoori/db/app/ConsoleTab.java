@@ -129,6 +129,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   static final class Output implements ResultEdits.Target {
     final int number; // counted on through the console's runs, so that a pinned one keeps its own
     final String statement;
+    String shown; // the statement as the editor has it, which the result names: no value bound
     final List<Field> fields; // null for a count
     final long count; // rows changed, for a count
     // shortcut: every row scrolled to stays in memory; drop far portions, as TableTab drops pages,
@@ -168,6 +169,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         DocumentPresentation.Mode initial) {
       this.number = number;
       this.statement = statement;
+      this.shown = statement;
       this.fields = fields;
       this.count = count;
       this.ofDocuments = ofDocuments;
@@ -406,6 +408,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   Confirm confirming;
   ParameterPrompt parameterPrompt;
   final Map<String, String> lastParameters = new HashMap<>();
+  // The values bound for parameters that may give a password in the run under way, which the
+  // server's words are withheld for.
+  private Set<String> boundSecrets = Set.of();
   private String explainWaiting; // the statement Explain asked for while the connection opened
   private boolean explainWaitingAnalyze;
   private boolean
@@ -983,13 +988,33 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
                 return; // as Run anyway: the console's call under way runs alone
               }
               parameterPrompt = null;
-              lastParameters.putAll(values);
+              values.forEach((name, value) -> {
+                if (secret.contains(name)) {
+                  lastParameters.remove(name); // a password is typed anew, never shown again
+                } else {
+                  lastParameters.put(name, value);
+                }
+              });
+              boundSecrets = secrets(values, secret);
               startBound(s, from, chosen, explain, analyze, values, instead);
             });
         return;
       }
     }
+    boundSecrets = Set.of();
     startBound(s, from, chosen, explain, analyze, Map.of(), instead);
+  }
+
+  /** The values typed for parameters that may give a password, as a server may echo them. */
+  private static Set<String> secrets(Map<String, String> values, Set<String> secret) {
+    var found = new HashSet<String>();
+    for (var name : secret) {
+      var value = values.getOrDefault(name, "").strip();
+      if (!value.isEmpty() && !value.equalsIgnoreCase("null")) {
+        found.add(value);
+      }
+    }
+    return Set.copyOf(found);
   }
 
   private void startBound(
@@ -1007,11 +1032,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       var first = chosen.getFirst();
       var one = text.substring(from + first.start(), from + first.end());
       explain(
-          s,
-          provider,
-          params.isEmpty() ? one : Parameters.bind(one, provider, params),
-          analyze,
-          false);
+          s, provider, params.isEmpty() ? one : help.bind(one, provider, params), analyze, false);
       return;
     }
     explainWaiting = null; // a run takes its place
@@ -1170,6 +1191,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
               0,
               false,
               DocumentPresentation.Mode.GRID);
+          output.shown = help.template(sql);
           output.rows.add(List.of(plan));
           output.plan = Explain.parse(output.rows).orElse(null);
           output.planRolledBack = rolledBack;
@@ -1559,7 +1581,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       Lane.Call<T> call,
       Consumer<T> done,
       Consumer<Exception> failed) {
-    var delivery = new Delivery(teller, sql, plain);
+    var delivery = new Delivery(teller, help.template(sql), plain);
     outstanding.add(delivery);
     var asked = lane.ask(
         s.app,
@@ -2169,6 +2191,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           boolean explains = ofDocuments && parsed != null && parsed.explains();
           var output = new Output(
               ++results, sql, r.fields(), 0, ofDocuments, initialView(ofDocuments, explains));
+          output.shown = help.template(sql);
           output.rows.addAll(r.rows());
           output.documents.addAll(r.documents());
           if (explains && !r.documents().isEmpty()) {
@@ -2182,8 +2205,10 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         case Result.Count(var count) -> {
           detectManualExplain(s, reading);
           finished();
-          outputs.add(
-              new Output(++results, sql, null, count, false, DocumentPresentation.Mode.GRID));
+          var changed =
+              new Output(++results, sql, null, count, false, DocumentPresentation.Mode.GRID);
+          changed.shown = help.template(sql);
+          outputs.add(changed);
         }
         case Failure _ -> {
           // no tab: the failure is said where the portion is taken, through failure(portion)
@@ -3238,6 +3263,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** The server's words, withheld where they hold the password. */
   private String words(String words) {
+    if (words != null && boundSecrets.stream().anyMatch(words::contains)) {
+      return ConnectionException.WITHHELD;
+    }
     return words(password, words);
   }
 

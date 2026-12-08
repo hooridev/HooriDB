@@ -59,6 +59,10 @@ class ParametersTest {
     assertEquals(Set.of("p"), Parameters.secret("ALTER ROLE :who PASSWORD :p", POSTGRESQL));
     assertEquals(Set.of("p"), Parameters.secret("ALTER USER :who IDENTIFIED BY :p", MYSQL));
     assertEquals(Set.of("password"), Parameters.secret("SELECT :password", POSTGRESQL));
+    assertEquals(
+        Set.of("p"),
+        Parameters.secret(
+            "CREATE USER MAPPING FOR app SERVER s OPTIONS (\"password\" :p)", POSTGRESQL));
     assertEquals(Set.of(), Parameters.secret("SELECT * FROM t WHERE id = :id", POSTGRESQL));
     // Where the dialect knows no word a password follows, none is.
     assertEquals(Set.of(), Parameters.secret("ALTER ROLE r PASSWORD :p", null));

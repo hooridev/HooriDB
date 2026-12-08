@@ -122,6 +122,8 @@ class ConsoleHistoryTest {
     assertEquals(
         List.of(template),
         app.state().keeping.history.stream().map(HistoryEntry::statement).toList());
+    // Nor is it kept to fill in a later dialog, where it might stand in a field of plain text.
+    assertFalse(k.tab(app).lastParameters.containsKey("p"));
   }
 
   @Test
