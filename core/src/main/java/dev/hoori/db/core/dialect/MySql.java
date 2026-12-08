@@ -233,7 +233,8 @@ public final class MySql extends MySqlFamily {
     // Only JSON of version 1 shows the plan of a single-table UPDATE or DELETE: the tree and
     // version 2, the default from 9.5, give "<not executable by iterator executor>". Before 8.3,
     // which brought the variable, version 1 is the only one. The planner's session keeps it, where
-    // only a user's own EXPLAIN FORMAT=JSON, which the plan view reads in version 1, sees it.
+    // only a user's own EXPLAIN FORMAT=JSON sees it, which the plan view reads in version 1 and in
+    // version 2 as 9.5 and later write it, under "query_plan".
     @Override
     public List<String> explainChange(String sql, ServerVersion version) {
       var explain = PLAN_JSON + sql;
