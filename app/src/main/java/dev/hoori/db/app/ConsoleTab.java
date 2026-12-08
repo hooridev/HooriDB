@@ -1763,6 +1763,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       shown = outputs.get(before);
     }
     heard(failure == null ? Level.RAN : Level.ERROR, sql, portion.elapsed(), outcome(portion));
+    tookLong(s, portion.elapsed());
     messages(portion);
     if (incomplete(portion)) {
       partly(s, sql);
@@ -1895,8 +1896,23 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       default -> "The server did not say that a transaction is open.";
     };
     problem = new Problem("Not committed", why);
+    notDone(s, sql);
     log.add(new Logged(Level.WARNING, sql, null, "Not committed"));
     s.guard.drop(this);
+  }
+
+  /** A statement that ran long asks for its window's attention, which the user may have left. */
+  private void tookLong(State s, Duration took) {
+    if (took.compareTo(Taskbar.LONG) >= 0) {
+      Taskbar.attention(s, this);
+    }
+  }
+
+  /** A Commit that did not commit asks for its window's attention, which the user may have left. */
+  private void notDone(State s, String sql) {
+    if (sql.equals(COMMIT)) {
+      Taskbar.attention(s, this);
+    }
   }
 
   /** What Commit's or Rollback's statement did, as Messages and the status line say it. */
@@ -1919,6 +1935,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * ROLLBACK that lost it is what the server does anyway, and any other failure is said.
    */
   private void unended(State s, String sql, Portion portion, Failure failure) {
+    notDone(s, sql);
     if (failure.kind() == Failure.Kind.CONNECTION_LOST && sql.equals(COMMIT)) {
       doubt(sql, "the connection was lost while it committed");
       closeSession();
@@ -2979,6 +2996,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           activity = new Idle();
           firm = null;
           failed(s, sql, error);
+          notDone(s, sql);
           endFailed = lane != null; // it failed, and the connection is still there
         }));
   }

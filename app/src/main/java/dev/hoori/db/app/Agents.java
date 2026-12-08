@@ -9,7 +9,6 @@ import com.rethinkj.ui.kit.Rail;
 import com.rethinkj.ui.kit.StatusBar;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Toasts;
-import com.rethinkj.ui.window.Window;
 import dev.hoori.db.core.connection.AgentAccess;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Settings;
@@ -2785,7 +2784,7 @@ final class Agents implements Guard.Guarded {
   }
 
   private void notifyIfBackground(State s, AgentRequest req) {
-    if (!isInBackground(s)) {
+    if (!Taskbar.inBackground(s)) {
       return;
     }
     var connName = safeConnectionName(s, req.connectionId);
@@ -2802,27 +2801,7 @@ final class Agents implements Guard.Guarded {
         _ -> {
           // The rail badge and status line show the waiting request all the same.
         });
-    var main = s.app.windows().of(s.app);
-    if (main != null && main.window() != null) {
-      main.window().attention(Window.Attention.UNTIL_FOCUSED);
-    }
-  }
-
-  private static boolean isInBackground(State s) {
-    if (s.app == null) {
-      return false;
-    }
-    boolean anyWindow = false;
-    for (var handle : s.app.windows().all()) {
-      var win = handle.window();
-      if (win != null) {
-        anyWindow = true;
-        if (win.isFocused()) {
-          return false;
-        }
-      }
-    }
-    return anyWindow;
+    Taskbar.attention(s);
   }
 
   private McpTools.ToolResult workspaceError(State s) {
