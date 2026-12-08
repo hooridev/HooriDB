@@ -1132,8 +1132,16 @@ class ConsoleEditorTest {
     assertNull(app.state().catalog.columns(SHOP.id(), customers));
   }
 
-  static final String ANALYTICS = "press #database\nframe\nadvance 1\nframe\n"
-      + "press role=menuitem label=\"analytics\"\nframe\nadvance 1\nframe\n";
+  static final String ANALYTICS = """
+      press #database
+      frame
+      advance 1
+      frame
+      press role=menuitem label="analytics"
+      frame
+      advance 1
+      frame
+      """;
 
   @Test
   void theFirstLookupOnASecondDatabaseReadsThereOnTheConnectionOpenedAhead() throws Exception {
@@ -1163,6 +1171,17 @@ class ConsoleEditorTest {
       console.c.run(app, "frame\n");
     }
     assertEquals(1, servers.calls.stream().filter(key::equals).count(), servers.calls.toString());
+    // Once it can be opened, a lookup has the tree open it anew, for the next lookup.
+    servers.heal(key);
+    var sql = "SELECT * FROM tracking.events";
+    console.c.run(app, type(sql) + "frame\n");
+    String at = pointAt(app, sql.indexOf("events") + 2);
+    String hover = "move " + at + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\n";
+    String away = "leave\nframe\nadvance 1\nframe\nframe\nadvance 1\nframe\n";
+    console.c.run(app, hover + SETTLE + away + hover + "snap doc\n");
+    assertEquals(2, servers.calls.stream().filter(key::equals).count(), servers.calls.toString());
+    String doc = console.c.tree("doc");
+    assertTrue(doc.contains("kind text"), doc);
   }
 
   @Test

@@ -162,9 +162,9 @@ final class SqlAssist {
 
   /**
    * Opens the connection that reads the database's catalog where the tree has not, as on
-   * PostgreSQL for a database other than the first connection's, once the editor is on it, so that
-   * its first lookup reads there; once for the database, so that one that fails is not opened anew
-   * on each build.
+   * PostgreSQL for a database other than the first connection's, once the editor is on it and the
+   * tree lists it, so that its first lookup reads there; once for the database, so that one that
+   * fails is not opened anew on each build.
    */
   private void openAhead(State s, UUID id, String database) {
     var live = id == null ? null : s.catalog.live(id);
@@ -172,7 +172,9 @@ final class SqlAssist {
       return; // the first connection's database, or not connected
     }
     var ahead = List.of(live, database);
-    if (!ahead.equals(openedAhead) && s.catalog.lane(s, id, database) != null) {
+    if (!ahead.equals(openedAhead)
+        && s.catalog.databases(id).contains(database)
+        && s.catalog.lane(s, id, database) != null) {
       openedAhead = ahead;
     }
   }
@@ -517,8 +519,8 @@ final class SqlAssist {
   /**
    * Reads what the lookup lacked into the copy, and for the tree; whether it read anything. What
    * fails is left out, and the others read; what it has no lane for, as a database whose
-   * connection a refresh closed after it was opened ahead ({@link #openAhead}), the tree reads for
-   * the next lookup, as for completions.
+   * connection failed to open ahead ({@link #openAhead}) or a refresh closed, the tree reads for
+   * the next lookup, as for completions, opening it anew.
    */
   private static boolean read(App<State> app, Live copy, Suggestions.Known known, Set<Node> failed)
       throws InterruptedException {

@@ -902,9 +902,16 @@ final class CatalogTree {
     return first(live, database) ? live.lane : further(s, live, database);
   }
 
-  /** That lane where it is open already, else null. */
+  /**
+   * That lane where it is open or opening, else null, also where its opening failed: a lookup then
+   * asks the tree, which opens it anew.
+   */
   private static Lane laneOf(Live live, String database) {
-    return first(live, database) ? live.lane : live.lanes.get(database);
+    if (first(live, database)) {
+      return live.lane;
+    }
+    var lane = live.lanes.get(database);
+    return lane == null || lane.broken() ? null : lane;
   }
 
   // Whether the first connection reads the database's content.
