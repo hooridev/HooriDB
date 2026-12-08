@@ -22,6 +22,7 @@ import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -524,7 +525,10 @@ final class Keeping {
     restoredGroups = new HashMap<>(Map.of(0, s.tabs.main().active()));
     lastRestored = s.tabs.main().active();
     var hidden = new ArrayList<StoredConsole>();
-    for (var stored : restoring) {
+    // By group, each in its order: a tab of a later group never takes the place of an earlier one.
+    var byGroup =
+        restoring.stream().sorted(Comparator.comparingInt(StoredConsole::group)).toList();
+    for (var stored : byGroup) {
       if (stored.diagram() != null) {
         restoreDiagram(stored);
       } else if (stored.query() != null) {
@@ -749,8 +753,10 @@ final class Keeping {
    * as the file was not read, stop Exit once; a failure to save the layout never stops it.
    */
   boolean waits() {
-    if (keptLast != null && !consolesKept.unsaved && !kept().equals(keptLast)) {
-      consolesKept.unsaved = true; // moved, which nothing saves before
+    if (keptLast != null && !kept().equals(keptLast)) {
+      // Moved since the last save, which nothing saves before: as an edit, the waiver ends.
+      consolesKept.unsaved = true;
+      consolesKept.quitAnyway = false;
     }
     for (var each : List.of(consolesKept, historyKept, settingsKept, s.updates.kept)) {
       if (each.waits()) {

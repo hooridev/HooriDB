@@ -99,6 +99,21 @@ class TabGroupsTest {
   }
 
   @Test
+  void aTabOfAnotherWindowKeptAfterTheSecondGroupKeepsItApart() throws Exception {
+    // The first group's table is not kept; a console torn off into a window comes back in it.
+    new ConsoleStore(config())
+        .save(List.of(
+            new StoredConsole(SHOP.id(), "shop", "SELECT 'right';").inGroup(1),
+            new StoredConsole(SHOP.id(), "shop", "SELECT 'torn off';")));
+    var app = c.again(SHOP);
+    c.run(app, START);
+    var groups = app.state().tabs.main().groups();
+    assertEquals(2, groups.size());
+    assertEquals("SELECT 'torn off';", ((ConsoleTab) groups.getFirst().activeTab()).text);
+    assertEquals("SELECT 'right';", ((ConsoleTab) groups.getLast().activeTab()).text);
+  }
+
+  @Test
   void controlTAddsAConsoleOnTheConnectionOfTheTabInFront() throws Exception {
     var app = k.console(SHOP);
     var group = app.state().tabs.main().active();

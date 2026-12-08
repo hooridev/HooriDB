@@ -739,11 +739,12 @@ final class Frame {
    * its tab's and, for the main window, those the main window shows over all its tabs.
    */
   static boolean waits(State s, TabGroups.Group<Tab> group) {
-    if (asks(s, group)) {
+    var front = group.frame().active(); // the group in front, whose questions the window shows
+    if (asks(s, front)) {
       return true;
     }
-    return s.inMain(group)
-        && (ownDialog(s) || s.dialogs.export != null || s.catalog.dialog(s, group) != null);
+    return s.inMain(front)
+        && (ownDialog(s) || s.dialogs.export != null || s.catalog.dialog(s, front) != null);
   }
 
   /**
@@ -1509,7 +1510,7 @@ final class Frame {
             Menu.item("Reveal in " + WORKSPACE, () -> reveal(s, node)).icon(Symbol.PANEL_LEFT));
   }
 
-  // The tree's node of what the tab shows: its query, diagram or table, else its connection.
+  // The tree's node of what the tab shows: its query, diagram, table or view, else its connection.
   private static Node shown(Tab tab) {
     if (tab instanceof ConsoleTab console && console.queryId != null) {
       return new Node.Query(console.queryId);
@@ -1519,6 +1520,9 @@ final class Frame {
     }
     if (tab instanceof TableTab table) {
       return new Node.OfTable(table.id, table.table);
+    }
+    if (tab instanceof ViewTab view && view.view != null) {
+      return new Node.OfTable(view.id, view.view);
     }
     var id = State.connectionOf(tab);
     return id == null ? null : new Node.Connection(id);
@@ -1555,7 +1559,24 @@ final class Frame {
       app.after(0, () -> focusContent(s, group));
       return;
     }
-    focus(app, find(find(app.tree(), "tabs"), "panel"));
+    var panels = new ArrayList<El>();
+    panels(find(app.tree(), "tabs"), panels);
+    int at = group.frame().groups().indexOf(group); // its groups are built top left first
+    focus(app, at >= 0 && at < panels.size() ? panels.get(at) : null);
+  }
+
+  // The panels of the groups of tabs below the element, in tree order, not those within a panel.
+  private static void panels(El el, List<El> into) {
+    if (el == null) {
+      return;
+    }
+    if ("panel".equals(el.key())) {
+      into.add(el);
+      return;
+    }
+    for (El child : el.children()) {
+      panels(child, into);
+    }
   }
 
   private static void focus(App<State> app, El el) {
