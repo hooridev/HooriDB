@@ -191,10 +191,13 @@ class DocumentConsoleServerTest {
   void aRunToTheStageAtTheCaretShowsWhatThatStageGives() throws Exception {
     var app = console(docs().withReadOnly(true));
     c.run(
-        app,
-        type("db.orders.aggregate([\n{ $group: { _id: '$customer', n: { $sum: 1 } } },\n"
-                + "{ $sort: { _id: 1 } },\n{ $limit: 1 },\n{ $out: 'counted' }\n])")
-            + "key ArrowUp\nkey ArrowUp\nkey ArrowUp\n" + RUN_TO_STAGE + "snap sort\n");
+        app, type("""
+                db.orders.aggregate([
+                { $group: { _id: '$customer', n: { $sum: 1 } } },
+                { $sort: { _id: 1 } },
+                { $limit: 1 },
+                { $out: 'counted' }
+                ])""") + "key ArrowUp\nkey ArrowUp\nkey ArrowUp\n" + RUN_TO_STAGE + "snap sort\n");
     // In $sort: the customers' counts, before $limit takes the first.
     var sort = c.tree("sort");
     assertTrue(near(sort, "#result-status").contains("3 documents"), sort);
