@@ -941,8 +941,9 @@ class DumpServerTest {
         "ALTER TABLE aunt ADD CONSTRAINT kin_positive CHECK (v > 0) NO INHERIT NOT VALID",
         "ALTER TABLE uncle ADD CONSTRAINT kin_positive CHECK (v > 0) NOT VALID",
         "ALTER TABLE cousin VALIDATE CONSTRAINT kin_positive",
-        // A partition's own CHECK, enforced, merged with its table's, which is not, and another
-        // partition's copy of the table's.
+        // A partition's own CHECK, enforced, merged with its table's, which is not, also one not
+        // valid over a row it refuses now; another partition's copy of the table's; and a foreign
+        // key not enforced, to its own table, over a row it would refuse.
         "CREATE TABLE unenforced (v integer, at date NOT NULL) PARTITION BY RANGE (at)",
         "ALTER TABLE unenforced ADD CONSTRAINT unenforced_positive CHECK (v > 0) NOT ENFORCED",
         "CREATE TABLE unenforced_2023 PARTITION OF unenforced"
@@ -952,6 +953,15 @@ class DumpServerTest {
         "ALTER TABLE unenforced ATTACH PARTITION unenforced_2024"
             + " FOR VALUES FROM ('2024-01-01') TO ('2025-01-01')",
         "INSERT INTO unenforced VALUES (-1, '2023-05-01'), (1, '2024-05-01')",
+        "CREATE TABLE unenforced_2022 (v integer, at date NOT NULL)",
+        "INSERT INTO unenforced_2022 VALUES (-2, '2022-05-01')",
+        "ALTER TABLE unenforced_2022 ADD CONSTRAINT unenforced_positive CHECK (v > 0) NOT VALID",
+        "ALTER TABLE unenforced ATTACH PARTITION unenforced_2022"
+            + " FOR VALUES FROM ('2022-01-01') TO ('2023-01-01')",
+        "CREATE TABLE unbound (id integer PRIMARY KEY, up integer)",
+        "INSERT INTO unbound VALUES (1, 2)",
+        "ALTER TABLE unbound ADD CONSTRAINT unbound_up FOREIGN KEY (up) REFERENCES unbound (id)"
+            + " NOT ENFORCED",
         // A circle of keys through a partitioned table, whose rows go in with its partition, after
         // those of the other table, which comes before the partition.
         "CREATE TABLE book (id integer, at date, entry_id integer, PRIMARY KEY (id, at))"
