@@ -385,6 +385,27 @@ class ScriptTest {
   }
 
   @Test
+  void explainTakesTheTimeLimitOfWhatItExplains() throws Exception {
+    for (var read : List.of(
+        "db.a.find().maxTimeMS(5)",
+        "db.a.aggregate([], { maxTimeMS: 5 })",
+        "db.a.countDocuments({}, { maxTimeMS: 5 })")) {
+      var explained = Script.Parsed.of(read).explained().request().command();
+      assertEquals(5, explained.get("maxTimeMS"), read);
+      assertEquals(5, ((Document) explained.get("explain")).get("maxTimeMS"), read);
+    }
+    assertEquals(5, Script.parse("db.a.find().maxTimeMS(5).explain()").command().get("maxTimeMS"));
+    assertFalse(Script.Parsed.of("db.a.find()").explained().request().command().has("maxTimeMS"));
+    // An explain's own limit stays, whatever that of what it explains.
+    var own = Script.Parsed.of(
+            "db.runCommand({ explain: { find: 'a', maxTimeMS: 60000 }, maxTimeMS: 100 })")
+        .explained()
+        .request()
+        .command();
+    assertEquals(100, own.get("maxTimeMS"));
+  }
+
+  @Test
   void explainRefusesWhatIsNoReadAndLeavesAnErrorAsItIs() {
     for (var other : List.of(
         "db.a.insertOne({ x: 1 })",
@@ -546,6 +567,43 @@ class ScriptTest {
     assertEquals("A statement cannot be nested more than 200 levels deep", e.getMessage());
     assertEquals(offset, e.offset());
     assertTrue(e.tooLarge());
+  }
+
+  /**
+   * A statement that only reads, as a read-only connection lets it through, whatever its reply's
+   * shape; one that may write does not, also where its reply is one document.
+   */
+  @Test
+  void aStatementReadsWhereItsCommandOnlyReadsWhateverItsReply() {
+    for (var read : List.of(
+        "db.big.countDocuments({ x: { $gt: 0 } })",
+        "db.big.estimatedDocumentCount()",
+        "db.big.distinct('x')",
+        "db.big.findOne({ x: 1 })",
+        "db.big.find({ x: 1 }).explain('executionStats')",
+        "db.runCommand({ count: 'big' })")) {
+      var parsed = Script.Parsed.of(read);
+      assertTrue(parsed.reads(), read);
+      assertFalse(parsed.readsCursor(), read);
+    }
+    // The Explain button's statement of a count reads too.
+    var explained = Script.Parsed.of("db.big.countDocuments({ x: { $gt: 0 } })").explained();
+    assertTrue(explained.reads(), explained.statement());
+    assertTrue(Script.Parsed.of("db.big.find({ x: 1 })").readsCursor());
+    for (var write : List.of(
+        "db.big.updateOne({ x: 1 }, { $set: { y: 2 } })",
+        "db.big.deleteMany({})",
+        "db.big.findOneAndUpdate({ x: 1 }, { $set: { y: 2 } })",
+        "db.runCommand({ insert: 'big', documents: [{ x: 1 }] })",
+        "db.big.aggregate([{ $match: {} }, { $out: 'copy' }])",
+        "db.big.aggregate([{ $merge: { into: 'copy' } }])",
+        "db.runCommand({ getMore: NumberLong(1), collection: 'big' })",
+        "use other",
+        "db.big.find({ x: { $gt: ")) {
+      var parsed = Script.Parsed.of(write);
+      assertFalse(parsed.reads(), write);
+      assertFalse(parsed.readsCursor(), write);
+    }
   }
 
   private static void assertWhere(int offset, String statement) {

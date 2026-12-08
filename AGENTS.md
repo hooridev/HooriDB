@@ -93,7 +93,8 @@ documentation on hover or
 Control+Q for a table's kind, schema, columns, foreign keys and indexes, a column's type, table and
 foreign key references, or a cached stored routine (looked up off the app's thread, which waits
 for what the tree lacks, read on the tree's connection, which an editor on another database of
-PostgreSQL opens ahead, and kept there, and given up as its tab closes), Control+B and Control+click on a table, column or routine name to
+PostgreSQL opens ahead, and kept there, and given up as its tab closes or its console goes to
+another database or connection), Control+B and Control+click on a table, column or routine name to
 open its table or routine in a tab (or the referenced table where the column is in one outgoing
 foreign key), Control+Alt+L to lay its SQL out, changing only white space, and completions of
 keywords, functions, stored routines (including procedures after `CALL`), dialect cast data types
@@ -180,9 +181,11 @@ Control+Shift+E, the find, aggregate that only reads, count or distinct at the c
 statistics, without its history or its gutter's outcome, and shows above the reply of any explain,
 as JSON, a line of its winning plan's stages, the indexes read, the keys and documents examined, the
 documents returned and the time, with a collection scan marked (core's `document.PlanSummary`,
-which reads the classic engine's plans, the slot-based engine's `queryPlan`, a sharded plan's and a
-pipeline's stages after its `$cursor` or `$geoNearCursor`, with what a `$lookup` reads), also on a
-read-only connection, marks where a statement goes wrong in its own markup layer with its message
+which reads the classic engine's plans, the slot-based engine's `queryPlan`, a sharded plan's, a
+pipeline's stages after its `$cursor` or `$geoNearCursor`, with what a `$lookup` reads and its time
+marked as estimated, and a sharded aggregate's shards and the stages that merge them, and says why a
+run stopped before its end), its time limit put on the explain too, where alone the server keeps
+it, also on a read-only connection, marks where a statement goes wrong in its own markup layer with its message
 after its line, puts run and last-outcome markers in the gutter on each statement's first line, lays
 its statements out with
 Control+Alt+L, changing only white space, completes collections, methods, context-scoped operators
@@ -953,7 +956,9 @@ start, not fixed in a review round after it:
   completions and quick documentation by `DocumentConsoleTest` on a made-up MongoDB server of
   `FakeServers`, which knows the catalog alone, Extended JSON by `ExtendedJsonTest`, and the
   summary of explain's replies by `PlanSummaryTest` from replies of MongoDB 4.4, 6.0 and 8.3 kept in
-  `core/src/test/resources/explain`. Without
+  `core/src/test/resources/explain`, and a router's of a sharded aggregate written after them, as no
+  test server is sharded; `DocumentRunServerTest` shows that the server keeps an explain to its own
+  time limit alone. Without
   Docker the tests against the real server are skipped; those without one run anyway.
 - The app's `ServersServerTest` runs its seam to servers, `Servers.SERVER` on a `Lane`, against
   core's `TestServer`, which comes with core's test-jar; the JDBC drivers for such tests are copied
