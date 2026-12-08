@@ -49,9 +49,22 @@ public final class Script {
           : Commands.every(request.command());
     }
 
+    /**
+     * Whether it only reads, as {@link Commands#reads} lets through whatever its reply's shape: a
+     * find, an aggregate without $out or $merge, a count, a distinct or an explain of one of them.
+     * Not a use, which switches the database, nor a getMore of one's own, which may go on with an
+     * aggregate that writes.
+     */
+    public boolean reads() {
+      return request != null
+          && request.command() != null
+          && !request.command().first().equals("getMore")
+          && request.reads();
+    }
+
     /** Whether it is a cursor that only reads, as find and aggregate without $out give. */
     public boolean readsCursor() {
-      return request != null && request.shape() == Shape.CURSOR && request.reads();
+      return reads() && request.shape() == Shape.CURSOR;
     }
 
     /** The database that it switches to with use, or null for any other statement. */
