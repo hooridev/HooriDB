@@ -684,13 +684,13 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       // The count failed, or the connection of its own, as one the server refused: the tab's
       // connection may be well, so the pages stay and paging goes on.
       toLast = false;
+      if (ending) {
+        endUnknown(s); // also where a count before was exact, and the table shrank since
+      }
       // A page that found the end meanwhile left nothing to count.
       countFailure = counted == Counted.EXACT
           ? null
           : Objects.requireNonNullElse(CatalogTree.words(live, detail(error)), "");
-      if (ending) {
-        endUnknown(s);
-      }
     }
   }
 

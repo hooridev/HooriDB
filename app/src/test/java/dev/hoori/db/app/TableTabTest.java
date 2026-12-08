@@ -1436,6 +1436,22 @@ class TableTabTest {
     assertTrue(status(paged).contains("\"1,000 rows\""), paged);
   }
 
+  /** A table counted before that shrank since says that the count to find its end failed. */
+  @Test
+  void aRefusedCountConnectionAfterTheTableShrankSaysSo() throws Exception {
+    servers.rows(BIG, 10_000, OptionalLong.of(10_000));
+    var app = shop();
+    c.run(app, table("big") + SETTLE + "press #cell-0-0\nadvance 1\nframe\nsnap counted\n");
+    assertTrue(status(c.tree("counted")).contains("\"10,000 rows\""), c.tree("counted"));
+    servers.rows(BIG, 5_000, OptionalLong.of(5_000));
+    servers.fail(
+        "open " + PG + "/shop", FakeServers.notConnected(ConnectionException.Failure.OTHER));
+    c.run(app, page("Last page") + SETTLE + SETTLE + "advance 1\nframe\nsnap shrank\n");
+    String tree = c.tree("shrank");
+    assertNull(tab(app).failure, tree);
+    assertTrue(status(tree).contains("\"Count failed · at least "), tree);
+  }
+
   /** In a narrow tab the status line keeps room for the count; the texts at its end give way. */
   @Test
   void aNarrowFooterKeepsRoomForTheCount() throws Exception {
