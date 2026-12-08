@@ -47,6 +47,9 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
   private static final String TYPE = "'pg_catalog.pg_type'::pg_catalog.regclass";
   private static final String ALTER = "ALTER TABLE ";
   private static final String ALTER_ONLY = "ALTER TABLE ONLY ";
+  private static final String LIKE_PARENT =
+      "CREATE TABLE %s (LIKE %s INCLUDING GENERATED INCLUDING STORAGE INCLUDING COMPRESSION,"
+          + " CONSTRAINT %s %s); ";
   private static final String ALTER_COLUMN = " ALTER COLUMN ";
   private static final String USING = " USING ";
 
@@ -327,8 +330,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
     return new Defining(sql, Mode.EDIT, known, Set.of(table), found, placement).table();
   }
 
-  /** A statement on a table's copy of a constraint, and that table. */
-  public record OnCopy(long relation, String statement) {}
+  /** A statement on a table's copy of a constraint, that table, and the constraint's name. */
+  public record OnCopy(long relation, String statement, String constraint) {}
 
   /**
    * A copy of a table's CHECK that is not enforced which a partition or child enforces: its table,
@@ -476,7 +479,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           var statement = rows.getString(3).equals("n")
               ? validatedNotNull(provider, of, rows.getString(5))
               : ALTER + of + " VALIDATE CONSTRAINT " + provider.quote(rows.getString(4));
-          return new OnCopy(rows.getLong(1), statement);
+          return new OnCopy(rows.getLong(1), statement, rows.getString(4));
         },
         table,
         table);
@@ -625,11 +628,7 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       }
       var constraints = constraints(relation.kind().equals("p") ? "" : "ONLY ");
       var statements = new ArrayList<String>();
-      var under = placement == null ? enforcedUnder() : List.<Under>of();
-      var inheriting = new ArrayList<>(parents);
-      under.forEach(parent -> inheriting.add(new Parent(0, parent.temporary())));
-      var create = created(relation, inheriting, lines, constraints.inline());
-      statements.add(under.isEmpty() ? create : "DO " + literal(createdUnder(create, under)));
+      statements.add(creating(relation, parents, lines, constraints.inline()));
       statements.addAll(serials);
       statements.addAll(overrides);
       if (relation.comment() != null) {
@@ -678,8 +677,8 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
       return statements;
     }
 
-    // A CHECK it enforces, valid, as inherited from tables that do not, which none of the tables
-    // the export creates declares: the parent that it is created under holds the CHECK already,
+    // A CHECK it enforces, valid, as inherited from tables that do not, of which a table that the
+    // export does not create declares one: the parent that it is created under holds the CHECK,
     // not enforced, which it would take. So it is created under one of the moment too, which
     // enforces it, and leaves it at once; that one has that parent's columns, which it inherits.
     // shortcut: a copy that is not valid stays not enforced, as the rows may break it; one of a
@@ -724,32 +723,38 @@ public final class PostgreSqlDefinitions extends DefinitionDialect {
           rows -> new Found(
               new Under(rows.getString(1), rows.getString(2), rows.getString(3), rows.getString(4)),
               rows.getLong(5)));
-      var declared = new HashSet<String>();
-      for (var each : found) {
-        if (isChosen(each.declaring())) {
-          declared.add(each.under().constraint());
-        }
-      }
+      // Where one of them is there already: those the export creates add theirs after the rows.
       var under = new ArrayList<Under>();
       for (var each : found) {
-        if (!declared.contains(each.under().constraint()) && !under.contains(each.under())) {
+        if (!isChosen(each.declaring()) && !under.contains(each.under())) {
           under.add(each.under());
         }
       }
       return under;
     }
 
-    // In a block, which runs whole or not at all, so that a table that has the name of a parent of
-    // the moment is neither inherited from nor dropped.
+    // The CREATE TABLE, under the parents of the moment that it needs, if any: in a block then,
+    // which runs whole or not at all, so that a table that has the name of one of them is neither
+    // inherited from nor dropped.
+    private String creating(
+        Relation relation, List<Parent> parents, List<String> lines, List<String> constraints)
+        throws QueryException {
+      var under = placement == null ? enforcedUnder() : List.<Under>of();
+      if (under.isEmpty()) {
+        return created(relation, parents, lines, constraints);
+      }
+      var inheriting = new ArrayList<>(parents);
+      under.forEach(parent -> inheriting.add(new Parent(0, parent.temporary())));
+      var create = created(relation, inheriting, lines, constraints);
+      return "DO " + literal(createdUnder(create, under));
+    }
+
     private String createdUnder(String create, List<Under> under) {
       var block = new StringBuilder("BEGIN ");
       for (var parent : under) {
-        block.append("CREATE TABLE %s (LIKE %s INCLUDING GENERATED, CONSTRAINT %s %s); "
-            .formatted(
-                parent.temporary(),
-                parent.parent(),
-                quote(parent.constraint()),
-                parent.definition()));
+        // As the parent's in all that the columns of two parents must agree in.
+        block.append(LIKE_PARENT.formatted(
+            parent.temporary(), parent.parent(), quote(parent.constraint()), parent.definition()));
       }
       block.append(create).append("; ");
       for (var parent : under) {

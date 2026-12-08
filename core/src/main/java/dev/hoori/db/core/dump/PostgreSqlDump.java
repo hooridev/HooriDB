@@ -225,18 +225,23 @@ public final class PostgreSqlDump extends DumpDialect {
         WHERE co.conrelid = pg_catalog.to_regclass(?) AND NOT co.convalidated
         AND co.contype IN ('c', 'f', 'n') AND co.conislocal
         ORDER BY co.conname""", rows -> new NotValid(rows.getString(1), rows.getString(2)), name);
+    var kept = new HashSet<String>();
     for (var check : checks) {
       if (check.definition().startsWith("CHECK ")
           && check.definition().endsWith(" NOT ENFORCED")
           && !dropped.contains(check.name())) {
+        kept.add(check.name());
         continue;
       }
       var constraint = provider.quote(check.name());
       before.add(ALTER + name + " DROP CONSTRAINT IF EXISTS " + constraint);
       after.add(ALTER + name + " ADD CONSTRAINT " + constraint + " " + check.definition());
     }
+    // The copies of one kept are as they were.
     for (var revalidation : PostgreSqlDefinitions.revalidations(sql, name)) {
-      after.add(revalidation.statement());
+      if (!kept.contains(revalidation.constraint())) {
+        after.add(revalidation.statement());
+      }
     }
     return new Around(before, after);
   }

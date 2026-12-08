@@ -261,6 +261,11 @@ class DumpServerTest {
           l -> l.item().name().startsWith("enforced_heir"));
       databases.run(Files.readString(parent));
       databases.run(Files.readString(children));
+      // Of the data alone, the parent's CHECK not enforced stays, and its children's copies too.
+      var data = folder.resolve("data.sql");
+      export(
+          databases, Dump.Content.DATA, options, data, l -> l.item().name().equals("lax_parent"));
+      assertFalse(Files.readString(data).contains("enforced_heir"), Files.readString(data));
       var facts = """
           SELECT c.relname, a.attname, a.attislocal, a.attinhcount, co.conname, co.conislocal,
             co.coninhcount, co.convalidated, pg_catalog.pg_get_constraintdef(co.oid)
