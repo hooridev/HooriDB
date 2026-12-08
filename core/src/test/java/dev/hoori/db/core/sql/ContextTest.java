@@ -255,6 +255,43 @@ class ContextTest {
             "orders", List.of(), List.of(ref(null, "orders", null)), false, true)),
         at("WITH orders AS (SELECT * FROM orders) SELECT o.| FROM orders o", POSTGRESQL)
             .virtuals());
+    // CTE names and a star's qualifier compare as the server compares them.
+    assertEquals(
+        List.of(ref(null, "orders", null)),
+        at(
+                "WITH \"Orders\" AS (SELECT 1 AS fake), x AS (SELECT * FROM orders)"
+                    + " SELECT x.| FROM x",
+                POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .wildcards());
+    assertEquals(
+        List.of("fake"),
+        at(
+                "WITH Orders AS (SELECT 1 AS fake), x AS (SELECT * FROM orders) SELECT x.| FROM x",
+                MYSQL)
+            .virtuals()
+            .getFirst()
+            .columns());
+    assertEquals(
+        List.of(ref(null, "orders", "a")),
+        at("WITH x AS (SELECT a.* FROM orders a, customers \"A\") SELECT x.| FROM x", POSTGRESQL)
+            .virtuals()
+            .getFirst()
+            .wildcards());
+    // A star twice over a CTE that does the same keeps each table once, not twice as many.
+    var chain = new StringBuilder("WITH c0 AS (SELECT * FROM orders)");
+    for (int i = 1; i <= 40; i++) {
+      chain
+          .append(", c")
+          .append(i)
+          .append(" AS (SELECT *, * FROM c")
+          .append(i - 1)
+          .append(')');
+    }
+    var last = at(chain + " SELECT c40.| FROM c40", POSTGRESQL).virtuals().getFirst();
+    assertEquals(List.of(ref(null, "orders", null)), last.wildcards());
+    assertEquals(false, last.ordered());
     // Only a UNION's first arm names its columns.
     assertEquals(
         List.of(new Context.Virtual("x", List.of(), List.of(ref(null, "a", null)), false, true)),

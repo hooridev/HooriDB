@@ -300,24 +300,27 @@ record SqlCompletion() implements Suggestions.Strategy {
     if (before == 0) {
       return false;
     }
-    char last = code.charAt(before - 1);
-    int start = before - 1; // of what the star follows
-    boolean follows;
-    if (last == ',') {
-      follows = true;
-    } else if (last == ')') {
-      start = unclosed(code, before - 1);
-      follows = start >= 0 && DISTINCT_ON.matcher(code.substring(0, start)).find();
-    } else {
-      while (start >= 0 && Character.isLetter(code.charAt(start))) {
-        start--;
+    // Where what the star follows starts: the comma, the parentheses of DISTINCT ON, the word.
+    int start = switch (code.charAt(before - 1)) {
+      case ',' -> before - 1;
+      case ')' -> unclosed(code, before - 1);
+      default -> {
+        int word = before;
+        while (word > 0 && Character.isLetter(code.charAt(word - 1))) {
+          word--;
+        }
+        yield word;
       }
-      start++;
-      var previous = code.substring(start, before);
-      follows = previous.equalsIgnoreCase("SELECT")
-          || previous.equalsIgnoreCase("DISTINCT")
-          || previous.equalsIgnoreCase("ALL");
-    }
+    };
+    var previous = code.substring(Math.max(start, 0), before);
+    boolean follows = switch (code.charAt(before - 1)) {
+      case ',' -> true;
+      case ')' -> start >= 0 && DISTINCT_ON.matcher(code.substring(0, start)).find();
+      default ->
+        previous.equalsIgnoreCase("SELECT")
+            || previous.equalsIgnoreCase("DISTINCT")
+            || previous.equalsIgnoreCase("ALL");
+    };
     int open = follows ? unclosed(code, start) : -1;
     return follows && (open < 0 || QUERY.matcher(code).region(open + 1, before).lookingAt());
   }

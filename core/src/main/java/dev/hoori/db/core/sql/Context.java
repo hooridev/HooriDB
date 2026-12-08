@@ -151,6 +151,7 @@ public record Context(
   private static final String UPDATE = "UPDATE";
   private static final String VALUES = "VALUES";
   private static final String USING = "USING";
+  private static final String NATURAL = "NATURAL";
   private static final String RETURNING = "RETURNING";
   // Words that start a clause, so they are not taken for an alias without AS, nor for a condition
   // after ON.
@@ -162,7 +163,7 @@ public record Context(
       "RIGHT",
       "FULL",
       "CROSS",
-      "NATURAL",
+      NATURAL,
       "OUTER",
       "ON",
       USING,
@@ -254,7 +255,7 @@ public record Context(
     int skip = path.isEmpty() && !typed.isEmpty() && asked(tokens, syntax, n, false) == Asked.JOIN
         ? cursor
         : -1;
-    var resolved = resolveScope(tokens, reserved, null, cursor, skip);
+    var resolved = resolveScope(tokens, syntax, null, cursor, skip);
     var clauseInfo = activeClause(tokens, resolved.scopeStart, resolved.scopeEnd, cursor);
     var aliases = aliasClause(clauseInfo.clause, syntax)
         ? selectAliases(tokens, resolved.scopeStart, resolved.scopeEnd, reserved)
@@ -415,7 +416,7 @@ public record Context(
   public static List<Reference> tables(String statement, Provider provider) {
     var syntax = provider.dialect().syntax();
     var tokens = tokens(statement, Statements.pieces(statement, provider), syntax);
-    var resolved = resolveScope(tokens, syntax.reservedWords(), null, -1, -1);
+    var resolved = resolveScope(tokens, syntax, null, -1, -1);
     return resolved.tables;
   }
 
@@ -443,8 +444,8 @@ public record Context(
       return Optional.empty();
     }
     var tableTokens = new HashSet<Integer>();
-    var reserved = provider.dialect().syntax().reservedWords();
-    var resolved = resolveScope(tokens, reserved, tableTokens, index, -1);
+    var syntax = provider.dialect().syntax();
+    var resolved = resolveScope(tokens, syntax, tableTokens, index, -1);
     var path = new ArrayList<String>();
     int left = index;
     while (left >= 2
@@ -482,9 +483,39 @@ public record Context(
       boolean joinOn) {}
 
   private static Resolved resolveScope(
-      List<Token> tokens, Set<String> reserved, Set<Integer> tableTokens, int cursor, int skip) {
+      List<Token> tokens, SyntaxDialect syntax, Set<Integer> tableTokens, int cursor, int skip) {
+    var ctes = new Ctes(List.of(), syntax.caseSensitiveNames());
     return resolveIn(
-        tokens, reserved, tableTokens, 0, tokens.size(), cursor, skip, List.of(), List.of());
+        tokens,
+        syntax.reservedWords(),
+        tableTokens,
+        0,
+        tokens.size(),
+        cursor,
+        skip,
+        List.of(),
+        ctes);
+  }
+
+  // The CTEs visible in a scope, the latest last, and whether their names tell case apart.
+  private record Ctes(List<Virtual> visible, boolean exact) {
+    Ctes with(List<Virtual> others) {
+      return new Ctes(others, exact);
+    }
+
+    // The CTE of the name that is the innermost and latest of those visible, or null.
+    Virtual latest(String name) {
+      for (var virtual : visible.reversed()) {
+        if (!virtual.derived() && same(virtual.name(), name)) {
+          return virtual;
+        }
+      }
+      return null;
+    }
+
+    boolean same(String a, String b) {
+      return exact ? a.equals(b) : a.equalsIgnoreCase(b);
+    }
   }
 
   private static Resolved resolveIn(
@@ -496,8 +527,8 @@ public record Context(
       int cursor,
       int skip,
       List<Reference> outerTables,
-      List<Virtual> outerVirtuals) {
-    var visibleVirtuals = new ArrayList<>(outerVirtuals);
+      Ctes outer) {
+    var visibleVirtuals = new ArrayList<>(outer.visible());
     int queryStart = start;
 
     // 1. Parse leading WITH [RECURSIVE] CTEs in this scope.
@@ -515,9 +546,9 @@ public record Context(
               cursor,
               skip,
               outerTables,
-              cteScope(tokens, reserved, visibleVirtuals, block.recursive, cte));
+              cteScope(tokens, reserved, outer.with(visibleVirtuals), block.recursive, cte));
         }
-        visibleVirtuals.add(toVirtual(tokens, cte, reserved, visibleVirtuals));
+        visibleVirtuals.add(toVirtual(tokens, cte, reserved, outer.with(visibleVirtuals)));
       }
       queryStart = Math.min(block.after, end);
     }
@@ -534,7 +565,15 @@ public record Context(
         var nextVirtuals = new ArrayList<>(visibleVirtuals);
         nextVirtuals.addAll(outerScan.derived);
         return resolveIn(
-            tokens, reserved, tableTokens, sub[0], sub[1], cursor, skip, nextOuter, nextVirtuals);
+            tokens,
+            reserved,
+            tableTokens,
+            sub[0],
+            sub[1],
+            cursor,
+            skip,
+            nextOuter,
+            outer.with(nextVirtuals));
       }
     }
 
@@ -561,17 +600,13 @@ public record Context(
 
   // What a CTE's body sees: the CTEs before it, and itself where they are recursive, with the
   // columns of its first arm.
-  private static List<Virtual> cteScope(
-      List<Token> tokens,
-      Set<String> reserved,
-      List<Virtual> before,
-      boolean recursive,
-      CteDef cte) {
-    var visible = new ArrayList<>(before);
+  private static Ctes cteScope(
+      List<Token> tokens, Set<String> reserved, Ctes before, boolean recursive, CteDef cte) {
+    var visible = new ArrayList<>(before.visible());
     if (recursive) {
       visible.add(toVirtual(tokens, cte, reserved, before));
     }
-    return visible;
+    return before.with(visible);
   }
 
   // The tables of the arm of a UNION, EXCEPT or INTERSECT that the cursor is in, else all.
@@ -672,7 +707,7 @@ public record Context(
   }
 
   private static Virtual toVirtual(
-      List<Token> tokens, CteDef cte, Set<String> reserved, List<Virtual> visible) {
+      List<Token> tokens, CteDef cte, Set<String> reserved, Ctes visible) {
     if (!cte.explicitColumns.isEmpty()) {
       return new Virtual(cte.name, cte.explicitColumns, List.of(), false, true);
     }
@@ -723,7 +758,7 @@ public record Context(
       int from,
       int to,
       Set<String> reserved,
-      List<Virtual> visible,
+      Ctes visible,
       boolean derived) {
     int start = from;
     var seen = visible;
@@ -745,7 +780,7 @@ public record Context(
     var inner =
         stars ? scan(tokens, reserved, null, start, end, -1, -1).tables : List.<Reference>of();
     var columns = new LinkedHashSet<String>();
-    var wildcards = new ArrayList<Reference>();
+    var wildcards = new LinkedHashSet<Reference>();
     boolean ordered = !stars || !mergesColumns(tokens, start, end);
     for (var item : items) {
       if (item.star()) {
@@ -758,19 +793,19 @@ public record Context(
   }
 
   // The CTEs that a body's own WITH adds to those visible, each seeing those before it.
-  private static List<Virtual> withCtes(
-      List<Token> tokens, Set<String> reserved, List<Virtual> visible, CteBlock block) {
-    var seen = new ArrayList<>(visible);
+  private static Ctes withCtes(
+      List<Token> tokens, Set<String> reserved, Ctes visible, CteBlock block) {
+    var seen = new ArrayList<>(visible.visible());
     for (var cte : block.ctes) {
-      seen.add(toVirtual(tokens, cte, reserved, seen));
+      seen.add(toVirtual(tokens, cte, reserved, visible.with(seen)));
     }
-    return seen;
+    return visible.with(seen);
   }
 
   // Whether a query from start to end joins with USING or NATURAL, whose columns a star gives once.
   private static boolean mergesColumns(List<Token> tokens, int start, int end) {
     for (int k = start; k < end; k++) {
-      if (word(tokens, k, USING) || word(tokens, k, "NATURAL")) {
+      if (word(tokens, k, USING) || word(tokens, k, NATURAL)) {
         return true;
       }
     }
@@ -796,41 +831,30 @@ public record Context(
   }
 
   // What a star takes of each table it covers, all of them for a bare one: the columns and
-  // references of a CTE of its name where one is visible, else the table. Whether the columns it
-  // adds keep their order, each once.
+  // references of a CTE of its name where one is visible, else the table. Whether what it adds
+  // keeps its order, each once.
   private static boolean starred(
       List<Reference> inner,
       String qualifier,
-      List<Virtual> visible,
+      Ctes visible,
       Set<String> columns,
-      List<Reference> wildcards) {
+      Set<Reference> wildcards) {
     boolean ordered = true;
     for (var ref : inner) {
       var named = ref.alias() != null ? ref.alias() : ref.name();
-      if (qualifier != null && !qualifier.equalsIgnoreCase(named)) {
+      if (qualifier != null && !visible.same(qualifier, named)) {
         continue;
       }
-      var cte = ref.schema() == null ? latest(visible, ref.name()) : null;
-      if (cte == null) {
-        wildcards.add(ref);
-      } else {
-        int before = columns.size();
-        columns.addAll(cte.columns());
-        ordered &= cte.ordered() && columns.size() == before + cte.columns().size();
-        wildcards.addAll(cte.wildcards());
-      }
+      var cte = ref.schema() == null ? visible.latest(ref.name()) : null;
+      var columnsOf = cte == null ? List.<String>of() : cte.columns();
+      var tables = cte == null ? List.of(ref) : cte.wildcards();
+      int before = columns.size() + wildcards.size();
+      columns.addAll(columnsOf);
+      wildcards.addAll(tables);
+      ordered &= (cte == null || cte.ordered())
+          && columns.size() + wildcards.size() == before + columnsOf.size() + tables.size();
     }
     return ordered;
-  }
-
-  // The CTE of the name that is the innermost and latest of those visible, or null.
-  private static Virtual latest(List<Virtual> visible, String name) {
-    for (var virtual : visible.reversed()) {
-      if (!virtual.derived() && virtual.name().equalsIgnoreCase(name)) {
-        return virtual;
-      }
-    }
-    return null;
   }
 
   // Where a SELECT's list starts after its word at i - 1: past DISTINCT [ON (…)] or ALL.
@@ -1243,7 +1267,7 @@ public record Context(
         || word(tokens, k, "FULL")) {
       k--;
     }
-    return !word(tokens, k, "NATURAL");
+    return !word(tokens, k, NATURAL);
   }
 
   private static boolean word(List<Token> tokens, int i, String upper) {
@@ -1444,7 +1468,10 @@ public record Context(
     int after = aliasAfter(tokens, reserved, close, end);
     if (after >= 0) {
       var alias = tokens.get(after - 1).identifier();
-      var virtual = extractVirtual(tokens, alias, j + 1, innerEnd, reserved, List.of(), true);
+      // shortcut: a derived table's body sees no CTEs and compares names ignoring case. Upgrade
+      // by passing the scope's CTEs through scan.
+      var virtual = extractVirtual(
+          tokens, alias, j + 1, innerEnd, reserved, new Ctes(List.of(), false), true);
       derived.add(virtual);
       found.add(new Reference(null, alias, null));
       spans.add(new Span(introducer, j, after, true));
