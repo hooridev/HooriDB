@@ -158,6 +158,146 @@ class TableTabForeignKeyTest {
   }
 
   @Test
+  void previewReadsOnlyOnRequestAndReturnsToTheSameCell() throws Exception {
+    var app = t.shop();
+    c.run(app, table("orders") + SETTLE + "press #cell-0-2\n" + SHOWN);
+    var tab = tabNamed(app, "orders");
+    assertFalse(servers.calls.contains("foreign keys " + ORDERS));
+    c.run(app, "key Q control\n" + SHOWN + SETTLE + "snap preview\n");
+    String preview = c.tree("preview");
+    assertTrue(line(preview, "role=listitem label=\"name\"").contains("value=\"Alice\""), preview);
+    assertTrue(
+        servers.calls.contains("read " + CUSTOMERS + " 0-2 WHERE \"id\" = 10"),
+        servers.calls.toString());
+    assertEquals(1, app.state().tables(null).size());
+    c.run(app, "key Escape\n" + SHOWN + "snap back\n");
+    assertFalse(c.tree("back").contains("#related-close"));
+    assertEquals(0, tab.selection.row());
+    assertEquals(2, tab.selection.column());
+    c.run(app, "key ArrowRight\n" + SHOWN);
+    assertEquals(3, tab.selection.column());
+    assertEquals(
+        1, servers.calls.stream().filter(x -> x.startsWith("read " + CUSTOMERS)).count());
+  }
+
+  @Test
+  void previewAndHeaderInfoFollowTheVisibleColumnWhenAnEarlierOneIsHidden() throws Exception {
+    var app = openOrders();
+    c.run(
+        app,
+        TableTabTest.header(1, "Hide column") + "press #cell-0-1\nkey ArrowUp alt\n" + SHOWN
+            + "snap header-info\n");
+    String header = c.tree("header-info");
+    assertTrue(header.contains("role=dialog label=\"customer_id integer\""), header);
+    c.run(
+        app,
+        "key Escape\n" + SHOWN + "key Q control\n" + SHOWN + SETTLE
+            + "snap customer-after-hide\npress #related-close\n" + SHOWN);
+    String customer = c.tree("customer-after-hide");
+    assertTrue(customer.contains("value=\"Alice\""), customer);
+    var tab = tabNamed(app, "orders");
+    assertEquals(1, tab.selection.column());
+    assertEquals(2, tab.layout.column(tab.selection.column()));
+  }
+
+  @Test
+  void closingWhileTheKeysLoadNeverStartsTheTargetRead() throws Exception {
+    var app = t.shop();
+    c.run(app, table("orders") + SETTLE);
+    var request = "foreign keys " + ORDERS;
+    var gate = servers.hold(request);
+    try {
+      c.run(app, "press #cell-0-2\nkey Q control\n" + SHOWN);
+      eventually(() -> servers.calls.contains(request));
+      c.run(app, "key Escape\n" + SHOWN);
+    } finally {
+      gate.countDown();
+    }
+    c.run(app, SETTLE + "snap after-keys\n");
+    assertFalse(c.tree("after-keys").contains("#related-close"));
+    assertFalse(servers.calls.stream().anyMatch(x -> x.startsWith("read " + CUSTOMERS)));
+  }
+
+  @Test
+  void aNarrowPreviewUsesTheGridSpaceAndRestoresKeyboardFocus() throws Exception {
+    var app = openOrders();
+    c.run(
+        app,
+        "size 640 400\nframe\npress #cell-0-2\nkey Q control\n" + SHOWN + SETTLE
+            + "snap narrow-preview\nkey Escape\n" + SHOWN
+            + "key ArrowDown\nframe\nsnap restored\n");
+    String preview = c.tree("narrow-preview");
+    assertTrue(preview.contains("value=\"Alice\""), preview);
+    assertFalse(preview.contains("#grid role=grid"), preview);
+    assertTrue(line(c.tree("restored"), "#grid role=grid").contains("focused"), c.tree("restored"));
+    assertEquals(1, tabNamed(app, "orders").selection.row());
+    assertEquals(2, tabNamed(app, "orders").selection.column());
+  }
+
+  @Test
+  void compositePreviewDraftsAQuotedJoinWithoutRunningIt() throws Exception {
+    var app = openOrders();
+    c.run(
+        app,
+        "press #cell-0-4\n" + SHOWN + "press #related-0-4\n" + SHOWN + SETTLE + "snap region\n");
+    String region = c.tree("region");
+    assertTrue(region.contains("value=\"Europe\""), region);
+    c.run(app, "press #related-join\n" + SHOWN + SETTLE);
+    var tab = tabNamed(app, "orders");
+    var console = app.state().consoles(tab.id).getFirst();
+    assertEquals("shop", console.database);
+    assertEquals("""
+        SELECT src.*, ref.*
+        FROM "public"."orders" AS src
+        JOIN "billing"."regions" AS ref
+          ON src."region_a" = ref."a"
+          AND src."region_b" = ref."b"
+        """.stripTrailing(), console.text);
+    assertTrue(console.outputs.isEmpty());
+    assertEquals(app.state().tabs.groupOf(tab), app.state().tabs.groupOf(console));
+  }
+
+  @Test
+  void nullAndAmbiguousKeysDoNotGuessATarget() throws Exception {
+    var app = openOrders();
+    c.run(app, "press #cell-1-2\nkey Q control\n" + SHOWN + SETTLE + "snap missing\n");
+    assertTrue(c.tree("missing").contains("complete, committed key"), c.tree("missing"));
+    c.run(
+        app,
+        "key Escape\n" + SHOWN + rightClick(0, 6)
+            + "press role=menuitem label=\"Preview related row\"\n" + SHOWN + SETTLE
+            + "snap choices\n");
+    String choices = c.tree("choices");
+    assertTrue(choices.contains("(dual_id) → customers(id)"), choices);
+    assertTrue(choices.contains("(dual_id) → partners(id)"), choices);
+    assertFalse(servers.calls.stream().anyMatch(x -> x.startsWith("read " + CUSTOMERS)));
+    c.run(
+        app,
+        "press role=button label=\"(dual_id) → customers(id)\"\n" + SHOWN + SETTLE
+            + "press #related-open\n" + SHOWN + SETTLE);
+    assertEquals("\"id\" = 20", tabNamed(app, "customers").filter.where());
+  }
+
+  @Test
+  void movingAwayFromAPendingPreviewDiscardsTheRead() throws Exception {
+    var app = openOrders();
+    String call = "read " + CUSTOMERS + " 0-2 WHERE \"id\" = 10";
+    var gate = servers.hold(call);
+    try {
+      c.run(app, "press #cell-0-2\nkey Q control\n" + SHOWN);
+      eventually(() -> servers.calls.contains(call));
+      c.run(app, "key ArrowDown\n" + SHOWN);
+    } finally {
+      gate.countDown();
+    }
+    c.run(app, SETTLE + "snap moved\n");
+    assertFalse(c.tree("moved").contains("#related-close"), c.tree("moved"));
+    assertEquals(1, tabNamed(app, "orders").selection.row());
+    assertEquals(
+        1, servers.calls.stream().filter(x -> x.startsWith("read " + CUSTOMERS)).count());
+  }
+
+  @Test
   void contextMenuShowsOutgoingAndIncomingKeysAndReadsMissingKeysOnDemand() throws Exception {
     // Open orders WITHOUT expanding it in the tree: opening the tab does not read foreign keys.
     var app = t.shop();

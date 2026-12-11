@@ -152,6 +152,32 @@ class ConsoleEditTest {
   }
 
   @Test
+  void chartPausesWhileItsRowsAreBeingEditedAndResumesOnRevert() throws Exception {
+    var app = openCustomers();
+    c.run(app, """
+        press #chart-toggle
+        frame
+        frame
+        snap before
+        press #cell-0-1
+        type "Alicia"
+        key Enter
+        frame
+        snap pending
+        press #revert-all
+        frame
+        press #revert-all
+        frame
+        snap reverted
+        """);
+    assertTrue(c.tree("before").contains("#chart-bars"));
+    assertTrue(c.tree("pending").contains("Finish editing"), c.tree("pending"));
+    assertFalse(c.tree("pending").contains("#chart-bars"));
+    assertTrue(c.tree("reverted").contains("#chart-bars"));
+    assertEquals(0, writeCount());
+  }
+
+  @Test
   void revertSelectionAndRevertAllSendNothing() throws Exception {
     var app = openCustomers();
     c.run(app, """

@@ -126,6 +126,10 @@ class TableTabEditTest {
         preview);
     assertTrue(preview.contains("WHERE \\\"id\\\" = 1;"), preview);
 
+    assertTrue(line(preview, "#preview-target").contains("shop-prod · shop"), preview);
+    assertTrue(preview.contains("id = 1 · name"), preview);
+    assertTrue(preview.contains("Changed from Alice to Alicia"), preview);
+
     // Cancel in DML Preview sends nothing and keeps the pending change.
     c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE + "snap cancelled\n");
     assertEquals(0, writeCount(), servers.calls.toString());
@@ -329,13 +333,14 @@ class TableTabEditTest {
         CUSTOMERS + " ORDER BY \"name\" DESC",
         List.of(List.of(3L, "Carol"), List.of(2L, "Bob"), List.of(1L, "Alice")));
     var app = openCustomers();
-    c.run(app, "press role=columnheader label=\"name\"\nframe\n" + SETTLE);
+    c.run(app, "press role=columnheader label=\"name text\"\nframe\n" + SETTLE);
     assertEquals("\"name\" ASC", t.tab(app).filter.order());
 
     // Stage a pending edit, then press the name header: Guard asks before discarding.
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
     int before = servers.calls.size();
-    c.run(app, "press role=columnheader label=\"name\"\nframe\n" + OPENED + "snap sort-asked\n");
+    c.run(
+        app, "press role=columnheader label=\"name text\"\nframe\n" + OPENED + "snap sort-asked\n");
     assertTrue(c.tree("sort-asked").contains("Discard 1 change?"), c.tree("sort-asked"));
 
     // Cancel keeps the edit, applied ORDER BY, and ascending sort arrow.
@@ -350,7 +355,7 @@ class TableTabEditTest {
     c.run(app, "press #commit-changes\nframe\n" + OPENED);
     assertTrue(t.tab(app).preview != null);
     assertThrows(
-        Exception.class, () -> c.run(app, "press role=columnheader label=\"name\"\nframe\n"));
+        Exception.class, () -> c.run(app, "press role=columnheader label=\"name text\"\nframe\n"));
     assertEquals("\"name\" ASC", t.tab(app).filter.order());
     assertEquals(1, t.tab(app).pendingChanges());
     assertEquals(before, servers.calls.size(), "A press under Preview must not read");
@@ -359,7 +364,7 @@ class TableTabEditTest {
     // Pressing the header again and choosing Discard applies the descending sort.
     c.run(
         app,
-        "press role=columnheader label=\"name\"\nframe\n"
+        "press role=columnheader label=\"name text\"\nframe\n"
             + OPENED
             + "press #answer-discard\nframe\n"
             + OPENED
@@ -1000,6 +1005,11 @@ class TableTabEditTest {
         preview.contains(
             "INSERT INTO \\\"public\\\".\\\"items\\\" (\\\"name\\\", \\\"note\\\") VALUES ('Dave', NULL);"),
         preview);
+
+    assertTrue(preview.contains("Changed from Alice to Alicia"), preview);
+    assertTrue(preview.contains("Removed: 2"), preview);
+    assertTrue(preview.contains("Inserted: Dave"), preview);
+    assertTrue(preview.contains("Inserted: NULL"), preview);
 
     // 5. Cancel sends nothing and keeps all 3 changes.
     c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE);

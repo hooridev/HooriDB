@@ -217,7 +217,12 @@ final class Frame {
                 ? null
                 : () -> SettingsWindow.open(s, SettingsWindow.Page.DRIVERS))
         .symbol(Symbol.CUBE));
-    return CommandPalette.palette(s.palette(group), commands, List.of(GoTo.source(s, group)));
+    var palette = s.palette(group);
+    return CommandPalette.palette(
+        palette,
+        commands,
+        List.of(GoTo.source(s, group)),
+        palette.text().isBlank() ? null : entry -> GoTo.preview(s, entry));
   }
 
   /** The tabs of a window, each with its content; the main window's empty one says what goes in. */

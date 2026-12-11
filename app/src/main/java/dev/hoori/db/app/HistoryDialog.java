@@ -7,6 +7,8 @@ import static com.rethinkj.ui.kit.Button.button;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
+import com.rethinkj.ui.Len;
+import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.DataGrid;
@@ -41,6 +43,8 @@ final class HistoryDialog {
   private List<HistoryEntry> shown = List.of();
   private List<HistoryEntry> of;
   private String found;
+  private HistoryEntry previewed;
+  private CodeEditor.State preview;
 
   /** The entries of the console's connection that hold the search, the newest first. */
   List<HistoryEntry> shown(State s, ConsoleTab console) {
@@ -77,6 +81,24 @@ final class HistoryDialog {
   private HistoryEntry chosen() {
     int row = selection.row();
     return selection.isEmpty() || row < 0 || row >= shown.size() ? null : shown.get(row);
+  }
+
+  /** Show the whole statement before insertion, starting at its first line on each selection. */
+  private El preview(State s, ConsoleTab console, App<State> app, float unit) {
+    var entry = chosen();
+    if (entry != previewed) {
+      previewed = entry;
+      preview = entry == null ? null : new CodeEditor.State().readOnly(true);
+    }
+    if (entry == null) {
+      return null;
+    }
+    var syntax = Syntax.of(s.profile(console.id).provider());
+    return CodeEditor.embedded(CodeEditor.codeEditor(app, entry.statement(), preview, syntax, null))
+        .key("history-preview")
+        .label("Statement preview")
+        .h(5 * unit)
+        .shrink(0);
   }
 
   /** Insert, Enter or a double press: the statement goes in at the caret, and the dialog closes. */
@@ -146,12 +168,20 @@ final class HistoryDialog {
           .label("Statements")
           .grow(1);
     }
+    // Leave room for the title, search, buttons and margins. Keep the preview in view.
+    var window = app.windows().of(app);
+    float height = (entries.isEmpty() ? 10 : 14) * unit;
+    if (window != null) {
+      height = Math.clamp(window.height() - 7 * unit, 8 * unit, height);
+    }
     El content = col()
+        .w(34 * unit)
         .gap(t.space().m())
         .child(TextField.searchField(search, "Search", v -> search = v)
             .key("history-search")
-            .w(34 * unit))
-        .child(Card.flush(list).w(34 * unit).h(10 * unit));
+            .wFull())
+        .child(Card.flush(list, preview(s, console, app, unit)).wFull().h(height));
+    content.style().maxWidth = Len.percent(1);
     Runnable close = () -> console.history = null;
     El insert = button(PRIMARY, "Insert", chosen() == null ? null : () -> insert(console, app))
         .key("history-insert");

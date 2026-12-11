@@ -2,8 +2,13 @@ package dev.hoori.db.app;
 
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.kit.DataGrid;
+import dev.hoori.db.core.catalog.Schema;
+import dev.hoori.db.core.catalog.Table;
+import dev.hoori.db.core.connection.UiState;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Which columns a grid of rows shows, in which order, and how many of them stay at its left, kept
@@ -18,6 +23,118 @@ final class GridLayout {
   // grid is built again: a column hidden since moves the selection only then.
   private int[] built = new int[0];
   private int[] places = new int[0]; // of each column among all, its place in built or -1
+
+  // Only table tabs have a stable identity across sessions. A query result owns its layout.
+  private Table table;
+  private UUID key;
+  private boolean customized;
+  private boolean restoredWidths;
+  private List<Integer> order = List.of();
+  private boolean changed;
+  private boolean opening;
+
+  void of(State s, TableTab tab, List<String> columns) {
+    if (tab.table.equals(table) && names.equals(columns)) {
+      return;
+    }
+    of(columns);
+    table = tab.table;
+    key = names.isEmpty() || names.size() > UiState.Grid.MAX_COLUMNS ? null : identity(tab);
+    customized = false;
+    restoredWidths = false;
+    changed = false;
+    layout.reset();
+    frozen = 0;
+    for (var grid : s.keeping.uiState().grids()) {
+      if (grid.key().equals(key) && grid.order().size() == names.size()) {
+        restore(tab, grid);
+        break;
+      }
+    }
+    order = layout.order();
+    opening = true;
+  }
+
+  // Include the ordered column names so a new shape can never hide or resize the wrong column.
+  private UUID identity(TableTab tab) {
+    var container = table.container();
+    String schema = container instanceof Schema x ? x.name() : "";
+    String path = String.join(
+        "\0",
+        tab.id.toString(),
+        container.database().name(),
+        schema,
+        table.kind().name(),
+        table.name(),
+        String.join("\0", names));
+    return UUID.nameUUIDFromBytes(path.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private void restore(TableTab tab, UiState.Grid grid) {
+    if (!grid.order().equals(layout.order())) {
+      grid.order().forEach(column -> layout.moveBefore(column, -1));
+    }
+    grid.hidden().forEach(layout::hide);
+    frozen = grid.frozen();
+    for (int c = 0; c < names.size(); c++) {
+      tab.widths[c] = grid.widths().get(c);
+    }
+    customized = true;
+    restoredWidths = grid.widths().stream().anyMatch(width -> width > 0);
+  }
+
+  boolean customized() {
+    return customized;
+  }
+
+  void reset(State s, TableTab tab) {
+    layout.reset();
+    order = layout.order();
+    opening = true;
+    frozen = 0;
+    customized = false;
+    restoredWidths = false;
+    changed = false;
+    Arrays.fill(tab.widths, -1f);
+    tab.fit.reset();
+    s.keeping.uiState(s.keeping.uiState().withoutGrid(key));
+  }
+
+  void apply(DataGrid.Options options, State s, TableTab tab) {
+    if (!restoredWidths) {
+      options.fitColumns(tab.fit);
+    }
+    options.onResize((c, w) -> {
+      tab.widths[c] = w;
+      // Only automatic fitting of the first loaded page must leave an untouched table alone.
+      changed |= restoredWidths || !tab.fit.isPending() || tab.pages.isEmpty() || tab.rows == 0;
+    });
+    int[] previous = built;
+    apply(options);
+    options.onFreeze(n -> {
+      frozen = n;
+      changed = true;
+    });
+    // The chooser may move even a hidden column. Check its order only while there are hidden ones
+    // or when the visible columns have changed.
+    boolean moved = !opening && !Arrays.equals(previous, built);
+    opening = false;
+    if (key == null || (!changed && !moved && built.length == names.size())) {
+      return;
+    }
+    var next = layout.order();
+    if (changed || moved || !next.equals(order)) {
+      order = next;
+      var hidden = order.stream().filter(layout::isHidden).toList();
+      var widths = java.util.stream.IntStream.range(0, names.size())
+          .mapToObj(c -> Math.min(tab.widths[c], 100_000f))
+          .toList();
+      var grid = new UiState.Grid(key, order, hidden, Math.min(frozen, built.length), widths);
+      s.keeping.uiState(s.keeping.uiState().withGrid(grid));
+      customized = true;
+      changed = false;
+    }
+  }
 
   /** Keeps the layout for columns of the same names, else shows them all, in order, none frozen. */
   void of(List<String> columns) {

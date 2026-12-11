@@ -221,7 +221,7 @@ class TableTabTest {
     // The tree has its columns: the grid shows them at once, its rows loading.
     c.run(app, open("orders") + SETTLE + table("orders") + "frame\nsnap loading\n");
     String loading = c.tree("loading");
-    assertTrue(line(loading, "#column-0").contains("label=\"id\""), loading);
+    assertTrue(line(loading, "#column-0").contains("label=\"id bigint\""), loading);
     assertTrue(cell(loading, 0, 0).contains("\"…\""), loading);
     assertTrue(line(loading, "label=\"Refresh\"").contains("busy"), loading);
     assertTrue(line(loading, "role=tab label=\"orders\"").contains("busy"), loading);
@@ -238,8 +238,8 @@ class TableTabTest {
     // The columns: their names, the server's types, the key and the kind's icon.
     String id = c.tree("opened").substring(opened.indexOf("#column-0"));
     assertTrue(id.substring(0, id.indexOf("#column-1")).contains("label=\"key\""), opened);
-    assertTrue(id.substring(0, id.indexOf("#column-1")).contains("\"bigint\""), opened);
-    assertTrue(opened.contains("\"timestamp with time zone\""), opened);
+    assertTrue(id.substring(0, id.indexOf("#column-1")).contains("label=\"id bigint\""), opened);
+    assertTrue(opened.contains("label=\"placed_at timestamp with time zone\""), opened);
     assertTrue(opened.contains("label=\"calendar_clock\""), opened);
     assertTrue(cell(opened, 0, 0).contains("\"1\""), opened);
     assertTrue(cell(opened, 1, 2).contains("\"2026-01-01 10:01:00+01\""), opened);
@@ -790,22 +790,103 @@ class TableTabTest {
   }
 
   @Test
+  void filtersCanFoldWhenEmptyAndStayAvailableForDraftsAndHeaderSorts() throws Exception {
+    var app = shop();
+    c.run(app, table("orders") + SETTLE + """
+        press role=button label="Hide filters"
+        frame
+        snap folded
+        press role=button label="Show filters"
+        frame
+        press #where
+        type "id > 1"
+        frame
+        snap draft
+        size 640 400
+        frame
+        snap stacked
+        """);
+    assertFalse(c.tree("folded").contains("#filter-bar"));
+    assertFalse(c.tree("draft").contains("Hide filters"));
+    var small = c.tree("stacked");
+    assertTrue(line(small, "#where").contains("id > 1"), small);
+    assertTrue(widthOf(small, "#where ") > 100, small);
+    c.run(
+        app,
+        "size 1280 800\nframe\n" + clause("WHERE", "") + SETTLE + """
+        press role=button label="Hide filters"
+        frame
+        press #column-0
+        frame
+        """ + SETTLE
+            + "snap sorted-again\n");
+    var sorted = c.tree("sorted-again");
+    assertTrue(line(sorted, "#order").contains("ASC"), sorted);
+    assertFalse(sorted.contains("Hide filters"));
+  }
+
+  @Test
+  void tableLayoutSurvivesRestartAndResetRestoresTheAutomaticFit() throws Exception {
+    servers.rows(ORDERS, 1000, OptionalLong.of(1000));
+    var app = shop();
+    c.run(app, table("orders") + SETTLE);
+    assertTrue(app.state().keeping.uiState().grids().isEmpty(), "auto fit alone saves nothing");
+    float fitted = tab(app).widths[0];
+    c.run(
+        app,
+        """
+        down #resize-0
+        move 550,170
+        up 550,170
+        frame
+        press #columns-button
+        frame
+        advance 1
+        frame
+        focus #show-3
+        key ArrowUp alt
+        frame
+        key Escape
+        frame
+        advance 1
+        frame
+        """ + header(1, "Hide column") + header(0, "Freeze up to here") + "advance 3\nframe\n"
+            + SETTLE);
+    var widths = tab(app).widths.clone();
+    assertTrue(widths[0] != fitted);
+    assertEquals(List.of(0, 3, 2), tab(app).layout.key());
+    assertEquals(1, app.state().keeping.uiState().grids().size());
+
+    var again = shop();
+    c.run(again, table("orders") + SETTLE + "size 1680 900\nframe\nsnap kept\n");
+    var tab = tab(again);
+    assertEquals(List.of(0, 3, 2), tab.layout.key());
+    assertEquals(1, tab.layout.frozen());
+    assertTrue(Arrays.equals(widths, tab.widths), Arrays.toString(tab.widths));
+    c.run(again, "press role=button label=\"Reset table layout\"\nframe\n" + SETTLE);
+    assertEquals(List.of(0, 1, 2, 3), tab.layout.key());
+    assertEquals(0, tab.layout.frozen());
+    assertTrue(tab.widths[0] != widths[0]);
+    assertTrue(again.state().keeping.uiState().grids().isEmpty());
+  }
+
+  @Test
   void hiddenAndFrozenColumnsStayAcrossPagesAndGoWhenTheColumnsChange() throws Exception {
     servers.rows(ORDERS, 1000, OptionalLong.of(1000));
     var app = shop();
-    // Narrow, so that the columns shown scroll sideways.
+    // Fit while wide, then narrow the tab so the remaining columns scroll sideways.
     c.run(
         app,
-        "size 800 760\nframe\n" + table("orders") + SETTLE + header(1, "Hide column")
-            + header(0, "Freeze up to here"));
+        table("orders") + SETTLE + header(1, "Hide column") + header(0, "Freeze up to here")
+            + "size 640 760\nframe\n" + SETTLE);
     var tab = tab(app);
     assertTrue(tab.layout.isHidden(1), "customer_id");
     assertEquals(1, tab.layout.frozen());
     c.run(app, page("Last page") + SETTLE + "frame\nsnap last\n");
     String last = c.tree("last");
     assertTrue(cell(last, 999, 0).contains("\"1000\""), last);
-    assertFalse(last.contains("label=\"customer_id\""), last);
-    assertTrue(line(last, "#column-2 ").contains("label=\"total\""), last);
+    assertFalse(last.contains("label=\"customer_id integer\""), last);
+    assertTrue(line(last, "#column-2 ").contains("label=\"total numeric(12,2)\""), last);
     c.run(app, "wheel #rows 400 0\nframe\nframe\nsnap scrolled\n");
     String scrolled = c.tree("scrolled");
     assertEquals(end(last, "#column-0 "), end(scrolled, "#column-0 "), scrolled);
@@ -834,7 +915,8 @@ class TableTabTest {
     c.run(app, REFRESH_FROM_MORE + SETTLE + "snap changed\n");
     assertEquals(0, tab.layout.frozen());
     assertEquals(3, tab.layout.shownCount());
-    assertTrue(line(c.tree("changed"), "#column-1 ").contains("label=\"placed_at\""));
+    assertTrue(line(c.tree("changed"), "#column-1 ")
+        .contains("label=\"placed_at timestamp with time zone\""));
   }
 
   @Test
@@ -847,8 +929,8 @@ class TableTabTest {
         PG, Provider.POSTGRESQL, "16.4", OUTLINE.replace("total: numeric(12,2)", "total: text"));
     c.run(app, scroll(600) + SETTLE + "snap retyped\n");
     String retyped = c.tree("retyped");
-    assertTrue(line(retyped, "#column-3").contains("label=\"total\""), retyped);
-    assertTrue(retyped.contains("text \"text\""), retyped);
+    assertTrue(line(retyped, "#column-3").contains("label=\"total text\""), retyped);
+    assertFalse(retyped.contains("label=\"total numeric(12,2)\""), retyped);
     assertTrue(cell(retyped, 600, 3).contains("\"total 601\""), retyped);
     // A column gone: the read fails, and the table is read anew.
     servers.serve(
@@ -2139,7 +2221,7 @@ class TableTabTest {
     // A header sort writes ORDER BY anew, which starts its history anew: its chips and arrows,
     // not Control+Z, take back what it applied.
     c.run(app, clause("ORDER BY", "id DESC") + """
-            press role=columnheader label="total"
+            press role=columnheader label="total numeric(12,2)"
             frame
             """ + SETTLE + """
             press role=textbox label="ORDER BY"
@@ -2153,9 +2235,9 @@ class TableTabTest {
     // off by its header.
     c.run(
         app,
-        "press role=columnheader label=\"total\"\nframe\n" + SETTLE
+        "press role=columnheader label=\"total numeric(12,2)\"\nframe\n" + SETTLE
             + clause("ORDER BY", "")
-            + "press role=columnheader label=\"total\"\nframe\n" + SETTLE + """
+            + "press role=columnheader label=\"total numeric(12,2)\"\nframe\n" + SETTLE + """
             press role=textbox label="ORDER BY"
             key Z control
             frame
@@ -2850,7 +2932,7 @@ class TableTabTest {
     c.run(app, "size 1600 760\nframe\n");
 
     // 1. First press sorts ascending and writes { total: 1 } into Sort.
-    c.run(app, "press role=columnheader label=\"total\"\nframe\n" + SETTLE + "snap asc\n");
+    c.run(app, "press role=columnheader label=\"total double\"\nframe\n" + SETTLE + "snap asc\n");
     String asc = c.tree("asc");
     assertTrue(line(asc, "#column-2").contains("sort=ascending"), asc);
     assertTrue(line(asc, "#order").contains("\"{ total: 1 }\""), asc);
@@ -2860,7 +2942,7 @@ class TableTabTest {
     c.run(
         app,
         clause("Filter", "{ customer: 'Ada' }")
-            + "press role=columnheader label=\"total\"\nframe\n"
+            + "press role=columnheader label=\"total double\"\nframe\n"
             + SETTLE
             + "snap desc\n");
     String desc = c.tree("desc");
@@ -2870,7 +2952,9 @@ class TableTabTest {
 
     // 3. Shift+press adds a secondary field, quoted by Shell.name where needed.
     c.run(
-        app, "press role=columnheader label=\"order name\" shift\nframe\n" + SETTLE + "snap two\n");
+        app,
+        "press role=columnheader label=\"order name string\" shift\nframe\n" + SETTLE
+            + "snap two\n");
     String two = c.tree("two");
     assertTrue(line(two, "#column-2").contains("sort=descending"), two);
     assertTrue(line(two, "#column-3").contains("sort=ascending"), two);
@@ -2884,9 +2968,9 @@ class TableTabTest {
     // 5. Fields holding '.' or starting with '$' cannot be sorted from the header.
     int before = servers.calls.size();
     c.run(app, """
-        press role=columnheader label="meta.tag"
+        press role=columnheader label="meta.tag string"
         frame
-        press role=columnheader label="$score"
+        press role=columnheader label="$score double"
         frame
         """ + SETTLE + "snap unsortable\n");
     assertEquals(before, servers.calls.size(), servers.calls.toString());
@@ -3116,7 +3200,9 @@ class TableTabTest {
     c.run(app, table("orders") + SETTLE);
 
     // 1. First press sorts ascending and writes the quoted column into ORDER BY.
-    c.run(app, "press role=columnheader label=\"total\"\nframe\n" + SETTLE + "snap asc\n");
+    c.run(
+        app,
+        "press role=columnheader label=\"total numeric(12,2)\"\nframe\n" + SETTLE + "snap asc\n");
     String asc = c.tree("asc");
     assertTrue(line(asc, "#column-3").contains("sort=ascending"), asc);
     assertTrue(line(asc, "#order").contains("\\\"total\\\" ASC"), asc);
@@ -3127,7 +3213,7 @@ class TableTabTest {
     c.run(
         app,
         clause("WHERE", "total > 999")
-            + "press role=columnheader label=\"total\"\nframe\n"
+            + "press role=columnheader label=\"total numeric(12,2)\"\nframe\n"
             + SETTLE
             + "snap desc\n");
     String desc = c.tree("desc");
@@ -3139,7 +3225,8 @@ class TableTabTest {
     // 3. Shift+press adds a secondary sort column.
     c.run(
         app,
-        "press role=columnheader label=\"customer_id\" shift\nframe\n" + SETTLE + "snap two\n");
+        "press role=columnheader label=\"customer_id integer\" shift\nframe\n" + SETTLE
+            + "snap two\n");
     String two = c.tree("two");
     assertTrue(line(two, "#column-3").contains("sort=descending"), two);
     assertTrue(line(two, "#column-1").contains("sort=ascending"), two);
@@ -3158,7 +3245,10 @@ class TableTabTest {
     String typed = c.tree("typed");
     assertFalse(typed.contains("sort="), typed);
     assertEquals("id DESC", tab(app).filter.order());
-    c.run(app, "press role=columnheader label=\"total\"\nframe\n" + SETTLE + "snap replaced\n");
+    c.run(
+        app,
+        "press role=columnheader label=\"total numeric(12,2)\"\nframe\n" + SETTLE
+            + "snap replaced\n");
     String replaced = c.tree("replaced");
     assertTrue(line(replaced, "#column-3").contains("sort=ascending"), replaced);
     assertEquals("total > 20", tab(app).filter.where());
@@ -3167,9 +3257,9 @@ class TableTabTest {
     // 6. Cycling a single column past descending clears ORDER BY and the arrow.
     c.run(
         app,
-        "press role=columnheader label=\"total\"\nframe\n"
+        "press role=columnheader label=\"total numeric(12,2)\"\nframe\n"
             + SETTLE
-            + "press role=columnheader label=\"total\"\nframe\n"
+            + "press role=columnheader label=\"total numeric(12,2)\"\nframe\n"
             + SETTLE
             + "snap unsorted\n");
     String unsorted = c.tree("unsorted");
@@ -3179,10 +3269,10 @@ class TableTabTest {
     // 7. While disconnected, headers keep no interactive sort handler and do nothing.
     c.run(
         app,
-        "press role=columnheader label=\"total\"\nframe\n"
+        "press role=columnheader label=\"total numeric(12,2)\"\nframe\n"
             + SETTLE
             + menu("shop-prod", "Disconnect")
-            + "press role=columnheader label=\"id\"\nframe\n"
+            + "press role=columnheader label=\"id bigint\"\nframe\n"
             + SETTLE
             + "snap disconnected\n");
     assertEquals("\"total\" ASC", tab(app).filter.order());
@@ -3196,9 +3286,9 @@ class TableTabTest {
     c.run(app, table("orders") + SETTLE);
     var held = servers.hold("read " + ORDERS + " 0-200 ORDER BY \"total\" ASC");
     c.run(app, """
-        press role=columnheader label="total"
+        press role=columnheader label="total numeric(12,2)"
         frame
-        press role=columnheader label="customer_id" shift
+        press role=columnheader label="customer_id integer" shift
         frame
         """);
     held.countDown();
@@ -3220,7 +3310,7 @@ class TableTabTest {
             + SETTLE
             + table("items")
             + SETTLE
-            + "press role=columnheader label=\"name\"\nframe\n"
+            + "press role=columnheader label=\"name varchar(200)\"\nframe\n"
             + SETTLE
             + "snap maria-sort\n");
     assertEquals("`name` ASC", tab(app).filter.order());
@@ -3240,8 +3330,8 @@ class TableTabTest {
     int before = servers.calls.size();
     c.run(
         app,
-        "press role=columnheader label=\"doc\"\nframe\n"
-            + "press role=columnheader label=\"shape\"\nframe\n"
+        "press role=columnheader label=\"doc jsonb\"\nframe\n"
+            + "press role=columnheader label=\"shape box\"\nframe\n"
             + SETTLE
             + "snap unsortable\n");
     String unsortable = c.tree("unsortable");
@@ -3261,7 +3351,7 @@ class TableTabTest {
             + "clipboard \"SELECT id, total FROM orders\"\nkey V control\nframe\n"
             + "key Enter control\nframe\n"
             + SETTLE
-            + "press role=columnheader label=\"id\"\nframe\n"
+            + "press role=columnheader label=\"id bigint\"\nframe\n"
             + "snap console-grid\n");
     assertFalse(c.tree("console-grid").contains("sort="), c.tree("console-grid"));
     assertFalse(c.tree("console-grid").contains("#filter-0"), c.tree("console-grid"));
@@ -3291,7 +3381,7 @@ class TableTabTest {
             + "snap no-match\n");
     String noMatch = c.tree("no-match");
     assertTrue(noMatch.contains(noRows), noMatch);
-    assertTrue(noMatch.contains("role=columnheader label=\"name\""), noMatch);
+    assertTrue(noMatch.contains("role=columnheader label=\"name text\""), noMatch);
 
     // The header's filter still opens and applies while no row shows.
     c.run(

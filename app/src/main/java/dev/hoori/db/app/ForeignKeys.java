@@ -1,15 +1,33 @@
 package dev.hoori.db.app;
 
+import static com.rethinkj.ui.El.col;
+import static com.rethinkj.ui.kit.Button.Variant.GHOST;
+import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
+import static com.rethinkj.ui.kit.Button.button;
+
+import com.rethinkj.ui.El;
+import com.rethinkj.ui.Key;
+import com.rethinkj.ui.kit.Button;
+import com.rethinkj.ui.kit.Callout;
+import com.rethinkj.ui.kit.Card;
+import com.rethinkj.ui.kit.DataGrid;
+import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
+import com.rethinkj.ui.kit.Properties;
+import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.Symbol;
+import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Toolbar;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.ForeignKey;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Missing;
+import dev.hoori.db.core.data.Page;
 import dev.hoori.db.core.data.Rows;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.StringJoiner;
 
 /**
  * Shared formatting, filtering and grid navigation for foreign keys in the catalog tree, quick
@@ -173,6 +191,17 @@ final class ForeignKeys {
     if (outgoing.isEmpty() && incoming.isEmpty()) {
       return List.of(refresh);
     }
+    return navigation(s, tab, gridRow, col, outgoing, incoming, refresh);
+  }
+
+  private static List<Menu.Item> navigation(
+      State s,
+      TableTab tab,
+      int gridRow,
+      int col,
+      List<ForeignKey> outgoing,
+      List<ForeignKey> incoming,
+      Menu.Item refresh) {
     var items = new ArrayList<Menu.Item>();
     if (outgoing.size() == 1) {
       var fk = outgoing.getFirst();
@@ -185,6 +214,11 @@ final class ForeignKeys {
               label(otherTable(tab.table, fk.referenced()), fk), action(s, tab, gridRow, fk, true)))
           .toList();
       items.add(Menu.submenu("Go to", children).icon(Symbol.ARROW_RIGHT));
+    }
+    if (!outgoing.isEmpty() && col >= 0) {
+      items.add(Menu.item(Preview.TITLE, tab.related.action(s, gridRow, col))
+          .icon(Symbol.LINK)
+          .shortcut(Key.CONTROL, "Q"));
     }
     if (!incoming.isEmpty()) {
       var children = incoming.stream()
@@ -215,6 +249,12 @@ final class ForeignKeys {
 
   /** What following the key from the row does, out to the referenced table or in from the other. */
   private static Runnable action(State s, TableTab tab, int gridRow, ForeignKey fk, boolean out) {
+    var where = where(s, tab, gridRow, fk, out);
+    return where == null ? null : () -> follow(s, tab, out ? fk.referenced() : fk.table(), where);
+  }
+
+  /** The same complete, committed key is required for a preview as for navigation. */
+  static String where(State s, TableTab tab, int gridRow, ForeignKey fk, boolean out) {
     var from = out ? fk.columns() : fk.referencedColumns();
     var to = out ? fk.referencedColumns() : fk.columns();
     var profile = s.profile(tab.id);
@@ -229,8 +269,7 @@ final class ForeignKeys {
       return null;
     }
     try {
-      var where = Rows.where(profile.provider(), to, values);
-      return () -> follow(s, tab, out ? fk.referenced() : fk.table(), where);
+      return Rows.where(profile.provider(), to, values);
     } catch (IllegalArgumentException _) {
       return null;
     }
@@ -259,7 +298,7 @@ final class ForeignKeys {
   }
 
   // The related table in the source's window, or where its tab is open.
-  private static void follow(State s, TableTab source, Table target, String where) {
+  static void follow(State s, TableTab source, Table target, String where) {
     var group = s.tabs.groupOf(source);
     s.openWhere(source.id, target, where, group == null ? s.tabs.main().active() : group);
   }
@@ -296,5 +335,326 @@ final class ForeignKeys {
       case SET_NULL -> "SET NULL";
       case SET_DEFAULT -> "SET DEFAULT";
     };
+  }
+
+  /** An explicit look through one foreign key. Moving the cursor never starts a read. */
+  static final class Preview {
+    static final String TITLE = "Preview related row";
+    private final TableTab tab;
+    private Split.Position split;
+    private int row = -1;
+    private int column;
+    private boolean focusGrid;
+    private boolean narrow;
+    private List<ForeignKey> choices;
+    private ForeignKey key;
+    private String where;
+    private Lane.Asked reading;
+    private Page page;
+    private String error;
+
+    Preview(TableTab tab) {
+      this.tab = tab;
+    }
+
+    private Runnable toggle(State s) {
+      return row >= 0
+          ? this::close
+          : action(s, tab.selection.row(), tab.layout.column(tab.selection.column()));
+    }
+
+    Toolbar.Item tool(State s) {
+      return Toolbar.button(Symbol.LINK, row >= 0 ? "Close related row" : TITLE, toggle(s))
+          .options(Button.options().shortcut(Key.CONTROL, "Q"));
+    }
+
+    DataGrid.Column column(State s, DataGrid.Column col, int index) {
+      if (!isOutgoingColumn(tab.columns.get(index), s.catalog.foreignKeys(tab.id, tab.table))) {
+        return col;
+      }
+      return col.actions(
+          Theme.CURRENT.get().size().control(),
+          r -> Button.icon(GHOST, Symbol.LINK, TITLE, action(s, r, index))
+              .key("related-" + r + "-" + index)
+              .keepFocus());
+    }
+
+    Runnable action(State s, int r, int c) {
+      if (r < 0
+          || r >= tab.gridRowCount()
+          || c < 0
+          || tab.selection.isEditing()
+          || !s.catalog.connected(tab.id)) {
+        return null;
+      }
+      int position = tab.positionOf(r);
+      if (position < 0 || !tab.loaded(position)) {
+        return null;
+      }
+      return () -> {
+        close();
+        tab.value.open = false;
+        row = r;
+        column = c;
+        if (tab.selection.row() != r || tab.selection.column() != tab.layout.place(c)) {
+          tab.selection.select(r, tab.layout.place(c));
+        }
+        if (s.catalog.foreignKeys(tab.id, tab.table) == null) {
+          tab.readForeignKeys(s);
+        } else {
+          keysReady(s);
+        }
+      };
+    }
+
+    private boolean current() {
+      return row >= 0
+          && row < tab.gridRowCount()
+          && row == tab.selection.row()
+          && column == tab.layout.column(tab.selection.column())
+          && !tab.value.open
+          && !tab.selection.isEditing();
+    }
+
+    void keysReady(State s) {
+      if (!current() || choices != null) {
+        return;
+      }
+      var keys = s.catalog.foreignKeys(tab.id, tab.table);
+      if (keys == null) {
+        close();
+        return;
+      }
+      choices = outgoing(tab.table, tab.columns.get(column).name(), keys);
+      if (choices.isEmpty()) {
+        choices = outgoing(tab.table, keys);
+      } else if (choices.size() == 1) {
+        var fk = choices.getFirst();
+        var clause = where(s, tab, row, fk, true);
+        if (clause != null) {
+          read(s, fk, clause);
+        }
+      }
+    }
+
+    private void read(State s, ForeignKey fk, String clause) {
+      var target = fk.referenced();
+      var lane = s.catalog.lane(s, tab.id, target);
+      if (lane == null) {
+        close();
+        return;
+      }
+      key = fk;
+      where = clause;
+      var live = s.catalog.live(tab.id);
+      // One extra row distinguishes a unique match from a non-unique reference without a count.
+      reading = lane.ask(
+          s.app,
+          "preview " + target.name(),
+          Lane.Priority.VIEW,
+          link -> link.read(target, link.columns(target), 0, 2, new Rows.Filter(clause, "")),
+          result -> {
+            reading = null;
+            page = result;
+          },
+          e -> {
+            reading = null;
+            var problem = TableTab.problem(e);
+            var detail = CatalogTree.words(live, TableTab.detail(e));
+            if (problem == TableTab.Problem.LOST || problem == TableTab.Problem.DISCARDED) {
+              s.catalog.lost(s, live, detail, problem == TableTab.Problem.DISCARDED);
+            } else {
+              failed(detail);
+            }
+          });
+    }
+
+    void failed(String detail) {
+      if (row >= 0) {
+        error = detail == null ? "Read failed" : detail;
+      }
+    }
+
+    void stop(List<Lane.Asked> gone) {
+      if (reading != null) {
+        gone.add(reading);
+        reading = null;
+      }
+      clear();
+    }
+
+    private void clear() {
+      row = -1;
+      choices = null;
+      key = null;
+      where = null;
+      page = null;
+      error = null;
+    }
+
+    private void close() {
+      if (reading != null) {
+        reading.cancel();
+        reading = null;
+      }
+      clear();
+      focusGrid = true;
+    }
+
+    El around(State s, El grid) {
+      if (tab.table.kind() != Table.Kind.TABLE) {
+        return grid;
+      }
+      if (row >= 0 && !valid(s)) {
+        close();
+        focusGrid = false;
+      }
+      float unit = Theme.CURRENT.get().size().control();
+      El view = row < 0 ? grid : withPanel(s, grid, unit);
+      if (focusGrid) {
+        (row >= 0 && narrow ? view : grid).takeFocus(new Object());
+        focusGrid = false;
+      }
+      return col()
+          .grow(1)
+          .minSize(0, 0)
+          .onResize((w, _) -> narrow = w < 20 * unit)
+          .onKey(k -> handle(s, k))
+          .child(view.grow(1));
+    }
+
+    private boolean valid(State s) {
+      if (!current() || !s.catalog.connected(tab.id)) {
+        return false;
+      }
+      if (choices != null && s.catalog.foreignKeys(tab.id, tab.table) == null) {
+        return false;
+      }
+      return key == null || where.equals(where(s, tab, row, key, true));
+    }
+
+    private El withPanel(State s, El grid, float unit) {
+      El details = panel(s);
+      if (narrow) {
+        return details.defaultFocus();
+      }
+      var first = Split.Position.second(14 * unit);
+      return Split.split(
+          Split.Direction.ROW,
+          split == null ? first : split,
+          first,
+          p -> split = p,
+          grid,
+          8 * unit,
+          details,
+          10 * unit);
+    }
+
+    private boolean handle(State s, Key k) {
+      if (row >= 0 && k.modifiers() == 0 && k.name().equals("Escape")) {
+        close();
+        return true;
+      }
+      if (k.modifiers() == Key.CONTROL && k.name().equalsIgnoreCase("Q")) {
+        var run = toggle(s);
+        if (run != null) {
+          run.run();
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private El panel(State s) {
+      var t = Theme.CURRENT.get();
+      String title = key == null ? "Related row" : otherTable(tab.table, key.referenced());
+      var body = col().gap(t.space().m()).padding(t.space().l());
+      if (key != null) {
+        body.child(
+            Label.label(Label.Variant.MUTED, mapping(tab.table, key, false)).wrapText());
+      }
+      if (error != null) {
+        body.child(Callout.callout(Callout.Kind.DANGER, "Cannot preview this row", error));
+      } else if (choices == null || reading != null) {
+        body.child(Skeletons.code("Reading related row"));
+      } else if (key == null) {
+        choose(s, body);
+      } else {
+        show(s, body);
+      }
+      return col()
+          .minSize(0, 0)
+          .child(Card.toolbar(title, null, Button.close(this::close).key("related-close")))
+          .child(body.scroll().scrollbars(t.scrollbars()).grow(1).minSize(0, 0));
+    }
+
+    private void choose(State s, El body) {
+      if (choices.isEmpty()) {
+        body.child(Label.label("This table has no outgoing foreign keys.").wrapText());
+        return;
+      }
+      boolean unavailable = false;
+      for (var fk : choices) {
+        var clause = where(s, tab, row, fk, true);
+        unavailable |= clause == null;
+        body.child(button(
+            SECONDARY,
+            mapping(tab.table, fk, false),
+            clause == null ? null : () -> read(s, fk, clause)));
+      }
+      if (unavailable) {
+        body.child(Label.label(
+                Label.Variant.MUTED,
+                "A preview needs a complete, committed key with no NULL values.")
+            .wrapText());
+      }
+    }
+
+    private void show(State s, El body) {
+      if (page.rows().isEmpty()) {
+        body.child(Label.label("No matching row."))
+            .child(Label.label(Label.Variant.MUTED, where).wrapText());
+      } else {
+        if (page.rows().size() > 1) {
+          body.child(Label.label(Label.Variant.MUTED, "First of multiple matches"));
+        }
+        var fields = new ArrayList<Properties.Property>();
+        var moments = Cells.Moments.of(s);
+        for (int i = 0; i < page.fields().size(); i++) {
+          Object value = page.rows().getFirst().get(i);
+          var name = page.fields().get(i).name();
+          String text = value == null ? "NULL" : Cells.text(value, moments);
+          fields.add(Properties.property(name, Cells.whole(value) ? text : text + "…"));
+        }
+        body.child(Properties.properties(fields, s.app.clipboard()));
+      }
+      body.child(button(
+              SECONDARY,
+              Symbol.ARROW_RIGHT,
+              "Open table",
+              () -> follow(s, tab, key.referenced(), where))
+          .key("related-open"));
+      body.child(button(GHOST, Symbol.CODE, "Draft JOIN", () -> draft(s)).key("related-join"));
+    }
+
+    private void draft(State s) {
+      var group = s.tabs.groupOf(tab);
+      var profile = s.profile(tab.id);
+      if (group != null && profile != null) {
+        s.openInConsole(
+            tab.id, group, tab.table.container().database().name(), join(profile.provider(), key));
+      }
+    }
+
+    /** A structural query only. The values of the row never enter console text. */
+    static String join(Provider provider, ForeignKey key) {
+      var on = new StringJoiner("\n  AND ");
+      for (int i = 0; i < key.columns().size(); i++) {
+        on.add("src." + provider.quote(key.columns().get(i)) + " = ref."
+            + provider.quote(key.referencedColumns().get(i)));
+      }
+      return "SELECT src.*, ref.*\nFROM " + Rows.qualified(provider, key.table()) + " AS src\nJOIN "
+          + Rows.qualified(provider, key.referenced()) + " AS ref\n  ON " + on;
+    }
   }
 }

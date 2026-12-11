@@ -9,6 +9,7 @@ import static com.rethinkj.ui.kit.Button.button;
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
+import com.rethinkj.ui.Len;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Badge;
@@ -21,9 +22,11 @@ import com.rethinkj.ui.kit.GridChanges;
 import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Progress;
+import com.rethinkj.ui.kit.Properties;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
+import com.rethinkj.ui.kit.ValueDiff;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
@@ -250,6 +253,82 @@ final class ResultEdits {
       this.rowsByKey = rowsByKey;
       this.applied = applied;
       this.structural = structural;
+    }
+
+    private static final int LIMIT = 4;
+
+    /** Keep the full SQL in view, even for a large paste. Follow its statement order. */
+    El differences(Cells.Moments moments) {
+      var items = new ArrayList<Properties.Property>();
+      var keys = Changes.keyColumns(changes.columns());
+      for (int i = 0; i < statements.size() && items.size() <= LIMIT; i++) {
+        var change = statements.get(i).change();
+        String number = "#" + (i + 1);
+        switch (change) {
+          case Change.Update update -> {
+            String name = number;
+            if (keys.size() == 1 && Changes.keyed(changes.columns())) {
+              int k = keys.getFirst();
+              name = column(k) + " = " + text(update.row().get(k), moments);
+            }
+            values(items, name, update.values(), update.row(), moments);
+          }
+          case Change.Insert insert -> values(items, number, insert.values(), null, moments);
+          case Change.Delete delete -> removed(items, number, keys, delete.row(), moments);
+        }
+      }
+      var list = Properties.properties(items.subList(0, Math.min(LIMIT, items.size())), null);
+      if (items.size() > LIMIT) {
+        list.child(
+            Label.label(Label.Variant.MUTED, "More changes in the SQL below").wrapText());
+      }
+      return list.key("preview-differences");
+    }
+
+    private void values(
+        List<Properties.Property> items,
+        String name,
+        Map<Integer, Object> values,
+        List<Object> before,
+        Cells.Moments moments) {
+      if (values.isEmpty()) {
+        items.add(Properties.property(name, ValueDiff.inserted("DEFAULT VALUES")));
+      }
+      for (var entry : values.entrySet()) {
+        if (items.size() > LIMIT) {
+          break;
+        }
+        int i = entry.getKey();
+        var after = text(entry.getValue(), moments);
+        var diff = before == null
+            ? ValueDiff.inserted(after)
+            : ValueDiff.changed(text(before.get(i), moments), after);
+        items.add(Properties.property(name + " · " + column(i), diff));
+      }
+    }
+
+    private void removed(
+        List<Properties.Property> items,
+        String number,
+        List<Integer> keys,
+        List<Object> row,
+        Cells.Moments moments) {
+      for (int i : keys) {
+        if (items.size() > LIMIT) {
+          break;
+        }
+        items.add(Properties.property(
+            number + " · " + column(i), ValueDiff.removed(text(row.get(i), moments))));
+      }
+    }
+
+    private String column(int i) {
+      return changes.columns().get(i).name();
+    }
+
+    private static String text(Object value, Cells.Moments moments) {
+      String shortText = Cells.cell(value, moments);
+      return value instanceof String s && Cells.shortened(s) ? shortText + "…" : shortText;
     }
   }
 
@@ -1152,8 +1231,16 @@ final class ResultEdits {
         // Statements are long and the editor does not wrap them.
         .w(2 * ConnectionDialog.width())
         .gap(t.space().m())
+        .child(Label.label(
+                Label.Variant.STRONG,
+                connectionName(s, host) + " · "
+                    + p.changes.table().container().database().name())
+            .key("preview-target")
+            .wrapText())
         .child(Label.label(summary).wrapText())
+        .child(p.differences(Cells.Moments.of(s)))
         .child(code.h(Math.min(10, Math.max(3, n + 1)) * t.size().control()).wFull());
+    content.style().maxWidth = Len.percent(1);
     El commit = button(PRIMARY, "Commit", () -> commitPreview(s, host)).key("preview-commit");
     El cancel =
         button(SECONDARY, ConsoleTab.CANCEL_BUTTON, () -> host.preview(null)).key("preview-cancel");

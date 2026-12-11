@@ -147,6 +147,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     final DataGrid.Fit fit = new DataGrid.Fit(); // once, in the first frame with rows
     final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.CELLS);
     final GridLayout layout = new GridLayout();
+    final ResultsArea.Chart chart = new ResultsArea.Chart();
     final DocumentPresentation.Summed summed = new DocumentPresentation.Summed();
     final DataGrid.Find find = new DataGrid.Find();
     // Of a server of documents, the documents of the rows, whole, and how they show.
@@ -371,6 +372,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   private final ResultsArea area = new ResultsArea(this);
   private final ConsoleView ui = new ConsoleView(this);
   Split.Position split = FIRST_SPLIT;
+  private boolean shortTab;
   private Lane lane; // the session, or null until it is needed
   // Tells the app what finishing something on the session did, from the thread that sees it.
   private Teller teller;
@@ -3457,6 +3459,15 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     El top = ui.toolbar(s);
     El line = ConnectionColors.line(s.color(id));
     El code = editor(s, app, language, provider, line != null);
+    El replies = area.view(s, app);
+    // A short console gives the chart the editor's space until it closes. Keep the user's split.
+    var content = col()
+        .grow(1)
+        .minSize(0, 0)
+        .onResize((_, h) -> shortTab = h < 13 * t.size().control());
+    if (shortTab && shown != null && shown.chart.open()) {
+      return content.child(replies);
+    }
     El panes = Split.split(
             Split.Direction.COLUMN,
             split,
@@ -3464,17 +3475,10 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
             p -> split = p,
             code,
             3 * t.size().control(),
-            area.view(s, app),
+            replies,
             4 * t.size().control())
         .grow(1);
-    return col()
-        .grow(1)
-        .minSize(0, 0)
-        .onKey(ui.keys(s))
-        .child(top)
-        .child(line)
-        .child(panes)
-        .child(ui.footer(s));
+    return content.onKey(ui.keys(s)).child(top).child(line).child(panes).child(ui.footer(s));
   }
 
   private El editor(
