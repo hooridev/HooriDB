@@ -184,10 +184,15 @@ class TableTabEditTest {
     assertEquals(List.of("b"), servers.rowsOf(LOGS).get(2));
 
     // Both of them changed: refused before the preview.
-    c.run(
-        app,
-        "press #cell-3-0\ntype \"d\"\nkey Enter\nframe\npress #commit-changes\nframe\n"
-            + "snap twice\n");
+    c.run(app, """
+        press #cell-3-0
+        type "d"
+        key Enter
+        frame
+        press #commit-changes
+        frame
+        snap twice
+        """);
     String twice = c.tree("twice");
     assertTrue(line(twice, "#write-problem").contains("Row shown twice"), twice);
     assertFalse(twice.contains("role=dialog label=\"DML Preview\""), twice);

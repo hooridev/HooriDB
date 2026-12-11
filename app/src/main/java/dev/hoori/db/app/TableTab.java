@@ -337,7 +337,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
           // Without a primary key a unique key may name a row, or else all its values.
           var indexes = sql && of.kind() == Table.Kind.TABLE && !Changes.keyed(read)
               ? indexes(link, of)
-              : List.<Index>of();
+              : Optional.of(List.<Index>of());
           var estimate = link.estimate(of, applied);
           long start = System.nanoTime();
           var page = link.read(of, read, from, from + PAGE, applied);
@@ -362,19 +362,24 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
 
   /**
    * What opening the table read in one call: its columns, its indexes where it has no primary key
-   * (null where they could not be read), the estimate, the page in view.
+   * (empty where they could not be read), the estimate, the page in view.
    */
   private record Opened(
-      List<Column> columns, List<Index> indexes, OptionalLong estimate, Page page, long took) {}
+      List<Column> columns,
+      Optional<List<Index>> indexes,
+      OptionalLong estimate,
+      Page page,
+      long took) {}
 
-  // The table's indexes; null where the server refused them or failed, which leaves it read-only.
-  private static List<Index> indexes(Servers.Link link, Table table) throws CatalogException {
+  // The table's indexes; empty where the server refused them or failed, which leaves it read-only.
+  private static Optional<List<Index>> indexes(Servers.Link link, Table table)
+      throws CatalogException {
     try {
-      return link.indexes(table);
+      return Optional.of(link.indexes(table));
     } catch (CatalogException e) {
       if (e.failure() == CatalogException.Failure.ACCESS_DENIED
           || e.failure() == CatalogException.Failure.OTHER) {
-        return null;
+        return Optional.empty();
       }
       throw e;
     }
@@ -396,9 +401,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     for (int c = 0; c < fields.size(); c++) {
       kinds.put(columns.get(c).name(), fields.get(c).kind());
     }
-    naming =
-        opened.indexes() == null ? null : Keys.naming(columns, opened.indexes()).orElse(null);
-    configureEdits(s, live, opened.indexes() != null);
+    naming = opened.indexes().flatMap(indexes -> Keys.naming(columns, indexes)).orElse(null);
+    configureEdits(s, live, opened.indexes().isPresent());
     var estimate = opened.estimate();
     if (!countedFirst) {
       // Without an estimate the place in view stands until its page says more.
