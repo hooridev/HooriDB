@@ -198,8 +198,8 @@ class ValuePanelTest {
             + "snap keyless\n");
     String keyless = t.c.tree("keyless");
     assertTrue(
-        keyless.contains("\"Cut short: the first 1024 characters of 5.0 kB; without a primary key"
-            + " the rest cannot be read\""),
+        keyless.contains("\"Cut short: the first 1024 characters of 5.0 kB; without a whole"
+            + " primary or unique key the rest cannot be read\""),
         keyless);
     assertTrue(editor(keyless).contains(" \"xxxxxxxx"), editor(keyless));
     assertTrue(t.servers.calls.stream().noneMatch(call -> call.startsWith("whole")));

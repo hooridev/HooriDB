@@ -14,6 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import dev.hoori.db.core.TestServer;
+import dev.hoori.db.core.catalog.Catalog;
+import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
@@ -31,6 +33,7 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TimeZone;
@@ -134,23 +137,45 @@ class ChangesServerTest {
     }
   }
 
+  // Without a key a row is named by all its values, NULL as well; where another row has the same,
+  // a change meets both and writes nothing.
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
-  void aTableWithoutPrimaryKeyCannotBeChanged(Provider provider) throws Exception {
+  void aTableWithoutPrimaryKeyNamesARowByAllItsValues(Provider provider) throws Exception {
     var name = unique("changes_keyless");
     var table = table(provider, name, Table.Kind.TABLE);
     try (var connection = open(provider)) {
       execute(
           connection,
           "CREATE TABLE " + qualified(provider, name) + " (id integer, v varchar(20))",
-          "INSERT INTO " + qualified(provider, name) + " VALUES (1, 'one')");
+          "INSERT INTO " + qualified(provider, name)
+              + " VALUES (1, 'one'), (1, 'one'), (2, NULL), (3, 'three')");
       try {
-        var columns = columns(connection, provider, table);
-        assertTrue(Changes.of(table, columns).isEmpty());
-        var row = Rows.read(connection, provider, table, columns, 0, 10).rows().getFirst();
-        var deletion = List.<Change>of(new Change.Delete(row));
-        assertThrows(IllegalArgumentException.class, () -> new Changes(table, columns, deletion));
-        assertEquals(List.of(row(1L, "one")), rows(provider, table));
+        var columns = naming(connection, provider, table);
+        assertTrue(columns.stream().allMatch(c -> c.keyPosition() == 0), columns::toString);
+        var read = Rows.read(connection, provider, table, columns, 0, 10).rows();
+        assertEquals(
+            List.of(row(1L, "one"), row(1L, "one"), row(2L, null), row(3L, "three")), read);
+        var none = Changes.of(table, columns).orElseThrow();
+
+        var twice = none.edit(read.get(0), 1, "changed");
+        assertEquals(
+            new Changes.Outcome.Missed(twice.changes().getFirst(), 2),
+            twice.write(connection, provider));
+        var deleted = none.delete(read.get(1)).delete(read.get(3));
+        assertEquals(
+            new Changes.Outcome.Missed(deleted.changes().getFirst(), 2),
+            deleted.write(connection, provider));
+        assertEquals(read, rows(provider, table));
+        assertLeftAsItWas(connection, provider);
+
+        var changes =
+            none.edit(read.get(2), 1, "two").delete(read.get(3)).insert(values(0, 4L, 1, null));
+        assertEquals(new Changes.Outcome.Committed(), changes.write(connection, provider));
+        assertEquals(
+            List.of(row(1L, "one"), row(1L, "one"), row(2L, "two"), row(4L, null)),
+            rows(provider, table));
+        assertLeftAsItWas(connection, provider);
       } finally {
         dropAfter(provider, "DROP TABLE " + qualified(provider, name));
       }
@@ -428,6 +453,18 @@ class ChangesServerTest {
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void whatWasReadIsWrittenBackAsItWas(Provider provider) throws Exception {
+    writtenBackAsItWas(provider, "PRIMARY KEY");
+  }
+
+  // A row named by a unique key of a column that is not null, or by all its values, of each type.
+  @ParameterizedTest
+  @MethodSource("dev.hoori.db.core.TestServer#sql")
+  void whatWasReadIsWrittenBackAsItWasWithoutAPrimaryKey(Provider provider) throws Exception {
+    writtenBackAsItWas(provider, "NOT NULL UNIQUE");
+    writtenBackAsItWas(provider, "");
+  }
+
+  private static void writtenBackAsItWas(Provider provider, String key) throws Exception {
     var types = types(provider);
     var pg = provider == Provider.POSTGRESQL;
     var schema = unique("changes_typed");
@@ -457,15 +494,16 @@ class ChangesServerTest {
       try {
         execute(
             connection,
-            "CREATE TABLE " + created + " (id integer PRIMARY KEY" + definitions + ")"
+            "CREATE TABLE " + created + " (id integer " + key + definitions + ")"
                 + (pg ? "" : " DEFAULT CHARSET utf8mb4"),
             "INSERT INTO " + created + " VALUES (1" + literals + ")",
             "INSERT INTO " + created + " (id) VALUES (2)");
         if (pg) {
           execute(connection, "RESET search_path");
         }
-        var columns = columns(connection, provider, table);
-        var read = Rows.read(connection, provider, table, columns, 0, 10).rows();
+        var columns = naming(connection, provider, table);
+        assertEquals(!key.isEmpty(), Changes.keyed(columns), columns::toString);
+        var read = byId(Rows.read(connection, provider, table, columns, 0, 10).rows());
         var first = read.getFirst();
         var changes = Changes.of(table, columns).orElseThrow();
         var copy = new TreeMap<Integer, Object>();
@@ -478,7 +516,8 @@ class ChangesServerTest {
         changes = changes.insert(copy);
         assertEquals(new Changes.Outcome.Committed(), changes.write(connection, provider));
 
-        var written = Rows.read(connection, provider, table, columns, 0, 10).rows();
+        var written =
+            byId(Rows.read(connection, provider, table, columns, 0, 10).rows());
         assertEquals(3, written.size());
         for (var i = 1; i < columns.size(); i++) {
           var label = types.get(i - 1).type() + " " + types.get(i - 1).literal();
@@ -868,6 +907,21 @@ class ChangesServerTest {
         dropAfter(provider, "DROP TABLE " + qualified);
       }
     }
+  }
+
+  // The table's columns as a row is named by them, from its indexes where it has no primary key.
+  private static List<Column> naming(Connection connection, Provider provider, Table table)
+      throws Exception {
+    return Keys.naming(
+            columns(connection, provider, table), Catalog.indexes(connection, provider, table))
+        .orElseThrow();
+  }
+
+  // Rows of a table without a primary key in the order of their first column's numbers.
+  private static List<List<Object>> byId(List<List<Object>> rows) {
+    return rows.stream()
+        .sorted(Comparator.comparingLong(row -> ((Number) row.getFirst()).longValue()))
+        .toList();
   }
 
   // The write connection has auto-commit on and no transaction open.

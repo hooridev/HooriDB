@@ -606,8 +606,11 @@ public final class Rows {
       List<Object> row,
       int column)
       throws QueryException {
-    var keyed = Changes.of(table, columns)
-        .orElseThrow(() -> new IllegalArgumentException(table.name() + " has no primary key"));
+    // A row named by all its values could not be by a value it holds in part.
+    if (!Changes.keyed(columns)) {
+      throw new IllegalArgumentException(table.name() + " has no primary key");
+    }
+    var keyed = new Changes(table, columns, List.of());
     Changes.requireRow(columns, row);
     requireConnectedTo(connection, provider, table);
     var dialect = provider.dialect().rows();
@@ -616,7 +619,7 @@ public final class Rows {
     // can name the other moment's row, as Changes.write refuses; check it if such keys show up.
     var sql = "SELECT " + provider.quote(columns.get(column).name()) + " FROM "
         + qualified(provider, table)
-        + keyed.where(provider, row, dialect.keyEquality(), Changes.parameters(dialect, values));
+        + keyed.where(provider, row, true, Changes.parameters(dialect, values));
     var texts = Journal.sql(
         provider,
         Purpose.ROWS,

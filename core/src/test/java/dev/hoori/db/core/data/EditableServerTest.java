@@ -309,7 +309,13 @@ class EditableServerTest {
             assertEquals(
                 List.of("id", "name"), columns.stream().map(Column::name).toList());
             assertTrue(columns.stream().allMatch(c -> c.keyPosition() == 0), columns::toString);
-            assertEquals(Optional.empty(), Changes.of(table, columns));
+            // A primary key the catalog lists keeps the rows unnamed. MariaDB lists no index to a
+            // user of column privileges alone, whose columns then name a row by all their values,
+            // each change still meeting one row alone.
+            boolean columnsAlone = grant.startsWith("GRANT DELETE");
+            assertEquals(
+                provider == Provider.MARIADB && columnsAlone,
+                Keys.naming(columns, Catalog.indexes(writer, provider, table)).isPresent());
             assertEquals(Optional.empty(), decide(console, writer, provider, sql, false));
             assertEquals(
                 Map.of("hidden_key", columns),

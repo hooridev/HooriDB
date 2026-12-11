@@ -116,7 +116,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
-import java.util.stream.IntStream;
 
 /**
  * Made-up servers, by host: what they hold is written as an outline, each call can be held at a
@@ -2507,11 +2506,8 @@ final class FakeServers implements Servers {
     // deletion names is not there once, Missed, and the rows as they were.
     // Where it is missed, the rows may be changed in part.
     private static Changes.Outcome applied(List<List<Object>> next, Changes changes) {
-      var keyCols = IntStream.range(0, changes.columns().size())
-          .filter(i -> changes.columns().get(i).keyPosition() > 0)
-          .boxed()
-          .sorted(Comparator.comparingInt(i -> changes.columns().get(i).keyPosition()))
-          .toList();
+      // The key's columns, or all of them where the table has none.
+      var keyCols = Changes.keyColumns(changes.columns());
       var ordered = new ArrayList<Change>();
       for (var kind : List.of(Change.Update.class, Change.Delete.class, Change.Insert.class)) {
         for (var change : changes.changes()) {

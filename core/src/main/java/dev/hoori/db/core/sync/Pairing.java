@@ -7,9 +7,9 @@ import dev.hoori.db.core.data.Change;
 import dev.hoori.db.core.data.Changes;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.KeyedRead;
+import dev.hoori.db.core.data.Keys;
 import dev.hoori.db.core.data.Kind;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -58,7 +58,7 @@ public record Pairing(
     boolean overriding) {
 
   /** What a primary key is called, as the user is told which key pairs the rows. */
-  public static final String PRIMARY_KEY = "primary key";
+  public static final String PRIMARY_KEY = Keys.PRIMARY_KEY;
 
   /** A column of the source and the column of the target it is compared with, by index. */
   public record Pair(int source, int target) {}
@@ -120,8 +120,8 @@ public record Pairing(
       targets.put(targetColumns.get(i).name(), i);
     }
     // A key of the target of the same columns, in any order, names each row as the source's does.
-    var theirs = keys(targetColumns, targetIndexes);
-    for (var mine : keys(sourceColumns, sourceIndexes).entrySet()) {
+    var theirs = Keys.of(targetColumns, targetIndexes);
+    for (var mine : Keys.of(sourceColumns, sourceIndexes).entrySet()) {
       var names = mine.getValue();
       var shared = theirs.values().stream()
           .anyMatch(other -> other.size() == names.size() && other.containsAll(names));
@@ -178,33 +178,6 @@ public record Pairing(
         List.of(),
         generated,
         overriding));
-  }
-
-  // The keys whose values name each row once: the primary key, then each unique key of columns
-  // that are not null and of every row, not partial, by name; each as the names of its columns in
-  // its order.
-  private static Map<String, List<String>> keys(List<Column> columns, List<Index> indexes) {
-    var keys = new LinkedHashMap<String, List<String>>();
-    var primary = columns.stream()
-        .filter(column -> column.keyPosition() > 0)
-        .sorted(Comparator.comparingInt(Column::keyPosition))
-        .map(Column::name)
-        .toList();
-    if (!primary.isEmpty()) {
-      keys.put(PRIMARY_KEY, primary);
-    }
-    var sorted = new TreeMap<String, List<String>>();
-    for (var index : indexes) {
-      boolean whole = !index.columns().isEmpty()
-          && index.columns().stream()
-              .allMatch(name -> columns.stream()
-                  .anyMatch(column -> column.name().equals(name) && !column.nullable()));
-      if (index.unique() && !index.primary() && !index.partial() && whole) {
-        sorted.put(index.name(), index.columns());
-      }
-    }
-    keys.putAll(sorted);
-    return keys;
   }
 
   private static int indexOf(List<Column> columns, String name) {
@@ -325,14 +298,9 @@ public record Pairing(
    * a unique key that pairs the rows names the target's row as well as its primary key does.
    */
   public List<Column> keyedTarget() {
-    var keyed = new ArrayList<Column>(targetColumns.size());
-    for (int i = 0; i < targetColumns.size(); i++) {
-      var column = targetColumns.get(i);
-      int position = targetKey().indexOf(i) + 1;
-      keyed.add(
-          new Column(column.table(), column.name(), column.type(), column.nullable(), position));
-    }
-    return keyed;
+    return Keys.keyed(
+        targetColumns,
+        targetKey().stream().map(i -> targetColumns.get(i).name()).toList());
   }
 
   /**

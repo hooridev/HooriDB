@@ -375,13 +375,16 @@ defaults, Claude Code global scope, and whether the start looks for an update. F
 search, modified-only filtering, back/forward history and grouped pages General, Appearance, Editor,
 TypeScript types, Databases, Import & export, Drivers, History & log and Agents, where every change
 applies at once, a changed row can be reset and each settings page has Restore defaults. A console's result of a SELECT on one table that core finds
-editable, and a SQL table's tab with a primary key, can be edited: changed cells are marked, a
+editable, and a SQL table's tab, can be edited: a row named by its primary key, else by the first
+unique key by name of `NOT NULL` columns, not partial, else, where the table has no primary key at
+all (one whose columns privileges hide keeps it read-only), by all its values, each compared
+exactly, whose exact copy makes a change meet two rows and write nothing; changed cells are marked, a
 table's tab also stages new rows (with empty cells taking their server `DEFAULT`, distinct from
 `NULL`) and rows marked for deletion until committed, Revert takes back the selection or all, and
 Commit… shows the UPDATEs, DELETEs and INSERTs in a DML Preview and writes them all or nothing on a
 connection of its own, after the console's question where its transaction may be open; a table's
 tab keeps edited and deleted rows across dropped pages, reads the table anew after an insert, a
-delete or a key change, and asks before Refresh or a changed WHERE or ORDER BY. A collection's tab
+delete or a key change, and after any commit where it has no primary key, and asks before Refresh or a changed WHERE or ORDER BY. A collection's tab
 on a writable connection edits, inserts, copies (without its `_id`) and deletes one document at a
 time, from any of its three views, in a dialog of the shell's notation with the console's colors,
 completion and error marks; it opens only a document whose text reads back as the same document,
@@ -800,7 +803,9 @@ start, not fixed in a review round after it:
   connection that only estimates use, and once more where a table's rows are counted other than at
   its opening, on the connection that only such counts use, and once more where a console's result
   is checked for editability or committed, on the writer connection (`editable <host> <sql>` and
-  `write <host>/<path>`), and on PostgreSQL once more where a console is on a database other than
+  `write <host>/<path>`, which names a row as core's `Changes` does, by all its values where the
+  columns have no key, and opening a table without a primary key reads its indexes, keyed
+  `indexes <host>/<path>`), and on PostgreSQL once more where a console is on a database other than
   the tree's first, on the tree's connection to it, which the console opens ahead for its quick
   documentation. Each fake connection keeps a
   transaction and auto-commit as the servers do: `BEGIN`, `COMMIT` and `ROLLBACK` are known

@@ -24,7 +24,6 @@ import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
-import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
@@ -34,6 +33,7 @@ import dev.hoori.db.core.data.Changes;
 import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.data.Editable;
 import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.data.Keys;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.data.Missing;
 import dev.hoori.db.core.data.Rows;
@@ -44,7 +44,6 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -56,7 +55,6 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 
 /**
  * Editing state of one grid ({@link ConsoleTab.Output} or {@link TableTab}): whether it is
@@ -73,7 +71,9 @@ final class ResultEdits {
       "Read-only: result needs one table with its primary key";
   static final String VIEW_READ_ONLY = "Read-only: views cannot be edited";
   static final String FOREIGN_TABLE_READ_ONLY = "Read-only: foreign tables cannot be edited";
-  static final String NO_PRIMARY_KEY = "Read-only: table has no primary key";
+  static final String HIDDEN_PRIMARY_KEY =
+      "Read-only: the columns of the table's primary key cannot be read";
+  static final String NO_COLUMNS = "Read-only: table has no columns";
   static final String NOT_CONNECTED = "Read-only: not connected";
   static final String CHECK_FAILED = "Read-only: could not check table";
   static final String COMMITTED_HINT =
@@ -81,8 +81,8 @@ final class ResultEdits {
   static final String TABLE_COMMITTED_HINT = "Committed — refresh for the server's values";
   static final String UNLOADED_PASTE = "Scroll to load all target rows before pasting or clearing";
   static final String UNLOADED_DELETE = "Scroll to load all target rows before deleting";
-  static final String UNKEYED_DELETE =
-      "Row cannot be deleted: primary key value is cut short or NULL";
+  private static final String UNKEYED_DELETE = "Row cannot be deleted: ";
+  static final String UNIQUE_KEY = "unique key";
   private static final String COMMIT_CHANGES = "Commit changes";
   static final String CONNECTION_CHANGED =
       "Read-only: the connection changed; run the statement again to edit";
@@ -197,6 +197,8 @@ final class ResultEdits {
   }
 
   Editable editable; // null while checking or when not editable
+  // What the key of the editable's columns is, as the user is told, where they have one.
+  String keyName = Keys.PRIMARY_KEY;
   String readOnlyReason; // why the whole grid is read-only; null for MongoDB or editable grids
   Lane.Asked checking; // the in-flight Editable.of call on the write lane, or null
   GridChanges changes; // non-null once editable != null
@@ -628,7 +630,7 @@ final class ResultEdits {
       return "Cell read-only: long value shown in part";
     }
     if (!Changes.names(edits.editable.columns(), t.tableRow(pos))) {
-      return "Row read-only: primary key value is cut short or NULL";
+      return "Row read-only: " + unnamed(edits);
     }
     return null;
   }
@@ -803,7 +805,7 @@ final class ResultEdits {
         if (key >= 0) {
           int pos = (int) key;
           if (!Changes.names(edits.editable.columns(), t.tableRow(pos))) {
-            edits.pasteRefused = UNKEYED_DELETE;
+            edits.pasteRefused = UNKEYED_DELETE + unnamed(edits);
             return;
           }
           positions.add(pos);
@@ -1017,7 +1019,7 @@ final class ResultEdits {
     var list = new ArrayList<Change>();
     var rowsByKey = new HashMap<List<Object>, List<Integer>>();
     var applied = new LinkedHashMap<Integer, Map<Integer, Object>>();
-    var keyCols = keyIndexes(editable.columns());
+    var keyCols = Changes.keyColumns(editable.columns());
     boolean structural = false;
     for (var gc : edits.changes.changes()) {
       switch (gc.kind()) {
@@ -1112,12 +1114,12 @@ final class ResultEdits {
     return new Preview(t, core, statements, rowsByKey, applied, structural);
   }
 
-  private static List<Integer> keyIndexes(List<Column> columns) {
-    return IntStream.range(0, columns.size())
-        .filter(i -> columns.get(i).keyPosition() > 0)
-        .boxed()
-        .sorted(Comparator.comparingInt(i -> columns.get(i).keyPosition()))
-        .toList();
+  // Why a row's values cannot name it: its key's are cut short or NULL, or without a key one is
+  // cut short.
+  private static String unnamed(ResultEdits edits) {
+    return Changes.keyed(edits.editable.columns())
+        ? edits.keyName + " value is cut short or NULL"
+        : "a value is cut short";
   }
 
   /** The DML Preview dialog while open in the host's window, or null. */
@@ -1239,9 +1241,7 @@ final class ResultEdits {
         host.say(s, "Committed");
       }
       case Changes.Outcome.Missed(var change, var rows) -> {
-        String why = rows == 0
-            ? "Row changed or was deleted on the server since it was read"
-            : "Primary key matched " + rows + " rows on the server";
+        String why = missed(edits, p.changes, rows);
         markMissed(t, p, change, why);
         edits.writeProblem = new ConsoleTab.Problem(
             "Changes not committed", why + ". Nothing was written; your changes are kept.");
@@ -1258,6 +1258,19 @@ final class ResultEdits {
         host.onLogged(ConsoleTab.Level.ERROR, "Commit to " + p.changes.table().name(), "Refused");
       }
     }
+  }
+
+  // Why a change met not exactly one row.
+  private static String missed(ResultEdits edits, Changes changes, long rows) {
+    if (rows == 0) {
+      return "Row changed or was deleted on the server since it was read";
+    }
+    if (!Changes.keyed(changes.columns())) {
+      return "The row's original values matched " + rows + " rows on the server";
+    }
+    var name = edits.keyName;
+    return Character.toUpperCase(name.charAt(0)) + name.substring(1) + " matched " + rows
+        + " rows on the server";
   }
 
   private static void markMissed(Target t, Preview p, Change change, String message) {
@@ -1277,7 +1290,7 @@ final class ResultEdits {
       }
     }
     var edits = t.edits();
-    var key = keyIndexes(p.changes.columns()).stream().map(row::get).toList();
+    var key = Changes.keyColumns(p.changes.columns()).stream().map(row::get).toList();
     var positions = p.rowsByKey.getOrDefault(key, List.of());
     int first = -1;
     for (int pos : positions) {

@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.StringJoiner;
 import java.util.TreeMap;
 import java.util.function.Function;
@@ -29,7 +30,8 @@ import java.util.stream.IntStream;
 /**
  * Changes of the rows of a table, collected until they are written: new values of cells, new
  * rows, and rows to delete. A change names its row by the values its primary key had when it was
- * read, so a table without one cannot be changed, which {@link #of} says.
+ * read, or, where none of the columns is in one, by the values of all of them, each compared
+ * exactly; {@link Keys#naming} says which columns name a table's rows.
  *
  * <p>Each change makes one {@link #statements statement}, an {@code UPDATE}, {@code INSERT} or
  * {@code DELETE} with its values as parameters, which names the table and its columns quoted as
@@ -37,7 +39,8 @@ import java.util.stream.IntStream;
  * nothing. Changes are a value: each step gives new ones, and the ones before stay as they were.
  *
  * @param columns all the table's columns, in their order, as {@link
- *     dev.hoori.db.core.catalog.Catalog#columns} read them, which give the primary key
+ *     dev.hoori.db.core.catalog.Catalog#columns} read them, which give the primary key, or as
+ *     {@link Keys#naming} gives them
  * @param changes the changes in the order they were made, one per row
  * @param overriding whether a new row's {@code INSERT} gives the columns that the server always
  *     generates an identity for the values given, as {@code OVERRIDING SYSTEM VALUE} does on
@@ -46,8 +49,7 @@ import java.util.stream.IntStream;
 public record Changes(Table table, List<Column> columns, List<Change> changes, boolean overriding) {
 
   /**
-   * @throws IllegalArgumentException if no column is in a primary key, a column is not the
-   *     table's, or a change does not fit the columns: a row with a value for another number of
+   * @throws IllegalArgumentException if there are no columns, a column is not the table's, or a change does not fit the columns: a row with a value for another number of
    *     columns, a column that is none of them, an update without values, a key without a value, an
    *     update of a column whose value in the row is {@link Missing#FIELD} or read only in part, or
    *     a value read only in part, a {@link Cut} or a {@link Binary#cut} one, which can neither be
@@ -57,8 +59,8 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
     columns = List.copyOf(columns);
     changes = List.copyOf(changes);
     Rows.requireColumnsOf(table, columns);
-    if (columns.stream().noneMatch(column -> column.keyPosition() > 0)) {
-      throw new IllegalArgumentException(table.name() + " has no primary key");
+    if (columns.isEmpty()) {
+      throw new IllegalArgumentException(table.name() + " has no columns");
     }
     for (var change : changes) {
       switch (change) {
@@ -81,15 +83,15 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
   }
 
   /**
-   * No changes yet of the rows of the table, which has the given columns; empty where none of them
-   * is in a primary key, without which a change cannot name its row.
+   * No changes yet of the rows of the table, which has the given columns; empty where it has none,
+   * which could not name a row.
    *
    * @throws IllegalArgumentException if a column is not the table's
    */
   public static Optional<Changes> of(Table table, List<Column> columns) {
-    return columns.stream().anyMatch(column -> column.keyPosition() > 0)
-        ? Optional.of(new Changes(table, columns, List.of()))
-        : Optional.empty();
+    return columns.isEmpty()
+        ? Optional.empty()
+        : Optional.of(new Changes(table, columns, List.of()));
   }
 
   /**
@@ -223,7 +225,8 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
    * {@code UPDATE} sets the columns given new values and a new row's {@code INSERT} the columns
    * given values, and one without any the first column to its default. An {@code UPDATE} and a
    * {@code DELETE} name their row by the values its primary key had when it was read, so that an
-   * update can give the key new values.
+   * update can give the key new values, or without a key by the values of all its columns, each
+   * compared as exactly as the check of {@link #write} compares a changed column.
    *
    * @throws IllegalArgumentException if a value is of no kind's type
    */
@@ -232,8 +235,8 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
     var statements = new ArrayList<Statement>();
     for (var change : ordered()) {
       var values = new ArrayList<Object>();
-      var sql = sql(provider, change, dialect.keyEquality(), parameters(dialect, values));
-      var preview = sql(provider, change, "=", dialect::literal);
+      var sql = sql(provider, change, true, parameters(dialect, values));
+      var preview = sql(provider, change, false, dialect::literal);
       statements.add(new Statement(change, sql, values, preview));
     }
     return statements;
@@ -259,7 +262,9 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
         dialect.literal(Rows.shown(binary)) + " /* cut, " + binary.length() + " bytes in all */";
       case null, default -> dialect.literal(value);
     };
-    return ordered().stream().map(change -> sql(provider, change, "=", literal)).toList();
+    return ordered().stream()
+        .map(change -> sql(provider, change, false, literal))
+        .toList();
   }
 
   /**
@@ -272,7 +277,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
   public List<String> script(Provider provider) {
     var dialect = provider.dialect().rows();
     return ordered().stream()
-        .map(change -> sql(provider, change, "=", dialect::scriptLiteral))
+        .map(change -> sql(provider, change, false, dialect::scriptLiteral))
         .toList();
   }
 
@@ -551,7 +556,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
   }
 
   // The statements that read each row an update or deletion names, in their order.
-  private List<Statement> checks(Provider provider, List<Statement> statements) {
+  List<Statement> checks(Provider provider, List<Statement> statements) {
     // Locked only where an update could move a row to a key that a later statement names, as
     // PostgreSQL grants a lock only with UPDATE privilege.
     var lock = statements.stream().anyMatch(s -> s.change() instanceof Change.Update);
@@ -617,17 +622,18 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
     return read;
   }
 
+  // The change's statement: its row named exactly, as it runs, or plainly, for people to read.
   private String sql(
-      Provider provider, Change change, String equal, Function<Object, String> value) {
+      Provider provider, Change change, boolean exact, Function<Object, String> value) {
     var table = Rows.qualified(provider, this.table);
     return switch (change) {
       case Change.Update(var row, var values) -> {
         var set = new StringJoiner(", ");
         values.forEach((column, v) ->
             set.add(name(provider, column) + " = " + value.apply(into(provider, column, v))));
-        yield "UPDATE " + table + " SET " + set + where(provider, row, equal, value);
+        yield "UPDATE " + table + " SET " + set + where(provider, row, exact, value);
       }
-      case Change.Delete(var row) -> "DELETE FROM " + table + where(provider, row, equal, value);
+      case Change.Delete(var row) -> "DELETE FROM " + table + where(provider, row, exact, value);
       case Change.Insert(var inserted)
       when inserted.isEmpty() ->
         "INSERT INTO " + table + " (" + name(provider, 0) + ") VALUES (DEFAULT)";
@@ -655,8 +661,9 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
     var dialect = provider.dialect().rows();
     var values = new ArrayList<Object>();
     var parameter = parameters(dialect, values);
-    var where = new StringBuilder(where(provider, row, dialect.keyEquality(), parameter));
-    for (var column : changed.keySet()) {
+    var where = new StringBuilder(where(provider, row, true, parameter));
+    // Without a key the row is named by all its values already.
+    for (var column : keyed(columns) ? changed.keySet() : Set.<Integer>of()) {
       where
           .append(" AND ")
           .append(dialect.unchanged(name(provider, column), row.get(column), parameter));
@@ -674,10 +681,22 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
     };
   }
 
-  String where(Provider provider, List<Object> row, String equal, Function<Object, String> value) {
+  // The condition that names the row: by its key's values, or by all its values where there is no
+  // key, which compare exactly as unchanged() does, NULL as well, or plainly for people to read.
+  String where(Provider provider, List<Object> row, boolean exact, Function<Object, String> value) {
+    var dialect = provider.dialect().rows();
+    boolean keyed = keyed(columns);
     var where = new StringJoiner(" AND ", " WHERE ", "");
-    for (var i : keys(columns)) {
-      where.add(name(provider, i) + " " + equal + " " + value.apply(row.get(i)));
+    for (var i : keyColumns(columns)) {
+      var name = name(provider, i);
+      var original = row.get(i);
+      if (keyed) {
+        where.add(name + " " + (exact ? dialect.keyEquality() : "=") + " " + value.apply(original));
+      } else if (exact) {
+        where.add(dialect.unchanged(name, original, value));
+      } else {
+        where.add(original == null ? name + " IS NULL" : name + " = " + value.apply(original));
+      }
     }
     return where.toString();
   }
@@ -691,7 +710,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
   }
 
   private List<Object> key(List<Object> row) {
-    return keys(columns).stream().map(row::get).map(Changes::instant).toList();
+    return keyColumns(columns).stream().map(row::get).map(Changes::instant).toList();
   }
 
   // A moment as its instant, whatever offset the server wrote it in; any other value as it is.
@@ -699,13 +718,24 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
     return value instanceof OffsetDateTime moment ? moment.toInstant() : value;
   }
 
-  // The indexes of the columns of the primary key, in its order.
-  private static List<Integer> keys(List<Column> columns) {
+  /**
+   * The indexes of the columns whose values name a row: those of the primary key, in its order, or
+   * all of them where none is in one.
+   */
+  public static List<Integer> keyColumns(List<Column> columns) {
+    if (!keyed(columns)) {
+      return IntStream.range(0, columns.size()).boxed().toList();
+    }
     return IntStream.range(0, columns.size())
         .filter(i -> columns.get(i).keyPosition() > 0)
         .boxed()
         .sorted(Comparator.comparingInt(i -> columns.get(i).keyPosition()))
         .toList();
+  }
+
+  /** Whether a column is in a primary key, by which a row is named rather than by all its values. */
+  public static boolean keyed(List<Column> columns) {
+    return columns.stream().anyMatch(column -> column.keyPosition() > 0);
   }
 
   static void requireRow(List<Column> columns, List<Object> row) {
@@ -719,15 +749,17 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
   }
 
   /**
-   * Whether the row, as it was read with the columns, can be named by its primary key: they have
-   * one, and none of its values in the row is NULL or read only in part.
+   * Whether the row, as it was read with the columns, can be named: by its primary key, none of
+   * whose values in the row is NULL or read only in part; or, where none of the columns is in one,
+   * by all its values, each read and whole, NULL as well.
    */
   public static boolean names(List<Column> columns, List<Object> row) {
-    var keys = keys(columns);
+    var keys = keyColumns(columns);
+    boolean keyed = keyed(columns);
     return !keys.isEmpty()
         && keys.stream()
             .allMatch(i -> i < row.size()
-                && row.get(i) != null
+                && (row.get(i) != null || !keyed)
                 && row.get(i) != Missing.FIELD
                 && whole(row.get(i)));
   }
