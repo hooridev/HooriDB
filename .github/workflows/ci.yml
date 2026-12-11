@@ -25,8 +25,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          # A pull request's merge commit and its base, its first parent, for the policy's diff.
-          fetch-depth: 2
+          # The whole history: the policy diffs a merge commit against its base, its first parent,
+          # and reads the commits of the pull request, its second.
+          fetch-depth: 0
       - run: .github/repo-policy.sh
       - uses: actions/setup-java@v5
         with:
