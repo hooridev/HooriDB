@@ -1,6 +1,7 @@
 package dev.hoori.db.core.data;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -89,14 +90,65 @@ class ChangesTest {
     assertEquals(List.of(), inserted.revert(0).changes());
   }
 
+  // Without a key a row is named by all its values, NULL as well, each read whole, compared as a
+  // check compares a changed column, in what runs, and plainly in what is shown.
   @Test
-  void aTableWithoutPrimaryKeyHasNoChanges() {
+  void aTableWithoutPrimaryKeyNamesARowByAllItsValues() {
     var keyless = COLUMNS.stream()
         .map(c -> new Column(c.table(), c.name(), c.type(), c.nullable(), 0))
         .toList();
-    assertTrue(Changes.of(TABLE, keyless).isEmpty());
-    var deletion = List.<Change>of(new Change.Delete(ROW));
-    assertThrows(IllegalArgumentException.class, () -> new Changes(TABLE, keyless, deletion));
+    var row = row(1L, "x", null, new BigDecimal("1.50"));
+    assertTrue(Changes.names(keyless, row));
+    assertFalse(Changes.names(keyless, row(1L, new Cut("x", OptionalLong.of(9)), null, null)));
+    assertFalse(Changes.names(keyless, row(1L, "x", Missing.FIELD, null)));
+    assertFalse(Changes.names(keyless, row(1L, "x", new Binary(new byte[] {1}, 2), null)));
+    assertFalse(Changes.names(COLUMNS, row(null, "x", null, null)));
+    assertTrue(Changes.of(TABLE, List.of()).isEmpty());
+
+    var changes = Changes.of(TABLE, keyless).orElseThrow().edit(row, 2, "new");
+    // The same row again is the same change, a moment by its instant as well.
+    assertEquals(1, changes.edit(row, 3, null).changes().size());
+    var all = " WHERE \"a\" OPERATOR(pg_catalog.=) ? AND pg_catalog.num_nulls(\"b\")"
+        + " OPERATOR(pg_catalog.=) 0 AND pg_catalog.concat(\"b\") COLLATE pg_catalog.\"C\""
+        + " OPERATOR(pg_catalog.=) ? AND pg_catalog.num_nulls(\"v\") OPERATOR(pg_catalog.=) 1"
+        + " AND \"n\" OPERATOR(pg_catalog.=) ?";
+    var statements = changes.delete(OTHER).statements(Provider.POSTGRESQL);
+    var update = statements.getFirst();
+    assertEquals("UPDATE \"public\".\"item\" SET \"v\" = ?" + all, update.sql());
+    assertEquals(Arrays.asList("new", 1L, "x", new BigDecimal("1.50")), update.values());
+    assertEquals(
+        "UPDATE \"public\".\"item\" SET \"v\" = 'new' WHERE \"a\" = 1 AND \"b\" = 'x'"
+            + " AND \"v\" IS NULL AND \"n\" = 1.50",
+        update.preview());
+    assertEquals(
+        "DELETE FROM \"public\".\"item\" WHERE \"a\" = 2 AND \"b\" = 'y' AND \"v\" = 'kept'"
+            + " AND \"n\" IS NULL",
+        changes.delete(OTHER).script(Provider.POSTGRESQL).getLast());
+    // The check reads the row by the same condition, without repeating the column it changes.
+    var checks = changes.checks(Provider.POSTGRESQL, statements);
+    assertEquals(
+        "SELECT 1 FROM \"public\".\"item\"" + all + " LIMIT 2 FOR UPDATE",
+        checks.getFirst().sql());
+    assertEquals(update.values().subList(1, 4), checks.getFirst().values());
+    assertEquals(
+        "DELETE FROM `hoori`.`item` WHERE `a` = ? AND CAST(CONVERT(`b` USING utf8mb4) AS BINARY)"
+            + " = CAST(? AS BINARY) AND CAST(CONVERT(`v` USING utf8mb4) AS BINARY) ="
+            + " CAST(? AS BINARY) AND `n` IS NULL",
+        new Changes(
+                new Table(new Database("hoori", false), "item", Table.Kind.TABLE),
+                keyless.stream()
+                    .map(c -> new Column(
+                        new Table(new Database("hoori", false), "item", Table.Kind.TABLE),
+                        c.name(),
+                        c.type(),
+                        c.nullable(),
+                        0))
+                    .toList(),
+                List.of(new Change.Delete(OTHER)))
+            .statements(Provider.MARIADB)
+            .getFirst()
+            .sql());
+    assertThrows(IllegalArgumentException.class, () -> new Changes(TABLE, List.of(), List.of()));
   }
 
   @Test

@@ -39,6 +39,7 @@ class TableTabEditTest {
 
   private static final String CUSTOMERS = PG + "/shop.public.customers";
   private static final String ITEMS = PG + "/shop.public.items";
+  private static final String LOGS = PG + "/shop.public.logs";
   private static final String WRITE_CUSTOMERS = "write " + CUSTOMERS;
   private static final String WRITE_BIG = "write " + BIG;
 
@@ -58,6 +59,9 @@ class TableTabEditTest {
     String outline = TableTabTest.OUTLINE.replace("    logs\n      name: text\n", """
             logs
               name: text
+            secret
+              name: text
+              #secret_pkey (id) primary
             items
               *id: integer
               name: text
@@ -149,6 +153,51 @@ class TableTabEditTest {
             + "snap refreshed\n");
     assertFalse(c.tree("refreshed").contains("role=dialog"), c.tree("refreshed"));
     assertTrue(cell(c.tree("refreshed"), 0, 1).contains("\"Alicia\""), c.tree("refreshed"));
+  }
+
+  @Test
+  void aTableWithoutAKeyNamesARowByAllItsValues() throws Exception {
+    servers.values(
+        LOGS,
+        Arrays.asList(List.of("a"), Arrays.asList((Object) null), List.of("b"), List.of("b")));
+    var app = t.shop();
+    c.run(app, table("logs") + SETTLE);
+    c.run(
+        app,
+        "press #cell-0-0\ntype \"z\"\nkey Enter\nframe\npress #cell-1-0\ntype \"n\"\nkey Enter\n"
+            + "frame\npress #commit-changes\nframe\n" + OPENED + "snap preview\n");
+    String preview = c.tree("preview");
+    assertTrue(preview.contains("WHERE \\\"name\\\" = 'a';"), preview);
+    assertTrue(preview.contains("WHERE \\\"name\\\" IS NULL;"), preview);
+    c.run(app, "press #preview-commit\nframe\n" + OPENED + SETTLE);
+    assertEquals(
+        Arrays.asList(List.of("z"), List.of("n"), List.of("b"), List.of("b")),
+        servers.rowsOf(LOGS));
+
+    // One of two equal rows: the commit meets both, and writes nothing.
+    c.run(
+        app,
+        "press #cell-2-0\ntype \"c\"\nkey Enter\nframe\npress #commit-changes\nframe\n" + OPENED
+            + "press #preview-commit\nframe\n" + OPENED + SETTLE + "snap missed\n");
+    String missed = c.tree("missed");
+    assertTrue(
+        missed.contains("The row's original values matched more than one row on the server."),
+        missed);
+    assertEquals(List.of("b"), servers.rowsOf(LOGS).get(2));
+
+    // Both of them changed: refused before the preview.
+    c.run(app, """
+        press #cell-3-0
+        type "d"
+        key Enter
+        frame
+        press #commit-changes
+        frame
+        snap twice
+        """);
+    String twice = c.tree("twice");
+    assertTrue(line(twice, "#write-problem").contains("Identical rows"), twice);
+    assertFalse(twice.contains("role=dialog label=\"DML Preview\""), twice);
   }
 
   @Test
@@ -660,10 +709,10 @@ class TableTabEditTest {
     assertTrue(line(view, "#edit-status").contains(ResultEdits.VIEW_READ_ONLY), view);
     assertFalse(view.contains("#commit-changes"), view);
 
-    // 2. Table without primary key.
-    c.run(app, table("logs") + SETTLE + "snap readonly-no-pk\n");
+    // 2. Table whose primary key's columns cannot be read.
+    c.run(app, table("secret") + SETTLE + "snap readonly-no-pk\n");
     String noPk = c.tree("readonly-no-pk");
-    assertTrue(line(noPk, "#edit-status").contains(ResultEdits.NO_PRIMARY_KEY), noPk);
+    assertTrue(line(noPk, "#edit-status").contains(ResultEdits.HIDDEN_PRIMARY_KEY), noPk);
     assertFalse(noPk.contains("#commit-changes"), noPk);
 
     // 3. Per-cell read-only reasons: cut value and binary value in an editable table.

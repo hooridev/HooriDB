@@ -33,6 +33,7 @@ import com.rethinkj.ui.kit.Toolbar;
 import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
+import dev.hoori.db.core.catalog.Index;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
@@ -44,6 +45,7 @@ import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.data.Editable;
 import dev.hoori.db.core.data.Export;
 import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.data.Keys;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.data.Page;
 import dev.hoori.db.core.data.Rows;
@@ -142,6 +144,9 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   final UUID id;
   Table table; // its kind may change, as a table replaced by a view of its name
   List<Column> columns; // as the catalog read them; null until then
+  // The columns as a row is named by them, Keys.naming: null where it cannot be, or the table's
+  // indexes could not be read.
+  private List<Column> naming;
   float[] widths; // of the columns, which the user may change
   // Fits the columns once they show rows, and again when their names change.
   final DataGrid.Fit fit = new DataGrid.Fit();
@@ -319,19 +324,15 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     boolean recount = anew && counted == Counted.EXACT; // a refresh counts again what was counted
     var of = table;
     var applied = filter;
+    var profile = s.profile(id);
+    boolean sql = profile != null && Language.of(profile.provider()) instanceof Language.Sql;
     // The page in view: of the grid, or of the documents JSON and Tree show.
     long from = presentation.isGrid() ? (long) first / PAGE * PAGE : presentation.page() * PAGE;
     opening = lane.ask(
         s.app,
         "open " + table.name(),
         Lane.Priority.VIEW,
-        link -> {
-          var read = known != null ? known : link.columns(of);
-          var estimate = link.estimate(of, applied);
-          long start = System.nanoTime();
-          var page = link.read(of, read, from, from + PAGE, applied);
-          return new Opened(read, estimate, page, System.nanoTime() - start);
-        },
+        link -> readOpened(link, of, known, sql, applied, from),
         opened -> opened(s, from, recount, live, opened),
         error -> {
           opening = null;
@@ -349,8 +350,54 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
   }
 
-  /** What opening the table read in one call: its columns, the estimate, the page in view. */
-  private record Opened(List<Column> columns, OptionalLong estimate, Page page, long took) {}
+  /**
+   * What opening the table read in one call: its columns, its indexes where it has no primary key
+   * (empty where they could not be read), the estimate, the page in view.
+   */
+  private record Opened(
+      List<Column> columns,
+      Optional<List<Index>> indexes,
+      OptionalLong estimate,
+      Page page,
+      long took) {}
+
+  // Opens the table in one call, with the columns known, if any.
+  private static Opened readOpened(
+      Servers.Link link,
+      Table table,
+      List<Column> known,
+      boolean sql,
+      Rows.Filter applied,
+      long from)
+      throws CatalogException, QueryException {
+    var read = known != null ? known : link.columns(table);
+    // Without a primary key a unique key may name a row, or else all its values: by the columns
+    // and indexes as they are now, as a key or collation may have come since.
+    var keyless = sql && table.kind() == Table.Kind.TABLE && !Changes.keyed(read);
+    if (keyless && known != null) {
+      read = link.columns(table);
+    }
+    var indexes =
+        keyless && !Changes.keyed(read) ? indexes(link, table) : Optional.of(List.<Index>of());
+    var estimate = link.estimate(table, applied);
+    long start = System.nanoTime();
+    var page = link.read(table, read, from, from + PAGE, applied);
+    return new Opened(read, indexes, estimate, page, System.nanoTime() - start);
+  }
+
+  // The table's indexes; empty where the server refused them or failed, which leaves it read-only.
+  private static Optional<List<Index>> indexes(Servers.Link link, Table table)
+      throws CatalogException {
+    try {
+      return Optional.of(link.indexes(table));
+    } catch (CatalogException e) {
+      if (e.failure() == CatalogException.Failure.ACCESS_DENIED
+          || e.failure() == CatalogException.Failure.OTHER) {
+        return Optional.empty();
+      }
+      throw e;
+    }
+  }
 
   /**
    * The table opened at the page from the row: its columns, the estimate unless a count came first,
@@ -368,7 +415,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     for (int c = 0; c < fields.size(); c++) {
       kinds.put(columns.get(c).name(), fields.get(c).kind());
     }
-    configureEdits(s, live);
+    naming = opened.indexes().flatMap(indexes -> Keys.naming(columns, indexes)).orElse(null);
+    configureEdits(s, live, opened.indexes().isPresent());
     var estimate = opened.estimate();
     if (!countedFirst) {
       // Without an estimate the place in view stands until its page says more.
@@ -610,21 +658,27 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     edits.forgetHistory();
   }
 
-  /** Whether the new values of these columns change the row's primary key. */
+  /** The columns as a row is named by them, or as the catalog read them where it cannot be. */
+  private List<Column> naming() {
+    return naming != null ? naming : columns;
+  }
+
+  /** Whether the new values of these columns change the values that name the row. */
   private boolean changesKey(List<Object> row, Map<Integer, Object> values) {
+    var key = Changes.keyColumns(naming());
     for (var value : values.entrySet()) {
       int c = value.getKey();
-      if (columns.get(c).keyPosition() > 0 && !Objects.equals(row.get(c), value.getValue())) {
+      if (key.contains(c) && !Objects.equals(row.get(c), value.getValue())) {
         return true;
       }
     }
     return false;
   }
 
-  /** Whether two rows of the table have the same primary key. */
+  /** Whether two rows of the table have the same values that name a row. */
   private boolean sameKey(List<Object> a, List<Object> b) {
-    for (int c = 0; c < columns.size(); c++) {
-      if (columns.get(c).keyPosition() > 0 && !Objects.equals(a.get(c), b.get(c))) {
+    for (int c : Changes.keyColumns(naming())) {
+      if (!Objects.equals(a.get(c), b.get(c))) {
         return false;
       }
     }
@@ -2184,10 +2238,12 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     if (!(v instanceof Cut)) {
       return new InPanel(cell(column, v), null, false, false);
     }
-    if (!Changes.names(columns, values)) {
+    // A row named by all its values cannot be by one it holds in part.
+    if (!Changes.keyed(naming()) || !Changes.names(naming(), values)) {
       return new InPanel(
           cell(column, v),
-          Cells.icon(v).tooltip() + "; without a primary key the rest cannot be read",
+          Cells.icon(v).tooltip()
+              + "; without a whole primary or unique key the rest cannot be read",
           false,
           false);
     }
@@ -2233,7 +2289,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     var live = s.catalog.live(id);
     var of = table;
-    var with = columns;
+    var with = naming();
     var asked = lane.ask(
         s.app,
         "read a value of " + table.name(),
@@ -2677,7 +2733,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   // Editing and Guard participation
 
   /** Sets up editing directly from the table, catalog columns, and page fields without a query. */
-  private void configureEdits(State s, Live live) {
+  private void configureEdits(State s, Live live, boolean checked) {
     clearEdits();
     var profile = s.profile(id);
     if (profile == null || !(Language.of(profile.provider()) instanceof Language.Sql)) {
@@ -2695,13 +2751,19 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       edits.readOnlyReason = ResultEdits.FOREIGN_TABLE_READ_ONLY;
       return;
     }
-    if (Changes.of(table, columns).isEmpty()) {
-      edits.readOnlyReason = ResultEdits.NO_PRIMARY_KEY;
+    if (!checked) {
+      edits.readOnlyReason = ResultEdits.CHECK_FAILED;
+      return;
+    }
+    if (naming == null) {
+      edits.readOnlyReason =
+          columns.isEmpty() ? ResultEdits.NO_COLUMNS : ResultEdits.HIDDEN_PRIMARY_KEY;
       return;
     }
     edits.live = live;
     edits.database = table.container().database().name();
-    edits.editable = new Editable(table, columns, columns);
+    edits.editable = new Editable(table, naming, naming);
+    edits.keyName = Changes.keyed(columns) ? Keys.PRIMARY_KEY : ResultEdits.UNIQUE_KEY;
     edits.changes = ResultEdits.gridChanges(s, this);
   }
 
@@ -3146,8 +3208,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   @Override
   public void applyCommitted(Map<Integer, Map<Integer, Object>> applied, boolean reload) {
     whole = null;
-    // A moment as well, which the server gives with an offset of its own.
+    // A moment as well, which the server gives with an offset of its own; and any row of a table
+    // without a primary key, whose rows are in the order of all their values.
     reread = reload
+        || !Changes.keyed(columns)
         || applied.entrySet().stream().anyMatch(e -> {
           var original = originals.get(e.getKey());
           return original != null && changesKey(original, e.getValue())
