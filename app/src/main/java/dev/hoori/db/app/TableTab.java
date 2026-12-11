@@ -334,14 +334,13 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         Lane.Priority.VIEW,
         link -> {
           var read = known != null ? known : link.columns(of);
-          // Without a primary key a unique key may name a row, or else all its values.
-          var indexes = sql && of.kind() == Table.Kind.TABLE && !Changes.keyed(read)
-              ? indexes(link, of)
-              : Optional.of(List.<Index>of());
-          // Columns known from before a primary key was added: read anew, as it may show now.
-          if (known != null && indexes.orElse(List.of()).stream().anyMatch(Index::primary)) {
+          // Without a primary key a unique key may name a row, or else all its values: by the
+          // columns and indexes as they are now, as a key or collation may have come since.
+          var keyless = sql && of.kind() == Table.Kind.TABLE && !Changes.keyed(read);
+          if (keyless && known != null) {
             read = link.columns(of);
           }
+          var indexes = keyless ? indexes(link, of) : Optional.of(List.<Index>of());
           var estimate = link.estimate(of, applied);
           long start = System.nanoTime();
           var page = link.read(of, read, from, from + PAGE, applied);
