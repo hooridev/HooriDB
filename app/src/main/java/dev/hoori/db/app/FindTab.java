@@ -196,10 +196,22 @@ final class FindTab implements Tab {
   /** Shows the objects or the data; the data's tables are read the first time. */
   void show(State s, In next) {
     in = next;
+    if (!availableMatches().contains(match)) match = Search.Match.CONTAINS;
     tried = false;
     if (next == In.DATA && candidates == null && asked == null) {
       readTables(s);
     }
+  }
+
+  private List<Search.Match> availableMatches() {
+    var profile = state.profile(id);
+    if (in == In.DATA
+        && profile != null
+        && !profile.provider().keepsDocuments()
+        && !profile.provider().dialect().rows().regularExpressions()) {
+      return List.of(Search.Match.CONTAINS, Search.Match.EQUALS);
+    }
+    return MATCHES;
   }
 
   /** Reads the tables and views to choose from, with their sizes; the tables are chosen. */
@@ -538,7 +550,7 @@ final class FindTab implements Tab {
       }
       return false;
     }));
-    actions.add(Select.select(MATCHES, match, FindTab::title, matchMenu, m -> {
+    actions.add(Select.select(availableMatches(), match, FindTab::title, matchMenu, m -> {
           match = m;
           tried = false;
         })

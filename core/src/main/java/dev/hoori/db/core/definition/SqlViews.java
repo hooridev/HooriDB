@@ -210,7 +210,7 @@ public record SqlViews(Connection connection, Provider provider, boolean readOnl
     String current;
     boolean autoCommits;
     try {
-      current = connection.getCatalog();
+      current = provider.dialect().connecting().catalog(connection);
       autoCommits = connection.getAutoCommit();
     } catch (SQLException e) {
       throw Query.failure(connection, provider, e);

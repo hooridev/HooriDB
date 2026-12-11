@@ -83,6 +83,7 @@ class ClausesTest {
       refuses(provider, "/* unclosed", false, Problem.UNCLOSED);
       refuses(provider, "a = 'unclosed", false, Problem.UNCLOSED);
       refuses(provider, "a = \"unclosed", false, Problem.UNCLOSED);
+      if (provider.dialect().syntax().fixedQuoting()) continue;
       // Under the backslash-escape reading the closing quote is escaped.
       refuses(provider, "a = 'foo\\'", false, Problem.UNCLOSED);
     }

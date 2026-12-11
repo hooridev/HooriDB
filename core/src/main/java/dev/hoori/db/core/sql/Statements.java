@@ -66,11 +66,11 @@ public final class Statements {
   private int blocks;
 
   /**
-   * A piece of a text of SQL as the server reads it: a comment, a string, a quoted name, or one
-   * character of code; whitespace between them is none.
+   * A piece of a text of SQL as the server reads it: a comment, a string, a quoted name, a native
+   * parameter or one character of code. Whitespace between them is none.
    *
    * @param open whether a caret right at its end is still inside it: a comment to the end of the
-   *     line, and a string, quoted name or comment that the text ends in before it is closed
+   *     line, an unfinished parameter, or a string, quoted name or comment left open at the end
    */
   public record Piece(Kind kind, int start, int end, boolean open) {
 
@@ -79,6 +79,7 @@ public final class Statements {
       COMMENT,
       STRING,
       QUOTED,
+      PARAMETER,
       CODE
     }
 
@@ -97,6 +98,7 @@ public final class Statements {
     OR,
     REPLACE,
     ROUTINE,
+    TRIGGER,
     OTHER;
 
     // Where the next word of the statement leads.
@@ -106,7 +108,7 @@ public final class Statements {
         case CREATE -> word.equals("OR") ? OR : routine(word);
         case OR -> word.equals("REPLACE") ? REPLACE : OTHER;
         case REPLACE -> routine(word);
-        case ROUTINE, OTHER -> this;
+        case ROUTINE, TRIGGER, OTHER -> this;
       };
     }
 
@@ -509,7 +511,7 @@ public final class Statements {
     // and comments; -1 while it holds nothing.
     int start = -1;
     int end = -1;
-    boolean bodies = syntax.atomicBodies();
+    boolean bodies = syntax.atomicBodies() || syntax.triggerBodies();
     while (i < n) {
       int from = i;
       if (start < 0 && clientLine()) {
@@ -542,7 +544,12 @@ public final class Statements {
     if (!token()) {
       return false;
     }
-    if (bodies && c == '(') {
+    if (head == Head.TRIGGER && c == ';' && nextWordIs("END")) {
+      // Only a statement terminator followed by END closes a trigger. CASE ... END
+      // and a column named end inside its body do not.
+      blocks = 0;
+      head = Head.OTHER;
+    } else if (bodies && c == '(') {
       parens++;
     } else if (bodies && c == ')' && parens > 0) {
       parens--;
@@ -573,7 +580,9 @@ public final class Statements {
   // Follows the head of the statement with the word that begins at the offset, or in a routine's
   // body the blocks that it opens or closes.
   private void follow(int from, String word) {
-    if (head != Head.ROUTINE) {
+    if (syntax.triggerBodies()) {
+      trigger(word);
+    } else if (head != Head.ROUTINE) {
       head = head.next(word);
     } else if (afterPeriod(from)) {
       // A name qualified by another, as public.begin, opens and closes nothing.
@@ -581,6 +590,15 @@ public final class Statements {
       blocks++;
     } else if (word.equals("END") && blocks > 0) {
       blocks--;
+    }
+  }
+
+  private void trigger(String word) {
+    if (head == Head.CREATE && word.equals("TRIGGER")) {
+      head = Head.TRIGGER;
+      blocks = 1;
+    } else if (head != Head.CREATE || !word.equals("TEMP") && !word.equals("TEMPORARY")) {
+      head = head.next(word);
     }
   }
 
@@ -676,7 +694,7 @@ public final class Statements {
     quotedNames = parts == null && set.quotedNames();
   }
 
-  // Skips what begins at i: a comment, a quoted string or identifier, or one character. Whether
+  // Skips a comment, a quoted string or identifier, a parameter or one character. Whether
   // that was more than a comment.
   private boolean token() {
     char c = text.charAt(i);
@@ -694,8 +712,58 @@ public final class Statements {
       skipLine();
       return false;
     }
-    skipCode(c, next);
+    var parameter = syntax.nativeParameters() ? nativeParameter(text, i) : null;
+    if (parameter != null) {
+      kind = parameter.kind();
+      open = parameter.open();
+      i = parameter.end();
+    } else {
+      skipCode(c, next);
+    }
     return true;
+  }
+
+  /** The SQLite parameter beginning at the offset, or null if none starts there. */
+  public static Piece nativeParameter(String text, int at) {
+    char prefix = text.charAt(at);
+    if (prefix == '?') {
+      int end = at + 1;
+      while (end < text.length() && digit(text.charAt(end))) end++;
+      return new Piece(Piece.Kind.PARAMETER, at, end, false);
+    }
+    if (":@$".indexOf(prefix) < 0 || at > 0 && identifierPart(text.charAt(at - 1))) return null;
+    return namedParameter(text, at);
+  }
+
+  // SQLite accepts Tcl-style names with :: separators and an optional parenthesized
+  // suffix. Even quotes, semicolons and further parameter markers in it are literal.
+  private static Piece namedParameter(String text, int at) {
+    int end = at + 1;
+    boolean named = false;
+    while (end < text.length()) {
+      if (identifierPart(text.charAt(end))) {
+        named = true;
+        end++;
+      } else if (text.startsWith("::", end)) {
+        end += 2;
+      } else {
+        break;
+      }
+    }
+    if (end == at + 1) return null;
+    if (named && end < text.length() && text.charAt(end) == '(') {
+      return suffixedParameter(text, at, end);
+    }
+    return new Piece(Piece.Kind.PARAMETER, at, end, !named);
+  }
+
+  private static Piece suffixedParameter(String text, int at, int open) {
+    int end = open + 1;
+    while (end < text.length() && !whitespace(text.charAt(end))) {
+      if (text.charAt(end) == ')') return new Piece(Piece.Kind.PARAMETER, at, end + 1, false);
+      end++;
+    }
+    return new Piece(Piece.Kind.PARAMETER, at, end, true);
   }
 
   // Skips a comment that begins with "/*"; whether it is executable, code for the server.
@@ -746,7 +814,16 @@ public final class Statements {
   // whether one did.
   private boolean skipName(char c) {
     char close;
-    if (c == syntax.identifierQuote() || c == '"' && quotedNames) {
+    if (syntax.extraIdentifierQuotes() && c == '[') {
+      int end = text.indexOf(']', i + 1);
+      kind = Piece.Kind.QUOTED;
+      open = end < 0;
+      i = open ? text.length() : end + 1;
+      return true;
+    }
+    if (c == syntax.identifierQuote()
+        || c == '"' && quotedNames
+        || c == '`' && syntax.extraIdentifierQuotes()) {
       close = c;
     } else if (c == '[' && brackets) {
       close = ']';
@@ -903,7 +980,10 @@ public final class Statements {
     if (i == 0) {
       return false;
     }
-    char c = text.charAt(i - 1);
+    return identifierPart(text.charAt(i - 1));
+  }
+
+  private static boolean identifierPart(char c) {
     return tagStart(c) || digit(c) || c == '$';
   }
 

@@ -10,7 +10,15 @@ Before you can browse a database or run statements, add a connection to the Work
   alt="The connection dialog showing fields for Name, Color, Type, Driver, Host, Port, Database, TLS, User, and Password"
 />
 
-## Create a connection
+## Open or create a SQLite database
+
+1. Choose **File > New connection…** and select **SQLite** under **Type**.
+2. Choose **Browse…** or enter the full path to an existing file. **New…** creates a new, empty file immediately and leaves existing files untouched.
+3. For a read-only connection, enable **Read-only** on the **Security & access** tab.
+4. Choose **Test connection** or **Save**. HooriDB asks to download the Xerial driver the first time you connect. SQLite needs no server, user name, or password.
+5. Expand the connection and **main** to see its tables and views. Right-click the connection and choose **New console** to [run SQLite statements](/docs/features/console#sqlite).
+
+## Connect to a server
 
 1. Open the connection dialog in one of three ways:
    - Press **New connection** in the empty Workspace sidebar.
@@ -39,7 +47,7 @@ By default, HooriDB uses the recommended driver version. To pick a specific vers
 ## Connect and browse
 
 1. Expand the connection in the Workspace tree, double-click it, or select it and press `Enter`.
-2. HooriDB uses a password kept for this session first, then the system keyring. Only if it has neither (or if the keyring does not answer in time) does it open a password dialog; enter the password, optionally check **Keep it until HooriDB closes**, and press **Connect**.
+2. For server connections, HooriDB uses a password kept for this session first, then the system keyring. Only if it has neither (or if the keyring does not answer in time) does it open a password dialog; enter the password, optionally check **Keep it until HooriDB closes**, and press **Connect**.
 3. Expand databases, schemas, tables, and columns in the tree, or right-click the connection and choose **New console** to run SQL (or shell statements on MongoDB).
 
 Continue with [Browse databases](/docs/features/browse), [SQL console](/docs/features/console), or [MongoDB](/docs/features/mongodb).

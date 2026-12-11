@@ -44,6 +44,9 @@ final class Words {
       ConnectionProfile p,
       boolean withPassword,
       Duration timeout) {
+    if (p.provider().fileBased() && failure == ConnectionException.Failure.NO_SUCH_DATABASE) {
+      return "Could not open the database file. Check its path and permissions.";
+    }
     return switch (failure) {
       case LOGIN_REFUSED ->
         withPassword

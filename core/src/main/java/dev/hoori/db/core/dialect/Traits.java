@@ -20,6 +20,11 @@ public sealed interface Traits permits Dialect, DocumentDialect {
   /** Its name in the workspace's file, spelled out so that renaming a constant cannot change it. */
   String storedName();
 
+  /** Whether the profile's host field is a file path. */
+  default boolean fileBased() {
+    return false;
+  }
+
   /** The port its servers listen on unless told otherwise. */
   int defaultPort();
 

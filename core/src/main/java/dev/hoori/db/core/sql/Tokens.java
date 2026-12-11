@@ -10,7 +10,7 @@ final class Tokens {
   private Tokens() {}
 
   /**
-   * A word, a name or one other character of code, at its depth of parentheses.
+   * A word, a name, a native parameter or one other character of code, at its depth of parentheses.
    *
    * @param ident a name however it is spelled: quoted, or a word after a period, as {@code t.where}
    */
@@ -59,6 +59,9 @@ final class Tokens {
    */
   static List<Reading> readings(Provider provider) {
     var syntax = provider.dialect().syntax();
+    if (syntax.fixedQuoting()) {
+      return List.of(new Reading(syntax.backslashEscapes(), false));
+    }
     boolean executable = !syntax.executableComments().isEmpty();
     boolean backslash = syntax.backslashEscapes();
     var all = new ArrayList<Reading>();
@@ -98,9 +101,13 @@ final class Tokens {
       switch (piece.kind()) {
         case STRING -> quotedName(tokens, sql, from, piece, reading, depth);
         case COMMENT -> depth = comment(tokens, sql, from, piece, provider, reading, depth);
-        case QUOTED ->
+        case QUOTED, PARAMETER ->
           tokens.add(new Token(
-              sql.substring(start, from + piece.end()), start, from + piece.end(), depth, true));
+              sql.substring(start, from + piece.end()),
+              start,
+              from + piece.end(),
+              depth,
+              piece.kind() == Statements.Piece.Kind.QUOTED));
         case CODE -> {
           char c = sql.charAt(start);
           if (c == ')') {

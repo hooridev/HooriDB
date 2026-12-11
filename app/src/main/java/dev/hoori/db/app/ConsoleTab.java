@@ -715,8 +715,14 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * Control+Shift+A and Explain Analyze: executes the statement inside a rolled-back transaction
    * to collect measured timings, row counts, and buffers.
    */
+  boolean hasAnalyze(State s) {
+    var p = provider(s);
+    return !documents(s)
+        && (p == null || p.traits().capabilities().containsKey(Capability.EXPLAIN_ANALYZE));
+  }
+
   void explainAnalyze(State s) {
-    if (documents(s)) {
+    if (!hasAnalyze(s)) {
       return;
     }
     runOrChoose(
@@ -959,6 +965,10 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   private void start(
       State s, int from, List<Statement> chosen, boolean explain, boolean analyze, String instead) {
     s.acted();
+    if (analyze && !hasAnalyze(s)) {
+      say(s, "Explain Analyze is unavailable for this database");
+      return;
+    }
     if (definition) {
       say(s, "A definition to read is not run");
       return;

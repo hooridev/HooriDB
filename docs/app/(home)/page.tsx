@@ -15,7 +15,7 @@ const content = {
     download: 'Download',
     docs: 'Read the docs',
     platforms: 'Windows 11 and Linux, x64',
-    databases: 'PostgreSQL, MySQL, MariaDB and MongoDB',
+    databases: 'PostgreSQL, MySQL, MariaDB, SQLite and MongoDB',
     shot: 'overview',
     alt: 'HooriDB with the Workspace tree on the left and the orders table open in a tab',
   },

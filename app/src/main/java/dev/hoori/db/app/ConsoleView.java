@@ -81,7 +81,7 @@ final class ConsoleView {
                 .shortcut(Key.CONTROL | Key.SHIFT, "E"),
             Menu.item(
                     "Explain Analyze",
-                    on(c, t -> t.canExplain(s) && !t.documents(s), t -> t.explainAnalyze(s)))
+                    on(c, t -> t.canExplain(s) && t.hasAnalyze(s), t -> t.explainAnalyze(s)))
                 .icon(Symbol.FLASH)
                 .shortcut(Key.CONTROL | Key.SHIFT, "A"),
             Menu.item(ConsoleTab.CANCEL_BUTTON, on(c, ConsoleTab::stoppable, t -> t.cancel(s)))
@@ -240,6 +240,10 @@ final class ConsoleView {
   private Toolbar.Item explain(State s, String locked) {
     boolean disabled =
         tab.definition || tab.firm() || tab.working() || tab.explaining() || locked != null;
+    if (!tab.hasAnalyze(s)) {
+      return Toolbar.text(Symbol.FLASH, EXPLAIN_LABEL, disabled ? null : () -> tab.explain(s))
+          .options(Button.options().shortcut(Key.CONTROL | Key.SHIFT, "E"));
+    }
     // Explain itself is the split's own action, which More lists before the alternates.
     var items = List.of(Menu.item("Explain Analyze", disabled ? null : () -> tab.explainAnalyze(s))
         .icon(Symbol.FLASH)

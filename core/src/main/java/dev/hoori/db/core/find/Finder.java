@@ -426,7 +426,7 @@ public final class Finder {
     }
     String current;
     try {
-      current = connection.getCatalog();
+      current = provider.dialect().connecting().catalog(connection);
     } catch (SQLException e) {
       throw Query.failure(connection, provider, e);
     }

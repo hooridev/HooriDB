@@ -70,7 +70,7 @@ public final class TestServer {
 
   /** The providers of SQL, for tests that run on each of their servers. */
   public static List<Provider> sql() {
-    return Provider.SQL;
+    return Provider.SQL.stream().filter(Provider::sqlServer).toList();
   }
 
   /** The shared server of the provider; skips the calling test without Docker. */
@@ -89,7 +89,7 @@ public final class TestServer {
     if (!servers.containsKey(provider)) {
       var starting = new EnumMap<Provider, TestServer>(Provider.class);
       // The servers of SQL together, as most tests run on each of them; MongoDB on its own.
-      for (var p : provider.keepsDocuments() ? List.of(provider) : Provider.SQL) {
+      for (var p : provider.keepsDocuments() ? List.of(provider) : sql()) {
         var tls = p != Provider.POSTGRESQL && p != Provider.MONGODB;
         starting.put(p, new TestServer(p, other ? !tls : tls));
       }
@@ -180,7 +180,7 @@ public final class TestServer {
           database,
           in
         };
-      case MONGODB -> throw new IllegalArgumentException("MongoDB has no client of SQL");
+      case MONGODB, SQLITE -> throw new IllegalArgumentException("No SQL server");
     };
     return container.execInContainer(command);
   }
@@ -272,6 +272,7 @@ public final class TestServer {
         }
         yield withScript(container, provider);
       }
+      case SQLITE -> throw new IllegalArgumentException("No server");
       case MONGODB -> {
         var container = new GenericContainer<>(
                 System.getProperty("hooridb.test.mongodb.image", "mongo:8"))

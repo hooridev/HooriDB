@@ -1,6 +1,7 @@
 package dev.hoori.db.app;
 
 import com.rethinkj.ui.Highlighter;
+import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.sql.Sql;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Quoting;
@@ -22,6 +23,11 @@ final class Syntax {
     return switch (provider) {
       case POSTGRESQL -> new SqlSyntax(Sql.of(Sql.Dialect.POSTGRES), provider, quoting);
       case MARIADB, MYSQL -> new SqlSyntax(Sql.of(Sql.Dialect.MYSQL), provider, quoting);
+      case SQLITE ->
+        new SqlSyntax(
+            new StandardSyntax(Theme.CURRENT.get().code(), provider.dialect().syntax()),
+            provider,
+            quoting);
       case MONGODB -> ShellSyntax.of();
     };
   }

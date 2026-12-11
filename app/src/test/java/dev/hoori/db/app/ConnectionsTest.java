@@ -243,6 +243,58 @@ class ConnectionsTest {
   }
 
   @Test
+  void aFileConnectionHasNoNetworkLoginOrAgents() throws IOException {
+    App<State> app = app();
+    run(
+        app,
+        NEW_SHOP + provider("SQLite") + """
+        snap file
+        """ + SECURITY_TAB + """
+        snap access
+        """ + GENERAL_TAB
+            + provider("PostgreSQL") + """
+        snap network
+        """);
+    var file = tree("file");
+    assertTrue(file.contains("Browse…"), file);
+    assertTrue(file.contains("New…"), file);
+    assertFalse(file.contains("db.example.com"), file);
+    assertFalse(file.contains("shop_app"), file);
+    var access = tree("access");
+    assertTrue(access.contains("Read-only"), access);
+    assertFalse(access.contains("TLS"), access);
+    assertFalse(access.contains("YOLO"), access);
+    assertTrue(tree("network").contains("Host"));
+  }
+
+  @Test
+  void aFileProfileRoundTripsWithoutAServerPassword() throws IOException {
+    var path = dir.resolve("shop database.sqlite");
+    var app = app();
+    run(
+        app,
+        NEW_SHOP + provider("SQLite") + """
+        press #file
+        type "%s"
+        frame
+        """.formatted(path.toString().replace("\\", "/"))
+            + SECURITY_TAB + """
+        press role=switch label="Read-only"
+        frame
+        press role=button label="Save"
+        frame
+        """ + SETTLE);
+    var profile = stored().getFirst();
+    assertEquals(Provider.SQLITE, profile.provider());
+    assertEquals(path, Path.of(profile.host()));
+    assertEquals("main", profile.database());
+    assertEquals("", profile.user());
+    assertTrue(profile.readOnly());
+    assertTrue(secrets.stored.isEmpty());
+    assertFalse(Files.exists(path));
+  }
+
+  @Test
   void everyProviderHasALogo() {
     for (var provider : Provider.values()) {
       assertNotNull(Logos.of(provider), provider.name());

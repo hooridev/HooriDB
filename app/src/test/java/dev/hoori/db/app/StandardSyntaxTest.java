@@ -13,6 +13,31 @@ class StandardSyntaxTest {
   private static final StandardSyntax SYNTAX = new StandardSyntax(CODE);
 
   @Test
+  void sqliteKnowsPragmasQuotedNamesBlobsAndParameters() {
+    var provider = dev.hoori.db.core.connection.Provider.SQLITE;
+    var syntax = new StandardSyntax(CODE, provider.dialect().syntax());
+    assertEquals(
+        List.of(
+            "keyword PRAGMA",
+            "keyword RETURNING",
+            "keyword SELECT",
+            "string X'ff'",
+            "number 0x10",
+            "number :a",
+            "number @b",
+            "number $c",
+            "number ?7",
+            "number :a$b",
+            "number $a::b(suffix)",
+            "number @n::x(a;?b)",
+            "comment --tail"),
+        colored(
+            syntax,
+            "PRAGMA [SELECT",
+            "FROM] `WHERE` RETURNING SELECT X'ff' 0x10 :a @b $c ?7 :a$b $a::b(suffix) @n::x(a;?b) --tail"));
+  }
+
+  @Test
   void wordsStringsNumbersAndComments() {
     assertEquals(
         List.of(

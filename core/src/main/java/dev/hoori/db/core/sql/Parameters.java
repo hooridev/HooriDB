@@ -4,6 +4,8 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.sql.Statements.Piece;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -76,6 +78,11 @@ public final class Parameters {
     var pieces = provider == null
         ? Statements.pieces(sql, dev.hoori.db.core.dialect.SyntaxDialect.STANDARD)
         : Statements.pieces(sql, provider, quoting);
+    if (provider != null
+        && !provider.keepsDocuments()
+        && provider.dialect().syntax().nativeParameters()) {
+      return nativeBinds(sql, pieces);
+    }
     var found = new ArrayList<Occurrence>();
     // Whether each bracket open is an array's subscript, as vals[…], not a constructor's.
     var brackets = new ArrayDeque<Boolean>();
@@ -102,6 +109,55 @@ public final class Parameters {
       };
     }
     return List.copyOf(found);
+  }
+
+  // SQLite numbers slots from 1. A repeated name reuses its slot and ?NNN can refer
+  // back to it. An anonymous ? gets the next slot above the highest number used so far.
+  private static List<Occurrence> nativeBinds(String sql, List<Piece> pieces) {
+    var found = new ArrayList<Occurrence>();
+    var slots = new Slots();
+    for (int i = 0; i < pieces.size(); i++) {
+      var piece = pieces.get(i);
+      int pos = piece.start();
+      if (piece.kind() == Piece.Kind.PARAMETER && !piece.open()) {
+        int end = piece.end();
+        var name = switch (sql.charAt(pos)) {
+          case '?' -> slots.numbered(sql, pos + 1, end);
+          case ':' -> slots.register(sql.substring(pos + 1, end));
+          default -> slots.register(sql.substring(pos, end));
+        };
+        found.add(new Occurrence(name, pos, end));
+      } else if (piece.kind() == Piece.Kind.CODE
+          && sql.charAt(pos) == '$'
+          && braceParameter(sql, pieces, i, found) > i + 1) {
+        slots.register(found.getLast().name());
+      }
+    }
+    return List.copyOf(found);
+  }
+
+  private static final class Slots {
+    private final Map<Integer, String> byNumber = new HashMap<>();
+    private final Set<String> names = new HashSet<>();
+    private int highest;
+
+    String register(String name) {
+      if (names.add(name)) byNumber.put(++highest, name);
+      return name;
+    }
+
+    String numbered(String sql, int start, int end) {
+      int slot = highest + 1;
+      if (start < end) {
+        try {
+          slot = Integer.parseInt(sql, start, end, 10);
+        } catch (NumberFormatException _) {
+          // A malformed number in a draft shouldn't break the editor.
+        }
+      }
+      highest = Math.max(slot, highest);
+      return byNumber.computeIfAbsent(slot, k -> "?" + k);
+    }
   }
 
   /**

@@ -4,7 +4,7 @@
 
 # HooriDB
 
-A desktop database manager for PostgreSQL, MySQL, MariaDB, and MongoDB on Windows 11 and Linux (x64), written in Java with the GPU-rendered UI framework [rethinkj UI](https://ui.rethinkj.com).
+A desktop database manager for PostgreSQL, MySQL, MariaDB, SQLite, and MongoDB on Windows 11 and Linux (x64), written in Java with the GPU-rendered UI framework [rethinkj UI](https://ui.rethinkj.com).
 
 [Website](https://db.hoori.dev) · [Docs](https://db.hoori.dev/docs) · [Download](https://github.com/hooridev/HooriDB/releases)
 
@@ -24,6 +24,7 @@ Early development. Only nightly builds are published so far, as pre-releases on 
 - **Table data**: Read table and view rows in pages as you scroll or use paging buttons, with columns sized to their content when a table, view, collection, or console result opens, and inspect cells in a side value panel that formats and colors JSON, marks syntax errors, and loads shortened table values whole by primary key when the table has one.
 - **SQL console**: Run the statement at the caret, a selection, or all statements on a dedicated connection with keyword and object completions, inline error underlines, pinned result tabs, and a Messages log; open consoles are restored unconnected on the next start.
 - **Functions and procedures**: Browse the routines of PostgreSQL, MySQL, and MariaDB schemas with their arguments, read their source, edit, create, and drop them after a preview of the statements, and run them with a value or NULL for each argument in a console that binds the values.
+- **SQLite**: Open or create a local database file, browse tables and views in `main`, edit rows, and run SQL with SQLite highlighting, parameter prompts, trigger support and `EXPLAIN QUERY PLAN`.
 - **MongoDB**: Browse databases, collections, and sampled document fields, view documents as a grid, Relaxed Extended JSON, or a tree, edit, insert, copy, and delete one document at a time, and run shell statements (`find`, `aggregate`, write methods, indexes, `runCommand`, and more) in a console with completions; connections can be set to read-only so HooriDB sends only read commands.
 - **Transactions**: Switch each SQL console between Auto and Manual commit, commit or roll back open transactions, and get prompted before closing tabs, switching databases, disconnecting, exiting, or running an `UPDATE` or `DELETE` without `WHERE` (or `LIMIT` on MySQL and MariaDB).
 - **TypeScript types**: Generate TypeScript interfaces or types from the tables and views of a PostgreSQL schema, a MySQL or MariaDB database, or one table, with enums as unions of their values and comments as JSDoc, or of MongoDB collections from a sample of their documents read in batches, then copy them or save them as a `.ts` file; configure how `bigint`, decimals, dates, and NULL are written in **Settings > TypeScript types**.
@@ -34,7 +35,7 @@ Early development. Only nightly builds are published so far, as pre-releases on 
 - **Workspace queries**: Keep reusable SQL and MongoDB shell queries in Workspace folders beside your connections, autosave edits as you type, and choose the target connection at the caret when you run one.
 - **Command palette**: Run menu commands from the keyboard (`Ctrl+Shift+P` or `F1`) and jump to tables and views by name (`Ctrl+P`, or `@` in the palette), loading unread databases on demand.
 - **Tabs and windows**: Reorder tabs, drag them out or move them into separate windows, and switch between dark and light themes.
-- **Driver management**: Download official PostgreSQL, MySQL, and MariaDB JDBC drivers and the MongoDB Java driver from Maven Central after confirmation, verify checksums, and list or delete downloaded versions in **Settings > Drivers**.
+- **Driver management**: Download PostgreSQL, MySQL, MariaDB, and Xerial SQLite JDBC drivers and the MongoDB Java driver from Maven Central after confirmation, verify checksums, and list or delete downloaded versions in **Settings > Drivers**.
 - **Built-in updates**: Check GitHub Releases on startup when running from an installed app image, switch between Stable and Nightly channels in **Help**, and roll back automatically if a new version fails to show its first frame.
 
 | | |

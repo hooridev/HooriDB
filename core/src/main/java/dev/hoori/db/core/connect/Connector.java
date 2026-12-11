@@ -87,7 +87,7 @@ public final class Connector {
       var opened = new Opened(
           connection,
           new Server(metadata.getDatabaseProductName(), metadata.getDatabaseProductVersion()),
-          connection.getCatalog());
+          profile.provider().dialect().connecting().catalog(connection));
       connection.setNetworkTimeout(Runnable::run, 0);
       return opened;
     });
@@ -148,10 +148,12 @@ public final class Connector {
       throw cancelled();
     }
     properties.putAll(timeouts(provider, timeout));
-    properties.setProperty("user", profile.user());
+    if (!provider.fileBased()) {
+      properties.setProperty("user", profile.user());
+    }
     // JDBC takes the password only as a String, which cannot be wiped; it is dropped from the
     // properties once the driver is done with them, and the driver may keep a copy of its own.
-    var secret = password.length > 0 ? new String(password) : null;
+    var secret = !provider.fileBased() && password.length > 0 ? new String(password) : null;
     if (secret != null) {
       properties.setProperty("password", secret);
     }
@@ -192,6 +194,11 @@ public final class Connector {
   // MariaDB's EXPLAIN of a table's rows as a tree, without the estimate it reads.
   private static void refuseOtherServer(Provider provider, Connection connection)
       throws SQLException, ConnectionException {
+    if (provider.fileBased()) {
+      // Opening a file alone does not read its header.
+      value(provider, connection, "PRAGMA schema_version");
+      return;
+    }
     var version = connection.getMetaData().getDatabaseProductVersion();
     var other = provider
         .dialect()

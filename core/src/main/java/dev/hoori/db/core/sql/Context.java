@@ -2177,7 +2177,8 @@ public record Context(
         case COMMENT -> {
           // left out
         }
-        case STRING -> tokens.add(new Token(Kind.OTHER, "", null, piece.start(), piece.end()));
+        case STRING, PARAMETER ->
+          tokens.add(new Token(Kind.OTHER, "", null, piece.start(), piece.end()));
         case QUOTED -> tokens.add(quoted(text, piece));
         case CODE -> {
           char c = text.charAt(piece.start());

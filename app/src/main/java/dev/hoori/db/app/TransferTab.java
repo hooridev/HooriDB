@@ -1116,7 +1116,7 @@ final class TransferTab implements Tab, Guard.Guarded {
     var runs = running != null;
     var provider = provider(s, source);
     var profiles = s.profiles.stream()
-        .filter(p -> !p.provider().keepsDocuments())
+        .filter(p -> p.provider().sqlServer())
         .filter(p -> end == source || provider == null || p.provider() == provider)
         .map(ConnectionProfile::id)
         .toList();

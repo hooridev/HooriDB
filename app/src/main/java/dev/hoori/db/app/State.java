@@ -1526,7 +1526,7 @@ final class State {
       return null;
     }
     var profile = profile(found.id());
-    return profile == null || profile.provider().keepsDocuments() ? null : found;
+    return profile == null || !profile.provider().sqlServer() ? null : found;
   }
 
   /**
@@ -1538,7 +1538,7 @@ final class State {
     if (profile == null || dialogs.anyOpen()) {
       return;
     }
-    if (profile.provider().keepsDocuments()) {
+    if (!profile.provider().sqlServer()) {
       tell(profile.provider().displayName() + " has no export to SQL");
       return;
     }
@@ -1640,12 +1640,17 @@ final class State {
     return () -> openImport(of, into);
   }
 
+  boolean canMonitor(UUID id) {
+    var profile = profile(id);
+    return profile != null && !profile.provider().fileBased();
+  }
+
   /**
    * Opens the server monitor of the connection in the window of these tabs, or goes to the one it
    * has, in whichever window.
    */
   void openMonitor(UUID id, TabGroups.Group<Tab> group) {
-    if (profile(id) == null) {
+    if (!canMonitor(id)) {
       return;
     }
     for (var each : tabs.groups()) {
@@ -1680,7 +1685,7 @@ final class State {
       return null;
     }
     var profile = profile(found.id());
-    return profile == null || profile.provider().keepsDocuments() ? null : found;
+    return profile == null || !profile.provider().sqlServer() ? null : found;
   }
 
   /** Whether the connection is read-only, which changes no view nor rows. */
@@ -1700,7 +1705,7 @@ final class State {
    */
   void openView(UUID id, Table view, TabGroups.Group<Tab> into, ViewTab.Then then) {
     var profile = profile(id);
-    if (profile == null || profile.provider().keepsDocuments()) {
+    if (profile == null || !profile.provider().sqlServer()) {
       return;
     }
     var shown = showView(id, view);
@@ -1743,7 +1748,7 @@ final class State {
    */
   void newView(UUID id, Container container) {
     var profile = profile(id);
-    if (profile == null || profile.provider().keepsDocuments()) {
+    if (profile == null || !profile.provider().sqlServer()) {
       return;
     }
     if (profile.readOnly()) {
@@ -1808,8 +1813,8 @@ final class State {
     if (profile == null) {
       return;
     }
-    if (profile.provider().keepsDocuments()) {
-      tell(profile.provider().displayName() + "'s collections are not copied yet");
+    if (!profile.provider().sqlServer()) {
+      tell("Copy tables is unavailable for " + profile.provider().displayName());
       return;
     }
     var transfer = new TransferTab(this, id, container);
@@ -1839,7 +1844,7 @@ final class State {
       }
     };
     var profile = found == null ? null : profile(found.id());
-    return profile == null || profile.provider().keepsDocuments() ? null : found;
+    return profile == null || !profile.provider().sqlServer() ? null : found;
   }
 
   /** What Copy tables is opened on: a connection, and its database or schema, or null. */
@@ -1954,7 +1959,7 @@ final class State {
   /** Opens a tab for a new routine of the kind in the container, from its server's template. */
   void newRoutine(UUID id, Container container, Routine.Kind kind) {
     var profile = profile(id);
-    if (profile == null || profile.provider().keepsDocuments()) {
+    if (profile == null || !profile.provider().sqlServer()) {
       return;
     }
     var tab = RoutineTab.create(id, container, kind, profile.provider());

@@ -636,8 +636,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
       }
       case Change.Delete(var row) -> "DELETE FROM " + table + where(provider, row, exact, value);
       case Change.Insert(var inserted)
-      when inserted.isEmpty() ->
-        "INSERT INTO " + table + " (" + name(provider, 0) + ") VALUES (DEFAULT)";
+      when inserted.isEmpty() -> provider.dialect().rows().defaults(table, name(provider, 0));
       case Change.Insert(var inserted) -> {
         var names = new StringJoiner(", ");
         var values = new StringJoiner(", ");
@@ -671,7 +670,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
           .append(dialect.unchanged(name(provider, column), row.get(column), parameter));
     }
     var sql = "SELECT 1 FROM " + Rows.qualified(provider, table) + where + " LIMIT 2"
-        + (lock ? " FOR UPDATE" : "");
+        + (lock ? dialect.lockRows() : "");
     return new Statement(change, sql, values, sql);
   }
 

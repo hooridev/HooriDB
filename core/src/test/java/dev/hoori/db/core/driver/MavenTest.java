@@ -120,7 +120,12 @@ class MavenTest {
   void everyProviderHasADriver() {
     for (var provider : Provider.values()) {
       var driverClass = Driver.of(provider).driverClass();
-      assertTrue(driverClass.endsWith("Driver") || driverClass.endsWith("Bridge"), provider.name());
+      if (provider.fileBased()) {
+        assertEquals("org.sqlite.JDBC", driverClass);
+      } else {
+        assertTrue(
+            driverClass.endsWith("Driver") || driverClass.endsWith("Bridge"), provider.name());
+      }
     }
     assertEquals(
         new Driver("org.postgresql", "postgresql", "org.postgresql.Driver"),

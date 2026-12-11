@@ -598,8 +598,8 @@ public final class Execution implements AutoCloseable {
       failure = own.failure();
       lost = own.lost();
     }
-    if (!lost && ending == Ending.RAN && failure == null) {
-      lost = !followAutoCommit(status);
+    if (!lost && failure == null) {
+      lost = !afterStatement(status, ending == Ending.RAN);
     }
     if (lost) {
       abort();
@@ -695,9 +695,9 @@ public final class Execution implements AutoCloseable {
   }
 
   // False where the connection is left in a state that cannot be known.
-  private boolean followAutoCommit(int status) {
+  private boolean afterStatement(int status, boolean succeeded) {
     try {
-      session.followAutoCommit(connection, status);
+      session.afterStatement(connection, status, sql, succeeded);
       return true;
     } catch (SQLException _) {
       return false;

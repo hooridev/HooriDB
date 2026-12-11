@@ -16,7 +16,7 @@ import java.util.Optional;
  * server names. A provider's dialect hands one out, {@code provider.dialect().types()}; what it
  * sends goes through the {@link Sql} its caller gives.
  */
-public abstract sealed class TypesDialect permits PostgreSqlTypes, MySqlFamilyTypes {
+public abstract sealed class TypesDialect permits PostgreSqlTypes, MySqlFamilyTypes, SqliteTypes {
 
   TypesDialect() {}
 

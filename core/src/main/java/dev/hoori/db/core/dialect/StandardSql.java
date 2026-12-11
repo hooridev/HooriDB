@@ -10,7 +10,7 @@ import java.util.Set;
  * strings without backslash escapes, {@code --} line comments and non-nested {@code /* … *&#47;}
  * block comments, and nothing specific to a server.
  */
-final class StandardSql implements SyntaxDialect {
+class StandardSql implements SyntaxDialect {
 
   // Made once first asked for, from the dialects, which are initialized by then: SyntaxDialect,
   // which holds this, is initialized with each of them.

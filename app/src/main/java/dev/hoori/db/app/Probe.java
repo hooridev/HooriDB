@@ -132,11 +132,16 @@ final class Probe {
     }
     var profile = d.editing.value();
     var id = profile.id();
-    if (d.password.isEmpty() && !d.isNew && !s.remembers(id) && s.keyring == null) {
+    if (!profile.provider().fileBased()
+        && d.password.isEmpty()
+        && !d.isNew
+        && !s.remembers(id)
+        && s.keyring == null) {
       step = new ForKeyring(driver);
       return;
     }
-    char[] typed = d.password.isEmpty() ? null : d.password.toCharArray();
+    char[] typed =
+        d.password.isEmpty() && !profile.provider().fileBased() ? null : d.password.toCharArray();
     char[] kept = typed == null && !d.isNew ? s.rememberedCopy(id) : null;
     var secrets = typed == null && kept == null && !d.isNew && d.mayHold() ? s.secrets() : null;
     var tester = s.tester;
@@ -261,7 +266,7 @@ final class Probe {
   private static At at(ConnectionException.Failure failure, ConnectionProfile profile) {
     return switch (failure) {
       case LOGIN_REFUSED -> At.PASSWORD;
-      case NO_SUCH_DATABASE -> At.DATABASE;
+      case NO_SUCH_DATABASE -> profile.provider().fileBased() ? At.HOST : At.DATABASE;
       // With SRV there is no port to show it under.
       case UNREACHABLE, TIMED_OUT -> profile.srv() ? At.HOST : At.PORT;
       case TLS_UNAVAILABLE, CERTIFICATE_REJECTED -> At.TLS;

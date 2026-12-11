@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
  */
 public final class Functions {
 
+  private static final String LENGTH = "length";
   private static final Pattern PARAM_NAME = Pattern.compile("[A-Za-z_]\\w*");
 
   /** One SQL function with its display name, parameter signature, and one-line summary. */
@@ -47,7 +48,7 @@ public final class Functions {
       fn("upper", "upper(text)", "Converts text to upper case."),
       fn("trim", "trim(text)", "Removes leading and trailing whitespace."),
       fn(
-          "length",
+          LENGTH,
           "length(text)",
           "Length of text: characters on PostgreSQL, bytes on MariaDB and MySQL (char_length counts"
               + " characters)."),
@@ -112,6 +113,32 @@ public final class Functions {
               "regexp_replace(text, pattern, replacement)",
               "Replaces matches of a regular expression.")));
 
+  private static final List<Function> SQLITE = concat(
+      COMMON.stream()
+          .filter(
+              f -> !java.util.Set.of("now", "extract", "least", "greatest", "left", "right", LENGTH)
+                  .contains(f.name()))
+          .toList(),
+      List.of(
+          fn(LENGTH, "length(value)", "Counts characters in text or bytes in a blob."),
+          fn("group_concat", "group_concat(expr [, separator])", "Joins non-null values."),
+          fn("ifnull", "ifnull(value, fallback)", "Returns the fallback for NULL."),
+          fn("iif", "iif(test, yes, no)", "Chooses a value by a condition."),
+          fn("date", "date(value, …)", "Formats a date."),
+          fn("datetime", "datetime(value, …)", "Formats a date and time."),
+          fn("strftime", "strftime(format, value, …)", "Formats a time value."),
+          fn("julianday", "julianday(value, …)", "Returns the Julian day number."),
+          fn("unixepoch", "unixepoch(value, …)", "Returns seconds since the Unix epoch."),
+          fn("substr", "substr(value, start [, length])", "Extracts part of a string or blob."),
+          fn("instr", "instr(value, part)", "Finds the position of a substring."),
+          fn("typeof", "typeof(value)", "Returns the storage class."),
+          fn("hex", "hex(value)", "Formats bytes as hexadecimal."),
+          fn("json_extract", "json_extract(value, path, …)", "Reads JSON at a path."),
+          fn("json_each", "json_each(value)", "Lists the children of a JSON value."),
+          fn("last_insert_rowid", "last_insert_rowid()", "Returns the last inserted rowid."),
+          fn("changes", "changes()", "Counts rows changed by the last write."),
+          fn("sqlite_version", "sqlite_version()", "Returns the SQLite version.")));
+
   private Functions() {}
 
   /** Functions available on {@code provider}, or the standard subset when null. */
@@ -121,6 +148,7 @@ public final class Functions {
     }
     return switch (provider) {
       case POSTGRESQL -> POSTGRESQL;
+      case SQLITE -> SQLITE;
       case MYSQL, MARIADB -> MYSQL_FAMILY;
       default -> COMMON;
     };

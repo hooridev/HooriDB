@@ -167,7 +167,7 @@ class ServersServerTest {
   }
 
   @ParameterizedTest
-  @EnumSource(Provider.class)
+  @EnumSource(value = Provider.class, mode = EnumSource.Mode.EXCLUDE, names = "SQLITE")
   void aLinksMonitorReadsTheServerOnThatLink(Provider provider) throws Exception {
     var server = TestServer.of(provider);
     var link = open(server);
@@ -179,6 +179,7 @@ class ServersServerTest {
       assertFalse(monitor.status().isEmpty());
       switch (provider) {
         case POSTGRESQL -> assertTrue(monitor.locks().orElseThrow().isEmpty());
+        case SQLITE -> throw new IllegalArgumentException("No server");
         case MONGODB -> assertTrue(monitor.locks().isEmpty());
         // Who blocks whom takes a privilege the test's user lacks, which the tab says.
         case MARIADB, MYSQL ->

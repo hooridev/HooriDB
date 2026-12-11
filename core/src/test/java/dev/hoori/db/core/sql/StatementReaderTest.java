@@ -30,6 +30,15 @@ class StatementReaderTest {
   // place, and the reader's own.
   private static final int[] CHUNKS = {1, 2, 3, 5, 7, 11, 16, 17, 31, 64, 1 << 16};
 
+  @Test
+  void sqliteKeepsTriggerBodiesAndBracketedNamesAcrossFileChunks() throws IOException {
+    var trigger = "CREATE TRIGGER ins AFTER INSERT ON t BEGIN SELECT [a;b]; SELECT 2; END";
+    for (int chunk : CHUNKS) {
+      var steps = read(trigger + "; SELECT 3;", Provider.SQLITE, chunk);
+      assertEquals(List.of(trigger, "SELECT 3"), steps.stream().map(Seen::text).toList());
+    }
+  }
+
   // What a step is, with the rows of a copy as read.
   private record Seen(String kind, String text, long line, long offset, String rows) {}
 

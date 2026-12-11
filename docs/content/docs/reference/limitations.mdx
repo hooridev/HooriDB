@@ -14,8 +14,14 @@ HooriDB is in early development. The list below covers what it cannot do yet.
 
 ## Databases and platforms
 
-- Only PostgreSQL, MySQL, MariaDB, and MongoDB are supported.
+- Only PostgreSQL, MySQL, MariaDB, SQLite, and MongoDB are supported.
 - Only Windows 11 or later (x64, Direct3D 12) and Linux (x64, glibc 2.38 or later, Vulkan) are supported. macOS, ARM builds, web, and mobile are not supported.
+
+## SQLite
+
+- Each connection needs a local file. The Workspace lists tables and views in `main`. In-memory databases, regular expression filters on data, encrypted files and the SQLite command-line shell's dot commands are unsupported.
+- Edit rows in a table tab. Console results are read-only. Use SQL in the console for schema changes, including view definitions.
+- SQLite connections do not offer server monitoring, AI agent access, **Explain Analyze**, **Check NOT NULL**, **Compare data**, **Copy tables** or **Export to SQL**.
 
 ## Browsing and schema management
 
@@ -39,7 +45,7 @@ HooriDB is in early development. The list below covers what it cannot do yet.
 
 ## Import and export
 
-- [Import and export](/docs/features/import-export) handle tables and views of PostgreSQL, MySQL and MariaDB only, not MongoDB collections, and not a console's query.
+- [Import and export](/docs/features/import-export) handle tables and views of PostgreSQL, MySQL, MariaDB and SQLite only, not MongoDB collections, and not a console's query.
 - Export writes CSV, TSV and JSON, one file per table. Import reads CSV and TSV into a table that exists. A table's rows go to SQL `INSERT`s only with a database's or schema's [Export to SQL](#export-to-sql); there is no XML or `xlsx` format, no table created from a file, no update of rows by their key, and no saved settings to run again.
 - With several tables checked, every column is exported, in the table's order.
 - An export reads the table's columns as its tab does, so it needs the privilege to read every column, also where you choose only some.

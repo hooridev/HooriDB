@@ -35,7 +35,10 @@ class KeywordsTest {
       assertTrue(
           Keywords.offered(provider).containsAll(Keywords.reserved(provider)), provider.name());
       assertTrue(Keywords.offered(provider).contains("COMMIT"), provider.name());
-      assertFalse(Keywords.reserved(provider).contains("COMMIT"), provider.name());
+      assertEquals(
+          provider == Provider.SQLITE,
+          Keywords.reserved(provider).contains("COMMIT"),
+          provider.name());
     }
   }
 
