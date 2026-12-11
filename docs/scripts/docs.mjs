@@ -1,5 +1,6 @@
 // `node scripts/docs.mjs prepare` runs before `next build` and `next dev`: it checks the pages'
-// frontmatter and that each screenshot they show has both its light and its dark image.
+// frontmatter, that each screenshot they show has both its light and its dark image, and that
+// each image in public/shots is shown.
 // `node scripts/docs.mjs check` runs after the build: it puts each page's Markdown next to the
 // page (`/docs/x/` has `/docs/x.md`) and fails on internal links that lead nowhere.
 import fs from 'node:fs';
@@ -53,6 +54,16 @@ function prepare() {
           problems.push(`${rel}: the shot "${name}" has no public/shots/${name}-${theme}.webp`);
         }
       }
+    }
+  }
+  // A shot no page and not the README shows is dead weight: git keeps it if it is ever needed.
+  const readme = fs.existsSync(path.join(DOCS, '../README.md'))
+    ? fs.readFileSync(path.join(DOCS, '../README.md'), 'utf8')
+    : '';
+  for (const file of fs.readdirSync(path.join(PUBLIC, 'shots'))) {
+    const name = file.replace(/-(?:light|dark)\.webp$/u, '');
+    if (!shots.has(name) && !readme.includes(`shots/${file}`)) {
+      problems.push(`public/shots/${file}: no page shows it, delete it`);
     }
   }
   if (problems.length > 0) {

@@ -32,8 +32,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
- * Measures the performance budget of AGENTS.md and prints it; it asserts no timing. Only with
- * {@code -Dbudget}: it opens real windows, and its numbers depend on the machine.
+ * Measures HooriDB's performance budget, which sets it apart, and prints each number beside it: a
+ * first frame under 1 s after the start, a table's first rows under 300 ms, no frame over 16 ms
+ * while scrolling, under 150 MB while idle. It asserts no timing and runs only with {@code
+ * -Dbudget}, as {@code mvn -pl app -am verify -Dbudget -Dtest=BudgetTest
+ * -Dsurefire.failIfNoSpecifiedTests=false}: it opens real windows, without a display it skips the
+ * start and without Docker the first rows, and its numbers depend on the machine.
  */
 @EnabledIfSystemProperty(named = "budget", matches = ".*")
 class BudgetTest {

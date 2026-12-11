@@ -24,6 +24,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The whole history: the policy diffs a merge commit against its base, its first parent,
+          # and reads the commits of the pull request, its second.
+          fetch-depth: 0
+      - run: .github/repo-policy.sh
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
