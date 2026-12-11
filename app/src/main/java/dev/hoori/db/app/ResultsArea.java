@@ -128,11 +128,12 @@ final class ResultsArea {
       float unit = Theme.CURRENT.get().size().control();
       var panel = panel(o, columns, numbers, moments);
       var first = Split.Position.second(16 * unit);
+      var position = split == null ? first : split;
       El view = narrow
           ? panel
           : Split.split(
               Split.Direction.ROW,
-              split == null ? first : split,
+              position,
               first,
               p -> split = p,
               grid,

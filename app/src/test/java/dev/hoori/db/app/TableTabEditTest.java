@@ -993,23 +993,7 @@ class TableTabEditTest {
 
     // 4. Commit… opens DML Preview with UPDATE, DELETE, and INSERT (leaving DEFAULT id out).
     c.run(app, "press #commit-changes\nframe\n" + OPENED + "snap insert-delete-preview\n");
-    String preview = c.tree("insert-delete-preview");
-    assertTrue(
-        preview.contains(
-            "UPDATE \\\"public\\\".\\\"items\\\" SET \\\"name\\\" = 'Alicia' WHERE \\\"id\\\" = 1;"),
-        preview);
-    assertTrue(
-        preview.contains("DELETE FROM \\\"public\\\".\\\"items\\\" WHERE \\\"id\\\" = 2;"),
-        preview);
-    assertTrue(
-        preview.contains(
-            "INSERT INTO \\\"public\\\".\\\"items\\\" (\\\"name\\\", \\\"note\\\") VALUES ('Dave', NULL);"),
-        preview);
-
-    assertTrue(preview.contains("Changed from Alice to Alicia"), preview);
-    assertTrue(preview.contains("Removed: 2"), preview);
-    assertTrue(preview.contains("Inserted: Dave"), preview);
-    assertTrue(preview.contains("Inserted: NULL"), preview);
+    assertMixedChangePreview(c.tree("insert-delete-preview"));
 
     // 5. Cancel sends nothing and keeps all 3 changes.
     c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE);
@@ -1038,6 +1022,25 @@ class TableTabEditTest {
     assertTrue(cell(after, 0, 1).contains("\"Alicia\""), after);
     assertTrue(cell(after, 1, 1).contains("\"Carol\""), after);
     assertTrue(cell(after, 2, 1).contains("\"Dave\""), after);
+  }
+
+  private static void assertMixedChangePreview(String preview) {
+    assertTrue(
+        preview.contains(
+            "UPDATE \\\"public\\\".\\\"items\\\" SET \\\"name\\\" = 'Alicia' WHERE \\\"id\\\" = 1;"),
+        preview);
+    assertTrue(
+        preview.contains("DELETE FROM \\\"public\\\".\\\"items\\\" WHERE \\\"id\\\" = 2;"),
+        preview);
+    assertTrue(
+        preview.contains(
+            "INSERT INTO \\\"public\\\".\\\"items\\\" (\\\"name\\\", \\\"note\\\") VALUES ('Dave', NULL);"),
+        preview);
+
+    assertTrue(preview.contains("Changed from Alice to Alicia"), preview);
+    assertTrue(preview.contains("Removed: 2"), preview);
+    assertTrue(preview.contains("Inserted: Dave"), preview);
+    assertTrue(preview.contains("Inserted: NULL"), preview);
   }
 
   @Test

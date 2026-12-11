@@ -250,7 +250,8 @@ final class ForeignKeys {
   /** What following the key from the row does, out to the referenced table or in from the other. */
   private static Runnable action(State s, TableTab tab, int gridRow, ForeignKey fk, boolean out) {
     var where = where(s, tab, gridRow, fk, out);
-    return where == null ? null : () -> follow(s, tab, out ? fk.referenced() : fk.table(), where);
+    var destination = out ? fk.referenced() : fk.table();
+    return where == null ? null : () -> follow(s, tab, destination, where);
   }
 
   /** The same complete, committed key is required for a preview as for navigation. */

@@ -179,55 +179,57 @@ final class GoTo {
     };
   }
 
+  /** Only the highlighted entry reaches here. Hover and keyboard navigation never start a read. */
+  static El preview(State s, FilterList.Entry entry) {
+    return entry.onChoose() instanceof Open open ? open.preview(s) : null;
+  }
+
   // Keep the exact match through ranking and grouping, even for names shared by several profiles.
   private record Open(Found found, Runnable action) implements Runnable {
     @Override
     public void run() {
       action.run();
     }
-  }
 
-  /** Only the highlighted entry reaches here. Hover and keyboard navigation never start a read. */
-  static El preview(State s, FilterList.Entry entry) {
-    if (!(entry.onChoose() instanceof Open(var found, var _))) {
-      return null;
-    }
-    var t = Theme.CURRENT.get();
-    var pane = col().gap(t.space().xs()).minSize(0, 0);
-    switch (found) {
-      case Found.OfTable table -> columns(s, pane, table);
-      case Found.OfQuery q -> {
-        var query = q.query();
-        heading(pane, q, query.language() == Workspace.Language.SQL ? "SQL" : "Shell");
-        String text = query.text();
-        String start = text.substring(0, Math.min(1024, text.length())).strip();
-        if (start.isEmpty()) {
-          pane.child(Label.label(Label.Variant.MUTED, text.isBlank() ? "Empty query" : "…"));
-        } else {
-          start
-              .lines()
-              .limit(3)
-              .forEach(line -> pane.child(Label.label(Label.Variant.MONO, line).ellipsis()));
+    El preview(State s) {
+      var t = Theme.CURRENT.get();
+      var pane = col().gap(t.space().xs()).minSize(0, 0);
+      switch (found) {
+        case Found.OfTable table -> columns(s, pane, table);
+        case Found.OfQuery q -> {
+          var query = q.query();
+          heading(pane, q, query.language() == Workspace.Language.SQL ? "SQL" : "Shell");
+          String text = query.text();
+          String start = text.substring(0, Math.min(1024, text.length())).strip();
+          if (start.isEmpty()) {
+            pane.child(Label.label(Label.Variant.MUTED, text.isBlank() ? "Empty query" : "…"));
+          } else {
+            start
+                .lines()
+                .limit(3)
+                .forEach(
+                    line -> pane.child(Label.label(Label.Variant.MONO, line).ellipsis()));
+          }
+        }
+        case Found.OfDiagram d -> {
+          var diagram = d.diagram();
+          var profile = s.profile(diagram.connection());
+          String schema = diagram.schema().isEmpty() ? "" : diagram.schema() + ".";
+          heading(pane, d, "ER diagram");
+          pane.child(Label.label(
+                      Label.Variant.SMALL, profile == null ? "Missing connection" : profile.name())
+                  .ellipsis())
+              .child(Label.label(
+                      Label.Variant.MONO, diagram.database() + "." + schema + diagram.table())
+                  .ellipsis())
+              .child(Label.label(
+                      Label.Variant.MUTED,
+                      "Depth " + diagram.depth() + "  ·  " + diagram.pins().size() + " pinned")
+                  .ellipsis());
         }
       }
-      case Found.OfDiagram d -> {
-        var diagram = d.diagram();
-        var profile = s.profile(diagram.connection());
-        String schema = diagram.schema().isEmpty() ? "" : diagram.schema() + ".";
-        heading(pane, d, "ER diagram");
-        pane.child(Label.label(
-                    Label.Variant.SMALL, profile == null ? "Missing connection" : profile.name())
-                .ellipsis())
-            .child(
-                Label.label(Label.Variant.MONO, diagram.database() + "." + schema + diagram.table())
-                    .ellipsis())
-            .child(Label.label(
-                    Label.Variant.MUTED,
-                    "Depth " + diagram.depth() + "  ·  " + diagram.pins().size() + " pinned")
-                .ellipsis());
-      }
+      return pane;
     }
-    return pane;
   }
 
   private static void heading(El pane, Found found, String type) {

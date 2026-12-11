@@ -265,16 +265,16 @@ final class ResultEdits {
         var change = statements.get(i).change();
         String number = "#" + (i + 1);
         switch (change) {
-          case Change.Update update -> {
+          case Change.Update(var row, var edits) -> {
             String name = number;
             if (keys.size() == 1 && Changes.keyed(changes.columns())) {
               int k = keys.getFirst();
-              name = column(k) + " = " + text(update.row().get(k), moments);
+              name = column(k) + " = " + text(row.get(k), moments);
             }
-            values(items, name, update.values(), update.row(), moments);
+            values(items, name, edits, row, moments);
           }
-          case Change.Insert insert -> values(items, number, insert.values(), null, moments);
-          case Change.Delete delete -> removed(items, number, keys, delete.row(), moments);
+          case Change.Insert(var inserted) -> values(items, number, inserted, null, moments);
+          case Change.Delete(var row) -> removed(items, number, keys, row, moments);
         }
       }
       var list = Properties.properties(items.subList(0, Math.min(LIMIT, items.size())), null);
