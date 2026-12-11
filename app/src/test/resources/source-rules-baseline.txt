@@ -1,0 +1,312 @@
+# Findings of SourceRules that the code held when the rules came; this list only shrinks.
+S1117 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.jumpStatement statements
+S1117 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.resolve split
+S1117 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.startBound bound
+S1117 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.start value
+S1117 app/src/main/java/dev/hoori/db/app/RoutineTab.java#RoutineTab.failed said
+S1117 app/src/main/java/dev/hoori/db/app/SqlAssist.java#SqlAssist.Described.of entry
+S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.add app
+S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.next app
+S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.start loaded
+S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.start store
+S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.take since
+S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.turn store
+S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.write store
+S1117 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.changesKey value
+S1168 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.columns
+S1168 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.routines
+S1168 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.rows
+S1168 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.pageRow
+S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Host.onLogged
+S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Target.afterChange
+S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Target.beforeStage
+S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Target.onCleared
+S1192 app/src/main/java/dev/hoori/db/app/AgentWrites.java "Agent rollback failed: "
+S1192 app/src/main/java/dev/hoori/db/app/AgentWrites.java "Execution failed."
+S1192 app/src/main/java/dev/hoori/db/app/AgentWrites.java "The connection was lost."
+S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Duplicate"
+S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Refresh"
+S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Rename…"
+S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "The connection was lost."
+S1192 app/src/main/java/dev/hoori/db/app/ConsoleTab.java "it switches to "
+S1192 app/src/main/java/dev/hoori/db/app/ConsoleTab.java " so far"
+S1192 app/src/main/java/dev/hoori/db/app/MonitorTab.java "Refresh"
+S135 app/src/main/java/dev/hoori/db/app/SqlCompletion.java#SqlCompletion.joins
+S1845 app/src/main/java/dev/hoori/db/app/Cells.java#Cells preview/PREVIEW
+S1845 app/src/main/java/dev/hoori/db/app/ConnectionColors.java#ConnectionColors choices/CHOICES
+S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog host/HOST
+S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog lookUp/lookup
+S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog port/PORT
+S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog provider/PROVIDER
+S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog saved/SAVED
+S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog srv/SRV
+S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog tls/TLS
+S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab ends/ENDS
+S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab gone/GONE
+S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab partly/PARTLY
+S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab unsure/UNSURE
+S1845 app/src/main/java/dev/hoori/db/app/Delivery.java#Delivery done/DONE
+S1845 app/src/main/java/dev/hoori/db/app/ExportDialog.java#ExportDialog export/EXPORT
+S1845 app/src/main/java/dev/hoori/db/app/Frame.java#Frame notices/NOTICES
+S1845 app/src/main/java/dev/hoori/db/app/Frame.java#Frame workspace/WORKSPACE
+S1845 app/src/main/java/dev/hoori/db/app/Logos.java#Logos plain/PLAIN
+S1845 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab brief/BRIEF
+S1845 app/src/main/java/dev/hoori/db/app/NullabilityTab.java#NullabilityTab failed/FAILED
+S1845 app/src/main/java/dev/hoori/db/app/RoutineTab.java#RoutineTab cancel/CANCEL
+S1845 app/src/main/java/dev/hoori/db/app/SqlAssist.java#SqlAssist documentation/DOCUMENTATION
+S1845 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab refresh/REFRESH
+S1845 app/src/main/java/dev/hoori/db/app/TransferTab.java#TransferTab tables/TABLES
+S1845 app/src/main/java/dev/hoori/db/app/Updates.java#Updates dismiss/DISMISS
+S2925 app/src/test/java/dev/hoori/db/app/BudgetTest.java#BudgetTest.startAndIdleMemory
+S2925 app/src/test/java/dev/hoori/db/app/BudgetTest.java#BudgetTest.startAndIdleMemory
+S2925 app/src/test/java/dev/hoori/db/app/CatalogTreeTest.java#CatalogTreeTest.eventually
+S2925 app/src/test/java/dev/hoori/db/app/ConsoleOpenReadServerTest.java#ConsoleOpenReadServerTest.idleGiveUpOnMySqlKeepsTheSessionPastNetWriteTimeout
+S2925 app/src/test/java/dev/hoori/db/app/DriversTest.java#DriversTest.aDeleteWaitsForAConnectionThatCloses
+S2925 app/src/test/java/dev/hoori/db/app/TestConnectionTest.java#TestConnectionTest.assertNothingIn
+S3358 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.explain
+S3358 app/src/main/java/dev/hoori/db/app/LogPanel.java#LogPanel.view
+S3358 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.send
+S3358 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.pendingCount
+S3776 app/src/main/java/dev/hoori/db/app/AgentWrites.java#AgentWrites.rollBackAndClose
+S3776 app/src/main/java/dev/hoori/db/app/CatalogModel.java#CatalogModel.children
+S3776 app/src/main/java/dev/hoori/db/app/CatalogModel.java#CatalogModel.icon
+S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.items
+S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.read
+S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.refresh
+S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.scanPaths
+S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.tablesRead
+S3776 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog.host
+S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.answer
+S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.explain
+S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.ran
+S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.start
+S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.switchMode
+S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.want
+S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.asks
+S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.menus
+S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.tabs
+S3776 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.footer
+S3776 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.send
+S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.buildPreview
+S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.cellReadOnlyReason
+S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.configureGrid
+S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.deleteRows
+S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.editControls
+S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.editedColumn
+S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.hasSelectedChanges
+S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.pasteCells
+S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.rejectUnloadedKey
+S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.selectedChanges
+S3776 app/src/main/java/dev/hoori/db/app/ResultsArea.java#ResultsArea.grid
+S3776 app/src/main/java/dev/hoori/db/app/SqlAssist.java#SqlAssist.complete
+S3776 app/src/main/java/dev/hoori/db/app/StandardSyntax.java#StandardSyntax.code
+S3776 app/src/main/java/dev/hoori/db/app/State.java#State.findScope
+S3776 app/src/main/java/dev/hoori/db/app/State.java#State.persist
+S3776 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.arrived
+S3776 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.inPanel
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses CatalogDialogs
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses ConnectionColors
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses ConsoleTab
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses DiagramTab
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Fetch
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses ForeignKeys
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Glyphs
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Guard
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Lane
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Language
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Live
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Node
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses NullabilityTab
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Probe
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses QueryDialog
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Servers
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Session
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses State
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses SyncTab
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Tab
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses TypesTab
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses ViewTab
+S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Words
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses CatalogTree
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses ConnectionColors
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses ConsoleEditor
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses ConsoleView
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Delivery
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses DocumentPresentation
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses GridLayout
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Guard
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses HistoryDialog
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Lane
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Language
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Live
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses PlanView
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Probe
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses QueryDialog
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses ResultEdits
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses ResultsArea
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Servers
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Session
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses State
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Syntax
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Tab
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses TargetChooser
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Taskbar
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Teller
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses ValuePanel
+S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Words
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Agents
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses AgentsTab
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses CatalogModel
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses CatalogTree
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses ConnectionColors
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses ConnectionDialog
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses ConsoleTab
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses ConsoleView
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses DiagramTab
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses FileRunDialog
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses FindIn
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses FindTab
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Glyphs
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses GoTo
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Guard
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses HooriDb
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Logos
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses MonitorTab
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Node
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses NullabilityTab
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses RoutineTab
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses SettingsWindow
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses State
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses SyncTab
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Tab
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses TableTab
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Taskbar
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses TransferTab
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses TypesTab
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Updates
+S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses ViewTab
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Agents
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses CatalogTree
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses ConnectionDialog
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses ConsoleTab
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses DataExportDialog
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Dialogs
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Drivers
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses ExportDialog
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses FileRunDialog
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses FindTab
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses FolderDialog
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Frame
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Guard
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses HooriDb
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses ImportDialog
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Keeping
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses KeyringWorker
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Lane
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Live
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses MonitorTab
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Node
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses QueryDialog
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Recorded
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Removal
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses RoutineTab
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Services
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Session
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses StatementLog
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses SyncTab
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Tab
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses TableTab
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Teller
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Tester
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses TransferTab
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses TypesTab
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Updates
+S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses ViewTab
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses CatalogModel
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses CatalogTree
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Cells
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses ConditionsDialog
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses ConnectionColors
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses ConsoleTab
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses DocumentDialog
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses DocumentPresentation
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses ForeignKeys
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Glyphs
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses GridLayout
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Guard
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Lane
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Language
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Live
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Node
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses ResultEdits
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Servers
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Skeletons
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses SqlAssist
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses State
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Suggestions
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Syntax
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Tab
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses ValuePanel
+S6539 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab uses Words
+S6916 app/src/main/java/dev/hoori/db/app/AgentWrites.java#AgentWrites.updateAfterExecute
+S6916 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.cancel
+S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.auxiliary
+S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.fill
+S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.openSession
+S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.password
+S7467 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.giveUp
+S7467 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.want
+S7467 app/src/main/java/dev/hoori/db/app/DataExportDialog.java#DataExportDialog.export
+S7467 app/src/main/java/dev/hoori/db/app/DriversPanel.java#DriversPanel.delete
+S7467 app/src/main/java/dev/hoori/db/app/DriversPanel.java#DriversPanel.download
+S7467 app/src/main/java/dev/hoori/db/app/ExportDialog.java#ExportDialog.chosen
+S7467 app/src/main/java/dev/hoori/db/app/FileRunDialog.java#FileRunDialog.finish
+S7467 app/src/main/java/dev/hoori/db/app/FindTab.java#FindTab.chooser
+S7467 app/src/main/java/dev/hoori/db/app/HistoryDialog.java#HistoryDialog.view
+S7467 app/src/main/java/dev/hoori/db/app/HooriDb.java#HooriDb.main
+S7467 app/src/main/java/dev/hoori/db/app/HooriDb.java#HooriDb.main
+S7467 app/src/main/java/dev/hoori/db/app/ImportDialog.java#ImportDialog.mappingFields
+S7467 app/src/main/java/dev/hoori/db/app/InstalledUpdater.java#InstalledUpdater.download
+S7467 app/src/main/java/dev/hoori/db/app/Keeping.java#Keeping.save
+S7467 app/src/main/java/dev/hoori/db/app/Keeping.java#Keeping.saveUiState
+S7467 app/src/main/java/dev/hoori/db/app/Keeping.java#Keeping.saveUiState
+S7467 app/src/main/java/dev/hoori/db/app/KeyringWorker.java#KeyringWorker.gaveUp
+S7467 app/src/main/java/dev/hoori/db/app/Lane.java#Lane.close
+S7467 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.grid
+S7467 app/src/main/java/dev/hoori/db/app/Removal.java#Removal.next
+S7467 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.buildPreview
+S7467 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.buildPreview
+S7467 app/src/main/java/dev/hoori/db/app/ResultsArea.java#ResultsArea.tabs
+S7467 app/src/main/java/dev/hoori/db/app/RoutineTab.java#RoutineTab.saved
+S7467 app/src/main/java/dev/hoori/db/app/State.java#State.palette
+S7467 app/src/main/java/dev/hoori/db/app/State.java#State.readForPalette
+S7467 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.next
+S7467 app/src/main/java/dev/hoori/db/app/Sync.java#Sync.apply
+S7467 app/src/main/java/dev/hoori/db/app/Sync.java#Sync.apply
+S7467 app/src/main/java/dev/hoori/db/app/Sync.java#Sync.apply
+S7467 app/src/main/java/dev/hoori/db/app/Sync.java#Sync.Reading.giveUp
+S7467 app/src/main/java/dev/hoori/db/app/Sync.java#Sync.Reading.next
+S7467 app/src/main/java/dev/hoori/db/app/SyncTab.java#SyncTab.condition
+S7467 app/src/main/java/dev/hoori/db/app/SyncTab.java#SyncTab.pair
+S7467 app/src/main/java/dev/hoori/db/app/SyncTab.java#SyncTab.script
+S7467 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.addFilterBar
+S7467 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.clauseField
+S7467 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.grid
+S7467 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.grid
+S7467 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.grid
+S7467 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.stop
+S7467 app/src/main/java/dev/hoori/db/app/Teller.java#Teller.close
+S7467 app/src/main/java/dev/hoori/db/app/Teller.java#Teller.close
+S7467 app/src/main/java/dev/hoori/db/app/TransferTab.java#TransferTab...close
+S7467 app/src/main/java/dev/hoori/db/app/TransferTab.java#TransferTab...next
+S7467 app/src/main/java/dev/hoori/db/app/TransferTab.java#TransferTab.tableLine
+S7467 app/src/main/java/dev/hoori/db/app/TypesTab.java#TypesTab.chosen
+S7467 app/src/main/java/dev/hoori/db/app/TypesTab.java#TypesTab.more
+S7467 app/src/main/java/dev/hoori/db/app/TypesTab.java#TypesTab.stop
+S7467 app/src/main/java/dev/hoori/db/app/TypesTab.java#TypesTab.stop
+S7467 app/src/main/java/dev/hoori/db/app/TypesTab.java#TypesTab.stop
+S7467 app/src/main/java/dev/hoori/db/app/Updates.java#Updates.check
+S7467 app/src/main/java/dev/hoori/db/app/Updates.java#Updates.restartNow
+S7467 app/src/main/java/dev/hoori/db/app/Updates.java#Updates.shown
+S7467 app/src/main/java/dev/hoori/db/app/Updates.java#Updates.start
+S7467 app/src/main/java/dev/hoori/db/app/Updates.java#Updates.tryAgain
