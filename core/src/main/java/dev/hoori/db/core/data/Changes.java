@@ -49,8 +49,9 @@ import java.util.stream.IntStream;
 public record Changes(Table table, List<Column> columns, List<Change> changes, boolean overriding) {
 
   /**
-   * @throws IllegalArgumentException if there are no columns, a column is not the table's, or a change does not fit the columns: a row with a value for another number of
-   *     columns, a column that is none of them, an update without values, a key without a value, an
+   * @throws IllegalArgumentException if there are no columns, a column is not the table's, or a
+   *     change does not fit the columns: a row with a value for another number of columns, a
+   *     column that is none of them, an update without values, a key without a value, an
    *     update of a column whose value in the row is {@link Missing#FIELD} or read only in part, or
    *     a value read only in part, a {@link Cut} or a {@link Binary#cut} one, which can neither be
    *     written nor name a row

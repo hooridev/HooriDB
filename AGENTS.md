@@ -377,7 +377,8 @@ TypeScript types, Databases, Import & export, Drivers, History & log and Agents,
 applies at once, a changed row can be reset and each settings page has Restore defaults. A console's result of a SELECT on one table that core finds
 editable, and a SQL table's tab, can be edited: a row named by its primary key, else by the first
 unique key by name of `NOT NULL` columns, not partial, else, where the table has no primary key at
-all (one whose columns privileges hide keeps it read-only), by all its values, each compared
+all (one the catalog lists whose columns privileges hide keeps it read-only, though MariaDB lists
+no index to a user of column privileges alone), by all its values, each compared
 exactly, whose exact copy makes a change meet two rows and write nothing; changed cells are marked, a
 table's tab also stages new rows (with empty cells taking their server `DEFAULT`, distinct from
 `NULL`) and rows marked for deletion until committed, Revert takes back the selection or all, and
