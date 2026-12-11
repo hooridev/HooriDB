@@ -982,9 +982,12 @@ class CatalogTreeTest {
     var app = app(SHOP);
     ready(app, SHOP);
     run(app, START + open("shop-prod") + SETTLE);
-    servers.hold("schemas " + PG + "/shop");
-    run(app, open("shop") + menu("shop-prod", "Disconnect"));
-    eventually(() -> servers.interrupted.contains("schemas " + PG + "/shop"));
+    var schemas = "schemas " + PG + "/shop";
+    servers.hold(schemas);
+    run(app, open("shop"));
+    assertTrue(servers.awaitCall(schemas, Duration.ofSeconds(5)), "the schema read started");
+    run(app, menu("shop-prod", "Disconnect"));
+    eventually(() -> servers.interrupted.contains(schemas));
     eventually(() -> servers.closed.contains(PG + "/shop"));
   }
 
