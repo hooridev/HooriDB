@@ -27,11 +27,14 @@ class StandardSyntaxTest {
             "number @b",
             "number $c",
             "number ?7",
+            "number :a$b",
+            "number $a::b(suffix)",
+            "number @n::x(a;?b)",
             "comment --tail"),
         colored(
             syntax,
             "PRAGMA [SELECT",
-            "FROM] `WHERE` RETURNING SELECT X'ff' 0x10 :a @b $c ?7 --tail"));
+            "FROM] `WHERE` RETURNING SELECT X'ff' 0x10 :a @b $c ?7 :a$b $a::b(suffix) @n::x(a;?b) --tail"));
   }
 
   @Test

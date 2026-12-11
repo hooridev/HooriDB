@@ -60,6 +60,7 @@ public final class Layout {
   private enum Kind {
     WORD,
     NUMBER,
+    PARAMETER,
     QUOTED,
     STRING,
     COMMENT,
@@ -345,6 +346,8 @@ public final class Layout {
               false,
               isExecutable(text, piece.start(), syntax)));
         case STRING -> tokens.add(new Token(Kind.STRING, piece.start(), piece.end(), false, false));
+        case PARAMETER ->
+          tokens.add(new Token(Kind.PARAMETER, piece.start(), piece.end(), false, false));
         case QUOTED -> tokens.add(new Token(Kind.QUOTED, piece.start(), piece.end(), false, false));
         case CODE -> next = codeToken(text, pieces, k, syntax, tokens);
       }
@@ -1106,9 +1109,6 @@ public final class Layout {
       return spaced || spaceBeforeParen(a, frame) ? " " : "";
     }
     if (frame.bracketDepth > 0 && (isOp(a, ":") || isOp(k, ":"))) {
-      return "";
-    }
-    if (touching && syntax.nativeParameters() && (isOp(a, "@") || isOp(a, "?"))) {
       return "";
     }
     // Preserve bind parameters (:name) when written without space.

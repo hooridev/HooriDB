@@ -366,9 +366,9 @@ public final class Hints {
         case COMMENT -> {
           // ignored
         }
-        case STRING ->
+        case STRING, PARAMETER ->
           tokens.add(new Tok(
-              Kind.STRING,
+              piece.kind() == Piece.Kind.STRING ? Kind.STRING : Kind.OTHER,
               sql.substring(piece.start(), piece.end()),
               null,
               piece.start(),

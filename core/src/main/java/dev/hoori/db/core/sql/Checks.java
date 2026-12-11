@@ -119,6 +119,7 @@ public final class Checks {
         case STRING -> "Unclosed string literal";
         case QUOTED -> "Unclosed quoted identifier";
         case COMMENT -> "Unclosed block comment";
+        case PARAMETER -> "Incomplete parameter";
         case CODE -> "Unclosed token";
       };
       int end = firstLineEnd(text, piece.start(), piece.end());

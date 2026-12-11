@@ -14,11 +14,13 @@ import dev.hoori.db.core.data.Binary;
 import dev.hoori.db.core.data.Changes;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Inserts;
+import dev.hoori.db.core.data.Keys;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Plan;
 import dev.hoori.db.core.execution.Result;
+import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.find.Finder;
 import dev.hoori.db.core.find.Search;
@@ -82,17 +84,18 @@ class SqliteTest {
     assertFalse(ConnectionProfile.of(SQLITE).problems().isEmpty());
   }
 
+  private static void createItems(Connection c) {
+    execute(
+        c,
+        "CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT DEFAULT 'new', data, doubled AS (id*2))");
+  }
+
   @Test
-  void browserAndGridUseTheSameFileAndRespectReadOnly() throws Exception {
-    var p = file();
-    try (var c = open(p)) {
-      execute(
-          c,
-          "CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT DEFAULT 'new', data, doubled AS (id*2))");
+  void browserListsTablesViewsColumnsAndIndexes() throws Exception {
+    try (var c = open(file())) {
+      createItems(c);
       execute(c, "CREATE INDEX by_label ON items(label) WHERE label IS NOT NULL");
       execute(c, "CREATE VIEW [read me] AS " + READ);
-      execute(
-          c, "INSERT INTO items(label,data) VALUES ('one',42),('two',X'00FF'),('three','four')");
       var table = new Table(MAIN, "items", Table.Kind.TABLE);
       assertEquals(List.of(MAIN), Catalog.databases(c, SQLITE));
       var tables = Catalog.tables(c, SQLITE, MAIN);
@@ -105,6 +108,20 @@ class SqliteTest {
       assertEquals(columns, Catalog.columns(c, SQLITE, MAIN, tables).get("items"));
       assertTrue(Catalog.indexes(c, SQLITE, table).getFirst().partial());
       assertEquals(2, Types.read(c, SQLITE, MAIN, Optional.empty()).size());
+      assertTrue(
+          Plan.text(c, SQLITE, ServerVersion.UNKNOWN, "main", READ, false).contains("SCAN"));
+    }
+  }
+
+  @Test
+  void gridEditsPersistWhenReopenedReadOnly() throws Exception {
+    var p = file();
+    try (var c = open(p)) {
+      createItems(c);
+      execute(
+          c, "INSERT INTO items(label,data) VALUES ('one',42),('two',X'00FF'),('three','four')");
+      var table = Catalog.tables(c, SQLITE, MAIN).getFirst();
+      var columns = Catalog.columns(c, SQLITE, table);
       assertEquals(3, Rows.count(c, SQLITE, table));
       var page = Rows.read(c, SQLITE, table, columns, 0, 3);
       assertEquals(List.of(1L, "one", 42L, 2L), page.rows().getFirst());
@@ -115,14 +132,35 @@ class SqliteTest {
           .edit(page.rows().getFirst(), 1, "a'b")
           .insert(Map.of());
       assertInstanceOf(Changes.Outcome.Committed.class, edits.write(c, SQLITE));
-      assertTrue(
-          Plan.text(c, SQLITE, ServerVersion.UNKNOWN, "main", READ, false).contains("SCAN"));
     }
     try (var c = open(p.withReadOnly(true))) {
       var result = assertInstanceOf(Result.Rows.class, run(c, READ));
       assertEquals("a'b", result.rows().getFirst().get(1));
       assertEquals("new", result.rows().getLast().get(1));
       assertInstanceOf(Failure.class, run(c, "DELETE FROM items"));
+    }
+  }
+
+  @Test
+  void rowsWithNullPrimaryKeysCanBeEditedAndDeletedByTheirWholeValues() throws Exception {
+    try (var c = open(file())) {
+      execute(c, "CREATE TABLE items(k TEXT PRIMARY KEY, label TEXT)");
+      execute(c, "INSERT INTO items VALUES(NULL,'one'),(NULL,'two')");
+      var table = Catalog.tables(c, SQLITE, MAIN).getFirst();
+      var columns = Catalog.columns(c, SQLITE, table);
+      assertEquals(1, columns.getFirst().keyPosition());
+      assertTrue(columns.getFirst().nullable());
+      var naming = Keys.naming(columns, Catalog.indexes(c, SQLITE, table)).orElseThrow();
+      assertFalse(Changes.keyed(naming));
+      var rows = Rows.read(c, SQLITE, table, columns, 0, 2).rows();
+      var edits = Changes.of(table, naming)
+          .orElseThrow()
+          .edit(rows.getFirst(), 1, "changed")
+          .delete(rows.getLast());
+      assertInstanceOf(Changes.Outcome.Committed.class, edits.write(c, SQLITE));
+      assertEquals(
+          List.of(List.of("changed")),
+          assertInstanceOf(Result.Rows.class, run(c, "SELECT label FROM items")).rows());
     }
   }
 
@@ -206,6 +244,17 @@ class SqliteTest {
   }
 
   @Test
+  void aClosedConnectionHasNoKnownTransactionOrAutoCommitMode() throws Exception {
+    var c = open(file());
+    try (c) {
+      assertEquals(new Status(Transaction.NONE, true), Status.of(c, SQLITE));
+      c.setAutoCommit(false);
+      assertEquals(new Status(Transaction.OPEN, false), Status.of(c, SQLITE));
+    }
+    assertEquals(new Status(Transaction.UNKNOWN, null), Status.of(c, SQLITE));
+  }
+
+  @Test
   void savepointsAndConflictRollbackLeaveTheRightSessionMode() throws Exception {
     try (var c = open(file())) {
       execute(c, "CREATE TABLE items (id INTEGER PRIMARY KEY)");
@@ -268,6 +317,31 @@ class SqliteTest {
     try (var c = open(p)) {
       assertEquals(3, assertInstanceOf(Result.Rows.class, run(c, READ)).rows().size());
     }
+  }
+
+  @Test
+  void nativeParameterNamesStayWholeThroughFormattingAndBinding() throws Exception {
+    String sql =
+        "SELECT :a$b, $a::b(suffix), @n::x(a;?b), ?1, ?2, id$name FROM (SELECT 4 AS id$name)";
+    var names = List.of("a$b", "$a::b(suffix)", "@n::x(a;?b)");
+    assertEquals(names, Parameters.names(sql, SQLITE));
+    assertEquals(1, Statements.split(sql, SQLITE).size());
+    var formatted = Layout.of(sql, SQLITE);
+    assertEquals(names, Parameters.names(formatted, SQLITE));
+    var values = Map.of(names.get(0), "1", names.get(1), "2", names.get(2), "3");
+    try (var c = open(file())) {
+      var bound = Parameters.bind(formatted, SQLITE, values);
+      assertEquals(
+          List.of(1L, 2L, 3L, 1L, 2L, 4L),
+          assertInstanceOf(Result.Rows.class, run(c, bound)).rows().getFirst());
+    }
+  }
+
+  @Test
+  void incompleteParameterSuffixIsNotPartiallyBound() {
+    String sql = "SELECT ${n}, ?1, $a::b(unfinished?2";
+    assertEquals(List.of("n"), Parameters.names(sql, SQLITE));
+    assertEquals("SELECT 1, 1, $a::b(unfinished?2", Parameters.bind(sql, SQLITE, Map.of("n", "1")));
   }
 
   @Test

@@ -9,6 +9,7 @@ import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.ConnectionParameters;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.connection.Tls;
 import dev.hoori.db.core.data.RowsDialect;
 import dev.hoori.db.core.data.SqliteRows;
@@ -49,10 +50,12 @@ public final class Sqlite implements Dialect {
   private static final String ROLLBACK = "ROLLBACK";
   private static final String SCHEME = "sqlite";
   private static final String EXPLAIN_PREFIX = "EXPLAIN QUERY PLAN ";
+  private static final ServerVersion OLDEST_ENGINE = new ServerVersion(3, 54, 1);
   public static final Sqlite INSTANCE = new Sqlite();
 
+  // Xerial appends its driver revision to the version of the bundled SQLite engine.
   private final Driver driver =
-      new Driver("org.xerial", "sqlite-jdbc", "org.sqlite.JDBC", List.of(), "3.54.1.0");
+      new Driver("org.xerial", "sqlite-jdbc", "org.sqlite.JDBC", List.of(), OLDEST_ENGINE + ".0");
   private final Map<Capability, Since> capabilities = Map.of(
       CONNECTION_PER_DATABASE,
       always(),
@@ -60,13 +63,13 @@ public final class Sqlite implements Dialect {
       always(),
       EXPLAIN,
       always(EXPLAIN_PREFIX));
-  private final Connect connecting = new Connect();
+  private final ConnectDialect connecting = new Connect();
   private final SqliteCatalog catalog = new SqliteCatalog();
-  private final Syntax syntax = new Syntax();
-  private final Client client = new Client();
-  private final Session session = new Session();
-  private final Errors errors = new Errors();
-  private final Plan plan = new Plan();
+  private final SyntaxDialect syntax = new Syntax();
+  private final ClientDialect client = new Client();
+  private final SessionDialect session = new Session();
+  private final ErrorDialect errors = new Errors();
+  private final PlanDialect plan = new Plan();
   private final RowsDialect rows = new SqliteRows();
   private final TypesDialect types = new SqliteTypes();
 
@@ -424,9 +427,9 @@ public final class Sqlite implements Dialect {
 
     @Override
     public Transaction transaction(Connection connection, int status) {
-      var auto = autoCommit(connection, status);
-      if (auto == null) return Transaction.UNKNOWN;
-      return auto && !explicit.contains(connection) ? Transaction.NONE : Transaction.OPEN;
+      return jdbcAutoCommit(connection)
+          .map(auto -> auto && !explicit.contains(connection) ? Transaction.NONE : Transaction.OPEN)
+          .orElse(Transaction.UNKNOWN);
     }
 
     @Override
@@ -439,9 +442,8 @@ public final class Sqlite implements Dialect {
         return;
       }
       switch (Statements.firstWord(sql, Provider.SQLITE).toUpperCase(Locale.ROOT)) {
-        case BEGIN, "SAVEPOINT" -> {
-          if (auto) explicit.add(connection);
-        }
+        case String word
+        when auto && (BEGIN.equals(word) || "SAVEPOINT".equals(word)) -> explicit.add(connection);
         case "COMMIT", "END" -> {
           explicit.remove(connection);
           if (!auto) control(connection, BEGIN);
@@ -478,10 +480,14 @@ public final class Sqlite implements Dialect {
 
     @Override
     public Boolean autoCommit(Connection connection, int status) {
+      return jdbcAutoCommit(connection).orElse(null);
+    }
+
+    private static Optional<Boolean> jdbcAutoCommit(Connection connection) {
       try {
-        return connection.getAutoCommit();
+        return Optional.of(connection.getAutoCommit());
       } catch (SQLException _) {
-        return null;
+        return Optional.empty();
       }
     }
 

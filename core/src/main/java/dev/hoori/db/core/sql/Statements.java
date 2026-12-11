@@ -66,11 +66,11 @@ public final class Statements {
   private int blocks;
 
   /**
-   * A piece of a text of SQL as the server reads it: a comment, a string, a quoted name, or one
-   * character of code; whitespace between them is none.
+   * A piece of a text of SQL as the server reads it: a comment, a string, a quoted name, a native
+   * parameter or one character of code. Whitespace between them is none.
    *
    * @param open whether a caret right at its end is still inside it: a comment to the end of the
-   *     line, and a string, quoted name or comment that the text ends in before it is closed
+   *     line, an unfinished parameter, or a string, quoted name or comment left open at the end
    */
   public record Piece(Kind kind, int start, int end, boolean open) {
 
@@ -79,6 +79,7 @@ public final class Statements {
       COMMENT,
       STRING,
       QUOTED,
+      PARAMETER,
       CODE
     }
 
@@ -693,7 +694,7 @@ public final class Statements {
     quotedNames = parts == null && set.quotedNames();
   }
 
-  // Skips what begins at i: a comment, a quoted string or identifier, or one character. Whether
+  // Skips a comment, a quoted string or identifier, a parameter or one character. Whether
   // that was more than a comment.
   private boolean token() {
     char c = text.charAt(i);
@@ -711,8 +712,58 @@ public final class Statements {
       skipLine();
       return false;
     }
-    skipCode(c, next);
+    var parameter = syntax.nativeParameters() ? nativeParameter(text, i) : null;
+    if (parameter != null) {
+      kind = parameter.kind();
+      open = parameter.open();
+      i = parameter.end();
+    } else {
+      skipCode(c, next);
+    }
     return true;
+  }
+
+  /** The SQLite parameter beginning at the offset, or null if none starts there. */
+  public static Piece nativeParameter(String text, int at) {
+    char prefix = text.charAt(at);
+    if (prefix == '?') {
+      int end = at + 1;
+      while (end < text.length() && digit(text.charAt(end))) end++;
+      return new Piece(Piece.Kind.PARAMETER, at, end, false);
+    }
+    if (":@$".indexOf(prefix) < 0 || at > 0 && identifierPart(text.charAt(at - 1))) return null;
+    return namedParameter(text, at);
+  }
+
+  // SQLite accepts Tcl-style names with :: separators and an optional parenthesized
+  // suffix. Even quotes, semicolons and further parameter markers in it are literal.
+  private static Piece namedParameter(String text, int at) {
+    int end = at + 1;
+    boolean named = false;
+    while (end < text.length()) {
+      if (identifierPart(text.charAt(end))) {
+        named = true;
+        end++;
+      } else if (text.startsWith("::", end)) {
+        end += 2;
+      } else {
+        break;
+      }
+    }
+    if (end == at + 1) return null;
+    if (named && end < text.length() && text.charAt(end) == '(') {
+      return suffixedParameter(text, at, end);
+    }
+    return new Piece(Piece.Kind.PARAMETER, at, end, !named);
+  }
+
+  private static Piece suffixedParameter(String text, int at, int open) {
+    int end = open + 1;
+    while (end < text.length() && !whitespace(text.charAt(end))) {
+      if (text.charAt(end) == ')') return new Piece(Piece.Kind.PARAMETER, at, end + 1, false);
+      end++;
+    }
+    return new Piece(Piece.Kind.PARAMETER, at, end, true);
   }
 
   // Skips a comment that begins with "/*"; whether it is executable, code for the server.
@@ -929,7 +980,10 @@ public final class Statements {
     if (i == 0) {
       return false;
     }
-    char c = text.charAt(i - 1);
+    return identifierPart(text.charAt(i - 1));
+  }
+
+  private static boolean identifierPart(char c) {
     return tagStart(c) || digit(c) || c == '$';
   }
 

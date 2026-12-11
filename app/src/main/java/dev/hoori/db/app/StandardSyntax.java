@@ -4,6 +4,7 @@ import com.rethinkj.ui.Highlighter;
 import com.rethinkj.ui.Spans;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.dialect.SyntaxDialect;
+import dev.hoori.db.core.sql.Statements;
 import java.util.Locale;
 
 /**
@@ -108,12 +109,10 @@ record StandardSyntax(Theme.Code colors, SyntaxDialect syntax) implements Highli
       out.color(at, n, colors.comment());
       return n;
     }
-    if (syntax.nativeParameters() && ":@$?".indexOf(c) >= 0) {
-      int end = at + 1;
-      while (end < n && (Character.isLetterOrDigit(line.charAt(end)) || line.charAt(end) == '_'))
-        end++;
-      out.color(at, end, colors.number());
-      return end;
+    var parameter = syntax.nativeParameters() ? Statements.nativeParameter(line, at) : null;
+    if (parameter != null) {
+      out.color(at, parameter.end(), colors.number());
+      return parameter.end();
     }
     if (syntax.hexLiterals() && c == '0' && (next == 'x' || next == 'X')) {
       int end = at + 2;

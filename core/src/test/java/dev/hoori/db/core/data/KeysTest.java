@@ -75,6 +75,15 @@ class KeysTest {
   }
 
   @Test
+  void oneNullablePartRulesOutTheWholePrimaryKey() {
+    var columns = Keys.keyed(COLUMNS, List.of("a", "c"));
+    var indexes = List.of(
+        new Index("pkey", TABLE, List.of("a", "c"), true, true), unique("by_b", false, "b"));
+    assertEquals(Map.of("by_b", List.of("b")), Keys.of(columns, indexes));
+    assertEquals(Optional.of(Keys.keyed(COLUMNS, List.of("b"))), Keys.naming(columns, indexes));
+  }
+
+  @Test
   void withoutAKeyAllColumnsNameARowUnlessAPrimaryKeyIsHidden() {
     var nullable = List.of(unique("c_key", false, "c"), unique("p", true, "a"));
     assertEquals(Optional.of(COLUMNS), Keys.naming(COLUMNS, nullable));

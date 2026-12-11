@@ -118,30 +118,32 @@ public final class Parameters {
     var slots = new Slots();
     for (int i = 0; i < pieces.size(); i++) {
       var piece = pieces.get(i);
-      if (piece.kind() != Piece.Kind.CODE) continue;
       int pos = piece.start();
-      if (sql.charAt(pos) == '?') {
-        int end = digits(sql, pos + 1);
-        found.add(new Occurrence(slots.numbered(sql, pos + 1, end), pos, end));
-      } else {
-        var bind = namedBind(sql, pieces, i);
-        if (bind != null) {
-          slots.register(bind.name());
-          found.add(bind);
-          i += bind.end() - pos - 1;
-        }
+      if (piece.kind() == Piece.Kind.PARAMETER && !piece.open()) {
+        int end = piece.end();
+        var name = switch (sql.charAt(pos)) {
+          case '?' -> slots.numbered(sql, pos + 1, end);
+          case ':' -> slots.register(sql.substring(pos + 1, end));
+          default -> slots.register(sql.substring(pos, end));
+        };
+        found.add(new Occurrence(name, pos, end));
+      } else if (piece.kind() == Piece.Kind.CODE
+          && sql.charAt(pos) == '$'
+          && braceParameter(sql, pieces, i, found) > i + 1) {
+        slots.register(found.getLast().name());
       }
     }
     return List.copyOf(found);
   }
 
   private static final class Slots {
-    private final Map<Integer, String> slots = new HashMap<>();
+    private final Map<Integer, String> byNumber = new HashMap<>();
     private final Set<String> names = new HashSet<>();
     private int highest;
 
-    void register(String name) {
-      if (names.add(name)) slots.put(++highest, name);
+    String register(String name) {
+      if (names.add(name)) byNumber.put(++highest, name);
+      return name;
     }
 
     String numbered(String sql, int start, int end) {
@@ -154,29 +156,8 @@ public final class Parameters {
         }
       }
       highest = Math.max(slot, highest);
-      return slots.computeIfAbsent(slot, k -> "?" + k);
+      return byNumber.computeIfAbsent(slot, k -> "?" + k);
     }
-  }
-
-  private static int digits(String sql, int at) {
-    int end = at;
-    while (end < sql.length() && sql.charAt(end) >= '0' && sql.charAt(end) <= '9') end++;
-    return end;
-  }
-
-  private static Occurrence namedBind(String sql, List<Piece> pieces, int i) {
-    int pos = pieces.get(i).start();
-    if (":@$".indexOf(sql.charAt(pos)) < 0) return null;
-    if (sql.startsWith("${", pos)) {
-      var result = new ArrayList<Occurrence>();
-      braceParameter(sql, pieces, i, result);
-      return result.isEmpty() ? null : result.getFirst();
-    }
-    if (pos > 0 && isIdentChar(sql.charAt(pos - 1))) return null;
-    int end = pos + 1;
-    while (end < sql.length() && isIdentChar(sql.charAt(end))) end++;
-    if (end == pos + 1) return null;
-    return new Occurrence(sql.substring(sql.charAt(pos) == ':' ? pos + 1 : pos, end), pos, end);
   }
 
   /**
