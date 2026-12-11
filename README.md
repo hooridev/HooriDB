@@ -78,7 +78,7 @@ cd docs && bun install && bun run dev
 
 ## Contributing
 
-Bug reports and pull requests are welcome on [GitHub](https://github.com/hooridev/HooriDB). Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages and run `mvn spotless:apply` before committing (`mvn verify` checks formatting). See [AGENTS.md](AGENTS.md) for code and testing conventions and the checks that guard them.
+Bug reports and pull requests are welcome on [GitHub](https://github.com/hooridev/HooriDB). Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages and run `mvn spotless:apply` before committing (`mvn verify` checks formatting). `mvn verify` also runs `SourceRulesTest`, which checks the code's rules, and CI runs `.github/repo-policy.sh`, which checks what a pull request may add.
 
 ## License
 
