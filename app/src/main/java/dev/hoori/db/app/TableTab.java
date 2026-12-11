@@ -340,7 +340,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
           if (keyless && known != null) {
             read = link.columns(of);
           }
-          var indexes = keyless ? indexes(link, of) : Optional.of(List.<Index>of());
+          var indexes =
+              keyless && !Changes.keyed(read) ? indexes(link, of) : Optional.of(List.<Index>of());
           var estimate = link.estimate(of, applied);
           long start = System.nanoTime();
           var page = link.read(of, read, from, from + PAGE, applied);
