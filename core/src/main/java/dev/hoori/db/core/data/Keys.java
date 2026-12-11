@@ -55,8 +55,14 @@ public final class Keys {
     var keyed = new ArrayList<Column>(columns.size());
     for (var column : columns) {
       int position = key.indexOf(column.name()) + 1;
-      keyed.add(
-          new Column(column.table(), column.name(), column.type(), column.nullable(), position));
+      keyed.add(new Column(
+          column.table(),
+          column.name(),
+          column.type(),
+          column.nullable(),
+          position,
+          column.defaultValue(),
+          column.nondeterministic()));
     }
     return keyed;
   }
@@ -69,6 +75,9 @@ public final class Keys {
    * of none of them, as where privileges hide its columns.
    */
   public static Optional<List<Column>> naming(List<Column> columns, List<Index> indexes) {
+    if (Changes.keyed(columns)) {
+      return Optional.of(List.copyOf(columns));
+    }
     var keys = of(columns, indexes);
     if (!keys.isEmpty()) {
       return Optional.of(keyed(columns, keys.values().iterator().next()));
