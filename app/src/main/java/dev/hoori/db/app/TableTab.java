@@ -332,21 +332,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         s.app,
         "open " + table.name(),
         Lane.Priority.VIEW,
-        link -> {
-          var read = known != null ? known : link.columns(of);
-          // Without a primary key a unique key may name a row, or else all its values: by the
-          // columns and indexes as they are now, as a key or collation may have come since.
-          var keyless = sql && of.kind() == Table.Kind.TABLE && !Changes.keyed(read);
-          if (keyless && known != null) {
-            read = link.columns(of);
-          }
-          var indexes =
-              keyless && !Changes.keyed(read) ? indexes(link, of) : Optional.of(List.<Index>of());
-          var estimate = link.estimate(of, applied);
-          long start = System.nanoTime();
-          var page = link.read(of, read, from, from + PAGE, applied);
-          return new Opened(read, indexes, estimate, page, System.nanoTime() - start);
-        },
+        link -> readOpened(link, of, known, sql, applied, from),
         opened -> opened(s, from, recount, live, opened),
         error -> {
           opening = null;
@@ -374,6 +360,30 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       OptionalLong estimate,
       Page page,
       long took) {}
+
+  // Opens the table in one call, with the columns known, if any.
+  private static Opened readOpened(
+      Servers.Link link,
+      Table table,
+      List<Column> known,
+      boolean sql,
+      Rows.Filter applied,
+      long from)
+      throws CatalogException, QueryException {
+    var read = known != null ? known : link.columns(table);
+    // Without a primary key a unique key may name a row, or else all its values: by the columns
+    // and indexes as they are now, as a key or collation may have come since.
+    var keyless = sql && table.kind() == Table.Kind.TABLE && !Changes.keyed(read);
+    if (keyless && known != null) {
+      read = link.columns(table);
+    }
+    var indexes =
+        keyless && !Changes.keyed(read) ? indexes(link, table) : Optional.of(List.<Index>of());
+    var estimate = link.estimate(table, applied);
+    long start = System.nanoTime();
+    var page = link.read(table, read, from, from + PAGE, applied);
+    return new Opened(read, indexes, estimate, page, System.nanoTime() - start);
+  }
 
   // The table's indexes; empty where the server refused them or failed, which leaves it read-only.
   private static Optional<List<Index>> indexes(Servers.Link link, Table table)
