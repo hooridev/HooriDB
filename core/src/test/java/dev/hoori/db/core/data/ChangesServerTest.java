@@ -166,6 +166,11 @@ class ChangesServerTest {
         assertEquals(
             new Changes.Outcome.Missed(deleted.changes().getFirst(), 2),
             deleted.write(connection, provider));
+        // An update that makes its row the same as one a later change names: that meets two.
+        var same = none.edit(read.get(2), 0, 3L).edit(read.get(2), 1, "three").delete(read.get(3));
+        assertEquals(
+            new Changes.Outcome.Missed(same.changes().getLast(), 2),
+            same.write(connection, provider));
         assertEquals(read, rows(provider, table));
         assertLeftAsItWas(connection, provider);
 

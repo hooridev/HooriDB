@@ -338,6 +338,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
           var indexes = sql && of.kind() == Table.Kind.TABLE && !Changes.keyed(read)
               ? indexes(link, of)
               : Optional.of(List.<Index>of());
+          // Columns known from before a primary key was added: read anew, as it may show now.
+          if (known != null && indexes.orElse(List.of()).stream().anyMatch(Index::primary)) {
+            read = link.columns(of);
+          }
           var estimate = link.estimate(of, applied);
           long start = System.nanoTime();
           var page = link.read(of, read, from, from + PAGE, applied);

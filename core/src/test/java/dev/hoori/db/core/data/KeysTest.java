@@ -59,6 +59,21 @@ class KeysTest {
         Keys.naming(COLUMNS, indexes).orElseThrow());
   }
 
+  // A case-insensitive column's equality may meet a row that its unique index of "C" tells apart.
+  @Test
+  void aUniqueKeyOfANondeterministicColumnNamesNoRow() {
+    var columns = List.of(
+        new Column(TABLE, "a", "integer", false, 0, "0", false),
+        new Column(TABLE, "b", "text", false, 0, null, true));
+    assertEquals(Map.of(), Keys.of(columns, List.of(unique("b_key", false, "b"))));
+    // The columns keep their defaults and collations where a key names the rows.
+    assertEquals(
+        List.of(
+            new Column(TABLE, "a", "integer", false, 1, "0", false),
+            new Column(TABLE, "b", "text", false, 0, null, true)),
+        Keys.naming(columns, List.of(unique("a_key", false, "a"))).orElseThrow());
+  }
+
   @Test
   void withoutAKeyAllColumnsNameARowUnlessAPrimaryKeyIsHidden() {
     var nullable = List.of(unique("c_key", false, "c"), unique("p", true, "a"));

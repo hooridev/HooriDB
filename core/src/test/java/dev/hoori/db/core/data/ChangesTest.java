@@ -127,7 +127,7 @@ class ChangesTest {
     // The check reads the row by the same condition, without repeating the column it changes.
     var checks = changes.checks(Provider.POSTGRESQL, statements);
     assertEquals(
-        "SELECT 1 FROM \"public\".\"item\"" + all + " FOR UPDATE",
+        "SELECT 1 FROM \"public\".\"item\"" + all + " LIMIT 2 FOR UPDATE",
         checks.getFirst().sql());
     assertEquals(update.values().subList(1, 4), checks.getFirst().values());
     assertEquals(

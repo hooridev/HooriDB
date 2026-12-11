@@ -327,7 +327,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
 
     /**
      * Nothing was written: the change's row was there not once but the given number of times
-     * before the changes began, or its statement met that many rows, as when the row was deleted,
+     * before the changes began, two standing for two or more, or its statement met that many rows, as when the row was deleted,
      * its key changed, or a cell an update changes was changed since it was read, and all was
      * rolled back.
      */
@@ -652,7 +652,8 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
   }
 
   // The statement that reads the change's row, named by its key and, for an update, the original
-  // values of the columns it changes, and may lock it.
+  // values of the columns it changes, and may lock it: two rows at most, enough to tell that it is
+  // not there once, as a row named by all its values may be there many times.
   private Statement check(
       Provider provider,
       Change change,
@@ -669,8 +670,8 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
           .append(" AND ")
           .append(dialect.unchanged(name(provider, column), row.get(column), parameter));
     }
-    var sql =
-        "SELECT 1 FROM " + Rows.qualified(provider, table) + where + (lock ? " FOR UPDATE" : "");
+    var sql = "SELECT 1 FROM " + Rows.qualified(provider, table) + where + " LIMIT 2"
+        + (lock ? " FOR UPDATE" : "");
     return new Statement(change, sql, values, sql);
   }
 

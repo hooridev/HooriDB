@@ -20,7 +20,9 @@ public final class Keys {
 
   /**
    * The keys whose values name each row once: the primary key, then each unique key of columns that
-   * are not null and of every row, not {@link Index#partial}, by name; each as the names of its
+   * are not null and of every row, not {@link Index#partial}, none of a {@link
+   * Column#nondeterministic} collation, whose equality may meet a row the index tells apart, by
+   * name; each as the names of its
    * columns in its order, under {@link #PRIMARY_KEY} or the index's name.
    *
    * @param columns the table's columns, as the catalog reads them, which give the primary key
@@ -41,7 +43,9 @@ public final class Keys {
       boolean whole = !index.columns().isEmpty()
           && index.columns().stream()
               .allMatch(name -> columns.stream()
-                  .anyMatch(column -> column.name().equals(name) && !column.nullable()));
+                  .anyMatch(column -> column.name().equals(name)
+                      && !column.nullable()
+                      && !column.nondeterministic()));
       if (index.unique() && !index.primary() && !index.partial() && whole) {
         sorted.put(index.name(), index.columns());
       }

@@ -180,7 +180,9 @@ class TableTabEditTest {
         "press #cell-2-0\ntype \"c\"\nkey Enter\nframe\npress #commit-changes\nframe\n" + OPENED
             + "press #preview-commit\nframe\n" + OPENED + SETTLE + "snap missed\n");
     String missed = c.tree("missed");
-    assertTrue(missed.contains("The row's original values matched 2 rows on the server."), missed);
+    assertTrue(
+        missed.contains("The row's original values matched more than one row on the server."),
+        missed);
     assertEquals(List.of("b"), servers.rowsOf(LOGS).get(2));
 
     // Both of them changed: refused before the preview.
@@ -194,7 +196,7 @@ class TableTabEditTest {
         snap twice
         """);
     String twice = c.tree("twice");
-    assertTrue(line(twice, "#write-problem").contains("Row shown twice"), twice);
+    assertTrue(line(twice, "#write-problem").contains("Identical rows"), twice);
     assertFalse(twice.contains("role=dialog label=\"DML Preview\""), twice);
   }
 

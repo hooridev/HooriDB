@@ -92,6 +92,8 @@ final class ResultEdits {
       + " it sent may be in the table already, and Commit would insert them again.";
   static final String REPEATED_ROW =
       "The same row shows more than once in the result; edit only one of its copies.";
+  static final String IDENTICAL_ROWS =
+      "Rows with the same values cannot be told apart without a key; they cannot be changed.";
 
   /**
    * One editable grid's rows, fields, selection, and hooks for keeping edited rows.
@@ -1029,7 +1031,7 @@ final class ResultEdits {
           var key = keyCols.stream().map(padded::get).toList();
           var copies = rowsByKey.computeIfAbsent(key, k -> new ArrayList<>());
           if (!copies.isEmpty()) {
-            edits.writeProblem = new ConsoleTab.Problem("Row shown twice", REPEATED_ROW);
+            edits.writeProblem = repeated(editable);
             return null;
           }
           copies.add(pos);
@@ -1071,7 +1073,7 @@ final class ResultEdits {
           var key = keyCols.stream().map(padded::get).toList();
           var copies = rowsByKey.computeIfAbsent(key, k -> new ArrayList<>());
           if (!copies.isEmpty()) {
-            edits.writeProblem = new ConsoleTab.Problem("Row shown twice", REPEATED_ROW);
+            edits.writeProblem = repeated(editable);
             return null;
           }
           copies.add(pos);
@@ -1260,17 +1262,24 @@ final class ResultEdits {
     }
   }
 
+  // Why two staged rows are refused: one row shown twice, or rows that only a key could tell apart.
+  private static ConsoleTab.Problem repeated(Editable editable) {
+    return Changes.keyed(editable.columns())
+        ? new ConsoleTab.Problem("Row shown twice", REPEATED_ROW)
+        : new ConsoleTab.Problem("Identical rows", IDENTICAL_ROWS);
+  }
+
   // Why a change met not exactly one row.
   private static String missed(ResultEdits edits, Changes changes, long rows) {
     if (rows == 0) {
       return "Row changed or was deleted on the server since it was read";
     }
     if (!Changes.keyed(changes.columns())) {
-      return "The row's original values matched " + rows + " rows on the server";
+      return "The row's original values matched more than one row on the server";
     }
     var name = edits.keyName;
-    return Character.toUpperCase(name.charAt(0)) + name.substring(1) + " matched " + rows
-        + " rows on the server";
+    return Character.toUpperCase(name.charAt(0)) + name.substring(1)
+        + " matched more than one row on the server";
   }
 
   private static void markMissed(Target t, Preview p, Change change, String message) {
