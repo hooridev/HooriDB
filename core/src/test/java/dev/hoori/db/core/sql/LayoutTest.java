@@ -382,9 +382,17 @@ class LayoutTest {
 
   private static long cpuNanos(String sql) throws Layout.UnclosedException {
     var threads = ManagementFactory.getThreadMXBean();
+    // On Windows a single layout can finish between two ticks of the thread CPU clock.
+    // Average over several ticks so the fastest sample cannot win just by reading zero.
     long began = threads.getCurrentThreadCpuTime();
-    Layout.of(sql, POSTGRESQL);
-    return threads.getCurrentThreadCpuTime() - began;
+    long elapsed;
+    int runs = 0;
+    do {
+      Layout.of(sql, POSTGRESQL);
+      runs++;
+      elapsed = threads.getCurrentThreadCpuTime() - began;
+    } while (elapsed < 50_000_000 && runs < 32);
+    return elapsed / runs;
   }
 
   @Test
