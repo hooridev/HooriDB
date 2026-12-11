@@ -1,5 +1,6 @@
 # Publishes the default branch each night as the pre-release vX.Y.Z-nightly.<UTC minute>, when
-# it changed since the last nightly, and keeps the newest 14 (see "Releasing" in AGENTS.md).
+# it changed since the last nightly, and keeps the newest 14; it fails while a stable release has
+# main's X.Y.Z or a higher one, as before main gets its next -SNAPSHOT version.
 # Off the full hour, where GitHub drops scheduled runs under load.
 # GitHub turns the schedule off after 60 days without activity in a public repository.
 name: Nightly

@@ -34,7 +34,7 @@
     <!-- The UI framework, https://ui.rethinkj.com, and rethinkj Updater, its core and its helper,
          have no release yet. Each artifact is a SNAPSHOT that changes with each push to its main
          branch; mvn -U fetches the newest. A release pins each to its timestamped SNAPSHOT on its
-         own, as they are published at different times (see "Releasing" in AGENTS.md). -->
+         own, as they are published at different times (see release.yml). -->
     <rethinkj-ui-core.version>0.1.0-SNAPSHOT</rethinkj-ui-core.version>
     <rethinkj-ui-kit.version>0.1.0-SNAPSHOT</rethinkj-ui-kit.version>
     <rethinkj-ui-fonts.version>0.1.0-SNAPSHOT</rethinkj-ui-fonts.version>
@@ -217,7 +217,8 @@
                  driver store and natives cache, and in an order of chance, so that what one
                  class leaves behind for another shows. The log names the order's seed;
                  -Dsurefire.runOrder.random.seed= with it gives the same order again, though
-                 which JVM takes which class depends on timing (AGENTS.md, "Testing"). -->
+                 which JVM takes which class depends on timing; each report names its JVM's
+                 store in the property hooridb.test.store, and -Dtest.forks=1 runs all in one. -->
             <forkCount>${test.forks}</forkCount>
             <reuseForks>true</reuseForks>
             <runOrder>random</runOrder>

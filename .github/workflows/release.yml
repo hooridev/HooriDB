@@ -1,5 +1,10 @@
 # Publishes the release of a tag vX.Y.Z, whose commit has the version X.Y.Z and pins every
-# SNAPSHOT it depends on (see "Releasing" in AGENTS.md).
+# SNAPSHOT it depends on. To release: on a branch of its own, set the three POMs to X.Y.Z and pin
+# each rethinkj-*.version of the root POM to its timestamped SNAPSHOT, as its maven-metadata.xml in
+# Central's snapshot repository names it (such as 0.1.0-20261118.121633-120; Central deletes
+# SNAPSHOTs after 90 days, and the artifacts of one push can differ in it); check that
+# mvn -U -Pbundle verify passes, commit, and push the tag vX.Y.Z of that commit. main then gets the
+# next -SNAPSHOT version. A version with a pre-release part, X.Y.Z-rc.1, is a pre-release.
 name: Release
 
 on:

@@ -15,7 +15,7 @@ A desktop database manager for PostgreSQL, MySQL, MariaDB, and MongoDB on Window
 
 ## Status
 
-Early development. Only nightly builds are published so far as pre-releases on [GitHub Releases](https://github.com/hooridev/HooriDB/releases). You can browse schemas and collections, read table rows and documents, and run SQL or MongoDB shell statements, but you cannot edit, filter, or sort rows in the table grid yet. See [Limitations](https://db.hoori.dev/docs/reference/limitations) for what is not supported yet.
+Early development. Only nightly builds are published so far, as pre-releases on [GitHub Releases](https://github.com/hooridev/HooriDB/releases). See [Limitations](https://db.hoori.dev/docs/reference/limitations) for what is not supported yet.
 
 ## Features
 
@@ -78,7 +78,7 @@ cd docs && bun install && bun run dev
 
 ## Contributing
 
-Bug reports and pull requests are welcome on [GitHub](https://github.com/hooridev/HooriDB). Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages and run `mvn spotless:apply` before committing (`mvn verify` checks formatting). See [AGENTS.md](AGENTS.md) for code, testing, and release conventions.
+Bug reports and pull requests are welcome on [GitHub](https://github.com/hooridev/HooriDB). Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages and run `mvn spotless:apply` before committing (`mvn verify` checks formatting). See [AGENTS.md](AGENTS.md) for code and testing conventions and the checks that guard them.
 
 ## License
 
