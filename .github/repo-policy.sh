@@ -29,9 +29,11 @@ fi
 
 # HEAD^1 is a pull request's base in its merge commit, and the previous commit of a push.
 if git rev-parse -q --verify HEAD^1 >/dev/null; then
+  # Only a baseline that was there before: a new one holds what its new module's code holds.
   while IFS= read -r line; do
     problems+=("source-rules-baseline.txt: '${line:1}' added; fix the finding instead")
-  done < <(git diff HEAD^1 HEAD -- '*/source-rules-baseline.txt' | grep -E '^\+[^+]' || true)
+  done < <(git diff --diff-filter=M HEAD^1 HEAD -- '*/source-rules-baseline.txt' |
+    grep -E '^\+[^+]' || true)
 
   # What a public repository keeps out: home and temp paths, private trackers, keys and tokens.
   while IFS= read -r line; do
