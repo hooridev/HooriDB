@@ -207,9 +207,7 @@ final class NullabilityTab implements Tab {
       return null;
     }
     var profile = s.profile(target.id());
-    if (profile == null
-        || profile.provider().keepsDocuments()
-        || !s.catalog.connected(target.id())) {
+    if (profile == null || !profile.provider().sqlServer() || !s.catalog.connected(target.id())) {
       return null;
     }
     return target;

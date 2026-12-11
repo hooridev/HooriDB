@@ -74,8 +74,11 @@ public final class RowReader {
     for (var i = 0; i < values.length; i++) {
       var read = reads.get(i);
       var value = read.value().read(rows, index);
-      values[i] =
-          read.value() == Rows.WHOLE_TEXT && value instanceof String text ? keep(text) : value;
+      values[i] = switch (value) {
+        case String text when read.sql().isEmpty() -> keep(text);
+        case Binary data when read.sql().isEmpty() -> Rows.shown(data);
+        case null, default -> value;
+      };
       index += Math.max(1, read.sql().size());
     }
     return Collections.unmodifiableList(Arrays.asList(values));

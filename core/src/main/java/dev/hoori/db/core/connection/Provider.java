@@ -10,6 +10,7 @@ import dev.hoori.db.core.dialect.MariaDb;
 import dev.hoori.db.core.dialect.MongoDb;
 import dev.hoori.db.core.dialect.MySql;
 import dev.hoori.db.core.dialect.PostgreSql;
+import dev.hoori.db.core.dialect.Sqlite;
 import dev.hoori.db.core.dialect.Traits;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -25,11 +26,22 @@ public enum Provider {
   POSTGRESQL,
   MARIADB,
   MYSQL,
-  MONGODB;
+  MONGODB,
+  SQLITE;
 
   /** The providers whose servers speak SQL, each with its {@link #dialect}. */
   public static final List<Provider> SQL =
       Stream.of(values()).filter(p -> p.traits() instanceof Dialect).toList();
+
+  /** Whether the connection opens a local database file, without a network or login. */
+  public boolean fileBased() {
+    return traits().fileBased();
+  }
+
+  /** A SQL server with routines, server-side administration and schema management. */
+  public boolean sqlServer() {
+    return !keepsDocuments() && !fileBased();
+  }
 
   public String displayName() {
     return traits().displayName();
@@ -46,6 +58,7 @@ public enum Provider {
       case MARIADB -> MariaDb.INSTANCE;
       case MYSQL -> MySql.INSTANCE;
       case MONGODB -> MongoDb.INSTANCE;
+      case SQLITE -> Sqlite.INSTANCE;
     };
   }
 
@@ -93,6 +106,9 @@ public enum Provider {
       throw new ConnectionProfile.UnfitException(problems);
     }
     var connecting = dialect().connecting();
+    if (fileBased()) {
+      return connecting.file(profile.host(), profile.readOnly());
+    }
     var host = profile.host();
     if (host.indexOf(':') >= 0) {
       // As typed: with VERIFIED, pgjdbc and MySQL Connector/J compare an IPv6 address with the

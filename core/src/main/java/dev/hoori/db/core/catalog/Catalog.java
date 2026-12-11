@@ -563,6 +563,9 @@ public final class Catalog {
           + container.getClass().getSimpleName());
     }
     requireConnectedTo(connection, provider, container.database());
+    if (!provider.sqlServer()) {
+      return List.of();
+    }
     record Part(String key, Routine routine, Routine.Parameter parameter) {}
     Row<Part> part = rows -> {
       var mode = rows.getString(8);
@@ -679,7 +682,7 @@ public final class Catalog {
     }
     String current;
     try {
-      current = connection.getCatalog();
+      current = provider.dialect().connecting().catalog(connection);
     } catch (SQLException e) {
       throw failure(connection, provider, e);
     }

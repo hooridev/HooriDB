@@ -15,6 +15,7 @@ import static com.rethinkj.ui.kit.ValueField.valueField;
 
 import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.El;
+import com.rethinkj.ui.FileDialog;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.Work;
 import com.rethinkj.ui.kit.Badge;
@@ -51,6 +52,7 @@ import dev.hoori.db.core.driver.DriverStore;
 import dev.hoori.db.core.secret.Keyring;
 import dev.hoori.db.core.secret.SecretStore;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -94,6 +96,7 @@ final class ConnectionDialog {
   static final Part<ConnectionProfile, Boolean> AGENT_AUTO_APPROVE =
       Part.of(ConnectionProfile::agentAutoApprove, ConnectionProfile::withAgentAutoApprove);
 
+  private static final String READ_ONLY_LABEL = "Read-only";
   private static final List<Provider> PROVIDERS = List.of(Provider.values());
   private static final List<Tabs.Tab> TABS =
       Arrays.stream(Page.values()).map(p -> new Tabs.Tab(p.title, false, false)).toList();
@@ -201,9 +204,9 @@ final class ConnectionDialog {
     this.editing = Editing.of(profile);
     portByHand = profile.port() != profile.provider().defaultPort();
     tlsByHand = profile.tls() != tlsByDefault(profile);
-    if (isNew) {
+    if (isNew || profile.provider().fileBased()) {
       lookup = new Lookup.Known(false);
-      savePassword = true;
+      savePassword = !profile.provider().fileBased();
     }
   }
 
@@ -432,6 +435,10 @@ final class ConnectionDialog {
     if (guardBeforeSave(s, profile, id)) {
       return;
     }
+    if (profile.provider().fileBased()) {
+      saved(s, profile, null, false);
+      return;
+    }
     var secrets = s.secrets();
     boolean keep = savePassword && secrets != null;
     char[] typed = password.isEmpty() ? null : password.toCharArray();
@@ -654,7 +661,18 @@ final class ConnectionDialog {
     }
     pastedNote = null;
     pastedError = null;
+    boolean changeEndpoint = provider.fileBased() || editing.value().provider().fileBased();
     editing.at(PROVIDER).set(provider);
+    if (changeEndpoint) {
+      editing.at(HOST).set("");
+      editing.at(DATABASE).set("");
+      editing.at(PORT).draft().clear();
+      editing.at(TLS).set(ConnectionProfile.tlsByDefault(""));
+      portByHand = false;
+      tlsByHand = false;
+      hostTyped = false;
+      password("");
+    }
     editing.at(DRIVER_VERSION).set(null); // a version of the other kind's driver
     switch (provider.traits()) {
       case Dialect _ -> {
@@ -818,7 +836,10 @@ final class ConnectionDialog {
 
   /** Off where the host is not one that is off by default: on a network others may listen to. */
   private static String tlsWarning(ConnectionProfile p) {
-    return p.tls() == Tls.OFF && !p.host().isBlank() && tlsByDefault(p) != Tls.OFF
+    return !p.provider().fileBased()
+            && p.tls() == Tls.OFF
+            && !p.host().isBlank()
+            && tlsByDefault(p) != Tls.OFF
         ? "Password and data go over the network unencrypted."
         : null;
   }
@@ -826,6 +847,7 @@ final class ConnectionDialog {
   /** What keeps the profile from connecting, in words for the field it concerns. */
   private static String text(ConnectionProfile.Problem problem) {
     return switch (problem) {
+      case FILE_PATH_INVALID -> "Choose a database file or enter its full path.";
       case HOST_MISSING -> "Enter the server's name or address.";
       case HOST_INVALID -> "Enter one host name or IP address, without port or protocol.";
       case PORT_OUT_OF_RANGE -> "Enter a port from 1 to 65535.";
@@ -926,7 +948,7 @@ final class ConnectionDialog {
       case VERIFIED -> Badge.badge(Badge.Kind.SUCCESS, "TLS");
       case ENCRYPTED -> Badge.badge(Badge.Kind.WARNING, "TLS unverified");
     };
-    El readOnlyBadge = p.readOnly() ? Badge.badge(Badge.Kind.NEUTRAL, "Read-only") : null;
+    El readOnlyBadge = p.readOnly() ? Badge.badge(Badge.Kind.NEUTRAL, READ_ONLY_LABEL) : null;
     El yoloBadge = p.agentAccess() != AgentAccess.OFF && p.agentAutoApprove()
         ? Badge.badge(Badge.Kind.DANGER, "YOLO")
         : null;
@@ -936,11 +958,12 @@ final class ConnectionDialog {
   /** What it is, where it connects, and who logs in: groups without headings. */
   private El generalTab(State s, boolean open) {
     Theme t = Theme.CURRENT.get();
-    El form = Form.form(
-        Form.Labels.BESIDE,
-        Form.group(null, nameRow(open)),
-        Form.group(null, where(s, open)),
-        Form.group(null, login(s, open)).divided());
+    var name = Form.group(null, nameRow(open));
+    var location = Form.group(null, where(s, open));
+    El form = editing.value().provider().fileBased()
+        ? Form.form(Form.Labels.BESIDE, name, location)
+        : Form.form(
+            Form.Labels.BESIDE, name, location, Form.group(null, login(s, open)).divided());
     return col().wFull().key("page-general").padding(t.space().l(), 0, 0, 0).child(form);
   }
 
@@ -948,6 +971,17 @@ final class ConnectionDialog {
   private El securityTab(boolean open) {
     Theme t = Theme.CURRENT.get();
     var p = editing.value();
+    if (p.provider().fileBased()) {
+      return col()
+          .wFull()
+          .key("page-security")
+          .padding(t.space().l(), 0, 0, 0)
+          .child(Group.group(Group.switchRow(
+                  READ_ONLY_LABEL,
+                  "Open the database file for reading only.",
+                  Prop.of(() -> p.readOnly(), open ? v -> editing.at(READ_ONLY).set(v) : null))
+              .key("read-only")));
+    }
     String tlsError = probe.error(Probe.At.TLS);
     String tlsWarn = tlsError == null ? tlsWarning(p) : null;
     El tlsControl = Select.select(
@@ -969,7 +1003,7 @@ final class ConnectionDialog {
         "Only read commands are sent; inserts, updates and deletes are refused.";
     };
     El readOnly = Group.switchRow(
-            "Read-only",
+            READ_ONLY_LABEL,
             readOnlyHelp,
             Prop.of(() -> p.readOnly(), open ? v -> editing.at(READ_ONLY).set(v) : null))
         .key("read-only");
@@ -1073,6 +1107,9 @@ final class ConnectionDialog {
     var p = editing.value();
     var problems = p.problems();
     var type = typeField(s, open);
+    if (p.provider().fileBased()) {
+      return new Form.Entry[] {type, fileField(s, open, p)};
+    }
     var address = address(s, open, problems);
     var database = field(
             "Database",
@@ -1085,6 +1122,57 @@ final class ConnectionDialog {
       case Dialect _ -> new Form.Entry[] {type, address, database};
       case DocumentDialect _ -> new Form.Entry[] {type, address, srvField(open), database};
     };
+  }
+
+  private Form.Field fileField(State s, boolean open, ConnectionProfile p) {
+    var control = row()
+        .wFull()
+        .gap(Theme.CURRENT.get().space().s())
+        .align(Style.Align.CENTER)
+        .child(textField(p.host(), "Full path", open ? v -> file(v) : null)
+            .key("file")
+            .grow(1))
+        .child(button(SECONDARY, "Browse…", open ? () -> chooseFile(s, false) : null))
+        .child(button(SECONDARY, "New…", open && !p.readOnly() ? () -> chooseFile(s, true) : null));
+    var problem =
+        hostTyped || triedToSave ? error(p.problems(), ConnectionProfile.Field.HOST) : null;
+    return field("File", control)
+        .required()
+        .error(or(pastedError, or(problem, probe.error(Probe.At.HOST))))
+        .help("Browse for an existing database or use New to create an empty file.");
+  }
+
+  private void file(String path) {
+    hostTyped = true;
+    pastedError = null;
+    editing.at(HOST).set(path);
+  }
+
+  private void chooseFile(State s, boolean create) {
+    var picker = create
+        ? FileDialog.save("New SQLite database").fileName("database.sqlite")
+        : FileDialog.open("Open SQLite database");
+    s.app.fileDialog(
+        picker
+            .filter("SQLite databases", "sqlite", "sqlite3", "db", "db3")
+            .filter("All files", "*"),
+        choice -> {
+          if (choice.cancelled()) return;
+          var path = choice.path().toAbsolutePath();
+          if (!create) {
+            file(path.toString());
+            return;
+          }
+          // CREATE_NEW never truncates an existing database, even after an overwrite prompt.
+          s.app.background(
+              "create database file",
+              () -> Files.createFile(path),
+              created -> {
+                if (editing.value().provider().fileBased()) file(created.toString());
+              },
+              error -> pastedError = "Could not create file: " + State.messageOf(error));
+        },
+        error -> pastedError = "Could not choose file: " + error);
   }
 
   /** Whether DNS lists the servers, which only a server of documents asks. */

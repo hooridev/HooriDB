@@ -11,6 +11,16 @@ import java.util.OptionalLong;
 /** How a provider's planner is asked how many rows a statement gives, without running it. */
 public interface PlanDialect {
 
+  /** Whether a plan gives a row estimate. */
+  default boolean estimatesRows() {
+    return true;
+  }
+
+  /** One line of the explicit plan as the driver returns it. */
+  default String line(ResultSet result) throws SQLException {
+    return result.getString(1);
+  }
+
   /** The statement that begins a read-only transaction. */
   String beginReadOnly();
 

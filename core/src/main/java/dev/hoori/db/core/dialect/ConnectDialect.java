@@ -1,8 +1,10 @@
 package dev.hoori.db.core.dialect;
 
 import dev.hoori.db.core.connect.ConnectionException;
+import dev.hoori.db.core.connection.ConnectionParameters;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Tls;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Map;
@@ -11,6 +13,16 @@ import java.util.Set;
 
 /** How a provider's driver is told where and how to connect, and why it could not. */
 public interface ConnectDialect {
+
+  /** A local database file, where the provider opens one. */
+  default ConnectionParameters file(String path, boolean readOnly) {
+    throw new UnsupportedOperationException();
+  }
+
+  /** The database opened, also where the JDBC driver has no notion of catalogs. */
+  default String catalog(Connection connection) throws SQLException {
+    return connection.getCatalog();
+  }
 
   /** The scheme of the driver's URL, after {@code jdbc:}. */
   String scheme();

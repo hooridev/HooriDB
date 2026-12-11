@@ -157,7 +157,7 @@ final class SyncTab implements Tab {
   static boolean comparable(State s, UUID id, Table table) {
     var profile = s.profile(id);
     return profile != null
-        && !profile.provider().keepsDocuments()
+        && profile.provider().sqlServer()
         && table.kind() == Table.Kind.TABLE
         && s.catalog.connected(id);
   }

@@ -1360,6 +1360,9 @@ public final class Rows {
       case ColumnFilter.Text(var match, var value) ->
         textCondition(dialect, quoted, field, match, value, zone);
       case ColumnFilter.Regex(var expression) -> {
+        if (!dialect.regularExpressions()) {
+          throw refused(provider.displayName() + " has no regular expression filters.");
+        }
         if (expression.isEmpty()) {
           throw refused("Regular expression for " + name + " cannot be empty");
         }
@@ -1579,7 +1582,7 @@ public final class Rows {
     }
     String current;
     try {
-      current = connection.getCatalog();
+      current = provider.dialect().connecting().catalog(connection);
     } catch (SQLException e) {
       throw Query.failure(connection, provider, e);
     }

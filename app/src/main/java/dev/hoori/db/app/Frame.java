@@ -378,7 +378,7 @@ final class Frame {
                 t,
                 Symbol.ADD,
                 "Create a connection",
-                "PostgreSQL, MySQL, MariaDB or MongoDB",
+                "PostgreSQL, MySQL, MariaDB, SQLite or MongoDB",
                 null,
                 free && s.canChange() ? s::newConnection : null))
             .child(welcomeAction(
@@ -1358,7 +1358,9 @@ final class Frame {
                     .shortcut(Key.CONTROL, "N"),
                 Menu.item(
                         "Server monitor",
-                        console == null ? null : () -> s.openMonitor(console, group))
+                        console == null || !s.canMonitor(console)
+                            ? null
+                            : () -> s.openMonitor(console, group))
                     .icon(Symbol.SERVER),
                 Menu.item(CatalogTree.EXPORT, free && export != null ? inMain(s, export) : null)
                     .icon(Symbol.ARROW_EXPORT_LTR),

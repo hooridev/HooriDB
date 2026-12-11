@@ -59,6 +59,9 @@ final class Tokens {
    */
   static List<Reading> readings(Provider provider) {
     var syntax = provider.dialect().syntax();
+    if (syntax.fixedQuoting()) {
+      return List.of(new Reading(syntax.backslashEscapes(), false));
+    }
     boolean executable = !syntax.executableComments().isEmpty();
     boolean backslash = syntax.backslashEscapes();
     var all = new ArrayList<Reading>();

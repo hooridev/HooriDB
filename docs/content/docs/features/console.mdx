@@ -21,6 +21,12 @@ The console opens its own server connection when you run your first statement, s
 
 HooriDB saves open console tabs (their text, connection, and selected database) about one second after you edit them, and reopens them unconnected the next time you start HooriDB. Closing a console tab removes its saved text.
 
+## SQLite
+
+Each console opens the [database file](/docs/get-started/first-connection#open-or-create-a-sqlite-database) on its own connection with foreign key checks enabled. The Workspace shows `main`. Temporary objects and databases you attach with `ATTACH` belong to the console that created them.
+
+The editor recognizes SQLite keywords, double-quoted names, backticks and square brackets. A `CREATE TRIGGER` statement runs as a unit, including the statements between `BEGIN` and `END`. Use `:name`, `@name`, `$name`, `?` or `?NNN` for parameters. **Explain** shows the output of `EXPLAIN QUERY PLAN`.
+
 ## Switch databases
 
 Choose a database from the **Database** dropdown in the console toolbar. The list contains the databases that Workspace has loaded for that connection.

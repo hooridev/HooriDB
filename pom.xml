@@ -53,6 +53,7 @@
          from the class path. The app itself downloads whichever version it recommends. -->
     <test.postgresql.version>42.7.14</test.postgresql.version>
     <test.mariadb.version>4.0.0</test.mariadb.version>
+    <test.sqlite.version>3.55.0.0</test.sqlite.version>
     <test.mysql.version>26.10.0</test.mysql.version>
     <!-- The MongoDB driver that core's bridge to it compiles against, and that the tests load
          the way the app does. The app downloads whichever version it recommends. -->
@@ -228,6 +229,7 @@
               <hooridb.test.store>${project.build.directory}/test-driver-store-${surefire.forkNumber}</hooridb.test.store>
               <hooridb.test.postgresql.version>${test.postgresql.version}</hooridb.test.postgresql.version>
               <hooridb.test.mariadb.version>${test.mariadb.version}</hooridb.test.mariadb.version>
+              <hooridb.test.sqlite.version>${test.sqlite.version}</hooridb.test.sqlite.version>
               <hooridb.test.mysql.version>${test.mysql.version}</hooridb.test.mysql.version>
               <hooridb.test.mongodb.version>${mongodb.version}</hooridb.test.mongodb.version>
               <hooridb.test.mongodb.image>${test.mongodb.image}</hooridb.test.mongodb.image>
@@ -259,6 +261,11 @@
                     <groupId>org.mariadb.jdbc</groupId>
                     <artifactId>mariadb-java-client</artifactId>
                     <version>${test.mariadb.version}</version>
+                  </artifactItem>
+                  <artifactItem>
+                    <groupId>org.xerial</groupId>
+                    <artifactId>sqlite-jdbc</artifactId>
+                    <version>${test.sqlite.version}</version>
                   </artifactItem>
                   <artifactItem>
                     <groupId>com.mysql</groupId>

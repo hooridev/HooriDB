@@ -57,6 +57,31 @@ public interface SyntaxDialect {
     return false;
   }
 
+  /** Whether the session cannot change its quoting rules. */
+  default boolean fixedQuoting() {
+    return false;
+  }
+
+  /** Whether backticks and square brackets also quote identifiers, with no escaping of ]. */
+  default boolean extraIdentifierQuotes() {
+    return false;
+  }
+
+  /** Whether a CREATE TRIGGER body ends at a semicolon followed by END. */
+  default boolean triggerBodies() {
+    return false;
+  }
+
+  /** Whether 0xFF and X'FF' are hex integer and blob literals. */
+  default boolean hexLiterals() {
+    return false;
+  }
+
+  /** Whether @name, $name and ?NNN are parameters too. */
+  default boolean nativeParameters() {
+    return false;
+  }
+
   /** Whether a double quote begins a string, as a single one does. */
   boolean doubleQuotedStrings();
 

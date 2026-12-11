@@ -1108,6 +1108,9 @@ public final class Layout {
     if (frame.bracketDepth > 0 && (isOp(a, ":") || isOp(k, ":"))) {
       return "";
     }
+    if (touching && syntax.nativeParameters() && (isOp(a, "@") || isOp(a, "?"))) {
+      return "";
+    }
     // Preserve bind parameters (:name) when written without space.
     if (isOp(a, ":") && curr.kind() == Kind.WORD && prev.end() == curr.start()) {
       return "";

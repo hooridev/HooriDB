@@ -7,13 +7,17 @@ import dev.hoori.db.core.dialect.SyntaxDialect;
 import java.util.Locale;
 
 /**
- * Colors SQL by the standard's rules alone, as {@link SyntaxDialect#STANDARD} splits it, for a
- * workspace query before it has a target: the key words all servers share, strings in single
+ * Colors standard SQL for an untargeted query, or the file dialect's SQL with its extra
+ * quotes, parameters, and hex literals. Both share strings in single
  * quotes with doubled quotes, identifiers in double quotes in the text's color, numbers, {@code --}
  * comments and block comments that do not nest, operators and brackets. A string, a quoted
  * identifier and a block comment go on over lines, which the state of a line carries.
  */
-record StandardSyntax(Theme.Code colors) implements Highlighter {
+record StandardSyntax(Theme.Code colors, SyntaxDialect syntax) implements Highlighter {
+
+  StandardSyntax(Theme.Code colors) {
+    this(colors, SyntaxDialect.STANDARD);
+  }
 
   private static final String OPERATORS = "+-*/%<>=!~^&|#@:;,.()[]{}";
   private static final String BRACKETS = "()[]{}";
@@ -21,7 +25,10 @@ record StandardSyntax(Theme.Code colors) implements Highlighter {
   /** What a line ends inside of: a string, a quoted identifier or a block comment. */
   private enum Open {
     STRING(1),
+    BLOB(2),
     QUOTED(1),
+    BACKTICK(1),
+    BRACKET(1),
     COMMENT(2);
 
     final int opening; // the length of what opens it
@@ -65,12 +72,18 @@ record StandardSyntax(Theme.Code colors) implements Highlighter {
   }
 
   // What starts at the offset and may go on over lines; null for anything else.
-  private static Open opens(String line, int at) {
+  private Open opens(String line, int at) {
     char c = line.charAt(at);
     if (c == '\'') {
       return Open.STRING;
     } else if (c == '"') {
       return Open.QUOTED;
+    }
+    if (syntax.hexLiterals() && (c == 'x' || c == 'X') && line.startsWith("'", at + 1))
+      return Open.BLOB;
+    if (syntax.extraIdentifierQuotes()) {
+      if (c == '[') return Open.BRACKET;
+      if (c == '`') return Open.BACKTICK;
     }
     return c == '/' && line.startsWith("/*", at) ? Open.COMMENT : null;
   }
@@ -78,9 +91,9 @@ record StandardSyntax(Theme.Code colors) implements Highlighter {
   // A quoted identifier keeps the text's color.
   private void color(Spans out, int from, int to, Open open) {
     switch (open) {
-      case STRING -> out.color(from, to, colors.string());
+      case STRING, BLOB -> out.color(from, to, colors.string());
       case COMMENT -> out.color(from, to, colors.comment());
-      case QUOTED -> {
+      case QUOTED, BACKTICK, BRACKET -> {
         // the text's color
       }
     }
@@ -95,6 +108,20 @@ record StandardSyntax(Theme.Code colors) implements Highlighter {
       out.color(at, n, colors.comment());
       return n;
     }
+    if (syntax.nativeParameters() && ":@$?".indexOf(c) >= 0) {
+      int end = at + 1;
+      while (end < n && (Character.isLetterOrDigit(line.charAt(end)) || line.charAt(end) == '_'))
+        end++;
+      out.color(at, end, colors.number());
+      return end;
+    }
+    if (syntax.hexLiterals() && c == '0' && (next == 'x' || next == 'X')) {
+      int end = at + 2;
+      while (end < n && (Character.digit(line.charAt(end), 16) >= 0 || line.charAt(end) == '_'))
+        end++;
+      out.color(at, end, colors.number());
+      return end;
+    }
     if (Character.isDigit(c) || c == '.' && Character.isDigit(next)) {
       int end = number(line, at);
       out.color(at, end, colors.number());
@@ -106,7 +133,7 @@ record StandardSyntax(Theme.Code colors) implements Highlighter {
         end++;
       }
       var word = line.substring(at, end).toUpperCase(Locale.ROOT);
-      if (SyntaxDialect.STANDARD.offeredWords().contains(word)) {
+      if (syntax.offeredWords().contains(word)) {
         out.color(at, end, colors.keyword());
       }
       return end;
@@ -126,12 +153,17 @@ record StandardSyntax(Theme.Code colors) implements Highlighter {
       int end = line.indexOf("*/", from);
       return end < 0 ? -1 : end + 2;
     }
-    char quote = open == Open.STRING ? '\'' : '"';
+    char quote = switch (open) {
+      case STRING, BLOB -> '\'';
+      case BACKTICK -> '`';
+      case BRACKET -> ']';
+      default -> '"';
+    };
     int i = from;
     while (i < line.length()) {
       if (line.charAt(i) != quote) {
         i++;
-      } else if (i + 1 < line.length() && line.charAt(i + 1) == quote) {
+      } else if (open != Open.BRACKET && i + 1 < line.length() && line.charAt(i + 1) == quote) {
         i += 2; // doubled: the quote itself
       } else {
         return i + 1;

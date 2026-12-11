@@ -97,6 +97,7 @@ public final class Statements {
     OR,
     REPLACE,
     ROUTINE,
+    TRIGGER,
     OTHER;
 
     // Where the next word of the statement leads.
@@ -106,7 +107,7 @@ public final class Statements {
         case CREATE -> word.equals("OR") ? OR : routine(word);
         case OR -> word.equals("REPLACE") ? REPLACE : OTHER;
         case REPLACE -> routine(word);
-        case ROUTINE, OTHER -> this;
+        case ROUTINE, TRIGGER, OTHER -> this;
       };
     }
 
@@ -509,7 +510,7 @@ public final class Statements {
     // and comments; -1 while it holds nothing.
     int start = -1;
     int end = -1;
-    boolean bodies = syntax.atomicBodies();
+    boolean bodies = syntax.atomicBodies() || syntax.triggerBodies();
     while (i < n) {
       int from = i;
       if (start < 0 && clientLine()) {
@@ -542,7 +543,12 @@ public final class Statements {
     if (!token()) {
       return false;
     }
-    if (bodies && c == '(') {
+    if (head == Head.TRIGGER && c == ';' && nextWordIs("END")) {
+      // Only a statement terminator followed by END closes a trigger. CASE ... END
+      // and a column named end inside its body do not.
+      blocks = 0;
+      head = Head.OTHER;
+    } else if (bodies && c == '(') {
       parens++;
     } else if (bodies && c == ')' && parens > 0) {
       parens--;
@@ -573,7 +579,9 @@ public final class Statements {
   // Follows the head of the statement with the word that begins at the offset, or in a routine's
   // body the blocks that it opens or closes.
   private void follow(int from, String word) {
-    if (head != Head.ROUTINE) {
+    if (syntax.triggerBodies()) {
+      trigger(word);
+    } else if (head != Head.ROUTINE) {
       head = head.next(word);
     } else if (afterPeriod(from)) {
       // A name qualified by another, as public.begin, opens and closes nothing.
@@ -581,6 +589,15 @@ public final class Statements {
       blocks++;
     } else if (word.equals("END") && blocks > 0) {
       blocks--;
+    }
+  }
+
+  private void trigger(String word) {
+    if (head == Head.CREATE && word.equals("TRIGGER")) {
+      head = Head.TRIGGER;
+      blocks = 1;
+    } else if (head != Head.CREATE || !word.equals("TEMP") && !word.equals("TEMPORARY")) {
+      head = head.next(word);
     }
   }
 
@@ -746,7 +763,16 @@ public final class Statements {
   // whether one did.
   private boolean skipName(char c) {
     char close;
-    if (c == syntax.identifierQuote() || c == '"' && quotedNames) {
+    if (syntax.extraIdentifierQuotes() && c == '[') {
+      int end = text.indexOf(']', i + 1);
+      kind = Piece.Kind.QUOTED;
+      open = end < 0;
+      i = open ? text.length() : end + 1;
+      return true;
+    }
+    if (c == syntax.identifierQuote()
+        || c == '"' && quotedNames
+        || c == '`' && syntax.extraIdentifierQuotes()) {
       close = c;
     } else if (c == '[' && brackets) {
       close = ']';

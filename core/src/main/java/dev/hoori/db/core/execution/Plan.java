@@ -67,6 +67,9 @@ public final class Plan {
    */
   public static OptionalLong rows(
       Connection connection, Provider provider, String database, String sql) throws QueryException {
+    if (!provider.dialect().plan().estimatesRows()) {
+      return OptionalLong.empty();
+    }
     return readOnly(
         connection,
         provider,
@@ -201,7 +204,7 @@ public final class Plan {
             if (!text.isEmpty()) {
               text.append('\n');
             }
-            text.append(rows.getString(1));
+            text.append(provider.dialect().plan().line(rows));
           }
           return text.toString();
         }));

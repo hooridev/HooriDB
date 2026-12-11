@@ -15,7 +15,7 @@ import java.util.function.Function;
  * {@link Layout} by the provider's lexical rules, for a session that reads strings and names as the
  * quoting says, or as the dialect does by default where it is null.
  */
-record SqlSyntax(Sql sql, Provider provider, Quoting quoting) implements Highlighter {
+record SqlSyntax(Highlighter sql, Provider provider, Quoting quoting) implements Highlighter {
 
   @Override
   public Object line(String line, Object state, Spans out) {

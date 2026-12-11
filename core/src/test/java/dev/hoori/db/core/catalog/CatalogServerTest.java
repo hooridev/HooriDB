@@ -47,7 +47,7 @@ class CatalogServerTest {
         case POSTGRESQL -> postgresql;
         case MARIADB -> mariadb;
         case MYSQL -> mysql;
-        case MONGODB -> throw new IllegalArgumentException("No SQL");
+        case MONGODB, SQLITE -> throw new IllegalArgumentException("No SQL server");
       };
     }
   }

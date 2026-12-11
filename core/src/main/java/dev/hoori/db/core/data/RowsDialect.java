@@ -27,6 +27,16 @@ public abstract class RowsDialect {
 
   RowsDialect() {}
 
+  /** Lock rows while checking their old values, where the database locks individual rows. */
+  String lockRows() {
+    return " FOR UPDATE";
+  }
+
+  /** Inserts a row whose values all come from defaults. */
+  String defaults(String table, String firstColumn) {
+    return "INSERT INTO " + table + " (" + firstColumn + ") VALUES (DEFAULT)";
+  }
+
   /**
    * What follows writes into the table in their transaction, before it commits, as a script of
    * them runs it too: on PostgreSQL its sequences, of its identity and serial columns, moved to the
@@ -199,6 +209,11 @@ public abstract class RowsDialect {
 
   /** The quoted column as text equal to {@code value}, case and all. */
   abstract String equalsExactly(String column, Field field, String value);
+
+  /** Whether the database provides a regular expression operator. */
+  public boolean regularExpressions() {
+    return true;
+  }
 
   /** A case-insensitive regular expression match of the quoted column as text. */
   abstract String matches(String column, Field field, String expression);

@@ -384,6 +384,7 @@ final class GoTo {
   }
 
   private static String server(ConnectionProfile p) {
+    if (p.provider().fileBased()) return p.host();
     return (p.user().isBlank() ? "" : p.user() + "@") + p.host() + (p.srv() ? "" : ":" + p.port());
   }
 

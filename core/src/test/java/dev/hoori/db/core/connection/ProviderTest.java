@@ -11,6 +11,7 @@ import static dev.hoori.db.core.connection.Capability.TRANSACTIONAL_DDL;
 import static dev.hoori.db.core.connection.Provider.MARIADB;
 import static dev.hoori.db.core.connection.Provider.MYSQL;
 import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
+import static dev.hoori.db.core.connection.Provider.SQLITE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -124,7 +125,7 @@ class ProviderTest {
 
   @Test
   void onlyMysqlWithoutTlsMayFetchTheServersKey() throws Exception {
-    for (var provider : Provider.SQL) {
+    for (var provider : dev.hoori.db.core.TestServer.sql()) {
       for (var tls : Tls.values()) {
         var properties = parameters(provider, "h", "d", tls).properties();
         assertEquals(
@@ -230,7 +231,7 @@ class ProviderTest {
 
   @Test
   void parametersHaveNoUser() throws Exception {
-    for (var provider : Provider.SQL) {
+    for (var provider : dev.hoori.db.core.TestServer.sql()) {
       for (var tls : Tls.values()) {
         var parameters = parameters(provider, "h", "d", tls);
         assertFalse(parameters.url().contains("someone"), parameters.toString());
@@ -241,7 +242,7 @@ class ProviderTest {
 
   @Test
   void anUnfitProfileFailsWithItsProblems() {
-    for (var provider : Provider.SQL) {
+    for (var provider : dev.hoori.db.core.TestServer.sql()) {
       var profile = ConnectionProfile.of(provider)
           .withHost("db.example/shop?sslmode=disable&ignored=")
           .withPort(65536)
@@ -291,6 +292,14 @@ class ProviderTest {
   private static final String ALWAYS = "0";
 
   private static final List<Cell> TABLE = List.of(
+      new Cell(SQLITE, SCHEMAS, NEVER, null),
+      new Cell(SQLITE, CONNECTION_PER_DATABASE, null, ALWAYS),
+      new Cell(SQLITE, TRANSACTIONAL_DDL, null, ALWAYS),
+      new Cell(SQLITE, ERROR_POSITION, NEVER, null),
+      new Cell(SQLITE, EXPLAIN, null, ALWAYS),
+      new Cell(SQLITE, EXPLAIN_JSON, NEVER, null),
+      new Cell(SQLITE, EXPLAIN_ANALYZE, NEVER, null),
+      new Cell(SQLITE, IDENTITY_OVERRIDE, NEVER, null),
       new Cell(POSTGRESQL, SCHEMAS, null, ALWAYS),
       new Cell(POSTGRESQL, CONNECTION_PER_DATABASE, null, ALWAYS),
       new Cell(POSTGRESQL, TRANSACTIONAL_DDL, null, ALWAYS),

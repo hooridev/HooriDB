@@ -291,7 +291,7 @@ class ExecutionServerTest {
             case MARIADB ->
               "SET STATEMENT max_statement_time = 0.1 FOR SELECT SLEEP(5) FROM reading";
             case MYSQL -> "SELECT /*+ MAX_EXECUTION_TIME(100) */ SLEEP(5) FROM reading";
-            case MONGODB -> throw new IllegalArgumentException("No SQL");
+            case MONGODB, SQLITE -> throw new IllegalArgumentException("No SQL server");
           }));
       if (pg) {
         execute(connection, "RESET statement_timeout");

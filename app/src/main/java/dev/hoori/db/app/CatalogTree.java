@@ -266,6 +266,10 @@ final class CatalogTree {
    */
   private void password(State s, Live live, LoadedDriver driver) {
     live.driver = driver;
+    if (live.profile.provider().fileBased()) {
+      connect(s, live, new char[0]);
+      return;
+    }
     if (live.typing) {
       live.phase = new Live.ForPassword(false);
       return;
@@ -2040,7 +2044,10 @@ final class CatalogTree {
         yield List.of(
             Menu.item("New console", () -> s.openConsole(n.id())).icon(Symbol.CODE),
             Menu.item(
-                    "Server monitor", () -> s.openMonitor(n.id(), s.tabs.main().active()))
+                    "Server monitor",
+                    s.canMonitor(n.id())
+                        ? () -> s.openMonitor(n.id(), s.tabs.main().active())
+                        : null)
                 .icon(Symbol.SERVER),
             copyTables(s, n.id(), null),
             Menu.item(FILE_RUN, s.canRunFile(n.id()) ? () -> s.openFileRun(n.id(), "") : null)
@@ -2174,7 +2181,7 @@ final class CatalogTree {
     var items = new ArrayList<Menu.Item>();
     items.add(open);
     items.add(compare);
-    if (table.kind().view()) {
+    if (table.kind().view() && profile.provider().sqlServer()) {
       viewItems(s, n, connected && !profile.readOnly(), connected, items);
     }
     items.add(refresh);
@@ -2187,17 +2194,7 @@ final class CatalogTree {
               DiagramTab.TITLE,
               connected ? () -> DiagramTab.open(s, n.id(), table, s.tabs.main().active()) : null)
           .icon(Symbol.SHAPES));
-      items.add(Menu.item(
-              NullabilityTab.TITLE,
-              connected
-                  ? () -> NullabilityTab.open(
-                      s,
-                      n.id(),
-                      table.container(),
-                      Optional.of(table),
-                      s.tabs.main().active())
-                  : null)
-          .icon(Symbol.CHECKMARK_CIRCLE));
+      nullabilityItem(s, n.id(), table.container(), Optional.of(table), connected, items);
     }
     items.add(Menu.item(
             IMPORT,
@@ -2206,6 +2203,24 @@ final class CatalogTree {
                 : null)
         .icon(Symbol.ARROW_IMPORT));
     return items;
+  }
+
+  private static void nullabilityItem(
+      State s,
+      UUID id,
+      Container container,
+      Optional<Table> table,
+      boolean connected,
+      List<Menu.Item> items) {
+    if (s.profile(id).provider().sqlServer()) {
+      items.add(Menu.item(
+              NullabilityTab.TITLE,
+              connected
+                  ? () ->
+                      NullabilityTab.open(s, id, container, table, s.tabs.main().active())
+                  : null)
+          .icon(Symbol.CHECKMARK_CIRCLE));
+    }
   }
 
   // A view's items: its definition, a materialized view's refresh and its drop, between separators.
@@ -2283,7 +2298,7 @@ final class CatalogTree {
    * the node's tables; null where the node holds none, as on a server of documents.
    */
   static Node.OfRoutines routines(Live live, Node node) {
-    if (live.profile.provider().keepsDocuments() || !(live.phase instanceof Live.Connected c)) {
+    if (!live.profile.provider().sqlServer() || !(live.phase instanceof Live.Connected c)) {
       return null;
     }
     return switch (node) {
@@ -2433,14 +2448,28 @@ final class CatalogTree {
     if (run != null) {
       items.add(run);
     }
-    items.add(Menu.item(
-            "Export to SQL…",
-            connected && !s.dialogs.anyOpen() ? () -> s.openExport(id, container) : null)
-        .icon(Symbol.ARROW_EXPORT_LTR));
+    if (profile.provider().sqlServer())
+      items.add(Menu.item(
+              "Export to SQL…",
+              connected && !s.dialogs.anyOpen() ? () -> s.openExport(id, container) : null)
+          .icon(Symbol.ARROW_EXPORT_LTR));
     if (data != null) {
       items.add(data);
     }
-    items.add(copyTables(s, id, container));
+    if (profile.provider().sqlServer()) items.add(copyTables(s, id, container));
+    schemaItems(s, id, container, connected, items);
+    if (profile.provider().sqlServer())
+      items.add(Menu.item(
+              "New view…", connected && !profile.readOnly() ? () -> s.newView(id, container) : null)
+          .icon(Symbol.EYE));
+    items.add(Menu.separator());
+    items.add(refresh);
+    items.add(copy);
+    return List.copyOf(items);
+  }
+
+  private static void schemaItems(
+      State s, UUID id, Container container, boolean connected, List<Menu.Item> items) {
     // Of a schema, or of a database where the server has no schemas.
     if (container instanceof Schema || !s.catalog.schemas(id)) {
       items.add(typesItem(s, connected, id, container, Optional.empty()));
@@ -2448,21 +2477,8 @@ final class CatalogTree {
               DiagramTab.TITLE,
               connected ? () -> DiagramTab.open(s, id, container, s.tabs.main().active()) : null)
           .icon(Symbol.SHAPES));
-      items.add(Menu.item(
-              NullabilityTab.TITLE,
-              connected
-                  ? () -> NullabilityTab.open(
-                      s, id, container, Optional.empty(), s.tabs.main().active())
-                  : null)
-          .icon(Symbol.CHECKMARK_CIRCLE));
+      nullabilityItem(s, id, container, Optional.empty(), connected, items);
     }
-    items.add(Menu.item(
-            "New view…", connected && !profile.readOnly() ? () -> s.newView(id, container) : null)
-        .icon(Symbol.EYE));
-    items.add(Menu.separator());
-    items.add(refresh);
-    items.add(copy);
-    return List.copyOf(items);
   }
 
   /**
@@ -2473,7 +2489,7 @@ final class CatalogTree {
     var profile = s.profile(id);
     return Menu.item(
             "Copy tables…",
-            profile == null || profile.provider().keepsDocuments()
+            profile == null || !profile.provider().sqlServer()
                 ? null
                 : () -> s.openTransfer(id, container, s.tabs.main().active()))
         .icon(Symbol.COPY);

@@ -42,6 +42,12 @@ public interface SessionDialect {
    */
   void followAutoCommit(Connection connection, int status) throws SQLException;
 
+  /** Follows transaction changes only after the statement and all its rows have closed. */
+  default void afterStatement(Connection connection, int status, String sql, boolean succeeded)
+      throws SQLException {
+    if (succeeded) followAutoCommit(connection, status);
+  }
+
   /** Keeps the driver from changing the session's time limits as it streams rows. */
   void keepWriteTimeout(Connection connection);
 

@@ -5,6 +5,8 @@ import java.io.Serial;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Locale;
@@ -59,6 +61,16 @@ public record ConnectionProfile(
     Objects.requireNonNull(tls, "tls");
     Objects.requireNonNull(authDatabase, "authDatabase");
     Objects.requireNonNull(agentAccess, "agentAccess");
+    if (provider.fileBased()) {
+      // The path is the endpoint. A lane that selects "main" must keep opening the same file.
+      database = "main";
+      port = 0;
+      user = "";
+      tls = Tls.OFF;
+      srv = false;
+      authDatabase = "";
+      agentAccess = AgentAccess.OFF;
+    }
     if (readOnly && agentAccess == AgentAccess.READ_WRITE) {
       agentAccess = AgentAccess.READ_ONLY;
     }
@@ -115,6 +127,7 @@ public record ConnectionProfile(
 
   /** What keeps a profile from connecting. */
   public enum Problem {
+    FILE_PATH_INVALID(Field.HOST),
     HOST_MISSING(Field.HOST),
     /**
      * Not one DNS host name or IP address: for example a URL, a list of hosts, a host with its
@@ -221,9 +234,20 @@ public record ConnectionProfile(
     return host.substring(0, zone) + (bracketed ? "]" : "");
   }
 
+  private static boolean validPath(String path) {
+    try {
+      return Path.of(path).isAbsolute();
+    } catch (InvalidPathException _) {
+      return false;
+    }
+  }
+
   /** What keeps this profile from connecting, in the order of the fields; empty if nothing. */
   public Set<Problem> problems() {
     var problems = EnumSet.noneOf(Problem.class);
+    if (provider.fileBased()) {
+      return validPath(host) ? Set.of() : Set.of(Problem.FILE_PATH_INVALID);
+    }
     if (host.isEmpty()) {
       problems.add(Problem.HOST_MISSING);
     } else if (!isHost(host)) {
