@@ -6,6 +6,7 @@ import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.dialect.SyntaxDialect;
 import dev.hoori.db.core.sql.Functions;
+import dev.hoori.db.core.sql.Quoting;
 import dev.hoori.db.core.sql.Statements;
 import java.util.Locale;
 import java.util.Set;
@@ -142,20 +143,8 @@ record StandardSyntax(Theme.Code colors, SyntaxDialect syntax, Set<String> funct
       out.color(at, n, colors.comment());
       return n;
     }
-    var parameter = Statements.parameter(line, at, syntax);
-    if (parameter != null) {
-      out.color(at, parameter.end(), colors.number());
-      return parameter.end();
-    }
-    if (syntax.hexLiterals() && c == '0' && (next == 'x' || next == 'X')) {
-      int end = at + 2;
-      while (end < n && (Character.digit(line.charAt(end), 16) >= 0 || line.charAt(end) == '_'))
-        end++;
-      out.color(at, end, colors.number());
-      return end;
-    }
-    if (Character.isDigit(c) || c == '.' && Character.isDigit(next)) {
-      int end = number(line, at);
+    int end = numericEnd(line, at, c, next);
+    if (end > at) {
       out.color(at, end, colors.number());
       return end;
     }
@@ -200,17 +189,27 @@ record StandardSyntax(Theme.Code colors, SyntaxDialect syntax, Set<String> funct
       case BRACKET -> ']';
       default -> '"';
     };
-    int i = from;
-    while (i < line.length()) {
-      if (line.charAt(i) != quote) {
-        i++;
-      } else if (open != Open.BRACKET && i + 1 < line.length() && line.charAt(i + 1) == quote) {
-        i += 2; // doubled: the quote itself
-      } else {
-        return i + 1;
-      }
+    // SQLite closes a bracketed name at the first ], even with another ] right after it.
+    int end = open == Open.BRACKET
+        ? line.indexOf(quote, from)
+        : Quoting.closingQuote(line, from, line.length(), quote, false);
+    return end < 0 || end == line.length() ? -1 : end + 1;
+  }
+
+  private int numericEnd(String line, int at, char c, char next) {
+    var parameter = Statements.parameter(line, at, syntax);
+    if (parameter != null) {
+      return parameter.end();
     }
-    return -1;
+    if (syntax.hexLiterals() && c == '0' && (next == 'x' || next == 'X')) {
+      int end = at + 2;
+      while (end < line.length()
+          && (Character.digit(line.charAt(end), 16) >= 0 || line.charAt(end) == '_')) {
+        end++;
+      }
+      return end;
+    }
+    return Character.isDigit(c) || c == '.' && Character.isDigit(next) ? number(line, at) : at;
   }
 
   /** The end of a number at {@code at}: digits, a fraction and an exponent. */

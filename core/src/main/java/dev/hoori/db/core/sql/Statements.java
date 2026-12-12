@@ -899,24 +899,14 @@ public final class Statements {
     open = true;
   }
 
-  // Skips a string or quoted name from its opening character up to the quote that closes it, which
-  // doubled stands for itself.
   private void skipQuoted(char quote, boolean backslash) {
-    int n = text.length();
-    i++;
-    while (i < n) {
-      char c = text.charAt(i++);
-      if (backslash && c == '\\') {
-        i++;
-      } else if (c == quote) {
-        if (charAt(i) != quote) {
-          return;
-        }
-        i++;
-      }
+    int close = Quoting.closingQuote(text, i + 1, text.length(), quote, backslash);
+    if (close == text.length()) {
+      open = true;
+      i = close;
+    } else {
+      i = close + 1;
     }
-    open = true;
-    i = n;
   }
 
   // At a "$" that begins a token: skips a dollar-quoted string, or returns false if there is none.

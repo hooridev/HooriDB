@@ -78,21 +78,26 @@ final class Tokens {
   // The code of the text, as the reading reads it, without its comments and strings: words joined
   // from their characters, a MariaDB or MySQL variable such as @where one word.
   static List<Token> of(String sql, Provider provider, Reading reading) {
+    return of(sql, provider, reading, Statements.pieces(sql, provider, reading.quoting()));
+  }
+
+  // Reuse the same lexical reading when a caller also needs the strings and comments.
+  static List<Token> of(
+      String sql, Provider provider, Reading reading, List<Statements.Piece> pieces) {
     var tokens = new ArrayList<Token>();
-    add(tokens, sql, 0, sql.length(), provider, reading, 0);
+    add(tokens, sql, 0, pieces, provider, reading, 0);
     return tokens;
   }
 
-  // Adds the tokens of the text between the offsets, from the depth given; the depth after them.
+  // Each piece is relative to the start of this fragment, including executable comment bodies.
   private static int add(
       List<Token> tokens,
       String sql,
       int from,
-      int to,
+      List<Statements.Piece> pieces,
       Provider provider,
       Reading reading,
       int depth) {
-    var pieces = Statements.pieces(sql.substring(from, to), provider, reading.quoting());
     int k = 0;
     while (k < pieces.size()) {
       var piece = pieces.get(k);
@@ -156,7 +161,15 @@ final class Tokens {
     while (body < close && sql.charAt(body) >= '0' && sql.charAt(body) <= '9') {
       body++; // the version from which the server runs it
     }
-    return add(tokens, sql, body, Math.max(body, close), provider, reading, depth);
+    var text = sql.substring(body, Math.max(body, close));
+    return add(
+        tokens,
+        sql,
+        body,
+        Statements.pieces(text, provider, reading.quoting()),
+        provider,
+        reading,
+        depth);
   }
 
   // Adds the token of code that begins at piece k, a word joined from its characters; the index of

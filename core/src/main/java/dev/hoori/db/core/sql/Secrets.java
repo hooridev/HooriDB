@@ -1,7 +1,10 @@
 package dev.hoori.db.core.sql;
 
 import dev.hoori.db.core.connection.Provider;
+import java.util.BitSet;
+import java.util.List;
 import java.util.Set;
+import java.util.function.IntPredicate;
 
 /**
  * A statement's text with the passwords it carries masked, before it goes where a statement's
@@ -31,29 +34,41 @@ public final class Secrets {
     if (!givesUriPassword(sql) && (words.isEmpty() || !mentions(sql, words))) {
       return sql;
     }
-    var hidden = new boolean[sql.length()];
-    boolean any = false;
+    var hidden = new BitSet();
     for (var reading : Tokens.readings(provider)) {
-      int after = after(sql, provider, reading, words);
-      any |= hideNumbers(sql, provider, reading, words, after, hidden);
-      for (var piece : Statements.pieces(sql, provider, reading.quoting())) {
-        var text = sql.substring(piece.start(), piece.end());
-        if (piece.kind() == Statements.Piece.Kind.STRING
-            && (piece.start() >= after || namesPassword(text, words) || givesUriPassword(text))) {
-          any |= hide(hidden, piece.start(), piece.end());
-        } else if (piece.kind() == Statements.Piece.Kind.COMMENT) {
-          // A comment that gives a password itself, as a URI in one the server runs, is hidden
-          // whole; another from the first word a password follows.
-          int from = givesUriPassword(text) || namesPassword(text, words)
-              ? piece.start()
-              : Math.max(after, piece.start());
-          if (piece.end() > from) {
-            any |= hideQuoted(sql, hidden, from, piece.end(), reading.escapes());
-          }
-        }
+      var pieces = Statements.pieces(sql, provider, reading.quoting());
+      var tokens = Tokens.of(sql, provider, reading, pieces);
+      int from = passwordStart(sql, tokens, words);
+      hideNumbers(tokens, words, from, hidden);
+      hideStrings(sql, pieces, words, from, reading.escapes(), hidden);
+    }
+    return hidden.isEmpty() ? sql : replaced(sql, hidden);
+  }
+
+  private static void hideStrings(
+      String sql,
+      List<Statements.Piece> pieces,
+      Set<String> words,
+      int from,
+      boolean escapes,
+      BitSet hidden) {
+    for (var piece : pieces) {
+      if (piece.kind() == Statements.Piece.Kind.COMMENT) {
+        // MySQL and MariaDB can execute a comment. Mask quoted values from the first
+        // password keyword, or throughout the comment if it contains its own assignment.
+        int start =
+            containsPassword(sql, piece, words) ? piece.start() : Math.max(from, piece.start());
+        hideQuoted(sql, hidden, start, piece.end(), escapes);
+      } else if (piece.kind() == Statements.Piece.Kind.STRING
+          && (piece.start() >= from || containsPassword(sql, piece, words))) {
+        hidden.set(piece.start(), piece.end());
       }
     }
-    return any ? replaced(sql, hidden) : sql;
+  }
+
+  private static boolean containsPassword(String sql, Statements.Piece piece, Set<String> words) {
+    var text = sql.substring(piece.start(), piece.end());
+    return givesUriPassword(text) || containsWord(text, words, end -> assignmentAt(text, end));
   }
 
   /**
@@ -70,32 +85,21 @@ public final class Secrets {
     }
     int from = Integer.MAX_VALUE;
     for (var reading : Tokens.readings(provider)) {
-      from = Math.min(from, after(sql, provider, reading, words));
+      from = Math.min(from, passwordStart(sql, Tokens.of(sql, provider, reading), words));
     }
     return from;
   }
 
   // A number where a password stands, unquoted after PASSWORD, BY or =, as a server may refuse it
   // and a log would keep it.
-  private static boolean hideNumbers(
-      String sql,
-      Provider provider,
-      Tokens.Reading reading,
-      Set<String> words,
-      int after,
-      boolean[] hidden) {
-    boolean any = false;
-    Tokens.Token before = null;
-    for (var token : Tokens.of(sql, provider, reading)) {
-      if (before != null
-          && token.start() > after
-          && number(token)
-          && takesPassword(before, words)) {
-        any |= hide(hidden, token.start(), token.end());
+  private static void hideNumbers(
+      List<Tokens.Token> tokens, Set<String> words, int from, BitSet hidden) {
+    for (int i = 1; i < tokens.size(); i++) {
+      var token = tokens.get(i);
+      if (token.start() > from && number(token) && takesPassword(tokens.get(i - 1), words)) {
+        hidden.set(token.start(), token.end());
       }
-      before = token;
     }
-    return any;
   }
 
   private static boolean takesPassword(Tokens.Token token, Set<String> words) {
@@ -107,9 +111,8 @@ public final class Secrets {
   }
 
   // Where the first word a password follows starts, as the text is read so.
-  private static int after(
-      String sql, Provider provider, Tokens.Reading reading, Set<String> words) {
-    for (var token : Tokens.of(sql, provider, reading)) {
+  private static int passwordStart(String sql, List<Tokens.Token> tokens, Set<String> words) {
+    for (var token : tokens) {
       if (words.stream().anyMatch(token::is) || namesOption(sql, token, words)) {
         return token.start();
       }
@@ -119,9 +122,14 @@ public final class Secrets {
 
   // Whether a word is in the text, in any case, wherever it stands.
   private static boolean mentions(String text, Set<String> words) {
+    return containsWord(text, words, _ -> true);
+  }
+
+  private static boolean containsWord(String text, Set<String> words, IntPredicate followedBy) {
     for (var word : words) {
       for (int i = 0; i + word.length() <= text.length(); i++) {
-        if (text.regionMatches(true, i, word, 0, word.length())) {
+        if (text.regionMatches(true, i, word, 0, word.length())
+            && followedBy.test(i + word.length())) {
           return true;
         }
       }
@@ -139,10 +147,7 @@ public final class Secrets {
     if (words.stream().noneMatch(name::equalsIgnoreCase)) {
       return false;
     }
-    int i = token.end();
-    while (i < sql.length() && Character.isWhitespace(sql.charAt(i))) {
-      i++;
-    }
+    int i = skipSpace(sql, token.end());
     if (i < sql.length() - 1 && (sql.charAt(i) == 'E' || sql.charAt(i) == 'e')) {
       i++;
     }
@@ -150,45 +155,40 @@ public final class Secrets {
     return i < sql.length() && "'$:".indexOf(sql.charAt(i)) >= 0;
   }
 
-  // Whether a string names a password and gives it, as password=secret in a connection string.
-  private static boolean namesPassword(String text, Set<String> words) {
-    for (var word : words) {
-      for (int i = 0; i + word.length() <= text.length(); i++) {
-        if (text.regionMatches(true, i, word, 0, word.length())) {
-          int j = i + word.length();
-          while (j < text.length() && Character.isWhitespace(text.charAt(j))) {
-            j++;
-          }
-          if (j < text.length() && (text.charAt(j) == '=' || text.charAt(j) == ':')) {
-            return true;
-          }
-        }
-      }
+  private static int skipSpace(String text, int at) {
+    while (at < text.length() && Character.isWhitespace(text.charAt(at))) {
+      at++;
     }
-    return false;
+    return at;
+  }
+
+  private static boolean assignmentAt(String text, int end) {
+    int at = skipSpace(text, end);
+    return at < text.length() && (text.charAt(at) == '=' || text.charAt(at) == ':');
   }
 
   // Whether the text holds a URI with a user and a password before its host, as
   // scheme://user:secret@host does; in one pass over the text, however long it is.
   private static boolean givesUriPassword(String text) {
     for (int at = text.indexOf("://"); at >= 0; at = text.indexOf("://", at + 3)) {
-      if (at == 0 || !scheme(text.charAt(at - 1))) {
-        continue;
+      if (at > 0 && scheme(text.charAt(at - 1)) && hasUserInfo(text, at + 3)) {
+        return true;
       }
-      boolean colon = false;
-      for (int i = at + 3; i < text.length(); i++) {
-        char c = text.charAt(i);
-        if (c == '@') {
-          if (colon) {
-            return true;
-          }
-          break;
-        } else if (c == ':') {
-          colon = true;
-        } else if (Character.isWhitespace(c) || "/?#'\"".indexOf(c) >= 0) {
-          break;
-        }
+    }
+    return false;
+  }
+
+  private static boolean hasUserInfo(String text, int from) {
+    boolean colon = false;
+    for (int i = from; i < text.length(); i++) {
+      char c = text.charAt(i);
+      if (c == '@') {
+        return colon;
       }
+      if (Character.isWhitespace(c) || "/?#'\"".indexOf(c) >= 0) {
+        return false;
+      }
+      colon |= c == ':';
     }
     return false;
   }
@@ -197,53 +197,30 @@ public final class Secrets {
     return (c < 128 && Character.isLetterOrDigit(c)) || c == '+' || c == '.' || c == '-';
   }
 
-  private static boolean hide(boolean[] hidden, int from, int to) {
-    for (int i = from; i < to; i++) {
-      hidden[i] = true;
+  // Mask quoted runs in a comment without reading past its end.
+  private static void hideQuoted(String sql, BitSet hidden, int from, int to, boolean escapes) {
+    int at = from;
+    while (at < to) {
+      char quote = sql.charAt(at);
+      if (quote == '\'' || quote == '"') {
+        int close = Quoting.closingQuote(sql, at + 1, to, quote, escapes);
+        int next = close == to ? to : close + 1;
+        hidden.set(at, next);
+        at = next;
+      } else {
+        at++;
+      }
     }
-    return to > from;
   }
 
-  // The quoted runs between the offsets, as a comment that the server may run holds them, each up
-  // to its closing quote or the end, with a backslash escaping where it does.
-  private static boolean hideQuoted(
-      String sql, boolean[] hidden, int from, int to, boolean escapes) {
-    boolean any = false;
-    for (int i = from; i < to; i++) {
-      char quote = sql.charAt(i);
-      if (quote != '\'' && quote != '"') {
-        continue;
-      }
-      int end = i + 1;
-      while (end < to) {
-        char c = sql.charAt(end);
-        if (escapes && c == '\\' && end + 1 < to) {
-          end += 2;
-        } else if (c == quote && end + 1 < to && sql.charAt(end + 1) == quote) {
-          end += 2;
-        } else if (c == quote) {
-          end++;
-          break;
-        } else {
-          end++;
-        }
-      }
-      any |= hide(hidden, i, end);
-      i = end - 1;
-    }
-    return any;
-  }
-
-  // The text with each run of hidden characters replaced by the mask.
-  private static String replaced(String sql, boolean[] hidden) {
+  // Several readings can overlap. Emit exactly one mask for each contiguous range.
+  private static String replaced(String sql, BitSet hidden) {
     var out = new StringBuilder(sql.length());
-    for (int i = 0; i < sql.length(); i++) {
-      if (!hidden[i]) {
-        out.append(sql.charAt(i));
-      } else if (i == 0 || !hidden[i - 1]) {
-        out.append(MASK);
-      }
+    int at = 0;
+    for (int start = hidden.nextSetBit(0); start >= 0; start = hidden.nextSetBit(at)) {
+      out.append(sql, at, start).append(MASK);
+      at = hidden.nextClearBit(start);
     }
-    return out.toString();
+    return out.append(sql, at, sql.length()).toString();
   }
 }
