@@ -109,7 +109,6 @@ S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Recorded
 S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Removal
 S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses RoutineTab
 S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Services
-S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Session
 S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses StatementLog
 S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses SyncTab
 S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Tab
@@ -138,11 +137,6 @@ S7467 app/src/main/java/dev/hoori/db/app/KeyringWorker.java#KeyringWorker.gaveUp
 S7467 app/src/main/java/dev/hoori/db/app/Removal.java#Removal.next
 S7467 app/src/main/java/dev/hoori/db/app/State.java#State.palette
 S7467 app/src/main/java/dev/hoori/db/app/State.java#State.readForPalette
-S7467 app/src/main/java/dev/hoori/db/app/SyncTab.java#SyncTab.condition
-S7467 app/src/main/java/dev/hoori/db/app/SyncTab.java#SyncTab.pair
-S7467 app/src/main/java/dev/hoori/db/app/SyncTab.java#SyncTab.script
-S7467 app/src/main/java/dev/hoori/db/app/Teller.java#Teller.close
-S7467 app/src/main/java/dev/hoori/db/app/Teller.java#Teller.close
 S7467 app/src/main/java/dev/hoori/db/app/Updates.java#Updates.check
 S7467 app/src/main/java/dev/hoori/db/app/Updates.java#Updates.restartNow
 S7467 app/src/main/java/dev/hoori/db/app/Updates.java#Updates.shown

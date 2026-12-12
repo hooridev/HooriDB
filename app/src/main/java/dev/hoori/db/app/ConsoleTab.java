@@ -61,7 +61,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -463,10 +462,13 @@ final class ConsoleTab implements ResultEdits.Host {
   // The statement whose rest may still be open on the session, and whether it is a plain read: set
   // on the lane as its call sends it, so that one asked for and cancelled before its call began is
   // never named. One a session.
-  private AtomicReference<Left> openSql = new AtomicReference<>();
+  private AtomicReference<Left> openSql = new AtomicReference<>(Left.NONE);
 
   /** What is open on the session, and whether it is a plain read. */
-  private record Left(String sql, boolean plain) {}
+  private record Left(String sql, boolean plain) {
+    static final Left NONE = new Left(null, false);
+  }
+
   // Why the outcome of what may have ended the transaction is not known, until the user has read
   // it; null for nothing in doubt.
   String doubt;
@@ -1571,13 +1573,7 @@ final class ConsoleTab implements ResultEdits.Host {
       sessionLive = s.catalog.live(id);
       driver = session.driver();
       password = session.password();
-      teller = new Teller(
-          s.app,
-          s,
-          id,
-          State.name(s.profile(id)),
-          password == null ? null : password.clone(),
-          this);
+      teller = new Teller(s, id, password == null ? null : password.clone(), this);
     }
     return lane;
   }
@@ -1639,8 +1635,7 @@ final class ConsoleTab implements ResultEdits.Host {
         sql,
         link -> {
           var was = left.get();
-          return Session.after(
-              link, tell, was == null ? null : was.sql(), was != null && was.plain(), call);
+          return Session.after(link, tell, was.sql(), was.plain(), call);
         },
         done,
         failed);
@@ -2810,33 +2805,15 @@ final class ConsoleTab implements ResultEdits.Host {
     open = null; // closed with the connection
     leave();
     if (lane != null) {
-      // Interrupts what runs, which core cancels, gives up what is still open, as a read whose
-      // rest was not read, and closes the connection, each within a bound. What that says goes
-      // to the app's notices. The app counts the session until it has, which a background work
-      // waits for, so that Exit can wait for it as for any work.
+      // Look up the last statement only after the lane has stopped. A queued call
+      // cancelled before it began must never replace a statement sent to the server.
       var left = openSql;
-      openSql = new AtomicReference<>();
+      openSql = new AtomicReference<>(Left.NONE);
       var tell = teller;
-      var reported = new CompletableFuture<Void>();
-      lane.close(ended -> {
-        try {
-          var was = left.get();
-          Session.told(
-              ended,
-              was == null ? null : was.sql(),
-              was != null && was.plain(),
-              SESSION_ENDED,
-              tell);
-        } finally {
-          tell.wipe();
-          reported.complete(null);
-        }
+      tell.close(lane, "a console's session", ended -> {
+        var was = left.get();
+        Session.told(ended, was.sql(), was.plain(), SESSION_ENDED, tell);
       });
-      var state = tell.state();
-      state.closing();
-      tell.app()
-          .background(
-              "close a console's session", reported::get, _ -> state.closed(), _ -> state.closed());
       lane = null;
     }
     quoting = null;

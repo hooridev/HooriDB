@@ -1,8 +1,9 @@
 package dev.hoori.db.app;
 
-import com.rethinkj.ui.App;
+import dev.hoori.db.core.execution.Abandoned;
 import java.util.Arrays;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * The session's {@link Delivery.Tell}: the server's words checked against its own copy of the
@@ -11,7 +12,6 @@ import java.util.UUID;
  * too late to be shown. The check and the wipe hold the same lock, so no text ever goes unchecked.
  */
 final class Teller implements Delivery.Tell {
-  private final App<State> app;
   private final State state;
   private final String connection;
   private final char[] password; // null where the session has none
@@ -19,11 +19,12 @@ final class Teller implements Delivery.Tell {
   private final UUID on; // the connection of the session it tells of
   private boolean wiped;
 
-  Teller(App<State> app, State state, UUID on, String connection, char[] password, ConsoleTab of) {
-    this.app = app;
+  /** Takes ownership of this session's password copy until closing completes. */
+  Teller(State state, UUID on, char[] password, ConsoleTab of) {
     this.on = on;
     this.state = state;
-    this.connection = connection;
+    var profile = state.profile(on);
+    connection = profile == null ? "" : State.name(profile);
     this.password = password;
     this.of = of;
   }
@@ -31,10 +32,6 @@ final class Teller implements Delivery.Tell {
   /** The connection's name, as its notices say it. */
   String connection() {
     return connection;
-  }
-
-  App<State> app() {
-    return app;
   }
 
   State state() {
@@ -49,7 +46,7 @@ final class Teller implements Delivery.Tell {
     }
     var statement = ConsoleTab.brief(sql == null ? "" : sql);
     // A query tab that has moved to another connection since does not show it in its Messages.
-    app.post(() -> state.notice(
+    state.app.post(() -> state.notice(
         connection,
         statement,
         said,
@@ -66,30 +63,31 @@ final class Teller implements Delivery.Tell {
    * @param plain whether what the session ran only read, so that nothing it changed is at stake
    */
   static void close(State s, Lane lane, UUID id, char[] password, String what, boolean plain) {
-    var profile = s.profile(id);
-    var tell = new Teller(
-        s.app,
-        s,
-        id,
-        profile == null ? "" : State.name(profile),
-        password == null ? null : password.clone(),
-        null);
-    s.closing();
+    var tell = new Teller(s, id, password == null ? null : password.clone(), null);
+    tell.close(
+        lane,
+        what,
+        ended -> Session.told(ended, null, plain, "Closing " + what + " failed: ", tell));
+  }
+
+  /** Exit waits for the last notice, the password wipe and release of the driver. */
+  void close(Lane lane, String what, Consumer<Abandoned> report) {
+    state.closing();
     var closing = lane.close(ended -> {
       try {
-        Session.told(ended, null, plain, "Closing " + what + " failed: ", tell);
+        report.accept(ended);
       } finally {
-        tell.wipe();
+        wipe();
       }
     });
-    s.app.background(
+    state.app.background(
         "close " + what,
         () -> {
           closing.join();
           return null;
         },
-        done -> s.closed(),
-        e -> s.closed());
+        _ -> state.closed(),
+        _ -> state.closed());
   }
 
   /** The session has closed and said all it had to: the password goes. */
