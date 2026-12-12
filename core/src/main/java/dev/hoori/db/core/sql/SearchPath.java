@@ -39,8 +39,8 @@ public final class SearchPath {
     var qualified = new ArrayList<Named>();
     var found = new HashSet<String>();
     for (var table : sorted) {
-      if (!(table.container() instanceof Schema(var _, var schema, var _))
-          || path.contains(schema) && found.add(key.apply(table.name()))) {
+      if (!(table.container() instanceof Schema schema)
+          || path.contains(schema.name()) && found.add(key.apply(table.name()))) {
         named.add(new Named(table, false));
       } else {
         qualified.add(new Named(table, true));
@@ -52,9 +52,10 @@ public final class SearchPath {
 
   // Where the table's schema stands on the search path: first without one, last off it.
   private static int place(List<String> path, Table table) {
-    if (!(table.container() instanceof Schema(var _, var schema, var _))) {
+    if (!(table.container() instanceof Schema schema)) {
       return 0;
     }
-    return path.contains(schema) ? path.indexOf(schema) : path.size();
+    int index = path.indexOf(schema.name());
+    return index < 0 ? path.size() : index;
   }
 }

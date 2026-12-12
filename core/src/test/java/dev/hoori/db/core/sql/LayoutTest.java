@@ -236,8 +236,7 @@ class LayoutTest {
 
   @Test
   void severalStatementsAreSeparatedByABlankLineAndKeepComments() throws Layout.UnclosedException {
-    assertEquals(
-        """
+    assertEquals("""
         -- first query
         SELECT a, -- column a
                /* inline */ b
@@ -245,11 +244,12 @@ class LayoutTest {
 
         -- second query
         SELECT c
-        FROM t2;""",
-        format(
-            "-- first query\nSELECT a, -- column a\n/* inline */ b FROM t1; -- done\n"
-                + "-- second query\nSELECT c FROM t2;",
-            POSTGRESQL));
+        FROM t2;""", format("""
+            -- first query
+            SELECT a, -- column a
+            /* inline */ b FROM t1; -- done
+            -- second query
+            SELECT c FROM t2;""", POSTGRESQL));
   }
 
   @Test
@@ -292,6 +292,10 @@ class LayoutTest {
     assertEquals("CREATE TABLE count (i INT);", format("CREATE TABLE count (i INT);", MYSQL));
     assertEquals("SELECT .5;", format("SELECT .5;", MYSQL));
     assertEquals("SELECT @a. AS result;", format("SELECT @a. AS result;", MYSQL));
+  }
+
+  @Test
+  void bracketedNamesKeepTheirWhitespaceAndDoNotStartSubqueries() throws Layout.UnclosedException {
     assertEquals("SELECT 1 AS [gross  total];", format("SELECT 1 AS [gross  total];", MARIADB));
     assertEquals("SELECT 1 AS [gross , net];", format("SELECT 1 AS [gross , net];", MARIADB));
     assertEquals(
@@ -301,6 +305,10 @@ class LayoutTest {
     assertEquals(
         "SELECT *\nFROM [Customer (Values)]", format("SELECT * FROM [Customer (Values)]", MARIADB));
     assertEquals("SELECT *\nFROM [a (Select) b]", format("SELECT * FROM [a (Select) b]", MARIADB));
+  }
+
+  @Test
+  void backslashesAndAmbiguousQuotingSurviveFormatting() throws Layout.UnclosedException {
     assertEquals("SELECT \\N,\n       1;", format("SELECT \\N, 1;", MARIADB));
     assertEquals("SELECT /* x */ \\N,\n       1;", format("SELECT /* x */ \\N, 1;", MARIADB));
     // An escape string's continuation keeps its escapes: no code in it to lay out.
@@ -415,20 +423,17 @@ class LayoutTest {
   void mysqlAndMariaDbBackticksHashCommentsAndDoubleQuotedStrings()
       throws Layout.UnclosedException {
     for (var provider : List.of(MYSQL, MARIADB)) {
-      assertEquals(
-          """
+      assertEquals("""
           # fetch rows
           SELECT `select`, # first
                  `from`,
                  "a""b"
           FROM `where`
           WHERE `and` = 1
-            AND x = 1 - -1;""",
-          format(
-              "# fetch rows\nSELECT `select`, # first\n`from`, \"a\"\"b\" "
-                  + "FROM `where` WHERE `and`=1 AND x=1--1;",
-              provider),
-          provider.name());
+            AND x = 1 - -1;""", format("""
+              # fetch rows
+              SELECT `select`, # first
+              `from`, "a""b" FROM `where` WHERE `and`=1 AND x=1--1;""", provider), provider.name());
     }
   }
 

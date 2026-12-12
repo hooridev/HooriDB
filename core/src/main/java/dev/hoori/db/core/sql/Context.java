@@ -188,6 +188,7 @@ public record Context(
   private static final String VALUES = "VALUES";
   private static final String USING = "USING";
   private static final String NATURAL = "NATURAL";
+  private static final String RIGHT = "RIGHT";
   private static final String RETURNING = "RETURNING";
   // What may follow a parenthesized query within its group: a set operation, what orders and
   // limits the group's result, or a locking clause (FOR UPDATE, MySQL's LOCK IN SHARE MODE).
@@ -200,7 +201,7 @@ public record Context(
       "JOIN",
       "INNER",
       "LEFT",
-      "RIGHT",
+      RIGHT,
       "FULL",
       "CROSS",
       NATURAL,
@@ -416,7 +417,7 @@ public record Context(
     for (int i = 0; i < tokens.size(); i++) {
       var token = tokens.get(i);
       if (token.start() >= at) {
-        boolean call = (word(tokens, i, "LEFT") || word(tokens, i, "RIGHT"))
+        boolean call = (word(tokens, i, "LEFT") || word(tokens, i, RIGHT))
             && i + 1 < tokens.size()
             && tokens.get(i + 1).kind() == Kind.OPEN;
         boolean clause = token.kind() == Kind.WORD && CLAUSES.contains(token.upper()) && !call;
@@ -727,14 +728,13 @@ public record Context(
     while (i < end) {
       int close = parseCte(tokens, i, end, ctes);
       if (close < 0) {
-        break;
+        return new CteBlock(ctes, recursive, i);
       }
       i = close;
-      if (i < end && tokens.get(i).kind() == Kind.COMMA) {
-        i++;
-      } else {
+      if (i >= end || tokens.get(i).kind() != Kind.COMMA) {
         break;
       }
+      i++;
     }
     return new CteBlock(ctes, recursive, i);
   }
@@ -1585,7 +1585,7 @@ public record Context(
     }
     if (word(tokens, k, "INNER")
         || word(tokens, k, "LEFT")
-        || word(tokens, k, "RIGHT")
+        || word(tokens, k, RIGHT)
         || word(tokens, k, "FULL")) {
       k--;
     }
