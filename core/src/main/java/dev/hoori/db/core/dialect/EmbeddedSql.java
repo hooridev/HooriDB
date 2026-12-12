@@ -284,16 +284,10 @@ abstract class EmbeddedSql implements Dialect {
     public Status snapshot(Connection connection, int status) {
       try {
         boolean auto = connection.getAutoCommit();
-        var transaction =
-            auto && !explicitTransaction(connection) ? Transaction.NONE : Transaction.OPEN;
-        return new Status(transaction, auto);
+        return new Status(auto ? Transaction.NONE : Transaction.OPEN, auto);
       } catch (SQLException _) {
         return Status.UNKNOWN;
       }
-    }
-
-    boolean explicitTransaction(Connection connection) {
-      return false;
     }
 
     @Override
