@@ -130,7 +130,7 @@ final class NullabilityTab extends BrowsingTab {
   boolean checked;
   boolean cancelled;
   boolean tried;
-  private Lane.Asked checking;
+  private boolean checking;
   private String asking;
   Problem problem;
 
@@ -237,14 +237,13 @@ final class NullabilityTab extends BrowsingTab {
 
   @Override
   void disconnecting() {
-    cancelled |= asked != null && asked == checking;
-    checking = null;
+    stopChecking();
   }
 
   // Actions
 
   void readTables(State s) {
-    if (asked != null) {
+    if (busy()) {
       return;
     }
     lane().ifPresent(session -> {
@@ -269,7 +268,7 @@ final class NullabilityTab extends BrowsingTab {
             }
             tableSelection.reset();
           },
-          error -> reportFailure(error, "Could not read tables"));
+          this::reportFailure);
     });
   }
 
@@ -328,7 +327,7 @@ final class NullabilityTab extends BrowsingTab {
   }
 
   void startCheck(State s) {
-    if (asked != null) {
+    if (busy()) {
       return;
     }
     if (candidates == null) {
@@ -361,14 +360,15 @@ final class NullabilityTab extends BrowsingTab {
   private void nextTable(State s, Lane session, CheckOptions options) {
     if (done >= queue.size()) {
       asked = null;
-      checking = null;
+      checking = false;
       return;
     }
     var current = queue.get(done);
     tableStatus.put(current.table(), "Checking…");
     asking =
         "Checking " + tableName(current.table()) + " (" + (done + 1) + " of " + queue.size() + ")…";
-    checking = session.ask(
+    checking = true;
+    asked = session.ask(
         s.app,
         "check nullability of " + tableName(current.table()),
         Lane.Priority.VIEW,
@@ -379,8 +379,7 @@ final class NullabilityTab extends BrowsingTab {
           done++;
           nextTable(s, session, options);
         },
-        error -> failedCheck(current, error));
-    asked = checking;
+        this::reportFailure);
   }
 
   private static String statusOf(TableOutcome outcome) {
@@ -397,47 +396,40 @@ final class NullabilityTab extends BrowsingTab {
   }
 
   void cancel() {
-    if (asked == null) {
-      return;
-    }
-    boolean wasChecking = asked == checking;
-    asked.cancel();
-    asked = null;
-    checking = null;
-    if (wasChecking) {
-      cancelled = true;
-      for (int i = done; i < queue.size(); i++) {
-        tableStatus.put(queue.get(i).table(), CANCELLED);
-      }
-    }
-  }
-
-  private void failedCheck(TableCandidate current, Exception error) {
-    if (error instanceof InterruptedException
-        || (error instanceof QueryException qe
-            && qe.failure() == QueryException.Failure.CANCELLED)) {
+    if (busy()) {
+      asked.cancel();
       asked = null;
-      checking = null;
+      stopChecking();
+    }
+  }
+
+  private void stopChecking() {
+    if (checking) {
+      checking = false;
       cancelled = true;
       for (int i = done; i < queue.size(); i++) {
         tableStatus.put(queue.get(i).table(), CANCELLED);
       }
-      return;
     }
-    tableStatus.put(current.table(), FAILED);
-    for (int i = done + 1; i < queue.size(); i++) {
-      tableStatus.put(queue.get(i).table(), "Not checked");
-    }
-    reportFailure(error, "Check failed on " + tableName(current.table()));
   }
 
-  private void reportFailure(Exception error, String title) {
+  private void reportFailure(Exception error) {
     asked = null;
-    checking = null;
     if (error instanceof InterruptedException
         || (error instanceof QueryException qe
             && qe.failure() == QueryException.Failure.CANCELLED)) {
+      stopChecking();
       return;
+    }
+    var title = "Could not read tables";
+    if (checking) {
+      checking = false;
+      var current = queue.get(done).table();
+      title = "Check failed on " + tableName(current);
+      tableStatus.put(current, FAILED);
+      for (int i = done + 1; i < queue.size(); i++) {
+        tableStatus.put(queue.get(i).table(), "Not checked");
+      }
     }
     problem = new Problem(title, detail(error));
     discardBroken();
@@ -471,10 +463,10 @@ final class NullabilityTab extends BrowsingTab {
     controls.add(Checkbox.checkbox(
             ignoreStatistics,
             "Re-check statistics",
-            asked == null ? () -> ignoreStatistics = !ignoreStatistics : null)
+            !busy() ? () -> ignoreStatistics = !ignoreStatistics : null)
         .key("ignore-stats"));
     controls.add(
-        asked != null
+        busy()
             ? button(SECONDARY, "Cancel", this::cancel, Button.options().icon(Symbol.DISMISS))
                 .key("cancel")
             : button(
@@ -516,7 +508,7 @@ final class NullabilityTab extends BrowsingTab {
 
   private El body(State s, App<State> app, Theme t) {
     if (candidates == null) {
-      if (asked != null) {
+      if (busy()) {
         return col()
             .grow(1)
             .center()
@@ -548,7 +540,7 @@ final class NullabilityTab extends BrowsingTab {
     var columns = new ArrayList<DataGrid.Column>();
     columns.add(w.column(0, "Check", 4, LEFT, shown, _ -> "").view(i -> {
       var c = shown.get(i);
-      boolean canToggle = asked == null && !c.columns().isEmpty();
+      boolean canToggle = !busy() && !c.columns().isEmpty();
       return Checkbox.checkbox(
               i < chosen.length && chosen[i],
               canToggle
@@ -595,14 +587,14 @@ final class NullabilityTab extends BrowsingTab {
                 .key("sizes")
                 .grow(1)
                 .ellipsis())
-            .child(button(SECONDARY, "All", asked == null ? () -> chooseAll(true) : null)
-                .key("all-tables"))
-            .child(button(SECONDARY, "None", asked == null ? () -> chooseAll(false) : null)
+            .child(
+                button(SECONDARY, "All", !busy() ? () -> chooseAll(true) : null).key("all-tables"))
+            .child(button(SECONDARY, "None", !busy() ? () -> chooseAll(false) : null)
                 .key("no-tables"))
             .child(button(
                     SECONDARY,
                     "Refresh",
-                    asked == null ? () -> readTables(s) : null,
+                    !busy() ? () -> readTables(s) : null,
                     Button.options().icon(Symbol.ARROW_CLOCKWISE))
                 .key("refresh-tables")))
         .child(DataGrid.dataGrid(columns, shown.size(), options)
@@ -646,7 +638,7 @@ final class NullabilityTab extends BrowsingTab {
               .key("empty-results")
               .child(Label.label(
                   Label.Variant.MUTED,
-                  asked != null ? "Checking tables…" : "No columns match this filter.")));
+                  busy() ? "Checking tables…" : "No columns match this filter.")));
     }
     var h = resultWidths.size(5);
     var columns = new ArrayList<DataGrid.Column>();
@@ -791,7 +783,7 @@ final class NullabilityTab extends BrowsingTab {
   }
 
   private String summary() {
-    if (asked != null && asking != null) {
+    if (busy() && asking != null) {
       return asking;
     }
     if (!checked) {
@@ -807,7 +799,7 @@ final class NullabilityTab extends BrowsingTab {
   }
 
   private El[] footer(Theme t) {
-    if (asked != null && checking != null && !queue.isEmpty() && done < queue.size()) {
+    if (checking && !queue.isEmpty() && done < queue.size()) {
       return new El[] {
         Progress.labeled(asking, (double) done / queue.size(), done + " of " + queue.size())
             .key("progress")
