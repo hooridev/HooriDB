@@ -42,6 +42,8 @@ import java.util.function.UnaryOperator;
 /** How MariaDB's and MySQL's tables and results are read alike; their drivers differ. */
 abstract class MySqlFamilyRows extends RowsDialect {
 
+  private static final String TINYINT_ONE = "tinyint(1)";
+
   // The farthest an offset goes from UTC, in seconds, as ZoneOffset takes it.
   private static final int MOST_OFFSET = 18 * 60 * 60;
   // The most moments that one statement of shifted() asks about.
@@ -72,7 +74,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
         provider,
         Purpose.ROWS,
         sql,
-        estimate -> Outcome.rows(1),
+        _ -> Outcome.rows(1),
         () -> Query.query(connection, provider, sql, rows -> {
           if (!rows.next()) {
             return OptionalLong.empty();
@@ -138,21 +140,14 @@ abstract class MySqlFamilyRows extends RowsDialect {
         0);
   }
 
-  // On MariaDB and MySQL the table's columns as they are now come with the rows, from a join to
-  // none of its rows, whose columns only say what they are.
-  @Override
-  boolean witness() {
-    return true;
-  }
-
   // MariaDB's catalog calls its json longtext, which its driver tells apart: a field has the kind
   // the witness says, of the two read alike.
   @Override
-  List<Field> witnessed(
+  Optional<List<Field>> witnessed(
       List<Column> columns, List<Rows.Read> reads, ResultSetMetaData metadata, int selected)
       throws SQLException {
-    if (metadata.getColumnCount() - selected != columns.size()) {
-      return null;
+    if (!sameColumns(columns, metadata, selected)) {
+      return Optional.empty();
     }
     var fields = new ArrayList<Field>();
     for (var i = 0; i < columns.size(); i++) {
@@ -164,21 +159,19 @@ abstract class MySqlFamilyRows extends RowsDialect {
       var bit = bitLikeTinyint()
           && type.equalsIgnoreCase("bit")
           && precision == 1
-          && (given.equals("bit(1)") || given.startsWith("tinyint(1)"));
+          && (given.equals("bit(1)") || given.startsWith(TINYINT_ONE));
       var now = read(
-              new Rows.Source(metadata.getColumnLabel(at), type, ALIAS),
-              catalogType(type, precision))
+              new Rows.Source(columns.get(i).name(), type, ALIAS), catalogType(type, precision))
           .field()
           .kind();
       var was = reads.get(i).field();
-      if (!metadata.getColumnLabel(at).equals(columns.get(i).name())
-          || !bit && !alike(now, was.kind())
+      if (!bit && !alike(now, was.kind())
           || unsignedBigint(type.toLowerCase(Locale.ROOT)) != unsignedBigint(given)) {
-        return null;
+        return Optional.empty();
       }
       fields.add(now == was.kind() || bit ? was : new Field(was.name(), was.type(), now));
     }
-    return List.copyOf(fields);
+    return Optional.of(List.copyOf(fields));
   }
 
   // JSON is read as text is.
@@ -272,15 +265,15 @@ abstract class MySqlFamilyRows extends RowsDialect {
   // taken for the tinyint(1), as a whole number holds either.
   private String catalogType(String type, int precision) {
     return switch (type.toLowerCase(Locale.ROOT)) {
-      case "boolean" -> "tinyint(1)";
-      case "bit" -> bitLikeTinyint() && precision == 1 ? "tinyint(1)" : "bit(" + precision + ")";
+      case "boolean" -> TINYINT_ONE;
+      case "bit" -> bitLikeTinyint() && precision == 1 ? TINYINT_ONE : "bit(" + precision + ")";
       case String other -> other;
     };
   }
 
   private Rows.Read read(Rows.Source source, String catalogType) {
     var type = catalogType.toLowerCase(Locale.ROOT);
-    UnaryOperator<String> asText = name -> "CAST(" + name + " AS CHAR)";
+    UnaryOperator<String> asText = name -> cast(name, "CHAR");
     Rows.Text raw = raw();
     Rows.Text dateTime = dateTime();
     UnaryOperator<String> start = name -> "SUBSTRING(" + name;
@@ -293,8 +286,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
             source, Kind.INTEGER, type.contains("unsigned") ? BigInteger::new : Long::valueOf);
       // MySQL Connector/J's getString() writes a year as a date.
       case "year" ->
-        Rows.plain(
-            source, Kind.INTEGER, name -> "CAST(" + name + " AS UNSIGNED)", raw, Long::valueOf);
+        Rows.plain(source, Kind.INTEGER, name -> cast(name, "UNSIGNED"), raw, Long::valueOf);
       // Of a statement's result, MariaDB Connector/J's getString() writes true or false.
       case "bit" ->
         type.equals("bit(1)")
@@ -349,7 +341,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
   // The text in utf8mb4, whose bytes go as its code points do, of whatever type and character set.
   @Override
   String textOrder(String column) {
-    return bytes(utf8("CAST(" + column + " AS CHAR)"));
+    return bytes(utf8(cast(column, "CHAR")));
   }
 
   @Override
@@ -433,15 +425,21 @@ abstract class MySqlFamilyRows extends RowsDialect {
   private String bytes(String column, String value, boolean lower) {
     var left = utf8(column);
     var right = utf8Text(value);
-    return lower
-        ? bytes("LOWER(" + left + ")") + " = " + bytes("LOWER(" + right + ")")
-        : bytes(left) + " = " + bytes(right);
+    if (lower) {
+      left = lowerCase(left);
+      right = lowerCase(right);
+    }
+    return bytes(left) + " = " + bytes(right);
+  }
+
+  private static String lowerCase(String text) {
+    return "LOWER(" + text + ")";
   }
 
   @Override
   String like(String column, Field field, String pattern) {
-    return "LOWER(" + utf8(column) + ") LIKE LOWER(" + utf8Text(pattern)
-        + ") COLLATE utf8mb4_bin ESCAPE '!'";
+    return lowerCase(utf8(column)) + " LIKE " + lowerCase(utf8Text(pattern))
+        + " COLLATE utf8mb4_bin ESCAPE '!'";
   }
 
   @Override
@@ -498,7 +496,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
         && Float.isFinite(number.floatValue())) {
       return column + " " + operator + " " + asFloat(literal(number.floatValue()));
     }
-    return super.compare(column, field, operator, value);
+    return compareLiteral(column, operator, value);
   }
 
   // A moment as the seconds since 1970, as UNIX_TIMESTAMP() reads it: the server takes a text of a
@@ -536,7 +534,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
   }
 
   private static String asFloat(String expression) {
-    return "CAST(" + expression + " AS FLOAT)";
+    return cast(expression, "FLOAT");
   }
 
   private static boolean isFloat(String type) {
@@ -581,8 +579,12 @@ abstract class MySqlFamilyRows extends RowsDialect {
     return "UNIX_TIMESTAMP(" + expression + ")";
   }
 
+  private static String cast(String expression, String type) {
+    return "CAST(" + expression + " AS " + type + ")";
+  }
+
   private static String bytes(String expression) {
-    return "CAST(" + expression + " AS BINARY)";
+    return cast(expression, "BINARY");
   }
 
   // A moment must come back as itself from the session's time, and the table keep transactions.
@@ -598,7 +600,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
             provider,
             Purpose.CHANGES,
             roundTrip,
-            b -> Outcome.rows(1),
+            _ -> Outcome.rows(1),
             () -> Query.run(connection, provider, roundTrip, statement -> {
               statement.setBigDecimal(1, seconds);
               try (var rows = statement.executeQuery()) {
@@ -632,7 +634,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
           provider,
           purpose,
           sql,
-          s -> Outcome.rows(1),
+          _ -> Outcome.rows(1),
           () -> Query.run(connection, provider, sql, statement -> {
             for (var i = 0; i < asked.size(); i++) {
               statement.setLong(i + 1, asked.get(i).toEpochSecond());
@@ -670,7 +672,7 @@ abstract class MySqlFamilyRows extends RowsDialect {
         provider,
         purpose,
         sql,
-        ok -> Outcome.rows(1),
+        _ -> Outcome.rows(1),
         () -> Query.run(connection, provider, sql, statement -> {
           statement.setString(1, table.container().name());
           statement.setString(2, table.name());

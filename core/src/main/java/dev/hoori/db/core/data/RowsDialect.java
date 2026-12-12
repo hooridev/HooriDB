@@ -78,17 +78,30 @@ public abstract class RowsDialect {
    * Whether a page brings the table's columns as they are now with its rows, from a join to none of
    * them, which {@link #witnessed} then checks.
    */
-  abstract boolean witness();
+  boolean witness() {
+    return true;
+  }
 
   /**
-   * The page's fields, the reads' own or of kind {@link Kind#JSON} where only the witness tells
-   * that, where the witness's columns, after the {@code selected} expressions of the reads, are the
-   * given columns, by name and in order, each read the way its catalog type is read; null where
-   * they are not.
+   * Check the columns after the projected expressions. An empty optional means the table
+   * changed. A present empty list is valid for a table with no columns.
    */
-  abstract List<Field> witnessed(
+  Optional<List<Field>> witnessed(
       List<Column> columns, List<Rows.Read> reads, ResultSetMetaData metadata, int selected)
-      throws SQLException;
+      throws SQLException {
+    return sameColumns(columns, metadata, selected)
+        ? Optional.of(reads.stream().map(Rows.Read::field).toList())
+        : Optional.empty();
+  }
+
+  static boolean sameColumns(List<Column> columns, ResultSetMetaData metadata, int selected)
+      throws SQLException {
+    if (metadata.getColumnCount() != selected + columns.size()) return false;
+    for (int i = 0; i < columns.size(); i++) {
+      if (!columns.get(i).name().equals(metadata.getColumnLabel(selected + i + 1))) return false;
+    }
+    return true;
+  }
 
   /**
    * The expressions of where each of the table's rows is stored, which order a page where nothing
@@ -230,7 +243,9 @@ public abstract class RowsDialect {
    * The quoted column compared by {@code operator} ({@code =}, {@code >=} or {@code <=}) with a
    * value of its kind, at the precision the column keeps.
    */
-  String compare(String column, Field field, String operator, Object value) {
+  abstract String compare(String column, Field field, String operator, Object value);
+
+  final String compareLiteral(String column, String operator, Object value) {
     return column + " " + operator + " " + literal(value);
   }
 
