@@ -49,7 +49,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -299,64 +298,6 @@ class AgentsTest {
     app.state().agents.pruneIdle(app.state());
     assertTrue(app.state().agents.sessions().isEmpty());
 
-    // 2025-11-25 transport session DELETE ends its linked agent session.
-    var initRes = app.state().agents.dispatchPost(app.state(), Map.of(), """
-            {
-              "jsonrpc": "2.0",
-              "id": 1,
-              "method": "initialize",
-              "params": { "protocolVersion": "2025-11-25", "capabilities": {} }
-            }""".getBytes(
-            StandardCharsets.UTF_8));
-    var transportId = initRes.headers().get(McpProtocol.HEADER_SESSION_ID);
-    var legacyOpen = app.state()
-        .agents
-        .dispatchPost(
-            app.state(), Map.of(McpProtocol.HEADER_SESSION_ID, List.of(transportId)), """
-            {
-              "jsonrpc": "2.0",
-              "id": 2,
-              "method": "tools/call",
-              "params": { "name": "open_session", "arguments": { "client": "Legacy" } }
-            }""".getBytes(
-                    StandardCharsets.UTF_8));
-    assertEquals(200, legacyOpen.status());
-    assertEquals(1, app.state().agents.sessions().size());
-
-    // Its handle used on another transport, as after the first one expired, goes on with that one,
-    // whose DELETE then ends it.
-    var legacyHandle = json(legacyOpen).at(POINTER_STRUCTURED + "/session").stringValue();
-    var nextInit = app.state().agents.dispatchPost(app.state(), Map.of(), """
-            {
-              "jsonrpc": "2.0",
-              "id": 1,
-              "method": "initialize",
-              "params": { "protocolVersion": "2025-11-25", "capabilities": {} }
-            }""".getBytes(
-            StandardCharsets.UTF_8));
-    var nextTransport = nextInit.headers().get(McpProtocol.HEADER_SESSION_ID);
-    app.state()
-        .agents
-        .dispatchPost(
-            app.state(),
-            Map.of(McpProtocol.HEADER_SESSION_ID, List.of(nextTransport)),
-            """
-            {
-              "jsonrpc": "2.0",
-              "id": 3,
-              "method": "tools/call",
-              "params": { "name": "await_approval", "arguments": %s }
-            }""".formatted(awaitArgs(legacyHandle, 999)).getBytes(StandardCharsets.UTF_8));
-    var delRes = app.state()
-        .agents
-        .dispatchDelete(app.state(), Map.of(McpProtocol.HEADER_SESSION_ID, List.of(transportId)));
-    assertEquals(204, delRes.status());
-    assertEquals(1, app.state().agents.sessions().size(), "the first transport no longer holds it");
-    app.state()
-        .agents
-        .dispatchDelete(app.state(), Map.of(McpProtocol.HEADER_SESSION_ID, List.of(nextTransport)));
-    assertTrue(app.state().agents.sessions().isEmpty());
-
     // Regenerate ends every active agent session and replaces the token file.
     openSession2026(app.state(), "BeforeRegen");
     assertEquals(1, app.state().agents.sessions().size());
@@ -382,6 +323,24 @@ class AgentsTest {
     assertTrue(app.state().agents.sessions().isEmpty(), "turning server off ended all sessions");
     assertEquals(41234, app.state().settings.mcpPort(), "port is kept when turning off");
     exit(app, out);
+  }
+
+  @Test
+  void onlyTheLastTransportToUseTheHandleEndsTheSession(@TempDir Path dir) throws IOException {
+    var config = Files.createDirectories(dir.resolve("config"));
+    new SettingsStore(config).save(Settings.DEFAULT.withMcpServer(true));
+    var app = started(config, dir);
+    var state = app.state();
+    var first = new AgentCalls.Legacy(state);
+    var handle = first.openSession();
+    assertEquals(1, state.agents.sessions().size());
+    var next = new AgentCalls.Legacy(state);
+    next.invoke(3, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(handle, 999));
+    first.end();
+    assertEquals(1, state.agents.sessions().size());
+    next.end();
+    assertTrue(state.agents.sessions().isEmpty());
+    exit(app, dir.resolve("out"));
   }
 
   @Test

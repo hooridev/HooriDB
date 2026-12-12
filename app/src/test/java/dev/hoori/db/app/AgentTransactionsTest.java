@@ -2,7 +2,6 @@ package dev.hoori.db.app;
 
 import static dev.hoori.db.app.AgentCalls.POINTER_IS_ERROR;
 import static dev.hoori.db.app.AgentCalls.POINTER_REQUEST;
-import static dev.hoori.db.app.AgentCalls.POINTER_STRUCTURED;
 import static dev.hoori.db.app.AgentCalls.POINTER_TEXT;
 import static dev.hoori.db.app.AgentCalls.approveWaiting;
 import static dev.hoori.db.app.AgentCalls.awaitArgs;
@@ -10,7 +9,6 @@ import static dev.hoori.db.app.AgentCalls.call;
 import static dev.hoori.db.app.AgentCalls.call2026;
 import static dev.hoori.db.app.AgentCalls.connArgs;
 import static dev.hoori.db.app.AgentCalls.executeArgs;
-import static dev.hoori.db.app.AgentCalls.json;
 import static dev.hoori.db.app.AgentCalls.openSession2026;
 import static dev.hoori.db.app.AgentRig.AWAIT_FRAME;
 import static dev.hoori.db.app.AgentRig.OPENED;
@@ -35,12 +33,10 @@ import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.mcp.AgentExecute;
 import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.query.QueryException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -405,44 +401,12 @@ class AgentTransactionsTest {
 
       // Restore READ_WRITE for step 4 (Delete connection Guard + 2025-11-25 cancel running write).
       s.put(s.profile(pg.id()).withAgentAccess(AgentAccess.READ_WRITE));
-      var initRes = s.agents.dispatchPost(s, Map.of(), """
-          {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": { "protocolVersion": "2025-11-25", "capabilities": {} }
-          }""".getBytes(StandardCharsets.UTF_8));
-      var transportId = initRes.headers().get(McpProtocol.HEADER_SESSION_ID);
-      var legacyHeaders = Map.of(McpProtocol.HEADER_SESSION_ID, List.of(transportId));
-      var openRes = s.agents.dispatchPost(s, legacyHeaders, """
-          {
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": { "name": "open_session", "arguments": { "client": "Legacy" } }
-          }""".getBytes(StandardCharsets.UTF_8));
-      var legacySession = json(openRes).at(POINTER_STRUCTURED + "/session").stringValue();
-
-      // 4a. notifications/cancelled withdraws a waiting execute unsent.
-      var waitLegacy =
-          s.agents.dispatchPost(s, legacyHeaders, """
-          {
-            "jsonrpc": "2.0",
-            "id": 91,
-            "method": "tools/call",
-            "params": {
-              "name": "execute",
-              "arguments": { "session": "%s", "connection": "%s", "database": "shop", "statement": "%s" }
-            }
-          }""".formatted(legacySession, pg.id(), slowSql)
-              .getBytes(StandardCharsets.UTF_8));
-      int waitLegacyReq = json(waitLegacy).at(POINTER_REQUEST).intValue();
-      s.agents.dispatchPost(s, legacyHeaders, """
-          {
-            "jsonrpc": "2.0",
-            "method": "notifications/cancelled",
-            "params": { "requestId": 91 }
-          }""".getBytes(StandardCharsets.UTF_8));
+      var legacy = new AgentCalls.Legacy(s);
+      var legacySession = legacy.openSession();
+      var arguments = executeArgs(legacySession, pg.id(), "shop", slowSql);
+      var pending = legacy.invoke(91, McpProtocol.TOOL_EXECUTE, arguments);
+      int waitLegacyReq = pending.at(POINTER_REQUEST).intValue();
+      legacy.cancel(91);
       assertTrue(s.agents.waitingRequests().isEmpty(), "cancelled waiting execute is withdrawn");
       assertTrue(call(s, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(legacySession, waitLegacyReq))
           .at(POINTER_IS_ERROR)
@@ -452,32 +416,16 @@ class AgentTransactionsTest {
       // result.
       String slowKey = "run " + PG_HOST + " " + slowSql;
       rig.servers.hold(slowKey);
-      var runLegacy =
-          s.agents.dispatchPost(s, legacyHeaders, """
-          {
-            "jsonrpc": "2.0",
-            "id": 92,
-            "method": "tools/call",
-            "params": {
-              "name": "execute",
-              "arguments": { "session": "%s", "connection": "%s", "database": "shop", "statement": "%s" }
-            }
-          }""".formatted(legacySession, pg.id(), slowSql)
-              .getBytes(StandardCharsets.UTF_8));
-      int runLegacyReq = json(runLegacy).at(POINTER_REQUEST).intValue();
+      var runLegacy = legacy.invoke(92, McpProtocol.TOOL_EXECUTE, arguments);
+      int runLegacyReq = runLegacy.at(POINTER_REQUEST).intValue();
       Script.run(OPENED + "press #approve-request-" + runLegacyReq + "\nframe\n", rig.app, rig.out);
       assertTrue(rig.servers.awaitCall(slowKey, Duration.ofSeconds(5)), "slow execute running");
-      s.agents.dispatchPost(s, legacyHeaders, """
-          {
-            "jsonrpc": "2.0",
-            "method": "notifications/cancelled",
-            "params": { "requestId": 92 }
-          }""".getBytes(StandardCharsets.UTF_8));
+      legacy.cancel(92);
       assertFalse(
           rig.servers.interrupted.contains(slowKey),
           "notifications/cancelled must not interrupt a running execute");
       rig.servers.openAll();
-      var settledLegacy = rig.awaitDone(legacySession, json(runLegacy));
+      var settledLegacy = rig.awaitDone(legacySession, runLegacy);
       assertFalse(settledLegacy.at(POINTER_IS_ERROR).asBoolean(), settledLegacy.toString());
       assertEquals(1, s.agents.openTransactionCount());
 

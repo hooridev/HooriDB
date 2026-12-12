@@ -22,7 +22,7 @@ final class AgentCalls {
 
   private AgentCalls() {}
 
-  private static ObjectNode target(String session, UUID connection) {
+  static ObjectNode target(String session, UUID connection) {
     return McpProtocol.newObject().put("session", session).put("connection", connection.toString());
   }
 
@@ -105,6 +105,62 @@ final class AgentCalls {
             McpProtocol.HEADER_METHOD, List.of("tools/call"),
             McpProtocol.HEADER_NAME, List.of(tool)),
         body.getBytes(StandardCharsets.UTF_8));
+  }
+
+  /** The session transport used by the older MCP revision. */
+  static final class Legacy {
+    private final State state;
+    private final Map<String, List<String>> headers;
+
+    Legacy(State state) {
+      this.state = state;
+      var response =
+          state.agents.dispatchPost(state, Map.of(), """
+          {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-11-25", "capabilities": {} }
+          }""".getBytes(StandardCharsets.UTF_8));
+      var header = McpProtocol.HEADER_SESSION_ID;
+      headers = Map.of(header, List.of(response.headers().get(header)));
+    }
+
+    String openSession() {
+      return invoke(2, McpProtocol.TOOL_OPEN_SESSION, "{\"client\":\"Legacy\"}")
+          .at(POINTER_STRUCTURED + "/session")
+          .stringValue();
+    }
+
+    JsonNode invoke(int id, String tool, String arguments) {
+      var response = post("""
+          {
+            "jsonrpc": "2.0",
+            "id": %d,
+            "method": "tools/call",
+            "params": { "name": "%s", "arguments": %s }
+          }""".formatted(id, tool, arguments));
+      assertEquals(200, response.status());
+      return json(response);
+    }
+
+    void cancel(int id) {
+      var response = post("""
+          {
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": { "requestId": %d }
+          }""".formatted(id));
+      assertEquals(202, response.status());
+    }
+
+    void end() {
+      assertEquals(204, state.agents.dispatchDelete(state, headers).status());
+    }
+
+    private McpResponse post(String body) {
+      return state.agents.dispatchPost(state, headers, body.getBytes(StandardCharsets.UTF_8));
+    }
   }
 
   static JsonNode json(McpResponse response) {

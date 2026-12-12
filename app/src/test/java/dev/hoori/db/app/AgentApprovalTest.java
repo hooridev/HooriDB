@@ -12,7 +12,6 @@ import static dev.hoori.db.app.AgentCalls.call;
 import static dev.hoori.db.app.AgentCalls.call2026;
 import static dev.hoori.db.app.AgentCalls.connArgs;
 import static dev.hoori.db.app.AgentCalls.executeArgs;
-import static dev.hoori.db.app.AgentCalls.json;
 import static dev.hoori.db.app.AgentCalls.openSession2026;
 import static dev.hoori.db.app.AgentCalls.queryArgs;
 import static dev.hoori.db.app.AgentRig.AWAIT_FRAME;
@@ -37,11 +36,9 @@ import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.mcp.McpProtocol;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -461,48 +458,16 @@ class AgentApprovalTest {
       assertTrue(s.catalog.connected(pg.id()));
       int callsBefore = rig.servers.calls.size();
 
-      var initRes = s.agents.dispatchPost(s, Map.of(), """
-          {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": { "protocolVersion": "2025-11-25", "capabilities": {} }
-          }""".getBytes(StandardCharsets.UTF_8));
-      var transportId = initRes.headers().get(McpProtocol.HEADER_SESSION_ID);
-      var legacyHeaders = Map.of(McpProtocol.HEADER_SESSION_ID, List.of(transportId));
-
-      var openRes = s.agents.dispatchPost(s, legacyHeaders, """
-          {
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": { "name": "open_session", "arguments": { "client": "Legacy" } }
-          }""".getBytes(StandardCharsets.UTF_8));
-      var session = json(openRes).at(POINTER_STRUCTURED + "/session").stringValue();
-
-      // Waiting request cancelled by notifications/cancelled is withdrawn unsent.
-      var listRes = s.agents.dispatchPost(
-          s, legacyHeaders, """
-          {
-            "jsonrpc": "2.0",
-            "id": 42,
-            "method": "tools/call",
-            "params": {
-              "name": "list_objects",
-              "arguments": { "session": "%s", "connection": "%s" }
-            }
-          }""".formatted(session, pg.id()).getBytes(StandardCharsets.UTF_8));
-      int req1 = json(listRes).at(POINTER_REQUEST).intValue();
+      var legacy = new AgentCalls.Legacy(s);
+      var session = legacy.openSession();
+      var list = connArgs(session, pg.id());
+      int req1 = legacy
+          .invoke(42, McpProtocol.TOOL_LIST_OBJECTS, list)
+          .at(POINTER_REQUEST)
+          .intValue();
       assertEquals(1, s.agents.waitingRequests().size());
 
-      var cancelWaiting =
-          s.agents.dispatchPost(s, legacyHeaders, """
-          {
-            "jsonrpc": "2.0",
-            "method": "notifications/cancelled",
-            "params": { "requestId": 42 }
-          }""".getBytes(StandardCharsets.UTF_8));
-      assertEquals(202, cancelWaiting.status());
+      legacy.cancel(42);
       assertTrue(s.agents.waitingRequests().isEmpty());
       assertEquals(callsBefore, rig.servers.calls.size());
       var afterCancel = call(s, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(session, req1));
@@ -510,18 +475,10 @@ class AgentApprovalTest {
       assertTrue(afterCancel.at(POINTER_TEXT).stringValue().contains("cancelled"));
 
       // Approve connection, hold schemas read on FakeServers, then cancel the running read.
-      var approveFirst = s.agents.dispatchPost(
-          s, legacyHeaders, """
-          {
-            "jsonrpc": "2.0",
-            "id": 43,
-            "method": "tools/call",
-            "params": {
-              "name": "list_objects",
-              "arguments": { "session": "%s", "connection": "%s" }
-            }
-          }""".formatted(session, pg.id()).getBytes(StandardCharsets.UTF_8));
-      int req2 = json(approveFirst).at(POINTER_REQUEST).intValue();
+      int req2 = legacy
+          .invoke(43, McpProtocol.TOOL_LIST_OBJECTS, list)
+          .at(POINTER_REQUEST)
+          .intValue();
       Script.run("""
           press role=button label="Agents"
           """ + OPENED + """
@@ -531,29 +488,15 @@ class AgentApprovalTest {
           frame
           """.formatted(req2), rig.app, rig.out);
 
-      rig.servers.hold("schemas " + PG_HOST + "/shop");
-      var runningCall = s.agents.dispatchPost(
-          s, legacyHeaders, """
-          {
-            "jsonrpc": "2.0",
-            "id": 44,
-            "method": "tools/call",
-            "params": {
-              "name": "list_objects",
-              "arguments": { "session": "%s", "connection": "%s", "database": "shop" }
-            }
-          }""".formatted(session, pg.id()).getBytes(StandardCharsets.UTF_8));
-      int req3 = json(runningCall).at(POINTER_REQUEST).intValue();
       var schemasKey = "schemas " + PG_HOST + "/shop";
+      rig.servers.hold(schemasKey);
+      var schemas = AgentCalls.target(session, pg.id()).put("database", "shop");
+      int req3 = legacy
+          .invoke(44, McpProtocol.TOOL_LIST_OBJECTS, schemas.toString())
+          .at(POINTER_REQUEST)
+          .intValue();
       assertTrue(rig.servers.awaitCall(schemasKey, Duration.ofSeconds(5)), "the read started");
-      var cancelRunning =
-          s.agents.dispatchPost(s, legacyHeaders, """
-          {
-            "jsonrpc": "2.0",
-            "method": "notifications/cancelled",
-            "params": { "requestId": 44 }
-          }""".getBytes(StandardCharsets.UTF_8));
-      assertEquals(202, cancelRunning.status());
+      legacy.cancel(44);
       // The read ends while its gate is still closed: cancelling stops it, not only its outcome.
       assertTrue(
           rig.servers.awaitInterruption(schemasKey, Duration.ofSeconds(5)),
