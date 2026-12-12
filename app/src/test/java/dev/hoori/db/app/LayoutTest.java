@@ -90,6 +90,25 @@ class LayoutTest {
   }
 
   @Test
+  void theWelcomePageKeepsTheChosenConsoleWhenTheActionsMoveBelowIt() throws Exception {
+    var app = c.app(CatalogRig.INVENTORY, SHOP);
+    c.ready(app, SHOP);
+    String console = "role=button label=\"Open console on shop-prod\"";
+    var wide = c.view(app, START + "focus " + console + "\nframe\n");
+    assertTrue(wide.contains("\"Open a console\""), wide);
+    assertTrue(wide.indexOf("label=\"Go to table\"") < wide.indexOf(console), wide);
+
+    var narrow = c.view(app, "size 700 610\nframe\n");
+    assertTrue(narrow.indexOf(console) < narrow.indexOf("label=\"Go to table\""), narrow);
+    assertTrue(line(narrow, console).contains("focused"), narrow);
+
+    var back = c.view(app, "size 1200 760\nframe\n");
+    assertTrue(line(back, console).contains("focused"), back);
+    var opened = c.view(app, "key Enter\nframe\n" + SETTLE);
+    assertTrue(opened.contains("role=tab label=\"shop-prod: shop\""), opened);
+  }
+
+  @Test
   void theRailAndCollapsedLogLeaveTheRoundedCatalogCornerClear() throws Exception {
     var app = c.app(SHOP);
     c.run(app, START);

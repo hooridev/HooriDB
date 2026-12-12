@@ -71,6 +71,7 @@ final class State {
   Theme theme = Keeping.DARK;
   ZoneId zone = ZoneId.systemDefault(); // the computer's, in which moments show
   Split.Position sidebar = DEFAULT_SIDEBAR;
+  boolean narrowWelcome; // the empty tab pane is too narrow for actions beside the consoles
   final Menu.State mainMenu = new Menu.State(); // the title bar's main menu
   final Rail.State rail = new Rail.State(); // the main window's tool windows
   int panel = WORKSPACE_PANEL; // the sidebar's open panel, -1 for none
