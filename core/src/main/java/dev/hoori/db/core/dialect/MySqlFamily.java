@@ -7,6 +7,7 @@ import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.definition.TableDialect;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.monitor.ServerSession;
 import dev.hoori.db.core.sql.Quoting;
@@ -35,6 +36,8 @@ import java.util.stream.IntStream;
 abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
 
   // What MariaDB and MySQL write alike.
+  private static final String NO_SCHEMAS = "No schemas";
+  static final String FLOAT = "float";
   static final String PLAN = "EXPLAIN ";
   static final String PLAN_JSON = "EXPLAIN FORMAT=JSON ";
 
@@ -609,12 +612,12 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
 
     @Override
     public String schemas() {
-      throw new UnsupportedOperationException("No schemas");
+      throw new UnsupportedOperationException(NO_SCHEMAS);
     }
 
     @Override
     public boolean systemSchema(String name) {
-      throw new UnsupportedOperationException("No schemas");
+      throw new UnsupportedOperationException(NO_SCHEMAS);
     }
 
     // MariaDB's sequences are tables to the server; they come later, with PostgreSQL's.
@@ -632,7 +635,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
 
     @Override
     public String allTables() {
-      throw new UnsupportedOperationException("No schemas");
+      throw new UnsupportedOperationException(NO_SCHEMAS);
     }
 
     // shortcut: a temporary table of the session hides a persistent one of the same name from
@@ -1165,7 +1168,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     @Override
     public String read(Column column, String name) {
       var base = base(column);
-      if (base.equals("float")) {
+      if (base.equals(FLOAT)) {
         return "(" + name + " + 0e0)";
       }
       return NUMBERS.contains(base) || TIMES.contains(base) ? "CAST(" + name + " AS CHAR)" : name;
@@ -1261,17 +1264,17 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     // closes them.
 
     @Override
-    public Transaction transaction(Connection connection, int status) {
+    public Status snapshot(Connection connection, int status) {
       if (status < 0) {
-        return Transaction.UNKNOWN;
+        return Status.UNKNOWN;
       }
-      return (status & SERVER_STATUS_IN_TRANS) == 0 ? Transaction.NONE : Transaction.OPEN;
+      var transaction =
+          (status & SERVER_STATUS_IN_TRANS) == 0 ? Transaction.NONE : Transaction.OPEN;
+      return new Status(transaction, serverAutoCommit(status));
     }
 
-    /** Whether auto-commit is on as the status says, or null where it is not known. */
-    @Override
-    public Boolean autoCommit(Connection connection, int status) {
-      return status < 0 ? null : (status & SERVER_STATUS_AUTOCOMMIT) != 0;
+    static boolean serverAutoCommit(int status) {
+      return (status & SERVER_STATUS_AUTOCOMMIT) != 0;
     }
 
     @Override
@@ -1390,7 +1393,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
 
     private static String of(Scope scope, String sql) {
       if (scope != Scope.CONTAINER) {
-        throw new UnsupportedOperationException("No schemas");
+        throw new UnsupportedOperationException(NO_SCHEMAS);
       }
       return sql;
     }
@@ -1450,7 +1453,6 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         Set.of("char", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "set");
     private static final Set<String> NUMBERS = Set.of(
         "tinyint", "smallint", "mediumint", "int", "integer", "bigint", "decimal", "numeric");
-    private static final String FLOAT = "float";
 
     // As COLUMN_TYPE writes it, with a length, the values of an enum or unsigned after the name.
     @Override

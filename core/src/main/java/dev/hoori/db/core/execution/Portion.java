@@ -22,6 +22,11 @@ public record Portion(
     Transaction transaction,
     Boolean autoCommit) {
 
+  Portion(
+      List<Result> results, List<Message> messages, boolean more, Duration elapsed, Status status) {
+    this(results, messages, more, elapsed, status.transaction(), status.autoCommit());
+  }
+
   public Portion {
     results = List.copyOf(results);
     messages = List.copyOf(messages);

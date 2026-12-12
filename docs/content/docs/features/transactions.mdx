@@ -1,72 +1,64 @@
 ---
 title: Transactions
-description: Auto and Manual commit, Commit and Rollback, and the questions HooriDB asks before work could be lost.
+description: Choose when SQL changes become permanent and decide what to do when a connection drops.
 ---
 
-Each SQL console has its own transaction mode and tracks whether a transaction is open on the server. MongoDB consoles have no transactions: each command takes effect by itself.
+Each SQL console has its own connection and transaction mode. A second console cannot commit or roll back the first console’s work. In a [MongoDB console](/docs/features/mongodb#run-shell-statements-in-a-console), each command takes effect on its own.
 
 <Shot
   name="transaction"
-  alt="A console switched to Manual mode with Commit and Rollback buttons, a Transaction open badge, and an uncommitted work indicator in the bottom status bar"
+  alt="A console in Manual mode with Commit and Rollback buttons, a Transaction open badge and a warning in the bottom status bar"
 />
 
 ## Switch between Auto and Manual
 
-Use the **Auto** / **Manual** toggle in the console toolbar:
+Use the **Auto** or **Manual** toggle in the console toolbar.
 
-- **Auto**: commits each statement on its own.
-- **Manual**: turns auto-commit off. Statements stay in an open transaction until you press **Commit** (`Ctrl+Shift+C`) or **Rollback** (`Ctrl+Shift+R`).
+- **Auto** commits each successful statement unless you explicitly begin a transaction. You can still use SQL such as `BEGIN` where your database supports it.
+- **Manual** lets you group statements. Choose **Commit** (`Ctrl+Shift+C`) to keep changes or **Rollback** (`Ctrl+Shift+R`) to discard uncommitted changes. These controls are also available while a transaction is open in Auto.
 
-Manual mode does not make every change undoable. MySQL and MariaDB commit by themselves on statements that change the schema (DDL), and may roll a transaction back on their own after a deadlock. Changes to tables that do not support transactions (such as MyISAM) stay after a rollback, which HooriDB reports.
+**Check what your database can roll back.** Schema changes such as `CREATE TABLE` can commit earlier work on MySQL, MariaDB and H2. Writes to nontransactional tables such as MyISAM survive a rollback. A deadlock can cause the database to roll back a transaction before you do.
 
-You can also start a transaction with SQL (such as `BEGIN`) while in **Auto** mode. Whenever the console is in **Manual** mode or has an open transaction, **Commit** and **Rollback** appear in the toolbar.
-
-If a connection uses an older driver that cannot report the server's auto-commit state, **Manual** is disabled and HooriDB shows a warning advising you to select a newer driver version.
+If the driver cannot report the server’s commit mode, HooriDB may disable **Manual**. Select a newer driver version if the console requests one.
 
 ## Read the transaction state
 
-The badge in the bottom-right corner of the console shows what the server reports:
+Look at the badge in the console’s status area.
 
-- `No transaction`: shown in **Manual** mode when no transaction is open.
-- `Transaction open · N statements`: a transaction is open (or `Transaction open · empty` if the server opened a fresh transaction with no statements run in it yet).
-- `Transaction failed`: an error failed the transaction (for example on PostgreSQL); the server ignores further statements until you press **Rollback**.
-- `Transaction may be open`: the server has not reported whether a transaction is open.
-- `Outcome not known`: a statement that may change data was cancelled or the connection dropped before the result was known, so the change may already have taken effect. Check the data before running the statement again, then press **Acknowledge** to clear the warning.
+| Badge                       | What to do                                                                                                                                                |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **No transaction**          | You are in Manual mode and no transaction is open. In Auto this badge is hidden.                                                                          |
+| **Transaction open**        | Commit or roll back when finished. The badge can show the statement count or **empty** for a fresh transaction.                                           |
+| **Transaction failed**      | Roll back before continuing. PostgreSQL ignores subsequent statements in a failed transaction.                                                            |
+| **Transaction may be open** | HooriDB could not confirm the database state. Treat any pending changes as unresolved.                                                                    |
+| **Outcome not known**       | A cancellation or disconnect left a change unconfirmed. Verify the data before repeating the statement, then choose **Acknowledge** to clear the warning. |
 
-While a console may hold uncommitted or in-doubt work, a dot appears on its tab and the main window's bottom status bar shows a warning (for example, `1 console may hold uncommitted work`). Press that status bar item to jump directly to the console.
+A dot on a console tab can mark work that needs attention. Select the warning in the main window’s status bar to go to that console.
 
 ## Large results
 
-In **Auto** mode with no open transaction, plain read queries are shown as rows scroll in. Other results, and every result in **Manual** mode or while a transaction is open, are read whole before they appear and keep the first 100,000 rows of each result.
+A console keeps up to **100,000 rows per result**. In Auto with no open transaction, plain reads fetch more rows as you scroll. If you stop fetching for 30 seconds, HooriDB normally closes the stream. It keeps the rows already loaded and marks an incomplete result.
 
-Before running a read query that will be read whole when the server's plan estimates more than 100,000 rows, HooriDB opens a confirmation dialog (`Read about … rows?`). Choose **Cancel** to stop, or **Run anyway** to read the result and keep its first 100,000 rows.
+Other queries, including those in Manual mode or an open transaction, finish reading before showing the result. If the planner estimates more than 100,000 rows for such a read, HooriDB asks before running it. Choose **Cancel** to narrow the query or **Run anyway** to keep the first 100,000 rows.
 
 ## Guard before UPDATE or DELETE without WHERE
 
-In both **Auto** and **Manual** mode, HooriDB checks the SQL of `UPDATE` and `DELETE` statements before sending them. If a statement has no `WHERE` clause (or, on MySQL and MariaDB, no `LIMIT` clause), or if HooriDB cannot tell whether one limits it, a confirmation dialog asks `Update every row?` or `Delete every row?`. Choose **Cancel** or **Run anyway**. HooriDB checks the SQL for a `WHERE` or `LIMIT` clause; it does not check what the `WHERE` matches.
+HooriDB asks before sending an `UPDATE` or `DELETE` when it cannot identify a top-level `WHERE`. On MySQL and MariaDB a top-level `LIMIT` also counts as a bound. The check applies in both modes.
+
+The check cannot tell how many rows the condition matches. For example, `WHERE 1 = 1` still matches every row. Choose **Cancel** to review the SQL, or **Run anyway** to proceed.
 
 ## Prompts before work could be lost
 
-While a console has pending cell edits in its result grid, or an open, failed, unknown, or in-doubt transaction, or is running a statement that may change data, HooriDB asks what to do before any action that would end or discard it:
+Before switching databases or commit modes, closing a tab, disconnecting, changing or deleting a connection, or exiting, HooriDB checks for work that still needs a decision. This includes deleting a parent folder and restarting to apply an update.
 
-- Running another statement (when unpinned results have pending cell edits)
-- Closing the console tab
-- Switching between **Auto** and **Manual**
-- Switching the console's database
-- Disconnecting, editing, or deleting the connection (or deleting a folder that holds it)
-- Exiting HooriDB or restarting to apply an update
+- **Pending grid edits** are local until you confirm the [DML preview](/docs/features/console#edit-query-results). **Discard** removes those edits. Running another query can also replace an unpinned result. Pin the result to keep it.
+- **Open transactions** can hold locks. Choose **Commit**, **Rollback** or **Cancel** as offered. Saving grid edits may require ending a console transaction first. Cancelling the preview does not undo that decision.
+- **Unconfirmed changes** may already have taken effect. If a change is running or Commit or Rollback fails to respond, you may see **End the connection** or **Go on now**. Disconnecting cannot undo a commit that already reached the server. Check the database before retrying.
 
-For pending cell edits, HooriDB asks whether to **Discard** them (and then asks about an open transaction if one is still open). Committing pending cell edits from **Manual** mode asks to commit or roll back the open console transaction first, keeping your edits, before opening the **DML Preview**.
-
-Depending on the transaction state, the dialog offers **Commit**, **Rollback**, or **Cancel** (or **Continue** when an outcome is in doubt). If a commit or rollback fails or stops answering, or a modifying statement is still running, the dialog also lets you choose **End the connection** or **Go on now** to close the connection; the server rolls back uncommitted work, while a change or commit already in flight may have taken effect, so check the data before running it again.
-
-While an edited connection is being saved or deleted, its consoles refuse to run new statements until that finishes.
+Consoles cannot start new statements while HooriDB saves or deletes their connection.
 
 ## Notices in the main window
 
-If finishing work on a console's session produces a warning or failure (such as a failed commit or rollback, a warning when releasing unread rows, a failure while closing a session, or the outcome of a cancelled call), HooriDB adds a notice above the Workspace tree and logs it in the console's **Messages** tab.
+A warning or failure while a session finishes appears above Workspace and in the console’s **Messages** tab. Select **Dismiss** to remove a notice. When more than three are visible, **Dismiss all** clears the current list.
 
-- Press **Dismiss** on a notice to remove it.
-- When more than three notices are shown, press **Dismiss all** to clear the ones currently listed.
-
-When you exit HooriDB, it waits for console sessions to finish closing. If a session reports a problem while closing or does not confirm closing in time, HooriDB stays open so you can read the notice.
+On exit, HooriDB waits for sessions to close. If a session reports a problem or fails to confirm in time, HooriDB stays open so you can read the notice.

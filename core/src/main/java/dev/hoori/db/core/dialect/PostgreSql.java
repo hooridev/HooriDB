@@ -33,6 +33,7 @@ import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.dump.DumpDialect;
 import dev.hoori.db.core.dump.PostgreSqlDump;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
@@ -69,6 +70,7 @@ public final class PostgreSql implements Dialect {
 
   public static final PostgreSql INSTANCE = new PostgreSql();
 
+  private static final String DRIVER_NAME = "postgresql";
   private static final String DOUBLE_PRECISION = "double precision";
   private static final String VARCHAR = "varchar";
   private static final String TIMESTAMP = "timestamp";
@@ -82,7 +84,7 @@ public final class PostgreSql implements Dialect {
       EXPLAIN_JSON, since(9, 0, 0, "EXPLAIN (FORMAT JSON) "),
       EXPLAIN_ANALYZE, since(7, 2, 0, "EXPLAIN ANALYZE "),
       IDENTITY_OVERRIDE, since(10, 0, 0, null));
-  private final Driver driver = new Driver("org.postgresql", "postgresql", "org.postgresql.Driver");
+  private final Driver driver = new Driver("org.postgresql", DRIVER_NAME, "org.postgresql.Driver");
   private final ConnectDialect connecting = new Connect();
   private final CatalogDialect catalog = new Catalog();
   private final ErrorDialect errors = new Errors();
@@ -110,7 +112,7 @@ public final class PostgreSql implements Dialect {
 
   @Override
   public String storedName() {
-    return "postgresql";
+    return DRIVER_NAME;
   }
 
   @Override
@@ -306,7 +308,7 @@ public final class PostgreSql implements Dialect {
     // own factory reads a root.crt from the user's PostgreSQL folder; verify-full still has the
     // driver check the host name.
     private static final String SSL_MODE = "sslmode";
-    private static final Map<Tls, Map<String, String>> TLS = Map.of(
+    private static final Map<Tls, Map<String, String>> TLS_PROPERTIES = Map.of(
         Tls.OFF, Map.of(SSL_MODE, "disable"),
         Tls.ENCRYPTED, Map.of(SSL_MODE, "require"),
         Tls.VERIFIED,
@@ -315,7 +317,7 @@ public final class PostgreSql implements Dialect {
 
     @Override
     public String scheme() {
-      return "postgresql";
+      return DRIVER_NAME;
     }
 
     @Override
@@ -325,7 +327,7 @@ public final class PostgreSql implements Dialect {
 
     @Override
     public Map<String, String> tls(Tls tls) {
-      return TLS.get(tls);
+      return TLS_PROPERTIES.get(tls);
     }
 
     // A moment as text alone, in the session's zone as the server writes it: pgjdbc writes one it
@@ -1175,11 +1177,11 @@ public final class PostgreSql implements Dialect {
             provider,
             Purpose.TRANSFER,
             set,
-            moved -> Outcome.rows(moved ? 1 : 0),
+            Outcome::rows,
             () -> Query.run(connection, provider, set, statement -> {
               statement.setString(1, sequence.name());
               try (var rows = statement.executeQuery()) {
-                return rows.next();
+                return rows.next() ? 1L : 0L;
               }
             }));
       }
@@ -1198,34 +1200,34 @@ public final class PostgreSql implements Dialect {
       return -1;
     }
 
-    /**
-     * PostgreSQL's transaction state, which pgjdbc keeps from every message of the server; unknown
-     * on a closed connection, whose session the server may have ended.
-     */
+    @Override
+    public Status snapshot(Connection connection, int status) {
+      if (Query.closed(connection)) return Status.UNKNOWN;
+      var transaction = driverTransaction(connection);
+      try {
+        return new Status(transaction, connection.getAutoCommit());
+      } catch (SQLException | RuntimeException _) {
+        return new Status(transaction, null);
+      }
+    }
+
+    // Before opening a streaming transaction the caller has already checked the JDBC mode.
     @Override
     public Transaction transaction(Connection connection, int status) {
+      return Query.closed(connection) ? Transaction.UNKNOWN : driverTransaction(connection);
+    }
+
+    // pgjdbc keeps the transaction state from each server message, independently of JDBC mode.
+    private static Transaction driverTransaction(Connection connection) {
       try {
-        if (connection.isClosed()) {
-          return Transaction.UNKNOWN;
-        }
         return switch (call(connection, "getTransactionState").toString()) {
           case "IDLE" -> Transaction.NONE;
           case "OPEN" -> Transaction.OPEN;
           case "FAILED" -> Transaction.FAILED;
           default -> Transaction.UNKNOWN;
         };
-      } catch (SQLException | ReflectiveOperationException | RuntimeException _) {
+      } catch (ReflectiveOperationException | RuntimeException _) {
         return Transaction.UNKNOWN;
-      }
-    }
-
-    // pgjdbc's, which it keeps itself; not known on a closed connection.
-    @Override
-    public Boolean autoCommit(Connection connection, int status) {
-      try {
-        return connection.isClosed() ? null : connection.getAutoCommit();
-      } catch (SQLException | RuntimeException _) {
-        return null;
       }
     }
 

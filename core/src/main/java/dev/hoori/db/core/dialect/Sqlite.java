@@ -14,6 +14,7 @@ import dev.hoori.db.core.data.SqliteRows;
 import dev.hoori.db.core.definition.TableDialect;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
@@ -196,10 +197,11 @@ public final class Sqlite extends EmbeddedSql {
         Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     @Override
-    public Transaction transaction(Connection connection, int status) {
-      return jdbcAutoCommit(connection)
-          .map(auto -> auto && !explicit.contains(connection) ? Transaction.NONE : Transaction.OPEN)
-          .orElse(Transaction.UNKNOWN);
+    public Status snapshot(Connection connection, int status) {
+      var jdbc = super.snapshot(connection, status);
+      return jdbc.transaction() == Transaction.NONE && explicit.contains(connection)
+          ? new Status(Transaction.OPEN, true)
+          : jdbc;
     }
 
     @Override

@@ -88,7 +88,7 @@ public final class MariaDb extends MySqlFamily {
           "datetime",
           "decimal",
           "double",
-          "float",
+          FLOAT,
           "integer",
           "json",
           "signed",
@@ -307,7 +307,7 @@ public final class MariaDb extends MySqlFamily {
     // Without deferCertificateValidation=false, verify-full accepts a certificate the trust
     // store does not, against a fingerprint bound to the password and without the host name.
     private static final String SSL_MODE = "sslMode";
-    private static final Map<Tls, Map<String, String>> TLS = Map.of(
+    private static final Map<Tls, Map<String, String>> TLS_PROPERTIES = Map.of(
         Tls.OFF, Map.of(SSL_MODE, "disable"),
         Tls.ENCRYPTED, Map.of(SSL_MODE, "trust"),
         Tls.VERIFIED, Map.of(SSL_MODE, "verify-full", "deferCertificateValidation", "false"));
@@ -344,7 +344,7 @@ public final class MariaDb extends MySqlFamily {
 
     @Override
     public Map<String, String> tls(Tls tls) {
-      return TLS.get(tls);
+      return TLS_PROPERTIES.get(tls);
     }
 
     @Override

@@ -1,5 +1,6 @@
 package dev.hoori.db.core.dialect;
 
+import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -21,14 +22,21 @@ public interface SessionDialect {
    */
   int status(Connection connection);
 
+  /** The transaction and auto-commit from the same observation of the driver or server. */
+  Status snapshot(Connection connection, int status);
+
   /**
    * The transaction as the one who keeps it has it: the driver, from the connection, or the server,
    * from the status; unknown where neither tells.
    */
-  Transaction transaction(Connection connection, int status);
+  default Transaction transaction(Connection connection, int status) {
+    return snapshot(connection, status).transaction();
+  }
 
   /** Whether auto-commit is on, kept as {@link #transaction}; null where it is not known. */
-  Boolean autoCommit(Connection connection, int status);
+  default Boolean autoCommit(Connection connection, int status) {
+    return snapshot(connection, status).autoCommit();
+  }
 
   /**
    * The statement that does nothing and starts no transaction, whose answer carries the server's

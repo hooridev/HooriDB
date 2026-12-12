@@ -8,6 +8,7 @@ import dev.hoori.db.core.definition.DefinitionDialect;
 import dev.hoori.db.core.definition.TableDialect;
 import dev.hoori.db.core.definition.ViewDialect;
 import dev.hoori.db.core.dump.DumpDialect;
+import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.nullability.NullabilityDialect;
 import dev.hoori.db.core.types.TypesDialect;
@@ -280,22 +281,12 @@ abstract class EmbeddedSql implements Dialect {
     }
 
     @Override
-    public Transaction transaction(Connection connection, int status) {
-      return jdbcAutoCommit(connection)
-          .map(auto -> auto ? Transaction.NONE : Transaction.OPEN)
-          .orElse(Transaction.UNKNOWN);
-    }
-
-    @Override
-    public Boolean autoCommit(Connection connection, int status) {
-      return jdbcAutoCommit(connection).orElse(null);
-    }
-
-    static Optional<Boolean> jdbcAutoCommit(Connection connection) {
+    public Status snapshot(Connection connection, int status) {
       try {
-        return Optional.of(connection.getAutoCommit());
+        boolean auto = connection.getAutoCommit();
+        return new Status(auto ? Transaction.NONE : Transaction.OPEN, auto);
       } catch (SQLException _) {
-        return Optional.empty();
+        return Status.UNKNOWN;
       }
     }
 
