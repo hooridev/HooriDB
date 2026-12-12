@@ -4,6 +4,7 @@ import static dev.hoori.db.app.ConnectionsTest.PASSWORD;
 import static dev.hoori.db.app.ConnectionsTest.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -601,6 +602,72 @@ class CatalogTreeTest {
     assertTrue(row(columns, "id").contains("label=\"key\""), columns);
     assertTrue(row(columns, "total").contains("label=\"column_single\""), columns);
     assertTrue(line(columns, "label=\"id\"").contains("level=5"), columns);
+  }
+
+  @Test
+  void typingOnATableSkipsColumnsAndOtherSchemasUntilEnterOpensTheMatch() throws Exception {
+    var app = app(SHOP);
+    ready(app, SHOP);
+    run(
+        app,
+        START
+            + open("shop-prod")
+            + SETTLE
+            + open("shop")
+            + SETTLE
+            + open("public")
+            + SETTLE
+            + open("sales")
+            + SETTLE
+            + open("orders")
+            + SETTLE);
+    var calls = List.copyOf(servers.calls);
+    assertNotNull(app.inputArea(), "The window needs text input before the first key arrives");
+    // The next C in the tree is orders.customer_id. The table is above orders.
+    run(app, "type \"C\"\nframe\nsnap wrapped\n");
+    assertTrue(line(tree("wrapped"), "label=\"customers\"").contains("selected"));
+    // Only sales has invoices. A miss leaves the selection where it was.
+    run(app, "key Escape\ntype \"inv\"\nframe\nsnap missed\n");
+    assertTrue(line(tree("missed"), "label=\"customers\"").contains("selected"));
+    run(app, "advance 1\ntype \"o\"\nframe\nsnap first\ntype \"O\"\nframe\nsnap next\n");
+    assertTrue(line(tree("first"), "label=\"orders\"").contains("selected"));
+    assertTrue(line(tree("next"), "label=\"order_totals\"").contains("selected"));
+    assertTrue(app.state().tables(null).isEmpty());
+    assertEquals(calls, servers.calls);
+    run(app, "key Enter\nframe\n" + SETTLE);
+    assertEquals("order_totals", app.state().tables(null).getFirst().table.name());
+  }
+
+  @Test
+  void typingMoreOfANameRevealsATableOutsideTheVisibleRows() throws Exception {
+    var outline = new StringBuilder("store\n  accounts\n  saved_archives\n  active\n");
+    for (int i = 0; i < 50; i++) {
+      outline.append("  item_").append(i).append('\n');
+    }
+    servers.serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", outline + "  archives\n");
+    var app = app(INVENTORY);
+    ready(app, INVENTORY);
+    run(app, START + open("inventory") + SETTLE + open("store") + SETTLE + """
+            press role=treeitem label="accounts"
+            frame
+            type "a"
+            frame
+            snap prefix
+            advance 0.3
+            type "R"
+            frame
+            snap refined
+            key Escape
+            type "ved"
+            frame
+            snap part
+            """);
+    assertTrue(line(tree("prefix"), "label=\"active\"").contains("selected"));
+    assertFalse(tree("prefix").contains("label=\"archives\""));
+    assertTrue(line(tree("refined"), "label=\"archives\"").contains("selected"));
+    assertTrue(line(tree("part"), "label=\"saved_archives\"").contains("selected"));
+    run(app, "key Tab\nframe\nkey 0 control\nframe\ntype \"a\"\nframe\nsnap back\n");
+    assertTrue(line(tree("back"), "label=\"active\"").contains("selected"));
   }
 
   @Test

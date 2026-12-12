@@ -3,6 +3,7 @@ package dev.hoori.db.app;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
 
+import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.HuePicker;
@@ -38,6 +39,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -96,6 +98,7 @@ final class CatalogTree {
   final Menu.State menu = new Menu.State();
   final Menu.State adding = new Menu.State(); // the menu of the sidebar's "+"
   final Tree.Dragging dragging = new Tree.Dragging();
+  private Search search;
   Disconnecting disconnecting; // the question before an edit or a delete, or null
 
   CatalogTree(Servers servers) {
@@ -148,6 +151,67 @@ final class CatalogTree {
         read(s, live, node); // opening it again tries again
       }
     }
+  }
+
+  private record Search(String text, double time, boolean tablesOnly) {}
+
+  void clearSearch() {
+    search = null;
+  }
+
+  /** The selection at the first character decides the scope for the whole search. */
+  void type(State s, String input, Consumer<String> wholeTree) {
+    double now = s.app.time();
+    boolean fresh = search == null || now - search.time() >= App.TYPE_AHEAD;
+    if (fresh && input.isBlank()) {
+      return;
+    }
+    String text = fresh ? input : search.text() + input;
+    boolean tablesOnly = fresh ? s.selected instanceof Node.OfTable : search.tablesOnly();
+    if (tablesOnly && s.selected instanceof Node.OfTable table) {
+      selectTable(s, table, text);
+    } else {
+      wholeTree.accept(text);
+    }
+    // The tree's selection handler clears the search when the user moves to another row.
+    search = new Search(text, now, tablesOnly);
+  }
+
+  /** Search the selected table's loaded siblings, including views and rows outside the viewport. */
+  private void selectTable(State s, Node.OfTable current, String text) {
+    var live = lives.get(current.id());
+    if (live == null || !(live.levels.get(current.parent()) instanceof Read(var tables))) {
+      return;
+    }
+    int start = tables.indexOf(current);
+    if (start >= 0) {
+      s.selected = matchTable(tables, start, text);
+    }
+  }
+
+  /** As in the kit's tree, a repeated letter cycles and a prefix beats a match inside a name. */
+  private static Node matchTable(List<Node> tables, int current, String typed) {
+    String text = typed.toLowerCase(Locale.ROOT);
+    int start = current;
+    int first = text.codePointAt(0);
+    if (text.codePoints().allMatch(c -> c == first)) {
+      text = Character.toString(first);
+      start++;
+    }
+    Node partial = null;
+    for (int i = 0; i < tables.size(); i++) {
+      if (!(tables.get((start + i) % tables.size()) instanceof Node.OfTable table)) {
+        continue;
+      }
+      int at = table.table().name().toLowerCase(Locale.ROOT).indexOf(text);
+      if (at == 0) {
+        return table;
+      }
+      if (at > 0 && partial == null) {
+        partial = table;
+      }
+    }
+    return partial == null ? tables.get(current) : partial;
   }
 
   /** A double press or Enter: a connection that is not open connects, a table opens its rows. */
