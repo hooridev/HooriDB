@@ -159,7 +159,7 @@ final class NullabilityTab extends BrowsingTab {
     var targetGroup = group == null ? s.tabs.main().active() : group;
     var tab = new NullabilityTab(s, id, container, table);
     s.tabs.add(targetGroup, targetGroup.tabs().size(), tab);
-    tab.readTables(s);
+    tab.readTables();
     return tab;
   }
 
@@ -231,7 +231,7 @@ final class NullabilityTab extends BrowsingTab {
   @Override
   public void connectedManaged(State s) {
     if (candidates == null) {
-      readTables(s);
+      readTables();
     }
   }
 
@@ -242,7 +242,7 @@ final class NullabilityTab extends BrowsingTab {
 
   // Actions
 
-  void readTables(State s) {
+  private void readTables() {
     if (busy()) {
       return;
     }
@@ -251,13 +251,11 @@ final class NullabilityTab extends BrowsingTab {
       tried = false;
       asking = "Reading catalog metadata of " + place() + "…";
       var named = table.map(Table::name);
-      asked = session.ask(
-          s.app,
+      request(
+          session,
           "read nullability candidates of " + place(),
-          Lane.Priority.VIEW,
           link -> link.nullabilityCandidates(container, named),
           read -> {
-            asked = null;
             candidates = read;
             chosen = new boolean[read.size()];
             tableStatus.clear();
@@ -326,12 +324,12 @@ final class NullabilityTab extends BrowsingTab {
     return list;
   }
 
-  void startCheck(State s) {
+  private void startCheck() {
     if (busy()) {
       return;
     }
     if (candidates == null) {
-      readTables(s);
+      readTables();
       return;
     }
     var selected = chosenTables();
@@ -353,13 +351,12 @@ final class NullabilityTab extends BrowsingTab {
       }
       var options =
           new CheckOptions(timeout.duration, ignoreStatistics, CheckOptions.DEFAULT_PROBE_LIMIT);
-      nextTable(s, session, options);
+      nextTable(session, options);
     });
   }
 
-  private void nextTable(State s, Lane session, CheckOptions options) {
+  private void nextTable(Lane session, CheckOptions options) {
     if (done >= queue.size()) {
-      asked = null;
       checking = false;
       return;
     }
@@ -368,16 +365,15 @@ final class NullabilityTab extends BrowsingTab {
     asking =
         "Checking " + tableName(current.table()) + " (" + (done + 1) + " of " + queue.size() + ")…";
     checking = true;
-    asked = session.ask(
-        s.app,
+    request(
+        session,
         "check nullability of " + tableName(current.table()),
-        Lane.Priority.VIEW,
         link -> link.checkNullability(current, options),
         outcome -> {
           results.addAll(outcome.results());
           tableStatus.put(current.table(), statusOf(outcome));
           done++;
-          nextTable(s, session, options);
+          nextTable(session, options);
         },
         this::reportFailure);
   }
@@ -396,9 +392,7 @@ final class NullabilityTab extends BrowsingTab {
   }
 
   void cancel() {
-    if (busy()) {
-      asked.cancel();
-      asked = null;
+    if (cancelRequest()) {
       stopChecking();
     }
   }
@@ -414,7 +408,6 @@ final class NullabilityTab extends BrowsingTab {
   }
 
   private void reportFailure(Exception error) {
-    asked = null;
     if (error instanceof InterruptedException
         || (error instanceof QueryException qe
             && qe.failure() == QueryException.Failure.CANCELLED)) {
@@ -441,7 +434,7 @@ final class NullabilityTab extends BrowsingTab {
     Theme t = Theme.CURRENT.get();
     var profile = s.profile(id);
     String where = profile == null ? place() : State.name(profile) + ": " + place();
-    El top = Card.toolbar(where, null, actions(s, t).toArray(El[]::new));
+    El top = Card.toolbar(where, null, actions(t).toArray(El[]::new));
     El line = ConnectionColors.line(s.color(id));
     El content =
         col().grow(1).minSize(0, 0).child(top).child(line == null ? Divider.divider() : line);
@@ -454,7 +447,7 @@ final class NullabilityTab extends BrowsingTab {
     return content.child(Card.footer(count, footer(t)).key("footer"));
   }
 
-  private List<El> actions(State s, Theme t) {
+  private List<El> actions(Theme t) {
     var controls = new ArrayList<El>();
     controls.add(Select.select(TIMEOUTS, timeout, x -> x.label, timeoutMenu, x -> timeout = x)
         .key("timeout")
@@ -472,7 +465,7 @@ final class NullabilityTab extends BrowsingTab {
             : button(
                     PRIMARY,
                     "Check",
-                    () -> startCheck(s),
+                    this::startCheck,
                     Button.options().icon(Symbol.CHECKMARK_CIRCLE))
                 .key("check"));
     return controls;
@@ -523,7 +516,7 @@ final class NullabilityTab extends BrowsingTab {
               Symbol.TABLE,
               "No tables read",
               "Tables and catalog metadata of " + place() + " are read before checking.",
-              button(SECONDARY, "Read tables", () -> readTables(s)).key("read-tables"))
+              button(SECONDARY, "Read tables", this::readTables).key("read-tables"))
           .key("no-tables");
     }
     return col()
@@ -594,7 +587,7 @@ final class NullabilityTab extends BrowsingTab {
             .child(button(
                     SECONDARY,
                     "Refresh",
-                    !busy() ? () -> readTables(s) : null,
+                    !busy() ? this::readTables : null,
                     Button.options().icon(Symbol.ARROW_CLOCKWISE))
                 .key("refresh-tables")))
         .child(DataGrid.dataGrid(columns, shown.size(), options)

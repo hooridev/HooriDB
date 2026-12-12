@@ -6,6 +6,7 @@ import dev.hoori.db.core.query.QueryException;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * A tab with its own read-only session. Disconnect leaves its results in place and allows a
@@ -19,7 +20,7 @@ abstract sealed class BrowsingTab implements Tab
   private final String description;
   private CatalogTree.Session session;
   private boolean closed;
-  Lane.Asked asked;
+  private Lane.Asked asked;
 
   BrowsingTab(State state, UUID id, String databaseName, String description) {
     this.state = state;
@@ -35,6 +36,37 @@ abstract sealed class BrowsingTab implements Tab
 
   final boolean busy() {
     return asked != null;
+  }
+
+  /** Clear the request before handing off its result so a handler can start the next read. */
+  final <T> void request(
+      Lane lane,
+      String name,
+      Lane.Call<T, ?> read,
+      Consumer<? super T> success,
+      Consumer<Exception> failure) {
+    asked = lane.ask(
+        state.app,
+        name,
+        Lane.Priority.VIEW,
+        read,
+        value -> {
+          asked = null;
+          success.accept(value);
+        },
+        error -> {
+          asked = null;
+          failure.accept(error);
+        });
+  }
+
+  final boolean cancelRequest() {
+    if (!busy()) {
+      return false;
+    }
+    asked.cancel();
+    asked = null;
+    return true;
   }
 
   final boolean closed() {
@@ -86,10 +118,7 @@ abstract sealed class BrowsingTab implements Tab
   @Override
   public final void endManaged() {
     disconnecting();
-    if (asked != null) {
-      asked.cancel();
-      asked = null;
-    }
+    cancelRequest();
     release();
   }
 

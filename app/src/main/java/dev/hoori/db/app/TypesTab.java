@@ -113,53 +113,45 @@ final class TypesTab extends BrowsingTab {
 
   /** Reads the tables and views anew, with their columns' types. */
   void read(State s) {
-    if (asked != null) {
+    if (busy()) {
       return;
     }
     // Where it has no session, the note says that it is not connected.
     lane().ifPresent(session -> {
       problem = null;
       if (documents(s)) {
-        sampleAll(s, session);
+        sampleAll(session);
         return;
       }
       var of = container;
       var named = table.map(Table::name);
-      asked = session.ask(
-          s.app,
+      request(
+          session,
           "read the types of " + place(),
-          Lane.Priority.VIEW,
           link -> link.types(of, named),
-          got -> {
-            asked = null;
-            setTypes(got);
-          },
-          error -> failed(error, READ_FAILED));
+          this::setTypes,
+          this::failed);
     });
   }
 
   // Reads the collection, or each of the database's in turn, from a sample of its documents.
-  private void sampleAll(State s, Lane session) {
+  private void sampleAll(Lane session) {
     stopped = false;
     batch = null;
     if (table.isPresent()) {
-      begin(s, session, List.of(table.get()));
+      begin(session, List.of(table.get()));
       return;
     }
     var of = container;
-    asked = session.ask(
-        s.app,
+    request(
+        session,
         "read the collections of " + place(),
-        Lane.Priority.VIEW,
         link -> link.tables(of),
-        got -> {
-          asked = null;
-          begin(s, session, got);
-        },
-        error -> failed(error, READ_FAILED));
+        got -> begin(session, got),
+        this::failed);
   }
 
-  private void begin(State s, Lane session, List<Table> collections) {
+  private void begin(Lane session, List<Table> collections) {
     samples =
         new TypeSamples(collections, sample == 0 ? OptionalLong.empty() : OptionalLong.of(sample));
     batch = samples.start();
@@ -168,7 +160,7 @@ final class TypesTab extends BrowsingTab {
       samples = null;
       return;
     }
-    more(s, session);
+    more(session);
   }
 
   private void setTypes(List<TableType> declarations) {
@@ -176,33 +168,29 @@ final class TypesTab extends BrowsingTab {
     written = null;
   }
 
-  private void more(State s, Lane session) {
+  private void more(Lane session) {
     var next = batch.next().orElseThrow();
-    asked = session.ask(
-        s.app,
+    request(
+        session,
         "sample the documents of " + next.collection(),
-        Lane.Priority.VIEW,
         samples,
         got -> {
-          asked = null;
           batch = got;
           setTypes(got.types());
           if (got.next().isPresent()) {
-            more(s, session);
+            more(session);
           } else {
             samples = null;
           }
         },
-        error -> failed(error, READ_FAILED));
+        this::failed);
   }
 
   /** Keep completed batches, and free the cursor before another run can start on this session. */
   void stop(State s) {
-    if (asked == null) {
+    if (!cancelRequest()) {
       return;
     }
-    asked.cancel();
-    asked = null;
     stopped = true;
     // Stopping before the first result says nothing about whether the collection is empty.
     setTypes(batch == null || batch.types().isEmpty() ? null : batch.types());
@@ -231,19 +219,18 @@ final class TypesTab extends BrowsingTab {
       return;
     }
     sample = chosen;
-    if (found != null || asked != null) {
+    if (found != null || busy()) {
       stop(s);
       read(s);
     }
   }
 
-  private void failed(Exception error, String title) {
-    asked = null;
+  private void failed(Exception error) {
     samples = null;
     if (error instanceof InterruptedException) {
       return; // cancelled, or its session ended under it
     }
-    problem = new Problem(title, detail(error));
+    problem = new Problem(READ_FAILED, detail(error));
     discardBroken();
   }
 
@@ -367,7 +354,7 @@ final class TypesTab extends BrowsingTab {
 
   @Override
   void disconnecting() {
-    if (asked != null) {
+    if (busy()) {
       stopped = samples != null;
     }
     samples = null; // its cursor goes with the session
@@ -452,11 +439,11 @@ final class TypesTab extends BrowsingTab {
   }
 
   private El refreshButton(State s) {
-    if (asked != null && documents(s)) {
+    if (busy() && documents(s)) {
       return button(SECONDARY, "Stop", () -> stop(s), Button.options().icon(Symbol.STOP))
           .key("types-stop");
     }
-    Runnable reads = asked == null && s.catalog.connected(id) ? () -> read(s) : null;
+    Runnable reads = !busy() && s.catalog.connected(id) ? () -> read(s) : null;
     return button(SECONDARY, "Refresh", reads, Button.options().icon(Symbol.ARROW_CLOCKWISE))
         .key("types-refresh");
   }
@@ -503,7 +490,7 @@ final class TypesTab extends BrowsingTab {
   // The declarations, or what is read meanwhile, or that there is nothing to declare.
   private El body(State s, App<State> app) {
     if (found == null) {
-      if (asked == null) {
+      if (!busy()) {
         return col().grow(1).key("types-none");
       }
       var reading =
@@ -552,7 +539,7 @@ final class TypesTab extends BrowsingTab {
   // How many tables and views, or collections, are declared, in which language.
   private String summary(State s) {
     if (found == null) {
-      if (asked != null) {
+      if (busy()) {
         return "Reading…";
       }
       return stopped ? "Stopped" : "";

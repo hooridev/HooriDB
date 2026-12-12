@@ -357,10 +357,7 @@ final class DiagramTab extends BrowsingTab {
     if (profile == null || profile.provider().keepsDocuments()) {
       return;
     }
-    if (asked != null) {
-      asked.cancel();
-      asked = null;
-    }
+    cancelRequest();
     // A connection changed to a server of another kind no longer fits the saved place.
     if (schema.isEmpty()
         == profile.provider().supports(Capability.SCHEMAS, ServerVersion.UNKNOWN)) {
@@ -385,7 +382,7 @@ final class DiagramTab extends BrowsingTab {
     var container = targetContainer(s, id, provider, database, schema);
     var app = s.app;
     Neighborhood.Progress progress = (done, total) -> app.post(() -> {
-      if (reads == at && asked != null && !closed()) {
+      if (reads == at && busy() && !closed()) {
         progressRead = done;
         progressTotal = total;
       }
@@ -393,10 +390,9 @@ final class DiagramTab extends BrowsingTab {
     boolean containerMode = wholeContainer();
     var start = containerMode ? null : new Table(container, tableName, Table.Kind.TABLE);
     int targetDepth = depth;
-    asked = session.ask(
-        app,
+    request(
+        session,
         "read the ER diagram of " + place(),
-        Lane.Priority.VIEW,
         link -> containerMode
             ? Neighborhood.read(reader(link), container, Neighborhood.CONTAINER_LIMIT, progress)
             : Neighborhood.read(reader(link), start, targetDepth, Neighborhood.LIMIT, progress),
@@ -414,12 +410,10 @@ final class DiagramTab extends BrowsingTab {
 
   /** Cancels the in-flight read, returning to the previous diagram if there was one. */
   void cancel(State s) {
-    if (asked == null) {
+    if (!cancelRequest()) {
       return;
     }
     reads++;
-    asked.cancel();
-    asked = null;
     progressRead = 0;
     progressTotal = 0;
     if (found != null) {
@@ -433,7 +427,6 @@ final class DiagramTab extends BrowsingTab {
   }
 
   private void loaded(Neighborhood got, Provider provider) {
-    asked = null;
     cancelled = false;
     progressRead = 0;
     progressTotal = 0;
@@ -456,7 +449,6 @@ final class DiagramTab extends BrowsingTab {
   }
 
   private void failed(Exception error) {
-    asked = null;
     progressRead = 0;
     progressTotal = 0;
     // A read this tab gave up tells nothing; a cancel that comes, as a server's timeout, shows.
@@ -847,7 +839,7 @@ final class DiagramTab extends BrowsingTab {
     }
     content.child(body(s, t));
     El count = Label.label(Label.Variant.MUTED, summary()).key("count").ellipsis();
-    boolean showZoom = asked == null && found != null && !found.members().isEmpty();
+    boolean showZoom = !busy() && found != null && !found.members().isEmpty();
     El footer = showZoom ? Card.footer(count, zoomControls(t)) : Card.footer(count);
     return content.child(footer.key("footer"));
   }
@@ -935,7 +927,7 @@ final class DiagramTab extends BrowsingTab {
     if (problem != null) {
       list.add(problemCallout(s));
     }
-    if (asked == null) {
+    if (!busy()) {
       addScopeNotices(list);
     }
     return list;
@@ -1020,7 +1012,7 @@ final class DiagramTab extends BrowsingTab {
       return EmptyState.emptyState(Symbol.PLUG_DISCONNECTED, GONE_TITLE, GONE_TEXT, null)
           .key("diagram-gone");
     }
-    if (asked != null) {
+    if (busy()) {
       var reading = "Reading the ER diagram of " + place() + "…";
       var box = col()
           .grow(1)
@@ -1065,7 +1057,7 @@ final class DiagramTab extends BrowsingTab {
   }
 
   private String summary() {
-    if (asked != null) {
+    if (busy()) {
       return progressTotal > 0 ? progressText() : "Reading…";
     }
     if (found == null) {

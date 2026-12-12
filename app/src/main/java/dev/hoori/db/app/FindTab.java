@@ -108,7 +108,7 @@ final class FindTab extends BrowsingTab {
   List<Candidate> queue = List.of(); // the tables of the search in data under way or last
   int done; // of them searched
   boolean cancelled; // the last search in data was cancelled
-  private Lane.Asked searching; // the last call that searched a table, which may be the one asked
+  private boolean searching;
   private String asking; // what it is, as the status line says it
   Problem problem; // why the last call failed, or null
   boolean tried; // the user tried to search with what cannot be searched for
@@ -157,12 +157,12 @@ final class FindTab extends BrowsingTab {
   // Handlers
 
   /** Shows the objects or the data; the data's tables are read the first time. */
-  void show(State s, In next) {
+  private void show(In next) {
     in = next;
     if (!availableMatches().contains(match)) match = Search.Match.CONTAINS;
     tried = false;
-    if (next == In.DATA && candidates == null && asked == null) {
-      readTables(s);
+    if (next == In.DATA && candidates == null && !busy()) {
+      readTables();
     }
   }
 
@@ -178,21 +178,19 @@ final class FindTab extends BrowsingTab {
   }
 
   /** Reads the tables and views to choose from, with their sizes; the tables are chosen. */
-  void readTables(State s) {
-    if (asked != null) {
+  private void readTables() {
+    if (busy()) {
       return;
     }
     // Where it has no session, the note says that it is not connected.
     lane().ifPresent(session -> {
       problem = null;
       asking = "Reading the tables of " + place() + "…";
-      asked = session.ask(
-          s.app,
+      request(
+          session,
           "read the tables to search",
-          Lane.Priority.VIEW,
           link -> link.candidates(scope),
           read -> {
-            asked = null;
             candidates = read;
             chosen = new boolean[read.size()];
             for (int i = 0; i < chosen.length; i++) {
@@ -237,7 +235,7 @@ final class FindTab extends BrowsingTab {
    * way, the tab keeps what it has.
    */
   void findObjects(State s, String text) {
-    if (asked != null) {
+    if (busy()) {
       return;
     }
     this.text = text;
@@ -247,7 +245,7 @@ final class FindTab extends BrowsingTab {
 
   /** Find: searches the objects, or the chosen tables one after another. */
   void find(State s) {
-    if (asked != null) {
+    if (busy()) {
       return;
     }
     if (why().isPresent()) {
@@ -256,7 +254,7 @@ final class FindTab extends BrowsingTab {
     }
     tried = false;
     if (in == In.DATA && candidates == null) {
-      readTables(s);
+      readTables();
       return;
     }
     lane().ifPresent(session -> find(s, session));
@@ -268,13 +266,11 @@ final class FindTab extends BrowsingTab {
     results.reset();
     if (in == In.OBJECTS) {
       asking = "Searching the objects of " + place() + "…";
-      asked = session.ask(
-          s.app,
+      request(
+          session,
           "find in the objects",
-          Lane.Priority.VIEW,
           link -> link.objects(scope, search),
           read -> {
-            asked = null;
             found = read;
             say(s, count(read.size(), "object", "objects") + " found");
           },
@@ -294,7 +290,6 @@ final class FindTab extends BrowsingTab {
   // Searches the next table of the queue, or ends.
   private void next(State s, Lane session) {
     if (done >= queue.size()) {
-      asked = null;
       int with = (int) hits.stream()
           .filter(Hit.class::isInstance)
           .map(Result::table)
@@ -307,12 +302,13 @@ final class FindTab extends BrowsingTab {
     var search = searched;
     boolean as = searchedOthers;
     asking = "Searching " + name(table.table());
-    asked = searching = session.ask(
-        s.app,
+    searching = true;
+    request(
+        session,
         "search " + table.table().name(),
-        Lane.Priority.VIEW,
         link -> link.search(table, search, as),
         got -> {
+          searching = false;
           for (var hit : got.columns()) {
             hits.add(new Hit(table, hit.column(), hit.rows(), got.more(), hit.filter()));
           }
@@ -320,8 +316,8 @@ final class FindTab extends BrowsingTab {
           next(s, session);
         },
         error -> {
+          searching = false;
           if (error instanceof InterruptedException) {
-            asked = null;
             return; // cancelled, or its session ended under it
           }
           // A table the user may not read, or that is gone, is passed over; anything else stops.
@@ -339,20 +335,13 @@ final class FindTab extends BrowsingTab {
 
   /** Cancel: what runs is cancelled on the server, and what was found stays. */
   void cancel(State s) {
-    if (asked == null) {
-      return;
-    }
-    boolean data = asked == searching;
-    asked.cancel();
-    asked = null;
-    if (data) {
-      cancelled = true;
+    if (cancelRequest() && searching) {
+      disconnecting();
       say(s, "Cancelled after " + done + " of " + tableCount(queue.size()));
     }
   }
 
   private void failed(Exception error, String title) {
-    asked = null;
     if (error instanceof InterruptedException) {
       return; // cancelled, or its session ended under it
     }
@@ -428,8 +417,8 @@ final class FindTab extends BrowsingTab {
 
   @Override
   void disconnecting() {
-    cancelled |= asked != null && asked == searching;
-    searching = null;
+    cancelled |= searching;
+    searching = false;
   }
 
   // The view
@@ -490,10 +479,9 @@ final class FindTab extends BrowsingTab {
       actions.add(Checkbox.checkbox(others, "Other types as text", () -> others = !others)
           .key("others"));
     }
+    actions.add(Segmented.segmented(INS, in, x -> x.title, this::show).key("in").label("Find in"));
     actions.add(
-        Segmented.segmented(INS, in, x -> x.title, x -> show(s, x)).key("in").label("Find in"));
-    actions.add(
-        asked != null
+        busy()
             ? button(SECONDARY, "Cancel", () -> cancel(s), Button.options().icon(Symbol.DISMISS))
                 .key("cancel")
             : button(PRIMARY, "Find", () -> find(s), Button.options().icon(Symbol.SEARCH))
@@ -622,7 +610,7 @@ final class FindTab extends BrowsingTab {
                   Symbol.TABLE,
                   "No tables read",
                   "The tables of " + place() + " are read before a search of their data.",
-                  button(SECONDARY, "Read tables", () -> readTables(s)).key("read-tables"))
+                  button(SECONDARY, "Read tables", this::readTables).key("read-tables"))
               .key("no-tables"));
     }
     return col()
@@ -645,7 +633,7 @@ final class FindTab extends BrowsingTab {
     var columns = new ArrayList<DataGrid.Column>();
     columns.add(w.column(0, "Search", 4, LEFT, shown, _ -> "")
         .view(i -> Checkbox.checkbox(
-                i < chosen.length && chosen[i], asked == null ? () -> chosen[i] = !chosen[i] : null)
+                i < chosen.length && chosen[i], !busy() ? () -> chosen[i] = !chosen[i] : null)
             .label("Search " + name(shown.get(i).table()))));
     columns.add(w.column(1, tableTitle(s), 12, LEFT, shown, x -> name(x.table()))
         .cellIcon(i -> DataGrid.CellIcon.before(
@@ -677,14 +665,14 @@ final class FindTab extends BrowsingTab {
             .align(Style.Align.CENTER)
             .child(
                 Label.label(Label.Variant.MUTED, sizes()).key("sizes").grow(1).ellipsis())
-            .child(button(SECONDARY, "All", asked == null ? () -> chooseAll(true) : null)
-                .key("all-tables"))
-            .child(button(SECONDARY, "None", asked == null ? () -> chooseAll(false) : null)
+            .child(
+                button(SECONDARY, "All", !busy() ? () -> chooseAll(true) : null).key("all-tables"))
+            .child(button(SECONDARY, "None", !busy() ? () -> chooseAll(false) : null)
                 .key("no-tables"))
             .child(button(
                     SECONDARY,
                     "Refresh",
-                    asked == null ? () -> readTables(s) : null,
+                    !busy() ? this::readTables : null,
                     Button.options().icon(Symbol.ARROW_CLOCKWISE))
                 .key("refresh-tables")))
         .child(DataGrid.dataGrid(columns, shown.size(), options)
@@ -711,7 +699,7 @@ final class FindTab extends BrowsingTab {
           .key("no-hits")
           .child(Label.label(
               Label.Variant.MUTED,
-              asked != null ? "Nothing found yet" : "Nothing found in " + tableCount(done)));
+              busy() ? "Nothing found yet" : "Nothing found in " + tableCount(done)));
     }
     var shown = List.copyOf(hits);
     var h = hitWidths.size(3);
@@ -782,7 +770,7 @@ final class FindTab extends BrowsingTab {
 
   // While a call runs and nothing was found yet: what it does.
   private Optional<El> waiting(Theme t) {
-    if (asked == null) {
+    if (!busy()) {
       return Optional.empty();
     }
     return Optional.of(col()
@@ -818,7 +806,7 @@ final class FindTab extends BrowsingTab {
     if (said != null) {
       end.add(Label.label(Label.Variant.MUTED, said).key("said"));
     }
-    if (asked != null && in == In.DATA && searched != null && done < queue.size()) {
+    if (busy() && in == In.DATA && searched != null && done < queue.size()) {
       end.add(Progress.labeled(
               asking,
               queue.isEmpty() ? 0 : (double) done / queue.size(),
