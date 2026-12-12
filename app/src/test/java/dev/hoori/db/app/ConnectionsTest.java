@@ -394,6 +394,10 @@ class ConnectionsTest {
         snap mongo-general
         """ + SECURITY_TAB + """
         snap mongo
+        press role=radio label="Read only"
+        frame
+        advance 1
+        frame
         press role=switch label="Read-only"
         frame
         snap checked
@@ -412,6 +416,7 @@ class ConnectionsTest {
     String mongo = tree("mongo");
     assertTrue(line(mongo, "role=switch label=\"Read-only\"").contains("checked=false"), mongo);
     String checked = tree("checked");
+    assertFalse(checked.contains("YOLO"), checked);
     assertFalse(
         line(checked, "role=switch label=\"Read-only\"").contains("checked=false"), checked);
     String sql = tree("sql");

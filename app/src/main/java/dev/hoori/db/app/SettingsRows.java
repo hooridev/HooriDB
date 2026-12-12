@@ -604,7 +604,7 @@ final class SettingsRows {
     var server = new Section(rows, SettingsWindow.Page.AGENTS, "Server");
     server.add(
         "MCP server",
-        "Accept local MCP connections on 127.0.0.1 for exposed databases",
+        "Let agents use selected connections. Listens on this device by default.",
         List.of(AGENTS_KEYWORD, "mcp", "server", "claude", "ai", "http"),
         Settings::mcpServer,
         Settings::withMcpServer,
@@ -618,7 +618,7 @@ final class SettingsRows {
         SettingsRows::portRow);
     server.add(
         "Listen on all interfaces",
-        "Accept connections from other hosts, as from WSL, guarded by the token alone",
+        "Accept MCP connections from other hosts, including WSL. The connection uses HTTP.",
         List.of(AGENTS_KEYWORD, "mcp", "wsl", "0.0.0.0", "interfaces", "network", "remote"),
         Settings::mcpAllInterfaces,
         Settings::withMcpAllInterfaces,
