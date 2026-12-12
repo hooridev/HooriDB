@@ -26,6 +26,24 @@ class TableFilesTest {
   private static final String CUSTOMERS = PG + "/shop.public.customers";
   private static final String ORDERS = PG + "/shop.public.orders";
 
+  private static final String ONE_ROW_BATCH = """
+        press role=radio label="Commit each batch"
+        frame
+        wheel role=radio label="Commit each batch" 0 400
+        frame
+        press role=button label="Advanced options"
+        frame
+        advance 1
+        frame
+        wheel #import-advanced 0 400
+        frame
+        press #batch
+        key A control
+        type "1"
+        key Enter
+        frame
+        """;
+
   /** Lets a dialog that opened or closed, or a part of it that changed, show. */
   private static final String SHOWN = "frame\nadvance 1\nframe\n";
 
@@ -344,21 +362,7 @@ class TableFilesTest {
   void aCancelledImportSaysWhatItsBatchesCommittedOnceItHasEnded() throws Exception {
     var gate = servers.hold("import " + CUSTOMERS + " 2");
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Dan\n5,Eve\n");
-    var app = importing(file, """
-        press role=radio label="Commit each batch"
-        frame
-        press role=button label="Advanced options"
-        frame
-        advance 1
-        frame
-        wheel #import-advanced 0 400
-        frame
-        press #batch
-        key A control
-        type "1"
-        key Enter
-        frame
-        """);
+    var app = importing(file, ONE_ROW_BATCH);
     c.run(app, press("import") + SHOWN);
     CatalogTreeTest.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " 2"));
     c.run(app, press("import-cancel") + "snap cancelling\n");
@@ -379,21 +383,7 @@ class TableFilesTest {
   void escapeWhileTheImportRunsCancelsItAndTheDialogSaysWhatItCameTo() throws Exception {
     var gate = servers.hold("import " + CUSTOMERS + " 2");
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Dan\n5,Eve\n");
-    var app = importing(file, """
-        press role=radio label="Commit each batch"
-        frame
-        press role=button label="Advanced options"
-        frame
-        advance 1
-        frame
-        wheel #import-advanced 0 400
-        frame
-        press #batch
-        key A control
-        type "1"
-        key Enter
-        frame
-        """);
+    var app = importing(file, ONE_ROW_BATCH);
     c.run(app, press("import") + SHOWN);
     CatalogTreeTest.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " 2"));
     c.run(app, "key Escape\nframe\n" + SETTLE + SHOWN + "snap cancelled\n");

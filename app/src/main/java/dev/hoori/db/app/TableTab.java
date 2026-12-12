@@ -1770,7 +1770,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     // room for More, so that a long path shortens before More goes.
     return bar.child(Toolbar.toolbar(tools, "Table", tools(s, connected, ofDocuments))
         .key("table-actions")
-        .grow(1)
+        // The document switcher leaves less space to share with the breadcrumb.
+        .grow(ofDocuments ? 2 : 1)
         .basis(0)
         .minSize(t.size().control(), 0));
   }

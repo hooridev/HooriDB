@@ -514,7 +514,7 @@ final class ResultsArea {
     var bar = Card.footer(status, parts.toArray(El[]::new))
         .onResize((w, _) -> compactFooter = w < 18 * t.size().control());
     if (compactFooter) {
-      bar.padding(0, t.space().m()).gap(t.space().s());
+      bar.padding(0, t.space().s()).gap(t.space().xs());
     }
     return bar;
   }

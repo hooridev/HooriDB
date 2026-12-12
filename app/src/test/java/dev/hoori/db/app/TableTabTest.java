@@ -1425,6 +1425,9 @@ class TableTabTest {
 
   // Paging
 
+  /** A viewport with 21 full rows in the grid. */
+  private static final String PAGING_TABLE = "size 1200 768\nframe\n" + table("big");
+
   /** Presses a paging button; the grid tells the rows it built in the frame after. */
   static String page(String label) {
     return "press role=button label=\"" + label + "\"\nframe\nframe\n";
@@ -1442,7 +1445,7 @@ class TableTabTest {
   void thePagingButtonsScrollByTheRowsInViewAndKeepTheSelection() throws Exception {
     servers.rows(BIG, 10_000, OptionalLong.of(10_000));
     var app = shop();
-    c.run(app, table("big") + SETTLE + "press #cell-2-1\nadvance 1\nframe\nsnap top\n");
+    c.run(app, PAGING_TABLE + SETTLE + "press #cell-2-1\nadvance 1\nframe\nsnap top\n");
     String top = c.tree("top");
     assertTrue(inView(top).contains("\"Rows 1–21\""), top);
     assertTrue(off(top, "First page") && off(top, "Previous page"), top);
@@ -1480,7 +1483,7 @@ class TableTabTest {
     servers.rows(BIG, count, OptionalLong.of(count));
     var app = shop();
     // The grid tells the rows in view in the frame after it moved them.
-    c.run(app, table("big") + SETTLE + "wheel #rows 0 24\nframe\nframe\nsnap one\n");
+    c.run(app, PAGING_TABLE + SETTLE + "wheel #rows 0 24\nframe\nframe\nsnap one\n");
     String one = c.tree("one");
     assertTrue(inView(one).contains("\"Rows 2–22\""), one);
     assertFalse(off(one, "First page") || off(one, "Previous page"), one);
@@ -1496,7 +1499,7 @@ class TableTabTest {
   void theLastRowsOfATableOfAPageShowAsTheWheelGetsThere() throws Exception {
     servers.rows(BIG, 25, OptionalLong.of(25));
     var app = shop();
-    c.run(app, table("big") + SETTLE + "wheel #rows 0 96\nframe\nframe\nsnap end\n");
+    c.run(app, PAGING_TABLE + SETTLE + "wheel #rows 0 96\nframe\nframe\nsnap end\n");
     String end = c.tree("end");
     assertTrue(inView(end).contains("\"Rows 5–25\""), end);
     assertTrue(off(end, "Next page") && off(end, "Last page"), end);
@@ -1528,7 +1531,7 @@ class TableTabTest {
     servers.rows(BIG, 10_000, OptionalLong.of(10_000));
     servers.rows(KINDS, 1000, OptionalLong.of(1000));
     var app = shop();
-    c.run(app, table("big") + SETTLE + "advance 1\nframe\n" + page("Next page") + SETTLE);
+    c.run(app, PAGING_TABLE + SETTLE + "advance 1\nframe\n" + page("Next page") + SETTLE);
     c.run(app, table("kinds") + SETTLE + "advance 1\nframe\nframe\nsnap kinds\n");
     String kinds = c.tree("kinds");
     assertTrue(inView(kinds).contains("\"Rows 1–"), kinds);

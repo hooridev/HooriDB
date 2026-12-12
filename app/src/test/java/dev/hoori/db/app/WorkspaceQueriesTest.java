@@ -243,11 +243,10 @@ class WorkspaceQueriesTest {
     c.run(
         app,
         START + open("inventory") + SETTLE
-            + "press role=treeitem label=\"Notes\"\nkey Enter\nframe\nframe\nsnap opened\n"
-            + "press 339,128\n" + SHOWN + "key Enter\n" + SHOWN
-            + SETTLE + "snap marker\n");
-    // The first marker stands on the comment's line: it ran nothing, and SELECT 2 stayed unsent.
-    assertTrue(line(c.tree("opened"), "#marker-1").contains("333,119"), c.tree("opened"));
+            + "press role=treeitem label=\"Notes\"\nkey Enter\nframe\nframe\n"
+            + "press #marker-1 in #line-0\n" + SHOWN + "snap target\nkey Enter\n" + SHOWN + SETTLE);
+    // The first marker opens the chooser, but the comment runs nothing and SELECT 2 stays unsent.
+    assertTrue(c.tree("target").contains("role=menu label=\"Run on\""), c.tree("target"));
     assertFalse(
         k.servers.calls.stream().anyMatch(s -> s.startsWith("run " + MARIA)),
         k.servers.calls.toString());

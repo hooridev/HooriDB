@@ -126,16 +126,19 @@ class StatementLogTest {
     c.run(app, open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE);
     c.run(app, table("orders") + SETTLE + TOGGLE + "snap log\n");
     var log = c.tree("log");
-    assertTrue(log.contains("\"" + COUNT + "\""), log);
-    assertTrue(log.contains("\"1 row\""), log);
-    assertTrue(log.contains("\"Console\""), log);
-    assertTrue(log.contains("relation \\\"missing\\\" does not exist"), log);
     assertTrue(log.contains("\"Grid\""), log);
     assertTrue(log.contains("\"read " + CatalogTreeTest.PG + "/shop.public.orders 0-200\""), log);
     // The newest is chosen, its statement whole beside the rows.
     var last = app.state().statements.entries().getLast();
     assertTrue(line(log, "#statement-log-statement").contains(last.sent().text()), log);
     assertEquals("shop", last.sent().database());
+
+    c.run(app, "wheel #statement-log-entries 0 -400\nframe\nframe\nsnap earlier\n");
+    var earlier = c.tree("earlier");
+    assertTrue(earlier.contains("\"" + COUNT + "\""), earlier);
+    assertTrue(earlier.contains("\"1 row\""), earlier);
+    assertTrue(earlier.contains("\"Console\""), earlier);
+    assertTrue(earlier.contains("relation \\\"missing\\\" does not exist"), earlier);
   }
 
   @Test
