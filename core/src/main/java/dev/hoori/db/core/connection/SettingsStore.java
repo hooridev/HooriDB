@@ -41,6 +41,7 @@ public final class SettingsStore {
   private static final String THEME = "theme";
   private static final String PRESET = "colorPreset";
   private static final String DECORATION = "windowDecoration";
+  private static final String ORBIT_BEHIND_TABS = "orbitBehindTabs";
   private static final String ACCENT = "accent";
   private static final String DENSITY = "density";
   private static final String HIGHLIGHT_OCCURRENCES = "highlightOccurrences";
@@ -130,6 +131,7 @@ public final class SettingsStore {
             SettingsStore::stored,
             d.decoration(),
             fellBack),
+        bool(root, ORBIT_BEHIND_TABS, d.orbitBehindTabs(), fellBack),
         choice(root, ACCENT, Color.values(), WorkspaceStore::stored, d.accent(), fellBack),
         choice(
             root, DENSITY, Settings.Density.values(), SettingsStore::stored, d.density(), fellBack),
@@ -441,6 +443,9 @@ public final class SettingsStore {
     }
     if (settings.decoration() != d.decoration()) {
       root.put(DECORATION, stored(settings.decoration()));
+    }
+    if (settings.orbitBehindTabs() != d.orbitBehindTabs()) {
+      root.put(ORBIT_BEHIND_TABS, settings.orbitBehindTabs());
     }
     if (settings.accent() != null) {
       root.put(ACCENT, WorkspaceStore.stored(settings.accent()));

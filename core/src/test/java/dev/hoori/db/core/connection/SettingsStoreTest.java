@@ -43,6 +43,7 @@ class SettingsStoreTest {
         .withLook(Settings.Look.DARK)
         .withPreset(Settings.Preset.MIDNIGHT_GOLD)
         .withDecoration(Settings.Decoration.WAVE)
+        .withOrbitBehindTabs(true)
         .withAccent(Color.TEAL)
         .withDensity(Settings.Density.COMPACT)
         .withHighlightOccurrences(false)
@@ -83,6 +84,7 @@ class SettingsStoreTest {
           "theme" : "dark",
           "colorPreset" : "midnightGold",
           "windowDecoration" : "wave",
+          "orbitBehindTabs" : true,
           "accent" : "teal",
           "density" : "compact",
           "highlightOccurrences" : false,
@@ -171,6 +173,7 @@ class SettingsStoreTest {
           "theme": "sepia",
           "colorPreset": "sepia",
           "windowDecoration": false,
+          "orbitBehindTabs": "yes",
           "accent": 42,
           "density": null,
           "highlightOccurrences": "yes",
@@ -197,6 +200,7 @@ class SettingsStoreTest {
             "theme",
             "colorPreset",
             "windowDecoration",
+            "orbitBehindTabs",
             "accent",
             "density",
             "highlightOccurrences",

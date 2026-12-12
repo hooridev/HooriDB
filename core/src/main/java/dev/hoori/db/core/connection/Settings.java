@@ -16,6 +16,7 @@ public record Settings(
     Look look,
     Preset preset,
     Decoration decoration,
+    boolean orbitBehindTabs,
     Color accent,
     Density density,
     boolean highlightOccurrences,
@@ -60,6 +61,7 @@ public record Settings(
       Look.SYSTEM,
       Preset.GRAPHITE,
       Decoration.ORBIT,
+      false,
       null,
       Density.DEFAULT,
       true,
@@ -234,31 +236,41 @@ public record Settings(
   }
 
   public Settings withLook(Look look) {
-    return withAppearance(look, preset, decoration, accent, density);
+    return withAppearance(look, preset, decoration, orbitBehindTabs, accent, density);
   }
 
   public Settings withPreset(Preset preset) {
-    return withAppearance(look, preset, decoration, accent, density);
+    return withAppearance(look, preset, decoration, orbitBehindTabs, accent, density);
   }
 
   public Settings withDecoration(Decoration decoration) {
-    return withAppearance(look, preset, decoration, accent, density);
+    return withAppearance(look, preset, decoration, orbitBehindTabs, accent, density);
+  }
+
+  public Settings withOrbitBehindTabs(boolean orbitBehindTabs) {
+    return withAppearance(look, preset, decoration, orbitBehindTabs, accent, density);
   }
 
   public Settings withAccent(Color accent) {
-    return withAppearance(look, preset, decoration, accent, density);
+    return withAppearance(look, preset, decoration, orbitBehindTabs, accent, density);
   }
 
   public Settings withDensity(Density density) {
-    return withAppearance(look, preset, decoration, accent, density);
+    return withAppearance(look, preset, decoration, orbitBehindTabs, accent, density);
   }
 
   private Settings withAppearance(
-      Look look, Preset preset, Decoration decoration, Color accent, Density density) {
+      Look look,
+      Preset preset,
+      Decoration decoration,
+      boolean orbitBehindTabs,
+      Color accent,
+      Density density) {
     return new Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -291,6 +303,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -323,6 +336,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -355,6 +369,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -387,6 +402,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -419,6 +435,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -451,6 +468,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -483,6 +501,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -515,6 +534,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -547,6 +567,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -579,6 +600,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -611,6 +633,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -643,6 +666,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -675,6 +699,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -707,6 +732,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -739,6 +765,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -771,6 +798,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -803,6 +831,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -835,6 +864,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -867,6 +897,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -899,6 +930,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -931,6 +963,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -963,6 +996,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,
@@ -995,6 +1029,7 @@ public record Settings(
         look,
         preset,
         decoration,
+        orbitBehindTabs,
         accent,
         density,
         highlightOccurrences,

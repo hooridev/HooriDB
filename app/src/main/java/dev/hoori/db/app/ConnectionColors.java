@@ -14,8 +14,8 @@ import java.util.Locale;
 
 /**
  * A connection's color as the theme draws it: the one place where core's colors become the
- * theme's hues. A color is always a line or a swatch, never the color of an icon, which says
- * whether the connection is connected.
+ * theme's hues. Lines, swatches and tab backgrounds show the connection's color.
+ * The icon color shows whether the connection is connected.
  */
 final class ConnectionColors {
 

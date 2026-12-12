@@ -215,8 +215,6 @@ final class Frame {
     var window = app == null ? null : app.windows().of(app);
     boolean single = group.frame().groups().size() == 1;
     boolean inTitle = single && window != null && window.width() >= (s.inMain(group) ? 960 : 720);
-    // The title bar has no active indicator, so keep the connection's tick on the active tab.
-    s.tabs.hueIndicator(!inTitle);
     El tabs = s.tabs.tabs(
         group.frame(),
         tab -> WindowTabs.header(s, tab),

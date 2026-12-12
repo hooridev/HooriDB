@@ -416,9 +416,12 @@ class SettingsWindowTest {
         frame
         await
         frame
+        press role=switch label="Orbit behind tabs"
+        frame
         press role=radio label="Plain"
         frame
         """, app, out);
+    assertTrue(app.state().settings.orbitBehindTabs());
     assertNull(Frame.find(app.tree(), "welcome-ribbons"));
     Script.run("""
         window "Settings"
@@ -433,6 +436,7 @@ class SettingsWindowTest {
     var next = app(config);
     Script.run(CatalogRig.START, next, out);
     assertSame(ThemePreset.MIDNIGHT_GOLD.light(), next.state().theme);
+    assertTrue(next.state().settings.orbitBehindTabs());
     assertEquals(Settings.Decoration.WAVE, next.state().settings.decoration());
     Script.run("""
         press role=button label="Appearance"

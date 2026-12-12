@@ -76,18 +76,25 @@ class ConsoleTest {
     var app = rig.console(RED);
     c.run(app, menu(SHOP.name(), "New console") + SETTLE);
     var group = app.state().tabs.main().active();
-    int red =
-        app.state().theme.withAccent(ConnectionColors.hue(Color.RED)).accent().edge();
-    assertEquals(red, Frame.find(app.tree(), "hue-1").fill());
+    var theme = app.state().theme;
+    int red = theme.withAccent(ConnectionColors.hue(Color.RED)).accent().edge();
+    int active = Frame.find(app.tree(), "tab-1").fill();
+    int idle = Frame.find(app.tree(), "tab-0").fill();
+    assertNotEquals(theme.surface().panel(), active);
+    assertNotEquals(0, idle);
+    assertNotEquals(active, idle);
+    assertNull(Frame.find(app.tree(), "hue-0"));
+    assertNull(Frame.find(app.tree(), "hue-1"));
     app.focus(Frame.find(app.tree(), "tablist"));
     c.run(app, "frame\nsize 760 640\nframe\nkey ArrowLeft\nframe\n");
     assertEquals(0, group.active());
     assertEquals(red, Frame.find(Frame.find(app.tree(), "tab-0"), "indicator").fill());
     // Selecting a console focuses its editor. Return to the strip before resizing back.
     app.focus(Frame.find(app.tree(), "tablist"));
-    c.run(app, "frame\nsize 1200 760\nframe\nkey ArrowRight\nframe\n");
+    c.run(app, "frame\nsize 1200 760\nframe\nkey ArrowRight\nframe\nadvance 1\nframe\n");
     assertEquals(1, group.active());
-    assertEquals(red, Frame.find(app.tree(), "hue-1").fill());
+    assertEquals(active, Frame.find(app.tree(), "tab-1").fill());
+    assertEquals(idle, Frame.find(app.tree(), "tab-0").fill());
   }
 
   @Test
