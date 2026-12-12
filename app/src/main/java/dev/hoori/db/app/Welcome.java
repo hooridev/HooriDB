@@ -5,6 +5,7 @@ import static com.rethinkj.ui.El.el;
 import static com.rethinkj.ui.El.row;
 import static com.rethinkj.ui.kit.Label.label;
 
+import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Image;
 import com.rethinkj.ui.Key;
@@ -21,94 +22,30 @@ import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.svg.Svg;
 import dev.hoori.db.core.connection.ConnectionProfile;
+import dev.hoori.db.core.connection.Provider;
 
 /** What the main window offers before a tab is open. */
 final class Welcome {
-  private Welcome() {}
+  private static final String NEW_CONNECTION = "New connection";
+  private final Theme theme = Theme.CURRENT.get();
+  private final boolean light = Colors.lightness(theme.surface().panel()) > 50;
+  private final State state;
+  private final TabGroups.Group<Tab> group;
+  private final boolean free;
+  private final boolean narrow;
+  private final boolean columns;
 
-  // A launchpad card is at least this wide, for its title beside its keys; two fit in its 540.
-  private static final int WELCOME_CARD = 240;
+  private Welcome(State state, TabGroups.Group<Tab> group, boolean free) {
+    this.state = state;
+    this.group = group;
+    this.free = free;
+    narrow = state.narrowWelcome;
+    columns = !narrow && !state.profiles.isEmpty();
+  }
 
-  /**
-   * The welcome launchpad while no tabs are open, with the window decoration behind HooriDB's
-   * mark, quick actions and launchers for saved connections.
-   */
   static El view(State s, TabGroups.Group<Tab> group, boolean free) {
-    Theme t = Theme.CURRENT.get();
-    var palette = s.palette(group);
-    El hero = col()
-        .wFull()
-        .align(Style.Align.CENTER)
-        .gap(t.space().s())
-        .child(Ribbons.behindLogo(t, s.decoration()))
-        .child(el().size(48, 48)
-            .radius(t.radius().large() + 4)
-            .fill(t.surface().band())
-            .border(t.size().stroke(), t.border().subtle())
-            .center()
-            .child(el().size(36, 36).child(HooriDb.appIcon(36, Symbol.DATABASE))))
-        .child(label(Label.Variant.TITLE, HooriDb.NAME).margin(t.space().s(), 0, 0, 0))
-        .child(label(
-                Label.Variant.MUTED,
-                s.profiles.isEmpty()
-                    ? "Connect a database to browse schemas, inspect data and run queries."
-                    : "Open a table from the workspace, or jump straight into a workflow.")
-            .wrapText()
-            .textAlign(Style.Align.CENTER));
-
-    hero.style().maxWidth = Len.px(800);
-
-    // Two cards a line where they fit, else one a line, so a narrow pane cuts no label.
-    El grid = col()
-        .wFull()
-        .gap(t.space().m())
-        .child(row()
-            .wFull()
-            .wrap()
-            .gap(t.space().m())
-            .child(welcomeAction(
-                t,
-                Symbol.ADD,
-                "Create a connection",
-                "PostgreSQL, MySQL, MariaDB, SQLite, H2 or MongoDB",
-                null,
-                free && s.canChange() ? s::newConnection : null))
-            .child(welcomeAction(
-                t,
-                Symbol.SEARCH,
-                "Quick commands",
-                "Search commands and actions",
-                new Key("P", Key.CONTROL | Key.SHIFT, false),
-                free ? palette::open : null)))
-        .child(row()
-            .wFull()
-            .wrap()
-            .gap(t.space().m())
-            .child(welcomeAction(
-                t,
-                Symbol.TABLE,
-                "Go to table",
-                "Jump to any table, view or saved query",
-                new Key("P", Key.CONTROL, false),
-                free ? () -> palette.open(GoTo.PREFIX) : null))
-            .child(welcomeAction(
-                t,
-                Symbol.SETTINGS,
-                "Preferences",
-                "Theme, accent, row density and editor",
-                new Key(",", Key.CONTROL, false),
-                free && !s.guard.exiting() ? () -> SettingsWindow.open(s) : null)));
-
-    El inner = col().wFull().align(Style.Align.CENTER).gap(t.space().xl()).child(grid);
-    inner.style().maxWidth = Len.px(540);
-
-    if (!s.profiles.isEmpty()) {
-      inner.child(quickConsole(s, group, free));
-    }
-
-    // Centered in the pane, at least as high as it, and scrolled where the pane is lower.
-    El page =
-        col().wFull().center().padding(t.space().xxl()).gap(t.space().xl()).children(hero, inner);
+    Welcome welcome = new Welcome(s, group, free);
+    El page = col().wFull().center().padding(welcome.narrow ? 15 : 24).child(welcome.content());
     page.style().minHeight = Len.percent(1);
     return col()
         .role("status")
@@ -116,26 +53,216 @@ final class Welcome {
         .grow(1)
         .minSize(0, 0)
         .scroll()
+        // The two columns need 273 and 303, their gap 40 and the sides 24 each.
+        .onResize((width, _) -> s.narrowWelcome = width < 664)
         .child(page);
   }
 
-  /** The shell's ribbons, spread across the welcome pane and crossing under the 48 px mark. */
+  private El content() {
+    El body = col().wFull();
+    if (state.profiles.isEmpty()) {
+      body.style().maxWidth = Len.px(394);
+      return body.gap(26).children(header(false), firstConnection(), actions());
+    }
+    if (narrow) {
+      body.style().maxWidth = Len.px(440);
+      return body.gap(17).children(header(true), consoles(), actions());
+    }
+    body.style().maxWidth = Len.px(650);
+    return body.gap(32)
+        .children(
+            header(false),
+            row()
+                .wFull()
+                .gap(40)
+                .children(actions().basis(273).grow(1), consoles().basis(303).grow(1)));
+  }
+
+  private El header(boolean withButton) {
+    El title = row()
+        .wFull()
+        .align(Style.Align.CENTER)
+        .gap(10)
+        .child(el().size(39, 39).child(HooriDb.appIcon(39, Symbol.DATABASE)))
+        .child(label(Label.Variant.TITLE, HooriDb.NAME)
+            .fontSize(narrow ? 21 : 25)
+            .grow(withButton ? 1 : 0));
+    if (withButton) {
+      return title.child(newConnection());
+    }
+    return title.child(el().grow(1)
+        .minSize(0, 0)
+        .h(36)
+        .child(Ribbons.besideLogo(theme, state.decoration(), light)));
+  }
+
+  private El firstConnection() {
+    El logos = row().gap(17).align(Style.Align.CENTER).wrap().justify(Style.Content.CENTER);
+    for (Provider provider : Provider.values()) {
+      logos.child(Icon.icon(Logos.plain(provider), Icon.Variant.MUTED, 23));
+    }
+    return col()
+        .wFull()
+        .gap(16)
+        .align(Style.Align.CENTER)
+        .padding(23, 16)
+        .radius(12)
+        .fill(theme.surface().band())
+        .border(theme.size().stroke(), theme.border().subtle())
+        .children(logos, newConnection());
+  }
+
+  private El section(String title, El content) {
+    El heading = row()
+        .wFull()
+        .align(Style.Align.CENTER)
+        .gap(12)
+        .child(label(Label.Variant.STRONG, title).fontSize(15))
+        .child(el().h(theme.size().stroke()).grow(1).fill(theme.border().subtle()));
+    return col().wFull().minSize(0, 0).gap(narrow ? 7 : 12).children(heading, content);
+  }
+
+  private El actions() {
+    var palette = state.palette(group);
+    El list = col().wFull().gap(columns ? 4 : 0);
+    if (columns) {
+      list.child(newConnection());
+    }
+    list.child(shortcut(
+        Symbol.TABLE,
+        "Go to table",
+        new Key("P", Key.CONTROL, false),
+        () -> palette.open(GoTo.PREFIX)));
+    list.child(shortcut(
+        Symbol.WINDOW_CONSOLE,
+        "Quick commands",
+        new Key("P", Key.CONTROL | Key.SHIFT, false),
+        palette::open));
+    list.child(shortcut(
+        Symbol.SETTINGS,
+        "Preferences",
+        new Key(",", Key.CONTROL, false),
+        state.guard.exiting() ? null : () -> SettingsWindow.open(state)));
+    return section(columns ? "Actions" : "Shortcuts", list);
+  }
+
+  private El newConnection() {
+    El button = row().align(Style.Align.CENTER).radius(8);
+    if (!columns) {
+      button
+          .h(36)
+          .padding(0, narrow ? 10 : 14)
+          .gap(6)
+          .fill(HooriDb.COLOR)
+          .child(Icon.icon(Symbol.ADD, Icon.Variant.NORMAL, 17).color(Colors.WHITE))
+          .child(label(Label.Variant.STRONG, NEW_CONNECTION).color(Colors.WHITE));
+    } else {
+      int ink = light ? HooriDb.COLOR : Colors.rgb(0x5AD3BF);
+      button
+          .wFull()
+          .h(44)
+          .padding(0, 10)
+          .gap(10)
+          .child(Icon.icon(Symbol.ADD, Icon.Variant.NORMAL, 18).color(ink))
+          .child(label(Label.Variant.STRONG, NEW_CONNECTION).fontSize(14).color(ink));
+    }
+    return pressable(
+        button,
+        Symbol.ADD.name(),
+        "Create a connection",
+        state.canChange() ? state::newConnection : null);
+  }
+
+  private El shortcut(Symbol icon, String title, Key key, Runnable action) {
+    El button = row().wFull().align(Style.Align.CENTER);
+    if (columns) {
+      button.h(44).padding(0, 10).gap(10).radius(8);
+    } else {
+      button.h(narrow ? 38 : 43).padding(0, 8).gap(12).radius(6);
+    }
+    button
+        .child(Icon.icon(icon, Icon.Variant.MUTED, 18))
+        .child(label(title).fontSize(14).grow(1).minSize(0, 0).ellipsis())
+        .child(Kbd.kbd(key));
+    return pressable(button, icon.name(), title, action);
+  }
+
+  /** Keep the workspace order and let a last unpaired connection use the whole row. */
+  private El consoles() {
+    El grid = col().wFull().gap(10);
+    int limit = Math.min(4, state.profiles.size());
+    for (int i = 0; i < limit; i += 2) {
+      El pair = row().wFull().gap(10).child(console(state.profiles.get(i)));
+      if (i + 1 < limit) {
+        pair.child(console(state.profiles.get(i + 1)));
+      }
+      grid.child(pair);
+    }
+    return section("Open a console", grid);
+  }
+
+  private El console(ConnectionProfile profile) {
+    String name = State.name(profile);
+    int mark =
+        profile.color() == null ? theme.text().muted() : ConnectionColors.edge(profile.color());
+    int secondary = Colors.mix(theme.text().muted(), mark, light ? .16 : .22);
+    int surface = theme.surface().panel();
+    El tile = col()
+        .minSize(0, 0)
+        .basis(0)
+        .grow(1)
+        .radius(11)
+        .padding(12)
+        .gap(3)
+        .fill(Colors.mix(surface, mark, light ? .13 : .044))
+        .border(theme.size().stroke(), Colors.mix(surface, mark, light ? .31 : .14))
+        .child(row()
+            .wFull()
+            .align(Style.Align.CENTER)
+            .margin(0, 0, 4, 0)
+            .child(Icon.icon(Logos.plain(profile.provider()), Icon.Variant.NORMAL, 23)
+                .color(mark))
+            .child(el().grow(1))
+            .child(Icon.icon(Symbol.ARROW_RIGHT, Icon.Variant.NORMAL, 15).color(secondary)))
+        .child(Tooltip.whenShortened(
+            label(Label.Variant.STRONG, name).fontSize(14).wFull().minSize(0, 0).ellipsis(), name))
+        .child(label(Label.Variant.SMALL, profile.provider().displayName())
+            .color(secondary)
+            .fontSize(12));
+    return pressable(
+        tile,
+        profile.id().toString(),
+        "Open console on " + name,
+        () -> state.openConsole(profile.id(), group));
+  }
+
+  /** Moving a button to another parent when the pane changes width loses its focus path. */
+  private El pressable(El target, String id, String title, Runnable action) {
+    String key = "welcome-" + id;
+    El focused = state.app.focused();
+    if (focused != null && key.equals(focused.key())) {
+      target.autofocus();
+    }
+    return Card.pressable(target.key(key), title, false, free ? action : null);
+  }
+
+  /** The shell's ribbons in the space beside the title. */
   private static final class Ribbons {
     private static final Svg WAVE = lines(false);
     private static final Svg ORBIT = lines(true);
 
-    static El behindLogo(Theme theme, AppShell.Decoration decoration) {
+    static El besideLogo(Theme theme, AppShell.Decoration decoration, boolean light) {
       if (decoration == AppShell.Decoration.PLAIN) {
         return null;
       }
       return El.vector(decoration == AppShell.Decoration.ORBIT ? ORBIT : WAVE)
           .key("welcome-ribbons")
-          .absolute(0, -24)
+          .absolute(0, -8)
           .wFull()
-          .h(96)
+          .h(52)
           .fit(Image.Fit.FILL)
           .color(theme.accent().edge())
-          .opacity(theme.caption().glow() * 0.75f)
+          .opacity(light ? .28f : .07f)
           .inert();
     }
 
@@ -174,67 +301,5 @@ final class Welcome {
                       : ""))
           .monochrome();
     }
-  }
-
-  /** Launchers of a console on each of the first saved connections. */
-  private static El quickConsole(State s, TabGroups.Group<Tab> group, boolean free) {
-    Theme t = Theme.CURRENT.get();
-    El chips = row().wFull().wrap().justify(Style.Content.CENTER).gap(t.space().s());
-    int limit = Math.min(4, s.profiles.size());
-    for (int i = 0; i < limit; i++) {
-      ConnectionProfile p = s.profiles.get(i);
-      El chip = row()
-          .h(t.size().control() + t.space().s())
-          .padding(0, t.space().l())
-          .gap(t.space().s())
-          .align(Style.Align.CENTER)
-          .radius(t.radius().medium())
-          .fill(t.surface().band())
-          .border(t.size().stroke(), t.border().subtle())
-          .child(
-              p.color() == null
-                  ? null
-                  : el().size(6, 6).radius(3).fill(ConnectionColors.edge(p.color())))
-          .child(Icon.icon(Logos.plain(p.provider()), Icon.Variant.MUTED))
-          .child(Tooltip.whenShortened(
-              label(Label.Variant.STRONG, State.name(p)).ellipsis().minSize(0, 0), State.name(p)));
-      El launcher = Card.pressable(
-          chip,
-          "Open console on " + State.name(p),
-          false,
-          free ? () -> s.openConsole(p.id(), group) : null);
-      // A long name shortens rather than running past a narrow launchpad.
-      launcher.style().maxWidth = Len.percent(1);
-      chips.child(launcher);
-    }
-    return col()
-        .wFull()
-        .align(Style.Align.CENTER)
-        .gap(t.space().s())
-        .child(label(Label.Variant.SMALL, "Quick console"))
-        .child(chips);
-  }
-
-  private static El welcomeAction(
-      Theme t, Symbol symbol, String title, String description, Key shortcut, Runnable action) {
-    El top = row()
-        .wFull()
-        .align(Style.Align.CENTER)
-        .gap(t.space().s())
-        .child(Icon.icon(symbol, Icon.Variant.MUTED))
-        .child(label(Label.Variant.STRONG, title).grow(1))
-        .child(shortcut == null ? null : Kbd.kbd(shortcut));
-    El card = col()
-        .grow(1)
-        .basis(WELCOME_CARD)
-        .padding(t.space().l())
-        .gap(t.space().s())
-        .radius(t.radius().medium())
-        .fill(t.surface().band())
-        .border(t.size().stroke(), t.border().subtle())
-        .motion(t.motion().feedback(), false)
-        .child(top)
-        .child(label(Label.Variant.SMALL, description).wrapText());
-    return Card.pressable(card, title, false, action);
   }
 }
