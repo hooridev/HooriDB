@@ -1597,9 +1597,7 @@ final class Frame {
       s.catalog.reveal(s, table, null);
     } else {
       var at = node instanceof Node.OfTable ? new Node.Connection(node.id()) : node;
-      for (var folder : s.workspace().path(at.id())) {
-        s.openFolder(folder.id(), true);
-      }
+      s.revealParents(at.id());
       s.selected = at;
     }
     var window = s.app.windows().of(s.app);

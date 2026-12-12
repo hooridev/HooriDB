@@ -667,6 +667,15 @@ final class State {
     }
   }
 
+  /** Reveals an existing entry and persists any newly opened folders together. */
+  void revealParents(UUID id) {
+    var revealed = workspace.reveal(id);
+    if (revealed != workspace) {
+      change(revealed);
+      persist();
+    }
+  }
+
   /** The user opens or closes a folder in the tree, which is saved. */
   void openFolder(UUID id, boolean open) {
     var folder = folder(id);

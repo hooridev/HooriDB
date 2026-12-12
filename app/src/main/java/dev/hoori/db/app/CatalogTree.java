@@ -2421,9 +2421,7 @@ final class CatalogTree {
     if (live == null || !(live.phase instanceof Live.Connected)) {
       return;
     }
-    for (var folder : s.workspace().path(node.id())) {
-      s.openFolder(folder.id(), true);
-    }
+    s.revealParents(node.id());
     var above = new ArrayList<Node>();
     for (Node n = node.parent(); n != null; n = n.parent()) {
       above.addFirst(n);
@@ -2597,8 +2595,7 @@ final class CatalogTree {
    * where it is now checked, and where it does not fit disabled.
    */
   private static Menu.Item moveTo(State s, Node node) {
-    var path = s.workspace().path(node.id());
-    UUID now = path == null || path.isEmpty() ? null : path.getLast().id();
+    var now = s.workspace().parentId(node.id());
     var items = new ArrayList<Menu.Item>();
     items.add(Menu.item(
             "Top level",
