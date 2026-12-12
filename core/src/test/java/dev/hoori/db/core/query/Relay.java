@@ -9,6 +9,8 @@ import java.net.Socket;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * A TCP relay to a real server, on a free port of 127.0.0.1, which can hold up what goes through
@@ -24,6 +26,8 @@ public final class Relay implements AutoCloseable {
   private final String host;
   private final int port;
   private final List<Socket> sockets = new CopyOnWriteArrayList<>();
+  private final CountDownLatch closed = new CountDownLatch(1);
+  private volatile CountDownLatch request = new CountDownLatch(0);
   private volatile Duration delay = Duration.ZERO;
   private volatile boolean frozen;
   private int accepted;
@@ -49,6 +53,12 @@ public final class Relay implements AutoCloseable {
     frozen = true;
   }
 
+  /** Signals the first client traffic after login, even if the relay holds the request. */
+  CountDownLatch nextRequest() {
+    request = new CountDownLatch(1);
+    return request;
+  }
+
   private void accept() {
     try {
       while (true) {
@@ -63,37 +73,52 @@ public final class Relay implements AutoCloseable {
   }
 
   private void pass(Socket client, boolean later) {
-    try {
-      if (later) {
-        Thread.sleep(delay);
+    try (client) {
+      if (later && closed.await(delay.toNanos(), TimeUnit.NANOSECONDS)) {
+        return;
       }
-      while (frozen) {
-        Thread.sleep(10);
+      if (frozen) {
+        closed.await();
+        return;
       }
-      var upstream = new Socket(host, port);
-      sockets.add(upstream);
-      Thread.ofVirtual().start(() -> copy(upstream, client));
-      copy(client, upstream);
-    } catch (IOException | InterruptedException _) {
-      close(client);
+      Socket upstream;
+      synchronized (this) {
+        if (closed.getCount() == 0) {
+          return;
+        }
+        upstream = new Socket(host, port);
+        sockets.add(upstream);
+      }
+      Thread.ofVirtual().start(() -> copy(upstream, client, false));
+      copy(client, upstream, true);
+    } catch (IOException _) {
+      // The client or the server went away.
+    } catch (InterruptedException _) {
+      Thread.currentThread().interrupt();
     }
   }
 
-  private void copy(Socket from, Socket to) {
+  private void copy(Socket from, Socket to, boolean fromClient) {
     try (from;
         to) {
       InputStream in = from.getInputStream();
       OutputStream out = to.getOutputStream();
       var buffer = new byte[8192];
       for (int read; (read = in.read(buffer)) >= 0; ) {
-        while (frozen) {
-          Thread.sleep(10);
+        if (fromClient) {
+          request.countDown();
+        }
+        if (frozen) {
+          closed.await();
+          return;
         }
         out.write(buffer, 0, read);
         out.flush();
       }
-    } catch (IOException | InterruptedException _) {
-      // One side is gone; closing both ends the other copy.
+    } catch (IOException _) {
+      // Closing both sockets also ends the other copy.
+    } catch (InterruptedException _) {
+      Thread.currentThread().interrupt();
     }
   }
 
@@ -106,8 +131,8 @@ public final class Relay implements AutoCloseable {
   }
 
   @Override
-  public void close() throws IOException {
-    frozen = false;
+  public synchronized void close() throws IOException {
+    closed.countDown();
     server.close();
     sockets.forEach(Relay::close);
   }
