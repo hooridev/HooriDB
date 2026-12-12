@@ -10,14 +10,7 @@ import dev.hoori.db.core.log.Purpose;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
-import java.util.Map;
 import java.util.Properties;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.function.Function;
 
 /**
  * Opens, tests and closes connections to the server of a profile. Each call blocks. The driver
@@ -26,10 +19,6 @@ import java.util.function.Function;
  * where a driver would go on waiting; a connection that arrives after that is closed.
  */
 public final class Connector {
-
-  // Beyond the time limit, the drivers' own timeouts have this long to report first, with their
-  // own words, before the wait here gives up.
-  private static final Duration GRACE = Duration.ofSeconds(1);
 
   private Connector() {}
 
@@ -79,7 +68,7 @@ public final class Connector {
               profile.provider(),
               Purpose.SESSION,
               readOnly,
-              sent -> Outcome.DONE,
+              _ -> Outcome.DONE,
               () -> statement.execute(readOnly));
         }
       }
@@ -144,10 +133,8 @@ public final class Connector {
     if (noLocalFiles) {
       properties.putAll(provider.dialect().connecting().noLocalFiles());
     }
-    if (Thread.currentThread().isInterrupted()) {
-      throw cancelled();
-    }
-    properties.putAll(timeouts(provider, timeout));
+    Opening.checkInterrupted();
+    properties.putAll(provider.dialect().connecting().timeouts(timeout));
     if (!provider.fileBased()) {
       properties.setProperty("user", profile.user());
     }
@@ -157,38 +144,35 @@ public final class Connector {
     if (secret != null) {
       properties.setProperty("password", secret);
     }
-    var result = new CompletableFuture<T>();
-    // What the step sends is recorded where the caller records, as the read-only statement.
-    var worker = Thread.ofVirtual()
-        .name("connect " + provider.displayName())
-        .start(Journal.carried(() -> {
-          Connection connection = null;
-          try {
-            connection = driver.connect(url, properties);
-            refuseOtherServer(provider, connection);
-            checkAccess(profile, connection);
-            if (result.complete(step.apply(connection))) {
-              connection = null;
-            }
-          } catch (Throwable e) {
-            // Throwable, not Exception: an Error of the driver, such as a LinkageError of its
-            // classes, would end the worker silently and leave the caller waiting out the time
-            // limit.
-            result.completeExceptionally(e);
-          } finally {
-            properties.remove("password");
-            // The caller has given up, or the step failed.
-            if (connection != null) {
-              close(connection);
-            }
-          }
-        }));
-    return await(
-        result,
-        worker,
-        timeout.plus(GRACE),
+    var opening = new Opening<T>(
+        Connector::discard,
         thrown ->
             thrown instanceof ConnectionException e ? e : Failures.of(profile, secret, thrown));
+    return opening.run(provider, timeout, result -> {
+      Connection connection = null;
+      try {
+        connection = driver.connect(url, properties);
+        refuseOtherServer(provider, connection);
+        checkAccess(profile, connection);
+        if (result.complete(step.apply(connection))) {
+          connection = null;
+        }
+      } catch (Exception e) {
+        result.completeExceptionally(e);
+      } finally {
+        properties.remove("password");
+        if (connection != null) {
+          close(connection);
+        }
+      }
+    });
+  }
+
+  // A test returns only a Server and already closed its connection on the worker.
+  static void discard(Object value) {
+    if (value instanceof Opened opened) {
+      close(opened.connection());
+    }
   }
 
   private static void checkAccess(ConnectionProfile profile, Connection connection)
@@ -232,63 +216,5 @@ public final class Connector {
         return rows.next() ? rows.getString(1) : null;
       }
     });
-  }
-
-  /**
-   * The worker's result, or the failure it ended with. An interrupted caller gets {@link
-   * Failure#CANCELLED} even where the result is there already, and a connection in it is closed.
-   */
-  static <T> T await(
-      CompletableFuture<T> result,
-      Thread worker,
-      Duration limit,
-      Function<Throwable, ConnectionException> failure)
-      throws ConnectionException {
-    T value;
-    try {
-      // get() does not look at the interrupt when the result is there, hence the checks after it.
-      value = result.get(limit.toMillis(), TimeUnit.MILLISECONDS);
-    } catch (InterruptedException _) {
-      abandon(result, worker);
-      Thread.currentThread().interrupt();
-      throw cancelled();
-    } catch (TimeoutException _) {
-      abandon(result, worker);
-      throw new ConnectionException(Failure.TIMED_OUT, "", null);
-    } catch (ExecutionException e) {
-      if (Thread.currentThread().isInterrupted()) {
-        throw cancelled();
-      }
-      throw failure.apply(e.getCause());
-    }
-    if (Thread.currentThread().isInterrupted()) {
-      if (value instanceof Opened opened) {
-        close(opened.connection());
-      }
-      throw cancelled();
-    }
-    return value;
-  }
-
-  private static ConnectionException cancelled() {
-    return new ConnectionException(Failure.CANCELLED, "", null);
-  }
-
-  // The worker closes what arrives from now on, and what arrived just before is closed here. The
-  // interrupt ends the worker in the driver's socket calls, as it is a virtual thread: the
-  // drivers' timeouts bound each read, but not a server that answers slowly without end.
-  private static void abandon(CompletableFuture<?> result, Thread worker) {
-    if (!result.cancel(false)
-        && result.state() == Future.State.SUCCESS
-        && result.resultNow() instanceof Opened opened) {
-      close(opened.connection());
-    }
-    worker.interrupt();
-  }
-
-  // Each driver's own time limits for reaching the server and for logging in. The socket timeouts
-  // would apply for good, so open lifts them once logged in.
-  private static Map<String, String> timeouts(Provider provider, Duration timeout) {
-    return provider.dialect().connecting().timeouts(timeout);
   }
 }

@@ -99,7 +99,6 @@ S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPass
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.masked
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.namesPassword
 S7467 core/src/main/java/dev/hoori/db/core/catalog/Catalog.java#Catalog.requireExists
-S7467 core/src/main/java/dev/hoori/db/core/connect/Connector.java#Connector.open
 S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.dissolve
 S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.open
 S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.putEntry

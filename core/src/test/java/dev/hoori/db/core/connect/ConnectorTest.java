@@ -3,6 +3,7 @@ package dev.hoori.db.core.connect;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -15,7 +16,6 @@ import dev.hoori.db.core.connection.Tls;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -23,14 +23,12 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -150,32 +148,18 @@ class ConnectorTest {
   }
 
   @Test
-  void anInterruptWinsOverAConnectionThatIsThereAlready() {
-    var closes = new AtomicInteger();
-    var connection = (Connection) Proxy.newProxyInstance(
-        getClass().getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, args) -> {
-          if (method.getName().equals("close")) {
-            closes.incrementAndGet();
-          }
-          return null;
-        });
-    Thread.currentThread().interrupt();
-    try {
-      var e = assertThrows(
-          ConnectionException.class,
-          () -> Connector.await(
-              CompletableFuture.completedFuture(new Opened(connection, null, null)),
-              Thread.ofVirtual().unstarted(() -> {}),
-              Duration.ofSeconds(1),
-              thrown -> {
-                throw new AssertionError(thrown);
-              }));
-      assertEquals(Failure.CANCELLED, e.failure());
-      assertTrue(Thread.currentThread().isInterrupted());
-      assertEquals(1, closes.get());
-    } finally {
-      Thread.interrupted();
-    }
+  void aDriverLinkageErrorReachesTheCaller() {
+    var link = new LinkageError("missing driver class");
+    var opening = new Opening<Opened>(Connector::discard, cause -> {
+      assertSame(link, cause);
+      return new ConnectionException(Failure.OTHER, "driver unavailable", cause);
+    });
+    var error = assertThrows(
+        ConnectionException.class,
+        () -> opening.run(Provider.POSTGRESQL, Duration.ofSeconds(1), _ -> {
+          throw link;
+        }));
+    assertEquals(Failure.OTHER, error.failure());
   }
 
   @Test
@@ -184,13 +168,13 @@ class ConnectorTest {
     try {
       var e = assertThrows(
           ConnectionException.class,
-          () -> Connector.await(
-              CompletableFuture.failedFuture(new SQLException("refused", "28000")),
-              Thread.ofVirtual().unstarted(() -> {}),
-              Duration.ofSeconds(1),
-              thrown -> {
+          () -> new Opening<Opened>(Connector::discard, thrown -> {
                 throw new AssertionError(thrown);
-              }));
+              })
+              .await(
+                  CompletableFuture.failedFuture(new SQLException("refused", "28000")),
+                  Thread.ofVirtual().unstarted(() -> {}),
+                  Duration.ofSeconds(1)));
       assertEquals(Failure.CANCELLED, e.failure());
       assertTrue(Thread.currentThread().isInterrupted());
     } finally {
