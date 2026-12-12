@@ -12,21 +12,13 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.channels.ClosedByInterruptException;
 import java.sql.Connection;
-import java.time.DateTimeException;
-import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeFormatterBuilder;
-import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -435,7 +427,7 @@ public final class Inserts {
       var values = new Object[texts.size()];
       var dialect = provider.dialect().rows();
       for (var i = 0; i < values.length; i++) {
-        values[i] = dialect.into(columns.get(i), value(kinds.get(i), texts.get(i)));
+        values[i] = dialect.into(columns.get(i), InputValues.fromFile(kinds.get(i), texts.get(i)));
       }
       return Arrays.asList(values);
     }
@@ -522,62 +514,5 @@ public final class Inserts {
       case ClosedByInterruptException _, InterruptedIOException _ -> true;
       default -> false;
     };
-  }
-
-  private static final DateTimeFormatter LOCAL = new DateTimeFormatterBuilder()
-      .append(DateTimeFormatter.ISO_LOCAL_DATE)
-      .optionalStart()
-      .appendLiteral('T')
-      .optionalEnd()
-      .optionalStart()
-      .appendLiteral(' ')
-      .optionalEnd()
-      .append(DateTimeFormatter.ISO_LOCAL_TIME)
-      .toFormatter(Locale.ROOT)
-      .withResolverStyle(ResolverStyle.STRICT);
-  private static final DateTimeFormatter MOMENT = new DateTimeFormatterBuilder()
-      .append(LOCAL)
-      .parseLenient()
-      .appendOffset("+HH:MM:ss", "Z")
-      .toFormatter(Locale.ROOT)
-      .withResolverStyle(ResolverStyle.STRICT);
-
-  /**
-   * The text as the value it is bound as for a column of the kind: the text itself, but where the
-   * kind reads a file's text otherwise, as the class says; null stays NULL, and a text that is no
-   * such value stays text, which the server reads or refuses.
-   */
-  static Object value(Kind kind, String text) {
-    if (text == null) {
-      return null;
-    }
-    try {
-      return switch (kind) {
-        case DATE_TIME_ZONED ->
-          OffsetDateTime.parse(text.strip(), MOMENT).withOffsetSameInstant(ZoneOffset.UTC);
-        case DATE_TIME -> LocalDateTime.parse(text.strip(), LOCAL);
-        case BOOLEAN -> truth(text.strip());
-        case BINARY -> bytes(text.strip());
-        case TEXT, INTEGER, DECIMAL, DATE, TIME, JSON, OTHER -> text;
-      };
-    } catch (DateTimeException | IllegalArgumentException _) {
-      return text;
-    }
-  }
-
-  private static Object truth(String text) {
-    return switch (text.toLowerCase(Locale.ROOT)) {
-      case "true", "t", "1", "yes", "y", "on" -> Boolean.TRUE;
-      case "false", "f", "0", "no", "n", "off" -> Boolean.FALSE;
-      default -> text;
-    };
-  }
-
-  private static Binary bytes(String text) {
-    var hex = text.startsWith("\\x") || text.startsWith("0x") || text.startsWith("0X")
-        ? text.substring(2)
-        : text;
-    var bytes = HexFormat.of().parseHex(hex);
-    return new Binary(bytes, bytes.length);
   }
 }

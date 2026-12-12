@@ -993,7 +993,7 @@ public final class Rows {
    * {@link QueryException.Failure#CLAUSE_REFUSED} otherwise.
    */
   public static Boolean parseBoolean(String name, String raw) throws QueryException {
-    return FilterValues.parseBoolean(name, raw);
+    return InputValues.parseBoolean(name, raw);
   }
 
   /**
@@ -1003,7 +1003,7 @@ public final class Rows {
    */
   public static OffsetDateTime parseMoment(String name, String raw, ZoneId zone)
       throws QueryException {
-    return FilterValues.parseMoment(name, raw, zone);
+    return InputValues.parseMoment(name, raw, zone);
   }
 
   static void requireColumnsOf(Table table, List<Column> columns) {
