@@ -2751,24 +2751,18 @@ final class FakeServers implements Servers {
             Duration.ZERO,
             false);
       }
-      int limit = Math.clamp(maxRows, 1, AgentQuery.MAX_ROWS_LIMIT);
-      var builder = new AgentQuery.Builder(limit);
+      var builder = new AgentQuery.Builder(maxRows);
       manual(true);
-      Failure failure = null;
-      boolean connectionLost = false;
       var running = run(sql, Purpose.AGENT);
+      AgentQuery.ReadStep step;
+      boolean rollbackFailed = false;
       try {
-        failure = readAgentPortions(running, builder, limit);
-        connectionLost = failure != null && failure.kind() == Failure.Kind.CONNECTION_LOST;
+        step = builder.read(running::next, running::close);
       } finally {
-        var abandoned = running.close();
-        if (abandoned.connectionLost()) {
-          connectionLost = true;
-        }
         if (rollbackFailures.contains(number)) {
           noted("rollback failed " + host);
           lost = true;
-          connectionLost = true;
+          rollbackFailed = true;
         } else {
           Journal.call(Purpose.TRANSACTION, Journal.ROLLBACK, () -> {
             noted("rollback " + host);
@@ -2778,8 +2772,9 @@ final class FakeServers implements Servers {
           manual(false);
         }
       }
-      if (failure != null) {
-        return new AgentQuery.Outcome.Failed(failure, TOOK, connectionLost);
+      boolean connectionLost = step.connectionLost() || rollbackFailed;
+      if (step.failure() != null) {
+        return new AgentQuery.Outcome.Failed(step.failure(), TOOK, connectionLost);
       }
       return builder.finish(TOOK, connectionLost);
     }
@@ -2789,50 +2784,13 @@ final class FakeServers implements Servers {
         return new AgentQuery.Outcome.Refused(
             "Agent queries require a read-only document session.");
       }
-      int limit = Math.clamp(maxRows, 1, AgentQuery.MAX_ROWS_LIMIT);
-      var builder = new AgentQuery.DocumentBuilder(limit);
-      Failure failure = null;
-      boolean connectionLost = false;
+      var builder = new AgentQuery.DocumentBuilder(maxRows);
       var running = run(statement, Purpose.AGENT);
-      try {
-        failure = readAgentDocumentPortions(running, builder, limit);
-        connectionLost = failure != null && failure.kind() == Failure.Kind.CONNECTION_LOST;
-      } finally {
-        var abandoned = running.close();
-        if (abandoned.connectionLost()) {
-          connectionLost = true;
-        }
+      var step = builder.read(running::next, running::close);
+      if (step.failure() != null) {
+        return new AgentQuery.Outcome.Failed(step.failure(), TOOK, step.connectionLost());
       }
-      if (failure != null) {
-        return new AgentQuery.Outcome.Failed(failure, TOOK, connectionLost);
-      }
-      return builder.finish(TOOK, connectionLost);
-    }
-
-    private static Failure readAgentDocumentPortions(
-        Run running, AgentQuery.DocumentBuilder builder, int limit) {
-      boolean more = true;
-      while (more) {
-        int want = Math.min(limit - builder.rowCount(), 100);
-        if (want < 1) {
-          builder.markMoreRows();
-          return null;
-        }
-        var portion = running.next(want);
-        var failure = AgentQuery.applyDocumentPortion(portion, builder);
-        if (failure != null) {
-          return failure;
-        }
-        more = portion.more();
-        if (builder.truncated()) {
-          return null;
-        }
-        if (more && builder.rowCount() >= limit) {
-          builder.markMoreRows();
-          return null;
-        }
-      }
-      return null;
+      return builder.finish(TOOK, step.connectionLost());
     }
 
     @Override
@@ -2870,31 +2828,6 @@ final class FakeServers implements Servers {
             failure, Transaction.NONE, TOOK, connectionLost, collector.written());
       }
       return collector.finish(TOOK, connectionLost);
-    }
-
-    private static Failure readAgentPortions(Run running, AgentQuery.Builder builder, int limit) {
-      boolean more = true;
-      while (more) {
-        int want = Math.min(limit - builder.rowCount(), 100);
-        if (want < 1) {
-          builder.markMoreRows();
-          return null;
-        }
-        var portion = running.next(want);
-        var failure = AgentQuery.applyPortion(portion, builder);
-        if (failure != null) {
-          return failure;
-        }
-        more = portion.more();
-        if (builder.truncated()) {
-          return null;
-        }
-        if (more && builder.rowCount() >= limit) {
-          builder.markMoreRows();
-          return null;
-        }
-      }
-      return null;
     }
 
     // A statement, sent for the purpose given: a console's, a file's, or an agent's.

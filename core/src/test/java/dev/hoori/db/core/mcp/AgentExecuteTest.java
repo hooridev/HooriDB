@@ -2,7 +2,6 @@ package dev.hoori.db.core.mcp;
 
 import static dev.hoori.db.core.connection.Provider.MARIADB;
 import static dev.hoori.db.core.connection.Provider.MONGODB;
-import static dev.hoori.db.core.connection.Provider.MYSQL;
 import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -11,10 +10,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.document.Bson;
 import dev.hoori.db.core.document.Document;
+import dev.hoori.db.core.execution.Abandoned;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Portion;
@@ -23,97 +24,131 @@ import dev.hoori.db.core.execution.Transaction;
 import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /** Unit tests of {@link AgentExecute} validation and result collection. */
 class AgentExecuteTest {
 
-  @Test
-  void acceptsSingleWritableStatementsAndRefusesDangerousOnesUnsent() {
-    for (var provider : List.of(POSTGRESQL, MARIADB, MYSQL)) {
-      assertNull(AgentExecute.validate("INSERT INTO t VALUES (1)", provider, false));
-      assertNull(AgentExecute.validate("UPDATE t SET v = 1 WHERE id = 2", provider, true));
-      assertNull(AgentExecute.validate("DELETE FROM t WHERE id = 3;", provider, true));
-      assertNull(AgentExecute.validate("SELECT * FROM t", provider, true));
-      assertNull(AgentExecute.validate("SAVEPOINT s1", provider, true));
-      assertNull(AgentExecute.validate("ROLLBACK TO SAVEPOINT s1", provider, true));
-
-      assertNotNull(AgentExecute.validate("", provider, false));
-      assertNotNull(AgentExecute.validate("   -- only a comment", provider, false));
-      assertNotNull(
-          AgentExecute.validate("INSERT INTO t VALUES (1); DELETE FROM t", provider, false));
-      assertNotNull(AgentExecute.validate("USE other_db", provider, false));
-      assertNotNull(AgentExecute.validate("use `other_db`", provider, true));
-      assertNotNull(AgentExecute.validate("BEGIN", provider, false));
-      assertNotNull(AgentExecute.validate("START TRANSACTION", provider, false));
-      assertNotNull(AgentExecute.validate("COMMIT", provider, true));
-      assertNotNull(AgentExecute.validate("ROLLBACK", provider, true));
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"POSTGRESQL", "MARIADB", "MYSQL"})
+  void acceptsSingleSqlStatementsAndSavepointsButRejectsTransactionControl(Provider provider) {
+    assertNull(AgentExecute.validate("INSERT INTO t VALUES (1)", provider, false));
+    for (var statement : List.of(
+        "UPDATE t SET v = 1 WHERE id = 2",
+        "DELETE FROM t WHERE id = 3;",
+        "SELECT * FROM t",
+        "SAVEPOINT s1",
+        "ROLLBACK TO SAVEPOINT s1")) {
+      assertNull(AgentExecute.validate(statement, provider, true), statement);
     }
+    for (var statement : List.of(
+        "",
+        "   -- only a comment",
+        "INSERT INTO t VALUES (1); DELETE FROM t",
+        "USE other_db",
+        "BEGIN",
+        "START TRANSACTION")) {
+      assertNotNull(AgentExecute.validate(statement, provider, false), statement);
+    }
+    for (var statement : List.of("use `other_db`", "COMMIT", "ROLLBACK")) {
+      assertNotNull(AgentExecute.validate(statement, provider, true), statement);
+    }
+  }
 
-    // MongoDB: single non-use shell statements accepted; empty, multi, use, and syntax refused.
-    assertNull(AgentExecute.validate("db.t.insertOne({ a: 1 })", MONGODB, false));
-    assertNull(AgentExecute.validate("db.t.updateMany({}, { $set: { a: 2 } });", MONGODB, false));
-    assertNull(AgentExecute.validate("db.t.deleteMany({})", MONGODB, false));
-    assertNull(AgentExecute.validate("db.t.createIndex({ a: 1 })", MONGODB, false));
-    assertNull(AgentExecute.validate("db.t.drop()", MONGODB, false));
-    assertNull(AgentExecute.validate("db.t.aggregate([{ $out: 'copy' }])", MONGODB, false));
-    assertNull(AgentExecute.validate("db.runCommand({ ping: 1 })", MONGODB, false));
-    assertNotNull(AgentExecute.validate("", MONGODB, false));
-    assertNotNull(AgentExecute.validate("  // only comment", MONGODB, false));
-    assertNotNull(AgentExecute.validate("use admin", MONGODB, false));
-    assertNotNull(AgentExecute.validate("db.t.insertOne({}); db.t.drop()", MONGODB, false));
-    assertNotNull(AgentExecute.validate("db.t.insertOne({})\ndb.t.drop()", MONGODB, false));
-    assertNotNull(AgentExecute.validate("db.t.insertOne({ broken: })", MONGODB, false));
+  @Test
+  void acceptsSingleMongoDbCommandsWithoutSwitchingDatabase() {
+    for (var statement : List.of(
+        "db.t.insertOne({ a: 1 })",
+        "db.t.updateMany({}, { $set: { a: 2 } });",
+        "db.t.deleteMany({})",
+        "db.t.createIndex({ a: 1 })",
+        "db.t.drop()",
+        "db.t.aggregate([{ $out: 'copy' }])",
+        "db.runCommand({ ping: 1 })")) {
+      assertNull(AgentExecute.validate(statement, MONGODB, false), statement);
+    }
+    for (var statement : List.of(
+        "",
+        "  // only comment",
+        "use admin",
+        "db.t.insertOne({}); db.t.drop()",
+        "db.t.insertOne({})\ndb.t.drop()",
+        "db.t.insertOne({ broken: })")) {
+      assertNotNull(AgentExecute.validate(statement, MONGODB, false), statement);
+    }
+  }
 
-    // MariaDB's SET STATEMENT … FOR runs its body as if sent alone, a USE too.
-    assertNotNull(AgentExecute.validate(
-        "SET STATEMENT max_statement_time=1 FOR USE other_db", MARIADB, false));
-    assertNotNull(AgentExecute.validate(
-        "set statement a=(select 1 for update), b=2 for use other_db", MARIADB, false));
+  @Test
+  void mariaDbChecksTheStatementInsideSetStatementFor() {
+    for (var statement : List.of(
+        "SET STATEMENT max_statement_time=1 FOR USE other_db",
+        "set statement a=(select 1 for update), b=2 for use other_db")) {
+      assertNotNull(AgentExecute.validate(statement, MARIADB, false), statement);
+    }
     assertNull(AgentExecute.validate(
         "SET STATEMENT max_statement_time=1 FOR UPDATE t SET v = 1 WHERE id = 2", MARIADB, true));
     assertNull(
         AgentExecute.validate("SET STATEMENT max_statement_time=1 FOR SELECT 1", MARIADB, false));
+  }
 
-    // PostgreSQL-specific transaction control and transactional DDL.
-    assertNotNull(AgentExecute.validate("END", POSTGRESQL, true));
-    assertNotNull(AgentExecute.validate("ABORT", POSTGRESQL, true));
-    assertNotNull(AgentExecute.validate("PREPARE TRANSACTION 'x'", POSTGRESQL, true));
-    assertNull(AgentExecute.validate("CREATE TABLE t (id int)", POSTGRESQL, true));
-    assertNull(AgentExecute.validate("CALL p()", POSTGRESQL, true));
-
-    // MariaDB and MySQL refusals and implicit commits.
-    for (var provider : List.of(MARIADB, MYSQL)) {
-      assertNotNull(AgentExecute.validate("/*! USE other_db */", provider, false));
-      assertNotNull(AgentExecute.validate("SET autocommit = 1", provider, true));
-      assertNotNull(AgentExecute.validate("XA START 'x'", provider, false));
-      assertNotNull(AgentExecute.validate("CALL p()", provider, false));
-      assertNotNull(AgentExecute.validate("EXECUTE stmt", provider, false));
-      assertNotNull(AgentExecute.validate("LOCK TABLES t WRITE", provider, false));
-      assertNotNull(AgentExecute.validate("UNLOCK TABLES", provider, false));
-      assertNotNull(AgentExecute.validate("UNLOCK TABLES", provider, true));
-
-      // Implicit-commit statements are allowed alone, refused while the transaction holds work.
-      for (var ddl : List.of(
-          "CREATE TABLE t (id int)",
-          "ALTER TABLE t ADD c int",
-          "DROP TABLE t",
-          "TRUNCATE TABLE t",
-          "FLUSH TABLES",
-          "INSTALL PLUGIN p SONAME 'p.so'",
-          "UNINSTALL PLUGIN p",
-          "RESET MASTER",
-          "PURGE BINARY LOGS BEFORE '2026-01-01 00:00:00'",
-          "START REPLICA",
-          "STOP REPLICA",
-          "CHANGE REPLICATION SOURCE TO SOURCE_HOST = 'h'")) {
-        assertNull(AgentExecute.validate(ddl, provider, false), provider + " alone: " + ddl);
-        assertNotNull(AgentExecute.validate(ddl, provider, true), provider + " in tx: " + ddl);
-      }
-
-      // Temporary tables do not commit implicitly.
-      assertNull(AgentExecute.validate("CREATE TEMPORARY TABLE tmp (id int)", provider, true));
-      assertNull(AgentExecute.validate("DROP TEMPORARY TABLE tmp", provider, true));
+  @Test
+  void postgresAllowsTransactionalDdlAndRefusesTransactionAliases() {
+    for (var statement : List.of("END", "ABORT", "PREPARE TRANSACTION 'x'")) {
+      assertNotNull(AgentExecute.validate(statement, POSTGRESQL, true), statement);
     }
+    for (var statement : List.of("CREATE TABLE t (id int)", "CALL p()")) {
+      assertNull(AgentExecute.validate(statement, POSTGRESQL, true), statement);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"MARIADB", "MYSQL"})
+  void rejectsHiddenSessionChangesAndTableLocks(Provider provider) {
+    for (var statement : List.of(
+        "/*! USE other_db */",
+        "XA START 'x'",
+        "CALL p()",
+        "EXECUTE stmt",
+        "LOCK TABLES t WRITE",
+        "UNLOCK TABLES")) {
+      assertNotNull(AgentExecute.validate(statement, provider, false), statement);
+    }
+    for (var statement : List.of("SET autocommit = 1", "UNLOCK TABLES")) {
+      assertNotNull(AgentExecute.validate(statement, provider, true), statement);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"MARIADB", "MYSQL"})
+  void implicitCommitsAreAllowedOnlyWithoutPendingStatements(Provider provider) {
+    // Implicit-commit statements are allowed alone, refused while the transaction holds work.
+    for (var ddl : List.of(
+        "CREATE TABLE t (id int)",
+        "ALTER TABLE t ADD c int",
+        "DROP TABLE t",
+        "TRUNCATE TABLE t",
+        "FLUSH TABLES",
+        "INSTALL PLUGIN p SONAME 'p.so'",
+        "UNINSTALL PLUGIN p",
+        "RESET MASTER",
+        "PURGE BINARY LOGS BEFORE '2026-01-01 00:00:00'",
+        "START REPLICA",
+        "STOP REPLICA",
+        "CHANGE REPLICATION SOURCE TO SOURCE_HOST = 'h'")) {
+      assertNull(AgentExecute.validate(ddl, provider, false), provider + " alone: " + ddl);
+      assertNotNull(AgentExecute.validate(ddl, provider, true), provider + " in tx: " + ddl);
+    }
+
+    // Temporary tables do not commit implicitly.
+    assertNull(AgentExecute.validate("CREATE TEMPORARY TABLE tmp (id int)", provider, true));
+    assertNull(AgentExecute.validate("DROP TEMPORARY TABLE tmp", provider, true));
   }
 
   @Test
@@ -174,6 +209,13 @@ class AgentExecuteTest {
         new AgentExecute.Collector());
     assertEquals(sqlError, step.failure());
     assertTrue(step.connectionLost());
+
+    var read = new AgentQuery.Builder(1)
+        .read(
+            _ -> portion(List.of(sqlError, Failure.connectionLost()), false),
+            () -> Abandoned.NOTHING);
+    assertEquals(sqlError, read.failure());
+    assertTrue(read.connectionLost());
 
     var alone =
         AgentExecute.readAll(_ -> portion(List.of(sqlError), false), new AgentExecute.Collector());

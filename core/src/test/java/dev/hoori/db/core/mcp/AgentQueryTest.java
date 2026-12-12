@@ -44,67 +44,72 @@ class AgentQueryTest {
   @EnumSource(
       value = Provider.class,
       names = {"POSTGRESQL", "MARIADB", "MYSQL"})
-  void validatesPlainReadsAndRefusesEverythingElse(Provider provider) {
-    assertNull(AgentQuery.validate("SELECT 1", provider));
-    assertNull(AgentQuery.validate("SELECT * FROM orders WHERE id = 1;", provider));
-    assertNull(AgentQuery.validate("WITH cte AS (SELECT 1) SELECT * FROM cte", provider));
-    assertNull(AgentQuery.validate("SHOW TABLES", provider));
-    assertNull(AgentQuery.validate("VALUES (1, 2)", provider));
-    assertNull(AgentQuery.validate("TABLE orders", provider));
-
-    assertNotNull(AgentQuery.validate("", provider));
-    assertNotNull(AgentQuery.validate("   -- comment only", provider));
-    assertNotNull(AgentQuery.validate("SELECT 1; SELECT 2", provider));
-    assertNotNull(AgentQuery.validate("USE shop", provider));
-    assertNotNull(AgentQuery.validate("SET work_mem = '1MB'", provider));
-    assertNotNull(AgentQuery.validate("BEGIN", provider));
-    assertNotNull(AgentQuery.validate("COMMIT", provider));
-    assertNotNull(AgentQuery.validate("ROLLBACK", provider));
-    assertNotNull(AgentQuery.validate("INSERT INTO t VALUES (1)", provider));
-    assertNotNull(AgentQuery.validate("UPDATE t SET a = 1", provider));
-    assertNotNull(AgentQuery.validate("DELETE FROM t", provider));
-    assertNotNull(AgentQuery.validate("CREATE TABLE t (id int)", provider));
-    assertNotNull(AgentQuery.validate("SELECT * INTO copy FROM orders", provider));
-    assertNotNull(AgentQuery.validate("EXPLAIN ANALYZE SELECT 1", provider));
-    assertNotNull(AgentQuery.validate("CALL proc()", provider));
-    assertNotNull(
-        AgentQuery.validate("LOAD DATA LOCAL INFILE '/etc/passwd' INTO TABLE t", provider));
+  void acceptsOnlySinglePlainReads(Provider provider) {
+    for (var sql : List.of(
+        "SELECT 1",
+        "SELECT * FROM orders WHERE id = 1;",
+        "WITH cte AS (SELECT 1) SELECT * FROM cte",
+        "SHOW TABLES",
+        "VALUES (1, 2)",
+        "TABLE orders")) {
+      assertNull(AgentQuery.validate(sql, provider), sql);
+    }
+    for (var sql : List.of(
+        "",
+        "   -- comment only",
+        "SELECT 1; SELECT 2",
+        "USE shop",
+        "SET work_mem = '1MB'",
+        "BEGIN",
+        "COMMIT",
+        "ROLLBACK",
+        "INSERT INTO t VALUES (1)",
+        "UPDATE t SET a = 1",
+        "DELETE FROM t",
+        "CREATE TABLE t (id int)",
+        "SELECT * INTO copy FROM orders",
+        "EXPLAIN ANALYZE SELECT 1",
+        "CALL proc()",
+        "LOAD DATA LOCAL INFILE '/etc/passwd' INTO TABLE t")) {
+      assertNotNull(AgentQuery.validate(sql, provider), sql);
+    }
   }
 
   @Test
-  void validatesMongoDbReadOnlyShellStatementsAndRefusesWritesUseAndMulti() {
+  void acceptsOnlySingleReadOnlyShellCommands() {
     var mongo = Provider.MONGODB;
-    assertNull(AgentQuery.validate("db.orders.find({ paid: true }).limit(5)", mongo));
-    assertNull(AgentQuery.validate("db.orders.findOne({ _id: 1 });", mongo));
-    assertNull(AgentQuery.validate(
-        "db.orders.aggregate([{ $match: { paid: true } }, { $count: 'n' }])", mongo));
-    assertNull(AgentQuery.validate("db.orders.countDocuments({})", mongo));
-    assertNull(AgentQuery.validate("db.orders.estimatedDocumentCount()", mongo));
-    assertNull(AgentQuery.validate("db.orders.distinct('customer')", mongo));
-    assertNull(AgentQuery.validate("show dbs", mongo));
-    assertNull(AgentQuery.validate("show collections", mongo));
-    assertNull(AgentQuery.validate("db.getName()", mongo));
-    assertNull(AgentQuery.validate("db.runCommand({ ping: 1 })", mongo));
-    assertNull(AgentQuery.validate("db.runCommand({ explain: { find: 'orders' } })", mongo));
-
-    assertNotNull(AgentQuery.validate("", mongo));
-    assertNotNull(AgentQuery.validate("   // comment only", mongo));
-    assertNotNull(AgentQuery.validate("use admin", mongo));
-    assertNotNull(AgentQuery.validate("db.a.find(); db.b.find()", mongo));
-    assertNotNull(AgentQuery.validate("db.a.find()\ndb.b.find()", mongo));
-    assertNotNull(AgentQuery.validate("db.orders.find({ bad: })", mongo));
-    assertNotNull(AgentQuery.validate("db.orders.insertOne({ a: 1 })", mongo));
-    assertNotNull(AgentQuery.validate("db.orders.updateMany({}, { $set: { a: 1 } })", mongo));
-    assertNotNull(AgentQuery.validate("db.orders.deleteOne({ _id: 1 })", mongo));
-    assertNotNull(AgentQuery.validate("db.orders.drop()", mongo));
-    assertNotNull(AgentQuery.validate("db.orders.aggregate([{ $out: 'copy' }])", mongo));
-    assertNotNull(
-        AgentQuery.validate("db.orders.aggregate([{ $merge: { into: 'copy' } }])", mongo));
-    assertNotNull(
-        AgentQuery.validate("db.runCommand({ createUser: 'a', pwd: 'x', roles: [] })", mongo));
-    assertNotNull(AgentQuery.validate(
-        "db.runCommand({ explain: { delete: 'orders', deletes: [] } })", mongo));
-    assertNotNull(AgentQuery.validate("db.runCommand({ unknownCommand: 1 })", mongo));
+    for (var statement : List.of(
+        "db.orders.find({ paid: true }).limit(5)",
+        "db.orders.findOne({ _id: 1 });",
+        "db.orders.aggregate([{ $match: { paid: true } }, { $count: 'n' }])",
+        "db.orders.countDocuments({})",
+        "db.orders.estimatedDocumentCount()",
+        "db.orders.distinct('customer')",
+        "show dbs",
+        "show collections",
+        "db.getName()",
+        "db.runCommand({ ping: 1 })",
+        "db.runCommand({ explain: { find: 'orders' } })")) {
+      assertNull(AgentQuery.validate(statement, mongo), statement);
+    }
+    for (var statement : List.of(
+        "",
+        "   // comment only",
+        "use admin",
+        "db.a.find(); db.b.find()",
+        "db.a.find()\ndb.b.find()",
+        "db.orders.find({ bad: })",
+        "db.orders.insertOne({ a: 1 })",
+        "db.orders.updateMany({}, { $set: { a: 1 } })",
+        "db.orders.deleteOne({ _id: 1 })",
+        "db.orders.drop()",
+        "db.orders.aggregate([{ $out: 'copy' }])",
+        "db.orders.aggregate([{ $merge: { into: 'copy' } }])",
+        "db.runCommand({ createUser: 'a', pwd: 'x', roles: [] })",
+        "db.runCommand({ explain: { delete: 'orders', deletes: [] } })",
+        "db.runCommand({ unknownCommand: 1 })")) {
+      assertNotNull(AgentQuery.validate(statement, mongo), statement);
+    }
   }
 
   @Test
@@ -246,14 +251,7 @@ class AgentQueryTest {
     while (added < 1_000 && sized.addDocument(Document.of("_id", added, "pad", pad))) {
       added++;
     }
-    assertTrue(added > 50 && added < 100, "expected truncation around ~80 docs, got " + added);
-    var sizedOut = sized.finish(Duration.ofMillis(5), false);
-    assertTrue(sizedOut.truncated());
-    assertEquals(AgentQuery.REASON_RESPONSE_SIZE, sizedOut.truncatedReason());
-    var json = MAPPER.writeValueAsString(sizedOut.json());
-    var text = MAPPER.writeValueAsString(json);
-    int bytes = (json + text).getBytes(StandardCharsets.UTF_8).length;
-    assertTrue(bytes <= AgentQuery.MAX_RESPONSE_BYTES, "response exceeded 256 KiB: " + bytes);
+    assertResponseLimit(sized.finish(Duration.ZERO, false), added);
   }
 
   @Test
@@ -266,33 +264,8 @@ class AgentQueryTest {
   }
 
   @Test
-  void formatsAllValueTypesAndCutsCellsAt1000Chars() {
-    var fields = List.of(
-        new Field("safe_long", "int8", Kind.INTEGER),
-        new Field("unsafe_long", "int8", Kind.INTEGER),
-        new Field("unsafe_big", "bigint unsigned", Kind.INTEGER),
-        new Field("fit_dec", "numeric", Kind.DECIMAL),
-        new Field("exact_dec", "numeric", Kind.DECIMAL),
-        new Field("huge_dec", "numeric", Kind.DECIMAL),
-        new Field("nan_dbl", "float8", Kind.DECIMAL),
-        new Field("flag", "bool", Kind.BOOLEAN),
-        new Field("d", "date", Kind.DATE),
-        new Field("tm", "time", Kind.TIME),
-        new Field("otm", "timetz", Kind.TIME),
-        new Field("dt", "timestamp", Kind.DATE_TIME),
-        new Field("moment", "timestamptz", Kind.DATE_TIME_ZONED),
-        new Field("bin_short", "bytea", Kind.BINARY),
-        new Field("bin_long", "bytea", Kind.BINARY),
-        new Field("long_text", "text", Kind.TEXT),
-        new Field("cut_text", "text", Kind.TEXT),
-        new Field("empty_null", "text", Kind.TEXT));
-
-    byte[] bigBytes = new byte[600];
-    Arrays.fill(bigBytes, (byte) 0xab);
-    String longText = "a".repeat(1_200);
-
-    var builder = new AgentQuery.Builder(100);
-    builder.fields(fields);
+  void preservesExactNumbersAndEncodesDatesAndSpecialValues() {
+    var builder = new AgentQuery.Builder(1);
     assertTrue(builder.addRow(Arrays.asList(
         9_007_199_254_740_991L,
         9_007_199_254_740_992L,
@@ -307,42 +280,42 @@ class AgentQueryTest {
         OffsetTime.of(14, 30, 5, 0, ZoneOffset.UTC),
         LocalDateTime.of(2026, 6, 15, 14, 30, 5),
         OffsetDateTime.of(2026, 6, 15, 14, 30, 5, 0, ZoneOffset.UTC),
-        new Binary(new byte[] {0x01, (byte) 0xff}, 2),
-        new Binary(bigBytes, 600),
-        longText,
-        new Cut("x".repeat(1_024), OptionalLong.of(5000)),
         null)));
 
-    var result = builder.finish(Duration.ofMillis(5), false);
+    var result = builder.finish(Duration.ZERO, false);
+    assertFalse(result.cellsTruncated());
+    var expected = MAPPER.readTree("""
+        [9007199254740991, "9007199254740992", "18446744073709551615",
+         19.99, "12345678901234567890.123456789", "1E+1000000", "NaN", true,
+         "2026-06-15", "14:30:05", "14:30:05Z", "2026-06-15T14:30:05",
+         "2026-06-15T14:30:05+00:00", null]
+        """);
+    assertEquals(
+        expected, MAPPER.readTree(MAPPER.writeValueAsBytes(result.json().at("/rows/0"))));
+  }
+
+  @Test
+  void cutsBinaryAndTextCellsForBothJsonAndGrid() {
+    var bytes = new byte[600];
+    Arrays.fill(bytes, (byte) 0xab);
+    var builder = new AgentQuery.Builder(1);
+    assertTrue(builder.addRow(List.of(
+        new Binary(new byte[] {0x01, (byte) 0xff}, 2),
+        new Binary(bytes, 600),
+        "a".repeat(1_200),
+        new Cut("x".repeat(1_024), OptionalLong.of(5000)))));
+    var result = builder.finish(Duration.ZERO, false);
     assertFalse(result.truncated());
     assertTrue(result.cellsTruncated());
-    var row = result.json().at("/rows/0");
-    assertTrue(row.get(0).isIntegralNumber());
-    assertEquals(9_007_199_254_740_991L, row.get(0).longValue());
-    assertTrue(row.get(1).isString());
-    assertEquals("9007199254740992", row.get(1).stringValue());
-    assertTrue(row.get(2).isString());
-    assertEquals("18446744073709551615", row.get(2).stringValue());
-    assertTrue(row.get(3).isNumber());
-    assertEquals(19.99, row.get(3).doubleValue(), 1e-9);
-    assertTrue(row.get(4).isString());
-    assertEquals("12345678901234567890.123456789", row.get(4).stringValue());
-    assertTrue(row.get(5).isString());
-    assertEquals("1E+1000000", row.get(5).stringValue());
-    assertTrue(row.get(6).isString());
-    assertEquals("NaN", row.get(6).stringValue());
-    assertTrue(row.get(7).isBoolean());
-    assertTrue(row.get(7).booleanValue());
-    assertEquals("2026-06-15", row.get(8).stringValue());
-    assertEquals("14:30:05", row.get(9).stringValue());
-    assertEquals("14:30:05Z", row.get(10).stringValue());
-    assertEquals("2026-06-15T14:30:05", row.get(11).stringValue());
-    assertEquals("2026-06-15T14:30:05+00:00", row.get(12).stringValue());
-    assertEquals("01ff", row.get(13).stringValue());
-    assertEquals("ab".repeat(500) + AgentQuery.TRUNCATED_MARKER, row.get(14).stringValue());
-    assertEquals("a".repeat(1_000) + AgentQuery.TRUNCATED_MARKER, row.get(15).stringValue());
-    assertEquals("x".repeat(1_000) + AgentQuery.TRUNCATED_MARKER, row.get(16).stringValue());
-    assertTrue(row.get(17).isNull());
+    var json = result.json().at("/rows/0");
+    assertEquals("01ff", json.get(0).stringValue());
+    assertEquals("ab".repeat(500) + AgentQuery.TRUNCATED_MARKER, json.get(1).stringValue());
+    assertEquals("a".repeat(1_000) + AgentQuery.TRUNCATED_MARKER, json.get(2).stringValue());
+    assertEquals("x".repeat(1_000) + AgentQuery.TRUNCATED_MARKER, json.get(3).stringValue());
+    var grid = result.rows().getFirst();
+    assertEquals(new Binary(Arrays.copyOf(bytes, 500), 600), grid.get(1));
+    assertEquals(json.get(2).stringValue(), grid.get(2));
+    assertEquals(json.get(3).stringValue(), grid.get(3));
   }
 
   @Test
@@ -374,16 +347,19 @@ class AgentQueryTest {
     while (added < 1_000 && builder.addRow(List.of((long) added, "row-" + added, chunk))) {
       added++;
     }
-    // A third of 256 KiB, as the result goes out as JSON and again as escaped text.
-    assertTrue(added > 50 && added < 100, "expected truncation around ~85 rows, got " + added);
-    var result = builder.finish(Duration.ofMillis(10), false);
-    assertTrue(result.truncated());
-    assertEquals(AgentQuery.REASON_RESPONSE_SIZE, result.truncatedReason());
-    assertEquals(added, result.rows().size());
+    var result = builder.finish(Duration.ZERO, false);
+    assertResponseLimit(result, added);
     assertEquals(3, result.json().at("/columns").size());
     assertEquals("id", result.json().at("/columns/0/name").stringValue());
     assertEquals("id", result.json().at("/columns/1/name").stringValue());
-    // As the tool's result carries it: the JSON once, and once more as a JSON string.
+  }
+
+  private static void assertResponseLimit(AgentQuery.Outcome.Rows result, int added) {
+    assertTrue(result.truncated());
+    assertEquals(AgentQuery.REASON_RESPONSE_SIZE, result.truncatedReason());
+    assertEquals(added, result.rows().size());
+    assertTrue(added > 50 && added < 100, "expected about 80 one-kilobyte rows, got " + added);
+    // Each response contains JSON and its escaped text.
     var json = MAPPER.writeValueAsString(result.json());
     var text = MAPPER.writeValueAsString(json);
     int bytes = (json + text).getBytes(StandardCharsets.UTF_8).length;
