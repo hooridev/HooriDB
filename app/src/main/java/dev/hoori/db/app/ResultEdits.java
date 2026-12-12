@@ -878,104 +878,7 @@ final class ResultEdits {
   /** Whether any cell, new row, or deleted row in the current selection has a pending change. */
   static boolean hasSelectedChanges(Target t) {
     var changes = t.edits().changes;
-    if (changes == null) {
-      return false;
-    }
-    // Asked at each build, where there are changes: a small selection is looked up cell by cell, a
-    // large one by the changes.
-    int gridCount = changes.rowCount();
-    int colCount = t.fields().size();
-    var layout = t.layout();
-    var selection = t.selection();
-    var ranges = selection.ranges();
-    if (ranges.isEmpty()) {
-      return changed(
-          changes, selection.row(), layout.column(selection.column()), gridCount, colCount);
-    }
-    // A whole row or column reaches to the end, which the grid's bounds cut.
-    int lastRow = gridCount - 1;
-    int lastColumn = layout.shownCount() - 1;
-    long area = 0;
-    for (var range : ranges) {
-      long rows = Math.max(0, Math.min(range.bottom(), lastRow) - range.top() + 1);
-      long columns = Math.max(0, Math.min(range.right(), lastColumn) - range.left() + 1);
-      area += rows * columns;
-    }
-    // shortcut: a large selection walks every staged change at each build; ask the kit once it
-    // can say whether a selection holds one (rethinkj/ui#514).
-    if (area > SCAN) {
-      var rows = new ArrayList<DataGrid.Range>();
-      return !selectedChanges(t, rows, true).isEmpty() || !rows.isEmpty();
-    }
-    for (var range : ranges) {
-      for (int r = range.top(); r <= Math.min(range.bottom(), lastRow); r++) {
-        for (int c = range.left(); c <= Math.min(range.right(), lastColumn); c++) {
-          if (selection.contains(r, c)
-              && changed(changes, r, layout.column(c), gridCount, colCount)) {
-            return true;
-          }
-        }
-      }
-    }
-    return false;
-  }
-
-  private static final long SCAN = 10_000;
-
-  private static boolean changed(
-      GridChanges changes, int row, int column, int gridCount, int colCount) {
-    return row >= 0
-        && row < gridCount
-        && column >= 0
-        && column < colCount
-        && changes.cellStatus(row, column) != DataGrid.Status.UNCHANGED;
-  }
-
-  private static boolean rowHasSelection(DataGrid.Selection selection, int gridRow, int colCount) {
-    var ranges = selection.ranges();
-    if (ranges.isEmpty()) {
-      return selection.row() == gridRow && selection.column() >= 0 && selection.column() < colCount;
-    }
-    for (var range : ranges) {
-      if (gridRow >= range.top() && gridRow <= range.bottom() && range.left() < colCount) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  // The changed cells in the selection, as grid row, column and position, and into rows the new or
-  // deleted rows it touches; from the changes, which are few beside a large selection. With any,
-  // only until the first.
-  private static List<int[]> selectedChanges(Target t, List<DataGrid.Range> rows, boolean any) {
-    var cells = new ArrayList<int[]>();
-    var changes = t.edits().changes;
-    var layout = t.layout();
-    var selection = t.selection();
-    var ranges = selection.ranges();
-    int columns = layout.shownCount();
-    for (var change : changes.changes()) {
-      int gridRow = changes.rowOf(change.key());
-      if (gridRow >= 0 && change.kind() != GridChanges.Kind.UPDATE) {
-        if (rowHasSelection(selection, gridRow, columns)) {
-          rows.add(new DataGrid.Range(gridRow, 0, gridRow, DataGrid.Range.ALL));
-        }
-      } else if (gridRow >= 0 && t.rowLoaded((int) change.key())) {
-        for (int c : change.values().keySet()) {
-          int at = layout.place(c); // -1 where its column is hidden, which no selection holds
-          boolean selected = ranges.isEmpty()
-              ? gridRow == selection.row() && at >= 0 && at == selection.column()
-              : at >= 0 && selection.contains(gridRow, at);
-          if (selected) {
-            cells.add(new int[] {gridRow, c, (int) change.key()});
-          }
-        }
-      }
-      if (any && (!cells.isEmpty() || !rows.isEmpty())) {
-        return cells;
-      }
-    }
-    return cells;
+    return changes != null && t.layout().hasChanges(changes, t.selection());
   }
 
   /** Reverts changed cells, unmarks deleted rows, and removes new rows in the current selection. */
@@ -985,23 +888,53 @@ final class ResultEdits {
       return;
     }
     t.selection().cancelEdit();
-    var rowRanges = new ArrayList<DataGrid.Range>();
-    var reverts = new ArrayList<DataGrid.CellValue>();
-    for (var at : selectedChanges(t, rowRanges, false)) {
-      reverts.add(new DataGrid.CellValue(
-          at[0], at[1], Cells.cell(t.rowAt(at[2]).get(at[1]), Cells.Moments.of(s))));
+    var selected = t.layout().selected(t.selection());
+    var rows = new ArrayList<DataGrid.Range>();
+    var cells = new ArrayList<DataGrid.CellValue>();
+    var moments = Cells.Moments.of(s);
+    for (var change : edits.changes.changes()) {
+      int row = edits.changes.rowOf(change.key());
+      if (row < 0) {
+        continue;
+      }
+      if (change.kind() == GridChanges.Kind.UPDATE) {
+        originals(t, change, row, selected, moments, cells);
+      } else if (selected.stream().anyMatch(r -> r.top() <= row && row <= r.bottom())) {
+        rows.add(new DataGrid.Range(row, 0, row, DataGrid.Range.ALL));
+      }
     }
-    // Revert cell edits before removing new rows so grid row indices stay valid for both steps.
-    if (!reverts.isEmpty()) {
-      edits.changes.set(reverts);
+    // A row revert removes an insert or unmarks a delete with its previous edits intact.
+    // Restore only updated cells first, while their grid row numbers are still valid.
+    if (!cells.isEmpty()) {
+      edits.changes.set(cells);
     }
-    if (!rowRanges.isEmpty()) {
-      edits.changes.delete(rowRanges);
+    if (!rows.isEmpty()) {
+      edits.changes.delete(rows);
     }
-    if (!reverts.isEmpty() || !rowRanges.isEmpty()) {
+    if (!cells.isEmpty() || !rows.isEmpty()) {
       t.afterChange();
       if (edits.changes.isEmpty()) {
         edits.writeProblem = null;
+      }
+    }
+  }
+
+  private static void originals(
+      Target t,
+      GridChanges.Change change,
+      int row,
+      List<DataGrid.Range> selected,
+      Cells.Moments moments,
+      List<DataGrid.CellValue> cells) {
+    int position = (int) change.key();
+    if (!t.rowLoaded(position)) {
+      return;
+    }
+    for (int col : change.values().keySet()) {
+      int at = t.layout().place(col);
+      if (at >= 0 && selected.stream().anyMatch(r -> r.contains(row, at))) {
+        var original = Cells.cell(t.rowAt(position).get(col), moments);
+        cells.add(new DataGrid.CellValue(row, col, original));
       }
     }
   }
