@@ -36,7 +36,6 @@ import dev.hoori.db.core.definition.TableDefinition;
 import dev.hoori.db.core.definition.TableDefinition.Field;
 import dev.hoori.db.core.query.QueryException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -48,7 +47,7 @@ final class TableDialog {
   final UUID id;
   private final ConnectionProfile profile;
   private final Table table;
-  private final CatalogTree.Session session;
+  private final Live.Session session;
   private final List<Draft> columns = new ArrayList<>();
   private TableDefinition definition;
   private int selected;
@@ -61,7 +60,7 @@ final class TableDialog {
   private Lane.Stoppable running;
   private Runnable discard;
 
-  private TableDialog(ConnectionProfile profile, Table table, CatalogTree.Session session) {
+  private TableDialog(ConnectionProfile profile, Table table, Live.Session session) {
     this.profile = profile;
     id = profile.id();
     this.table = table;
@@ -261,8 +260,7 @@ final class TableDialog {
     if (running != null) running.stop();
     s.guard.drop(this);
     s.dialogs.table = null;
-    Teller.close(s, session.lane(), id, session.password(), "the table editor's session", false);
-    Arrays.fill(session.password(), '\0');
+    session.close(s, "the table editor's session", false);
   }
 
   El view(State s) {

@@ -3,7 +3,6 @@ package dev.hoori.db.app;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.query.QueryException;
-import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -18,7 +17,7 @@ abstract sealed class BrowsingTab implements Tab
   final UUID id;
   private final String databaseName;
   private final String description;
-  private CatalogTree.Session session;
+  private Live.Session session;
   private boolean closed;
   private Lane.Asked asked;
 
@@ -80,7 +79,7 @@ abstract sealed class BrowsingTab implements Tab
 
   /** The current lane, without opening a new session for cleanup. */
   final Optional<Lane> currentLane() {
-    return Optional.ofNullable(session).map(CatalogTree.Session::lane);
+    return Optional.ofNullable(session).map(Live.Session::lane);
   }
 
   /** Reuse a healthy session, or open one once Workspace has connected. */
@@ -110,9 +109,7 @@ abstract sealed class BrowsingTab implements Tab
 
   private void release() {
     if (session != null) {
-      var password = session.password();
-      state.close(session.lane(), id, password, description);
-      Arrays.fill(password, '\0');
+      session.close(state, description, true);
       session = null;
     }
   }

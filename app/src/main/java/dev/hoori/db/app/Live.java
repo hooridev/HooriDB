@@ -92,6 +92,46 @@ final class Live {
     return copy;
   }
 
+  /** An independent connection opened from a live profile, with its own password copy. */
+  static final class Session {
+    private final UUID connectionId;
+    private final Lane lane;
+    private final LoadedDriver driver;
+    private final char[] password;
+
+    Session(Live live, Lane lane) {
+      connectionId = live.id();
+      this.lane = lane;
+      driver = live.driver;
+      password = live.password.clone();
+    }
+
+    Lane lane() {
+      return lane;
+    }
+
+    LoadedDriver driver() {
+      return driver;
+    }
+
+    char[] password() {
+      return password;
+    }
+
+    /** The closing notice has its own copy. A detached agent may have no app to notify. */
+    void close(State state, String description, boolean plain) {
+      try {
+        if (state == null) {
+          lane.close();
+        } else {
+          Teller.close(state, lane, connectionId, password, description, plain);
+        }
+      } finally {
+        Arrays.fill(password, '\0');
+      }
+    }
+  }
+
   /** Where a connection the user opened is. */
   sealed interface Phase {}
 

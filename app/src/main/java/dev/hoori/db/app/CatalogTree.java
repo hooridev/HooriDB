@@ -42,7 +42,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -1130,37 +1129,11 @@ final class CatalogTree {
   }
 
   /**
-   * A console's session: its own connection, the driver it uses, and a copy of the password, which
-   * it wipes.
-   */
-  record Session(Lane lane, LoadedDriver driver, char[] password) {
-
-    // The password's content counts, as for any record; it never shows.
-    @Override
-    public boolean equals(Object o) {
-      return o instanceof Session(var l, var d, var p)
-          && Objects.equals(lane, l)
-          && Objects.equals(driver, d)
-          && Arrays.equals(password, p);
-    }
-
-    @Override
-    public int hashCode() {
-      return Objects.hash(lane, driver, Arrays.hashCode(password));
-    }
-
-    @Override
-    public String toString() {
-      return "Session[lane=" + lane + ", driver=" + driver + "]";
-    }
-  }
-
-  /**
    * Opens a connection of the console's own to the database, with the password and driver the
    * tree's connection got; null while that is not connected. It is no lane of the tree's: what
    * runs on it never holds up the tree or a table tab.
    */
-  Session session(State s, UUID id, String database) {
+  Live.Session session(State s, UUID id, String database) {
     return session(s, id, database, false);
   }
 
@@ -1169,7 +1142,7 @@ final class CatalogTree {
    * only reads, such as a search or an export: what it runs cannot change the server's data, as a
    * view whose functions write.
    */
-  Session browsingSession(State s, UUID id, String database) {
+  Live.Session browsingSession(State s, UUID id, String database) {
     return session(s, id, database, true);
   }
 
@@ -1177,7 +1150,7 @@ final class CatalogTree {
    * As {@link #session(State, UUID, String)}, read-only at the server where {@code readOnly}, as
    * the tree's own are on a server of SQL, for a session that only reads.
    */
-  Session session(State s, UUID id, String database, boolean readOnly) {
+  Live.Session session(State s, UUID id, String database, boolean readOnly) {
     return openSession(s, id, database, readOnly, false);
   }
 
@@ -1185,18 +1158,18 @@ final class CatalogTree {
    * Opens a session of an AI agent's own to the database, read-only at the server where {@code
    * readOnly} and with the driver's local-file loading disabled.
    */
-  Session agentSession(State s, UUID id, String database, boolean readOnly) {
+  Live.Session agentSession(State s, UUID id, String database, boolean readOnly) {
     return openSession(s, id, database, readOnly, true);
   }
 
-  private Session openSession(
+  private Live.Session openSession(
       State s, UUID id, String database, boolean readOnly, boolean forAgent) {
     var live = lives.get(id);
     if (live == null || !(live.phase instanceof Live.Connected)) {
       return null;
     }
     // A console finds a lost connection in what its statements give, not through the tree.
-    var lane = new Lane(e -> {});
+    var lane = new Lane(_ -> {});
     var profile = database.isEmpty() ? live.profile : live.profile.withDatabase(database);
     if (readOnly) {
       // Agent read lanes are read-only on document servers too, so Commands.reads gates them.
@@ -1207,7 +1180,7 @@ final class CatalogTree {
     } else {
       lane.open(servers, profile, live.password, live.driver, s.settings.connectTimeout());
     }
-    return new Session(lane, live.driver, live.password.clone());
+    return new Live.Session(live, lane);
   }
 
   /** The schemas of the connection's database as the tree read them, or none where it has not. */

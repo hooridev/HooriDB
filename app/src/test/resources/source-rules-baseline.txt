@@ -50,7 +50,6 @@ S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Nulla
 S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Probe
 S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses QueryDialog
 S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Servers
-S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Session
 S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses State
 S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses SyncTab
 S6539 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree uses Tab
@@ -122,7 +121,6 @@ S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses ViewTab
 S6916 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.cancel
 S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.auxiliary
 S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.fill
-S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.openSession
 S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.password
 S7467 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.giveUp
 S7467 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.want

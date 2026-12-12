@@ -3,7 +3,6 @@ package dev.hoori.db.app;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.mcp.AgentQuery;
 import java.time.Duration;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -32,7 +31,7 @@ final class AgentQueries {
    */
   static Running run(
       State s,
-      Map<LaneKey, CatalogTree.Session> readLanes,
+      Map<LaneKey, Live.Session> readLanes,
       UUID connectionId,
       String requestedDatabase,
       AgentStatement statement,
@@ -88,15 +87,15 @@ final class AgentQueries {
     return profileDb == null || profileDb.isEmpty() ? null : profileDb;
   }
 
-  private static CatalogTree.Session acquireLane(
-      State s, Map<LaneKey, CatalogTree.Session> readLanes, LaneKey key, String openDb) {
+  private static Live.Session acquireLane(
+      State s, Map<LaneKey, Live.Session> readLanes, LaneKey key, String openDb) {
     var existing = readLanes.get(key);
     if (existing != null && !existing.lane().broken()) {
       return existing;
     }
     if (existing != null) {
       readLanes.remove(key);
-      closeSession(s, key.connectionId(), existing);
+      existing.close(s, SESSION_NAME, true);
     }
     var fresh = s.catalog.agentSession(s, key.connectionId(), openDb, true);
     if (fresh != null) {
@@ -107,7 +106,7 @@ final class AgentQueries {
 
   private static void onOutcome(
       State s,
-      Map<LaneKey, CatalogTree.Session> readLanes,
+      Map<LaneKey, Live.Session> readLanes,
       LaneKey key,
       Live live,
       AgentQuery.Outcome outcome,
@@ -140,7 +139,7 @@ final class AgentQueries {
 
   private static void onError(
       State s,
-      Map<LaneKey, CatalogTree.Session> readLanes,
+      Map<LaneKey, Live.Session> readLanes,
       LaneKey key,
       Live live,
       Exception error,
@@ -152,16 +151,15 @@ final class AgentQueries {
   }
 
   /** Closes and removes one read lane (e.g. after a failed rollback or lost connection). */
-  static void closeLane(State s, Map<LaneKey, CatalogTree.Session> readLanes, LaneKey key) {
+  static void closeLane(State s, Map<LaneKey, Live.Session> readLanes, LaneKey key) {
     var removed = readLanes.remove(key);
     if (removed != null) {
-      closeSession(s, key.connectionId(), removed);
+      removed.close(s, SESSION_NAME, true);
     }
   }
 
   /** Closes and removes every read lane of one connection in a session (on revoke/disconnect). */
-  static void closeForConnection(
-      State s, Map<LaneKey, CatalogTree.Session> readLanes, UUID connectionId) {
+  static void closeForConnection(State s, Map<LaneKey, Live.Session> readLanes, UUID connectionId) {
     var keys = readLanes.keySet().stream()
         .filter(k -> connectionId.equals(k.connectionId()))
         .toList();
@@ -171,20 +169,9 @@ final class AgentQueries {
   }
 
   /** Closes and removes every read lane of a session (on session end, server off, or Exit). */
-  static void closeAll(State s, Map<LaneKey, CatalogTree.Session> readLanes) {
-    var entries = List.copyOf(readLanes.entrySet());
+  static void closeAll(State s, Map<LaneKey, Live.Session> readLanes) {
+    var sessions = List.copyOf(readLanes.values());
     readLanes.clear();
-    for (var entry : entries) {
-      closeSession(s, entry.getKey().connectionId(), entry.getValue());
-    }
-  }
-
-  private static void closeSession(State s, UUID connectionId, CatalogTree.Session session) {
-    if (s != null) {
-      s.close(session.lane(), connectionId, session.password(), SESSION_NAME);
-    } else {
-      session.lane().close();
-    }
-    Arrays.fill(session.password(), '\0');
+    sessions.forEach(session -> session.close(s, SESSION_NAME, true));
   }
 }
