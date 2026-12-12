@@ -67,7 +67,7 @@ public final class Journal {
       Function<? super T, Outcome> outcome,
       Call<T, E> call)
       throws E {
-    return sql(provider, purpose, sql, purpose == Purpose.CHANGES, outcome, call);
+    return sql(provider, purpose, sql, false, outcome, call);
   }
 
   /**
@@ -163,7 +163,7 @@ public final class Journal {
     if (!RECORDER.isBound()) {
       return call.call();
     }
-    return send(purpose, null, () -> new Shown(called, null), value -> Outcome.DONE, call);
+    return send(purpose, null, () -> new Shown(called, null), _ -> Outcome.DONE, call);
   }
 
   /**
@@ -176,7 +176,7 @@ public final class Journal {
       return call.call();
     }
     return send(
-        purpose, null, () -> new Shown(called, Outcome.ROW_WITHHELD), value -> Outcome.DONE, call);
+        purpose, null, () -> new Shown(called, Outcome.ROW_WITHHELD), _ -> Outcome.DONE, call);
   }
 
   // Whether a failure of what is sent for the purpose may quote the row it writes.
@@ -208,16 +208,16 @@ public final class Journal {
     try {
       value = call.call();
     } catch (Exception e) {
-      record(recorder, new Entry(at, started, purpose, database, text), Outcome.of(e));
+      publish(recorder, new Entry(at, started, purpose, database, text), Outcome.of(e));
       throw e;
     }
     Outcome ended;
     try {
       ended = outcome.apply(value);
-    } catch (RuntimeException e) {
+    } catch (RuntimeException _) {
       ended = Outcome.DONE; // what it gave says nothing more
     }
-    record(recorder, new Entry(at, started, purpose, database, text), ended);
+    publish(recorder, new Entry(at, started, purpose, database, text), ended);
     return value;
   }
 
@@ -232,7 +232,7 @@ public final class Journal {
   // A recorder that fails loses its entry, never the call's result. A failure of what carried a
   // secret may repeat it, as a syntax error quotes where it is, and one of a change may quote the
   // row, as a failed CHECK does: its message is withheld.
-  private static void record(Recorder recorder, Entry entry, Outcome outcome) {
+  private static void publish(Recorder recorder, Entry entry, Outcome outcome) {
     var took = Duration.ofNanos(System.nanoTime() - entry.started());
     try {
       if (!recorder.taking()) {
@@ -244,7 +244,7 @@ public final class Journal {
           : outcome;
       recorder.sent(
           new Sent(entry.at(), entry.purpose(), entry.database(), shown.text(), took, ended));
-    } catch (RuntimeException e) {
+    } catch (RuntimeException _) {
       // Dropped: the log is for looking at, and the call went through.
     }
   }

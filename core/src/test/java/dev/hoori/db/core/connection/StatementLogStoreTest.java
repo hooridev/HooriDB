@@ -2,6 +2,7 @@ package dev.hoori.db.core.connection;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -44,21 +45,22 @@ class StatementLogStoreTest {
   }
 
   @Test
-  void entriesComeBackAsTheyWereAppendedTheOldestFirst() throws Exception {
+  void recentSelectsTheLastEntriesAndOrdersThemBySendTime() throws Exception {
     var store = new StatementLogStore(folder);
     assertEquals(List.of(), store.recent(10));
     var first = List.of(
         entry(0, new Outcome.Rows(100, true)),
         entry(1, new Outcome.Changed(3)),
-        entry(2, Outcome.DONE));
+        entry(4, Outcome.DONE));
     var second =
-        List.of(entry(3, new Outcome.Failed("no such table")), entry(4, new Outcome.Cancelled()));
+        List.of(entry(2, new Outcome.Failed("no such table")), entry(3, new Outcome.Cancelled()));
     store.append(first);
     store.append(second);
-    var all = new ArrayList<>(first);
-    all.addAll(second);
-    assertEquals(all, store.recent(10));
-    assertEquals(all.subList(3, 5), store.recent(2));
+    assertEquals(
+        List.of(
+            first.getFirst(), first.get(1), second.getFirst(), second.getLast(), first.getLast()),
+        store.recent(10));
+    assertEquals(second, store.recent(2));
     assertEquals(
         5, Files.readAllLines(folder.resolve(StatementLogStore.FILE)).size(), "one line each");
   }
@@ -179,11 +181,27 @@ class StatementLogStoreTest {
   }
 
   @Test
-  void entriesComeBackInTheOrderTheyWereSent() throws Exception {
+  void aFailedRotationReportsOnlyTheFullyWrittenPrefix() throws Exception {
     var store = new StatementLogStore(folder);
-    store.append(List.of(entry(2, Outcome.DONE)));
-    store.append(List.of(entry(1, Outcome.DONE)));
-    assertEquals(List.of(entry(1, Outcome.DONE), entry(2, Outcome.DONE)), store.recent(10));
+    var sent = entry(0, Outcome.DONE).sent();
+    var large = new Logged(
+        ONE,
+        new Sent(
+            sent.at(),
+            sent.purpose(),
+            null,
+            "x".repeat((int) (StatementLogStore.LIMIT / 2)),
+            sent.took(),
+            sent.outcome()));
+    // A nonempty directory cannot be replaced by the rotated file.
+    var obstacle = Files.createDirectory(folder.resolve(StatementLogStore.OLDER));
+    Files.writeString(obstacle.resolve("keep"), "occupied");
+    var batch = List.of(large, large, entry(1, Outcome.DONE));
+    var failure = assertThrows(StatementLogStore.Unwritten.class, () -> store.append(batch));
+    assertEquals(1, failure.written());
+    Files.move(obstacle, folder.resolve("aside"));
+    store.append(batch.subList(failure.written(), batch.size()));
+    assertEquals(batch, store.recent(10));
   }
 
   @Test

@@ -1,37 +1,22 @@
 package dev.hoori.db.core.connection;
 
 import dev.hoori.db.core.log.Logged;
-import dev.hoori.db.core.log.Outcome;
-import dev.hoori.db.core.log.Purpose;
-import dev.hoori.db.core.log.Sent;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.Serial;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectWriter;
-import tools.jackson.databind.SerializationFeature;
-import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The statement log, of every connection, in {@value #FILE} in a folder beside the profiles: what
@@ -57,13 +42,13 @@ public final class StatementLogStore {
   private static final int VERSION = 1;
 
   private final Path folder;
-  private final JsonFile file; // for its readers and its messages
-  private final JsonFile settings;
+  private final JsonFile logFile; // for its readers and its messages
+  private final JsonFile settingsFile;
 
   public StatementLogStore(Path folder) {
     this.folder = folder;
-    this.file = new JsonFile(folder, FILE, "statement log", LIMIT);
-    this.settings = new JsonFile(folder, SETTINGS, "statement log's settings", 1L << 20);
+    this.logFile = new JsonFile(folder, FILE, "statement log", LIMIT);
+    this.settingsFile = new JsonFile(folder, SETTINGS, "statement log's settings", 1L << 20);
   }
 
   /**
@@ -78,38 +63,42 @@ public final class StatementLogStore {
   public synchronized void append(List<Logged> entries) throws Unwritten {
     int written = 0;
     long total = 0;
-    var path = file.file;
-    byte[] line = entries.isEmpty() ? null : line(entries.getFirst());
+    byte[] line = entries.isEmpty() ? null : StatementLogLines.encode(entries.getFirst());
     try {
       Files.createDirectories(folder);
-      int next = 0;
       while (line != null) {
-        ownerOnly(path);
-        long size = Files.exists(path) ? Files.size(path) : 0;
-        // A line cut short, as by a crash, ends before the new ones, which it would spoil.
-        boolean cut = cutShort(path);
-        if (size > 0 && size + (cut ? 1 : 0) + line.length > LIMIT) {
-          Files.move(path, folder.resolve(OLDER), StandardCopyOption.REPLACE_EXISTING);
-          size = 0;
-          cut = false;
-        }
-        long room = LIMIT - size - (cut ? 1 : 0);
+        var space = spaceFor(line.length);
         var chunk = new ByteArrayOutputStream();
-        int count = 0;
+        int next = written;
         do {
           chunk.writeBytes(line);
-          total += line.length;
-          count++;
           next++;
-          line = next < entries.size() ? line(entries.get(next)) : null;
-        } while (line != null && chunk.size() + line.length <= room);
-        write(path, chunk.toByteArray(), cut);
-        written += count;
+          line = next < entries.size() ? StatementLogLines.encode(entries.get(next)) : null;
+        } while (line != null && chunk.size() + line.length <= space.available());
+        total += chunk.size();
+        write(logFile.file, chunk.toByteArray(), space.cut());
+        written = next;
       }
     } catch (IOException e) {
       throw new Unwritten(
-          file.failed("save", e, total + (line == null ? 0 : line.length)), written);
+          logFile.failed("save", e, total + (line == null ? 0 : line.length)), written);
     }
+  }
+
+  private record Space(long available, boolean cut) {}
+
+  // A partial last line needs a separator. Account for it before deciding whether to rotate.
+  private Space spaceFor(int length) throws IOException {
+    var path = logFile.file;
+    ownerOnly(path);
+    long size = Files.exists(path) ? Files.size(path) : 0;
+    boolean cut = size > 0 && cutShort(path);
+    long available = LIMIT - size - (cut ? 1 : 0);
+    if (size > 0 && length > available) {
+      Files.move(path, folder.resolve(OLDER), StandardCopyOption.REPLACE_EXISTING);
+      return new Space(LIMIT, false);
+    }
+    return new Space(available, cut);
   }
 
   /** The entries an {@link #append} wrote before it failed, the first ones of those it was given. */
@@ -132,27 +121,6 @@ public final class StatementLogStore {
 
   /** What an entry's text becomes where it alone would take a file past the limit. */
   public static final String TOO_LONG = "/* Not kept: longer than the statement log keeps. */";
-
-  // The entry's line, with its line break; without its text, or its message, where it is too long.
-  private static byte[] line(Logged entry) {
-    var line = encoded(entry);
-    if (line.length <= LIMIT) {
-      return line;
-    }
-    var sent = entry.sent();
-    var outcome =
-        sent.outcome() instanceof Outcome.Failed ? new Outcome.Failed(TOO_LONG) : sent.outcome();
-    return encoded(new Logged(
-        entry.connection(),
-        new Sent(sent.at(), sent.purpose(), sent.database(), TOO_LONG, sent.took(), outcome)));
-  }
-
-  private static byte[] encoded(Logged entry) {
-    var json = Lines.LINE.writeValueAsBytes(node(entry));
-    var line = Arrays.copyOf(json, json.length + 1);
-    line[json.length] = '\n';
-    return line;
-  }
 
   // Makes the file, where it is there, its owner's alone: the permissions of a new one are given as
   // it is made, and one restored from elsewhere may be wider.
@@ -189,7 +157,7 @@ public final class StatementLogStore {
       var last = ByteBuffer.allocate(1);
       channel.read(last, size - 1);
       return last.get(0) != '\n';
-    } catch (NoSuchFileException none) {
+    } catch (NoSuchFileException _) {
       return false;
     }
   }
@@ -207,27 +175,12 @@ public final class StatementLogStore {
       if (last.size() >= most) {
         break;
       }
-      byte[] bytes;
       try {
-        bytes = tail(folder.resolve(name));
-      } catch (NoSuchFileException none) {
-        continue;
+        StatementLogLines.readBackwards(logFile, tail(folder.resolve(name)), last, most);
+      } catch (NoSuchFileException _) {
+        // The current file and its predecessor are both optional.
       } catch (IOException e) {
-        throw file.failed("read", e, 0);
-      }
-      // Line by line from the end, each decoded alone, so that one cut short in a character
-      // spoils itself only.
-      int end = bytes.length;
-      while (end > 0 && last.size() < most) {
-        int start = end;
-        while (start > 0 && bytes[start - 1] != '\n') {
-          start--;
-        }
-        var entry = parse(decoded(bytes, start, end));
-        if (entry != null) {
-          last.add(entry);
-        }
-        end = start - 1;
+        throw logFile.failed("read", e, 0);
       }
     }
     // Written in batches as they ended, which may not be the order they were sent in.
@@ -257,27 +210,13 @@ public final class StatementLogStore {
     }
   }
 
-  // The line's text, or null where it is not UTF-8.
-  private static String decoded(byte[] bytes, int from, int to) {
-    try {
-      return StandardCharsets.UTF_8
-          .newDecoder()
-          .onMalformedInput(CodingErrorAction.REPORT)
-          .onUnmappableCharacter(CodingErrorAction.REPORT)
-          .decode(ByteBuffer.wrap(bytes, from, to - from))
-          .toString();
-    } catch (CharacterCodingException e) {
-      return null;
-    }
-  }
-
   /** Deletes the log, both files. */
   public synchronized void clear() throws IOException {
     try {
       Files.deleteIfExists(folder.resolve(OLDER));
-      Files.deleteIfExists(file.file);
+      Files.deleteIfExists(logFile.file);
     } catch (IOException e) {
-      throw file.failed("delete", e, 0);
+      throw logFile.failed("delete", e, 0);
     }
   }
 
@@ -287,92 +226,17 @@ public final class StatementLogStore {
    */
   public synchronized boolean enabled() throws IOException {
     try {
-      var on = settings.load(
-          bytes -> settings.bool(settings.root(bytes, VERSION), "the file", "enabled"));
+      var on = settingsFile.load(
+          bytes -> settingsFile.bool(settingsFile.root(bytes, VERSION), "the file", "enabled"));
       return on == null || on;
-    } catch (WorkspaceStore.UnreadableException unreadable) {
+    } catch (WorkspaceStore.UnreadableException _) {
       return true;
     }
   }
 
   /** Keeps whether logging is on. */
   public synchronized void enable(boolean on) throws IOException {
-    var root = JsonFile.Json.MAPPER.createObjectNode().put("version", VERSION).put("enabled", on);
-    settings.save(JsonFile.bytes(root), bytes -> settings.root(bytes, VERSION));
-  }
-
-  // One line each, without the indentation of the other files; made with the first line, off the
-  // thread that makes the store, as the mapper takes a while.
-  private static final class Lines {
-    static final ObjectWriter LINE =
-        JsonFile.Json.MAPPER.writer().without(SerializationFeature.INDENT_OUTPUT);
-  }
-
-  // The names in the file, spelled out so that renaming a record cannot change it.
-  private static ObjectNode node(Logged entry) {
-    var sent = entry.sent();
-    var node = JsonFile.Json.MAPPER
-        .createObjectNode()
-        .put("connection", entry.connection().toString())
-        .put("at", sent.at().toString())
-        .put("purpose", sent.purpose().name().toLowerCase(Locale.ROOT))
-        .put("text", sent.text())
-        .put("took", sent.took().toString());
-    if (sent.database() != null) {
-      node.put("database", sent.database());
-    }
-    switch (sent.outcome()) {
-      case Outcome.Rows r ->
-        node.put("outcome", "rows").put("count", Math.max(0, r.count())).put("more", r.more());
-      case Outcome.Changed c -> node.put("outcome", "changed").put("count", Math.max(0, c.count()));
-      case Outcome.Done d -> node.put("outcome", "done");
-      case Outcome.Failed f -> node.put("outcome", "failed").put("message", f.message());
-      case Outcome.Cancelled c -> node.put("outcome", "cancelled");
-    }
-    return node;
-  }
-
-  // The entry of a line, or null where it cannot be understood.
-  private Logged parse(String line) {
-    if (line == null || line.isBlank()) {
-      return null;
-    }
-    try {
-      var node = JsonFile.Json.MAPPER.readTree(line);
-      if (!node.isObject()) {
-        return null;
-      }
-      var where = "an entry";
-      var database = node.has("database") ? file.text(node, where, "database") : null;
-      var sent = new Sent(
-          Instant.parse(file.text(node, where, "at")),
-          purpose(file.text(node, where, "purpose")),
-          database,
-          file.text(node, where, "text"),
-          Duration.parse(file.text(node, where, "took")),
-          outcome(node, where));
-      return new Logged(file.uuid(node, where, "connection"), sent);
-    } catch (JacksonException
-        | WorkspaceStore.UnreadableException
-        | DateTimeParseException
-        | IllegalArgumentException e) {
-      return null;
-    }
-  }
-
-  private static Purpose purpose(String name) {
-    return Purpose.valueOf(name.toUpperCase(Locale.ROOT));
-  }
-
-  private Outcome outcome(JsonNode node, String where) throws WorkspaceStore.UnreadableException {
-    return switch (file.text(node, where, "outcome")) {
-      case "rows" ->
-        new Outcome.Rows(file.count(node, where, "count"), file.bool(node, where, "more"));
-      case "changed" -> new Outcome.Changed(file.count(node, where, "count"));
-      case "done" -> Outcome.DONE;
-      case "failed" -> new Outcome.Failed(file.text(node, where, "message"));
-      case "cancelled" -> new Outcome.Cancelled();
-      default -> throw file.unreadable("in " + where + ", \"outcome\" is not one HooriDB knows");
-    };
+    var root = JsonFile.newRoot(VERSION).put("enabled", on);
+    settingsFile.save(JsonFile.bytes(root), bytes -> settingsFile.root(bytes, VERSION));
   }
 }

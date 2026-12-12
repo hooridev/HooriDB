@@ -6,9 +6,6 @@ S1168 core/src/main/java/dev/hoori/db/core/data/Editable.java#Editable.columns
 S1168 core/src/main/java/dev/hoori/db/core/data/Editable.java#Editable.kinds
 S1168 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java#MySqlFamilyRows.witnessed
 S1168 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java#MySqlFamilyRows.witnessed
-S1192 core/src/main/java/dev/hoori/db/core/connection/StatementLogStore.java "count"
-S1192 core/src/main/java/dev/hoori/db/core/connection/StatementLogStore.java "database"
-S1192 core/src/main/java/dev/hoori/db/core/connection/StatementLogStore.java "outcome"
 S1192 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java "CAST("
 S1192 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java "LOWER("
 S1192 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java "tinyint(1)"
@@ -57,7 +54,6 @@ S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "UPDATE"
 S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "VALUES"
 S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "WHERE"
 S1192 core/src/main/java/dev/hoori/db/core/types/CollectionSample.java " documents"
-S135 core/src/main/java/dev/hoori/db/core/connection/StatementLogStore.java#StatementLogStore.recent
 S135 core/src/main/java/dev/hoori/db/core/routine/Routines.java#Routines.apply
 S135 core/src/main/java/dev/hoori/db/core/sql/Checks.java#Checks.checkUnknownColumns
 S135 core/src/main/java/dev/hoori/db/core/sql/Context.java#Context.parseCtes
@@ -139,8 +135,6 @@ S3358 core/src/main/java/dev/hoori/db/core/dialect/MongoConnectionString.java#Mo
 S3358 core/src/main/java/dev/hoori/db/core/document/DocumentSession.java#DocumentSession.outcome
 S3358 core/src/main/java/dev/hoori/db/core/execution/Execution.java#Execution.outcome
 S3358 core/src/main/java/dev/hoori/db/core/sql/EditableQuery.java#EditableQuery.balanced
-S3776 core/src/main/java/dev/hoori/db/core/connection/StatementLogStore.java#StatementLogStore.append
-S3776 core/src/main/java/dev/hoori/db/core/connection/StatementLogStore.java#StatementLogStore.recent
 S3776 core/src/main/java/dev/hoori/db/core/data/Editable.java#Editable.of
 S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.all
 S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.oneByOne
@@ -165,11 +159,6 @@ S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.masked
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.namesPassword
 S7467 core/src/main/java/dev/hoori/db/core/catalog/Catalog.java#Catalog.requireExists
 S7467 core/src/main/java/dev/hoori/db/core/connect/Connector.java#Connector.open
-S7467 core/src/main/java/dev/hoori/db/core/connection/StatementLogStore.java#StatementLogStore.cutShort
-S7467 core/src/main/java/dev/hoori/db/core/connection/StatementLogStore.java#StatementLogStore.decoded
-S7467 core/src/main/java/dev/hoori/db/core/connection/StatementLogStore.java#StatementLogStore.enabled
-S7467 core/src/main/java/dev/hoori/db/core/connection/StatementLogStore.java#StatementLogStore.parse
-S7467 core/src/main/java/dev/hoori/db/core/connection/StatementLogStore.java#StatementLogStore.recent
 S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.dissolve
 S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.open
 S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.putEntry
@@ -215,10 +204,6 @@ S7467 core/src/main/java/dev/hoori/db/core/execution/Plan.java#Plan.run
 S7467 core/src/main/java/dev/hoori/db/core/execution/Status.java#Status.of
 S7467 core/src/main/java/dev/hoori/db/core/find/DocumentFinder.java#DocumentFinder.held
 S7467 core/src/main/java/dev/hoori/db/core/find/Finder.java#Finder.candidates
-S7467 core/src/main/java/dev/hoori/db/core/log/Journal.java#Journal.call
-S7467 core/src/main/java/dev/hoori/db/core/log/Journal.java#Journal.callWithheld
-S7467 core/src/main/java/dev/hoori/db/core/log/Journal.java#Journal.record
-S7467 core/src/main/java/dev/hoori/db/core/log/Journal.java#Journal.send
 S7467 core/src/main/java/dev/hoori/db/core/monitor/SqlMonitor.java#SqlMonitor.stop
 S7467 core/src/main/java/dev/hoori/db/core/query/Query.java#Query.query
 S7467 core/src/main/java/dev/hoori/db/core/query/Query.java#Query.run
