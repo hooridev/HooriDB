@@ -101,14 +101,12 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
   void aLargeReadInATransactionAsksAndCancelLeavesTheTransaction() throws Exception {
     var app = open(SHOP);
     int statements = tab(app).inTransaction;
-    c.run(app, type(";\n" + BIG) + RUN + "snap asked\n");
-    String asked = c.tree("asked");
+    String asked = c.view(app, type(";\n" + BIG) + RUN);
     assertTrue(asked.contains(LARGE), asked);
     assertTrue(asked.contains("keep the first 100,000 rows"), asked);
     assertTrue(servers.calls.contains("explain " + PG + " " + BIG), servers.calls.toString());
     assertFalse(ran(BIG), servers.calls.toString());
-    c.run(app, CANCEL + MESSAGES + "snap cancelled\n");
-    String cancelled = c.tree("cancelled");
+    String cancelled = c.view(app, CANCEL + MESSAGES);
     assertFalse(cancelled.contains("role=dialog"), cancelled);
     assertFalse(ran(BIG), servers.calls.toString());
     assertTrue(cancelled.contains("\"Not run\""), cancelled);
@@ -117,8 +115,7 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
     assertEquals(Transaction.OPEN, tab(app).transaction);
     assertEquals(statements, tab(app).inTransaction);
     // Asked again, it runs anyway: read whole, its rows kept.
-    c.run(app, RUN + ANYWAY + "snap anyway\n");
-    String anyway = c.tree("anyway");
+    String anyway = c.view(app, RUN + ANYWAY);
     assertFalse(anyway.contains("role=dialog"), anyway);
     assertTrue(ran(BIG), servers.calls.toString());
     assertEquals(statements + 1, tab(app).inTransaction);
@@ -127,17 +124,17 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
   @Test
   void aRunOfSeveralAsksWhenItComesToTheStatementAndCancelStopsTheRest() throws Exception {
     var app = k.console(SHOP);
-    c.run(app, MANUAL + type(String.join(";\n", COUNT, BIG, ORDERS)) + RUN_ALL + "snap asked\n");
-    assertTrue(c.tree("asked").contains(LARGE), c.tree("asked"));
+    var askedTree = c.view(app, MANUAL + type(String.join(";\n", COUNT, BIG, ORDERS)) + RUN_ALL);
+    assertTrue(askedTree.contains(LARGE), askedTree);
     assertTrue(ran(COUNT), servers.calls.toString());
     c.run(app, CANCEL + "snap cancelled\n");
     assertFalse(ran(BIG), servers.calls.toString());
     assertFalse(ran(ORDERS), servers.calls.toString());
     // Run anyway goes on with those after it.
-    c.run(app, RUN_ALL + ANYWAY + "snap anyway\n");
+    var anywayTree = c.view(app, RUN_ALL + ANYWAY);
     assertTrue(ran(BIG), servers.calls.toString());
     assertTrue(ran(ORDERS), servers.calls.toString());
-    assertFalse(c.tree("anyway").contains("role=dialog"), c.tree("anyway"));
+    assertFalse(anywayTree.contains("role=dialog"), anywayTree);
   }
 
   /** A question after an open read waits until that read is given up, which it may wait long. */
@@ -155,13 +152,13 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
         c.run(app, "await\nframe\n");
       }
       eventually(() -> servers.calls.contains(close));
-      c.run(app, "frame\nadvance 1\nframe\nsnap closing\n");
-      assertFalse(c.tree("closing").contains(EVERY), c.tree("closing"));
+      var closingTree = c.view(app, "frame\nadvance 1\nframe\n");
+      assertFalse(closingTree.contains(EVERY), closingTree);
     } finally {
       gate.countDown();
     }
-    c.run(app, SETTLE + "snap asked\n");
-    assertTrue(c.tree("asked").contains(EVERY), c.tree("asked"));
+    var askedTree = c.view(app, SETTLE);
+    assertTrue(askedTree.contains(EVERY), askedTree);
     var read = tab(app).outputs.getFirst();
     assertTrue(read.cut);
     assertEquals(200, read.rows.size());
@@ -174,8 +171,8 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
   void aFailedGiveUpBeforeAQuestionSaysTheStatementDidNotRun() throws Exception {
     servers.failsAtGiveUp(BIG, FakeServers.serverError(Failure.Kind.CONSTRAINT, "no end"));
     var app = k.console(SHOP);
-    c.run(app, type(String.join(";\n", BIG, WIPE)) + RUN_ALL + "snap failed\n");
-    assertFalse(c.tree("failed").contains(EVERY), c.tree("failed"));
+    var failedTree = c.view(app, type(String.join(";\n", BIG, WIPE)) + RUN_ALL);
+    assertFalse(failedTree.contains(EVERY), failedTree);
     assertFalse(ran(WIPE), servers.calls.toString());
     assertTrue(
         tab(app)
@@ -190,15 +187,14 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
   void aCancelledReadLeavesTheChainedTransactionEmpty() throws Exception {
     // Its database named, as the estimates' connection is too.
     var app = k.console(INVENTORY.withDatabase("inventory"));
-    c.run(
+    var emptyTree = c.view(
         app,
         type(CHAIN) + RUN + MANUAL + type(";\n" + PAY) + RUN
-            + "press role=button label=\"Commit\"\nframe\n" + SETTLE + "snap empty\n");
-    assertTrue(badge(c.tree("empty")).contains("Transaction open · empty"), c.tree("empty"));
-    c.run(app, type(";\n" + BIG) + RUN + "snap asked\n");
-    assertTrue(c.tree("asked").contains(LARGE), c.tree("asked"));
-    c.run(app, CANCEL + "snap cancelled\n");
-    String cancelled = c.tree("cancelled");
+            + "press role=button label=\"Commit\"\nframe\n" + SETTLE);
+    assertTrue(badge(emptyTree).contains("Transaction open · empty"), emptyTree);
+    var askedTree = c.view(app, type(";\n" + BIG) + RUN);
+    assertTrue(askedTree.contains(LARGE), askedTree);
+    String cancelled = c.view(app, CANCEL);
     assertFalse(servers.calls.contains("run " + MARIA + " " + BIG), servers.calls.toString());
     assertTrue(badge(cancelled).contains("Transaction open · empty"), cancelled);
     assertFalse(tab(app).atStake());
@@ -219,13 +215,12 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
   @Test
   void theToolbarsCancelStopsTheEstimate() throws Exception {
     var app = estimating();
-    c.run(app, "snap estimating\n");
-    assertTrue(line(c.tree("estimating"), "#run ").contains("busy"), c.tree("estimating"));
-    c.run(
+    var estimatingTree = app.tree().dump();
+    assertTrue(line(estimatingTree, "#run ").contains("busy"), estimatingTree);
+    String cancelled = c.view(
         app,
         "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n" + SETTLE
-            + MESSAGES + "snap cancelled\n");
-    String cancelled = c.tree("cancelled");
+            + MESSAGES);
     assertTrue(servers.interrupted.contains(EXPLAIN), servers.interrupted.toString());
     assertFalse(ran(BIG), servers.calls.toString());
     assertFalse(cancelled.contains("role=dialog"), cancelled);
@@ -242,12 +237,11 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
   @Test
   void closingTheTabStopsTheEstimate() throws Exception {
     var app = estimating();
-    c.run(app, "key W control\nframe\n" + OPENED + "snap closing\n");
-    String closing = c.tree("closing");
+    String closing = c.view(app, "key W control\nframe\n" + OPENED);
     // A whole read in Manual waits or is rolled back, as any does.
     assertTrue(closing.contains("role=dialog label=\"Roll back the transaction?\""), closing);
-    c.run(app, "press #answer-rollback\nframe\n" + OPENED + SETTLE + "snap closed\n");
-    assertTrue(app.state().consoles(null).isEmpty(), c.tree("closed"));
+    var closedTree = c.view(app, "press #answer-rollback\nframe\n" + OPENED + SETTLE);
+    assertTrue(app.state().consoles(null).isEmpty(), closedTree);
     assertTrue(servers.interrupted.contains(EXPLAIN), servers.interrupted.toString());
     assertFalse(ran(BIG), servers.calls.toString());
     assertTrue(app.state().notices.isEmpty(), app.state().notices.toString());
@@ -256,11 +250,11 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
   @Test
   void disconnectingStopsTheEstimate() throws Exception {
     var app = estimating();
-    c.run(app, menu(SHOP.name(), "Disconnect") + OPENED + "snap asked\n");
-    assertTrue(c.tree("asked").contains("role=dialog"), c.tree("asked"));
-    c.run(app, "press #answer-rollback\nframe\n" + OPENED + SETTLE + "snap gone\n");
-    assertFalse(tab(app).connected(), c.tree("gone"));
-    assertFalse(tab(app).busy(), c.tree("gone"));
+    var askedTree = c.view(app, menu(SHOP.name(), "Disconnect") + OPENED);
+    assertTrue(askedTree.contains("role=dialog"), askedTree);
+    var goneTree = c.view(app, "press #answer-rollback\nframe\n" + OPENED + SETTLE);
+    assertFalse(tab(app).connected(), goneTree);
+    assertFalse(tab(app).busy(), goneTree);
     assertTrue(servers.interrupted.contains(EXPLAIN), servers.interrupted.toString());
     assertFalse(ran(BIG), servers.calls.toString());
   }
@@ -271,8 +265,8 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
     tab(app).use(app.state(), "analytics");
     assertEquals("shop", tab(app).database);
     servers.openAll();
-    c.run(app, SETTLE + "snap asked\n");
-    assertTrue(c.tree("asked").contains(LARGE), c.tree("asked"));
+    var askedTree = c.view(app, SETTLE);
+    assertTrue(askedTree.contains(LARGE), askedTree);
     tab(app).use(app.state(), "analytics");
     assertEquals("shop", tab(app).database);
     assertFalse(servers.calls.contains("use " + PG + " analytics"), servers.calls.toString());
@@ -300,16 +294,15 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
     var profile = database.equals("inventory") ? INVENTORY : LEGACY;
     assertTrue(profile.database().isBlank());
     var app = k.console(profile);
-    c.run(app, MANUAL + type(BIG) + RUN + "snap asked\n");
+    var askedTree = c.view(app, MANUAL + type(BIG) + RUN);
     assertEquals(database, tab(app).database);
-    assertTrue(c.tree("asked").contains(LARGE), c.tree("asked"));
+    assertTrue(askedTree.contains(LARGE), askedTree);
     assertEquals(database, servers.estimatedOn);
     // The connection is named as its database: the database's row is the one at the second level.
-    c.run(
+    String tree = c.view(
         app,
         CANCEL + "press role=treeitem label=\"" + database + "\" level=2\nkey ArrowRight\nframe\n"
-            + SETTLE + "snap tree\n");
-    String tree = c.tree("tree");
+            + SETTLE);
     assertTrue(
         tree.contains(
             "role=treeitem label=\"" + (database.equals("inventory") ? "items" : "accounts")),
@@ -323,14 +316,14 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
   @Test
   void onPostgreSqlEachDatabaseHasTheEstimatesConnection() throws Exception {
     var pg = k.console(SHOP);
-    c.run(
+    var pgTree = c.view(
         pg,
         type(COUNT) + RUN + "press #database\nframe\n" + OPENED
             + "press role=menuitem label=\"analytics\"\nframe\n"
             + OPENED
-            + MANUAL + type(";\n" + BIG) + RUN + "snap pg\n");
+            + MANUAL + type(";\n" + BIG) + RUN);
     assertEquals("analytics", tab(pg).database);
-    assertTrue(c.tree("pg").contains(LARGE), c.tree("pg"));
+    assertTrue(pgTree.contains(LARGE), pgTree);
     assertEquals("analytics", servers.estimatedOn);
     // The console's session, the estimates' connection to it and the tree's, which the console
     // opened ahead for its quick documentation.
@@ -385,18 +378,18 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
   void aSmallEstimateRunsWithoutAQuestion() throws Exception {
     servers.plans(BIG, 100_000);
     var app = open(SHOP);
-    c.run(app, type(";\n" + BIG) + RUN + "snap ran\n");
+    var ranTree = c.view(app, type(";\n" + BIG) + RUN);
     assertTrue(servers.calls.contains("explain " + PG + " " + BIG), servers.calls.toString());
     assertTrue(ran(BIG), servers.calls.toString());
-    assertFalse(c.tree("ran").contains("role=dialog"), c.tree("ran"));
+    assertFalse(ranTree.contains("role=dialog"), ranTree);
   }
 
   @Test
   void autoReadsInPortionsAndAsksNothing() throws Exception {
     var app = k.console(SHOP);
-    c.run(app, type(BIG + ";\n" + ORDERS) + RUN_ALL + "snap ran\n");
+    var ranTree = c.view(app, type(BIG + ";\n" + ORDERS) + RUN_ALL);
     assertTrue(ran(BIG) && ran(ORDERS), servers.calls.toString());
-    assertFalse(c.tree("ran").contains("role=dialog"), c.tree("ran"));
+    assertFalse(ranTree.contains("role=dialog"), ranTree);
     // BIG was left as ORDERS ran, so only the open read ORDERS asks the planner, after it ran.
     assertFalse(servers.calls.contains("explain " + PG + " " + BIG), servers.calls.toString());
     int ranOrders = servers.calls.indexOf("run " + PG + " " + ORDERS);
@@ -408,8 +401,7 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
   void aLazyReadShowsThePlannersEstimateOnItsOwnConnection() throws Exception {
     servers.plans(BIG, 2_400_000).plans(COUNT, 10);
     var app = k.console(SHOP);
-    c.run(app, type(BIG) + RUN + "snap open\n");
-    String open = c.tree("open");
+    String open = c.view(app, type(BIG) + RUN);
     assertFalse(open.contains("role=dialog"), open);
     assertTrue(
         ConsoleRig.near(open, "#result-status")
@@ -436,16 +428,15 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
         servers.linked.toString());
 
     // Stopped early, the partial result keeps the estimate.
-    c.run(app, "press role=button label=\"Stop reading\"\nframe\n" + SETTLE + "snap stopped\n");
-    String stopped = c.tree("stopped");
+    String stopped = c.view(app, "press role=button label=\"Stop reading\"\nframe\n" + SETTLE);
     assertTrue(
         ConsoleRig.near(stopped, "#result-status")
             .contains("the first 200 of about 2,400,000 rows; reading stopped"),
         stopped);
 
     // Scrolled to its end, the exact count stands and no estimate shows.
-    c.run(app, RUN + "scroll #grid row 180\nframe\nframe\n" + SETTLE + "snap ended\n");
-    String endedStatus = ConsoleRig.near(c.tree("ended"), "#result-status");
+    var endedTree = c.view(app, RUN + "scroll #grid row 180\nframe\nframe\n" + SETTLE);
+    String endedStatus = ConsoleRig.near(endedTree, "#result-status");
     assertTrue(endedStatus.contains("\"300 rows · "), endedStatus);
     assertFalse(endedStatus.contains(" of about "), endedStatus);
 
@@ -466,10 +457,8 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
     if (sidebar > 0) {
       app.state().sidebar = Split.Position.first(sidebar);
     }
-    c.run(
-        app,
-        "size " + width + " 760\nframe\n" + type(BIG) + RUN + "advance 1\nframe\nsnap narrow\n");
-    String narrow = c.tree("narrow");
+    String narrow =
+        c.view(app, "size " + width + " 760\nframe\n" + type(BIG) + RUN + "advance 1\nframe\n");
     assertTrue(
         ConsoleRig.near(narrow, "#result-status")
             .contains("200 of about 2,400,000 rows so far · cursor open, more as it scrolls"),
@@ -480,8 +469,7 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
     assertTrue(status >= (widthOf(narrow, "#grid ") - 32) / 2 - 1, narrow);
     assertTrue(widthOf(narrow, "#edit-status ") > 0, narrow);
     assertTrue(TableRig.end(narrow, "#pin ") <= TableRig.end(narrow, "#grid "), narrow);
-    c.run(app, "move #result-status\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
-    String tip = c.tree("tip");
+    String tip = c.view(app, "move #result-status\nframe\nadvance 1\nframe\nframe\n");
     assertTrue(TreeText.line(tip, "role=tooltip").contains(ResultEdits.NOT_EDITABLE_RESULT), tip);
   }
 
@@ -493,8 +481,7 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
     try {
       c.run(app, type(";\n" + BIG) + "key Enter control\nframe\nawait\nframe\n");
       eventually(() -> servers.calls.contains(EXPLAIN));
-      c.run(app, "advance 1\nframe\nsnap held\n");
-      String held = c.tree("held");
+      String held = c.view(app, "advance 1\nframe\n");
       assertEquals(200, tab(app).outputs.getFirst().rows.size());
       assertFalse(tab(app).busy());
       String heldStatus = ConsoleRig.near(held, "#result-status");
@@ -503,8 +490,7 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
     } finally {
       gate.countDown();
     }
-    c.run(app, SETTLE + "snap estimated\n");
-    String estimated = c.tree("estimated");
+    String estimated = c.view(app, SETTLE);
     assertTrue(
         ConsoleRig.near(estimated, "#result-status")
             .contains("200 of about 5,000,000 rows so far · cursor open, more as it scrolls"),
@@ -521,8 +507,8 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
     } finally {
       second.countDown();
     }
-    c.run(app, SETTLE + "snap stopped\n");
-    String stopped = ConsoleRig.near(c.tree("stopped"), "#result-status");
+    var stoppedTree = c.view(app, SETTLE);
+    String stopped = ConsoleRig.near(stoppedTree, "#result-status");
     assertTrue(stopped.contains("the first 200 rows; reading stopped"), stopped);
     assertFalse(stopped.contains(" of about "), stopped);
   }
@@ -531,17 +517,17 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
   void aMissingOrFailedEstimateLeavesTodaysStatusLine() throws Exception {
     var app = k.console(SHOP);
     // Missing plan (same OptionalLong.empty() as Plan.callsOut): today's text stays.
-    c.run(app, type(ORDERS) + RUN + "snap missing\n");
+    var missingTree = c.view(app, type(ORDERS) + RUN);
     assertTrue(servers.done.contains("explain " + PG + " " + ORDERS), servers.done.toString());
-    String missing = ConsoleRig.near(c.tree("missing"), "#result-status");
+    String missing = ConsoleRig.near(missingTree, "#result-status");
     assertTrue(missing.contains("200 rows so far · cursor open, more as it scrolls"), missing);
     assertFalse(missing.contains(" of about "), missing);
 
     // Failed estimate: today's text stays, with no error or notice.
     servers.fail(EXPLAIN, FakeServers.queryFailure(QueryException.Failure.OTHER));
-    c.run(app, "press #sql\nkey A control\nkey Delete\n" + type(BIG) + RUN + "snap failed\n");
+    var failedTree = c.view(app, "press #sql\nkey A control\nkey Delete\n" + type(BIG) + RUN);
     assertTrue(servers.failed.contains(EXPLAIN), servers.failed.toString());
-    String failed = ConsoleRig.near(c.tree("failed"), "#result-status");
+    String failed = ConsoleRig.near(failedTree, "#result-status");
     assertTrue(failed.contains("200 rows so far · cursor open, more as it scrolls"), failed);
     assertFalse(failed.contains(" of about "), failed);
     assertEquals(null, tab(app).problem);
@@ -557,13 +543,11 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
   void aReadForcedWholeByUnknownAutoCommitAsksBeforeRunning() throws Exception {
     servers.cannotReport(MARIA);
     var app = k.console(INVENTORY);
-    c.run(app, type(BIG) + RUN + "snap asked\n");
-    String asked = c.tree("asked");
+    String asked = c.view(app, type(BIG) + RUN);
     assertTrue(asked.contains(LARGE), asked);
     assertTrue(servers.calls.contains("explain " + MARIA + " " + BIG), servers.calls.toString());
     assertFalse(servers.calls.contains("run " + MARIA + " " + BIG), servers.calls.toString());
-    c.run(app, ANYWAY + "snap ran\n");
-    String ran = c.tree("ran");
+    String ran = c.view(app, ANYWAY);
     assertFalse(ran.contains("role=dialog"), ran);
     assertTrue(
         servers.calls.contains("next " + MARIA + " " + BIG + " 200"), servers.calls.toString());
@@ -583,11 +567,10 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
     var gate = servers.hold(key);
     c.run(app, type(ORDERS) + "key Enter control\nframe\nframe\n");
     eventually(() -> servers.calls.contains(key));
-    c.run(
+    String asked = c.view(
         app,
         "press role=treeitem label=\"" + INVENTORY.name() + "\" level=1 right\nframe\n" + OPENED
-            + "press role=menuitem label=\"Disconnect\"\nframe\n" + OPENED + "snap asked\n");
-    String asked = c.tree("asked");
+            + "press role=menuitem label=\"Disconnect\"\nframe\n" + OPENED);
     assertTrue(asked.contains("role=dialog label=\"Roll back the transaction?\""), asked);
     assertTrue(asked.contains("A statement still runs on"), asked);
     assertTrue(app.state().catalog.connected(INVENTORY.id()));
@@ -603,8 +586,7 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
     servers.fail(
         "explain " + PG + " " + BIG, FakeServers.queryFailure(QueryException.Failure.OTHER));
     var app = open(SHOP);
-    c.run(app, type(";\n" + BIG) + RUN + "snap ran\n");
-    String ran = c.tree("ran");
+    String ran = c.view(app, type(";\n" + BIG) + RUN);
     assertTrue(servers.failed.contains("explain " + PG + " " + BIG), servers.failed.toString());
     assertTrue(ran(BIG), servers.calls.toString());
     assertFalse(ran.contains("role=dialog"), ran);
@@ -617,30 +599,27 @@ class ConsoleConfirmationTest extends ConsoleTransactions {
   @Test
   void anUpdateWithoutWhereAsksInAuto() throws Exception {
     var app = k.console(SHOP);
-    c.run(app, type(WIPE) + RUN + "snap asked\n");
-    String asked = c.tree("asked");
+    String asked = c.view(app, type(WIPE) + RUN);
     assertTrue(asked.contains(EVERY), asked);
     assertTrue(asked.contains("it would update every row of orders"), asked);
     assertFalse(ran(WIPE), servers.calls.toString());
-    c.run(app, CANCEL + MESSAGES + "snap cancelled\n");
-    String cancelled = c.tree("cancelled");
+    String cancelled = c.view(app, CANCEL + MESSAGES);
     assertFalse(ran(WIPE), servers.calls.toString());
     assertTrue(cancelled.contains("\"Not run\""), cancelled);
     assertEquals(notRun(WIPE), tab(app).log.getLast());
     c.run(app, RUN + ANYWAY + "snap anyway\n");
     assertTrue(ran(WIPE), servers.calls.toString());
     // Where the text cannot tell, it says so.
-    c.run(app, type(";\n" + ODD.replace("\\", "\\\\")) + RUN + "snap odd\n");
-    assertTrue(c.tree("odd").contains("role=dialog label=\"Update every row?\""), c.tree("odd"));
+    var oddTree = c.view(app, type(";\n" + ODD.replace("\\", "\\\\")) + RUN);
+    assertTrue(oddTree.contains("role=dialog label=\"Update every row?\""), oddTree);
     assertTrue(
-        c.tree("odd")
-            .contains("Could not tell whether " + ODD.replace("\\", "\\\\")
-                + " is limited by a WHERE clause; it may update every row of orders."),
-        c.tree("odd"));
+        oddTree.contains("Could not tell whether " + ODD.replace("\\", "\\\\")
+            + " is limited by a WHERE clause; it may update every row of orders."),
+        oddTree);
     c.run(app, CANCEL);
     // With a WHERE, nothing is asked.
-    c.run(app, type(";\n" + PAY) + RUN + "snap pay\n");
+    var payTree = c.view(app, type(";\n" + PAY) + RUN);
     assertTrue(ran(PAY), servers.calls.toString());
-    assertFalse(c.tree("pay").contains("role=dialog"), c.tree("pay"));
+    assertFalse(payTree.contains("role=dialog"), payTree);
   }
 }

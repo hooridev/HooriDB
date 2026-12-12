@@ -76,9 +76,9 @@ class JoinCompletionTest {
   @Test
   void joinOffersForeignKeysInBothDirectionsWithAliasesAbovePlainTables() throws Exception {
     var app = console.console(SHOP);
-    console.c.run(
-        app, TREE + type("SELECT * FROM orders o JOIN ") + COMPLETE + "snap join-completion\n");
-    var opts = options(console.c.tree("join-completion"));
+    var joinCompletion =
+        console.c.view(app, TREE + type("SELECT * FROM orders o JOIN ") + COMPLETE);
+    var opts = options(joinCompletion);
     // Foreign-key joins rank ahead of plain tables and schemas: both outgoing and incoming,
     // including composite off-path and both directions of the self-reference.
     var expectedJoins = List.of(
@@ -106,8 +106,8 @@ class JoinCompletionTest {
   @Test
   void joinWithoutAliasesWritesFullNamesExceptSelfReferenceWhichGetsAnAlias() throws Exception {
     var app = console.console(SHOP);
-    console.c.run(app, TREE + type("SELECT * FROM orders JOIN ") + COMPLETE + "snap unaliased\n");
-    var opts = options(console.c.tree("unaliased"));
+    var unaliasedTree = console.c.view(app, TREE + type("SELECT * FROM orders JOIN ") + COMPLETE);
+    var opts = options(unaliasedTree);
     var expectedJoins = List.of(
         "categories ON categories.id = orders.category_id",
         "customers ON customers.id = orders.customer_id",
@@ -119,13 +119,12 @@ class JoinCompletionTest {
     assertEquals(expectedJoins, opts.subList(0, expectedJoins.size()), opts.toString());
 
     // When the statement wrote the schema without an alias, the condition keeps schema.name.
-    console.c.run(
+    var qualifiedTree = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM public.orders JOIN ")
-            + COMPLETE
-            + "snap qualified\n");
-    var qualified = options(console.c.tree("qualified"));
+            + COMPLETE);
+    var qualified = options(qualifiedTree);
     assertTrue(
         qualified.contains("customers ON customers.id = public.orders.customer_id"),
         qualified.toString());
@@ -135,66 +134,47 @@ class JoinCompletionTest {
   void aliasClashAppendsANumberAgainstExistingAliasesAndUnaliasedTableNames() throws Exception {
     var app = console.console(SHOP);
     // Alias "c" is already taken by categories: customers gets "c2".
-    console.c.run(
+    var clashTree = console.c.view(
         app,
         TREE
             + type("SELECT * FROM orders o JOIN categories c ON c.id = o.category_id JOIN cu")
-            + COMPLETE
-            + "snap clash\n");
-    assertEquals(
-        List.of("customers c2 ON c2.id = o.customer_id", "customers"),
-        options(console.c.tree("clash")));
+            + COMPLETE);
+    assertEquals(List.of("customers c2 ON c2.id = o.customer_id", "customers"), options(clashTree));
 
     // Existing alias on orders is "c", so customers also gets "c2" and uses c.customer_id.
-    console.c.run(
+    var sameAlias = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM orders c JOIN cu")
-            + COMPLETE
-            + "snap same-alias\n");
-    assertEquals(
-        List.of("customers c2 ON c2.id = c.customer_id", "customers"),
-        options(console.c.tree("same-alias")));
+            + COMPLETE);
+    assertEquals(List.of("customers c2 ON c2.id = c.customer_id", "customers"), options(sameAlias));
   }
 
   @Test
   void lowerCaseKeywordSettingAppliesToOnAndAndInJoinsAndConditions() throws Exception {
     var app = console.console(SHOP);
     app.state().choose(app.state().settings.withKeywordCase(Settings.KeywordCase.LOWER));
-    console.c.run(
-        app,
-        TREE
-            + open("billing")
-            + SETTLE
-            + type("SELECT * FROM orders o JOIN re")
-            + COMPLETE
-            + "snap lower-join\n");
+    var lowerJoin = console.c.view(
+        app, TREE + open("billing") + SETTLE + type("SELECT * FROM orders o JOIN re") + COMPLETE);
     assertEquals(
         List.of("billing.regions r on r.a = o.region_a and r.b = o.region_b", "billing.regions"),
-        options(console.c.tree("lower-join")));
+        options(lowerJoin));
 
-    console.c.run(
+    var lowerOn = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM orders o JOIN billing.regions r ON ")
-            + COMPLETE
-            + "snap lower-on\n");
-    assertEquals(
-        "r.a = o.region_a and r.b = o.region_b",
-        options(console.c.tree("lower-on")).getFirst());
+            + COMPLETE);
+    assertEquals("r.a = o.region_a and r.b = o.region_b", options(lowerOn).getFirst());
   }
 
   @Test
   void afterOnConditionsComeFirstBesideUsualCandidates() throws Exception {
     var app = console.console(SHOP);
     // Incoming key: order_items.order_id -> orders.id.
-    console.c.run(
-        app,
-        TREE
-            + type("SELECT * FROM orders o JOIN order_items oi ON ")
-            + COMPLETE
-            + "snap on-incoming\n");
-    var incoming = options(console.c.tree("on-incoming"));
+    var onIncoming = console.c.view(
+        app, TREE + type("SELECT * FROM orders o JOIN order_items oi ON ") + COMPLETE);
+    var incoming = options(onIncoming);
     assertEquals("oi.order_id = o.id", incoming.getFirst(), incoming.toString());
     // Usual candidates (columns and keywords) remain available below the condition.
     assertTrue(incoming.contains("customer_id"), incoming.toString());
@@ -206,72 +186,64 @@ class JoinCompletionTest {
         "SELECT * FROM orders o JOIN order_items oi ON oi.order_id = o.id", console.tab(app).text);
 
     // Unaliased ON condition: typing "cu" ranks the condition above customer_id and customers.
-    console.c.run(
+    var onUnaliased = console.c.view(
         app,
         "key A control\nkey Delete\n"
             + type("SELECT * FROM orders JOIN customers ON cu")
-            + COMPLETE
-            + "snap on-unaliased\n");
-    var unaliased = options(console.c.tree("on-unaliased"));
+            + COMPLETE);
+    var unaliased = options(onUnaliased);
     assertEquals("customers.id = orders.customer_id", unaliased.getFirst(), unaliased.toString());
     assertTrue(unaliased.contains("customer_id"), unaliased.toString());
     assertTrue(unaliased.contains("customers"), unaliased.toString());
 
     // Self-reference ON offers both directions.
-    console.c.run(
+    var onSelf = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM orders o JOIN orders p ON ")
-            + COMPLETE
-            + "snap on-self\n");
-    var self = options(console.c.tree("on-self"));
+            + COMPLETE);
+    var self = options(onSelf);
     assertEquals(
         List.of("p.id = o.parent_id", "p.parent_id = o.id"), self.subList(0, 2), self.toString());
 
     // Composite key off search path after ON.
-    console.c.run(
+    var onComposite = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM orders o JOIN billing.regions r ON ")
-            + COMPLETE
-            + "snap on-composite\n");
-    assertEquals(
-        "r.a = o.region_a AND r.b = o.region_b",
-        options(console.c.tree("on-composite")).getFirst());
+            + COMPLETE);
+    assertEquals("r.a = o.region_a AND r.b = o.region_b", options(onComposite).getFirst());
   }
 
   @Test
   void aCteNamedLikeATableJoinsByAKeyOnlyWhereItHasTheKeysColumns() throws Exception {
     var app = console.console(SHOP);
     // A CTE orders without id takes no condition from order_items' key to orders.id.
-    console.c.run(
+    var cteWithout = console.c.view(
         app,
         TREE
             + type("WITH orders AS (SELECT 1 AS n) SELECT * FROM orders o JOIN order_items oi ON ")
-            + READ
-            + "snap cte-without\n");
-    var without = options(console.c.tree("cte-without"));
+            + READ);
+    var without = options(cteWithout);
     assertFalse(without.contains("oi.order_id = o.id"), without.toString());
 
     // One that passes the table's columns on takes it.
-    console.c.run(
+    var cteWith = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("WITH orders AS (SELECT * FROM orders) SELECT * FROM orders o"
                 + " JOIN order_items oi ON ")
-            + READ
-            + "snap cte-with\n");
-    var with = options(console.c.tree("cte-with"));
+            + READ);
+    var with = options(cteWith);
     assertEquals("oi.order_id = o.id", with.getFirst(), with.toString());
 
     // A table that a CTE of its name would take the place of goes in with its schema.
-    console.c.run(
+    var cteShadows = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("WITH orders AS (SELECT 1 AS n) SELECT * FROM order_items oi JOIN ")
-            + READ
-            + "snap cte-shadows\n");
-    var shadows = options(console.c.tree("cte-shadows"));
+            + READ);
+    var shadows = options(cteShadows);
     assertTrue(shadows.contains("public.orders o ON o.id = oi.order_id"), shadows.toString());
     assertFalse(shadows.contains("orders o ON o.id = oi.order_id"), shadows.toString());
   }
@@ -279,24 +251,23 @@ class JoinCompletionTest {
   @Test
   void crossAndNaturalJoinOfferPlainTablesOnly() throws Exception {
     var app = console.console(SHOP);
-    console.c.run(
-        app, TREE + type("SELECT * FROM orders o CROSS JOIN cu") + COMPLETE + "snap cross\n");
-    assertEquals(List.of("customers"), options(console.c.tree("cross")));
+    var crossTree =
+        console.c.view(app, TREE + type("SELECT * FROM orders o CROSS JOIN cu") + COMPLETE);
+    assertEquals(List.of("customers"), options(crossTree));
 
-    console.c.run(
+    var naturalTree = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM orders o NATURAL LEFT JOIN cu")
-            + COMPLETE
-            + "snap natural\n");
-    assertEquals(List.of("customers"), options(console.c.tree("natural")));
+            + COMPLETE);
+    assertEquals(List.of("customers"), options(naturalTree));
   }
 
   @Test
   void unreadForeignKeysAreLoadedInTheBackgroundAndShownAtNextKeystroke() throws Exception {
     var app = console.console(SHOP);
     // Open the database and schema only; orders' columns and foreign keys are not read yet.
-    console.c.run(
+    var beforeRead = console.c.view(
         app,
         open("shop-prod")
             + SETTLE
@@ -305,13 +276,11 @@ class JoinCompletionTest {
             + open("public")
             + SETTLE
             + type("SELECT * FROM orders o JOIN c")
-            + "type \"u\"\nframe\nadvance 1\nframe\nsnap before-read\n");
+            + "type \"u\"\nframe\nadvance 1\nframe\n");
     // Before keys load, only the plain table appears; the background read has started.
-    assertEquals(List.of("customers"), options(console.c.tree("before-read")));
-    console.c.run(app, SETTLE + "type \"s\"\nframe\nadvance 1\nframe\nsnap after-read\n");
-    assertEquals(
-        List.of("customers c ON c.id = o.customer_id", "customers"),
-        options(console.c.tree("after-read")));
+    assertEquals(List.of("customers"), options(beforeRead));
+    var afterRead = console.c.view(app, SETTLE + "type \"s\"\nframe\nadvance 1\nframe\n");
+    assertEquals(List.of("customers c ON c.id = o.customer_id", "customers"), options(afterRead));
   }
 
   @Test
@@ -325,7 +294,7 @@ class JoinCompletionTest {
               *ID: bigint
         """);
     var pg = console.console(ODD);
-    console.c.run(
+    var pgQuoted = console.c.view(
         pg,
         open("odd")
             + SETTLE
@@ -336,11 +305,8 @@ class JoinCompletionTest {
             + open("Order Items")
             + SETTLE
             + type("SELECT * FROM \"Order Items\" oi JOIN ")
-            + COMPLETE
-            + "snap pg-quoted\n");
-    assertEquals(
-        "\"Orders\" o ON o.\"ID\" = oi.\"Order ID\"",
-        options(console.c.tree("pg-quoted")).getFirst());
+            + COMPLETE);
+    assertEquals("\"Orders\" o ON o.\"ID\" = oi.\"Order ID\"", options(pgQuoted).getFirst());
 
     servers.serve(MARIA, Provider.MARIADB, "11.4", """
         inventory
@@ -350,7 +316,7 @@ class JoinCompletionTest {
             *order_id: int > order.id
         """);
     var maria = console.console(INVENTORY.withName("maria"));
-    console.c.run(
+    var mariaQuoted = console.c.view(
         maria,
         open("maria")
             + SETTLE
@@ -359,70 +325,55 @@ class JoinCompletionTest {
             + open("order_items")
             + SETTLE
             + type("SELECT * FROM order_items oi JOIN ")
-            + COMPLETE
-            + "snap maria-quoted\n");
-    assertEquals(
-        "`order` o ON o.id = oi.order_id",
-        options(console.c.tree("maria-quoted")).getFirst());
+            + COMPLETE);
+    assertEquals("`order` o ON o.id = oi.order_id", options(mariaQuoted).getFirst());
   }
 
   @Test
   void theNewAliasAvoidsAliasesAfterTheCaretAndJoinsRankFirstWhateverTheirPrefix()
       throws Exception {
     var app = console.console(SHOP);
-    console.c.run(
+    var laterAlias = console.c.view(
         app,
         TREE
             + type("SELECT * FROM orders o JOIN cu JOIN categories c ON c.id = o.category_id")
             + "key Home\n"
             + "key ArrowRight\n".repeat(30)
-            + COMPLETE
-            + "snap later-alias\n");
-    assertEquals(
-        "customers c2 ON c2.id = o.customer_id",
-        options(console.c.tree("later-alias")).getFirst());
+            + COMPLETE);
+    assertEquals("customers c2 ON c2.id = o.customer_id", options(laterAlias).getFirst());
 
     // The condition holds "id" without starting with it, and still ranks above the column id.
-    console.c.run(
+    var innerMatch = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM orders o JOIN order_items oi ON id")
-            + COMPLETE
-            + "snap inner-match\n");
-    assertEquals("oi.order_id = o.id", options(console.c.tree("inner-match")).getFirst());
+            + COMPLETE);
+    assertEquals("oi.order_id = o.id", options(innerMatch).getFirst());
 
     // A table the FROM list names apart from the join's operands still takes the name.
-    console.c.run(
+    var listedTree = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM customers, orders JOIN cu")
-            + COMPLETE
-            + "snap listed\n");
-    assertEquals(
-        "customers c ON c.id = orders.customer_id",
-        options(console.c.tree("listed")).getFirst());
+            + COMPLETE);
+    assertEquals("customers c ON c.id = orders.customer_id", options(listedTree).getFirst());
 
     // The word typed in the slot is no table of the statement, even where it names one fully.
-    console.c.run(
+    var typedWhole = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM orders JOIN orders")
-            + COMPLETE
-            + "snap typed-whole\n");
-    assertEquals(
-        "orders o ON o.id = orders.parent_id",
-        options(console.c.tree("typed-whole")).getFirst());
+            + COMPLETE);
+    assertEquals("orders o ON o.id = orders.parent_id", options(typedWhole).getFirst());
 
     // An alias anywhere in the statement makes the new table take one.
-    console.c.run(
+    var aliasedElsewhere = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM categories customers, orders JOIN cu")
-            + COMPLETE
-            + "snap aliased-elsewhere\n");
+            + COMPLETE);
     assertEquals(
-        "customers c ON c.id = orders.customer_id",
-        options(console.c.tree("aliased-elsewhere")).getFirst());
+        "customers c ON c.id = orders.customer_id", options(aliasedElsewhere).getFirst());
   }
 
   @Test
@@ -444,7 +395,7 @@ class JoinCompletionTest {
               *id: bigint
         """);
     var app = console.console(ODD);
-    console.c.run(
+    var shadowedTree = console.c.view(
         app,
         open("odd")
             + SETTLE
@@ -459,20 +410,15 @@ class JoinCompletionTest {
             + open("archive")
             + SETTLE
             + type("SELECT * FROM orders o JOIN ")
-            + COMPLETE
-            + "snap shadowed\n");
+            + COMPLETE);
     assertEquals(
-        "public.customers c ON c.id = o.customer_id",
-        options(console.c.tree("shadowed")).getFirst());
+        "public.customers c ON c.id = o.customer_id", options(shadowedTree).getFirst());
 
     // Two tables named orders: the new one takes an alias, as the server would not tell them apart.
-    console.c.run(
+    var twiceTree = console.c.view(
         app,
-        "key Escape\nkey A control\nkey Delete\n"
-            + type("SELECT * FROM orders JOIN ")
-            + COMPLETE
-            + "snap twice\n");
-    var twice = options(console.c.tree("twice"));
+        "key Escape\nkey A control\nkey Delete\n" + type("SELECT * FROM orders JOIN ") + COMPLETE);
+    var twice = options(twiceTree);
     assertTrue(twice.contains("archive.orders o ON o.id = orders.archive_id"), twice.toString());
   }
 
@@ -480,60 +426,54 @@ class JoinCompletionTest {
   void columnAliasesAliasedParenJoinsAndContinuedFromListsBehaveSafely() throws Exception {
     var app = console.console(SHOP);
     // Column alias list hides base column names: no FK join candidate is offered.
-    console.c.run(
+    var colAliasTree = console.c.view(
         app,
         TREE
             + open("customers")
             + SETTLE
             + type("SELECT * FROM customers AS c(customer_pk) JOIN ")
-            + COMPLETE
-            + "snap col-alias\n");
-    var colAlias = options(console.c.tree("col-alias"));
+            + COMPLETE);
+    var colAlias = options(colAliasTree);
     assertFalse(colAlias.stream().anyMatch(o -> o.contains(" ON ")), colAlias.toString());
     assertTrue(colAlias.contains("orders"), colAlias.toString());
 
     // A column-aliased table's alias is still reserved when joining another table in the item.
-    console.c.run(
+    var colAliasReserved = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM orders o JOIN customers AS c(customer_pk)"
                 + " ON c.customer_pk = o.customer_id JOIN ca")
-            + COMPLETE
-            + "snap col-alias-reserved\n");
+            + COMPLETE);
     assertEquals(
-        List.of("categories c2 ON c2.id = o.category_id", "categories"),
-        options(console.c.tree("col-alias-reserved")));
+        List.of("categories c2 ON c2.id = o.category_id", "categories"), options(colAliasReserved));
 
     // Alias on a parenthesized join hides its inner tables: no FK join candidate is offered.
-    console.c.run(
+    var parenAliasedTree = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM (orders o JOIN customers c ON c.id = o.customer_id) AS j JOIN ")
-            + COMPLETE
-            + "snap paren-aliased\n");
-    var parenAliased = options(console.c.tree("paren-aliased"));
+            + COMPLETE);
+    var parenAliased = options(parenAliasedTree);
     assertFalse(parenAliased.stream().anyMatch(o -> o.contains(" ON ")), parenAliased.toString());
 
     // Without an alias, a parenthesized join keeps the tables its JOINs name.
-    console.c.run(
+    var parenUnaliasedTree = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM (orders o JOIN customers c ON c.id = o.customer_id) JOIN ")
-            + COMPLETE
-            + "snap paren-unaliased\n");
-    var parenUnaliased = options(console.c.tree("paren-unaliased"));
+            + COMPLETE);
+    var parenUnaliased = options(parenUnaliasedTree);
     assertTrue(
         parenUnaliased.stream().anyMatch(o -> o.endsWith(" = c.id")), parenUnaliased.toString());
 
     // FROM list continued after ON offers the condition for the new item only, never earlier ones.
-    console.c.run(
+    var fromContinued = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM orders o JOIN categories ca ON ca.id = o.category_id,"
                 + " customers c JOIN orders o2 ON ")
-            + COMPLETE
-            + "snap from-continued\n");
-    var continued = options(console.c.tree("from-continued"));
+            + COMPLETE);
+    var continued = options(fromContinued);
     assertEquals("o2.customer_id = c.id", continued.getFirst(), continued.toString());
     assertFalse(
         continued.stream().anyMatch(o -> o.contains(" = o.") || o.contains(" = ca.")),
@@ -544,41 +484,37 @@ class JoinCompletionTest {
   void joinAliasesAvoidParenthesizedGroupAliasesAndFirstTables() throws Exception {
     var app = console.console(SHOP);
     // Group alias "c" is taken: customers gets "c2".
-    console.c.run(
+    var parenGroupAlias = console.c.view(
         app,
         TREE
             + open("customers")
             + SETTLE
             + type("SELECT * FROM (orders io JOIN customers ic ON ic.id = io.customer_id) AS c"
                 + " JOIN orders o ON o.customer_id = c.id JOIN cu")
-            + COMPLETE
-            + "snap paren-group-alias\n");
+            + COMPLETE);
     assertEquals(
-        List.of("customers c2 ON c2.id = o.customer_id", "customers"),
-        options(console.c.tree("paren-group-alias")));
+        List.of("customers c2 ON c2.id = o.customer_id", "customers"), options(parenGroupAlias));
 
     // First table inside the parenthesis already takes "o": orders gets "o2".
-    console.c.run(
+    var parenFirstAlias = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM (orders o JOIN customers c ON c.id = o.customer_id) JOIN ")
-            + COMPLETE
-            + "snap paren-first-alias\n");
-    var firstAlias = options(console.c.tree("paren-first-alias"));
+            + COMPLETE);
+    var firstAlias = options(parenFirstAlias);
     assertTrue(firstAlias.contains("orders o2 ON o2.customer_id = c.id"), firstAlias.toString());
     assertTrue(
         firstAlias.stream().noneMatch(o -> o.startsWith("orders o ")), firstAlias.toString());
 
     // Unaliased first table inside the parenthesis counts as already unaliased: new orders gets
     // an alias.
-    console.c.run(
+    var parenFirstUnaliased = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM (orders JOIN customers ON customers.id = orders.customer_id)"
                 + " JOIN ")
-            + COMPLETE
-            + "snap paren-first-unaliased\n");
-    var firstUnaliased = options(console.c.tree("paren-first-unaliased"));
+            + COMPLETE);
+    var firstUnaliased = options(parenFirstUnaliased);
     assertTrue(
         firstUnaliased.contains("orders o ON o.customer_id = customers.id"),
         firstUnaliased.toString());
@@ -587,16 +523,14 @@ class JoinCompletionTest {
         firstUnaliased.toString());
 
     // A group alias alone marks the statement as aliased, so a new join takes an alias.
-    console.c.run(
+    var parenOnlyAlias = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM (categories JOIN orders ON orders.category_id = categories.id)"
                 + " AS j JOIN orders ON orders.id = j.id JOIN cu")
-            + COMPLETE
-            + "snap paren-only-alias\n");
+            + COMPLETE);
     assertEquals(
-        List.of("customers c ON c.id = orders.customer_id", "customers"),
-        options(console.c.tree("paren-only-alias")));
+        List.of("customers c ON c.id = orders.customer_id", "customers"), options(parenOnlyAlias));
   }
 
   @Test
@@ -629,45 +563,40 @@ class JoinCompletionTest {
     var held = servers.hold(allTables);
     try {
       // Bare "orders" must not resolve to public.orders while shop_app is still unread.
-      console.c.run(app, type("SELECT * FROM orders o JOIN ") + COMPLETE + "snap unread-bare\n");
-      var bare = options(console.c.tree("unread-bare"));
+      var unreadBare = console.c.view(app, type("SELECT * FROM orders o JOIN ") + COMPLETE);
+      var bare = options(unreadBare);
       assertFalse(bare.stream().anyMatch(o -> o.contains(" ON ")), bare.toString());
 
       // Qualified "public.orders" knows its own FK, and writes "public.customers" rather than bare
       // "customers" while shop_app is unread.
-      console.c.run(
+      var unreadQualified = console.c.view(
           app,
           "key Escape\nkey A control\nkey Delete\n"
               + type("SELECT * FROM public.orders o JOIN ")
-              + COMPLETE
-              + "snap unread-qualified\n");
+              + COMPLETE);
       assertEquals(
-          "public.customers c ON c.id = o.customer_id",
-          options(console.c.tree("unread-qualified")).getFirst());
+          "public.customers c ON c.id = o.customer_id", options(unreadQualified).getFirst());
 
       // After ON with bare "customers", must not match public.customers while shop_app is unread.
-      console.c.run(
+      var unreadOn = console.c.view(
           app,
           "key Escape\nkey A control\nkey Delete\n"
               + type("SELECT * FROM public.orders o JOIN customers c ON ")
-              + COMPLETE
-              + "snap unread-on\n");
-      var on = options(console.c.tree("unread-on"));
+              + COMPLETE);
+      var on = options(unreadOn);
       assertFalse(on.contains("c.id = o.customer_id"), on.toString());
     } finally {
       held.countDown();
     }
     // Once shop_app is read, bare "orders" resolves to public.orders (shop_app has no orders),
     // while public.customers stays schema-qualified because shop_app.customers shadows it.
-    console.c.run(
+    var readAfter = console.c.view(
         app,
         SETTLE
             + "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT * FROM orders o JOIN ")
-            + COMPLETE
-            + "snap read-after\n");
+            + COMPLETE);
     assertEquals(
-        "public.customers c ON c.id = o.customer_id",
-        options(console.c.tree("read-after")).getFirst());
+        "public.customers c ON c.id = o.customer_id", options(readAfter).getFirst());
   }
 }

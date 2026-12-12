@@ -89,9 +89,9 @@ class DocumentConsoleTest {
 
   /** The completions offered for the text, typed in one edit, at its end. */
   List<String> offered(App<State> app, String text) throws Exception {
-    c.run(
-        app, "press #sql\nkey A control\nkey Delete\n" + type(text) + COMPLETE + "snap offered\n");
-    var options = options(c.tree("offered"));
+    var offeredTree =
+        c.view(app, "press #sql\nkey A control\nkey Delete\n" + type(text) + COMPLETE);
+    var options = options(offeredTree);
     c.run(app, "key Escape\nframe\nadvance 1\nframe\n");
     return options;
   }
@@ -121,23 +121,21 @@ class DocumentConsoleTest {
     assertTrue(pipeline.contains("maxTimeMS"), pipeline.toString());
     assertFalse(pipeline.contains("sort"), pipeline.toString());
     // Accepting a method with arguments places the caret inside parentheses.
-    c.run(
+    var methodCaret = c.view(
         app,
         "press #sql\nkey A control\nkey Delete\n" + type("db.orders.updateM") + COMPLETE
-            + "key Enter\nframe\nsnap method-caret\n");
+            + "key Enter\nframe\n");
     assertEquals("db.orders.updateMany()", tab(app).text);
     assertEquals(
-        String.valueOf("db.orders.updateMany(".length()),
-        ConsoleEditorTest.caret(c.tree("method-caret")));
+        String.valueOf("db.orders.updateMany(".length()), ConsoleEditorTest.caret(methodCaret));
     // Zero-arg cursor method places caret after the closing parenthesis.
-    c.run(
+    var zeroCaret = c.view(
         app,
         "key A control\nkey Delete\n" + type("db.orders.find().toArr") + COMPLETE
-            + "key Enter\nframe\nsnap zero-caret\n");
+            + "key Enter\nframe\n");
     assertEquals("db.orders.find().toArray()", tab(app).text);
     assertEquals(
-        String.valueOf("db.orders.find().toArray()".length()),
-        ConsoleEditorTest.caret(c.tree("zero-caret")));
+        String.valueOf("db.orders.find().toArray()".length()), ConsoleEditorTest.caret(zeroCaret));
   }
 
   @Test
@@ -159,21 +157,20 @@ class DocumentConsoleTest {
     assertEquals("$set", set.getFirst(), set.toString());
     assertTrue(set.containsAll(List.of("$addToSet", "$unset")), set.toString());
     // A dollar typed opens context-scoped operators at once (query operators inside find).
-    c.run(
+    var dollarTree = c.view(
         app,
         "press #sql\nkey A control\nkey Delete\n" + type("db.orders.find({ total: { ")
-            + "type \"$\"\nframe\nadvance 1\nframe\nsnap dollar\n");
-    var queryOps = options(c.tree("dollar"));
+            + "type \"$\"\nframe\nadvance 1\nframe\n");
+    var queryOps = options(dollarTree);
     assertEquals("$all", queryOps.getFirst(), queryOps.toString());
     assertFalse(queryOps.contains("$addFields"), queryOps.toString());
     assertFalse(queryOps.contains("$set"), queryOps.toString());
     c.run(app, "key Escape\nframe\nadvance 1\nframe\n");
     // In aggregate([...]), stage operators are offered with documentation beside the list.
-    c.run(
+    var stageTree = c.view(
         app,
         "press #sql\nkey A control\nkey Delete\n" + type("db.orders.aggregate([{ $ma") + COMPLETE
-            + ConsoleEditorTest.DOCUMENTED + "snap stage\n");
-    var stageTree = c.tree("stage");
+            + ConsoleEditorTest.DOCUMENTED);
     assertEquals("$match", options(stageTree).getFirst(), stageTree);
     assertTrue(stageTree.contains("Filters documents"), stageTree);
     c.run(app, "key Escape\nframe\nadvance 1\nframe\n");
@@ -258,8 +255,7 @@ class DocumentConsoleTest {
     int ordersAt = text.indexOf("orders") + 2;
     tab(app).editor.select(ordersAt, ordersAt);
     app.invalidate();
-    c.run(app, docs + "snap fields\n");
-    var tree = c.tree("fields");
+    var tree = c.view(app, docs);
     var doc = tree.substring(tree.indexOf("#documentation"));
     assertTrue(doc.contains("Collection hoori.orders"), doc);
     assertTrue(doc.contains("customer_1 (customer: 1) · unique · sparse"), doc);
@@ -276,8 +272,7 @@ class DocumentConsoleTest {
     c.run(app, "key Escape\nframe\n");
     tab(app).editor.select(customersAt, customersAt);
     app.invalidate();
-    c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap opened\n");
-    var opened = c.tree("opened");
+    var opened = c.view(app, "frame\nkey B control\nframe\n" + SETTLE);
     assertTrue(line(opened, "role=tab label=\"customers\"").contains("selected"), opened);
     assertEquals(
         List.of("customers"),
@@ -288,11 +283,11 @@ class DocumentConsoleTest {
   void aDoublePressSelectsAnOperatorWithItsDollar() throws Exception {
     var app = console();
     var onTheM = "press #sql at left+92,top+12\n"; // the line's third character, past the gutter
-    c.run(
+    var wordTree = c.view(
         app,
         "press #sql\nkey A control\nkey Delete\n" + type("$match") + onTheM + onTheM.trim()
-            + " clicks 2\nframe\nsnap word\n");
-    assertTrue(line(c.tree("word"), "#sql").contains("caret 6 (1:7) anchor 0"), c.tree("word"));
+            + " clicks 2\nframe\n");
+    assertTrue(line(wordTree, "#sql").contains("caret 6 (1:7) anchor 0"), wordTree);
   }
 
   /** Nothing in a string, a comment or a regular expression, as in one of SQL. */
@@ -325,12 +320,12 @@ class DocumentConsoleTest {
         "press #sql\nkey A control\nkey Delete\n" + type("db.orders.find({customer:'Ada'}) // hers")
             + "key L control alt\nframe\n");
     assertEquals("db.orders.find({ customer: 'Ada' }) // hers", tab(app).text);
-    c.run(
+    var wrongTree = c.view(
         app,
         "key A control\nkey Delete\n" + type("db.orders.find({customer:})")
-            + "key L control alt\nframe\nsnap wrong\n");
+            + "key L control alt\nframe\n");
     assertEquals("db.orders.find({customer:})", tab(app).text);
-    assertTrue(c.tree("wrong").contains("Not expected here"), c.tree("wrong"));
+    assertTrue(wrongTree.contains("Not expected here"), wrongTree);
   }
 
   /** Picks a presentation mode from the console result's documents select. */
@@ -365,11 +360,9 @@ class DocumentConsoleTest {
             .withCommitMode(Settings.CommitMode.MANUAL));
     var app = c.app(DOCS, SHOP);
     c.ready(app, DOCS, SHOP);
-    c.run(
+    var collectionJson = c.view(
         app,
-        START + open(DOCS.name()) + SETTLE + open("hoori") + SETTLE + table("orders") + SETTLE
-            + "snap collection-json\n");
-    var collectionJson = c.tree("collection-json");
+        START + open(DOCS.name()) + SETTLE + open("hoori") + SETTLE + table("orders") + SETTLE);
     assertTrue(
         line(collectionJson, "role=radio label=\"JSON\"").contains("checked"), collectionJson);
     assertTrue(
@@ -377,12 +370,10 @@ class DocumentConsoleTest {
     assertTrue(collectionJson.contains("label=\"Open in console\""), collectionJson);
 
     // SQL tables still open in Grid even when documentView is JSON.
-    c.run(
+    var sqlGrid = c.view(
         app,
         open(SHOP.name()) + SETTLE + open("shop") + SETTLE + open("public") + SETTLE
-            + "press role=treeitem label=\"orders\" level=4\nkey Enter\nframe\n" + SETTLE
-            + "snap sql-grid\n");
-    var sqlGrid = c.tree("sql-grid");
+            + "press role=treeitem label=\"orders\" level=4\nkey Enter\nframe\n" + SETTLE);
     assertTrue(sqlGrid.contains("#grid"), sqlGrid);
     assertFalse(sqlGrid.contains("#json"), sqlGrid);
     assertTrue(sqlGrid.contains("label=\"Open in console\""), sqlGrid);
@@ -393,11 +384,10 @@ class DocumentConsoleTest {
     // Switching documentView to TREE opens the next collection in Tree mode.
     app.post(() ->
         app.state().choose(app.state().settings.withDocumentView(Settings.DocumentView.TREE)));
-    c.run(
+    var collectionTree = c.view(
         app,
-        "await\nframe\npress role=treeitem label=\"customers\" level=3\nkey Enter\nframe\n" + SETTLE
-            + "snap collection-tree\n");
-    var collectionTree = c.tree("collection-tree");
+        "await\nframe\npress role=treeitem label=\"customers\" level=3\nkey Enter\nframe\n"
+            + SETTLE);
     assertTrue(
         line(collectionTree, "role=radio label=\"Tree\"").contains("checked"), collectionTree);
     assertTrue(collectionTree.contains("#documents"), collectionTree);
@@ -405,12 +395,10 @@ class DocumentConsoleTest {
     // MongoDB console stays Auto even when commitMode is MANUAL, and results use documentView.
     app.post(() ->
         app.state().choose(app.state().settings.withDocumentView(Settings.DocumentView.JSON)));
-    c.run(
-        app,
-        "await\nframe\n" + menu(DOCS.name(), "New console") + SETTLE + type(query) + RUN
-            + "snap result-json\n");
+    var resultJsonTree = c.view(
+        app, "await\nframe\n" + menu(DOCS.name(), "New console") + SETTLE + type(query) + RUN);
     assertEquals(ConsoleTab.Mode.AUTO, tab(app).mode);
-    var resultJson = c.tree("result-json");
+    var resultJson = resultJsonTree;
     assertTrue(
         line(resultJson, "#result-shown ").contains("role=combobox label=\"Show documents as\""),
         resultJson);
@@ -435,11 +423,15 @@ class DocumentConsoleTest {
         .save(Settings.DEFAULT.withDocumentView(Settings.DocumentView.JSON));
     var app = c.app(DOCS, SHOP);
     c.ready(app, DOCS, SHOP);
-    c.run(
+    var emptyJson = c.view(
         app,
-        START + open(DOCS.name()) + SETTLE + menu(DOCS.name(), "New console") + SETTLE
-            + type(mongoQuery) + RUN + "snap empty-json\n");
-    var emptyJson = c.tree("empty-json");
+        START
+            + open(DOCS.name())
+            + SETTLE
+            + menu(DOCS.name(), "New console")
+            + SETTLE
+            + type(mongoQuery)
+            + RUN);
     assertTrue(
         line(emptyJson, "#result-shown ").contains("role=combobox label=\"Show documents as\""),
         emptyJson);
@@ -460,18 +452,20 @@ class DocumentConsoleTest {
 
     app.post(() ->
         app.state().choose(app.state().settings.withDocumentView(Settings.DocumentView.TREE)));
-    c.run(app, "await\nframe\npress #sql\n" + RUN + "snap empty-default-tree\n");
-    var emptyDefaultTree = c.tree("empty-default-tree");
+    var emptyDefaultTree = c.view(app, "await\nframe\npress #sql\n" + RUN);
     assertTrue(
         ConsoleRig.near(emptyDefaultTree, "#result-shown").contains("\"Tree\""), emptyDefaultTree);
     assertTrue(emptyDefaultTree.contains("#no-documents"), emptyDefaultTree);
 
     // An empty SQL result opens in Grid without a view switcher even when documentView is TREE.
-    c.run(
+    var emptySql = c.view(
         app,
-        open(SHOP.name()) + SETTLE + menu(SHOP.name(), "New console") + SETTLE + type(sqlQuery)
-            + RUN + "snap empty-sql\n");
-    var emptySql = c.tree("empty-sql");
+        open(SHOP.name())
+            + SETTLE
+            + menu(SHOP.name(), "New console")
+            + SETTLE
+            + type(sqlQuery)
+            + RUN);
     assertTrue(emptySql.contains("#grid"), emptySql);
     assertFalse(emptySql.contains("#result-shown"), emptySql);
     assertFalse(emptySql.contains("#no-documents"), emptySql);
@@ -504,8 +498,7 @@ class DocumentConsoleTest {
     var app = console();
     var text = ok + ";\n" + bad + ";";
     int badAt = text.indexOf(bad) + bad.indexOf("b:");
-    c.run(app, type(text) + "frame\nsnap before\n");
-    String before = c.tree("before");
+    String before = c.view(app, type(text) + "frame\n");
     assertTrue(
         ConsoleEditorTest.gutterLine(before, 0).contains("role=button label=\"Run statement\""),
         before);
@@ -514,8 +507,7 @@ class DocumentConsoleTest {
         before);
 
     // Run all: line 0 succeeds with 1 document, line 1 fails with persistent error & inline text.
-    c.run(app, ConsoleRig.RUN_ALL + "snap ran\n");
-    String ran = c.tree("ran");
+    String ran = c.view(app, ConsoleRig.RUN_ALL);
     assertTrue(
         ConsoleEditorTest.gutterLine(ran, 0)
             .contains("role=button label=\"Ran in 4.0 ms · 1 document\""),
@@ -527,8 +519,7 @@ class DocumentConsoleTest {
     assertTrue(line(ran, "#end-1").contains("A comma or } is missing"), ran);
 
     // Inserting a line at the top shifts error, inline diagnostic, and both markers down a line.
-    c.run(app, "press #sql\nkey Home control\nkey Enter\nframe\nsnap moved\n");
-    String moved = c.tree("moved");
+    String moved = c.view(app, "press #sql\nkey Home control\nkey Enter\nframe\n");
     assertTrue(line(moved, "#sql").contains("squiggle " + (badAt + 1) + "-" + (badAt + 2)), moved);
     assertTrue(line(moved, "#end-2").contains("A comma or } is missing"), moved);
     assertTrue(
@@ -551,14 +542,13 @@ class DocumentConsoleTest {
     var query = "db.orders.find()";
     c.servers.statement(query, List.of(new Result.Rows(fields, 0, rows, docs)));
     var app = console();
-    c.run(app, type(query) + RUN + "snap open\n");
-    String open = c.tree("open");
+    String open = c.view(app, type(query) + RUN);
     assertTrue(
         ConsoleRig.near(open, "#result-status").contains("200 documents so far · cursor open"),
         open);
     assertTrue(open.contains("role=button label=\"Stop reading\""), open);
 
-    c.run(app, "press role=button label=\"Stop reading\"\nframe\n" + SETTLE + "snap stopped\n");
+    var stoppedTree = c.view(app, "press role=button label=\"Stop reading\"\nframe\n" + SETTLE);
     assertTrue(
         c.servers.calls.contains("close " + MONGO + " " + query), c.servers.calls.toString());
     var output = tab(app).outputs.getFirst();
@@ -566,11 +556,10 @@ class DocumentConsoleTest {
     assertTrue(output.cut);
     assertEquals(200, output.documents.size());
     assertTrue(
-        ConsoleRig.near(c.tree("stopped"), "#result-status")
+        ConsoleRig.near(stoppedTree, "#result-status")
             .contains("the first 200 documents; reading stopped"),
-        c.tree("stopped"));
-    assertFalse(
-        c.tree("stopped").contains("role=button label=\"Stop reading\""), c.tree("stopped"));
+        stoppedTree);
+    assertFalse(stoppedTree.contains("role=button label=\"Stop reading\""), stoppedTree);
     c.run(app, "scroll #grid row 180\nframe\nframe\n" + SETTLE);
     assertFalse(
         c.servers.calls.contains("next " + MONGO + " " + query + " 200"),
@@ -578,16 +567,14 @@ class DocumentConsoleTest {
 
     // Idle give-up closes the cursor too.
     c.servers.calls.clear();
-    c.run(
-        app,
-        "press #sql\n" + RUN + "advance " + ConsoleTab.IDLE_SECONDS + "\nframe\n" + SETTLE
-            + "snap idle\n");
+    var idleTree = c.view(
+        app, "press #sql\n" + RUN + "advance " + ConsoleTab.IDLE_SECONDS + "\nframe\n" + SETTLE);
     assertTrue(
         c.servers.calls.contains("close " + MONGO + " " + query), c.servers.calls.toString());
     assertTrue(
-        ConsoleRig.near(c.tree("idle"), "#result-status")
+        ConsoleRig.near(idleTree, "#result-status")
             .contains("the first 200 documents; reading stopped after being idle"),
-        c.tree("idle"));
+        idleTree);
   }
 
   /**
@@ -609,12 +596,12 @@ class DocumentConsoleTest {
         first, FakeServers.serverError(Failure.Kind.OTHER, "killCursors rejected"));
 
     var app = console();
-    c.run(app, type(first + ";\n" + second) + ConsoleRig.RUN_ALL + "snap failed\n");
+    var failedTree = c.view(app, type(first + ";\n" + second) + ConsoleRig.RUN_ALL);
     assertTrue(
         c.servers.calls.contains("close " + MONGO + " " + first), c.servers.calls.toString());
     assertFalse(
         c.servers.calls.contains("run " + MONGO + " " + second), c.servers.calls.toString());
-    assertTrue(line(c.tree("failed"), "#problem").contains(ConsoleTab.NOT_RUN), c.tree("failed"));
+    assertTrue(line(failedTree, "#problem").contains(ConsoleTab.NOT_RUN), failedTree);
     assertTrue(
         tab(app)
             .log
@@ -624,8 +611,8 @@ class DocumentConsoleTest {
     assertEquals(Transaction.NONE, tab(app).transaction);
     assertFalse(tab(app).atStake());
 
-    c.run(app, "press #close-0\nframe\nadvance 1\nframe\n" + SETTLE + "snap closed\n");
-    assertFalse(c.tree("closed").contains("role=dialog"), c.tree("closed"));
+    var closedTree = c.view(app, "press #close-0\nframe\nadvance 1\nframe\n" + SETTLE);
+    assertFalse(closedTree.contains("role=dialog"), closedTree);
     assertTrue(app.state().consoles(null).isEmpty());
   }
 

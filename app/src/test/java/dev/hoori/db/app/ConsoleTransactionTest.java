@@ -132,13 +132,12 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     c.run(app, palette("commit", "commit") + "key Enter\n" + SHOWN + SETTLE);
     assertEquals("Query: Commit", options(c.tree("commit")).getFirst(), c.tree("commit"));
     assertTrue(servers.calls.contains(COMMITTING), servers.calls.toString());
-    c.run(
+    var undoneTree = c.view(
         app,
-        "press #sql\n" + RUN + palette("rollback", "rollback") + "key Enter\n" + SHOWN + SETTLE
-            + "snap undone\n");
+        "press #sql\n" + RUN + palette("rollback", "rollback") + "key Enter\n" + SHOWN + SETTLE);
     assertEquals("Query: Rollback", options(c.tree("rollback")).getFirst(), c.tree("rollback"));
     assertTrue(servers.calls.contains("run " + PG + " ROLLBACK"), servers.calls.toString());
-    assertTrue(badge(c.tree("undone")).contains("No transaction"), c.tree("undone"));
+    assertTrue(badge(undoneTree).contains("No transaction"), undoneTree);
   }
 
   /** The palette, open with the text typed, snapped by the name. */
@@ -154,55 +153,48 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     new ConsoleStore(config).save(List.of(new StoredConsole(SHOP.id(), "shop", COUNT)));
     var app = c.again(SHOP);
     c.ready(app, SHOP);
-    c.run(app, CatalogRig.START + "snap restored\n");
-    String restored = c.tree("restored");
+    String restored = c.view(app, CatalogRig.START);
     assertTrue(line(restored, "role=radio label=\"Manual\"").contains("checked"), restored);
     assertTrue(badge(restored).contains("No transaction"), restored);
 
-    c.run(app, menu("shop-prod", "New console") + SETTLE + "snap opened\n");
-    String opened = c.tree("opened");
+    String opened = c.view(app, menu("shop-prod", "New console") + SETTLE);
     assertTrue(line(opened, "role=radio label=\"Manual\"").contains("checked"), opened);
     assertTrue(badge(opened).contains("No transaction"), opened);
 
-    c.run(app, type(PAY) + RUN + "snap ran\n");
+    var ranTree = c.view(app, type(PAY) + RUN);
     assertTrue(servers.calls.contains("autocommit " + PG + " off"), servers.calls.toString());
-    assertTrue(badge(c.tree("ran")).contains("Transaction open · 1 statement"), c.tree("ran"));
+    assertTrue(badge(ranTree).contains("Transaction open · 1 statement"), ranTree);
   }
 
   @Test
   void aBeginTypedInAutoShowsTheTransactionUntilItsEnd() throws Exception {
     var app = k.console(SHOP);
-    c.run(app, type("BEGIN") + RUN + "snap begun\n");
-    String begun = c.tree("begun");
+    String begun = c.view(app, type("BEGIN") + RUN);
     assertTrue(badge(begun).contains("Transaction open"), begun);
     assertFalse(line(begun, "#commit").contains("disabled"), begun);
     assertTrue(line(begun, "role=radio label=\"Auto\"").contains("checked"), begun);
-    c.run(app, type(";\n" + "COMMIT") + RUN + "snap ended\n");
-    String ended = c.tree("ended");
+    String ended = c.view(app, type(";\n" + "COMMIT") + RUN);
     assertFalse(ended.contains("#transaction"), ended);
     assertTrue(line(ended, "#commit").contains("disabled"), ended);
     // A ROLLBACK typed in Manual ends it as well.
     c.run(app, MANUAL + type(";\n" + PAY) + RUN);
     assertEquals(Transaction.OPEN, k.tab(app).transaction);
-    c.run(app, type(";\n" + "ROLLBACK") + RUN + "snap rolledBack\n");
-    assertTrue(badge(c.tree("rolledBack")).contains("No transaction"), c.tree("rolledBack"));
+    var rolledBackTree = c.view(app, type(";\n" + "ROLLBACK") + RUN);
+    assertTrue(badge(rolledBackTree).contains("No transaction"), rolledBackTree);
   }
 
   @Test
   void anErrorFailsPostgresqlsTransactionWhichTakesOnlyARollback() throws Exception {
     var app = open(SHOP);
-    c.run(app, type(";\n" + MISSING) + RUN + "snap failed\n");
-    String failed = c.tree("failed");
+    String failed = c.view(app, type(";\n" + MISSING) + RUN);
     assertTrue(badge(failed).contains("Transaction failed"), failed);
     assertTrue(line(failed, "#commit").contains("disabled"), failed);
     assertFalse(line(failed, "#rollback").contains("disabled"), failed);
     assertTrue(line(failed, "#failed").contains("The transaction failed"), failed);
     // What runs next is refused, as the server refuses it.
-    c.run(app, type(";\n" + COUNT) + RUN + "snap refused\n");
-    String refused = c.tree("refused");
+    String refused = c.view(app, type(";\n" + COUNT) + RUN);
     assertTrue(refused.contains("current transaction is aborted"), refused);
-    c.run(app, "press #roll-back\nframe\n" + SETTLE + "snap rolledBack\n");
-    String rolledBack = c.tree("rolledBack");
+    String rolledBack = c.view(app, "press #roll-back\nframe\n" + SETTLE);
     assertTrue(badge(rolledBack).contains("No transaction"), rolledBack);
     assertFalse(rolledBack.contains("#failed"), rolledBack);
   }
@@ -210,22 +202,20 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   @Test
   void onMariaDbAnErrorLeavesItOpenAsTheServerSaysAndDdlCommits() throws Exception {
     var app = open(INVENTORY);
-    c.run(app, type(";\n" + BROKEN) + RUN + "snap failed\n");
-    String failed = c.tree("failed");
+    String failed = c.view(app, type(";\n" + BROKEN) + RUN);
     // The portion did not say: the console asked.
     assertTrue(servers.calls.contains("transaction " + MARIA), servers.calls.toString());
     assertTrue(badge(failed).contains("Transaction open · 2 statements"), failed);
     assertFalse(line(failed, "#commit").contains("disabled"), failed);
-    c.run(app, type(";\n" + DDL) + RUN + "snap ddl\n");
-    assertTrue(badge(c.tree("ddl")).contains("No transaction"), c.tree("ddl"));
+    var ddlTree = c.view(app, type(";\n" + DDL) + RUN);
+    assertTrue(badge(ddlTree).contains("No transaction"), ddlTree);
   }
 
   @Test
   void runAllKeepsOneTransactionAndStopsAtTheFirstError() throws Exception {
     var app = k.console(SHOP);
     var text = String.join(";\n", PAY, MISSING, COUNT) + ";";
-    c.run(app, MANUAL + type(text) + RUN_ALL + "snap all\n");
-    String all = c.tree("all");
+    String all = c.view(app, MANUAL + type(text) + RUN_ALL);
     assertFalse(servers.calls.contains("run " + PG + " " + COUNT), servers.calls.toString());
     assertTrue(badge(all).contains("Transaction failed"), all);
     assertEquals(2, k.tab(app).inTransaction);
@@ -239,30 +229,29 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     servers.hold(key);
     c.run(app, type(";\n" + ORDERS) + "key Enter control\nframe\nframe\n");
     eventually(() -> servers.calls.contains(key));
-    c.run(
+    var cancelledTree = c.view(
         app,
-        "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n" + SETTLE
-            + "snap cancelled\n");
-    assertTrue(badge(c.tree("cancelled")).contains("Transaction failed"), c.tree("cancelled"));
+        "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n"
+            + SETTLE);
+    assertTrue(badge(cancelledTree).contains("Transaction failed"), cancelledTree);
     // MariaDB leaves it open.
     var maria = open(INVENTORY);
     var held = "run " + MARIA + " " + ORDERS;
     servers.hold(held);
     c.run(maria, type(";\n" + ORDERS) + "key Enter control\nframe\nframe\n");
     eventually(() -> servers.calls.contains(held));
-    c.run(
+    var openTree = c.view(
         maria,
-        "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n" + SETTLE
-            + "snap open\n");
+        "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n"
+            + SETTLE);
     assertTrue(servers.calls.contains("transaction " + MARIA), servers.calls.toString());
-    assertTrue(badge(c.tree("open")).contains("Transaction open · 1 statement"), c.tree("open"));
+    assertTrue(badge(openTree).contains("Transaction open · 1 statement"), openTree);
   }
 
   @Test
   void aLostConnectionSaysTheTransactionIsGone() throws Exception {
     var app = open(SHOP);
-    c.run(app, type(";\n" + KILL) + RUN + "snap lost\n");
-    String lost = c.tree("lost");
+    String lost = c.view(app, type(";\n" + KILL) + RUN);
     assertTrue(line(lost, "#problem").contains("Disconnected"), lost);
     assertTrue(lost.contains("The open transaction is gone with the connection"), lost);
     assertTrue(badge(lost).contains("No transaction"), lost);
@@ -271,16 +260,15 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     assertTrue(app.state().consoles(null).isEmpty());
     // In Auto with none open, nothing is said of one.
     var auto = k.console(SHOP);
-    c.run(auto, type(KILL) + RUN + "snap autoLost\n");
-    assertFalse(c.tree("autoLost").contains("open transaction"), c.tree("autoLost"));
+    var autoLostTree = c.view(auto, type(KILL) + RUN);
+    assertFalse(autoLostTree.contains("open transaction"), autoLostTree);
   }
 
   /** A connection lost after the server's cancel is lost, not the cancel alone. */
   @Test
   void aConnectionLostAfterTheServersCancelIsLost() throws Exception {
     var app = open(SHOP);
-    c.run(app, type(";\n" + CUT) + RUN + "snap cut\n");
-    String cut = c.tree("cut");
+    String cut = c.view(app, type(";\n" + CUT) + RUN);
     assertTrue(line(cut, "#problem").contains("Disconnected"), cut);
     assertTrue(cut.contains("The open transaction is gone with the connection"), cut);
     assertFalse(k.tab(app).connected());
@@ -290,8 +278,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   @Test
   void aConnectionLostAfterTheStatementsOwnFailureIsLost() throws Exception {
     var app = open(SHOP);
-    c.run(app, type(";\n" + DOUBLED) + RUN + "snap doubled\n");
-    String doubled = c.tree("doubled");
+    String doubled = c.view(app, type(";\n" + DOUBLED) + RUN);
     assertTrue(line(doubled, "#problem").contains("A constraint was violated"), doubled);
     assertTrue(doubled.contains(DUPLICATE), doubled);
     assertTrue(doubled.contains("The connection was lost."), doubled);
@@ -305,23 +292,20 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   @Test
   void aRollbackAfterSetAutocommitRollsBackAndTheModeFollowsTheServer() throws Exception {
     var app = k.console(INVENTORY);
-    c.run(
-        app,
-        type("START TRANSACTION;\n" + PAY + ";\nSET autocommit=0") + RUN_ALL + "snap manual\n");
-    String manual = c.tree("manual");
+    String manual =
+        c.view(app, type("START TRANSACTION;\n" + PAY + ";\nSET autocommit=0") + RUN_ALL);
     assertTrue(line(manual, "role=radio label=\"Manual\"").contains("checked"), manual);
     assertTrue(badge(manual).contains("Transaction open"), manual);
-    c.run(app, type(";\nROLLBACK") + RUN + "snap rolledBack\n");
+    var rolledBackTree = c.view(app, type(";\nROLLBACK") + RUN);
     assertFalse(servers.calls.contains("commit by auto-commit " + MARIA), servers.calls.toString());
-    assertTrue(badge(c.tree("rolledBack")).contains("No transaction"), c.tree("rolledBack"));
+    assertTrue(badge(rolledBackTree).contains("No transaction"), rolledBackTree);
     // So with Run all, and with the Rollback button.
-    c.run(
+    var buttonTree = c.view(
         app,
-        "key A control\n" + "type \"START TRANSACTION; " + PAY + "; SET autocommit=0\"\n"
-            + RUN_ALL + "press role=button label=\"Rollback\"\nframe\n" + SETTLE
-            + "snap button\n");
+        "key A control\n" + "type \"START TRANSACTION; " + PAY + "; SET autocommit=0\"\n" + RUN_ALL
+            + "press role=button label=\"Rollback\"\nframe\n" + SETTLE);
     assertFalse(servers.calls.contains("commit by auto-commit " + MARIA), servers.calls.toString());
-    assertTrue(line(c.tree("button"), "#said").contains("Rolled back"), c.tree("button"));
+    assertTrue(line(buttonTree, "#said").contains("Rolled back"), buttonTree);
   }
 
   /** 2: after a cancel, Commit waits for the server's word, and is not sent into a failed one. */
@@ -350,8 +334,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     assertTrue(line(asking, "#commit").contains("disabled"), asking);
     assertFalse(line(asking, "#rollback").contains("disabled"), "the safe way out: " + asking);
     probe.countDown();
-    c.run(app, SETTLE + "snap failed\n");
-    String failed = c.tree("failed");
+    String failed = c.view(app, SETTLE);
     assertFalse(servers.calls.contains(COMMITTING), servers.calls.toString());
     assertTrue(badge(failed).contains("Transaction failed"), failed);
     assertTrue(line(failed, "#commit").contains("disabled"), failed);
@@ -386,8 +369,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     eventually(() -> servers.calls.contains(COMMITTING));
     c.run(app, "press #close-0\nframe\n" + OPENED);
     gate.countDown();
-    c.run(app, SETTLE + OPENED + "snap unknown\n");
-    String unknown = c.tree("unknown");
+    String unknown = c.view(app, SETTLE + OPENED);
     assertTrue(unknown.contains("role=dialog label=\"The outcome is not known\""), unknown);
     assertTrue(
         unknown.contains("COMMIT: the connection was lost while it committed. Whether it took"
@@ -399,8 +381,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     assertTrue(app.state().consoles(null).isEmpty());
     // Without a question, the console says it.
     var again = open(SHOP);
-    c.run(again, "press role=button label=\"Commit\"\nframe\n" + SETTLE + "snap said\n");
-    String said = c.tree("said");
+    String said = c.view(again, "press role=button label=\"Commit\"\nframe\n" + SETTLE);
     assertTrue(line(said, "#doubt").contains("The outcome is not known"), said);
     assertFalse(said.contains("\"Committed\""), said);
   }
@@ -413,14 +394,13 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   @Test
   void aProcedureIsReadToItsEndSoWhatItLeftIsKnown() throws Exception {
     var app = k.console(INVENTORY);
-    c.run(app, type(CALL) + RUN + "snap read\n");
-    String read = c.tree("read");
+    String read = c.view(app, type(CALL) + RUN);
     assertTrue(badge(read).contains("Transaction open"), read);
     assertTrue(near(read, "#result-status").contains("\"250 rows ·"), read);
     assertTrue(
         servers.calls.contains("next " + MARIA + " " + CALL + " 200"), servers.calls.toString());
-    c.run(app, "press #close-0\nframe\n" + OPENED + "snap asked\n");
-    assertTrue(c.tree("asked").contains("role=dialog label=\"Commit the transaction?\""));
+    var askedTree = c.view(app, "press #close-0\nframe\n" + OPENED);
+    assertTrue(askedTree.contains("role=dialog label=\"Commit the transaction?\""));
   }
 
   /** 6: a question to the server that fails leaves the connection and an unknown transaction. */
@@ -429,16 +409,15 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     var app = open(INVENTORY);
     servers.fail(
         "transaction " + MARIA, FakeServers.queryFailure(QueryException.Failure.CANCELLED));
-    c.run(app, type(";\n" + BROKEN) + RUN + "snap unknown\n");
-    String unknown = c.tree("unknown");
+    String unknown = c.view(app, type(";\n" + BROKEN) + RUN);
     assertTrue(badge(unknown).contains("Transaction may be open"), unknown);
     assertTrue(line(unknown, "#commit").contains("disabled"), unknown);
     assertFalse(line(unknown, "#rollback").contains("disabled"), unknown);
     assertTrue(k.tab(app).connected());
     assertTrue(servers.closed.isEmpty(), servers.closed.toString());
     servers.heal("transaction " + MARIA);
-    c.run(app, "press role=button label=\"Rollback\"\nframe\n" + SETTLE + "snap rolledBack\n");
-    assertTrue(badge(c.tree("rolledBack")).contains("No transaction"), c.tree("rolledBack"));
+    var rolledBackTree = c.view(app, "press role=button label=\"Rollback\"\nframe\n" + SETTLE);
+    assertTrue(badge(rolledBackTree).contains("No transaction"), rolledBackTree);
   }
 
   /** A probe that loses the connection ends the call asked after it with the session. */
@@ -454,8 +433,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     servers.fail(
         "transaction " + MARIA, FakeServers.queryFailure(QueryException.Failure.CONNECTION_LOST));
     probe.countDown();
-    c.run(app, SETTLE + "snap lost\n");
-    String lost = c.tree("lost");
+    String lost = c.view(app, SETTLE);
     var tab = k.tab(app);
     assertFalse(tab.working(), lost);
     assertFalse(tab.connected());
@@ -485,8 +463,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     c.run(app, type(";\n" + PAY) + "key Enter control\nframe\nframe\n");
     servers.fail("transaction " + MARIA, FakeServers.queryFailure(QueryException.Failure.OTHER));
     probe.countDown();
-    c.run(app, SETTLE + "snap after\n");
-    String after = c.tree("after");
+    String after = c.view(app, SETTLE);
     // It could not make sure of the session's mode, so the next one was not sent.
     var pay = "run " + MARIA + " " + PAY;
     assertEquals(1, servers.calls.stream().filter(pay::equals).count(), servers.calls.toString());
@@ -494,8 +471,8 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     assertTrue(k.tab(app).connected());
     assertTrue(servers.closed.isEmpty(), servers.closed.toString());
     servers.heal("transaction " + MARIA);
-    c.run(app, "press #sql\n" + RUN + "snap again\n");
-    assertTrue(badge(c.tree("again")).contains("Transaction open"), c.tree("again"));
+    var againTree = c.view(app, "press #sql\n" + RUN);
+    assertTrue(badge(againTree).contains("Transaction open"), againTree);
   }
 
   @Test
@@ -503,23 +480,21 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     servers.statement(
         "COMMIT", List.of(FakeServers.serverError(Failure.Kind.OTHER, "Error writing file")));
     var app = open(INVENTORY);
-    c.run(app, "press role=button label=\"Commit\"\nframe\n" + SETTLE + "snap failed\n");
-    String failed = c.tree("failed");
+    String failed = c.view(app, "press role=button label=\"Commit\"\nframe\n" + SETTLE);
     assertTrue(near(failed, "#problem").contains("Error writing file"), failed);
     assertTrue(badge(failed).contains("Transaction open"), failed);
     assertFalse(failed.contains("\"Committed\""), failed);
     assertFalse(line(failed, "#commit").contains("disabled"), failed);
     servers.forget("COMMIT");
-    c.run(app, "press role=button label=\"Commit\"\nframe\n" + SETTLE + "snap committed\n");
-    assertTrue(line(c.tree("committed"), "#said").contains("Committed"), c.tree("committed"));
+    var committedTree = c.view(app, "press role=button label=\"Commit\"\nframe\n" + SETTLE);
+    assertTrue(line(committedTree, "#said").contains("Committed"), committedTree);
     // Failed, then rolled back.
     servers.statement(
         "COMMIT", List.of(FakeServers.serverError(Failure.Kind.OTHER, "Error writing file")));
-    c.run(
+    String rolledBack = c.view(
         app,
         "press #sql\n" + RUN + "press role=button label=\"Commit\"\nframe\n" + SETTLE
-            + "press role=button label=\"Rollback\"\nframe\n" + SETTLE + "snap rolledBack\n");
-    String rolledBack = c.tree("rolledBack");
+            + "press role=button label=\"Rollback\"\nframe\n" + SETTLE);
     assertTrue(line(rolledBack, "#said").contains("Rolled back"), rolledBack);
     assertTrue(badge(rolledBack).contains("No transaction"), rolledBack);
   }
@@ -531,8 +506,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
         List.of(FakeServers.serverError(
             Failure.Kind.CONSTRAINT, "insert or update violates foreign key constraint")));
     var app = open(SHOP);
-    c.run(app, "press role=button label=\"Commit\"\nframe\n" + SETTLE + "snap refused\n");
-    String refused = c.tree("refused");
+    String refused = c.view(app, "press role=button label=\"Commit\"\nframe\n" + SETTLE);
     assertTrue(line(refused, "#problem").contains("A constraint was violated"), refused);
     assertTrue(badge(refused).contains("No transaction"), refused);
     assertFalse(refused.contains("\"Committed\""), refused);
@@ -578,8 +552,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
         "CREATE TABLE stock (id int)",
         List.of(FakeServers.serverError(Failure.Kind.OTHER, "Table 'stock' already exists")));
     var app = open(INVENTORY);
-    c.run(app, type(";\nCREATE TABLE stock (id int)") + RUN + "snap ddl\n");
-    String ddl = c.tree("ddl");
+    String ddl = c.view(app, type(";\nCREATE TABLE stock (id int)") + RUN);
     assertTrue(servers.calls.contains("transaction " + MARIA), servers.calls.toString());
     assertTrue(badge(ddl).contains("No transaction"), ddl);
     assertTrue(line(ddl, "#commit").contains("disabled"), ddl);
@@ -598,8 +571,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
         app,
         "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\nframe\n");
     opening.countDown();
-    c.run(app, SETTLE + "press #sql\n" + RUN + "snap retried\n");
-    String retried = c.tree("retried");
+    String retried = c.view(app, SETTLE + "press #sql\n" + RUN);
     var calls = servers.calls;
     int off = calls.indexOf("autocommit " + PG + " off");
     int pay = calls.indexOf("run " + PG + " " + PAY);
@@ -615,11 +587,10 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     var gate = servers.hold(COMMITTING);
     c.run(app, type(";\nCOMMIT") + "key Enter control\nframe\nframe\n");
     eventually(() -> servers.calls.contains(COMMITTING));
-    c.run(
+    String cancelled = c.view(
         app,
-        "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n" + SETTLE
-            + "snap cancelled\n");
-    String cancelled = c.tree("cancelled");
+        "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n"
+            + SETTLE);
     assertTrue(near(cancelled, "#doubt").contains("COMMIT: it was cancelled"), cancelled);
     gate.countDown();
     c.run(app, "press role=button label=\"Acknowledge\"\nframe\n" + SETTLE);
@@ -627,8 +598,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
         "COMMIT",
         List.of(
             FakeServers.serverError(Failure.Kind.CONNECTION_LOST, "server closed the connection")));
-    c.run(app, "press #sql\nkey A control\n" + type(PAY + ";\nEND;\nCOMMIT") + RUN + "snap lost\n");
-    String lost = c.tree("lost");
+    String lost = c.view(app, "press #sql\nkey A control\n" + type(PAY + ";\nEND;\nCOMMIT") + RUN);
     assertTrue(near(lost, "#doubt").contains("COMMIT: the connection was lost while it ran"), lost);
     assertFalse(lost.contains(GONE_TEXT), "not the ordinary failure: " + lost);
   }
@@ -715,17 +685,16 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   void aDriverThatCannotReportMakesManualUnavailable() throws Exception {
     servers.cannotReport(MARIA);
     var app = k.console(INVENTORY);
-    c.run(app, MANUAL + type(PAY) + RUN + "snap refused\n");
-    String refused = c.tree("refused");
+    String refused = c.view(app, MANUAL + type(PAY) + RUN);
     assertFalse(servers.calls.contains("run " + MARIA + " " + PAY), servers.calls.toString());
     assertTrue(line(refused, "#problem").contains("Not run"), refused);
     assertTrue(line(refused, "#manual-unavailable").contains("Manual is unavailable"), refused);
     assertTrue(line(refused, "role=radio label=\"Auto\"").contains("checked"), refused);
     assertTrue(line(refused, "#mode").contains("disabled"), refused);
     // Auto runs, and what it leaves is asked about, as the server cannot say.
-    c.run(app, "press #sql\n" + RUN + "snap auto\n");
+    var autoTree = c.view(app, "press #sql\n" + RUN);
     assertTrue(servers.calls.contains("run " + MARIA + " " + PAY), servers.calls.toString());
-    assertTrue(badge(c.tree("auto")).contains("Transaction may be open"), c.tree("auto"));
+    assertTrue(badge(autoTree).contains("Transaction may be open"), autoTree);
   }
 
   /**
@@ -738,12 +707,11 @@ class ConsoleTransactionTest extends ConsoleTransactions {
         .statement(ON_AND_FAIL, List.of(FakeServers.serverError(Failure.Kind.OTHER, "after")))
         .turnsAutoCommitOn(ON_AND_FAIL);
     var app = open(INVENTORY);
-    c.run(app, type(";\n" + ON_AND_FAIL) + RUN + "snap after\n");
-    String after = c.tree("after");
+    String after = c.view(app, type(";\n" + ON_AND_FAIL) + RUN);
     assertTrue(line(after, "role=radio label=\"Auto\"").contains("checked"), after);
     assertFalse(after.contains("#transaction"), "committed as it was turned on: " + after);
-    c.run(app, "press role=tab label=\"Messages\"\nframe\nsnap messages\n");
-    assertTrue(c.tree("messages").contains("The session's auto-commit is on"), c.tree("messages"));
+    var messagesTree = c.view(app, "press role=tab label=\"Messages\"\nframe\n");
+    assertTrue(messagesTree.contains("The session's auto-commit is on"), messagesTree);
   }
 
   /**
@@ -758,18 +726,15 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     servers.hold(key);
     c.run(app, type("\n" + PAY) + "key Enter control\nframe\nframe\n");
     eventually(() -> servers.calls.contains(key));
-    c.run(app, "press #close-0\nframe\n" + OPENED + "snap asked\n");
-    String asked = c.tree("asked");
+    String asked = c.view(app, "press #close-0\nframe\n" + OPENED);
     assertFalse(asked.contains("#answer-rollback"), asked);
     assertTrue(asked.contains("#answer-go-on"), asked);
     // Cancelled instead: what it did is in doubt, and in Auto nothing is offered to undo it.
-    c.run(
+    String after = c.view(
         app,
         "press #answer-cancel\nframe\n" + OPENED
             + "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n"
-            + SETTLE
-            + "snap after\n");
-    String after = c.tree("after");
+            + SETTLE);
     assertTrue(near(after, "#doubt").contains(PAY + ": it was cancelled"), after);
     assertTrue(line(after, "#rollback").contains("disabled"), after);
     // In Manual, a Rollback while one is in doubt runs, and does not claim to have undone it.
@@ -780,11 +745,10 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     servers.hold("run " + PG + " " + change);
     c.run(manual, type(";\n" + change) + "key Enter control\nframe\nframe\n");
     eventually(() -> servers.calls.contains("run " + PG + " " + change));
-    c.run(
+    String rolled = c.view(
         manual,
         "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n" + SETTLE
-            + "press #rollback\nframe\n" + SETTLE + "snap rolled\n");
-    String rolled = c.tree("rolled");
+            + "press #rollback\nframe\n" + SETTLE);
     assertTrue(servers.calls.contains("run " + PG + " ROLLBACK"), servers.calls.toString());
     assertFalse(rolled.contains("\"Rolled back\""), rolled);
     assertTrue(line(rolled, "#said").contains("ROLLBACK ran; what is in doubt still is"), rolled);
@@ -799,8 +763,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
             FakeServers.made(250, "id: bigint"),
             FakeServers.serverError(Failure.Kind.CONNECTION_LOST, "server closed the connection")));
     var app = k.console(INVENTORY);
-    c.run(app, type(COMMIT_ROWS) + RUN + "snap lost\n");
-    String lost = c.tree("lost");
+    String lost = c.view(app, type(COMMIT_ROWS) + RUN);
     assertTrue(
         near(lost, "#doubt").contains(COMMIT_ROWS + ": the connection was lost while it ran"),
         lost);
@@ -813,8 +776,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     var reading = "WITH x AS (SELECT id FROM orders) SELECT * FROM x";
     servers.statement(reading, List.of(FakeServers.made(250, "id: bigint")));
     var app = k.console(SHOP);
-    c.run(app, type(reading) + RUN + "snap read\n");
-    String read = c.tree("read");
+    String read = c.view(app, type(reading) + RUN);
     assertTrue(near(read, "#result-status").contains("200 rows so far"), read);
     assertFalse(
         servers.calls.contains("next " + PG + " " + reading + " 200"), servers.calls.toString());
@@ -828,8 +790,8 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   void aWritingWithIsReadToItsEndAndNeverGivenUp() throws Exception {
     servers.statement(WRITING_WITH, List.of(FakeServers.made(250, "id: bigint")));
     var app = k.console(SHOP);
-    c.run(app, type(WRITING_WITH) + RUN + "snap read\n");
-    assertTrue(near(c.tree("read"), "#result-status").contains("\"250 rows ·"), c.tree("read"));
+    var readTree = c.view(app, type(WRITING_WITH) + RUN);
+    assertTrue(near(readTree, "#result-status").contains("\"250 rows ·"), readTree);
     c.run(app, "press #close-0\nframe\n" + OPENED);
     assertTrue(app.state().consoles(null).isEmpty(), "nothing at stake: Auto, read to its end");
     assertFalse(
@@ -853,8 +815,8 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     var app = open(SHOP);
     c.run(app, type(";\nSAVEPOINT a;\nROLLBACK TO SAVEPOINT a") + RUN_ALL);
     assertEquals(Transaction.OPEN, k.tab(app).transaction);
-    c.run(app, "press #close-0\nframe\n" + OPENED + "snap asked\n");
-    assertTrue(c.tree("asked").contains("role=dialog label=\"Commit the transaction?\""));
+    var askedTree = c.view(app, "press #close-0\nframe\n" + OPENED);
+    assertTrue(askedTree.contains("role=dialog label=\"Commit the transaction?\""));
   }
 
   /**
@@ -866,14 +828,14 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     var app = k.console(SHOP);
     c.run(app, type(ORDERS) + RUN);
     assertTrue(k.tab(app).outputs.getFirst().more, "rows left unread");
-    c.run(app, MANUAL + type(";\n" + PAY) + RUN + "snap paid\n");
+    var paidTree = c.view(app, MANUAL + type(";\n" + PAY) + RUN);
     var calls = servers.calls;
     int closed = calls.indexOf("close " + PG + " " + ORDERS);
     int off = calls.indexOf("autocommit " + PG + " off");
     int pay = calls.indexOf("run " + PG + " " + PAY);
     assertTrue(closed >= 0 && closed < off && off < pay, calls.toString());
     assertEquals(Transaction.OPEN, k.tab(app).transaction);
-    assertTrue(badge(c.tree("paid")).contains("Transaction open"), c.tree("paid"));
+    assertTrue(badge(paidTree).contains("Transaction open"), paidTree);
   }
 
   /**
@@ -884,14 +846,13 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   void aLongReadInManualIsReadWholeAndClosingAsks() throws Exception {
     servers.statement(NOTE, List.of(FakeServers.made(250, "id: bigint")));
     var app = k.console(INVENTORY);
-    c.run(app, MANUAL + type(NOTE) + RUN + "snap read\n");
-    String read = c.tree("read");
+    String read = c.view(app, MANUAL + type(NOTE) + RUN);
     assertTrue(near(read, "#result-status").contains("\"250 rows ·"), read);
     assertTrue(line(read, "#run-status").contains(ConsoleTab.WHOLE), read);
     assertTrue(servers.calls.contains("next " + MARIA + " " + NOTE + " 200"), "in its one call");
     assertEquals(Transaction.OPEN, k.tab(app).transaction);
-    c.run(app, "press #close-0\nframe\n" + OPENED + "snap asked\n");
-    assertTrue(c.tree("asked").contains("role=dialog"), c.tree("asked"));
+    var askedTree = c.view(app, "press #close-0\nframe\n" + OPENED);
+    assertTrue(askedTree.contains("role=dialog"), askedTree);
     assertEquals(1, app.state().consoles(null).size());
   }
 
@@ -906,12 +867,11 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     // The script's text escapes its backslash.
     c.run(app, type("\n" + EXPLAINED.replace("\\", "\\\\")) + "key Enter control\nframe\nframe\n");
     eventually(() -> servers.calls.contains(key));
-    c.run(
+    var cancelledTree = c.view(
         app,
-        "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n" + SETTLE
-            + "snap cancelled\n");
-    assertTrue(
-        near(c.tree("cancelled"), "#doubt").contains("it was cancelled"), c.tree("cancelled"));
+        "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n"
+            + SETTLE);
+    assertTrue(near(cancelledTree, "#doubt").contains("it was cancelled"), cancelledTree);
   }
 
   /**
@@ -975,8 +935,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
             FakeServers.made(50, "id: bigint"),
             new Result.Count(5)));
     var app = k.console(SHOP);
-    c.run(app, type(BIG) + RUN + "snap big\n");
-    String big = c.tree("big");
+    String big = c.view(app, type(BIG) + RUN);
     assertTrue(near(big, "#result-status").contains("the first 100,000 rows of 100,001 rows"), big);
     var outputs = k.tab(app).outputs;
     assertEquals(3, outputs.size());
@@ -989,8 +948,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   void aReadsFooterClaimsNothingOfChanges() throws Exception {
     servers.statement(NOTE, List.of(FakeServers.made(250, "id: bigint")));
     var app = k.console(SHOP);
-    c.run(app, MANUAL + type(NOTE) + RUN + "press #rollback\nframe\n" + SETTLE + "snap rolled\n");
-    String rolled = c.tree("rolled");
+    String rolled = c.view(app, MANUAL + type(NOTE) + RUN + "press #rollback\nframe\n" + SETTLE);
     assertFalse(rolled.contains("stands"), rolled);
     assertTrue(near(rolled, "#result-status").contains("\"250 rows ·"), rolled);
   }
@@ -1000,8 +958,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   void aRollbackThatLeftChangesSaysSo() throws Exception {
     servers.statement(ConsoleTab.ROLLBACK, List.of(new Result.Count(0)), NOT_ROLLED_BACK);
     var app = open(INVENTORY);
-    c.run(app, "press #rollback\nframe\n" + SETTLE + "snap partly\n");
-    String partly = c.tree("partly");
+    String partly = c.view(app, "press #rollback\nframe\n" + SETTLE);
     assertTrue(line(partly, "#said").contains(ConsoleTab.PARTLY), partly);
     assertTrue(line(partly, "#problem").contains(ConsoleTab.PARTLY), partly);
     assertFalse(partly.contains("\"Rolled back\""), partly);
