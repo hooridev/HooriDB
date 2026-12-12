@@ -580,19 +580,26 @@ class TableTabEditTest {
     assertTrue(cell(app.tree().dump(), 0, 1).contains("\"name 2\""));
   }
 
-  @Test
-  void aDraftWhoseRowWentIsCancelledWhenItsPageComesBack() throws Exception {
+  @ParameterizedTest(name = "empty on reread: {0}")
+  @ValueSource(booleans = {true, false})
+  void aDraftWhoseRowWentIsCancelledWhenItsPageComesBack(boolean empty) throws Exception {
     var app = openBig(1_000);
     var tab = t.tab(app);
 
-    // A draft on id 1, whose page goes and comes back with id 2 at row 0.
+    // The draft's row disappears while its page is away.
     c.run(app, "press #cell-0-1\ntype \"Draft\"\nframe\n");
     assertTrue(tab.selection.isEditing());
-    removeFirstRow();
+    if (empty) {
+      bigRows(0);
+    } else {
+      removeFirstRow();
+    }
     tab.pages.remove(0L);
-    c.run(app, scroll(600) + SETTLE + scroll(0) + SETTLE);
-    assertTrue(tab.pages.containsKey(0L), tab.pages.keySet().toString());
+    c.run(app, scroll(0) + SETTLE);
+    assertEquals(!empty, tab.pages.containsKey(0L), tab.pages.keySet().toString());
+    assertEquals(empty, tab.rows == 0);
     assertFalse(tab.selection.isEditing());
+    assertTrue(app.tree().dump().contains("the edit was cancelled"), app.tree().dump());
     assertEquals(0, tab.pendingChanges());
   }
 

@@ -490,21 +490,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       got = n;
     }
     long from = page * PAGE;
+    checkEdits(s, page, read.rows());
     if (n > 0) {
-      if (!undone.isEmpty() && hasUndone(page)) {
-        forgetHistory(); // rows come back where undo history was, which may be others now
-      }
-      int editing = selection.isEditing() ? positionOf(selection.editingRow()) : -1;
-      // A draft is of the row as shown when it opened: of its original where one is held, else
-      // of a row that must come back unchanged, as its values are what the write compares.
-      if (editing >= 0 && editing / PAGE == page && !originals.containsKey(editing)) {
-        int at = editing % PAGE;
-        var was = pageRow(editing);
-        if (was == null || at >= n || !was.equals(read.rows().get(at))) {
-          selection.cancelEdit(); // its draft is of a row no longer there
-          say(s, "The row being edited changed on the server; the edit was cancelled.");
-        }
-      }
       pages.put(page, read.rows());
       documents.put(page, read.documents());
     } else {
@@ -519,6 +506,22 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       more = true;
     }
     keep();
+  }
+
+  /** A draft belongs to the row that opened it, including when a page comes back empty. */
+  private void checkEdits(State s, long page, List<List<Object>> incoming) {
+    if (!undone.isEmpty() && hasUndone(page)) {
+      forgetHistory(); // the positions undo refers to may now belong to other rows
+    }
+    int editing = selection.isEditing() ? positionOf(selection.editingRow()) : -1;
+    if (editing < 0 || editing / PAGE != page || originals.containsKey(editing)) {
+      return;
+    }
+    int at = editing % PAGE;
+    if (at >= incoming.size() || !incoming.get(at).equals(pageRow(editing))) {
+      selection.cancelEdit();
+      say(s, "The row being edited changed on the server; the edit was cancelled.");
+    }
   }
 
   /**
