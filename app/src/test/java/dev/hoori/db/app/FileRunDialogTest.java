@@ -100,10 +100,10 @@ class FileRunDialogTest {
         "press label=\"Go on\"\n" + OPENS + "press role=button label=\"Run\"\n" + SETTLE
             + "snap ran\n");
     var ran = c.tree("ran");
-    assertTrue(ran.contains("Ran to its end, 2 failed"), ran);
-    assertTrue(ran.contains("4 statements ran"), ran);
-    assertTrue(ran.contains("SELEC 2"), ran);
-    assertTrue(ran.contains("\"3\""), ran); // the line of SELEC 2
+    assertTrue(ran.contains("Completed with 2 errors"), ran);
+    assertTrue(ran.contains("4 statements"), ran);
+    assertTrue(TreeText.line(ran, "#failed-sql").contains("SELEC 2"), ran);
+    assertTrue(ran.contains("Line 3"), ran);
     // Its own session: the second link that was opened, not the tree's.
     assertTrue(
         c.servers.linked.contains("2 run " + PG + " INSERT INTO t VALUES (1)"),
@@ -112,12 +112,51 @@ class FileRunDialogTest {
         c.servers.calls.contains("copy " + PG + " COPY t FROM stdin 1\tx\n"),
         c.servers.calls.toString());
     // The password is masked in what failed.
+    c.run(app, "press #failure-1\nframe\npress #copy-errors\nframe\nsnap second\n");
+    assertTrue(TreeText.line(c.tree("second"), "#failed-sql").contains("SELECT"));
+    assertTrue(app.clipboard().read().contains("SELEC 2"));
+    assertTrue(app.clipboard().read().contains("SELECT"));
+    assertFalse(app.clipboard().read().contains(PASSWORD));
     c.noPassword();
     // Nothing of it went into the history.
     assertTrue(
         app.state().keeping.history.isEmpty(), app.state().keeping.history.toString());
     c.run(app, "press role=button label=\"Close\"\n" + OPENS + "snap closed\n");
     assertFalse(c.tree("closed").contains("role=dialog"), c.tree("closed"));
+  }
+
+  @Test
+  void selectingAnErrorShowsAndCopiesItsStatementAndDetail() throws Exception {
+    var sql = "UPDATE products\nSET price = -1";
+    var message = "constraint failed\nThe price must be positive.";
+    c.servers.statement(sql, List.of(Failure.of(Failure.Kind.CONSTRAINT, message)));
+    var app = chosen(file("prices.sql", "SELEC 1;\n" + sql + ";"));
+    var second = c.view(
+        app,
+        "press label=\"Go on\"\n" + OPENS + "press #run\n" + SETTLE
+            + "press #failure-0\nframe\nkey ArrowDown\nframe\n");
+    assertTrue(TreeText.line(second, "#failure-1").contains("selected"), second);
+    assertTrue(second.contains("The price must be positive."), second);
+    c.run(app, "press #copy-statement\nframe\n");
+    assertEquals(sql, app.clipboard().read());
+    c.run(app, "press #copy-message\nframe\n");
+    assertEquals(message, app.clipboard().read());
+    c.run(app, "press #failure-0\nframe\nkey ArrowDown shift\nframe\nkey C control\nframe\n");
+    assertTrue(app.clipboard().read().startsWith("1\tSELEC 1\t"));
+    assertTrue(app.clipboard().read().contains("\n2\tUPDATE products …\tconstraint failed "));
+  }
+
+  @Test
+  void anUnreadableFileHasAMessageWithoutAStatementOrLineZero() throws Exception {
+    var file = file("removed.sql", "SELECT 1;");
+    var app = chosen(file);
+    Files.delete(file);
+    var result = c.view(app, "press #run\n" + SETTLE);
+    assertTrue(result.contains("The file cannot be read"), result);
+    assertFalse(result.contains("Line 0"), result);
+    assertFalse(result.contains("#copy-statement"), result);
+    c.run(app, "press #copy-message\nframe\n");
+    assertTrue(app.clipboard().read().contains("The file cannot be read"));
   }
 
   @Test
@@ -130,7 +169,8 @@ class FileRunDialogTest {
     c.servers.statement(sql, List.of(new Result.Count(1)));
     var app = chosen(file("long.sql", sql + ";\n"));
     var ranTree = c.view(app, "press role=button label=\"Run\"\n" + SETTLE);
-    assertTrue(ranTree.contains("Ran to its end"), ranTree);
+    assertTrue(ranTree.contains("Completed"), ranTree);
+    assertFalse(ranTree.contains("#copy-errors"), ranTree);
     var logged = app.state().statements.entries().stream()
         .filter(e -> e.sent().purpose() == Purpose.FILE)
         .toList();
@@ -145,8 +185,10 @@ class FileRunDialogTest {
   void aFailureStopsTheRunUnlessItGoesOn() throws Exception {
     var app = chosen(file("stop.sql", "SELEC 1;\nINSERT INTO t VALUES (1);\n"));
     var stopped = c.view(app, "press role=button label=\"Run\"\n" + SETTLE);
-    assertTrue(stopped.contains("Stopped at an error"), stopped);
-    assertTrue(stopped.contains("It stopped at line 1, after 1 statement."), stopped);
+    assertTrue(stopped.contains("Stopped at line 1"), stopped);
+    assertTrue(stopped.contains("1 statement"), stopped);
+    assertFalse(stopped.contains("#failures "), stopped);
+    assertTrue(TreeText.line(stopped, "#failed-sql").contains("SELEC 1"), stopped);
     // The file may have opened a transaction of its own.
     assertTrue(
         stopped.contains("Any open transaction is rolled back when the session closes.\""),
@@ -161,8 +203,16 @@ class FileRunDialogTest {
     var stopped = c.view(
         app, "press label=\"Go on\"\n" + OPENS + "press role=button label=\"Run\"\n" + SETTLE);
     assertTrue(stopped.contains("Stopped at an error"), stopped);
-    assertTrue(stopped.contains("After 1001 statements."), stopped);
-    assertFalse(stopped.contains("It stopped at line"), stopped);
+    assertTrue(stopped.contains("1001 statements"), stopped);
+    assertTrue(stopped.contains("Showing the first 1000 of 1001"), stopped);
+    assertFalse(stopped.contains("Stopped at line"), stopped);
+    var end = c.view(app, "press #failure-0\nframe\nkey End\nframe\n" + SETTLE);
+    assertTrue(TreeText.line(end, "#failure-999 ").contains("selected"), end);
+    assertFalse(end.contains("#failure-0 "), end);
+    assertTrue(end.contains("Line 1000"), end);
+    var narrow = c.view(app, "size 640 640\nframe\n" + SETTLE);
+    assertTrue(TreeText.line(narrow, "#failure-999 ").contains("selected"), narrow);
+    assertTrue(TreeText.line(narrow, "#failed-sql").contains("SELEC 1"), narrow);
   }
 
   @Test
@@ -227,7 +277,7 @@ class FileRunDialogTest {
     assertTrue(rolled.contains("The transaction was rolled back."), rolled);
     assertTrue(
         rolled.contains("A procedure, prepared statement or script can commit changes"), rolled);
-    assertTrue(rolled.contains("\"2\""), rolled); // the line of the CALL
+    assertTrue(rolled.contains("Line 2"), rolled);
     assertFalse(
         c.servers.calls.stream().anyMatch(call -> call.endsWith("CALL commits()")),
         c.servers.calls.toString());

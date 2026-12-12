@@ -122,6 +122,7 @@ class FileRunTest {
         new FileRun.Options(false, false),
         new Session(Map.of("SELECT *\nFORM t", mysql)));
     assertEquals(3, report.failures().getFirst().line());
+    assertEquals(2, report.failures().getFirst().firstLine());
   }
 
   @Test

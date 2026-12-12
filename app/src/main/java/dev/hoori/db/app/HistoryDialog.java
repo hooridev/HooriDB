@@ -12,9 +12,7 @@ import static com.rethinkj.ui.kit.Label.label;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Colors;
-import com.rethinkj.ui.Cursor;
 import com.rethinkj.ui.El;
-import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Len;
 import com.rethinkj.ui.RowHeights;
 import com.rethinkj.ui.Style;
@@ -61,14 +59,13 @@ final class HistoryDialog {
   private static final int DAY_HEIGHT = 32;
 
   String search = "";
-  final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.ROWS);
+  private final StatementList list = new StatementList();
   private final Button.Confirm clearConfirm = new Button.Confirm();
   // The entries shown, the newest first, and what they were found from.
   private List<HistoryEntry> shown = List.of();
   private List<HistoryEntry> of;
   private String found;
   private int total;
-  private int page = 1;
   private RowHeights heights;
   private ZoneId zone;
   private HistoryEntry previewed;
@@ -104,18 +101,18 @@ final class HistoryDialog {
   /** Keep the selection even when the outcome has changed, else choose the newest. */
   private void reselect(HistoryEntry previous) {
     if (shown.isEmpty()) {
-      selection.clear();
+      list.selection.clear();
       return;
     }
     for (int i = 0; previous != null && i < shown.size(); i++) {
       var entry = shown.get(i);
       if (entry.started().equals(previous.started())
           && entry.statement().equals(previous.statement())) {
-        selection.select(i, 0);
+        list.selection.select(i, 0);
         return;
       }
     }
-    selection.select(0, 0);
+    list.selection.select(0, 0);
   }
 
   private boolean startsDay(int i) {
@@ -126,11 +123,7 @@ final class HistoryDialog {
 
   /** The entry chosen, or null. */
   private HistoryEntry chosen() {
-    int row = selection.row();
-    if (selection.isEmpty()) return null;
-    // Control-click can leave the cursor on the very row removed from the selection.
-    return shown.get(
-        selection.isRowSelected(row) ? row : selection.ranges().getFirst().top());
+    return list.chosen(shown);
   }
 
   /** Show the whole statement before insertion, starting at its first line on each selection. */
@@ -180,7 +173,7 @@ final class HistoryDialog {
     El leading = line(30)
         .w(30)
         .radius(8)
-        .fill(tint(t))
+        .fill(StatementList.tint(t))
         .justify(Style.Content.CENTER)
         .child(icon(Symbol.HISTORY, Icon.Variant.ACCENT, 20));
     El scope = line(24)
@@ -213,16 +206,16 @@ final class HistoryDialog {
     // they need to stay side by side to leave room for the rows and the editor.
     boolean stack = width < 720 && height >= 410;
     float listHeight = stack ? height * .47f : height;
-    El list = statements(s, t, listHeight, () -> insert(console, app));
+    El sidebar = statements(s, t, listHeight, () -> insert(console, app));
     if (stack) {
-      list.h(listHeight);
+      sidebar.h(listHeight);
     } else {
-      list.w(Math.min(374, width * .42f));
+      sidebar.w(Math.min(374, width * .42f));
     }
     El panes = (stack ? col() : row())
         .grow(1)
         .children(
-            list,
+            sidebar,
             stack ? Divider.divider() : Divider.vertical(),
             details(s, console, app, t, stack || width >= 720));
     return Card.flush(panes).w(width).h(height);
@@ -233,22 +226,16 @@ final class HistoryDialog {
         .key("history-search")
         .grow(1)
         .minSize(0, 0);
-    int index = selection.row();
+    int index = list.selection.row();
     // A search or a resize can move the selected row out of view without changing its index.
-    El list = shown.isEmpty()
+    El entries = shown.isEmpty()
         ? empty()
-        : col()
+        : list.view(t, shown.size(), () -> copyRows(s))
             .key("history")
-            .role("listbox")
             .label("Statements")
-            .focusable()
-            .focusRing(t.accent().edge())
-            .scrollbars(t.scrollbars())
             .rows(shown.size(), heights, i -> statement(t, i, activate))
-            .onRowsInView((first, last) -> page = Math.max(1, last - first + 1))
             .reveal(List.of(heights, index, height), 0, (float) heights.top(index), 0, (float)
-                heights.height(index))
-            .onKey(k -> key(s, k));
+                heights.height(index));
     String count = (shown.size() == total ? "" : shown.size() + " of ")
         + total
         + (total == 1 ? " statement" : " statements");
@@ -257,7 +244,7 @@ final class HistoryDialog {
         .children(
             line(46).padding(0, 10).child(field),
             Divider.divider(),
-            list.grow(1).basis(0).minSize(0, 0).fill(t.surface().panel()),
+            entries.grow(1).basis(0).minSize(0, 0).fill(t.surface().panel()),
             Divider.divider(),
             line(40).padding(0, 14).child(small(count)));
   }
@@ -285,7 +272,6 @@ final class HistoryDialog {
                 .fontSize(12)
                 .color(t.text().muted()))
         : null;
-    boolean selected = selection.isRowSelected(i);
     var info = line(17)
         .gap(6)
         .children(
@@ -296,58 +282,15 @@ final class HistoryDialog {
             el().grow(1),
             quiet(t, Format.DURATION.text(entry.took())));
     var text = first(entry);
-    var item = col()
+    var item = list.item(t, col(), i, activate)
         .key("run-" + i)
-        .role("option")
         .label(text)
-        .selected(selected)
         .h(ROW_HEIGHT)
         .shrink(0)
         .justify(Style.Content.CENTER)
         .gap(5)
-        .padding(0, 14, 0, selected ? 11 : 14)
-        .border(0, 0, 0, selected ? 3 : 0, t.accent().edge())
-        .fill(selected ? tint(t) : t.surface().panel())
-        .cursor(Cursor.POINTER)
-        .onPress((clicks, mods) -> {
-          select(i, mods);
-          if (clicks == 2) activate.run();
-        })
         .children(label(Label.Variant.MONO, text).fontSize(13).ellipsis().minSize(0, 0), info);
-    if (!selected)
-      item.whenHovered(e -> e.fill(Colors.over(t.surface().panel(), t.surface().hover())));
     return col().children(heading, item);
-  }
-
-  private void select(int i, int mods) {
-    if ((mods & Key.SHIFT) != 0) selection.extend(i, 0);
-    else if ((mods & Key.CONTROL) != 0) selection.toggle(i, 0);
-    else selection.select(i, 0);
-  }
-
-  private boolean key(State s, Key k) {
-    int mods = k.modifiers();
-    if (mods == Key.CONTROL && k.name().equals("A")) {
-      selection.selectAll(shown.size());
-      return true;
-    }
-    if (mods == Key.CONTROL && (k.name().equals("C") || k.name().equals("Insert"))) {
-      if (!selection.isEmpty()) copyRows(s);
-      return true;
-    }
-    if ((mods & (Key.ALT | Key.META)) != 0) return false;
-    int target = switch (k.name()) {
-      case "Home" -> 0;
-      case "End" -> shown.size() - 1;
-      case "ArrowUp" -> selection.row() - 1;
-      case "ArrowDown" -> selection.row() + 1;
-      case "PageUp" -> selection.row() - page;
-      case "PageDown" -> selection.row() + page;
-      default -> Integer.MIN_VALUE;
-    };
-    if (target == Integer.MIN_VALUE) return false;
-    select(Math.clamp(target, 0, shown.size() - 1), mods & Key.SHIFT);
-    return true;
   }
 
   /** Keep the grid's four clipboard columns. Copy SQL in the preview copies the full text. */
@@ -365,7 +308,7 @@ final class HistoryDialog {
             Format.DURATION.type(),
             i -> Format.DURATION.text(shown.get(i).took())),
         new Column("Outcome", 280, DataGrid.DataType.TEXT, i -> outcome(shown.get(i))));
-    s.app.clipboard().write(DataGrid.copyText(columns, selection.ranges(), false, ""));
+    s.app.clipboard().write(DataGrid.copyText(columns, list.selection.ranges(), false, ""));
   }
 
   private El details(State s, ConsoleTab console, App<State> app, Theme t, boolean full) {
@@ -465,11 +408,6 @@ final class HistoryDialog {
 
   private static El quiet(Theme t, String text) {
     return label(Label.Variant.MONO, text).fontSize(12).color(t.text().muted()).shrink(0);
-  }
-
-  private static int tint(Theme t) {
-    int panel = t.surface().panel();
-    return Colors.mix(panel, t.accent().edge(), Colors.lightness(panel) > 50 ? .13 : .055);
   }
 
   /** The statement's first line that holds more than blanks. */
