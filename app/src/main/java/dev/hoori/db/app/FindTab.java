@@ -26,6 +26,7 @@ import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TabGroups;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
@@ -72,6 +73,7 @@ final class FindTab extends BrowsingTab {
   static final List<Search.Match> MATCHES = List.of(Search.Match.values());
 
   private static final String TABLE = "Table";
+  private static final String NO_HITS = "no-hits";
 
   /** Why a call failed: a title and what the server said. */
   record Problem(String title, String text) {}
@@ -99,7 +101,8 @@ final class FindTab extends BrowsingTab {
   boolean others; // other types as their text, in data
   final Menu.State matchMenu = new Menu.State();
 
-  List<Found> found; // of the last search of objects, or null before one
+  private final FindResults found = new FindResults(this);
+  private boolean narrow;
   Search searched; // the last search in data that ran or runs, or null
   boolean searchedOthers;
   List<Candidate> candidates; // the tables to choose from, null until read
@@ -117,7 +120,6 @@ final class FindTab extends BrowsingTab {
 
   final DataGrid.Selection results = new DataGrid.Selection(DataGrid.Mode.ROWS);
   final DataGrid.Selection tables = new DataGrid.Selection(DataGrid.Mode.CELLS);
-  private final GridColumns objectWidths = new GridColumns();
   private final GridColumns hitWidths = new GridColumns();
   private final GridColumns tableWidths = new GridColumns();
 
@@ -153,7 +155,7 @@ final class FindTab extends BrowsingTab {
   }
 
   /** A table as the results name it: with its schema where the search spans a database's. */
-  private String name(Table table) {
+  String name(Table table) {
     return scope instanceof Database && table.container() instanceof Schema x
         ? x.name() + "." + table.name()
         : table.name();
@@ -268,21 +270,18 @@ final class FindTab extends BrowsingTab {
   private void find(State s, Lane session) {
     problem = null;
     var search = new Search(text, match, caseSensitive);
-    results.reset();
     if (in == In.OBJECTS) {
       asking = "Searching the objects of " + place() + "…";
       request(
           session,
           "find in the objects",
           link -> link.objects(scope, search),
-          read -> {
-            found = read;
-            say(s, count(read.size(), "object", "objects") + " found");
-          },
+          read -> found.show(search.text(), read),
           error -> failed(error, "The objects could not be searched"));
       return;
     }
     // Set apart from a search of objects, which leaves the hits and how they were found.
+    results.reset();
     searched = search;
     searchedOthers = others && !documents(s);
     queue = chosen();
@@ -354,18 +353,13 @@ final class FindTab extends BrowsingTab {
     discardBroken();
   }
 
-  /** Opens a result: a table, view or column in the tree, a definition or a hit's rows. */
-  void open(State s, int row) {
-    if (in == In.OBJECTS) {
-      if (found != null && row >= 0 && row < found.size()) {
-        open(s, found.get(row));
-      }
-    } else if (row >= 0 && row < hits.size() && hits.get(row) instanceof Hit hit) {
+  private void open(State s, int row) {
+    if (row >= 0 && row < hits.size() && hits.get(row) instanceof Hit hit) {
       open(s, hit);
     }
   }
 
-  private void open(State s, Found f) {
+  void open(State s, Found f) {
     if (f.showsDefinition()) {
       // Beside the search, in whichever window it is.
       s.openDefinition(
@@ -425,70 +419,107 @@ final class FindTab extends BrowsingTab {
 
   // The view
 
-  /** The tab's content: its toolbar, why it cannot search, what it found, and its status line. */
+  /** The search controls stay in place when switching between object and data searches. */
   El view(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
-    var profile = s.profile(id);
-    String where = profile == null ? place() : State.name(profile) + ": " + place();
-    El top = Card.toolbar(where, null, actions(s, t).toArray(El[]::new));
     El line = ConnectionColors.line(s.color(id));
-    El content =
-        col().grow(1).minSize(0, 0).child(top).child(line == null ? Divider.divider() : line);
+    El content = col()
+        .grow(1)
+        .minSize(0, 0)
+        .fill(t.surface().panel())
+        .onResize((w, _) -> narrow = w < 460)
+        .children(toolbar(s, t), line == null ? Divider.divider() : line);
     El note = note(s);
     if (note != null) {
       content.child(col().padding(t.space().m()).shrink(0).child(note).key("note"));
     }
-    if (in == In.OBJECTS) {
-      content.child(objects(s, app));
-    } else {
-      content.child(data(s, app, t));
-    }
+    if (in == In.OBJECTS) return content.child(objects(app, t));
     El count = Label.label(Label.Variant.MUTED, summary()).key("count").ellipsis();
-    return content.child(Card.footer(count, footer(t)).key("footer"));
+    return content.children(data(s, app, t), Card.footer(count, footer(t)).key("footer"));
   }
 
-  // The toolbar's controls: what to find and how, where, and Find or Cancel.
-  private List<El> actions(State s, Theme t) {
-    var actions = new ArrayList<El>();
-    El field = TextField.searchField(text, "Find", v -> {
-          text = v;
-          tried = false;
-        })
+  private El toolbar(State s, Theme t) {
+    var top = row().align(Style.Align.CENTER).gap(10);
+    boolean otherTypes = in == In.DATA && !documents(s);
+    if (!narrow || !otherTypes) top.child(trail(s));
+    var bar = col().shrink(0).gap(narrow ? 8 : 13).padding(narrow ? 8 : 14, narrow ? 10 : 18);
+    if (otherTypes) {
+      top.child(Checkbox.checkbox(others, "Other types as text", () -> others = !others)
+          .key("others"));
+      if (narrow) top.child(El.el().grow(1));
+    }
+    top.child(Segmented.segmented(INS, in, x -> x.title, this::show).key("in").label("Find in"));
+    var controls = row().align(Style.Align.CENTER).gap(narrow ? 5 : 10);
+    controls.children(
+        searchField(s),
+        Select.select(availableMatches(), match, FindTab::title, matchMenu, m -> {
+              match = m;
+              tried = false;
+            })
+            .key("match")
+            .label("Match")
+            .w(4 * t.size().control()),
+        Button.toggleIcon(
+                Symbol.TEXT_CASE_TITLE, "Match case", caseSensitive, on -> caseSensitive = on)
+            .key("case"),
+        submit(s));
+    return bar.children(top, controls);
+  }
+
+  private El submit(State s) {
+    var variant = busy() ? SECONDARY : PRIMARY;
+    var symbol = busy() ? Symbol.DISMISS : Symbol.SEARCH;
+    String title = busy() ? "Cancel" : "Find";
+    Runnable run = busy() ? () -> cancel(s) : () -> find(s);
+    return (narrow ? Button.icon(variant, symbol, title, run) : button(variant, symbol, title, run))
+        .key(busy() ? "cancel" : "find");
+  }
+
+  private El trail(State s) {
+    var path = row().align(Style.Align.CENTER).gap(6).minSize(0, 0).grow(1);
+    var profile = s.profile(id);
+    if (profile != null) {
+      path.child(Icon.icon(Logos.plain(profile.provider()), Icon.Variant.MUTED, 16));
+      if (!narrow) path.children(part(State.name(profile), false), chevron());
+    }
+    if (!narrow && scope instanceof Schema)
+      path.children(part(scope.database().name(), false), chevron());
+    return path.child(part(scope.name(), true));
+  }
+
+  private static El part(String name, boolean last) {
+    return Tooltip.whenShortened(
+        Label.label(last ? Label.Variant.STRONG : Label.Variant.MUTED, name)
+            .fontSize(13)
+            .minSize(0, 0)
+            .ellipsis(),
+        name);
+  }
+
+  private static El chevron() {
+    return Icon.icon(Symbol.CHEVRON_RIGHT, Icon.Variant.MUTED, 14);
+  }
+
+  private El searchField(State s) {
+    String hint = in == In.OBJECTS ? "Search names and definitions" : "Search values";
+    El field = TextField.searchField(text, hint, this::edit)
         .key("find-text")
         .label("Find")
-        .w(8 * t.size().control());
-    if (tried && why().isPresent()) {
-      field = TextField.invalid(field);
-    }
-    actions.add(row().child(field).onKey(k -> {
+        .grow(1)
+        .minSize(0, 0);
+    if (tried && why().isPresent()) field = TextField.invalid(field);
+    return row().grow(1).basis(0).minSize(0, 0).child(field).onKey(k -> {
       if (k.name().equals("Enter") && k.modifiers() == 0) {
         find(s);
         return true;
       }
       return false;
-    }));
-    actions.add(Select.select(availableMatches(), match, FindTab::title, matchMenu, m -> {
-          match = m;
-          tried = false;
-        })
-        .key("match")
-        .label("Match")
-        .w(4 * t.size().control()));
-    actions.add(Button.toggleIcon(
-            Symbol.TEXT_CASE_TITLE, "Match case", caseSensitive, on -> caseSensitive = on)
-        .key("case"));
-    if (in == In.DATA && !documents(s)) {
-      actions.add(Checkbox.checkbox(others, "Other types as text", () -> others = !others)
-          .key("others"));
-    }
-    actions.add(Segmented.segmented(INS, in, x -> x.title, this::show).key("in").label("Find in"));
-    actions.add(
-        busy()
-            ? button(SECONDARY, "Cancel", () -> cancel(s), Button.options().icon(Symbol.DISMISS))
-                .key("cancel")
-            : button(PRIMARY, "Find", () -> find(s), Button.options().icon(Symbol.SEARCH))
-                .key("find"));
-    return actions;
+    });
+  }
+
+  private void edit(String value) {
+    text = value;
+    tried = false;
   }
 
   static String title(Search.Match match) {
@@ -527,81 +558,53 @@ final class FindTab extends BrowsingTab {
     return null;
   }
 
-  private El objects(State s, App<State> app) {
-    Theme t = Theme.CURRENT.get();
-    if (found == null || found.isEmpty()) {
-      return waiting(t)
-          .orElseGet(() -> EmptyState.emptyState(
-                  Symbol.SEARCH,
-                  found == null ? "Find objects by name or definition" : "Nothing found",
-                  found == null
-                      ? "Tables, views and columns by their names, and views, routines and"
-                          + " triggers also by their definitions, in " + place() + "."
-                      : "No object of " + place() + " matches.",
-                  null)
-              .key("no-objects"));
+  private El objects(App<State> app, Theme t) {
+    if (!found.isEmpty()) return found.view(app, t);
+    var waiting = waiting(t);
+    if (waiting.isPresent()) return waiting.get();
+    if (found.query == null) {
+      return EmptyState.emptyState(
+              Symbol.SEARCH,
+              "Find objects by name or definition",
+              documents(state)
+                  ? "Search collections, views and field paths in " + place() + "."
+                  : "Search tables, views, columns, routines and triggers in " + place() + ".",
+              null)
+          .key("no-objects");
     }
-    var shown = List.copyOf(found);
-    var w = objectWidths.size(4);
-    var columns = new ArrayList<DataGrid.Column>();
-    columns.add(w.column(0, "Name", 10, LEFT, shown, Found::name)
-        .cellIcon(i -> DataGrid.CellIcon.before(icon(s, shown.get(i).kind()), Icon.Variant.MUTED)));
-    columns.add(w.column(1, "Kind", 5, LEFT, shown, f -> kind(f.kind())));
-    columns.add(w.column(2, "In", 8, LEFT, shown, this::in));
-    columns.add(w.column(3, "Match", 18, LEFT, shown, FindTab::matchText));
-    Function<Found, String> key = f -> String.join(
-        "\n",
-        f.kind().name(),
-        f.container().toString(),
-        f.table() == null ? "" : f.table().name(),
-        f.name(),
-        String.valueOf(f.inDefinition()));
-    var options = w.options(results, app, shown, key).onActivate(r -> open(s, r));
-    return DataGrid.dataGrid(columns, shown.size(), options)
-        .key("results")
-        .label("Results")
-        .grow(1);
-  }
-
-  private String in(Found f) {
-    if (f.table() != null && f.kind() != Found.Kind.TABLE && f.kind() != Found.Kind.VIEW) {
-      return name(f.table());
-    }
-    return f.container() instanceof Schema x ? x.name() : f.container().name();
-  }
-
-  /** Where it matched: its name, or the line of its definition around the match. */
-  static String matchText(Found f) {
-    if (!f.inDefinition()) {
-      return "Name";
-    }
-    var text = f.definition();
-    int from = Math.max(0, f.start() - 30);
-    int to = Math.min(text.length(), f.end() + 30);
-    var around = text.substring(from, to).replaceAll("\\s+", " ").strip();
-    return "Definition: " + (from > 0 ? "…" : "") + around + (to < text.length() ? "…" : "");
-  }
-
-  static String kind(Found.Kind kind) {
-    return switch (kind) {
-      case TABLE -> TABLE;
-      case VIEW -> "View";
-      case COLUMN -> "Column";
-      case FUNCTION -> "Function";
-      case PROCEDURE -> "Procedure";
-      case TRIGGER -> "Trigger";
-    };
-  }
-
-  // A table's and a view's as in the tree.
-  private Icon icon(State s, Found.Kind kind) {
-    return switch (kind) {
-      case TABLE -> documents(s) ? Glyphs.COLLECTION : Symbol.TABLE;
-      case VIEW -> Glyphs.VIEW;
-      case COLUMN -> Symbol.COLUMN_SINGLE;
-      case FUNCTION, PROCEDURE -> Symbol.CODE;
-      case TRIGGER -> Symbol.FLASH;
-    };
+    String title = "No matches for “" + found.query + "”";
+    return col()
+        .grow(1)
+        .minSize(0, 0)
+        .center()
+        .gap(13)
+        .padding(16)
+        .key("no-objects")
+        .role("status")
+        .label(title)
+        .children(
+            El.el()
+                .size(54, 54)
+                .radius(15)
+                .fill(StatementList.tint(t))
+                .center()
+                .child(Icon.icon(Symbol.SEARCH, Icon.Variant.ACCENT, 28)),
+            Tooltip.whenShortened(
+                Label.label(Label.Variant.STRONG, title)
+                    .fontSize(17)
+                    .wFull()
+                    .textAlign(Style.Align.CENTER)
+                    .ellipsis(),
+                title),
+            Label.label(Label.Variant.MUTED, "Try a shorter name or search in another schema.")
+                .wFull()
+                .wrapText()
+                .textAlign(Style.Align.CENTER),
+            button(SECONDARY, "Clear search", () -> {
+                  edit("");
+                  found.show(null, List.of());
+                })
+                .key("clear-empty"));
   }
 
   // The tables to choose from above, what was found below.
@@ -657,6 +660,7 @@ final class FindTab extends BrowsingTab {
         RIGHT,
         shown,
         x -> x.bytes().stream().mapToObj(Fetch::size).findFirst().orElse("")));
+    String summary = sizes();
     var options = w.options(tables, app, shown, x -> name(x.table()));
     return col()
         .grow(1)
@@ -665,8 +669,13 @@ final class FindTab extends BrowsingTab {
             .padding(t.space().s(), t.space().m())
             .gap(t.space().s())
             .align(Style.Align.CENTER)
-            .child(
-                Label.label(Label.Variant.MUTED, sizes()).key("sizes").grow(1).ellipsis())
+            .child(Tooltip.whenShortened(
+                Label.label(Label.Variant.MUTED, summary)
+                    .key("sizes")
+                    .grow(1)
+                    .minSize(0, 0)
+                    .ellipsis(),
+                summary))
             .child(
                 button(SECONDARY, "All", busy() ? null : () -> chooseAll(true)).key("all-tables"))
             .child(button(SECONDARY, "None", busy() ? null : () -> chooseAll(false))
@@ -686,19 +695,25 @@ final class FindTab extends BrowsingTab {
   // What the search in data found, or that it found nothing.
   private El dataFound(State s, App<State> app) {
     if (searched == null || queue.isEmpty()) {
+      if (narrow)
+        return col()
+            .grow(1)
+            .center()
+            .key(NO_HITS)
+            .child(Label.label(Label.Variant.MUTED, "Find values in the data"));
       return EmptyState.emptyState(
               Symbol.SEARCH,
               "Find values in the data",
               "Each table chosen is searched in the columns that can hold the value: text for a"
                   + " text, numbers for a number, and the others as text where chosen.",
               null)
-          .key("no-hits");
+          .key(NO_HITS);
     }
     if (hits.isEmpty()) {
       return col()
           .grow(1)
           .center()
-          .key("no-hits")
+          .key(NO_HITS)
           .child(Label.label(
               Label.Variant.MUTED,
               busy() ? "Nothing found yet" : "Nothing found in " + tableCount(done)));
@@ -786,11 +801,7 @@ final class FindTab extends BrowsingTab {
         .child(Label.label(Label.Variant.MUTED, asking)));
   }
 
-  /** How many it found, or of a search in data how far it is. */
   private String summary() {
-    if (in == In.OBJECTS) {
-      return found == null ? "" : count(found.size(), "object", "objects");
-    }
     if (candidates == null) {
       return "";
     }

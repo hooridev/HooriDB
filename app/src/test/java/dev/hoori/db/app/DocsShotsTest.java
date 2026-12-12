@@ -935,26 +935,39 @@ class DocsShotsTest {
   void find(String look) throws Exception {
     servers.defined(
         PROD,
-        new FakeServers.Defined(Found.Kind.FUNCTION, PUBLIC, null, "order_total", """
-            CREATE OR REPLACE FUNCTION public.order_total(p_order_id bigint)
-             RETURNS numeric
-            AS $function$ SELECT sum(quantity * unit_price) FROM public.order_items \
-            WHERE order_id = p_order_id $function$"""),
-        new FakeServers.Defined(
-            Found.Kind.PROCEDURE,
-            PUBLIC,
-            null,
-            "merge_customers",
-            "CREATE OR REPLACE PROCEDURE public.merge_customers(p_keep integer, p_drop integer)"
-                + "\nAS $procedure$ UPDATE orders SET customer_id = p_keep"
-                + " WHERE customer_id = p_drop $procedure$"),
+        new FakeServers.Defined(Found.Kind.PROCEDURE, PUBLIC, null, "merge_customers", """
+          CREATE PROCEDURE public.merge_customers(
+              p_keep integer, p_drop integer
+          )
+          LANGUAGE SQL
+          AS $$
+            UPDATE orders
+            SET customer_id = p_keep
+            WHERE customer_id = p_drop;
+          $$;"""),
         new FakeServers.Defined(
             Found.Kind.VIEW,
             PUBLIC,
             new Table(PUBLIC, "order_totals", Table.Kind.VIEW),
             "order_totals",
-            " SELECT customer_id, count(*) AS orders, sum(total) AS total FROM orders"
-                + " GROUP BY customer_id"));
+            """
+          SELECT
+              customer_id,
+              count(*)   AS orders,
+              sum(total) AS total
+          FROM public.orders
+          WHERE status <> 'cancelled'
+          GROUP BY customer_id;"""),
+        new FakeServers.Defined(Found.Kind.FUNCTION, PUBLIC, null, "lifetime_value", """
+          CREATE FUNCTION public.lifetime_value(
+              p_id bigint
+          ) RETURNS numeric AS $$
+            SELECT coalesce(sum(total), 0)
+            FROM public.orders
+            WHERE customer_id = p_id
+              AND status = 'delivered'
+          $$ LANGUAGE SQL STABLE;"""));
+
     var app = app(look);
     shot(
         app,
@@ -965,7 +978,8 @@ class DocsShotsTest {
             + SETTLE
             + menu("public", "Find…")
             + SETTLE
-            + FindTabTest.search("customer"),
+            + FindTabTest.search("customer")
+            + "press #object-4\nframe\nadvance 1\nframe\n",
         "find",
         look);
   }
