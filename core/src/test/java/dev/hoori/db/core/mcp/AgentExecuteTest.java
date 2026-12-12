@@ -202,26 +202,35 @@ class AgentExecuteTest {
         Transaction.OPEN,
         false);
     String sql = "UPDATE t SET name = 'long'";
-    var success = AgentSql.execute(new Write(portion, Abandoned.NOTHING), sql, System.nanoTime());
+    var manual = new Status(Transaction.OPEN, false);
+    var success =
+        AgentSql.execute(new Write(manual, portion, Abandoned.NOTHING), sql, System.nanoTime());
     assertInstanceOf(AgentExecute.Outcome.Count.class, success.outcome());
     assertEquals(List.of(warning), success.messages());
 
     var lost = new Abandoned(Optional.of(Failure.connectionLost()), List.of());
-    var result = AgentSql.execute(new Write(portion, lost), sql, System.nanoTime());
+    var result = AgentSql.execute(new Write(manual, portion, lost), sql, System.nanoTime());
     var failed = assertInstanceOf(AgentExecute.Outcome.Failed.class, result.outcome());
     assertEquals(Failure.Kind.CONNECTION_LOST, failed.failure().kind());
     assertTrue(failed.connectionLost());
   }
 
-  private record Write(Portion reply, Abandoned close) implements AgentSql.Session, AgentSql.Run {
-    @Override
-    public Status status() {
-      return new Status(Transaction.OPEN, false);
-    }
+  @Test
+  void anUnknownAutoCommitStateRefusesTheWrite() throws QueryException {
+    var unknown = new Status(Transaction.NONE, null);
+    var session =
+        new Write(unknown, portion(List.of(new Result.Count(1)), false), Abandoned.NOTHING);
+    var result = AgentSql.execute(session, "DELETE FROM t", System.nanoTime());
+    var failed = assertInstanceOf(AgentExecute.Outcome.Failed.class, result.outcome());
+    assertEquals(AgentExecute.UNVERIFIABLE_AUTOCOMMIT, failed.failure().message());
+    assertEquals(Transaction.UNKNOWN, failed.transaction());
+  }
 
+  private record Write(Status status, Portion reply, Abandoned close)
+      implements AgentSql.Session, AgentSql.Run {
     @Override
     public void manual(boolean manual) {
-      throw new AssertionError("Session already in manual mode");
+      throw new AssertionError("Unexpected change to manual mode");
     }
 
     @Override

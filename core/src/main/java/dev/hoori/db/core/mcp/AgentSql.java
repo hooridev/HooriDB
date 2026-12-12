@@ -89,7 +89,7 @@ public final class AgentSql {
     if (status.autoCommit() == null) {
       return refused(UNVERIFIABLE_AUTOCOMMIT, Transaction.UNKNOWN, started);
     }
-    if (!status.autoCommit()) {
+    if (Boolean.FALSE.equals(status.autoCommit())) {
       return null;
     }
     if (status.transaction() != Transaction.NONE) {
