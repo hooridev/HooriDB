@@ -52,6 +52,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -1252,189 +1253,197 @@ final class Frame {
         "About " + HooriDb.NAME, content, List.of(ok), close, Dialog.options().defaultButton(ok));
   }
 
-  /**
-   * Find: opens the search of the scope these tabs know, else asks the palette for one where a
-   * connection has its databases read; null where neither can be.
-   */
-  private static Runnable findIn(State s, TabGroups.Group<Tab> group, boolean modal) {
-    var scope = s.findScope(group);
-    if (scope.isPresent()) {
-      return () -> s.openFind(scope.get().id(), scope.get().scope(), group);
-    }
-    return !modal && FindIn.any(s) ? () -> FindIn.ask(s, group) : null;
-  }
-
-  /**
-   * Only what does something today: a new connection, a console, the drivers, the settings, the
-   * tabs of the window, quitting, the palette, where the focus goes, and About. They are the
-   * commands of the palette too, and their keys act in the window of these tabs, with or without
-   * its bar.
-   *
-   * @param modal whether a dialog is open, which the palette waits for
-   */
+  /** The menu bar, palette and keyboard shortcuts draw from the same commands in each window. */
   static List<Menu.Item> menus(State s, TabGroups.Group<Tab> group, boolean modal) {
-    var palette = s.palette(group);
-    var console = s.consoleFor(group);
-    var copied = s.transferFor(group);
-    Runnable find = findIn(s, group, modal);
-    var exported = s.exportFor(group);
-    var viewed = s.viewFor(group);
-    var typed = s.typesFor(group);
-    var diagram = DiagramTab.targetFor(s, group);
-    var nullability = NullabilityTab.targetFor(s, group);
-    var compare = modal ? null : s.compareFor(group);
-    // What opens a dialog of the main window waits for the one open there, from every window.
-    boolean free = !mainDialog(s);
-    var export = s.dataExportFor(group);
-    var into = s.importFor(group);
-    Runnable close = group.activeTab() == null ? null : () -> s.closeTab(group);
-    boolean several = group.tabs().size() > 1;
-    boolean tree = s.inMain(group) && s.loaded && !s.workspace().entries().isEmpty();
-    return List.of(
-        Menu.submenu(
-            "File",
-            List.of(
-                Menu.item(
-                        "New connection…",
-                        free && s.canChange() ? inMain(s, s::newConnection) : null)
-                    .icon(Symbol.ADD),
-                Menu.item("New query…", free && s.canChange() ? inMain(s, s::newQuery) : null)
-                    .icon(Symbol.DOCUMENT),
-                Menu.item("New folder…", free && s.canAddFolder() ? inMain(s, s::newFolder) : null)
-                    .icon(Symbol.FOLDER),
-                Menu.item(
-                        "New console", console == null ? null : () -> s.openConsole(console, group))
-                    .icon(Symbol.CODE)
-                    .shortcut(Key.CONTROL, "N"),
-                Menu.item(
-                        "Server monitor",
-                        console == null || !s.canMonitor(console)
-                            ? null
-                            : () -> s.openMonitor(console, group))
-                    .icon(Symbol.SERVER),
-                Menu.item(CatalogTree.EXPORT, free && export != null ? inMain(s, export) : null)
-                    .icon(Symbol.ARROW_EXPORT_LTR),
-                Menu.item(CatalogTree.IMPORT, free && into != null ? inMain(s, into) : null)
-                    .icon(Symbol.ARROW_IMPORT),
-                Menu.item(
-                        "Copy tables…",
-                        copied == null
-                            ? null
-                            : () -> s.openTransfer(copied.id(), copied.container(), group))
-                    .icon(Symbol.COPY),
-                Menu.item(
-                        SyncTab.COMPARE_DATA,
-                        compare == null
-                            ? null
-                            : () -> s.openSync(compare.id(), compare.table(), group))
-                    .icon(Symbol.ARROW_SYNC),
-                Menu.item(
-                        "Run SQL file…",
-                        free && console != null && s.canRunFile(console)
-                            ? inMain(s, () -> s.openFileRun(console, ""))
-                            : null)
-                    .icon(Symbol.DOCUMENT),
-                Menu.item("Find…", find).icon(Symbol.SEARCH).shortcut(Key.CONTROL | Key.SHIFT, "F"),
-                Menu.item(
-                        "Export to SQL…",
-                        free && exported != null
-                            ? inMain(s, () -> s.openExport(exported.id(), exported.container()))
-                            : null)
-                    .icon(Symbol.ARROW_EXPORT_LTR),
-                Menu.item(
-                        "New view…",
-                        exported != null && !s.readOnly(exported.id())
-                            ? inMain(s, () -> s.newView(exported.id(), exported.container()))
-                            : null)
-                    .icon(Symbol.EYE),
-                Menu.item(
-                        TypesTab.TITLE,
-                        typed == null
-                            ? null
-                            : () ->
-                                s.openTypes(typed.id(), typed.container(), typed.table(), group))
-                    .icon(Symbol.BRACES),
-                Menu.item(
-                        DiagramTab.TITLE,
-                        diagram == null ? null : () -> DiagramTab.open(s, diagram, group))
-                    .icon(Symbol.SHAPES),
-                Menu.item(
-                        NullabilityTab.TITLE,
-                        nullability == null
-                            ? null
-                            : () -> NullabilityTab.open(s, nullability, group))
-                    .icon(Symbol.CHECKMARK_CIRCLE),
-                Menu.item(
-                        "View definition",
-                        viewed == null
-                            ? null
-                            : () ->
-                                s.openView(viewed.id(), viewed.view(), group, ViewTab.Then.NOTHING))
-                    .icon(Symbol.CODE),
-                Menu.item(
-                        "History…",
-                        !modal && group.activeTab() instanceof ConsoleTab c && c.id != null
-                            ? c::openHistory
-                            : null)
-                    .icon(Symbol.HISTORY),
-                Menu.item("Settings…", s.guard.exiting() ? null : () -> SettingsWindow.open(s))
-                    .icon(Symbol.SETTINGS)
-                    .shortcut(Key.CONTROL, ","),
-                Menu.separator(),
-                Menu.item("Close tab", close).icon(Symbol.DISMISS).shortcut(Key.CONTROL, "W"),
-                Menu.separator(),
-                Menu.item("Exit", s::quit))),
-        ConsoleView.editMenu(app(s, group), group.activeTab(), modal),
-        Menu.submenu(
-            "View",
-            List.of(
-                Menu.item("Command palette…", modal ? null : palette::open)
-                    .icon(Symbol.SEARCH)
-                    .shortcut(Key.CONTROL | Key.SHIFT, "P"),
-                Menu.item("Statement log", inMain(s, () -> s.statements.panel.toggle(s)))
-                    .icon(Symbol.TEXT_BULLET_LIST_LTR)
-                    .checked(s.statements.panel.open()))),
-        ConsoleView.queryMenu(s, group.activeTab(), modal),
-        Menu.submenu(
-            "Go",
-            List.of(
-                Menu.item("Go to table…", modal ? null : () -> palette.open(GoTo.PREFIX))
-                    .icon(Symbol.TABLE)
-                    .shortcut(Key.CONTROL, "P"),
-                Menu.separator(),
-                // The kit's tabs take these keys first; Page Down shows, as it says the direction.
-                Menu.item("Next tab", several ? () -> s.nextTab(group, 1) : null)
-                    .shortcut(Key.CONTROL, "PageDown")
-                    .alsoShortcut(Key.CONTROL, "Tab"),
-                Menu.item("Previous tab", several ? () -> s.nextTab(group, -1) : null)
-                    .shortcut(Key.CONTROL, "PageUp")
-                    .alsoShortcut(Key.CONTROL | Key.SHIFT, "Tab"),
-                Menu.separator(),
-                Menu.item(WORKSPACE, tree ? () -> focusTree(s) : null).shortcut(Key.CONTROL, "0"),
-                Menu.item("Tab content", close == null ? null : () -> focusContent(s, group))
-                    .shortcut(Key.CONTROL, "1"))),
-        Menu.submenu(
-            "Help",
-            List.of(
-                Menu.item(
-                    "Restart to update",
-                    free && s.updates.ready != null && !s.guard.exiting()
-                        ? s::restartToUpdate
-                        : null),
-                Menu.separator(),
-                Menu.item(
-                    "About HooriDB", free ? inMain(s, () -> s.dialogs.about = true) : null))));
+    var menus = new WindowMenus(s, group, modal, !mainDialog(s));
+    return menus.items(app(s, group), () -> focusTree(s), () -> focusContent(s, group));
   }
 
-  /** Opens a dialog of the main window and brings that window forward, as it may lie behind. */
-  private static Runnable inMain(State s, Runnable open) {
-    return () -> {
-      open.run();
-      var window = s.app.windows().of(s.app);
-      if (window != null) {
-        window.raise();
+  /**
+   * The local dialog gates the palette and tab actions. Commands that open a main-window dialog
+   * also check that window, even when invoked from a detached tab.
+   */
+  private record WindowMenus(State s, TabGroups.Group<Tab> group, boolean modal, boolean mainFree) {
+    List<Menu.Item> items(App<State> app, Runnable focusTree, Runnable focusContent) {
+      return List.of(
+          file(),
+          ConsoleView.editMenu(app, group.activeTab(), modal),
+          view(),
+          ConsoleView.queryMenu(s, group.activeTab(), modal),
+          go(focusTree, focusContent),
+          help());
+    }
+
+    private Menu.Item file() {
+      var connection = s.consoleFor(group);
+      var schema = s.exportFor(group);
+      var compare = modal ? null : s.compareFor(group);
+      return Menu.submenu(
+          "File",
+          List.of(
+              Menu.item("New connection…", mainDialog(s.canChange() ? s::newConnection : null))
+                  .icon(Symbol.ADD),
+              Menu.item("New query…", mainDialog(s.canChange() ? s::newQuery : null))
+                  .icon(Symbol.DOCUMENT),
+              Menu.item("New folder…", mainDialog(s.canAddFolder() ? s::newFolder : null))
+                  .icon(Symbol.FOLDER),
+              Menu.item("New console", on(connection, id -> s.openConsole(id, group)))
+                  .icon(Symbol.CODE)
+                  .shortcut(Key.CONTROL, "N"),
+              Menu.item("Server monitor", monitor(connection)).icon(Symbol.SERVER),
+              Menu.item(CatalogTree.EXPORT, mainDialog(s.dataExportFor(group)))
+                  .icon(Symbol.ARROW_EXPORT_LTR),
+              Menu.item(CatalogTree.IMPORT, mainDialog(s.importFor(group)))
+                  .icon(Symbol.ARROW_IMPORT),
+              Menu.item(
+                      "Copy tables…",
+                      on(
+                          s.transferFor(group),
+                          target -> s.openTransfer(target.id(), target.container(), group)))
+                  .icon(Symbol.COPY),
+              Menu.item(
+                      SyncTab.COMPARE_DATA,
+                      on(compare, target -> s.openSync(target.id(), target.table(), group)))
+                  .icon(Symbol.ARROW_SYNC),
+              Menu.item("Run SQL file…", runFile(connection)).icon(Symbol.DOCUMENT),
+              Menu.item("Find…", find()).icon(Symbol.SEARCH).shortcut(Key.CONTROL | Key.SHIFT, "F"),
+              Menu.item(
+                      "Export to SQL…",
+                      mainDialog(
+                          on(schema, target -> s.openExport(target.id(), target.container()))))
+                  .icon(Symbol.ARROW_EXPORT_LTR),
+              Menu.item("New view…", newView(schema)).icon(Symbol.EYE),
+              Menu.item(
+                      TypesTab.TITLE,
+                      on(
+                          s.typesFor(group),
+                          target ->
+                              s.openTypes(target.id(), target.container(), target.table(), group)))
+                  .icon(Symbol.BRACES),
+              Menu.item(
+                      DiagramTab.TITLE,
+                      on(
+                          DiagramTab.targetFor(s, group),
+                          target -> DiagramTab.open(s, target, group)))
+                  .icon(Symbol.SHAPES),
+              Menu.item(
+                      NullabilityTab.TITLE,
+                      on(
+                          NullabilityTab.targetFor(s, group),
+                          target -> NullabilityTab.open(s, target, group)))
+                  .icon(Symbol.CHECKMARK_CIRCLE),
+              Menu.item(
+                      "View definition",
+                      on(
+                          s.viewFor(group),
+                          target ->
+                              s.openView(target.id(), target.view(), group, ViewTab.Then.NOTHING)))
+                  .icon(Symbol.CODE),
+              Menu.item("History…", history()).icon(Symbol.HISTORY),
+              Menu.item("Settings…", s.guard.exiting() ? null : () -> SettingsWindow.open(s))
+                  .icon(Symbol.SETTINGS)
+                  .shortcut(Key.CONTROL, ","),
+              Menu.separator(),
+              Menu.item("Close tab", group.activeTab() == null ? null : () -> s.closeTab(group))
+                  .icon(Symbol.DISMISS)
+                  .shortcut(Key.CONTROL, "W"),
+              Menu.separator(),
+              Menu.item("Exit", s::quit)));
+    }
+
+    /** A missing target disables the same command in the palette and on the menu. */
+    private static <T> Runnable on(T target, Consumer<T> action) {
+      return target == null ? null : () -> action.accept(target);
+    }
+
+    private Runnable monitor(UUID connection) {
+      return connection != null && s.canMonitor(connection)
+          ? () -> s.openMonitor(connection, group)
+          : null;
+    }
+
+    private Runnable runFile(UUID connection) {
+      return mainFree && connection != null && s.canRunFile(connection)
+          ? inMain(() -> s.openFileRun(connection, ""))
+          : null;
+    }
+
+    private Runnable newView(State.Exported schema) {
+      return schema != null && !s.readOnly(schema.id())
+          ? inMain(() -> s.newView(schema.id(), schema.container()))
+          : null;
+    }
+
+    private Runnable history() {
+      return !modal && group.activeTab() instanceof ConsoleTab console && console.id != null
+          ? console::openHistory
+          : null;
+    }
+
+    private Runnable find() {
+      var scope = s.findScope(group);
+      if (scope.isPresent()) {
+        var target = scope.get();
+        return () -> s.openFind(target.id(), target.scope(), group);
       }
-    };
+      return !modal && FindIn.any(s) ? () -> FindIn.ask(s, group) : null;
+    }
+
+    private Menu.Item view() {
+      return Menu.submenu(
+          "View",
+          List.of(
+              Menu.item("Command palette…", modal ? null : s.palette(group)::open)
+                  .icon(Symbol.SEARCH)
+                  .shortcut(Key.CONTROL | Key.SHIFT, "P"),
+              Menu.item("Statement log", inMain(() -> s.statements.panel.toggle(s)))
+                  .icon(Symbol.TEXT_BULLET_LIST_LTR)
+                  .checked(s.statements.panel.open())));
+    }
+
+    private Menu.Item go(Runnable focusTree, Runnable focusContent) {
+      boolean several = group.tabs().size() > 1;
+      boolean tree = s.inMain(group) && s.loaded && !s.workspace().entries().isEmpty();
+      var palette = s.palette(group);
+      return Menu.submenu(
+          "Go",
+          List.of(
+              Menu.item("Go to table…", modal ? null : () -> palette.open(GoTo.PREFIX))
+                  .icon(Symbol.TABLE)
+                  .shortcut(Key.CONTROL, "P"),
+              Menu.separator(),
+              Menu.item("Next tab", several ? () -> s.nextTab(group, 1) : null)
+                  .shortcut(Key.CONTROL, "PageDown")
+                  .alsoShortcut(Key.CONTROL, "Tab"),
+              Menu.item("Previous tab", several ? () -> s.nextTab(group, -1) : null)
+                  .shortcut(Key.CONTROL, "PageUp")
+                  .alsoShortcut(Key.CONTROL | Key.SHIFT, "Tab"),
+              Menu.separator(),
+              Menu.item(WORKSPACE, tree ? focusTree : null).shortcut(Key.CONTROL, "0"),
+              Menu.item("Tab content", group.activeTab() == null ? null : focusContent)
+                  .shortcut(Key.CONTROL, "1")));
+    }
+
+    private Menu.Item help() {
+      boolean restart = mainFree && s.updates.ready != null && !s.guard.exiting();
+      return Menu.submenu(
+          "Help",
+          List.of(
+              Menu.item("Restart to update", restart ? s::restartToUpdate : null),
+              Menu.separator(),
+              Menu.item("About HooriDB", mainDialog(() -> s.dialogs.about = true))));
+    }
+
+    private Runnable mainDialog(Runnable action) {
+      return mainFree && action != null ? inMain(action) : null;
+    }
+
+    private Runnable inMain(Runnable action) {
+      return () -> {
+        action.run();
+        s.raise(s.tabs.main().active());
+      };
+    }
   }
 
   /**
