@@ -1,7 +1,7 @@
 package dev.hoori.db.app;
 
 import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.ConnectionsTest.line;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -156,8 +156,7 @@ class UpdatesTest {
     assertTrue(failed.contains("HooriDB 0.3.0 could not be downloaded"), failed);
     assertTrue(failed.contains("does not match"), failed);
     assertTrue(
-        DriversTest.block(failed, "#update").contains("#close role=button label=\"Close\""),
-        failed);
+        TreeText.block(failed, "#update").contains("#close role=button label=\"Close\""), failed);
   }
 
   /**

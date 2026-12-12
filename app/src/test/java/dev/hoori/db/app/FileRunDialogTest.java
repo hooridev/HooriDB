@@ -7,7 +7,7 @@ import static dev.hoori.db.app.CatalogTreeTest.SHOP;
 import static dev.hoori.db.app.CatalogTreeTest.START;
 import static dev.hoori.db.app.CatalogTreeTest.menu;
 import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.ConnectionsTest.PASSWORD;
+import static dev.hoori.db.app.FakeSecrets.PASSWORD;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -454,6 +454,6 @@ class FileRunDialogTest {
     assertTrue(tree.contains("role=dialog label=\"" + FileRunDialog.TITLE + "\""), tree);
     assertEquals("shop", app.state().dialogs.fileRun.database);
     // Run waits for a file.
-    assertTrue(ConnectionsTest.line(tree, "label=\"Run\"").contains("disabled"), tree);
+    assertTrue(TreeText.line(tree, "label=\"Run\"").contains("disabled"), tree);
   }
 }

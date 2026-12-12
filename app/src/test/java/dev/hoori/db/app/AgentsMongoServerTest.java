@@ -57,7 +57,7 @@ class AgentsMongoServerTest {
     var driverDir = dir.resolve("drivers");
     new DriverStore(driverDir, repo)
         .download(Driver.of(Provider.MONGODB), FakeDrivers.VERSION, DriverStore.Progress.NONE);
-    var secrets = new ConnectionsTest.Secrets();
+    var secrets = new FakeSecrets();
     secrets.store(profile.id(), TestServer.password());
 
     Servers real = (p, password, driver, timeout) ->

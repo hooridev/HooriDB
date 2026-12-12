@@ -7,13 +7,13 @@ import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
 import static dev.hoori.db.app.CatalogTreeTest.SHOP;
 import static dev.hoori.db.app.CatalogTreeTest.eventually;
 import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.ConnectionsTest.line;
 import static dev.hoori.db.app.ConsoleTest.RUN;
 import static dev.hoori.db.app.ConsoleTest.type;
 import static dev.hoori.db.app.ConsoleTransactions.MANUAL;
 import static dev.hoori.db.app.ConsoleTransactions.OPENED;
 import static dev.hoori.db.app.LayoutTest.widthOf;
 import static dev.hoori.db.app.TableTabTest.cell;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -705,6 +705,6 @@ class ConsoleEditTest {
     assertTrue(TableTabTest.end(tree, "#pin ") <= TableTabTest.end(tree, "#grid "), tree);
     c.run(app, "move #result-status\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
     String tip = c.tree("tip");
-    assertTrue(ConnectionsTest.line(tip, "role=tooltip").contains("expression"), tip);
+    assertTrue(TreeText.line(tip, "role=tooltip").contains("expression"), tip);
   }
 }

@@ -1,6 +1,6 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.ConnectionsTest.line;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;

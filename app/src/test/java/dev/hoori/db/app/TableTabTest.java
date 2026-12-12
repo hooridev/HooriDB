@@ -9,9 +9,9 @@ import static dev.hoori.db.app.CatalogTreeTest.ZONE;
 import static dev.hoori.db.app.CatalogTreeTest.eventually;
 import static dev.hoori.db.app.CatalogTreeTest.menu;
 import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.CatalogTreeTest.rows;
-import static dev.hoori.db.app.ConnectionsTest.line;
 import static dev.hoori.db.app.LayoutTest.widthOf;
+import static dev.hoori.db.app.TreeText.line;
+import static dev.hoori.db.app.TreeText.rows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -1179,8 +1179,7 @@ class TableTabTest {
     servers.fail(
         key,
         QueryException.of(
-            QueryException.Failure.ACCESS_DENIED,
-            "the server repeats " + ConnectionsTest.PASSWORD));
+            QueryException.Failure.ACCESS_DENIED, "the server repeats " + FakeSecrets.PASSWORD));
     app.state().rememberPassword(SHOP.id(), "another".toCharArray());
     c.run(app, "advance 1\nframe\npress role=button label=\"Refresh\" in #table-actions\nframe\n");
     eventually(() -> servers.calls.stream().filter(key::equals).count() == 2);
@@ -1212,8 +1211,7 @@ class TableTabTest {
     servers.fail(
         "read " + ORDERS + " 0-200",
         QueryException.of(
-            QueryException.Failure.ACCESS_DENIED,
-            "the server repeats " + ConnectionsTest.PASSWORD));
+            QueryException.Failure.ACCESS_DENIED, "the server repeats " + FakeSecrets.PASSWORD));
     c.run(app, table("orders") + SETTLE + "snap denied\n");
     assertEquals(
         new TableTab.Failure(
@@ -1597,8 +1595,7 @@ class TableTabTest {
     c.run(app, "move #rows-status\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
     String tip = c.tree("tip");
     assertFalse(scrolled.contains("the server's words for OTHER"), scrolled);
-    assertTrue(
-        ConnectionsTest.line(tip, "role=tooltip").contains("the server's words for OTHER"), tip);
+    assertTrue(TreeText.line(tip, "role=tooltip").contains("the server's words for OTHER"), tip);
 
     // A later count that succeeds clears the failure note.
     servers.heal("count " + BIG);
@@ -1895,7 +1892,7 @@ class TableTabTest {
     String moment = c.tree("moment");
     assertTrue(cell(moment, 1, 2).contains("\"2026-01-01 10:01:00+01\""), moment);
     assertTrue(
-        ConnectionsTest.line(moment, "role=tooltip")
+        TreeText.line(moment, "role=tooltip")
             .contains("As the server gave it: 2026-01-01 09:01:00+00"),
         moment);
   }

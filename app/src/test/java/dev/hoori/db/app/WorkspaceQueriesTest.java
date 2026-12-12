@@ -8,8 +8,6 @@ import static dev.hoori.db.app.CatalogTreeTest.SHOP;
 import static dev.hoori.db.app.CatalogTreeTest.START;
 import static dev.hoori.db.app.CatalogTreeTest.menu;
 import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.CatalogTreeTest.rows;
-import static dev.hoori.db.app.ConnectionsTest.line;
 import static dev.hoori.db.app.ConsoleTest.COUNT;
 import static dev.hoori.db.app.ConsoleTest.ORDERS;
 import static dev.hoori.db.app.ConsoleTest.PAY;
@@ -24,6 +22,8 @@ import static dev.hoori.db.app.FoldersTest.folder;
 import static dev.hoori.db.app.FoldersTest.into;
 import static dev.hoori.db.app.FoldersTest.moveTo;
 import static dev.hoori.db.app.TableTabTest.tabs;
+import static dev.hoori.db.app.TreeText.line;
+import static dev.hoori.db.app.TreeText.rows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -101,11 +101,10 @@ class WorkspaceQueriesTest {
             + "press role=treeitem label=\"Orders\"\nkey Enter\nframe\nframe\nsnap icons\n");
     var icons = c.tree("icons");
     assertTrue(
-        CatalogTreeTest.row(icons, "Orders")
-            .contains("label=\"" + Symbol.DOCUMENT_TABLE.label() + "\""),
+        TreeText.row(icons, "Orders").contains("label=\"" + Symbol.DOCUMENT_TABLE.label() + "\""),
         icons);
-    assertTrue(CatalogTreeTest.row(icons, "Carts").contains("label=\"MongoDB query\""), icons);
-    assertTrue(CatalogTreeTest.row(icons, "public").contains("label=\"schema\""), icons);
+    assertTrue(TreeText.row(icons, "Carts").contains("label=\"MongoDB query\""), icons);
+    assertTrue(TreeText.row(icons, "public").contains("label=\"schema\""), icons);
   }
 
   @Test
@@ -538,12 +537,12 @@ class WorkspaceQueriesTest {
   private static final Pattern MENU_ITEM = Pattern.compile("role=menuitem label=\"([^\"]*)\"");
 
   private static List<String> items(String tree) {
-    var menu = ConnectionsTest.after(tree, "role=menu label=\"Run on\"");
+    var menu = TreeText.after(tree, "role=menu label=\"Run on\"");
     return MENU_ITEM.matcher(menu).results().map(item -> item.group(1)).toList();
   }
 
   /** The lines of the menu item with the label, to the next item. */
   private static String item(String tree, String label) {
-    return ConnectionsTest.after(tree, "role=menuitem label=\"" + label + "\"");
+    return TreeText.after(tree, "role=menuitem label=\"" + label + "\"");
   }
 }

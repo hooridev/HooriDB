@@ -121,7 +121,7 @@ class ExportDialogTest {
     assertTrue(Files.readString(file).contains("TABLE orders"), Files.readString(file));
     var done = c.tree("done");
     assertTrue(line(done, "#export-done").contains("Exported"), done);
-    assertTrue(CatalogTreeTest.message(done).contains("Exported 4 objects to public.sql"), done);
+    assertTrue(TreeText.message(done).contains("Exported 4 objects to public.sql"), done);
   }
 
   @Test

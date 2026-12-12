@@ -8,7 +8,6 @@ import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
 import static dev.hoori.db.app.CatalogTreeTest.SHOP;
 import static dev.hoori.db.app.CatalogTreeTest.eventually;
 import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.ConnectionsTest.line;
 import static dev.hoori.db.app.ConsoleTest.COUNT;
 import static dev.hoori.db.app.ConsoleTest.ORDERS;
 import static dev.hoori.db.app.ConsoleTest.PAY;
@@ -20,6 +19,7 @@ import static dev.hoori.db.app.ConsoleTransactions.MANUAL;
 import static dev.hoori.db.app.ConsoleTransactions.OPENED;
 import static dev.hoori.db.app.ConsoleTransactions.badge;
 import static dev.hoori.db.app.LayoutTest.widthOf;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -504,8 +504,7 @@ class ConsoleConfirmationTest {
     assertTrue(TableTabTest.end(narrow, "#pin ") <= TableTabTest.end(narrow, "#grid "), narrow);
     c.run(app, "move #result-status\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
     String tip = c.tree("tip");
-    assertTrue(
-        ConnectionsTest.line(tip, "role=tooltip").contains(ResultEdits.NOT_EDITABLE_RESULT), tip);
+    assertTrue(TreeText.line(tip, "role=tooltip").contains(ResultEdits.NOT_EDITABLE_RESULT), tip);
   }
 
   @Test

@@ -233,7 +233,7 @@ class ViewTabTest {
     var dropped = c.tree("dropped");
     assertEquals(List.of(), app.state().views(null), "Its tab closes");
     assertFalse(dropped.contains("label=\"order_totals\""), dropped);
-    assertTrue(CatalogTreeTest.message(dropped).contains("Dropped order_totals"), dropped);
+    assertTrue(TreeText.message(dropped).contains("Dropped order_totals"), dropped);
   }
 
   @Test

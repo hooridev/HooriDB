@@ -7,7 +7,6 @@ import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
 import static dev.hoori.db.app.CatalogTreeTest.SHOP;
 import static dev.hoori.db.app.CatalogTreeTest.eventually;
 import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.ConnectionsTest.line;
 import static dev.hoori.db.app.ConsoleTest.COUNT;
 import static dev.hoori.db.app.ConsoleTest.MISSING;
 import static dev.hoori.db.app.ConsoleTest.ORDERS;
@@ -21,6 +20,7 @@ import static dev.hoori.db.app.PaletteTest.PALETTE;
 import static dev.hoori.db.app.PaletteTest.SHOWN;
 import static dev.hoori.db.app.PaletteTest.options;
 import static dev.hoori.db.app.TableTabTest.tabs;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -362,7 +362,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   @Test
   void aCommitIsNotSentIntoAFailedTransaction() throws Exception {
     var link = servers.open(
-        SHOP, ConnectionsTest.PASSWORD.toCharArray(), null, java.time.Duration.ofSeconds(10));
+        SHOP, FakeSecrets.PASSWORD.toCharArray(), null, java.time.Duration.ofSeconds(10));
     link.manual(true);
     link.run(PAY).next(1);
     link.run(MISSING).next(1);

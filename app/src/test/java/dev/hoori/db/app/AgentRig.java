@@ -44,7 +44,7 @@ import tools.jackson.databind.JsonNode;
 final class AgentRig implements AutoCloseable {
   final App<State> app;
   final FakeServers servers;
-  final ConnectionsTest.Secrets secrets;
+  final FakeSecrets secrets;
   final MutableClock clock;
   final Path config;
   final Path out;
@@ -149,7 +149,7 @@ final class AgentRig implements AutoCloseable {
         Arrays.stream(profiles).map(ConnectionProfile::provider).distinct().toList()) {
       store.download(Driver.of(provider), FakeDrivers.VERSION, DriverStore.Progress.NONE);
     }
-    secrets = new ConnectionsTest.Secrets();
+    secrets = new FakeSecrets();
     servers = new FakeServers()
         .serve(PG_HOST, Provider.POSTGRESQL, "16.4", PG_CATALOG)
         .serve(MARIA_HOST, Provider.MARIADB, "11.4.2-MariaDB", MARIA_CATALOG)

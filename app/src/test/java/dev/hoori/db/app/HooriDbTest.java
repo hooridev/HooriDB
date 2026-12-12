@@ -47,9 +47,9 @@ class HooriDbTest {
     assertTrue(tree.contains("#tabs"), tree);
     assertTrue(tree.contains("role=status label=\"No tabs open\""), tree);
     assertTrue(tree.contains("role=status label=\"Status bar\""), tree);
-    String none = ConnectionsTest.line(tree, "#connected");
+    String none = TreeText.line(tree, "#connected");
     assertTrue(none.contains("label=\"No connections\"") && none.contains("value=\"idle\""), tree);
-    assertTrue(ConnectionsTest.line(tree, "#version").contains("role=button"), tree);
+    assertTrue(TreeText.line(tree, "#version").contains("role=button"), tree);
     Script.run("""
         press role=button label="Development build"
         frame
@@ -58,7 +58,7 @@ class HooriDbTest {
         """, app, out);
     String about = app.tree().dump();
     assertTrue(about.contains("role=dialog label=\"About HooriDB\""), about);
-    assertFalse(ConnectionsTest.line(about, "#version").contains("role=button"), about);
+    assertFalse(TreeText.line(about, "#version").contains("role=button"), about);
   }
 
   /**

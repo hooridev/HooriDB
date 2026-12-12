@@ -7,13 +7,13 @@ import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
 import static dev.hoori.db.app.CatalogTreeTest.SHOP;
 import static dev.hoori.db.app.CatalogTreeTest.eventually;
 import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.ConnectionsTest.line;
 import static dev.hoori.db.app.ConsoleTest.COUNT;
 import static dev.hoori.db.app.ConsoleTest.ORDERS;
 import static dev.hoori.db.app.ConsoleTest.PAY;
 import static dev.hoori.db.app.ConsoleTest.RUN;
 import static dev.hoori.db.app.ConsoleTest.type;
 import static dev.hoori.db.app.TableTabTest.tabs;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -816,7 +816,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     assertEquals("the console closes", pending.what());
     c.run(app, in("main") + EXIT + "snap refused\n");
     assertSame(pending, app.state().guard.pending(), "not replaced");
-    assertTrue(CatalogTreeTest.message(c.tree("refused")).contains("waits for its answer"));
+    assertTrue(TreeText.message(c.tree("refused")).contains("waits for its answer"));
   }
 
   /**

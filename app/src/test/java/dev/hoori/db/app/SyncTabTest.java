@@ -502,11 +502,11 @@ class SyncTabTest {
     c.servers.fail(
         "scan " + ORDERS,
         QueryException.of(
-            QueryException.Failure.OTHER, "role shop_app with " + ConnectionsTest.PASSWORD));
+            QueryException.Failure.OTHER, "role shop_app with " + FakeSecrets.PASSWORD));
     c.run(app, COMPARE + "snap withheld\n");
     var tree = c.tree("withheld");
     assertTrue(tree.contains(ConnectionException.WITHHELD), tree);
-    assertFalse(tree.contains(ConnectionsTest.PASSWORD), tree);
+    assertFalse(tree.contains(FakeSecrets.PASSWORD), tree);
   }
 
   // More changes than a batch holds, and more differences than are kept to show.

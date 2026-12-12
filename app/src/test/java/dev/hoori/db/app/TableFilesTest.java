@@ -4,7 +4,7 @@ import static dev.hoori.db.app.CatalogTreeTest.PG;
 import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
 import static dev.hoori.db.app.CatalogTreeTest.SHOP;
 import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.ConnectionsTest.line;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -333,10 +333,10 @@ class TableFilesTest {
 
   @Test
   void withholdsWhatFailedWhereItHoldsThePassword() throws Exception {
-    servers.refusesImported(CUSTOMERS, ConnectionsTest.PASSWORD);
+    servers.refusesImported(CUSTOMERS, FakeSecrets.PASSWORD);
     var file = Files.writeString(
         out.resolve("people.csv"),
-        "id,name\n3," + ConnectionsTest.PASSWORD + "\nx,Eve\n4," + ConnectionsTest.PASSWORD + "\n");
+        "id,name\n3," + FakeSecrets.PASSWORD + "\nx,Eve\n4," + FakeSecrets.PASSWORD + "\n");
     var app = importing(file, "press role=radio label=\"Skip the row and go on\"\nframe\n");
     c.run(app, press("import") + SETTLE + "snap skipped\n");
     var skipped = c.tree("skipped");
@@ -348,9 +348,9 @@ class TableFilesTest {
 
   @Test
   void withholdsTheRowItStoppedAtWhereItHoldsThePassword() throws Exception {
-    servers.refusesImported(CUSTOMERS, ConnectionsTest.PASSWORD);
+    servers.refusesImported(CUSTOMERS, FakeSecrets.PASSWORD);
     var file = Files.writeString(
-        out.resolve("people.csv"), "id,name\n3,Carol\n4," + ConnectionsTest.PASSWORD + "\n");
+        out.resolve("people.csv"), "id,name\n3,Carol\n4," + FakeSecrets.PASSWORD + "\n");
     var app = importing(file, "");
     c.run(app, press("import") + SETTLE + "snap stopped\n");
     var stopped = c.tree("stopped");

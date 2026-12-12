@@ -8,7 +8,7 @@ import static dev.hoori.db.app.CatalogTreeTest.SHOP;
 import static dev.hoori.db.app.CatalogTreeTest.START;
 import static dev.hoori.db.app.CatalogTreeTest.menu;
 import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.ConnectionsTest.PASSWORD;
+import static dev.hoori.db.app.FakeSecrets.PASSWORD;
 import static dev.hoori.db.app.MonitorTabTest.line;
 import static dev.hoori.db.app.MonitorTabTest.row;
 import static org.junit.jupiter.api.Assertions.assertEquals;

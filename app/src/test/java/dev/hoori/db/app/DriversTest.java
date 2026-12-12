@@ -1,10 +1,11 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.ConnectionsTest.line;
 import static dev.hoori.db.app.TestConnectionTest.NEW_SHOP;
 import static dev.hoori.db.app.TestConnectionTest.SETTLE;
 import static dev.hoori.db.app.TestConnectionTest.START;
 import static dev.hoori.db.app.TestConnectionTest.TEST;
+import static dev.hoori.db.app.TreeText.block;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -52,7 +53,7 @@ class DriversTest {
   @TempDir
   Path dir;
 
-  final ConnectionsTest.Secrets secrets = new ConnectionsTest.Secrets();
+  final FakeSecrets secrets = new FakeSecrets();
   final FakeDrivers.FakeServer server = new FakeDrivers.FakeServer();
   final FakeServers servers =
       new FakeServers().serve(CatalogTreeTest.PG, Provider.POSTGRESQL, "16.4", "shop\n  public\n");
@@ -258,15 +259,6 @@ class DriversTest {
         frame
         """ + SETTLE + "snap again\n");
     assertFalse(tree("again").contains("Its versions could not be read"), tree("again"));
-  }
-
-  /** The lines of the tree from the first that contains the text to the next of its kind. */
-  static String block(String tree, String text) {
-    var first = line(tree, text);
-    var rest = tree.substring(tree.indexOf(first) + first.length());
-    var kind = text.substring(0, text.indexOf(' ') < 0 ? text.length() : text.indexOf(' '));
-    int next = rest.indexOf(kind);
-    return first + (next < 0 ? rest : rest.substring(0, next));
   }
 
   @Test
@@ -534,7 +526,7 @@ class DriversTest {
     var app = app(shop);
     run(app, START);
     var s = app.state();
-    s.rememberPassword(shop.id(), ConnectionsTest.PASSWORD.toCharArray());
+    s.rememberPassword(shop.id(), FakeSecrets.PASSWORD.toCharArray());
     run(app, CatalogTreeTest.open("shop-prod") + SETTLE + SETTLE);
     var used = s.drivers.loaded(FakeDrivers.DRIVER, OLD);
     assertSame(used, s.catalog.lives.get(shop.id()).driver);
@@ -555,7 +547,7 @@ class DriversTest {
     var app = app(shop);
     run(app, START);
     var s = app.state();
-    s.rememberPassword(shop.id(), ConnectionsTest.PASSWORD.toCharArray());
+    s.rememberPassword(shop.id(), FakeSecrets.PASSWORD.toCharArray());
     s.drivers.load(app, FakeDrivers.DRIVER, OLD, d -> {}, e -> {});
     run(app, SETTLE);
     var loaded = s.drivers.loaded(FakeDrivers.DRIVER, OLD);
@@ -595,7 +587,7 @@ class DriversTest {
     var app = app(shop);
     run(app, START);
     var s = app.state();
-    secrets.stored.put(shop.id(), ConnectionsTest.PASSWORD);
+    secrets.stored.put(shop.id(), FakeSecrets.PASSWORD);
     servers.fail(
         "open " + CatalogTreeTest.PG + "/shop",
         FakeServers.notConnected(ConnectionException.Failure.LOGIN_REFUSED));
@@ -625,7 +617,7 @@ class DriversTest {
         "press role=button label=\"Download\"\nframe\n" + SETTLE + SETTLE + SETTLE
             + "snap typing\n");
     // The password the server refused is not tried again: the user types one.
-    assertEquals(List.of(ConnectionsTest.PASSWORD), servers.passwords);
+    assertEquals(List.of(FakeSecrets.PASSWORD), servers.passwords);
     String typing = tree("typing");
     assertTrue(typing.contains("role=textbox label=\"Password\""), typing);
   }
@@ -636,7 +628,7 @@ class DriversTest {
     var shop = CatalogTreeTest.SHOP.withDriverVersion(OLD);
     var app = app(shop);
     run(app, START);
-    app.state().rememberPassword(shop.id(), ConnectionsTest.PASSWORD.toCharArray());
+    app.state().rememberPassword(shop.id(), FakeSecrets.PASSWORD.toCharArray());
     run(app, CatalogTreeTest.open("shop-prod") + SETTLE + SETTLE + OPEN_DRIVERS + "snap used\n");
     String used = settingsTree("used");
     assertTrue(
@@ -658,7 +650,7 @@ class DriversTest {
     var app = app(shop);
     run(app, START);
     var s = app.state();
-    s.rememberPassword(shop.id(), ConnectionsTest.PASSWORD.toCharArray());
+    s.rememberPassword(shop.id(), FakeSecrets.PASSWORD.toCharArray());
     run(
         app,
         CatalogTreeTest.menu("shop-prod", "New console") + SETTLE
@@ -745,7 +737,7 @@ class DriversTest {
     var shop = CatalogTreeTest.SHOP.withDriverVersion(OLD);
     var app = app(shop);
     run(app, START);
-    app.state().rememberPassword(shop.id(), ConnectionsTest.PASSWORD.toCharArray());
+    app.state().rememberPassword(shop.id(), FakeSecrets.PASSWORD.toCharArray());
     Files.writeString(jarFolder(OLD).resolve(FakeDrivers.HOLD), "");
     // The lookup decides on the version; its load then waits at the hold.
     run(app, CatalogTreeTest.open("shop-prod") + "await\nframe\n");
@@ -770,7 +762,7 @@ class DriversTest {
     var app = app(shop);
     run(app, START);
     var s = app.state();
-    s.rememberPassword(shop.id(), ConnectionsTest.PASSWORD.toCharArray());
+    s.rememberPassword(shop.id(), FakeSecrets.PASSWORD.toCharArray());
     assertTrue(s.claimForDelete(FakeDrivers.DRIVER, OLD));
     run(app, CatalogTreeTest.open("shop-prod") + SETTLE + SETTLE + "snap asked\n");
     String asked = tree("asked");

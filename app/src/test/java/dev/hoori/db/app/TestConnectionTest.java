@@ -1,7 +1,7 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.ConnectionsTest.PASSWORD;
-import static dev.hoori.db.app.ConnectionsTest.line;
+import static dev.hoori.db.app.FakeSecrets.PASSWORD;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -40,7 +40,7 @@ class TestConnectionTest {
   @TempDir
   Path dir;
 
-  final ConnectionsTest.Secrets secrets = new ConnectionsTest.Secrets();
+  final FakeSecrets secrets = new FakeSecrets();
   final FakeDrivers.FakeServer server = new FakeDrivers.FakeServer();
   FakeDrivers repository;
   final List<App<State>> apps = new ArrayList<>();

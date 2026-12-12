@@ -6,9 +6,9 @@ import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
 import static dev.hoori.db.app.CatalogTreeTest.SHOP;
 import static dev.hoori.db.app.CatalogTreeTest.START;
 import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.ConnectionsTest.line;
 import static dev.hoori.db.app.FoldersTest.folder;
 import static dev.hoori.db.app.TableTabTest.tabs;
+import static dev.hoori.db.app.TreeText.line;
 import static dev.hoori.db.app.WorkspaceQueriesTest.query;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -87,7 +87,7 @@ class PaletteTest {
 
   /** The lines of the option with the label, to the next option. */
   static String option(String tree, String label) {
-    return ConnectionsTest.after(tree, "role=option label=\"" + label + "\"");
+    return TreeText.after(tree, "role=option label=\"" + label + "\"");
   }
 
   @Test
@@ -193,12 +193,11 @@ class PaletteTest {
     var go = c.tree("go");
     assertTrue(line(go, "role=menuitem label=\"Next tab\"").contains("disabled"), go);
     // Of its two keys, the first shows, in the platform's words: "Ctrl+PgDn" on Windows.
-    var next = ConnectionsTest.after(go, "role=menuitem label=\"Next tab\"");
+    var next = TreeText.after(go, "role=menuitem label=\"Next tab\"");
     next = next.substring(0, next.indexOf("role=menuitem label=\"Previous tab\""));
     var pageDown = Menu.shortcutText(new Key("PageDown", Key.CONTROL, false));
     assertTrue(next.contains("\"" + pageDown + "\"") && !next.contains("Ctrl+Tab"), next);
-    assertTrue(
-        ConnectionsTest.after(go, "role=menuitem label=\"Workspace\"").contains("\"Ctrl+0\""), go);
+    assertTrue(TreeText.after(go, "role=menuitem label=\"Workspace\"").contains("\"Ctrl+0\""), go);
     var palette = c.tree("palette");
     assertTrue(line(palette, "role=dialog").contains("label=\"Command palette\""), palette);
     assertTrue(line(palette, "role=textbox").contains("focused"), palette);
@@ -782,7 +781,7 @@ class PaletteTest {
         failed);
     assertFalse(line(failed, "role=option label=\"analytics\"").contains("disabled"), failed);
     // Not in the tree, whose node was never opened.
-    assertFalse(CatalogTreeTest.rows(failed).contains("    tracking"), failed);
+    assertFalse(TreeText.rows(failed).contains("    tracking"), failed);
     c.servers.heal(key);
     c.run(app, "press role=option label=\"analytics\"\n" + SHOWN + SETTLE + "snap read\n");
     assertEquals("events", options(c.tree("read")).getFirst(), c.tree("read"));

@@ -7,7 +7,6 @@ import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
 import static dev.hoori.db.app.CatalogTreeTest.SHOP;
 import static dev.hoori.db.app.CatalogTreeTest.eventually;
 import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.ConnectionsTest.line;
 import static dev.hoori.db.app.ConsoleTest.COUNT;
 import static dev.hoori.db.app.ConsoleTest.MISSING;
 import static dev.hoori.db.app.ConsoleTest.ORDERS;
@@ -16,6 +15,7 @@ import static dev.hoori.db.app.ConsoleTest.RUN;
 import static dev.hoori.db.app.ConsoleTest.RUN_ALL;
 import static dev.hoori.db.app.ConsoleTest.near;
 import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -611,7 +611,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
    */
   @Test
   void aKeyringReadThatNeverReturnsGoesToThePasswordQuestion() throws Exception {
-    c.secrets.stored.put(SHOP.id(), ConnectionsTest.PASSWORD);
+    c.secrets.stored.put(SHOP.id(), FakeSecrets.PASSWORD);
     var app = c.app(SHOP);
     c.ready(app, SHOP);
     app.state().forgetPassword(SHOP.id()); // from the keyring, not this session
@@ -625,7 +625,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     assertTrue(asked.contains("The system keyring did not answer"), asked);
     c.run(
         app,
-        "press role=textbox label=\"Password\"\ntype \"" + ConnectionsTest.PASSWORD + "\"\n"
+        "press role=textbox label=\"Password\"\ntype \"" + FakeSecrets.PASSWORD + "\"\n"
             + "press role=button label=\"Connect\"\nframe\n" + SETTLE);
     assertTrue(app.state().catalog.connected(SHOP.id()));
     never.countDown();
@@ -668,7 +668,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
               "shop",
               false),
           SHOP,
-          ConnectionsTest.PASSWORD.toCharArray(),
+          FakeSecrets.PASSWORD.toCharArray(),
           null,
           java.time.Duration.ofSeconds(10));
       var first = lane.submit(link -> link.run("SELECT a FROM t").next(10))
@@ -784,12 +784,12 @@ class ConsoleNoticeTest extends ConsoleTransactions {
   @Test
   void aTellerWipedPostsNoUncheckedWords() throws Exception {
     var app = k.console(SHOP);
-    var teller = new Teller(
-        app, app.state(), null, "shop-prod", ConnectionsTest.PASSWORD.toCharArray(), null);
+    var teller =
+        new Teller(app, app.state(), null, "shop-prod", FakeSecrets.PASSWORD.toCharArray(), null);
     teller.wipe();
-    teller.tell(PAY, "password authentication failed for " + ConnectionsTest.PASSWORD, true);
+    teller.tell(PAY, "password authentication failed for " + FakeSecrets.PASSWORD, true);
     c.run(app, SETTLE);
-    assertFalse(noticed(app).contains(ConnectionsTest.PASSWORD), noticed(app));
+    assertFalse(noticed(app).contains(FakeSecrets.PASSWORD), noticed(app));
     assertTrue(noticed(app).contains(Teller.TOO_LATE), noticed(app));
   }
 

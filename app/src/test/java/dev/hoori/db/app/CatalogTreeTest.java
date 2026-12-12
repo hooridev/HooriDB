@@ -1,7 +1,10 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.ConnectionsTest.PASSWORD;
-import static dev.hoori.db.app.ConnectionsTest.line;
+import static dev.hoori.db.app.FakeSecrets.PASSWORD;
+import static dev.hoori.db.app.TreeText.line;
+import static dev.hoori.db.app.TreeText.message;
+import static dev.hoori.db.app.TreeText.row;
+import static dev.hoori.db.app.TreeText.rows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -34,7 +37,6 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,8 +45,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** The catalog: connections that open onto what their servers hold. */
 class CatalogTreeTest {
-
-  private static final Pattern LEVEL = Pattern.compile(" level=(\\d+)");
 
   static final String PG = "pg.example.com";
   static final String MARIA = "maria.example.com";
@@ -116,7 +116,7 @@ class CatalogTreeTest {
   @TempDir
   Path dir;
 
-  final ConnectionsTest.Secrets secrets = new ConnectionsTest.Secrets();
+  final FakeSecrets secrets = new FakeSecrets();
   final FakeServers servers = new FakeServers()
       .serve(PG, Provider.POSTGRESQL, "16.4", PG_OUTLINE)
       .serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", MARIA_OUTLINE)
@@ -282,20 +282,6 @@ class CatalogTreeTest {
     return Files.readString(dir.resolve("out").resolve(snap + ".tree.txt"));
   }
 
-  /** The labels of the tree's rows, in order, with their levels. */
-  static List<String> rows(String tree) {
-    return tree.lines()
-        .filter(l -> l.contains("role=treeitem"))
-        .map(l -> {
-          var label = l.substring(l.indexOf("label=\"") + 7);
-          label = label.substring(0, label.indexOf('"'));
-          var level =
-              LEVEL.matcher(l).results().map(r -> r.group(1)).findFirst().orElse(l);
-          return "  ".repeat(Integer.parseInt(level) - 1) + label;
-        })
-        .toList();
-  }
-
   void noPassword() throws IOException {
     try (Stream<Path> files = Files.list(dir.resolve("out"))) {
       for (var file : files.filter(f -> f.toString().endsWith(".tree.txt")).toList()) {
@@ -322,15 +308,6 @@ class CatalogTreeTest {
       s.drivers.load(app, Driver.of(p.provider()), FakeDrivers.VERSION, d -> {}, e -> {});
       s.rememberPassword(p.id(), PASSWORD.toCharArray());
     }
-  }
-
-  /** The lines of the tree from the row with the label to the next row. */
-  static String row(String tree, String label) {
-    return ConnectionsTest.after(tree, "role=treeitem label=\"" + label + "\"");
-  }
-
-  static String message(String tree) {
-    return DriversTest.block(tree, "#toasts");
   }
 
   @Test
