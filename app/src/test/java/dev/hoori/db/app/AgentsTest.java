@@ -3032,8 +3032,7 @@ class AgentsTest {
         AgentExecute.ROLLBACK_SQL,
         AgentExecute.ROLLBACK_SQL,
         0,
-        null,
-        null,
+        new Agents.Transport(null, null),
         Instant.EPOCH,
         Instant.EPOCH,
         state);
