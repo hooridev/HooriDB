@@ -1140,9 +1140,7 @@ class ConsoleEditorTest {
             + "frame\n");
     console.tab(app).editor.select(at, at);
     app.invalidate();
-    var docTree =
-        console.c.view(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n");
-    return docTree;
+    return console.c.view(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n");
   }
 
   @Test
