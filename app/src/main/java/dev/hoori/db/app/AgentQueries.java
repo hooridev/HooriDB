@@ -1,165 +1,41 @@
 package dev.hoori.db.app;
 
-import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.document.Lexer;
-import dev.hoori.db.core.document.Script;
-import dev.hoori.db.core.document.Shell;
-import dev.hoori.db.core.document.SyntaxException;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.mcp.AgentQuery;
-import dev.hoori.db.core.sql.EveryRow;
-import dev.hoori.db.core.sql.ReadWrite;
-import dev.hoori.db.core.sql.Secrets;
-import dev.hoori.db.core.sql.TransactionControl;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.regex.Pattern;
 
 /**
- * Runs SQL {@code query} calls for AI agents on read-only lanes owned by each agent session,
- * manages those lanes' bounded closing, masks statement passwords, and collects classifier warnings
- * for approval cards.
+ * Runs agent queries, reuses their read-only lanes and closes the lanes on cancellation or loss.
  */
 final class AgentQueries {
 
   private static final String SESSION_NAME = "the agent's read session";
   // The key of the lane that switches databases; no database is named with a NUL.
   private static final String SWITCHING = "\0switching";
-  private static final Pattern QUOTES = Pattern.compile("(^[\"'`])|([\"'`]$)");
 
   private AgentQueries() {}
 
   /** Key for an agent session's read lane: per database on PostgreSQL, empty string elsewhere. */
   record LaneKey(UUID connectionId, String database) {}
 
-  /**
-   * Masks SQL passwords, MongoDB {@code secretFields}, and any occurrence of the connection's
-   * password before UI or history.
-   */
-  static String maskStatement(
-      State s, UUID connectionId, Provider provider, String statement, Script.Parsed parsed) {
-    String masked = parsed != null
-        ? maskDocumentStatement(parsed, provider)
-        : Secrets.masked(statement, provider);
-    var live = s.catalog.live(connectionId);
-    if (live != null && live.password != null && Probe.contains(masked, live.password)) {
-      return Recorded.WITHHELD;
-    }
-    return masked;
-  }
+  record Running(LaneKey key, Lane.Asked call) {}
 
   /**
-   * A MongoDB statement read once, when the agent asks, so that its card and its run share one
-   * command, generated {@code _id}s included; null for SQL.
-   */
-  static Script.Parsed parsed(Provider provider, String statement) {
-    return provider.keepsDocuments() ? Script.Parsed.of(statement) : null;
-  }
-
-  /**
-   * The database a MongoDB statement names for itself, as {@code db.getSiblingDB(…)} or {@code
-   * db.adminCommand(…)} do, where it runs whatever the tool's database; null where it names none.
-   */
-  static String namedDatabase(Script.Parsed parsed) {
-    return parsed == null || parsed.request() == null ? null : parsed.request().database();
-  }
-
-  // The text may hold a secret the command dropped, as one a duplicate field overwrote: where it
-  // names a secret field, the command shows masked, or nothing shows where there is none.
-  private static String maskDocumentStatement(Script.Parsed parsed, Provider provider) {
-    var dialect = provider.documents();
-    var secrets = dialect.secretFields();
-    String text = parsed.statement();
-    boolean named = namesSecret(text, secrets);
-    // A secret's name as a value, as $setField's field: "pwd", leaves its value under another key.
-    if (named && namesSecretAsValue(text, secrets)) {
-      return Recorded.WITHHELD;
-    }
-    var cmd = parsed.request() == null ? null : parsed.request().command();
-    if (cmd != null && (named || !cmd.masked(secrets, "a").equals(cmd.masked(secrets, "b")))) {
-      return dialect.shown(cmd);
-    }
-    return named ? Recorded.WITHHELD : parsed.statement();
-  }
-
-  private static boolean namesSecret(String text, Set<String> secrets) {
-    for (var token : Lexer.tokens(text)) {
-      String word = text.substring(token.start(), token.end());
-      String name = switch (token.kind()) {
-        case NAME -> word;
-        case STRING -> decoded(word);
-        default -> null;
-      };
-      if (name != null && secrets.contains(name)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private static boolean namesSecretAsValue(String text, Set<String> secrets) {
-    for (var token : Lexer.tokens(text)) {
-      if (token.kind() == Lexer.Kind.STRING
-          && secrets.contains(decoded(text.substring(token.start(), token.end())))
-          && !text.substring(token.end()).stripLeading().startsWith(":")) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  // A name in quotes as the shell reads it, escapes decoded, as "p\x77d" is pwd.
-  private static String decoded(String word) {
-    try {
-      return Shell.parse(word) instanceof String text ? text : null;
-    } catch (SyntaxException _) {
-      return QUOTES.matcher(word).replaceAll("");
-    }
-  }
-
-  /** Warnings produced by core's SQL classifiers for an approval card. */
-  static List<String> warnings(String statement, Provider provider) {
-    if (provider.keepsDocuments()) {
-      return List.of();
-    }
-    var list = new ArrayList<String>();
-    var every = EveryRow.of(statement, provider);
-    if (every.isPresent()) {
-      list.add(every.get().verb() + " without WHERE may affect every row.");
-    }
-    if (TransactionControl.commits(statement, provider)) {
-      list.add("This statement commits implicitly.");
-    }
-    if (TransactionControl.in(statement, provider)) {
-      list.add("This statement controls transactions.");
-    }
-    if (TransactionControl.mayEndUnseen(statement, provider)) {
-      list.add("This statement may end a transaction unseen.");
-    }
-    if (ReadWrite.in(statement, provider)) {
-      list.add("Mentions changing read-only mode; will be refused unsent on a read-only session.");
-    }
-    return List.copyOf(list);
-  }
-
-  /**
-   * Runs one validated SQL {@code query} on the agent session's own read-only lane for the target
+   * Runs one validated {@code query} on the agent session's own read-only lane for the target
    * connection (and database on providers with a connection per database). Returns the cancellable
-   * {@link Lane.Asked}, or {@code null} if {@code onDone} was called immediately.
+   * {@link Running}, or {@code null} if {@code onDone} was called immediately.
    */
-  static Lane.Asked run(
+  static Running run(
       State s,
       Map<LaneKey, CatalogTree.Session> readLanes,
       UUID connectionId,
       String requestedDatabase,
-      String statement,
-      Script.Parsed parsed,
+      AgentStatement statement,
       int maxRows,
       Consumer<AgentRun> onDone) {
     var live = s.catalog.live(connectionId);
@@ -180,7 +56,7 @@ final class AgentQueries {
       onDone.accept(AgentRun.notConnected());
       return null;
     }
-    return session
+    var call = session
         .lane()
         .ask(
             s.app,
@@ -190,30 +66,17 @@ final class AgentQueries {
               if (useDb != null) {
                 link.use(useDb);
               }
-              return parsed != null
-                  ? link.agentQuery(parsed, maxRows)
-                  : link.agentQuery(statement, maxRows);
+              if (statement.parsed != null) {
+                return link.agentQuery(statement.parsed, maxRows);
+              }
+              return link.agentQuery(statement.text, maxRows);
             },
             outcome -> onOutcome(s, readLanes, key, live, outcome, onDone),
             error -> onError(s, readLanes, key, live, error, onDone));
+    return new Running(key, call);
   }
 
-  /**
-   * The lane a query takes: per database where the server needs a connection per database; else
-   * one that switches to the database asked for, and one, never switched, for calls without one.
-   */
-  static LaneKey keyFor(State s, UUID connectionId, String requestedDatabase) {
-    var live = s.catalog.live(connectionId);
-    if (live == null || !(live.phase instanceof Live.Connected connected)) {
-      return null;
-    }
-    String reqDb = AgentCatalog.optionalName(requestedDatabase);
-    if (connected.database() != null) {
-      return keyFor(connectionId, reqDb != null ? reqDb : connected.database(), null);
-    }
-    return keyFor(connectionId, "", resolveSwitchDatabase(reqDb, live.profile.database()));
-  }
-
+  // Per database where the server requires it. Else separate switching and default lanes.
   private static LaneKey keyFor(UUID connectionId, String openDb, String useDb) {
     return new LaneKey(connectionId, useDb == null ? openDb : SWITCHING);
   }

@@ -2,7 +2,6 @@ package dev.hoori.db.app;
 
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Transaction;
@@ -13,8 +12,6 @@ import dev.hoori.db.core.mcp.AgentSql;
 import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.mcp.McpTools;
 import dev.hoori.db.core.query.QueryException;
-import dev.hoori.db.core.sql.EveryRow;
-import dev.hoori.db.core.sql.TransactionControl;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -192,25 +189,6 @@ final class AgentWrites {
       boolean succeeded,
       boolean uncertain) {}
 
-  /** Classifier warnings shown on an {@code execute} approval card. */
-  static List<String> warnings(String statement, Provider provider) {
-    if (provider.keepsDocuments()) {
-      var every = Script.Parsed.of(statement).every();
-      return every.isPresent()
-          ? List.of(every.get().verb() + " with an empty filter may affect every document.")
-          : List.of();
-    }
-    var list = new ArrayList<String>();
-    var every = EveryRow.of(statement, provider);
-    if (every.isPresent()) {
-      list.add(every.get().verb() + " without WHERE may affect every row.");
-    }
-    if (TransactionControl.commits(statement, provider)) {
-      list.add("This statement commits implicitly and takes effect immediately.");
-    }
-    return List.copyOf(list);
-  }
-
   /** Non-transactional storage warning shown on every MariaDB and MySQL {@code execute} card. */
   static String nonTransactionalNote(Provider provider) {
     if (provider == null
@@ -268,20 +246,16 @@ final class AgentWrites {
 
   private record Executed(AgentExecute.Outcome outcome, String usedDb, List<Message> messages) {
     static Executed run(
-        Servers.Link link,
-        String database,
-        boolean switchDatabase,
-        String statement,
-        Script.Parsed parsed)
+        Servers.Link link, String database, boolean switchDatabase, AgentStatement statement)
         throws QueryException {
       long started = System.nanoTime();
       if (switchDatabase) {
         link.use(database);
       }
-      if (parsed != null) {
-        return new Executed(link.agentExecute(parsed), database, List.of());
+      if (statement.parsed != null) {
+        return new Executed(link.agentExecute(statement.parsed), database, List.of());
       }
-      var result = AgentSql.execute(link, statement, started);
+      var result = AgentSql.execute(link, statement.text, started);
       return new Executed(result.outcome(), database, result.messages());
     }
   }
@@ -295,9 +269,7 @@ final class AgentWrites {
       State s,
       WriteSession ws,
       String requestedDatabase,
-      String statement,
-      Script.Parsed parsed,
-      String maskedStatement,
+      AgentStatement statement,
       Consumer<AgentRun> onDone) {
     if (rollbackFinishing(ws)) {
       onDone.accept(AgentRun.failed(ROLLBACK_FINISHING, AgentHistory.FAILED, Duration.ZERO));
@@ -308,6 +280,7 @@ final class AgentWrites {
       onDone.accept(AgentRun.notConnected());
       return null;
     }
+    String maskedStatement = statement.forHistory(s, ws.connectionId);
     String targetDb = resolvedDatabase(s, ws, ws.connectionId, requestedDatabase);
     boolean perDb = connected.database() != null;
     String openDb = perDb ? targetDb : "";
@@ -327,7 +300,7 @@ final class AgentWrites {
             s.app,
             "agent execute",
             Lane.Priority.VIEW,
-            link -> Executed.run(link, useDb, switches, statement, parsed),
+            link -> Executed.run(link, useDb, switches, statement),
             executed -> onExecuteDone(s, ws, laneSession, live, maskedStatement, executed, onDone),
             error -> {
               if (switches && ws.laneSession == laneSession) {

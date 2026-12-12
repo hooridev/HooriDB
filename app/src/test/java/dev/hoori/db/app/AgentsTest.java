@@ -3029,8 +3029,7 @@ class AgentsTest {
         Agents.RequestKind.COMMIT,
         null,
         null,
-        AgentExecute.ROLLBACK_SQL,
-        AgentExecute.ROLLBACK_SQL,
+        null,
         0,
         new Agents.Transport(null, null),
         Instant.EPOCH,
@@ -3168,13 +3167,13 @@ class AgentsTest {
     assertFalse(out.at(POINTER_IS_ERROR).asBoolean(), out.toString());
   }
 
-  private static void approveWaiting(State s, int number) {
-    s.agents.approve(
-        s,
-        s.agents.waitingRequests().stream()
-            .filter(r -> r.number == number)
-            .findFirst()
-            .orElseThrow());
+  private static Agents.AgentRequest approveWaiting(State s, int number) {
+    var request = s.agents.waitingRequests().stream()
+        .filter(r -> r.number == number)
+        .findFirst()
+        .orElseThrow();
+    s.agents.approve(s, request);
+    return request;
   }
 
   private static JsonNode awaitDone(Rig rig, String session, JsonNode initial)
@@ -3797,12 +3796,7 @@ class AgentsTest {
     var call = json(call2026(
         s, McpProtocol.TOOL_EXECUTE, executeArgs(session, connectionId, "shop", statement)));
     int number = call.at(POINTER_REQUEST).intValue();
-    var request = s.agents.sessions().stream()
-        .map(each -> each.requests.get(number))
-        .filter(r -> r != null && r.statement.equals(statement))
-        .findFirst()
-        .orElseThrow();
-    approveWaiting(s, number);
+    var request = approveWaiting(s, number);
     assertTrue(rig.servers.awaitCall(key, Duration.ofSeconds(5)));
     beforeEnd.run();
     call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(session));
@@ -3857,19 +3851,11 @@ class AgentsTest {
           "db.c.insertOne({ x: { pwd: 's3cret' }",
           "db.c.updateOne({}, [{ $replaceWith: { $setField: { field: 'pwd', input: '$$ROOT',"
               + " value: 's3cret' } } }])")) {
-        var masked = AgentQueries.maskStatement(
-            s, mongo.id(), Provider.MONGODB, text, AgentQueries.parsed(Provider.MONGODB, text));
+        var masked = new AgentStatement(s, mongo, text).masked;
         assertFalse(masked.contains("s3cret"), text + " -> " + masked);
       }
       String plain = "db.c.insertOne({ password: 1 })";
-      assertEquals(
-          plain,
-          AgentQueries.maskStatement(
-              s,
-              mongo.id(),
-              Provider.MONGODB,
-              plain,
-              AgentQueries.parsed(Provider.MONGODB, plain)));
+      assertEquals(plain, new AgentStatement(s, mongo, plain).masked);
     } finally {
       closeRig(rig);
     }

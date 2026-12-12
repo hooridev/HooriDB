@@ -389,10 +389,10 @@ final class AgentsTab implements Tab {
     body.child(label(Label.Variant.SMALL, asks).ellipsis());
 
     addRepeatNotice(body, s, req, McpProtocol.TOOL_QUERY);
-    body.child(statementEditor(s, req, profile, req.maskedStatement, "query-statement-", t));
+    body.child(statementEditor(s, req, profile, req.statement.masked, "query-statement-", t));
 
     if (profile != null) {
-      var warnings = AgentQueries.warnings(req.statement, profile.provider());
+      var warnings = req.statement.warnings(profile.provider(), false);
       if (!warnings.isEmpty()) {
         body.child(Callout.callout(Callout.Kind.WARNING, "Caution", String.join(" ", warnings))
             .key("query-warnings-" + req.number));
@@ -425,7 +425,7 @@ final class AgentsTab implements Tab {
     var ws = req.session.writeSession(req.connectionId);
     boolean commitsImplicitly = !documents
         && profile != null
-        && TransactionControl.commits(req.statement, profile.provider());
+        && TransactionControl.commits(req.statement.text, profile.provider());
     body.child(label(
             Label.Variant.SMALL,
             documents
@@ -434,10 +434,10 @@ final class AgentsTab implements Tab {
         .wrapText());
 
     addRepeatNotice(body, s, req, McpProtocol.TOOL_EXECUTE);
-    body.child(statementEditor(s, req, profile, req.maskedStatement, "execute-statement-", t));
+    body.child(statementEditor(s, req, profile, req.statement.masked, "execute-statement-", t));
 
     if (profile != null) {
-      var warnings = AgentWrites.warnings(req.statement, profile.provider());
+      var warnings = req.statement.warnings(profile.provider(), true);
       if (!warnings.isEmpty()) {
         body.child(Callout.callout(Callout.Kind.WARNING, "Caution", String.join(" ", warnings))
             .key("execute-warnings-" + req.number));
@@ -532,8 +532,8 @@ final class AgentsTab implements Tab {
   }
 
   private static void addRepeatNotice(El body, State s, Agents.AgentRequest req, String tool) {
-    var prior = req.session.history.previous(
-        new AgentHistory.Target(req.connectionId, req.targetDatabase(), tool, req.maskedStatement));
+    var prior = req.session.history.previous(new AgentHistory.Target(
+        req.connectionId, req.targetDatabase(), tool, req.statement.masked));
     if (prior != null) {
       String at = TIME.text(LocalTime.ofInstant(prior.at(), s.zone));
       body.child(Callout.callout(

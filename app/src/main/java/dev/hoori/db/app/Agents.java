@@ -11,7 +11,6 @@ import com.rethinkj.ui.kit.Toasts;
 import dev.hoori.db.core.connection.AgentAccess;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Settings;
-import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.mcp.AgentExecute;
 import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.mcp.McpProtocol;
@@ -197,10 +196,7 @@ final class Agents implements Guard.Guarded {
     final RequestKind kind;
     final AgentCatalog.Operation operation; // non-null for USE_CONNECTION / CATALOG
     final String database; // requested database for QUERY / EXECUTE, or pinned db for COMMIT
-    final String statement; // raw SQL for QUERY / EXECUTE (sent byte-for-byte, never shown in UI)
-    final String maskedStatement; // password-masked SQL for card, repeat check, and history
-    // A MongoDB QUERY / EXECUTE read once: what its card shows is what its lane sends.
-    Script.Parsed parsed;
+    final AgentStatement statement;
     final int maxRows; // for QUERY
     final Transport transport;
     final Instant createdAt;
@@ -227,8 +223,7 @@ final class Agents implements Guard.Guarded {
         RequestKind kind,
         AgentCatalog.Operation operation,
         String database,
-        String statement,
-        String maskedStatement,
+        AgentStatement statement,
         int maxRows,
         Transport transport,
         Instant now,
@@ -241,7 +236,6 @@ final class Agents implements Guard.Guarded {
       this.operation = operation;
       this.database = database;
       this.statement = statement;
-      this.maskedStatement = maskedStatement;
       this.maxRows = maxRows;
       this.transport = transport;
       this.createdAt = now;
@@ -251,8 +245,7 @@ final class Agents implements Guard.Guarded {
 
     // The database the statement runs on as far as it names it: getSiblingDB's, else the tool's.
     String targetDatabase() {
-      var named = AgentQueries.namedDatabase(parsed);
-      return named != null ? named : database;
+      return statement == null ? database : statement.targetDatabase(database);
     }
   }
 
@@ -1536,10 +1529,8 @@ final class Agents implements Guard.Guarded {
       return Submitted.of(McpTools.ToolResult.error(
           "A write, commit, or rollback is already running on this connection."));
     }
-    String db = database == null || database.isEmpty() ? null : database;
-    var parsed = AgentQueries.parsed(profile.provider(), statement);
-    String masked =
-        AgentQueries.maskStatement(s, profile.id(), profile.provider(), statement, parsed);
+    var db = AgentCatalog.optionalName(database);
+    var prepared = new AgentStatement(s, profile, statement);
     var now = clock.instant();
     int num = ++requestSeq;
     var req = new AgentRequest(
@@ -1549,14 +1540,12 @@ final class Agents implements Guard.Guarded {
         RequestKind.EXECUTE,
         null,
         db,
-        statement,
-        masked,
+        prepared,
         0,
         transport,
         now,
         now.plus(REQUEST_EXPIRY),
         RequestState.WAITING);
-    req.parsed = parsed;
     return registerRequest(s, session, req, false);
   }
 
@@ -1594,8 +1583,7 @@ final class Agents implements Guard.Guarded {
         RequestKind.COMMIT,
         null,
         ws.pinnedDatabase,
-        AgentExecute.COMMIT_SQL,
-        AgentExecute.COMMIT_SQL,
+        null,
         0,
         transport,
         now,
@@ -1668,8 +1656,7 @@ final class Agents implements Guard.Guarded {
         RequestKind.COMMIT, // completed directly without approval card
         null,
         ws == null ? null : ws.pinnedDatabase,
-        AgentExecute.ROLLBACK_SQL,
-        AgentExecute.ROLLBACK_SQL,
+        null,
         0,
         transport,
         now,
@@ -1867,12 +1854,10 @@ final class Agents implements Guard.Guarded {
     if (blocked != null) {
       return Submitted.of(blocked);
     }
-    String db = database == null || database.isEmpty() ? null : database;
-    var parsed = AgentQueries.parsed(profile.provider(), statement);
-    String masked =
-        AgentQueries.maskStatement(s, profile.id(), profile.provider(), statement, parsed);
+    var db = AgentCatalog.optionalName(database);
+    var prepared = new AgentStatement(s, profile, statement);
     return startOrQueueQueryRequest(
-        s, checked.session(), profile.id(), db, statement, parsed, masked, maxRows, transport);
+        s, checked.session(), profile.id(), db, prepared, maxRows, transport);
   }
 
   private Submitted startOrQueueCatalogRequest(
@@ -1893,7 +1878,6 @@ final class Agents implements Guard.Guarded {
         operation,
         null,
         null,
-        null,
         0,
         transport,
         now,
@@ -1907,9 +1891,7 @@ final class Agents implements Guard.Guarded {
       AgentSession session,
       UUID connectionId,
       String database,
-      String statement,
-      Script.Parsed parsed,
-      String maskedStatement,
+      AgentStatement statement,
       int maxRows,
       Transport transport) {
     var now = clock.instant();
@@ -1925,13 +1907,11 @@ final class Agents implements Guard.Guarded {
         null,
         database,
         statement,
-        maskedStatement,
         maxRows,
         transport,
         now,
         now.plus(REQUEST_EXPIRY),
         granted ? RequestState.RUNNING : RequestState.WAITING);
-    req.parsed = parsed;
     return registerRequest(s, session, req, granted);
   }
 
@@ -1963,7 +1943,7 @@ final class Agents implements Guard.Guarded {
         || profile == null
         || !profile.agentAutoApprove()
         || profile.provider().keepsDocuments()
-        || !Reads.select(req.statement, profile.provider())) {
+        || !Reads.select(req.statement.text, profile.provider())) {
       return;
     }
     req.autoApproved = true;
@@ -2062,8 +2042,8 @@ final class Agents implements Guard.Guarded {
       finishRequest(s, req, McpTools.ToolResult.error(pinError));
       return false;
     }
-    String invalid =
-        AgentExecute.validate(req.statement, profile.provider(), ws != null && ws.hasUncommitted());
+    String invalid = AgentExecute.validate(
+        req.statement.text, profile.provider(), ws != null && ws.hasUncommitted());
     if (invalid != null) {
       waiting.remove(req);
       finishRequest(s, req, McpTools.ToolResult.error(invalid));
@@ -2150,14 +2130,12 @@ final class Agents implements Guard.Guarded {
 
   private void startQueryRun(State s, AgentRequest req) {
     scheduleQueryTimeout(s, req);
-    req.laneKey = AgentQueries.keyFor(s, req.connectionId, req.database);
-    req.runningRead = AgentQueries.run(
+    var read = AgentQueries.run(
         s,
         req.session.readLanes,
         req.connectionId,
         req.database,
         req.statement,
-        req.parsed,
         req.maxRows,
         run -> {
           if (req.state == RequestState.RUNNING) {
@@ -2165,31 +2143,30 @@ final class Agents implements Guard.Guarded {
             finishRequest(s, req, run.result());
           }
         });
+    if (read != null) {
+      req.runningRead = read.call();
+      req.laneKey = read.key();
+    }
   }
 
   private void startExecuteRun(State s, AgentRequest req) {
     var profile = s.profile(req.connectionId);
-    String masked = profile == null
-        ? req.maskedStatement
-        : AgentQueries.maskStatement(
-            s, req.connectionId, profile.provider(), req.statement, req.parsed);
     boolean documents = profile != null && profile.provider().keepsDocuments();
     var ws = req.session.writeSessionOrCreate(req.connectionId, documents);
-    req.runningWrite =
-        AgentWrites.execute(s, ws, req.database, req.statement, req.parsed, masked, run -> {
-          req.runningWrite = null;
-          if (req.state == RequestState.RUNNING) {
-            executeDone(s, req, run);
-          }
-        });
+    req.runningWrite = AgentWrites.execute(s, ws, req.database, req.statement, run -> {
+      req.runningWrite = null;
+      if (req.state == RequestState.RUNNING) {
+        executeDone(s, req, run);
+      }
+    });
     scheduleExecuteTimeout(s, req);
   }
 
   private void executeDone(State s, AgentRequest req, AgentRun run) {
     // A MongoDB write the server answered as its deadline passed keeps that answer: a success, or a
     // failure that counts what it changed before.
-    boolean acknowledged =
-        req.parsed != null && (!run.result().isError() || run.summary().affectedRows() >= 0);
+    boolean acknowledged = req.statement.parsed != null
+        && (!run.result().isError() || run.summary().affectedRows() >= 0);
     if (req.timedOut && !acknowledged) {
       long seconds = Math.max(1L, queryTimeout.toSeconds());
       recordAction(s, req, "Timed out", queryTimeout);
@@ -2197,7 +2174,7 @@ final class Agents implements Guard.Guarded {
       String loss = run.loss() == null ? "" : " " + run.loss();
       // A MongoDB write takes effect by itself, so one stopped at its deadline may have; SQL's
       // transaction is rolled back.
-      String effect = req.parsed == null
+      String effect = req.statement.parsed == null
           ? ""
           : " Whether the write took effect is unknown. " + AgentWrites.UNCERTAIN_ADVICE;
       finishRequest(
@@ -2285,20 +2262,12 @@ final class Agents implements Guard.Guarded {
             : McpProtocol.TOOL_LIST_OBJECTS;
     };
     String stmt = switch (req.kind) {
-      case QUERY, EXECUTE -> maskedSql(s, req);
+      case QUERY, EXECUTE -> req.statement.forHistory(s, req.connectionId);
       case COMMIT -> AgentExecute.COMMIT_SQL;
       case USE_CONNECTION, CATALOG -> AgentsTab.operationTarget(req.operation);
     };
     var target = new AgentHistory.Target(req.connectionId, req.targetDatabase(), tool, stmt);
     req.session.history.add(target, summary, clock.instant(), req.autoApproved, rows);
-  }
-
-  private static String maskedSql(State s, AgentRequest req) {
-    var profile = s == null ? null : s.profile(req.connectionId);
-    return profile == null
-        ? req.maskedStatement
-        : AgentQueries.maskStatement(
-            s, req.connectionId, profile.provider(), req.statement, req.parsed);
   }
 
   private void finishRequest(State s, AgentRequest req, McpTools.ToolResult result) {
@@ -2437,7 +2406,7 @@ final class Agents implements Guard.Guarded {
       return false;
     }
     return active.kind == RequestKind.COMMIT
-        || (active.kind == RequestKind.EXECUTE && active.parsed != null);
+        || (active.kind == RequestKind.EXECUTE && active.statement.parsed != null);
   }
 
   // A session that outlived its transport, as one whose transaction is open, goes on with the
