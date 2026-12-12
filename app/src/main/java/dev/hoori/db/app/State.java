@@ -2,6 +2,7 @@ package dev.hoori.db.app;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Work;
+import com.rethinkj.ui.kit.AppShell;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.CommandPalette;
 import com.rethinkj.ui.kit.Menu;
@@ -2739,6 +2740,7 @@ final class State {
     var was = settings;
     settings = next;
     if (next.look() != was.look()
+        || next.preset() != was.preset()
         || next.accent() != was.accent()
         || next.density() != was.density()) {
       theme = Keeping.theme(next, appearance);
@@ -2755,6 +2757,10 @@ final class State {
       agents.settingsChanged(this, was, next);
     }
     return true;
+  }
+
+  AppShell.Decoration decoration() {
+    return Keeping.decoration(settings);
   }
 
   /** The operating system's appearance changed: re-resolves the theme where it follows it. */

@@ -17,6 +17,7 @@ import static dev.hoori.db.app.TableTabTest.tabs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -110,6 +111,8 @@ class ConsoleTest {
     var app = console(SHOP);
     c.run(app, "snap wide\n");
     var wide = c.tree("wide");
+    assertTrue(Frame.find(app.tree(), "tablist").width() > 0, wide);
+    assertNull(Frame.find(Frame.find(app.tree(), "tabs"), "tablist"), wide);
     assertTrue(wide.contains("role=button label=\"History\""), wide);
     assertFalse(wide.contains("label=\"More\""), wide);
     c.run(app, """
@@ -125,6 +128,7 @@ class ConsoleTest {
         snap narrow
         """);
     var narrow = c.tree("narrow");
+    assertTrue(Frame.find(Frame.find(app.tree(), "tabs"), "tablist").width() > 0, narrow);
     assertTrue(narrow.contains("role=menuitem label=\"History\""), narrow);
     assertFalse(narrow.contains("role=button label=\"History\""), narrow);
     assertTrue(narrow.contains("role=button label=\"Run\""), narrow);

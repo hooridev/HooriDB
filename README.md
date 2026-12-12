@@ -36,7 +36,7 @@ Early development. Only nightly builds are published so far, as pre-releases on 
 - **Statement history**: Keep up to 1,000 recent statements per connection, search them, insert them back into a console, or clear them.
 - **Workspace queries**: Keep reusable SQL and MongoDB shell queries in Workspace folders beside your connections, autosave edits as you type, and choose the target connection at the caret when you run one.
 - **Command palette**: Run menu commands from the keyboard (`Ctrl+Shift+P` or `F1`) and jump to tables and views by name (`Ctrl+P`, or `@` in the palette), loading unread databases on demand.
-- **Tabs and windows**: Reorder tabs, drag them out or move them into separate windows, and switch between dark and light themes.
+- **Tabs and windows**: Reorder tabs, drag them out or move them into separate windows, and choose from six color presets in light or dark mode with three window decorations.
 - **Driver management**: Download PostgreSQL, MySQL, MariaDB, Xerial SQLite, and H2 JDBC drivers and the MongoDB Java driver from Maven Central after confirmation, verify checksums, and list or delete downloaded versions in **Settings > Drivers**.
 - **Built-in updates**: Check GitHub Releases on startup when running from an installed app image, switch between Stable and Nightly channels in **Help**, and roll back automatically if a new version fails to show its first frame.
 

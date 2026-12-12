@@ -23,6 +23,7 @@ import com.rethinkj.ui.kit.Select;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.ThemeChooser;
 import com.rethinkj.ui.kit.ValueField;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.Settings;
@@ -51,6 +52,7 @@ import java.util.function.UnaryOperator;
 final class SettingsRows {
 
   private static final String CONSOLE = "console";
+  private static final String THEME_KEYWORD = "theme";
   private static final String AGENTS_KEYWORD = "agents";
   private static final String TYPESCRIPT_KEYWORD = "typescript";
   private static final String TYPES_KEYWORD = "types";
@@ -190,7 +192,7 @@ final class SettingsRows {
               + page.title + " "
               + section + " "
               + title + " "
-              + description + " "
+              + Objects.toString(description, "") + " "
               + String.join(" ", keywords))
           .toLowerCase(Locale.ROOT);
       for (String token : tokens) {
@@ -242,32 +244,44 @@ final class SettingsRows {
     colors.add(
         "Theme",
         "System follows the operating system's light or dark setting",
-        List.of("theme", "look", "light", "dark", "system", "scheme", "appearance"),
+        List.of(THEME_KEYWORD, "look", "light", "dark", "system", "scheme", "appearance"),
         Settings::look,
         Settings::withLook,
         segmentedRow(
             List.of(Settings.Look.SYSTEM, Settings.Look.LIGHT, Settings.Look.DARK),
             SettingsRows::lookLabel));
     colors.add(
+        "Color preset",
+        null,
+        List.of(THEME_KEYWORD, "graphite", "cobalt", "midnight gold", "iris", "copper", "cherry"),
+        Keeping::preset,
+        (s, preset) -> s.withPreset(Settings.Preset.valueOf(preset.name())),
+        ctx -> previews(ctx, ThemeChooser.themeChooser(ctx.value(), ctx.write())));
+    colors.add(
         "Accent",
-        "Buttons, switches and selections",
-        List.of("accent", "color", "hue", "theme"),
+        "Override the preset color for buttons and switches",
+        List.of("accent", "color", "hue", THEME_KEYWORD),
         Settings::accent,
         Settings::withAccent,
         SettingsRows::accentRow);
-    new Section(rows, SettingsWindow.Page.APPEARANCE, "Layout")
-        .add(
-            "Row density",
-            "Space between the rows of trees and grids",
-            List.of("density", "spacing", "compact", "comfortable", "rows", "height"),
-            Settings::density,
-            Settings::withDensity,
-            segmentedRow(
-                List.of(
-                    Settings.Density.COMPACT,
-                    Settings.Density.DEFAULT,
-                    Settings.Density.COMFORTABLE),
-                SettingsRows::densityLabel));
+    var layout = new Section(rows, SettingsWindow.Page.APPEARANCE, "Layout");
+    layout.add(
+        "Window decoration",
+        null,
+        List.of(THEME_KEYWORD, "frame", "title bar", "plain", "wave", "orbit"),
+        Keeping::decoration,
+        (s, decoration) -> s.withDecoration(Settings.Decoration.valueOf(decoration.name())),
+        ctx -> previews(ctx, ThemeChooser.decorationChooser(ctx.value(), ctx.write())));
+    layout.add(
+        "Row density",
+        "Space between the rows of trees and grids",
+        List.of("density", "spacing", "compact", "comfortable", "rows", "height"),
+        Settings::density,
+        Settings::withDensity,
+        segmentedRow(
+            List.of(
+                Settings.Density.COMPACT, Settings.Density.DEFAULT, Settings.Density.COMFORTABLE),
+            SettingsRows::densityLabel));
   }
 
   private static void addEditorAndTypeScript(List<Row<?>> rows) {
@@ -657,10 +671,19 @@ final class SettingsRows {
     };
   }
 
+  private static El previews(Context<?> ctx, El chooser) {
+    float inset = Theme.CURRENT.get().space().l();
+    return col()
+        .children(
+            Group.row(ctx.row().title(), null, ctx.reset()),
+            chooser.key("control").margin(0, inset, inset, inset));
+  }
+
   private static El accentRow(Context<Color> ctx) {
     var write = ctx.write();
     El control = HuePicker.huePicker(
             ConnectionColors.hue(ctx.value()),
+            "Use preset accent",
             write == null ? null : hue -> write.accept(ConnectionColors.color(hue)))
         .label(ctx.row().title());
     return Group.row(ctx.row().title(), ctx.row().description(), withReset(ctx.reset(), control));

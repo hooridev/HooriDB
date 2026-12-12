@@ -41,6 +41,8 @@ class SettingsStoreTest {
 
     var changed = Settings.DEFAULT
         .withLook(Settings.Look.DARK)
+        .withPreset(Settings.Preset.MIDNIGHT_GOLD)
+        .withDecoration(Settings.Decoration.WAVE)
         .withAccent(Color.TEAL)
         .withDensity(Settings.Density.COMPACT)
         .withHighlightOccurrences(false)
@@ -79,6 +81,8 @@ class SettingsStoreTest {
         {
           "version" : 1,
           "theme" : "dark",
+          "colorPreset" : "midnightGold",
+          "windowDecoration" : "wave",
           "accent" : "teal",
           "density" : "compact",
           "highlightOccurrences" : false,
@@ -165,6 +169,8 @@ class SettingsStoreTest {
         {
           "version": 1,
           "theme": "sepia",
+          "colorPreset": "sepia",
+          "windowDecoration": false,
           "accent": 42,
           "density": null,
           "highlightOccurrences": "yes",
@@ -189,6 +195,8 @@ class SettingsStoreTest {
     assertEquals(
         List.of(
             "theme",
+            "colorPreset",
+            "windowDecoration",
             "accent",
             "density",
             "highlightOccurrences",
@@ -357,7 +365,8 @@ class SettingsStoreTest {
     assertThrows(
         IllegalArgumentException.class, () -> Settings.DEFAULT.withSqlExport(invalidSqlExport));
     assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withLook(null));
-    assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withAccent(null));
+    assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withPreset(null));
+    assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withDecoration(null));
     assertThrows(NullPointerException.class, () -> Settings.DEFAULT.withOpenInConsole(null));
   }
 

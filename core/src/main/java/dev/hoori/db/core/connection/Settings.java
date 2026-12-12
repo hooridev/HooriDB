@@ -10,10 +10,12 @@ import java.util.Objects;
 
 /**
  * The user's settings, kept in {@link SettingsStore#FILE}. Every field has a default in {@link
- * #DEFAULT}. The time zone is null for the computer's own.
+ * #DEFAULT}. A null accent uses the preset's color. A null time zone uses the computer's own.
  */
 public record Settings(
     Look look,
+    Preset preset,
+    Decoration decoration,
     Color accent,
     Density density,
     boolean highlightOccurrences,
@@ -56,7 +58,9 @@ public record Settings(
 
   public static final Settings DEFAULT = new Settings(
       Look.SYSTEM,
-      Color.BLUE,
+      Preset.GRAPHITE,
+      Decoration.ORBIT,
+      null,
       Density.DEFAULT,
       true,
       KeywordCase.UPPER,
@@ -87,6 +91,23 @@ public record Settings(
     SYSTEM,
     LIGHT,
     DARK
+  }
+
+  /** A pair of color schemes for light and dark mode. */
+  public enum Preset {
+    GRAPHITE,
+    COBALT,
+    MIDNIGHT_GOLD,
+    IRIS,
+    COPPER,
+    CHERRY
+  }
+
+  /** The window frame and title bar decoration, independent of the color preset. */
+  public enum Decoration {
+    PLAIN,
+    WAVE,
+    ORBIT
   }
 
   /** How tightly rows sit in trees and grids. */
@@ -139,7 +160,8 @@ public record Settings(
 
   public Settings {
     Objects.requireNonNull(look, "look");
-    Objects.requireNonNull(accent, "accent");
+    Objects.requireNonNull(preset, "preset");
+    Objects.requireNonNull(decoration, "decoration");
     Objects.requireNonNull(density, "density");
     Objects.requireNonNull(keywordCase, "keywordCase");
     Objects.requireNonNull(connectTimeout, "connectTimeout");
@@ -212,68 +234,31 @@ public record Settings(
   }
 
   public Settings withLook(Look look) {
-    return new Settings(
-        look,
-        accent,
-        density,
-        highlightOccurrences,
-        keywordCase,
-        checkForUpdates,
-        connectTimeout,
-        newConnectionsReadOnly,
-        savePasswordsInKeyring,
-        commitMode,
-        openInConsole,
-        timeZone,
-        momentTime,
-        copyNull,
-        documentView,
-        keepHistory,
-        monitorInterval,
-        mcpServer,
-        mcpPort,
-        mcpAllInterfaces,
-        claudeGlobal,
-        typeScript,
-        documentSample,
-        delimited,
-        batchSize,
-        sqlExport);
+    return withAppearance(look, preset, decoration, accent, density);
+  }
+
+  public Settings withPreset(Preset preset) {
+    return withAppearance(look, preset, decoration, accent, density);
+  }
+
+  public Settings withDecoration(Decoration decoration) {
+    return withAppearance(look, preset, decoration, accent, density);
   }
 
   public Settings withAccent(Color accent) {
-    return new Settings(
-        look,
-        accent,
-        density,
-        highlightOccurrences,
-        keywordCase,
-        checkForUpdates,
-        connectTimeout,
-        newConnectionsReadOnly,
-        savePasswordsInKeyring,
-        commitMode,
-        openInConsole,
-        timeZone,
-        momentTime,
-        copyNull,
-        documentView,
-        keepHistory,
-        monitorInterval,
-        mcpServer,
-        mcpPort,
-        mcpAllInterfaces,
-        claudeGlobal,
-        typeScript,
-        documentSample,
-        delimited,
-        batchSize,
-        sqlExport);
+    return withAppearance(look, preset, decoration, accent, density);
   }
 
   public Settings withDensity(Density density) {
+    return withAppearance(look, preset, decoration, accent, density);
+  }
+
+  private Settings withAppearance(
+      Look look, Preset preset, Decoration decoration, Color accent, Density density) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -304,6 +289,8 @@ public record Settings(
   public Settings withHighlightOccurrences(boolean highlightOccurrences) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -334,6 +321,8 @@ public record Settings(
   public Settings withKeywordCase(KeywordCase keywordCase) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -364,6 +353,8 @@ public record Settings(
   public Settings withCheckForUpdates(boolean checkForUpdates) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -394,6 +385,8 @@ public record Settings(
   public Settings withConnectTimeout(Duration connectTimeout) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -424,6 +417,8 @@ public record Settings(
   public Settings withNewConnectionsReadOnly(boolean newConnectionsReadOnly) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -454,6 +449,8 @@ public record Settings(
   public Settings withSavePasswordsInKeyring(boolean savePasswordsInKeyring) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -484,6 +481,8 @@ public record Settings(
   public Settings withCommitMode(CommitMode commitMode) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -514,6 +513,8 @@ public record Settings(
   public Settings withOpenInConsole(OpenInConsole openInConsole) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -544,6 +545,8 @@ public record Settings(
   public Settings withTimeZone(ZoneId timeZone) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -574,6 +577,8 @@ public record Settings(
   public Settings withMomentTime(MomentTime momentTime) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -604,6 +609,8 @@ public record Settings(
   public Settings withCopyNull(CopyNull copyNull) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -634,6 +641,8 @@ public record Settings(
   public Settings withDocumentView(DocumentView documentView) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -664,6 +673,8 @@ public record Settings(
   public Settings withKeepHistory(boolean keepHistory) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -694,6 +705,8 @@ public record Settings(
   public Settings withMonitorInterval(int monitorInterval) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -724,6 +737,8 @@ public record Settings(
   public Settings withMcpServer(boolean mcpServer) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -754,6 +769,8 @@ public record Settings(
   public Settings withMcpPort(Integer mcpPort) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -784,6 +801,8 @@ public record Settings(
   public Settings withMcpAllInterfaces(boolean mcpAllInterfaces) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -814,6 +833,8 @@ public record Settings(
   public Settings withClaudeGlobal(boolean claudeGlobal) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -844,6 +865,8 @@ public record Settings(
   public Settings withTypeScript(TypeScript.Options typeScript) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -874,6 +897,8 @@ public record Settings(
   public Settings withDocumentSample(int documentSample) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -904,6 +929,8 @@ public record Settings(
   public Settings withDelimited(Format.Delimited delimited) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -934,6 +961,8 @@ public record Settings(
   public Settings withBatchSize(int batchSize) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,
@@ -964,6 +993,8 @@ public record Settings(
   public Settings withSqlExport(Dump.Options sqlExport) {
     return new Settings(
         look,
+        preset,
+        decoration,
         accent,
         density,
         highlightOccurrences,

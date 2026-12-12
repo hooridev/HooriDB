@@ -58,6 +58,7 @@ final class ResultsArea {
 
   private final ConsoleTab tab;
   private boolean compactFooter;
+  private float emptyHeight;
   private Cells.Moments momentsShown; // as the results' grids last showed moments
   private final DataGrid.Selection logSelection = new DataGrid.Selection(DataGrid.Mode.CELLS);
   // The whole document value last read for the value panel, reused across frames while on the same
@@ -311,15 +312,31 @@ final class ResultsArea {
           .child(Progress.spinner())
           .child(Label.label(Label.Variant.MUTED, message));
     }
-    El body = none
-        ? EmptyState.emptyState(Symbol.PLAY, "Nothing run yet", null, shortcutHints(t))
-        : tabs(s, app);
+    El body = none ? emptyResults(t) : tabs(s, app);
     return col()
         .grow(1)
         .minSize(0, 0)
         .label("Results")
         .child(note == null ? null : col().padding(t.space().m()).shrink(0).child(note))
         .child(body);
+  }
+
+  /** Keep the title visible even when the editor leaves only a few lines for results. */
+  private El emptyResults(Theme t) {
+    String title = "Nothing run yet";
+    float unit = t.size().control();
+    El empty = emptyHeight >= 7 * unit
+        ? EmptyState.emptyState(Symbol.PLAY, title, null, shortcutHints(t))
+        : col()
+            .role("status")
+            .label(title)
+            .grow(1)
+            .center()
+            .padding(0, t.space().xxl(), 0, t.space().xxl())
+            .gap(t.space().s())
+            .child(Label.label(Label.Variant.STRONG, title))
+            .child(emptyHeight >= 3 * unit ? shortcutHints(t) : null);
+    return empty.minSize(0, 0).onResize((_, h) -> emptyHeight = h);
   }
 
   private static El shortcutHints(Theme t) {

@@ -8,15 +8,13 @@ import static com.rethinkj.ui.kit.EmptyState.emptyState;
 import static com.rethinkj.ui.kit.Label.label;
 
 import com.rethinkj.ui.App;
-import com.rethinkj.ui.Background;
-import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.El;
+import com.rethinkj.ui.Image;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Len;
 import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Style;
-import com.rethinkj.ui.WindowState;
-import com.rethinkj.ui.kit.AppIcon;
+import com.rethinkj.ui.kit.AppShell;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
@@ -40,13 +38,12 @@ import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TabGroups;
 import com.rethinkj.ui.kit.Tabs;
 import com.rethinkj.ui.kit.Theme;
-import com.rethinkj.ui.kit.TitleBar;
 import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.kit.Tree;
+import com.rethinkj.ui.svg.Svg;
 import com.rethinkj.ui.window.Windows;
 import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Table;
-import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.update.Channel;
 import java.time.LocalDate;
@@ -92,30 +89,32 @@ final class Frame {
     boolean modal = before || confirmation != null;
     closePalette(s, main, modal);
     List<Menu.Item> menus = menus(s, main, modal);
-    El tabs = tabs(s, main, s.app, modal).key("tabs");
-    El root = col()
-        .wFull()
-        .hFull()
-        .fill(t.surface().window())
-        .background(wash(s, main))
-        .onKey(keys(mainMenuKeys(s.mainMenu, menus), s.mainMenu, s.palette(main), modal, tabs))
-        .child(TitleBar.titleBar(
-                null,
-                null,
-                switcher(s, main, modal, mainMenu(s, menus)),
-                search(s.palette(main), modal),
-                transaction(s, main))
-            .fill(Colors.TRANSPARENT))
-        .child(row()
-            .grow(1)
-            .minSize(0, 0)
-            .child(rail(s, modal))
-            .child(s.statements
-                .panel
-                .around(s, sidebar(s, modal, tabs))
-                .grow(1)
-                .margin(0, t.space().m(), t.space().m(), 0)))
-        .child(StatusBar.statusBar(
+    var start = new ArrayList<El>();
+    start.add(mainMenu(s, menus));
+    addSwitcher(s, main, modal, start);
+    El tabs = tabs(s, main, s.app, modal, start).key("tabs");
+    var end = new ArrayList<>(transaction(s, main));
+    end.add(Button.icon(
+        Button.Variant.GHOST,
+        Symbol.SEARCH,
+        "Search tables and commands",
+        modal ? null : s.palette(main)::open,
+        Button.options().shortcut(Key.CONTROL | Key.SHIFT, "P")));
+    end.add(Button.icon(
+        Button.Variant.GHOST,
+        Symbol.SETTINGS,
+        "Appearance",
+        modal || s.guard.exiting()
+            ? null
+            : () -> SettingsWindow.open(s, SettingsWindow.Page.APPEARANCE)));
+    El workspace = row()
+        .grow(1)
+        .minSize(0, 0)
+        // The rail has its own padding. Use the shell's left inset for it so the grid keeps
+        // room for the table actions and the result footer.
+        .child(rail(s, modal).margin(0, 0, 0, -t.space().m()))
+        .child(s.statements.panel.around(s, sidebar(s, modal, tabs)).grow(1));
+    El status = StatusBar.statusBar(
             Arrays.asList(
                 connections(s),
                 s.agents.statusItem(s, modal),
@@ -125,7 +124,13 @@ final class Frame {
             List.of(
                 s.statements.panel.toggle(s, modal),
                 StatusBar.item(null, s.version, modal ? null : () -> s.dialogs.about = true)
-                    .key("version"))));
+                    .key("version")))
+        .fill(0)
+        .border(0, 0)
+        .margin(t.space().s(), 0, 0, 0);
+    El root = AppShell.appShell(
+            icon(), HooriDb.NAME, start, end, s.decoration(), col().children(workspace, status))
+        .onKey(keys(mainMenuKeys(s.mainMenu, menus), s.mainMenu, s.palette(main), modal, tabs));
     closeOnRequest(s);
     Taskbar.show(s);
     if (s.dialogs.dialog != null) {
@@ -228,7 +233,12 @@ final class Frame {
   }
 
   /** The tabs of a window, each with its content; the main window's empty one says what goes in. */
-  private static El tabs(State s, TabGroups.Group<Tab> group, App<State> app, boolean modal) {
+  private static El tabs(
+      State s, TabGroups.Group<Tab> group, App<State> app, boolean modal, List<El> start) {
+    // A console needs room for its database and transaction controls. Below this width the
+    // title bar would squeeze the tab list to zero, so keep it above the content instead.
+    var window = app == null ? null : app.windows().of(app);
+    boolean inTitle = window != null && window.width() >= (s.inMain(group) ? 960 : 720);
     return s.tabs.tabs(
         group.frame(),
         tab -> switch (tab) {
@@ -343,27 +353,29 @@ final class Frame {
           case DiagramTab x -> x.view(s);
           case NullabilityTab x -> x.view(s, app);
           case AgentsTab x -> x.view(s, modal);
-        });
+        },
+        inTitle ? start::add : null);
   }
 
   /**
-   * The welcome launchpad shown in the main window while no tabs are open: a calm ambient glow,
-   * HooriDB's mark, quick-action cards with keyboard hints, and direct launchers for saved
-   * connections when any exist.
+   * The welcome launchpad while no tabs are open, with the window decoration behind HooriDB's
+   * mark, quick actions and launchers for saved connections.
    */
   private static El welcome(State s, TabGroups.Group<Tab> group) {
     Theme t = Theme.CURRENT.get();
     var palette = s.palette(group);
     boolean free = !mainDialog(s);
     El hero = col()
+        .wFull()
         .align(Style.Align.CENTER)
         .gap(t.space().s())
+        .child(Ribbons.behindLogo(t, s.decoration()))
         .child(el().size(48, 48)
             .radius(t.radius().large() + 4)
             .fill(t.surface().band())
             .border(t.size().stroke(), t.border().subtle())
             .center()
-            .child(el().size(36, 36).child(AppIcon.appIcon(36, HooriDb.COLOR, Symbol.DATABASE))))
+            .child(el().size(36, 36).child(HooriDb.appIcon(36, Symbol.DATABASE))))
         .child(label(Label.Variant.TITLE, HooriDb.NAME).margin(t.space().s(), 0, 0, 0))
         .child(label(
                 Label.Variant.MUTED,
@@ -372,6 +384,8 @@ final class Frame {
                     : "Open a table from the workspace, or jump straight into a workflow.")
             .wrapText()
             .textAlign(Style.Align.CENTER));
+
+    hero.style().maxWidth = Len.px(800);
 
     // Two cards a line where they fit, else one a line, so a narrow pane cuts no label.
     El grid = col()
@@ -414,17 +428,16 @@ final class Frame {
                 new Key(",", Key.CONTROL, false),
                 free && !s.guard.exiting() ? () -> SettingsWindow.open(s) : null)));
 
-    El inner =
-        col().wFull().align(Style.Align.CENTER).gap(t.space().xl()).child(hero).child(grid);
+    El inner = col().wFull().align(Style.Align.CENTER).gap(t.space().xl()).child(grid);
     inner.style().maxWidth = Len.px(540);
 
     if (!s.profiles.isEmpty()) {
       inner.child(quickConsole(s, group, free));
     }
 
-    int glow = Colors.alpha(HooriDb.COLOR, 0.08f);
     // Centered in the pane, at least as high as it, and scrolled where the pane is lower.
-    El page = col().wFull().center().padding(t.space().xxl()).child(inner);
+    El page =
+        col().wFull().center().padding(t.space().xxl()).gap(t.space().xl()).children(hero, inner);
     page.style().minHeight = Len.percent(1);
     return col()
         .role("status")
@@ -432,14 +445,57 @@ final class Frame {
         .grow(1)
         .minSize(0, 0)
         .scroll()
-        .background(Background.radial(
-            Len.percent(0.5f),
-            Len.percent(0.32f),
-            Len.px(320),
-            Len.px(200),
-            glow,
-            Colors.alpha(HooriDb.COLOR, 0)))
         .child(page);
+  }
+
+  /** The shell's ribbons, spread across the welcome pane and crossing under the 48 px mark. */
+  private static final class Ribbons {
+    private static final Svg WAVE = lines(false);
+    private static final Svg ORBIT = lines(true);
+
+    static El behindLogo(Theme theme, AppShell.Decoration decoration) {
+      if (decoration == AppShell.Decoration.PLAIN) {
+        return null;
+      }
+      return El.vector(decoration == AppShell.Decoration.ORBIT ? ORBIT : WAVE)
+          .key("welcome-ribbons")
+          .absolute(0, -24)
+          .wFull()
+          .h(96)
+          .fit(Image.Fit.FILL)
+          .color(theme.accent().edge())
+          .opacity(theme.caption().glow() * 0.75f)
+          .inert();
+    }
+
+    private static Svg lines(boolean orbit) {
+      var curves = new StringBuilder();
+      for (int i = -6; i <= 6; i++) {
+        curves.append("M0 " + (20 + 2 * i) + " C210 " + (156 + 5 * i) + " 590 " + (-60 + 5 * i)
+            + " 800 " + (76 + 2 * i));
+      }
+      return Svg.parse("""
+          <svg viewBox="0 0 800 96">
+            <defs>
+              <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" x2="800">
+                <stop offset="0" stop-opacity="0"/>
+                <stop offset=".25"/>
+                <stop offset=".75"/>
+                <stop offset="1" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <g fill="none" stroke="url(#fade)">
+              <path id="lines" d="%s"/>
+              %s
+            </g>
+          </svg>
+          """.formatted(
+                  curves,
+                  orbit
+                      ? "<use href=\"#lines\" transform=\"translate(0 96) scale(1 -1)\" opacity=\".8\"/>"
+                      : ""))
+          .monochrome();
+    }
   }
 
   /** Launchers of a console on each of the first saved connections. */
@@ -539,7 +595,6 @@ final class Frame {
 
   /** The window of tabs torn off: its title bar over its tabs, whose status lines they show. */
   static El window(State s, TabGroups.Group<Tab> group) {
-    Theme t = Theme.CURRENT.get();
     App<State> app = app(s, group);
     // What a console of this window asked for, such as a password.
     El asked = s.catalog.dialog(s, group);
@@ -548,27 +603,13 @@ final class Frame {
     El confirmation = asked == null && question == null ? confirmation(s, group) : null;
     // The menus' commands without the bar, acting on this window's tabs.
     boolean modal = asks(s, group);
-    El tabs = tabs(s, group, app, modal).key("tabs");
+    var start = new ArrayList<>(database(s, group));
+    El tabs = tabs(s, group, app, modal, start).key("tabs");
     List<Menu.Item> menus = menus(s, group, modal);
     closePalette(s, group, modal);
-    return col()
-        .wFull()
-        .hFull()
-        .fill(t.surface().window())
-        .background(wash(s, group))
+    return AppShell.appShell(
+            icon(), HooriDb.NAME, start, transaction(s, group), s.decoration(), tabs)
         .onKey(keys(Menu.shortcuts(menus), null, s.palette(group), modal, tabs))
-        .child(TitleBar.titleBar(
-                icon(),
-                title(s, group.activeTab()),
-                database(s, group),
-                null,
-                transaction(s, group))
-            .fill(Colors.TRANSPARENT))
-        .child(col()
-            .grow(1)
-            .minSize(0, 0)
-            .padding(0, t.space().m(), t.space().m(), t.space().m())
-            .child(Card.flush(tabs.grow(1)).grow(1)))
         .overlay(asked)
         .overlay(question)
         .overlay(confirmation)
@@ -592,31 +633,6 @@ final class Frame {
       case NullabilityTab x -> x.id;
       case AgentsTab _ -> null;
     };
-  }
-
-  /**
-   * An atmospheric corner wash from the window's top left across the title bar, rail and card
-   * gaps: in the color of its active connection, or else in HooriDB's own teal.
-   */
-  private static Background wash(State s, TabGroups.Group<Tab> group) {
-    var id = connection(group.activeTab());
-    Color color = id == null ? null : s.color(id);
-    int edge = color == null ? HooriDb.COLOR : ConnectionColors.edge(color);
-    var glow = TitleBar.glow(edge);
-    return Background.radial(
-        Len.ZERO, Len.ZERO, Len.px(560), Len.px(320), glow.inner(), glow.outer());
-  }
-
-  /** The field in the middle of the main window's title bar that opens its command palette. */
-  private static El search(CommandPalette.State palette, boolean modal) {
-    return TitleBar.search(
-        "Search tables and commands",
-        Menu.shortcutText(new Key("P", Key.CONTROL | Key.SHIFT, false)),
-        () -> {
-          if (!modal) {
-            palette.open();
-          }
-        });
   }
 
   /** The database of the window's console in front, to switch to; none for another tab. */
@@ -657,32 +673,14 @@ final class Frame {
     });
   }
 
-  /**
-   * HooriDB's icon and name after the main menu, as a title bar's own title, which comes first,
-   * muted while the window is inactive.
-   */
-  private static El brand() {
-    Theme t = Theme.CURRENT.get();
-    int color =
-        WindowState.CURRENT.get().active() ? t.text().primary() : t.text().muted();
-    return row()
-        .gap(t.space().m())
-        .align(Style.Align.CENTER)
-        .shrink(0)
-        .child(el().size(t.size().icon(), t.size().icon()).shrink(0).child(icon()))
-        .child(label(Label.Variant.STRONG, HooriDb.NAME).color(color));
-  }
-
-  /**
-   * The parts at the start of the main window's title bar: the main menu, HooriDB's name, then a
-   * switcher of the active tab's connection, with the tree's mark of it and the tree's menu of it.
-   */
-  private static List<El> switcher(State s, TabGroups.Group<Tab> group, boolean modal, El menu) {
+  /** The active connection and database between the main menu and the tabs. */
+  private static void addSwitcher(
+      State s, TabGroups.Group<Tab> group, boolean modal, List<El> start) {
     var id = connection(group.activeTab());
     var profile = id == null ? null : s.profile(id);
     if (profile == null) {
       s.connectionMenu.close();
-      return List.of(menu, brand());
+      return;
     }
     var node = new Node.Connection(id);
     El switcher = Button.menu(
@@ -692,14 +690,13 @@ final class Frame {
             modal ? List.of() : s.catalog.items(s, node),
             Button.options().mark(new CatalogModel(Theme.CURRENT.get(), s).connection(node)))
         .key("connection-switcher");
-    var parts = new ArrayList<El>(List.of(menu, brand(), switcher));
-    parts.addAll(database(s, group));
-    return parts;
+    start.add(switcher);
+    start.addAll(database(s, group));
   }
 
   /** The app's icon before a title bar's title, as the window's. */
   private static El icon() {
-    return AppIcon.appIcon(16, HooriDb.COLOR, Symbol.DATABASE);
+    return HooriDb.appIcon((int) Theme.CURRENT.get().space().xxl(), Symbol.DATABASE);
   }
 
   /** What a tab of the window asks about what may be open in it, or null. */
@@ -855,7 +852,8 @@ final class Frame {
             Menu.item("New connection…", create).icon(Symbol.ADD),
             Menu.item("New query…", s.canChange() ? s::newQuery : null).icon(Symbol.DOCUMENT),
             Menu.item("New folder…", s.canAddFolder() ? s::newFolder : null).icon(Symbol.FOLDER)));
-    return Card.flush(
+    return AppShell.sidebar(
+        s.decoration(),
         Card.toolbar(WORKSPACE, null, add),
         problem == null ? null : col().padding(t.space().s()).child(problem),
         s.updates.notice == null ? null : update(s, modal),
@@ -897,7 +895,10 @@ final class Frame {
                 modal || s.guard.exiting() ? null : () -> SettingsWindow.open(s))),
             s.panel,
             s::showPanel,
-            Rail.options().surface(Rail.Surface.TRANSPARENT).indicator(true))
+            Rail.options()
+                .size(Rail.Size.REGULAR)
+                .surface(Rail.Surface.TRANSPARENT)
+                .indicator(true))
         .key("rail");
   }
 
@@ -926,7 +927,8 @@ final class Frame {
 
   /** The notices of what finishing something on a console's session did, or that there are none. */
   private static El noticesPanel(State s) {
-    return Card.flush(
+    return AppShell.sidebar(
+            s.decoration(),
             Card.toolbar(NOTICES, null),
             s.notices.isEmpty()
                 ? emptyState(
@@ -1300,7 +1302,7 @@ final class Frame {
             .fill(t.surface().band())
             .border(t.size().stroke(), t.border().subtle())
             .center()
-            .child(el().size(40, 40).child(AppIcon.appIcon(40, HooriDb.COLOR, Symbol.DATABASE))))
+            .child(el().size(40, 40).child(HooriDb.appIcon(40, Symbol.DATABASE))))
         .child(label(Label.Variant.TITLE, HooriDb.NAME))
         .child(Badge.badge(s.version + " · " + channel));
     El details = Properties.properties(

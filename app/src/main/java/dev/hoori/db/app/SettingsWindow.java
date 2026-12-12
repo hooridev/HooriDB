@@ -9,13 +9,12 @@ import static com.rethinkj.ui.kit.Group.group;
 import static com.rethinkj.ui.kit.Label.label;
 import static com.rethinkj.ui.kit.NavList.navList;
 import static com.rethinkj.ui.kit.Section.section;
-import static com.rethinkj.ui.kit.TitleBar.titleBar;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Style;
-import com.rethinkj.ui.kit.AppIcon;
+import com.rethinkj.ui.kit.AppShell;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
@@ -60,7 +59,11 @@ final class SettingsWindow {
   /** The pages in the order of the grouped navigation sidebar. */
   enum Page {
     GENERAL(APPLICATION, Symbol.SETTINGS, "General", "Updates and release channel"),
-    APPEARANCE(APPLICATION, Symbol.WINDOW, "Appearance", "Theme, accent color and row density"),
+    APPEARANCE(
+        APPLICATION,
+        Symbol.WINDOW,
+        "Appearance",
+        "Theme, color preset, accent, window decoration and row density"),
     EDITOR(EDITOR_GROUP, Symbol.CODE, "Editor", "SQL editing and completion preferences"),
     TYPESCRIPT(
         EDITOR_GROUP,
@@ -441,18 +444,15 @@ final class SettingsWindow {
         filtering() ? matchedRows(s, tokens) : SettingsRows.ALL,
         !modifiedOnly && matchesExtra(tokens, DRIVERS_SEARCH_TEXT),
         !modifiedOnly && matchesExtra(tokens, AGENTS_EXTRA_SEARCH_TEXT));
-    return col()
-        .wFull()
-        .hFull()
-        .fill(t.surface().window())
-        .onKey(k -> onKey(s, k))
-        .child(titleBar(AppIcon.appIcon(16, HooriDb.COLOR, Symbol.SETTINGS), TITLE))
-        .child(row()
-            .grow(1)
-            .minSize(0, 0)
-            .padding(0, t.space().m(), t.space().m(), t.space().m())
-            .gap(t.space().m())
-            .children(sidebarView(s, hits), contentPane(s, hits)));
+    El content = row().gap(t.space().m()).children(sidebarView(s, hits), contentPane(s, hits));
+    return AppShell.appShell(
+            HooriDb.appIcon((int) t.space().xxl(), Symbol.SETTINGS),
+            TITLE,
+            List.of(),
+            List.of(),
+            s.decoration(),
+            content)
+        .onKey(k -> onKey(s, k));
   }
 
   private El sidebarView(State s, Hits hits) {
@@ -477,7 +477,9 @@ final class SettingsWindow {
         .child(searchRow)
         .child(Divider.divider())
         .child(nav.grow(1).minSize(0, 0));
-    return Card.flush(Card.inset(sidebar)).w(t.size().field() + t.space().xl()).shrink(0);
+    return AppShell.sidebar(s.decoration(), Card.inset(sidebar))
+        .w(t.size().field() + t.space().xl())
+        .shrink(0);
   }
 
   private El groupedNav(State s) {
