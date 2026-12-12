@@ -650,7 +650,7 @@ class DocumentEditTest {
     gate.countDown();
     c.run(app, SETTLE + OPENED + OPENED + "snap shown\n");
     assertFalse(app.windows().all().isEmpty());
-    assertNull(app.state().guard.pending);
+    assertNull(app.state().guard.pending());
     var shown = c.tree("shown");
     assertTrue(shown.contains("could not confirm the write"), shown);
     assertTrue(shown.contains("role=dialog label=\"Delete document\""), shown);

@@ -3211,13 +3211,6 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     return stoppable && (working() || explaining()) && !firm();
   }
 
-  /** The act that waits for this console's question, or null. */
-  Guard.Pending.Question asked(State s) {
-    return s.guard.pending instanceof Guard.Pending.Question question && question.tab() == this
-        ? question
-        : null;
-  }
-
   /**
    * The question's answer. Commit or Rollback run, and the act goes on once nothing is at stake any
    * more, only where they succeeded; a Rollback while a plain read runs cancels it first, and none
@@ -3231,15 +3224,13 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       return;
     }
     if (choice == null) {
-      s.guard.pending = null;
+      s.guard.dismiss(asked);
       return;
     }
     switch (choice) {
       case DISCARD -> discardChanges(asked.scope() == Guard.Scope.CHANGES);
       case CONTINUE -> {
-        s.guard.pending = null;
-        doubt = null;
-        asked.then().run();
+        s.guard.proceed(asked, () -> doubt = null);
         return;
       }
       case STOP_WRITES -> {
@@ -3252,7 +3243,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         }
       }
       case GO_ON -> {
-        s.guard.pending = null;
+        s.guard.dismiss(asked);
         var cut = help.template(running);
         if (teller != null) {
           teller.tell(cut, WENT_ON, true); // the app keeps it, whatever becomes of the console
@@ -3306,18 +3297,6 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   void acknowledge(State s) {
     doubt = null;
     settle(s);
-  }
-
-  /**
-   * The act that waited for this console goes on once nothing is at stake any more; after every
-   * call's result, and every answer. A failure gives it up before ({@link Guard#drop}).
-   */
-  private void settle(State s) {
-    var asked = asked(s);
-    if (asked != null && !atStake(asked.scope())) {
-      s.guard.pending = null;
-      asked.then().run();
-    }
   }
 
   @Override

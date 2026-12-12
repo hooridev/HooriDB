@@ -16,6 +16,9 @@ import static dev.hoori.db.app.ConsoleTest.type;
 import static dev.hoori.db.app.TableTabTest.tabs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
@@ -443,7 +446,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   void anExitCancelledAtItsQuestionIsOverForGood() throws Exception {
     var app = open(SHOP);
     c.run(app, EXIT + "press #answer-cancel\nframe\n" + OPENED);
-    assertEquals(null, app.state().guard.pending);
+    assertNull(app.state().guard.pending());
     app.state().put(SHOP.withColor(Color.GREEN)); // a save of the connections, which settles
     c.run(app, "frame\n" + SETTLE + "press #sql\n" + RUN + COMMIT_BUTTON + SETTLE);
     assertFalse(app.windows().all().isEmpty());
@@ -590,7 +593,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     assertFalse(c.tree("shop-prod-shop-saved").contains("role=dialog"));
     assertEquals(SHOP.user() + "2", app.state().profile(SHOP.id()).user());
     assertEquals(null, app.state().dialogs.dialog);
-    assertEquals(null, app.state().guard.pending);
+    assertNull(app.state().guard.pending());
     assertFalse(k.tab(app).connected(), "its session, opened with what changed, ended");
     assertFalse(servers.calls.contains("run " + PG + " " + PAY), servers.calls.toString());
   }
@@ -616,7 +619,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     c.secrets.gate.countDown();
     c.run(app, SETTLE);
     assertTrue(app.state().profiles.isEmpty());
-    assertEquals(null, app.state().guard.pending);
+    assertNull(app.state().guard.pending());
     assertFalse(servers.calls.contains("run " + PG + " " + PAY), servers.calls.toString());
   }
 
@@ -651,13 +654,13 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
             + "snap failed\n");
     String failed = c.tree("failed");
     assertEquals(1, app.state().consoles(null).size(), "the close was given up");
-    assertEquals(null, app.state().guard.pending);
+    assertNull(app.state().guard.pending());
     assertTrue(line(failed, "#problem").contains("A constraint was violated"), failed);
     assertFalse(failed.contains("role=dialog"), failed);
     // And Exit.
     c.run(app, "press #sql\n" + RUN + EXIT + "press #answer-commit\nframe\n" + OPENED + SETTLE);
     assertFalse(app.windows().all().isEmpty());
-    assertEquals(null, app.state().guard.pending);
+    assertNull(app.state().guard.pending());
   }
 
   /** New 4: so where the COMMIT is not sent, as the server ended the transaction by itself. */
@@ -689,12 +692,12 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
         app,
         in("main") + "press role=textbox label=\"User\"\ntype \"2\"\n"
             + "press role=button label=\"Save\"\nframe\n" + OPENED);
-    assertTrue(app.state().guard.pending != null, "the console asks");
+    assertNotNull(app.state().guard.pending(), "the console asks");
     c.run(
         app,
         in("main") + "key Escape\nframe\n" + OPENED + "press role=button label=\"Discard\"\nframe\n"
             + OPENED + SETTLE + in(window) + OPENED + "snap after\n");
-    assertEquals(null, app.state().guard.pending);
+    assertNull(app.state().guard.pending());
     assertFalse(c.tree("shop-prod-shop-after").contains("role=dialog"));
     assertEquals(SHOP.user(), app.state().profile(SHOP.id()).user());
     assertEquals(Transaction.OPEN, k.tab(app).transaction);
@@ -716,7 +719,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
         in("main") + "press role=textbox label=\"User\"\ntype \"2\"\n"
             + "press role=button label=\"Save\"\nframe\n" + OPENED + "snap waiting\n"
             + "press role=tab label=\"Driver\"\nframe\n" + OPENED);
-    assertTrue(app.state().guard.pending != null, "the console asks");
+    assertNotNull(app.state().guard.pending(), "the console asks");
     String waiting = c.tree("waiting");
     assertTrue(line(waiting, "role=tab label=\"Driver\"").contains("disabled"), waiting);
     assertTrue(line(waiting, "role=textbox label=\"User\"").contains("disabled"), waiting);
@@ -728,7 +731,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     // Cancel gives the Save up, and the form is open to changes again.
     c.run(app, in(window) + "press #answer-cancel\nframe\n" + OPENED + SETTLE);
     c.run(app, in("main") + "frame\nsnap open\n");
-    assertEquals(null, app.state().guard.pending);
+    assertNull(app.state().guard.pending());
     String open = c.tree("open");
     assertFalse(line(open, "role=tab label=\"Driver\"").contains("disabled"), open);
     assertFalse(line(open, "role=textbox label=\"User\"").contains("disabled"), open);
@@ -752,13 +755,13 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
             + "press role=button label=\"Disconnect\"\nframe\n" + OPENED + SETTLE);
     c.run(app, in(window) + MANUAL + type("\n" + PAY) + RUN);
     c.run(app, in("main") + "press role=button label=\"Delete\"\nframe\n" + OPENED);
-    assertTrue(app.state().guard.pending != null, "the console asks");
+    assertNotNull(app.state().guard.pending(), "the console asks");
     c.run(
         app,
         in("main")
             + "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n"
             + OPENED + SETTLE + in(window) + OPENED + "snap after\n");
-    assertEquals(null, app.state().guard.pending);
+    assertNull(app.state().guard.pending());
     assertFalse(c.tree("shop-prod-shop-after").contains("role=dialog"));
     assertEquals(1, app.state().profiles.size());
   }
@@ -797,7 +800,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     commit.countDown();
     c.run(app, SETTLE + SETTLE);
     assertFalse(app.windows().all().isEmpty(), "the Cancel gave the Exit up");
-    assertEquals(null, app.state().guard.pending);
+    assertNull(app.state().guard.pending());
   }
 
   /** Third review, 8: another act that would ask is refused, visibly, while one waits. */
@@ -808,10 +811,10 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     c.run(app, menu("shop-prod", "New console") + MANUAL + type(PAY) + RUN + tearOff(b));
     // Closing B's tab asks in B's window; an Exit from the main window meanwhile is refused.
     c.run(app, in(b) + "press #close-0\nframe\n" + OPENED);
-    var pending = app.state().guard.pending;
+    var pending = app.state().guard.pending();
     assertTrue(pending != null && pending.what().equals("the console closes"));
     c.run(app, in("main") + EXIT + "snap refused\n");
-    assertTrue(app.state().guard.pending == pending, "not replaced");
+    assertSame(pending, app.state().guard.pending(), "not replaced");
     assertTrue(CatalogTreeTest.message(c.tree("refused")).contains("waits for its answer"));
   }
 
@@ -908,7 +911,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
         app,
         in("main") + menu("shop-prod", "Profile", "Edit…")
             + "press role=button label=\"Disconnect\"\nframe\n" + OPENED);
-    assertTrue(app.state().guard.pending != null, "the console asks");
+    assertNotNull(app.state().guard.pending(), "the console asks");
     c.run(
         app,
         in("main")
@@ -935,12 +938,12 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
         app,
         in("main") + menu("shop-prod", "Profile", "Edit…")
             + "press role=button label=\"Disconnect\"\nframe\n" + OPENED);
-    var edit = app.state().guard.pending;
+    var edit = app.state().guard.pending();
     c.run(
         app,
         in("main") + menu("shop-prod", "Delete…")
             + "press role=button label=\"Disconnect\"\nframe\n" + OPENED);
-    assertEquals(edit, app.state().guard.pending, "the edit still waits");
+    assertSame(edit, app.state().guard.pending(), "the edit still waits");
     c.run(app, in(window) + "press #answer-rollback\nframe\n" + SETTLE + OPENED);
     assertTrue(app.state().dialogs.dialog != null, "the edit goes on");
     assertEquals(null, app.state().dialogs.deleting);
@@ -960,7 +963,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
             + "snap partly\n");
     String partly = c.tree("partly");
     assertEquals(1, app.state().consoles(null).size(), "the close stopped");
-    assertEquals(null, app.state().guard.pending);
+    assertNull(app.state().guard.pending());
     assertTrue(line(partly, "#problem").contains(ConsoleTab.PARTLY), partly);
     assertTrue(noticed(app).contains(ConsoleTab.PARTLY), noticed(app));
   }

@@ -2982,9 +2982,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   }
 
   void settledFromDocumentEdit(State s, boolean reload) {
-    if (!reload && asked(s) != null) {
+    var asked = asked(s);
+    if (!reload && asked != null) {
       // What waited for the write waits no longer: the dialog shows what the write came to.
-      s.guard.pending = null;
+      s.guard.dismiss(asked);
     } else {
       settle(s);
     }
@@ -3020,12 +3021,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     };
   }
 
-  Guard.Pending.Question asked(State s) {
-    return s.guard.pending instanceof Guard.Pending.Question question && question.tab() == this
-        ? question
-        : null;
-  }
-
   @Override
   public El question(State s) {
     var asked = asked(s);
@@ -3049,7 +3044,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       return;
     }
     if (choice == null) {
-      s.guard.pending = null;
+      s.guard.dismiss(asked);
       return;
     }
     switch (choice) {
@@ -3067,14 +3062,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       default -> throw new IllegalArgumentException(choice);
     }
     settle(s);
-  }
-
-  private void settle(State s) {
-    var asked = asked(s);
-    if (asked != null && !atStake(asked.scope())) {
-      s.guard.pending = null;
-      asked.then().run();
-    }
   }
 
   /** The DML Preview dialog before committing table edits, while it is open; or null. */

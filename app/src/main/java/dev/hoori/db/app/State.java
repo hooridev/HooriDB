@@ -1153,7 +1153,7 @@ final class State {
             saveAgain = false;
             persist();
           } else if (guard.quitting()) {
-            guard.pending = null;
+            guard.drop(Guard.EXIT);
             quitAnyway = true;
             tell("HooriDB stayed open, as the connections could not be saved. Close it again to"
                 + " quit without them.");
@@ -1295,7 +1295,7 @@ final class State {
 
   /** Exit stops, and says why; the next one asks again. */
   void stay(String why) {
-    guard.pending = null;
+    guard.drop(Guard.EXIT);
     exitAt = -1;
     exits++;
     tell(why);
@@ -1304,7 +1304,7 @@ final class State {
   /** The keyring refused a change: the window stays open, so that the user sees why. */
   void keyringFailed() {
     if (guard.quitting()) {
-      guard.pending = null;
+      guard.drop(Guard.EXIT);
       tell("HooriDB stayed open, as the system keyring reported a problem.");
     }
   }

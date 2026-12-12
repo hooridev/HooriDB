@@ -101,7 +101,8 @@ final class AgentsTab implements Tab {
 
   /** The {@link Guard} question dialog shown while an agent transaction is open or possibly open. */
   static El question(State s, Agents agents) {
-    if (!(s.guard.pending instanceof Guard.Pending.Question asked) || asked.tab() != agents) {
+    var asked = agents.asked(s);
+    if (asked == null) {
       return null;
     }
     var scope = Agents.scopeOf(s, asked.owner()).orElse(null);
@@ -114,7 +115,7 @@ final class AgentsTab implements Tab {
     String runningNote = busy ? " Any running write will settle before rolling back." : "";
     String prompt = intro + runningNote + " Roll back " + (count == 1 ? "it" : "them") + " before "
         + asked.what() + "?";
-    Runnable cancel = () -> s.guard.pending = null;
+    Runnable cancel = () -> s.guard.dismiss(asked);
     El keep = button(SECONDARY, "Cancel", cancel).key("answer-cancel");
     El rollback = button(
             SECONDARY,

@@ -18,6 +18,8 @@ import static dev.hoori.db.app.ConsoleTest.near;
 import static dev.hoori.db.app.ConsoleTest.type;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.connection.Color;
@@ -212,13 +214,13 @@ class ConsoleNoticeTest extends ConsoleTransactions {
             snap waits
             """);
     assertTrue(line(c.tree("waits"), "role=button label=\"Cancel\"").contains("disabled"));
-    assertTrue(app.state().guard.pending != null, "the save holds its lock");
+    assertNotNull(app.state().guard.pending(), "the save holds its lock");
     c.run(app, "advance " + State.KEYRING_SECONDS + "\nframe\nsnap slow\n");
     assertTrue(c.tree("slow").contains("The system keyring does not answer"), c.tree("slow"));
     c.run(app, "press role=button label=\"Cancel\"\nframe\nsnap given\n");
     String given = c.tree("given");
     assertTrue(given.contains("the save was given up"), given);
-    assertEquals(null, app.state().guard.pending, "the lock ended");
+    assertNull(app.state().guard.pending(), "the lock ended");
     assertFalse(app.state().dialogs.dialog.changing());
     c.secrets.gate.countDown();
     c.run(app, SETTLE);
@@ -341,7 +343,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
           "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n"
               + OPENED + "snap given\n");
       assertTrue(c.tree("given").contains("the deletion was given up"), c.tree("given"));
-      assertEquals(null, app.state().guard.pending);
+      assertNull(app.state().guard.pending());
       // Delete again, and Exit: the first gives the delete up once it is slow, the next goes.
       c.run(
           app,
@@ -351,7 +353,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       c.run(app, "frame\n");
       assertFalse(app.windows().all().isEmpty(), "the first close gave up the delete");
       assertEquals(1, app.state().profiles.size());
-      assertEquals(null, app.state().guard.pending);
+      assertNull(app.state().guard.pending());
       app.state().requestClose();
       c.run(app, "frame\n");
       assertTrue(app.windows().all().isEmpty());
@@ -396,7 +398,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.run(app, type(ORDERS) + RUN + EXIT + SETTLE + NOTICES + "snap stayed\n");
     assertFalse(app.windows().all().isEmpty(), "stayed open");
     assertTrue(near(c.tree("stayed"), "#notice-1").contains(DUPLICATE), c.tree("stayed"));
-    assertEquals(null, app.state().guard.pending);
+    assertNull(app.state().guard.pending());
     c.run(app, EXIT + SETTLE);
     assertTrue(app.windows().all().isEmpty());
   }
@@ -678,7 +680,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       var closing = lane.close(ended::complete);
       var bound = ShortEnding.CLOSES;
       assertTrue(closing.join(bound), "the closing thread ended within " + bound);
-      assertTrue(stuck.stuck() != null, "the give-up reached the hung call");
+      assertNotNull(stuck.stuck(), "the give-up reached the hung call");
       var failure = ended.getNow(null).failure().orElseThrow();
       assertEquals(Failure.Kind.CONNECTION_LOST, failure.kind());
       assertTrue(failure.message().contains(ShortEnding.CUT_OFF), failure.message());

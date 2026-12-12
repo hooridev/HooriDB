@@ -738,7 +738,7 @@ final class Frame {
    * asks in the main window.
    */
   private static Guard.Pending.Question questioned(State s, TabGroups.Group<Tab> group) {
-    return s.guard.pending instanceof Guard.Pending.Question question
+    return s.guard.pending() instanceof Guard.Pending.Question question
             && sameWindow(group(s, question.tab()), group)
         ? question
         : null;
