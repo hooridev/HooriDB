@@ -53,6 +53,17 @@ class McpServerTest {
   private static final String PATH_ERROR_CODE = "/error/code";
   private static final String MIME_MARKDOWN = "text/markdown";
   private static final String SKILL_ROOT_URI = "skill://hooridb";
+  private static final List<String> EXPECTED_TOOLS = List.of(
+      "open_session",
+      "end_session",
+      "list_connections",
+      "list_objects",
+      "describe",
+      "query",
+      "execute",
+      "commit",
+      "rollback",
+      "await_approval");
   private static final HttpClient CLIENT = HttpClient.newHttpClient();
 
   private static final class MutableClock extends Clock {
@@ -268,16 +279,8 @@ class McpServerTest {
     }
   }
 
-  @Test
-  void revision20251125LifecycleToolsCancellationDeleteAndExpiry() throws Exception {
-    var clock = new MutableClock(Instant.parse("2026-06-01T10:00:00Z"));
-    var tools = new FakeTools();
-    var protocol = new McpProtocol("0.1.0", tools, clock, Duration.ofMinutes(10));
-    try (var server = McpServer.start(0, () -> TOKEN, protocol)) {
-      var uri = uri(server.port());
-
-      // 1. Initialize negotiates 2025-11-25 and returns Mcp-Session-Id.
-      var initRes = post(uri, Map.of(), """
+  private static String initialize(URI uri) throws Exception {
+    var initRes = post(uri, Map.of(), """
           {
             "jsonrpc": "2.0",
             "id": 1,
@@ -288,14 +291,24 @@ class McpServerTest {
               "clientInfo": { "name": "TestClient", "version": "1.0" }
             }
           }""");
-      assertEquals(200, initRes.statusCode());
-      var sessionId =
-          initRes.headers().firstValue(McpProtocol.HEADER_SESSION_ID).orElse(null);
-      assertNotNull(sessionId);
-      var initJson = json(initRes);
-      assertEquals("2025-11-25", initJson.at("/result/protocolVersion").stringValue());
-      assertEquals("HooriDB", initJson.at("/result/serverInfo/name").stringValue());
-      assertFalse(initJson.at("/result").has("resultType"), "no resultType in 2025-11-25");
+    assertEquals(200, initRes.statusCode());
+    var sessionId = initRes.headers().firstValue(McpProtocol.HEADER_SESSION_ID).orElse(null);
+    assertNotNull(sessionId);
+    var initJson = json(initRes);
+    assertEquals("2025-11-25", initJson.at("/result/protocolVersion").stringValue());
+    assertEquals("HooriDB", initJson.at("/result/serverInfo/name").stringValue());
+    assertFalse(initJson.at("/result").has("resultType"), "no resultType in 2025-11-25");
+
+    return sessionId;
+  }
+
+  @Test
+  void olderClientNegotiatesTheLegacyTransportAndItsIdleSessionExpires() throws Exception {
+    var clock = new MutableClock(Instant.parse("2026-06-01T10:00:00Z"));
+    var tools = new FakeTools();
+    var protocol = new McpProtocol("0.1.0", tools, clock, Duration.ofMinutes(10));
+    try (var server = McpServer.start(0, () -> TOKEN, protocol)) {
+      var uri = uri(server.port());
 
       // Version negotiation with older version returns 2025-11-25.
       var olderInit = post(uri, Map.of(), """
@@ -307,57 +320,86 @@ class McpServerTest {
           }""");
       assertEquals(200, olderInit.statusCode());
       assertEquals("2025-11-25", json(olderInit).at("/result/protocolVersion").stringValue());
-      var secondTransportId =
+      var sessionId =
           olderInit.headers().firstValue(McpProtocol.HEADER_SESSION_ID).orElseThrow();
 
+      clock.advance(Duration.ofMinutes(11));
+      var afterExpiry = post(uri, Map.of(McpProtocol.HEADER_SESSION_ID, sessionId), """
+          { "jsonrpc": "2.0", "id": 10, "method": "ping" }""");
+      assertEquals(404, afterExpiry.statusCode());
+      // Expiry forgets the transport alone; its agent sessions expire by the app's idle check.
+      assertFalse(tools.endedTransports.contains(sessionId));
+    }
+  }
+
+  @Test
+  void legacyTransportForwardsCancellationAndEndsLinkedSessionsOnDelete() throws Exception {
+    var tools = new FakeTools();
+    try (var server = serve(tools)) {
+      var uri = uri(server.port());
+      var sessionId = initialize(uri);
       var headers = Map.of(
           McpProtocol.HEADER_SESSION_ID,
           sessionId,
           McpProtocol.HEADER_PROTOCOL_VERSION,
           "2025-11-25");
-
-      // 2. notifications/initialized returns 202 with empty body.
       var notif = post(uri, headers, """
           { "jsonrpc": "2.0", "method": "notifications/initialized" }""");
       assertEquals(202, notif.statusCode());
       assertEquals("", notif.body());
 
-      // 3. ping succeeds.
       var ping = post(uri, headers, """
           { "jsonrpc": "2.0", "id": "p1", "method": "ping" }""");
       assertEquals(200, ping.statusCode());
       assertTrue(json(ping).at("/result").isObject());
 
-      // 4. notifications/cancelled returns 202 and notifies tools.
       var cancel = post(uri, headers, """
           { "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 99 } }""");
       assertEquals(202, cancel.statusCode());
       assertEquals(List.of(sessionId + ":99"), tools.cancelledRequests);
 
-      // 5. tools/list returns the tools built so far.
+      var opened = post(uri, headers, """
+          {
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": { "name": "open_session", "arguments": { "client": "Explicit" } }
+          }""");
+      var handle = json(opened).at("/result/structuredContent/session").stringValue();
+      assertEquals("Explicit", tools.sessions.get(handle));
+
+      var deleted = send(uri, "DELETE", headers, null);
+      assertEquals(204, deleted.statusCode());
+      assertFalse(tools.sessions.containsKey(handle), "DELETE ended linked agent session");
+      assertTrue(tools.endedTransports.contains(sessionId));
+
+      // Using deleted session returns 404.
+      var afterDelete = post(uri, headers, """
+          { "jsonrpc": "2.0", "id": 9, "method": "ping" }""");
+      assertEquals(404, afterDelete.statusCode());
+    }
+  }
+
+  @Test
+  void legacyToolsUseTheClientNameAndReportAnAlreadyEndedSession() throws Exception {
+    var tools = new FakeTools();
+    try (var server = serve(tools)) {
+      var uri = uri(server.port());
+      var headers = Map.of(
+          McpProtocol.HEADER_SESSION_ID,
+          initialize(uri),
+          McpProtocol.HEADER_PROTOCOL_VERSION,
+          "2025-11-25");
       var list = post(uri, headers, """
           { "jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {} }""");
       assertEquals(200, list.statusCode());
-      assertEquals(
-          List.of(
-              "open_session",
-              "end_session",
-              "list_connections",
-              "list_objects",
-              "describe",
-              "query",
-              "execute",
-              "commit",
-              "rollback",
-              "await_approval"),
-          toolNames(json(list).at("/result/tools")));
+      assertEquals(EXPECTED_TOOLS, toolNames(json(list).at("/result/tools")));
       var listText = list.body();
       assertTrue(listText.contains("MongoDB"), "tool descriptions must mention MongoDB");
       assertTrue(
           listText.contains("Relaxed Extended JSON"),
           "tool descriptions must mention Relaxed Extended JSON");
 
-      // 6. open_session uses fallback clientInfo name when client arg omitted.
       var opened = post(uri, headers, """
           {
             "jsonrpc": "2.0",
@@ -369,7 +411,6 @@ class McpServerTest {
       var handle = json(opened).at("/result/structuredContent/session").stringValue();
       assertEquals("TestClient", tools.sessions.get(handle));
 
-      // 7. list_connections returns exposed connections.
       var conns = post(uri, headers, """
           {
             "jsonrpc": "2.0",
@@ -383,7 +424,6 @@ class McpServerTest {
           json(conns).at("/result/structuredContent/connections/0/name").stringValue());
       assertEquals(TOKEN, tools.credential, "a call sees the token its request came in with");
 
-      // 8. end_session ends it; calling again returns isError: true.
       var ended = post(uri, headers, """
           {
             "jsonrpc": "2.0",
@@ -403,36 +443,6 @@ class McpServerTest {
           }""".formatted(handle));
       assertEquals(200, endedAgain.statusCode());
       assertTrue(json(endedAgain).at("/result/isError").booleanValue());
-
-      // 9. Open another agent session and DELETE transport session -> ends agent session, 404
-      // after.
-      var opened2 = post(uri, headers, """
-          {
-            "jsonrpc": "2.0",
-            "id": 8,
-            "method": "tools/call",
-            "params": { "name": "open_session", "arguments": { "client": "Explicit" } }
-          }""");
-      var handle2 = json(opened2).at("/result/structuredContent/session").stringValue();
-      assertEquals("Explicit", tools.sessions.get(handle2));
-
-      var deleted = send(uri, "DELETE", headers, null);
-      assertEquals(204, deleted.statusCode());
-      assertFalse(tools.sessions.containsKey(handle2), "DELETE ended linked agent session");
-      assertTrue(tools.endedTransports.contains(sessionId));
-
-      // Using deleted session returns 404.
-      var afterDelete = post(uri, headers, """
-          { "jsonrpc": "2.0", "id": 9, "method": "ping" }""");
-      assertEquals(404, afterDelete.statusCode());
-
-      // 10. Expiring secondTransportId by clock returns 404.
-      clock.advance(Duration.ofMinutes(11));
-      var afterExpiry = post(uri, Map.of(McpProtocol.HEADER_SESSION_ID, secondTransportId), """
-          { "jsonrpc": "2.0", "id": 10, "method": "ping" }""");
-      assertEquals(404, afterExpiry.statusCode());
-      // Expiry forgets the transport alone; its agent sessions expire by the app's idle check.
-      assertFalse(tools.endedTransports.contains(secondTransportId));
     }
   }
 
@@ -482,39 +492,34 @@ class McpServerTest {
     }
   }
 
+  private static McpServer.Handle serve(FakeTools tools) throws IOException {
+    return McpServer.start(0, () -> TOKEN, new McpProtocol("0.1.0", tools));
+  }
+
+  private static JsonNode call(URI uri, String id, String name, String arguments) throws Exception {
+    var params = "\"name\":\"" + name + "\",\"arguments\":" + arguments + ",";
+    var response =
+        post(uri, modernHeaders("tools/call", name), modernBody(id, "tools/call", params));
+    assertEquals(200, response.statusCode(), response.body());
+    return json(response);
+  }
+
   @Test
-  void revision20260728StatelessDiscoverMirroredHeadersAndErrors() throws Exception {
-    var tools = new FakeTools();
-    var protocol = new McpProtocol("0.1.0", tools);
-    try (var server = McpServer.start(0, () -> TOKEN, protocol)) {
+  void modernDiscoveryAdvertisesTheToolSchemasAndSupportedVersions() throws Exception {
+    try (var server = serve(new FakeTools())) {
       var uri = uri(server.port());
-
-      // 1. server/discover returns supportedVersions, capabilities, resultType, and serverInfo.
-      var discover = post(uri, modernHeaders("server/discover", null), """
-          {
-            "jsonrpc": "2.0",
-            "id": "d-1",
-            "method": "server/discover",
-            "params": {
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {},
-                "io.modelcontextprotocol/clientInfo": { "name": "Claude", "version": "2.0" }
-              }
-            }
-          }""");
+      var discover = post(
+          uri,
+          modernHeaders("server/discover", null),
+          modernBody("discover", "server/discover", ""));
       assertEquals(200, discover.statusCode());
-      var dJson = json(discover);
-      assertEquals("complete", dJson.at("/result/resultType").stringValue());
-      assertEquals(60_000, dJson.at("/result/ttlMs").intValue());
-      assertEquals("private", dJson.at("/result/cacheScope").stringValue());
-      assertEquals("2026-07-28", dJson.at("/result/supportedVersions/0").stringValue());
-      assertEquals("2025-11-25", dJson.at("/result/supportedVersions/1").stringValue());
-      assertEquals(
-          "HooriDB",
-          dJson.at("/result/_meta/io.modelcontextprotocol~1serverInfo/name").stringValue());
+      var result = json(discover);
+      assertCacheableComplete(result);
+      assertEquals(60_000, result.at("/result/ttlMs").intValue());
+      assertEquals("private", result.at("/result/cacheScope").stringValue());
+      assertEquals("2026-07-28", result.at("/result/supportedVersions/0").stringValue());
+      assertEquals("2025-11-25", result.at("/result/supportedVersions/1").stringValue());
 
-      // 2. tools/list under 2026-07-28 has resultType and serverInfo.
       var list = post(uri, modernHeaders("tools/list", null), """
           {
             "jsonrpc": "2.0",
@@ -529,258 +534,93 @@ class McpServerTest {
           }""");
       assertEquals(200, list.statusCode());
       var lJson = json(list);
-      assertEquals("complete", lJson.at("/result/resultType").stringValue());
+      assertCacheableComplete(lJson);
       assertEquals("private", lJson.at("/result/cacheScope").stringValue());
+      var advertised = lJson.at("/result/tools");
+      assertEquals(EXPECTED_TOOLS, toolNames(advertised));
+      var describe = advertised.get(EXPECTED_TOOLS.indexOf("describe")).get("inputSchema");
       assertEquals(
-          List.of(
-              "open_session",
-              "end_session",
-              "list_connections",
-              "list_objects",
-              "describe",
-              "query",
-              "execute",
-              "commit",
-              "rollback",
-              "await_approval"),
-          toolNames(lJson.at("/result/tools")));
+          "[\"session\",\"connection\",\"database\",\"table\"]",
+          describe.get("required").toString());
+      var query = advertised.get(EXPECTED_TOOLS.indexOf("query")).get("inputSchema");
+      assertEquals(1, query.at("/properties/max_rows/minimum").intValue());
+      assertEquals(1000, query.at("/properties/max_rows/maximum").intValue());
+      assertFalse(query.get("additionalProperties").booleanValue());
+    }
+  }
 
-      // 2b. list_objects, describe, and await_approval dispatch and validate arguments.
-      var listed = post(uri, modernHeaders("tools/call", "list_objects"), """
-          {
-            "jsonrpc": "2.0",
-            "id": "lo-1",
-            "method": "tools/call",
-            "params": {
-              "name": "list_objects",
-              "arguments": { "session": "s1", "connection": "c1", "database": "shop" },
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
-      assertEquals(200, listed.statusCode());
-      assertEquals("shop", json(listed).at("/result/structuredContent/database").stringValue());
+  @Test
+  void catalogAndWriteCallsReceiveTheirArgumentsAndRequestId() throws Exception {
+    try (var server = serve(new FakeTools())) {
+      var uri = uri(server.port());
+      var listed = call(uri, "lo-1", "list_objects", """
+          {"session":"s1","connection":"c1","database":"shop"}""");
+      assertEquals("shop", listed.at("/result/structuredContent/database").stringValue());
+      assertEquals("\"lo-1\"", listed.at("/result/structuredContent/requestId").stringValue());
+
+      var described = call(uri, "d-2", "describe", """
+          {"session":"s1","connection":"c1","database":"shop","schema":"public","table":"orders"}""");
+      assertEquals("orders", described.at("/result/structuredContent/table").stringValue());
+      var missing = call(uri, "d-3", "describe", """
+          {"session":"s1","connection":"c1","table":"orders"}""");
+      assertEquals(McpProtocol.INVALID_PARAMS, missing.at(PATH_ERROR_CODE).intValue());
       assertEquals(
-          "\"lo-1\"", json(listed).at("/result/structuredContent/requestId").stringValue());
+          "Missing required argument 'database'", missing.at("/error/message").stringValue());
 
-      var described = post(uri, modernHeaders("tools/call", "describe"), """
-          {
-            "jsonrpc": "2.0",
-            "id": "d-2",
-            "method": "tools/call",
-            "params": {
-              "name": "describe",
-              "arguments": {
-                "session": "s1",
-                "connection": "c1",
-                "database": "shop",
-                "schema": "public",
-                "table": "orders"
-              },
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
-      assertEquals(200, described.statusCode());
-      assertEquals(
-          "orders", json(described).at("/result/structuredContent/table").stringValue());
-
-      var queriedDefault = post(uri, modernHeaders("tools/call", "query"), """
-          {
-            "jsonrpc": "2.0",
-            "id": "q-1",
-            "method": "tools/call",
-            "params": {
-              "name": "query",
-              "arguments": {
-                "session": "s1",
-                "connection": "c1",
-                "database": "shop",
-                "statement": "SELECT 1"
-              },
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
-      assertEquals(200, queriedDefault.statusCode());
-      assertEquals(
-          100, json(queriedDefault).at("/result/structuredContent/maxRows").intValue());
-      assertEquals(
-          "SELECT 1",
-          json(queriedDefault).at("/result/structuredContent/statement").stringValue());
-
-      var queriedBounded = post(uri, modernHeaders("tools/call", "query"), """
-          {
-            "jsonrpc": "2.0",
-            "id": "q-2",
-            "method": "tools/call",
-            "params": {
-              "name": "query",
-              "arguments": {
-                "session": "s1",
-                "connection": "c1",
-                "statement": "SELECT 1",
-                "max_rows": 500
-              },
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
-      assertEquals(200, queriedBounded.statusCode());
-      assertEquals(
-          500, json(queriedBounded).at("/result/structuredContent/maxRows").intValue());
-
-      for (var badMax : List.of("0", "1001", "10.5", "\"50\"")) {
-        var badQuery = post(uri, modernHeaders("tools/call", "query"), """
-            {
-              "jsonrpc": "2.0",
-              "id": "q-bad",
-              "method": "tools/call",
-              "params": {
-                "name": "query",
-                "arguments": {
-                  "session": "s1",
-                  "connection": "c1",
-                  "statement": "SELECT 1",
-                  "max_rows": %s
-                },
-                "_meta": {
-                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                  "io.modelcontextprotocol/clientCapabilities": {}
-                }
-              }
-            }""".formatted(badMax));
-        assertEquals(
-            McpProtocol.INVALID_PARAMS, json(badQuery).at("/error/code").intValue());
-      }
-
-      var executed = post(uri, modernHeaders("tools/call", "execute"), """
-          {
-            "jsonrpc": "2.0",
-            "id": "e-1",
-            "method": "tools/call",
-            "params": {
-              "name": "execute",
-              "arguments": {
-                "session": "s1",
-                "connection": "c1",
-                "database": "shop",
-                "statement": "INSERT INTO orders VALUES (1)"
-              },
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
-      assertEquals(200, executed.statusCode());
+      var executed = call(uri, "e-1", "execute", """
+          {"session":"s1","connection":"c1","database":"shop","statement":"INSERT INTO orders VALUES (1)"}""");
       assertEquals(
           "INSERT INTO orders VALUES (1)",
-          json(executed).at("/result/structuredContent/statement").stringValue());
-
-      var committed = post(uri, modernHeaders("tools/call", "commit"), """
-          {
-            "jsonrpc": "2.0",
-            "id": "c-1",
-            "method": "tools/call",
-            "params": {
-              "name": "commit",
-              "arguments": { "session": "s1", "connection": "c1" },
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
-      assertEquals(200, committed.statusCode());
-      assertEquals(
-          "commit", json(committed).at("/result/structuredContent/action").stringValue());
-
-      var rolledBack = post(uri, modernHeaders("tools/call", "rollback"), """
-          {
-            "jsonrpc": "2.0",
-            "id": "r-1",
-            "method": "tools/call",
-            "params": {
-              "name": "rollback",
-              "arguments": { "session": "s1", "connection": "c1" },
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
-      assertEquals(200, rolledBack.statusCode());
-      assertEquals(
-          "rollback", json(rolledBack).at("/result/structuredContent/action").stringValue());
-
-      var awaited = post(uri, modernHeaders("tools/call", "await_approval"), """
-          {
-            "jsonrpc": "2.0",
-            "id": "aw-1",
-            "method": "tools/call",
-            "params": {
-              "name": "await_approval",
-              "arguments": { "session": "s1", "request": 7 },
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
-      assertEquals(200, awaited.statusCode());
-      assertEquals(7, json(awaited).at("/result/structuredContent/request").intValue());
-
-      var badAwait = post(uri, modernHeaders("tools/call", "await_approval"), """
-          {
-            "jsonrpc": "2.0",
-            "id": "aw-bad",
-            "method": "tools/call",
-            "params": {
-              "name": "await_approval",
-              "arguments": { "session": "s1", "request": 0 },
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
-      assertEquals(200, badAwait.statusCode());
-      assertEquals(McpProtocol.INVALID_PARAMS, json(badAwait).at("/error/code").intValue());
-
-      // A request number is read as written: 7.0 is 7; what is not exactly an int is refused.
-      for (var number : List.of("7.0", "6.9999999999999999", "7.5", "1e309", "2147483648")) {
-        var answer =
-            json(post(uri, modernHeaders("tools/call", "await_approval"), """
-            {
-              "jsonrpc": "2.0",
-              "id": "aw-n",
-              "method": "tools/call",
-              "params": {
-                "name": "await_approval",
-                "arguments": { "session": "s1", "request": %s },
-                "_meta": {
-                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                  "io.modelcontextprotocol/clientCapabilities": {}
-                }
-              }
-            }""".formatted(number)));
-        if (number.equals("7.0")) {
-          assertEquals(7, answer.at("/result/structuredContent/request").intValue(), number);
-        } else {
-          assertEquals(McpProtocol.INVALID_PARAMS, answer.at("/error/code").intValue(), number);
-        }
+          executed.at("/result/structuredContent/statement").stringValue());
+      for (var operation : List.of("commit", "rollback")) {
+        var result = call(uri, operation, operation, """
+            {"session":"s1","connection":"c1"}""");
+        assertEquals(operation, result.at("/result/structuredContent/action").stringValue());
       }
+    }
+  }
 
-      // 3. tools/call with Base64-encoded Mcp-Name sentinel works.
+  @Test
+  void queryAppliesTheDefaultOrAnExplicitIntegralRowLimit() throws Exception {
+    try (var server = serve(new FakeTools())) {
+      var uri = uri(server.port());
+      var result = call(uri, "default", "query", """
+          {"session":"s1","connection":"c1","database":"shop","statement":"SELECT 1"}""");
+      assertEquals(100, result.at("/result/structuredContent/maxRows").intValue());
+      assertEquals("SELECT 1", result.at("/result/structuredContent/statement").stringValue());
+      var query = """
+          {"session":"s1","connection":"c1","statement":"SELECT 1","max_rows":%s}""";
+      var bounded = call(uri, "bounded", "query", query.formatted(500));
+      assertEquals(500, bounded.at("/result/structuredContent/maxRows").intValue());
+      for (var badMax : List.of("0", "1001", "10.5", "\"50\"")) {
+        var bad = call(uri, "bad-limit", "query", query.formatted(badMax));
+        assertEquals(McpProtocol.INVALID_PARAMS, bad.at(PATH_ERROR_CODE).intValue(), badMax);
+      }
+    }
+  }
+
+  @Test
+  void approvalRequestNumbersAreExactPositiveIntegers() throws Exception {
+    try (var server = serve(new FakeTools())) {
+      var uri = uri(server.port());
+      var arguments = """
+          {"session":"s1","request":%s}""";
+      for (var number : List.of("7", "7.0")) {
+        var result = call(uri, "approval", "await_approval", arguments.formatted(number));
+        assertEquals(7, result.at("/result/structuredContent/request").intValue(), number);
+      }
+      for (var number : List.of("0", "6.9999999999999999", "7.5", "1e309", "2147483648")) {
+        var result = call(uri, "bad-approval", "await_approval", arguments.formatted(number));
+        assertEquals(McpProtocol.INVALID_PARAMS, result.at(PATH_ERROR_CODE).intValue(), number);
+      }
+    }
+  }
+
+  @Test
+  void modernRequestsAcceptEncodedNamesAndCheckMirroredHeaders() throws Exception {
+    var tools = new FakeTools();
+    try (var server = serve(tools)) {
+      var uri = uri(server.port());
       var encodedName = "=?base64?"
           + Base64.getEncoder().encodeToString("open_session".getBytes(StandardCharsets.UTF_8))
           + "?=";
@@ -804,37 +644,16 @@ class McpServerTest {
       assertEquals("Codex", tools.sessions.get(handle));
       assertEquals("complete", json(opened).at("/result/resultType").stringValue());
 
-      // 4. Header mismatch -> 400 with -32020.
-      var wrongName = post(uri, modernHeaders("tools/call", "list_connections"), """
-          {
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "tools/call",
-            "params": {
-              "name": "open_session",
-              "arguments": {},
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
+      var wrongName = post(
+          uri,
+          modernHeaders("tools/call", "list_connections"),
+          modernBody("wrong-name", "tools/call", "\"name\": \"open_session\", \"arguments\": {},"));
       assertEquals(400, wrongName.statusCode());
       assertEquals(
           McpProtocol.HEADER_MISMATCH, json(wrongName).at("/error/code").intValue());
 
-      var wrongMethod = post(uri, modernHeaders("tools/call", null), """
-          {
-            "jsonrpc": "2.0",
-            "id": 5,
-            "method": "tools/list",
-            "params": {
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
+      var wrongMethod = post(
+          uri, modernHeaders("tools/call", null), modernBody("wrong-method", "tools/list", ""));
       assertEquals(400, wrongMethod.statusCode());
       assertEquals(
           McpProtocol.HEADER_MISMATCH, json(wrongMethod).at("/error/code").intValue());
@@ -844,23 +663,17 @@ class McpServerTest {
           Map.of(
               McpProtocol.HEADER_PROTOCOL_VERSION, "2025-11-25",
               McpProtocol.HEADER_METHOD, "server/discover"),
-          """
-          {
-            "jsonrpc": "2.0",
-            "id": 6,
-            "method": "server/discover",
-            "params": {
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
+          modernBody("wrong-version", "server/discover", ""));
       assertEquals(400, versionMismatch.statusCode());
       assertEquals(
           McpProtocol.HEADER_MISMATCH, json(versionMismatch).at("/error/code").intValue());
+    }
+  }
 
-      // 5. Unsupported protocol version -> 400 with -32022 and supported list.
+  @Test
+  void statelessTransportDistinguishesUnsupportedProtocolMethodsAndTools() throws Exception {
+    try (var server = serve(new FakeTools())) {
+      var uri = uri(server.port());
       var unsupported = post(
           uri,
           Map.of(
@@ -885,48 +698,18 @@ class McpServerTest {
       assertEquals("2099-01-01", uJson.at("/error/data/requested").stringValue());
       assertEquals("2026-07-28", uJson.at("/error/data/supported/0").stringValue());
 
-      // 6. Unknown method (including ping removed in 2026-07-28) -> 404 with -32601.
-      var ping2026 = post(uri, modernHeaders("ping", null), """
-          {
-            "jsonrpc": "2.0",
-            "id": 8,
-            "method": "ping",
-            "params": {
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
+      var ping2026 = post(uri, modernHeaders("ping", null), modernBody("ping-2026", "ping", ""));
       assertEquals(404, ping2026.statusCode());
       assertEquals(
           McpProtocol.METHOD_NOT_FOUND, json(ping2026).at("/error/code").intValue());
 
-      // 7. Unknown tool -> JSON-RPC -32602.
-      var unknownTool = post(uri, modernHeaders("tools/call", "no_such_tool"), """
-          {
-            "jsonrpc": "2.0",
-            "id": 9,
-            "method": "tools/call",
-            "params": {
-              "name": "no_such_tool",
-              "arguments": {},
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }""");
-      assertEquals(200, unknownTool.statusCode());
-      assertEquals(
-          McpProtocol.INVALID_PARAMS, json(unknownTool).at("/error/code").intValue());
+      var unknownTool = call(uri, "unknown", "no_such_tool", "{}");
+      assertEquals(McpProtocol.INVALID_PARAMS, unknownTool.at(PATH_ERROR_CODE).intValue());
 
-      // 8. Notification under 2026-07-28 -> 202 Accepted.
       var notif = post(uri, Map.of(McpProtocol.HEADER_PROTOCOL_VERSION, "2026-07-28"), """
           { "jsonrpc": "2.0", "method": "notifications/custom" }""");
       assertEquals(202, notif.statusCode());
 
-      // 9. DELETE under 2026-07-28 -> 405 Method Not Allowed.
       var delete =
           send(uri, "DELETE", Map.of(McpProtocol.HEADER_PROTOCOL_VERSION, "2026-07-28"), null);
       assertEquals(405, delete.statusCode());
@@ -1062,125 +845,16 @@ class McpServerTest {
 
   @Test
   void enforcesConcurrencyLimitAndBodyReadTimeout() throws Exception {
-    var entered = new CountDownLatch(1);
-    var release = new CountDownLatch(1);
-    var blockingTools = new McpTools() {
-      @Override
-      public ToolResult openSession(String client, String transportSessionId) {
-        return ToolResult.ok(McpProtocol.newObject().put("session", "s"));
-      }
-
-      @Override
-      public ToolResult endSession(String session) {
-        return ToolResult.ok(McpProtocol.newObject().put("ended", true));
-      }
-
-      @Override
-      public ToolResult listConnections() {
-        entered.countDown();
-        try {
-          release.await(5, TimeUnit.SECONDS);
-        } catch (InterruptedException _) {
-          Thread.currentThread().interrupt();
-        }
-        return ToolResult.ok(McpProtocol.newObject().set("connections", McpProtocol.newArray()));
-      }
-
-      @Override
-      public ToolResult listObjects(
-          String session,
-          String connection,
-          String database,
-          String schema,
-          String transportSessionId,
-          String transportRequestId) {
-        return ToolResult.error("unused");
-      }
-
-      @Override
-      public ToolResult describe(
-          String session,
-          String connection,
-          String database,
-          String schema,
-          String table,
-          String transportSessionId,
-          String transportRequestId) {
-        return ToolResult.error("unused");
-      }
-
-      @Override
-      public ToolResult query(
-          String session,
-          String connection,
-          String database,
-          String statement,
-          int maxRows,
-          String transportSessionId,
-          String transportRequestId) {
-        return ToolResult.error("unused");
-      }
-
-      @Override
-      public ToolResult execute(
-          String session,
-          String connection,
-          String database,
-          String statement,
-          String transportSessionId,
-          String transportRequestId) {
-        return ToolResult.error("unused");
-      }
-
-      @Override
-      public ToolResult commit(
-          String session, String connection, String transportSessionId, String transportRequestId) {
-        return ToolResult.error("unused");
-      }
-
-      @Override
-      public ToolResult rollback(
-          String session, String connection, String transportSessionId, String transportRequestId) {
-        return ToolResult.error("unused");
-      }
-
-      @Override
-      public ToolResult awaitApproval(
-          String session, int request, String transportSessionId, String transportRequestId) {
-        return ToolResult.error("unused");
-      }
-
-      @Override
-      public void transportSessionEnded(String transportSessionId) {
-        // nothing to release in this test fake
-      }
-
-      @Override
-      public void requestCancelled(String transportSessionId, String requestId) {
-        // nothing to cancel in this test fake
-      }
-    };
+    var blockingTools = new FakeTools();
+    blockingTools.openEntered = new CountDownLatch(1);
+    blockingTools.openRelease = new CountDownLatch(1);
     var protocol = new McpProtocol("0.1.0", blockingTools);
     // Max 1 concurrent request and 150 ms body timeout for fast deterministic assertions.
     try (var server = McpServer.start(0, () -> TOKEN, protocol, 1, 150L);
         var pool = Executors.newVirtualThreadPerTaskExecutor()) {
       var uri = uri(server.port());
-      var first =
-          pool.submit(() -> post(uri, modernHeaders("tools/call", "list_connections"), """
-          {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {
-              "name": "list_connections",
-              "arguments": {},
-              "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-              }
-            }
-          }"""));
-      assertTrue(entered.await(5, TimeUnit.SECONDS));
+      var first = pool.submit(() -> call(uri, "opening", "open_session", "{}"));
+      assertTrue(blockingTools.openEntered.await(5, TimeUnit.SECONDS));
       // Second request while limit is full gets 503 before its stale token is looked at, and
       // takes no slot while its body stalls.
       try (var second = new Socket("127.0.0.1", server.port())) {
@@ -1189,8 +863,11 @@ class McpServerTest {
             "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + server.port()
                 + "\r\nAuthorization: Bearer stale\r\n");
         assertTrue(line.contains(" 503 "), line);
-        release.countDown();
-        assertEquals(200, first.get(5, TimeUnit.SECONDS).statusCode());
+        blockingTools.openRelease.countDown();
+        assertTrue(first
+            .get(5, TimeUnit.SECONDS)
+            .at("/result/structuredContent/session")
+            .isString());
         assertSlotFree(server.port());
       }
 
