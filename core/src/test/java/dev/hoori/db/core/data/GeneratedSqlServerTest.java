@@ -1,8 +1,8 @@
 package dev.hoori.db.core.data;
 
+import static dev.hoori.db.core.TestServer.open;
 import static dev.hoori.db.core.data.RowsServerTest.columns;
 import static dev.hoori.db.core.data.RowsServerTest.execute;
-import static dev.hoori.db.core.data.RowsServerTest.open;
 import static dev.hoori.db.core.data.RowsServerTest.qualified;
 import static dev.hoori.db.core.data.RowsServerTest.sample;
 import static dev.hoori.db.core.data.RowsServerTest.table;

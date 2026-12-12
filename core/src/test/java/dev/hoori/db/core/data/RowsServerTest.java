@@ -1,5 +1,6 @@
 package dev.hoori.db.core.data;
 
+import static dev.hoori.db.core.TestServer.open;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -595,7 +596,7 @@ class RowsServerTest {
             failure[0] = assertThrows(QueryException.class, call);
             interrupted[0] = Thread.currentThread().isInterrupted();
           });
-          awaitRunning(server, qualified(provider, "slow"));
+          server.awaitRunning("FROM " + qualified(provider, "slow"));
           var started = System.nanoTime();
           caller.interrupt();
           caller.join(Query.GRACE.plusSeconds(1));
@@ -1078,12 +1079,6 @@ class RowsServerTest {
         + " FROM digit a, digit b, digit c, digit e, digit f) numbers WHERE n <= " + to;
   }
 
-  static Connection open(Provider provider) throws Exception {
-    var server = TestServer.of(provider);
-    return Connector.open(server.profile(), TestServer.password(), server.driver(), TIMEOUT)
-        .connection();
-  }
-
   static void execute(Connection connection, String... statements) throws SQLException {
     try (var statement = connection.createStatement()) {
       // As it is, also a name that holds a JDBC escape.
@@ -1100,30 +1095,6 @@ class RowsServerTest {
       rows.next();
       return rows.getLong(1);
     }
-  }
-
-  // Until the server runs a statement that reads the table, so that the interrupt finds it there.
-  private static void awaitRunning(TestServer server, String table) throws Exception {
-    var query = server.provider() == Provider.POSTGRESQL
-        ? "SELECT count(*) FROM pg_stat_activity"
-            + " WHERE query LIKE ? AND state = 'active' AND pid <> pg_backend_pid()"
-        : "SELECT count(*) FROM information_schema.processlist"
-            + " WHERE info LIKE ? AND id <> CONNECTION_ID()";
-    try (var connection = open(server.provider());
-        var statement = connection.prepareStatement(query)) {
-      statement.setString(1, "%FROM " + table + "%");
-      var deadline = System.nanoTime() + TIMEOUT.toNanos();
-      while (System.nanoTime() < deadline) {
-        try (var rows = statement.executeQuery()) {
-          rows.next();
-          if (rows.getInt(1) > 0) {
-            return;
-          }
-        }
-        Thread.sleep(20);
-      }
-    }
-    throw new AssertionError("No statement reads " + table);
   }
 
   static QueryException assertFailure(Failure failure, Executable executable) {

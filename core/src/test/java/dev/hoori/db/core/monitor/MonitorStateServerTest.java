@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.hoori.db.core.Await;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
@@ -24,7 +25,7 @@ class MonitorStateServerTest {
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void theVariablesHaveTheirValuesAndSources(Provider provider) throws Exception {
     var server = TestServer.of(provider);
-    try (var connection = MonitorServerTest.open(server)) {
+    try (var connection = server.open()) {
       var variables = new SqlMonitor(connection, provider).variables();
       var name = "max_connections";
       var found = variables.stream()
@@ -41,7 +42,7 @@ class MonitorStateServerTest {
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void theStatusCountsWhatTheServerDid(Provider provider) throws Exception {
     var server = TestServer.of(provider);
-    try (var connection = MonitorServerTest.open(server)) {
+    try (var connection = server.open()) {
       var status = new SqlMonitor(connection, provider).status();
       var name = provider == Provider.POSTGRESQL ? "commits" : "Questions";
       var found = status.stream()
@@ -58,8 +59,8 @@ class MonitorStateServerTest {
       throws Exception {
     var server = TestServer.of(provider);
     try (var monitor = privileged(server);
-        var holder = MonitorServerTest.open(server);
-        var waiter = MonitorServerTest.open(server)) {
+        var holder = server.open();
+        var waiter = server.open()) {
       holder.setAutoCommit(false);
       var update = "UPDATE customer SET name = name WHERE id = 1";
       try (var statement = holder.createStatement()) {
@@ -75,12 +76,7 @@ class MonitorStateServerTest {
       try {
         var holding = String.valueOf(MonitorServerTest.id(holder, provider));
         var reader = new SqlMonitor(monitor, provider);
-        long until = System.nanoTime() + TIMEOUT.toNanos();
-        List<Block> blocks;
-        do {
-          Thread.sleep(50);
-          blocks = reader.locks().orElseThrow();
-        } while (blocks.isEmpty() && System.nanoTime() < until);
+        var blocks = awaitBlocks(reader);
         assertEquals(1, blocks.size(), blocks.toString());
         var block = blocks.getFirst();
         assertEquals(holding, block.blocking());
@@ -100,7 +96,7 @@ class MonitorStateServerTest {
   void postgreSqlTellsAnOrdinaryRoleWhoBlocksWhomAmongOtherRoles() throws Exception {
     var provider = Provider.POSTGRESQL;
     var server = TestServer.of(provider);
-    try (var admin = MonitorServerTest.open(server);
+    try (var admin = server.open();
         var statement = admin.createStatement()) {
       for (var role : List.of("lock_holder", "lock_waiter", "lock_reader")) {
         statement.execute("DO $$ BEGIN CREATE ROLE " + role + " LOGIN PASSWORD 'Pw-" + role
@@ -129,12 +125,7 @@ class MonitorStateServerTest {
       });
       try {
         var monitor = new SqlMonitor(reader, provider);
-        long until = System.nanoTime() + TIMEOUT.toNanos();
-        List<Block> blocks;
-        do {
-          Thread.sleep(50);
-          blocks = monitor.locks().orElseThrow();
-        } while (blocks.isEmpty() && System.nanoTime() < until);
+        var blocks = awaitBlocks(monitor);
         assertEquals(1, blocks.size(), blocks.toString());
         assertEquals(holding, blocks.getFirst().blocking());
         assertEquals(waits, blocks.getFirst().waiting());
@@ -143,6 +134,14 @@ class MonitorStateServerTest {
         waiting.get(TIMEOUT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
       }
     }
+  }
+
+  private static List<Block> awaitBlocks(Monitor monitor) throws Exception {
+    return Await.until(
+        TIMEOUT,
+        "a blocked session",
+        () -> monitor.locks().orElseThrow(),
+        blocks -> !blocks.isEmpty());
   }
 
   private static Connection as(TestServer server, String role) throws Exception {
@@ -173,7 +172,7 @@ class MonitorStateServerTest {
   // performance_schema, which the server's root has.
   private static Connection privileged(TestServer server) throws Exception {
     if (server.provider() == Provider.POSTGRESQL) {
-      return MonitorServerTest.open(server);
+      return server.open();
     }
     return Connector.open(
             server.profile().withUser("root"),

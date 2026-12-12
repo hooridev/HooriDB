@@ -462,7 +462,7 @@ class CatalogServerTest {
             CatalogException.class, () -> Catalog.query(connection, provider, sleep, rows -> null));
         interrupted[0] = Thread.currentThread().isInterrupted();
       });
-      awaitRunning(server, sleep);
+      server.awaitRunning(sleep);
       var started = System.nanoTime();
       caller.interrupt();
       caller.join(Catalog.GRACE.plusSeconds(1));
@@ -1414,28 +1414,6 @@ class CatalogServerTest {
       rows.next();
       return rows.getInt(1);
     }
-  }
-
-  // Until the server runs the statement, so that the interrupt finds it there.
-  private static void awaitRunning(TestServer server, String sql) throws Exception {
-    var query = server.provider() == Provider.POSTGRESQL
-        ? "SELECT count(*) FROM pg_stat_activity WHERE query = ? AND state = 'active'"
-        : "SELECT count(*) FROM information_schema.processlist WHERE info = ?";
-    try (var connection = open(server, TestServer.DATABASE);
-        var statement = connection.prepareStatement(query)) {
-      statement.setString(1, sql);
-      var deadline = System.nanoTime() + TIMEOUT.toNanos();
-      while (System.nanoTime() < deadline) {
-        try (var rows = statement.executeQuery()) {
-          rows.next();
-          if (rows.getInt(1) > 0) {
-            return;
-          }
-        }
-        Thread.sleep(20);
-      }
-    }
-    throw new AssertionError("The statement did not start: " + sql);
   }
 
   static CatalogException assertFailure(Failure failure, Executable executable) {

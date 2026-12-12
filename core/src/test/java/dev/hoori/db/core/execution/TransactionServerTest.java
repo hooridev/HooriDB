@@ -1,8 +1,8 @@
 package dev.hoori.db.core.execution;
 
+import static dev.hoori.db.core.TestServer.open;
 import static dev.hoori.db.core.execution.ExecutionServerTest.execute;
 import static dev.hoori.db.core.execution.ExecutionServerTest.failure;
-import static dev.hoori.db.core.execution.ExecutionServerTest.open;
 import static dev.hoori.db.core.execution.ExecutionServerTest.selectLong;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;

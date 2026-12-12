@@ -3,6 +3,7 @@ package dev.hoori.db.core.execution;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connection.Provider;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,7 +20,7 @@ class MillionRowsServerTest {
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void aMillionRowsKeepMemoryFlat(Provider provider) throws Exception {
-    try (var connection = ExecutionServerTest.open(provider);
+    try (var connection = TestServer.open(provider);
         var execution =
             new Execution(connection, provider, ExecutionServerTest.million(provider))) {
       var started = System.nanoTime();

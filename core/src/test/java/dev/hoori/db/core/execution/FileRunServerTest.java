@@ -1,10 +1,10 @@
 package dev.hoori.db.core.execution;
 
+import static dev.hoori.db.core.TestServer.open;
 import static dev.hoori.db.core.connection.Provider.MARIADB;
 import static dev.hoori.db.core.connection.Provider.MYSQL;
 import static dev.hoori.db.core.connection.Provider.POSTGRESQL;
 import static dev.hoori.db.core.execution.ExecutionServerTest.execute;
-import static dev.hoori.db.core.execution.ExecutionServerTest.open;
 import static dev.hoori.db.core.execution.ExecutionServerTest.selectLong;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

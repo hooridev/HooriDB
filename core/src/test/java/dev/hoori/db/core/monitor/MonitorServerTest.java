@@ -6,17 +6,18 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.hoori.db.core.Await;
 import dev.hoori.db.core.TestServer;
-import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import java.sql.Connection;
 import java.time.Duration;
-import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -31,8 +32,8 @@ class MonitorServerTest {
   void theSessionsHoldTheMonitorsOwnAndAnotherWithWhatItRuns(Provider provider) throws Exception {
     var server = TestServer.of(provider);
     var mark = "m" + UUID.randomUUID().toString().replace("-", "");
-    try (var monitor = open(server);
-        var other = open(server)) {
+    try (var monitor = server.open();
+        var other = server.open()) {
       var sleeping = sleep(other, provider, mark, 30);
       try {
         var sessions = new SqlMonitor(monitor, provider).sessions();
@@ -71,8 +72,8 @@ class MonitorServerTest {
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void anIdleSessionRunsNothingToCancel(Provider provider) throws Exception {
     var server = TestServer.of(provider);
-    try (var monitor = open(server);
-        var idle = open(server)) {
+    try (var monitor = server.open();
+        var idle = server.open()) {
       long id = id(idle, provider);
       var sessions = new SqlMonitor(monitor, provider).sessions();
       var found = sessions.stream()
@@ -90,8 +91,8 @@ class MonitorServerTest {
   void aCancelStopsTheStatementAndLeavesTheSession(Provider provider) throws Exception {
     var server = TestServer.of(provider);
     var mark = "m" + UUID.randomUUID().toString().replace("-", "");
-    try (var connection = open(server);
-        var other = open(server)) {
+    try (var connection = server.open();
+        var other = server.open()) {
       var monitor = new SqlMonitor(connection, provider);
       var sleeping = sleep(other, provider, mark, 30);
       try {
@@ -111,18 +112,18 @@ class MonitorServerTest {
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void anEndClosesTheSessionAndOneThatIsGoneIsNotFound(Provider provider) throws Exception {
     var server = TestServer.of(provider);
-    try (var connection = open(server);
-        var other = open(server)) {
+    try (var connection = server.open();
+        var other = server.open()) {
       var monitor = new SqlMonitor(connection, provider);
       var id = String.valueOf(id(other, provider));
       var found =
           monitor.sessions().stream().filter(s -> s.id().equals(id)).findFirst().orElseThrow();
       assertTrue(monitor.end(found));
-      long until = System.nanoTime() + TIMEOUT.toNanos();
-      while (monitor.sessions().stream().anyMatch(s -> s.id().equals(id))) {
-        assertTrue(System.nanoTime() < until, "Session " + id + " did not end");
-        Thread.sleep(50);
-      }
+      Await.until(
+          TIMEOUT,
+          "session " + id + " to end",
+          monitor::sessions,
+          sessions -> sessions.stream().noneMatch(s -> s.id().equals(id)));
       assertFalse(monitor.end(found));
       assertThrows(QueryException.class, () -> id(other, provider));
     }
@@ -138,8 +139,8 @@ class MonitorServerTest {
     var provider = Provider.POSTGRESQL;
     var server = TestServer.of(provider);
     var mark = "m" + UUID.randomUUID().toString().replace("-", "");
-    try (var connection = open(server);
-        var other = open(server)) {
+    try (var connection = server.open();
+        var other = server.open()) {
       var monitor = new SqlMonitor(connection, provider);
       var sleeping = sleep(other, provider, mark, 30);
       try {
@@ -180,8 +181,8 @@ class MonitorServerTest {
     var provider = Provider.POSTGRESQL;
     var server = TestServer.of(provider);
     var mark = "m" + UUID.randomUUID().toString().replace("-", "");
-    try (var connection = open(server);
-        var other = open(server)) {
+    try (var connection = server.open();
+        var other = server.open()) {
       var monitor = new SqlMonitor(connection, provider);
       var sleeping = running(
           other, provider, "SELECT pg_sleep(30)::text AS " + mark + ", '" + "x".repeat(2000) + "'");
@@ -205,15 +206,7 @@ class MonitorServerTest {
    * start for the run, past its Parse and Bind.
    */
   private static ServerSession settled(Monitor monitor, String mark) throws Exception {
-    long until = System.nanoTime() + TIMEOUT.toNanos();
-    var found = waitFor(monitor, mark);
-    while (!found.waiting().equals("Timeout: PgSleep")) {
-      if (System.nanoTime() > until) {
-        throw new AssertionError("Not asleep: " + found);
-      }
-      found = waitFor(monitor, mark);
-    }
-    return found;
+    return waitFor(monitor, mark, s -> s.waiting().equals("Timeout: PgSleep"));
   }
 
   private static ServerSession with(
@@ -239,7 +232,7 @@ class MonitorServerTest {
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void theOwnSessionIsNeitherCancelledNorEnded(Provider provider) throws Exception {
     var server = TestServer.of(provider);
-    try (var connection = open(server)) {
+    try (var connection = server.open()) {
       var monitor = new SqlMonitor(connection, provider);
       var own =
           monitor.sessions().stream().filter(ServerSession::own).findFirst().orElseThrow();
@@ -250,19 +243,20 @@ class MonitorServerTest {
 
   /** The session whose statement holds the mark, read again until it shows. */
   static ServerSession waitFor(Monitor monitor, String mark) throws Exception {
-    long until = System.nanoTime() + TIMEOUT.toNanos();
-    while (true) {
-      List<ServerSession> sessions = monitor.sessions();
-      for (var s : sessions) {
-        if (!s.own() && s.statement().contains(mark) && s.cancellable()) {
-          return s;
-        }
-      }
-      if (System.nanoTime() > until) {
-        throw new AssertionError("No session runs " + mark + ": " + sessions);
-      }
-      Thread.sleep(50);
-    }
+    return waitFor(monitor, mark, _ -> true);
+  }
+
+  private static ServerSession waitFor(Monitor monitor, String mark, Predicate<ServerSession> ready)
+      throws Exception {
+    return Await.until(
+            TIMEOUT,
+            "a cancellable statement containing " + mark,
+            () -> monitor.sessions().stream()
+                .filter(s -> !s.own() && s.statement().contains(mark) && s.cancellable())
+                .filter(ready)
+                .findFirst(),
+            Optional::isPresent)
+        .orElseThrow();
   }
 
   /**
@@ -310,10 +304,5 @@ class MonitorServerTest {
       rows.next();
       return rows.getLong(1);
     });
-  }
-
-  static Connection open(TestServer server) throws Exception {
-    return Connector.open(server.profile(), TestServer.password(), server.driver(), TIMEOUT)
-        .connection();
   }
 }

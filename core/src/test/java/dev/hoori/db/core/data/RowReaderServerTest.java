@@ -1,5 +1,6 @@
 package dev.hoori.db.core.data;
 
+import static dev.hoori.db.core.TestServer.open;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
@@ -8,13 +9,11 @@ import dev.hoori.db.core.catalog.Catalog;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
-import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.execution.Result;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -293,13 +292,6 @@ class RowReaderServerTest {
   private static String bytes(Provider provider, int times) {
     var hex = HexFormat.of().formatHex(new byte[] {7}).repeat(times);
     return provider == Provider.POSTGRESQL ? "'\\x" + hex + "'::bytea" : "x'" + hex + "'";
-  }
-
-  private static Connection open(Provider provider) throws Exception {
-    var server = TestServer.of(provider);
-    return Connector.open(
-            server.profile(), TestServer.password(), server.driver(), Duration.ofSeconds(10))
-        .connection();
   }
 
   private static void execute(Connection connection, String... statements) throws SQLException {

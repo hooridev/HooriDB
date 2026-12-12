@@ -110,22 +110,11 @@ S1845 core/src/main/java/dev/hoori/db/core/sql/Statements.java#Statements.Head r
 S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier repeated/REPEATED
 S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier shown/SHOWN
 S1845 core/src/main/java/dev/hoori/db/core/types/PostgreSqlTypes.java#PostgreSqlTypes defined/DEFINED
-S2925 core/src/test/java/dev/hoori/db/core/catalog/CatalogServerTest.java#CatalogServerTest.awaitRunning
 S2925 core/src/test/java/dev/hoori/db/core/connect/Attempt.java#Attempt.workersEnd
 S2925 core/src/test/java/dev/hoori/db/core/connect/ConnectorServerTest.java#ConnectorServerTest.anAbandonedAttemptEndsInEveryPhase
 S2925 core/src/test/java/dev/hoori/db/core/connect/ConnectorServerTest.java#ConnectorServerTest.otherSessions
 S2925 core/src/test/java/dev/hoori/db/core/connect/ConnectorTest.java#ConnectorTest.aCancelEndsTheDriverWhileItStillOpensTheSocket
 S2925 core/src/test/java/dev/hoori/db/core/connect/Gate.java#Gate.trickle
-S2925 core/src/test/java/dev/hoori/db/core/data/RowsServerTest.java#RowsServerTest.awaitRunning
-S2925 core/src/test/java/dev/hoori/db/core/execution/AbandonedServerTest.java#AbandonedServerTest.aSessionTheServerEndedHasNoKnownTransaction
-S2925 core/src/test/java/dev/hoori/db/core/execution/AbandonedServerTest.java#AbandonedServerTest.aStreamTheServerGaveUpIsALostConnection
-S2925 core/src/test/java/dev/hoori/db/core/execution/ExecutionServerTest.java#ExecutionServerTest.awaitRunning
-S2925 core/src/test/java/dev/hoori/db/core/execution/ExecutionServerTest.java#ExecutionServerTest.interrupted
-S2925 core/src/test/java/dev/hoori/db/core/execution/PlanServerTest.java#PlanServerTest.anInterruptLeavesNothingOpen
-S2925 core/src/test/java/dev/hoori/db/core/monitor/MonitorServerTest.java#MonitorServerTest.anEndClosesTheSessionAndOneThatIsGoneIsNotFound
-S2925 core/src/test/java/dev/hoori/db/core/monitor/MonitorServerTest.java#MonitorServerTest.waitFor
-S2925 core/src/test/java/dev/hoori/db/core/monitor/MonitorStateServerTest.java#MonitorStateServerTest.aSessionThatWaitsForARowLockShowsBesideTheOneThatHoldsIt
-S2925 core/src/test/java/dev/hoori/db/core/monitor/MonitorStateServerTest.java#MonitorStateServerTest.postgreSqlTellsAnOrdinaryRoleWhoBlocksWhomAmongOtherRoles
 S2925 core/src/test/java/dev/hoori/db/core/query/QueryServerTest.java#QueryServerTest.interrupted
 S2925 core/src/test/java/dev/hoori/db/core/query/QueryTest.java#QueryTest.sleep
 S2925 core/src/test/java/dev/hoori/db/core/query/Relay.java#Relay.copy

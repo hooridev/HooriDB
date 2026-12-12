@@ -41,13 +41,13 @@ class ReadOnlyServerTest {
 
   // A table of its own, empty, made on a connection that writes.
   private static void table(Provider provider, String name) throws Exception {
-    try (var writer = ExecutionServerTest.open(provider)) {
+    try (var writer = TestServer.open(provider)) {
       execute(writer, "DROP TABLE IF EXISTS " + name, "CREATE TABLE " + name + " (id integer)");
     }
   }
 
   private static long rows(Provider provider, String table) throws Exception {
-    try (var writer = ExecutionServerTest.open(provider)) {
+    try (var writer = TestServer.open(provider)) {
       return selectLong(writer, "SELECT count(*) FROM " + table);
     }
   }
