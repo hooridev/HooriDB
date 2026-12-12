@@ -6,7 +6,6 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.log.Purpose;
 import java.sql.Connection;
 import java.sql.ResultSetMetaData;
-import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -40,26 +39,8 @@ abstract class EmbeddedRows extends RowsDialect {
   }
 
   @Override
-  boolean witness() {
-    return true;
-  }
-
-  @Override
-  List<Field> witnessed(
-      List<Column> columns, List<Rows.Read> reads, ResultSetMetaData metadata, int selected)
-      throws SQLException {
-    return sameColumns(columns, metadata, selected)
-        ? reads.stream().map(Rows.Read::field).toList()
-        : null;
-  }
-
-  private static boolean sameColumns(List<Column> columns, ResultSetMetaData metadata, int selected)
-      throws SQLException {
-    if (metadata.getColumnCount() != selected + columns.size()) return false;
-    for (int i = 0; i < columns.size(); i++) {
-      if (!columns.get(i).name().equals(metadata.getColumnLabel(selected + i + 1))) return false;
-    }
-    return true;
+  String compare(String column, Field field, String operator, Object value) {
+    return compareLiteral(column, operator, value);
   }
 
   @Override

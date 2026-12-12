@@ -360,7 +360,8 @@ class RowsServerTest {
             var filter = new Rows.Filter(where, "");
             assertEquals(
                 1,
-                Rows.read(connection, provider, table, columns, 0, 10, filter, false)
+                Rows.read(
+                        connection, provider, table, columns, new Rows.Range(0, 10), filter, false)
                     .rows()
                     .size(),
                 label);
@@ -945,7 +946,8 @@ class RowsServerTest {
             new ColumnFilter.Regex("^caf"))) {
           var where = Rows.where(provider, List.of(new ColumnFilter(loose, spec)), zone);
           var filter = new Rows.Filter(where, "");
-          kept.add(ids(Rows.read(connection, provider, table, columns, 0, 10, filter, true)));
+          kept.add(ids(Rows.read(
+              connection, provider, table, columns, new Rows.Range(0, 10), filter, true)));
         }
         assertEquals(
             List.of(

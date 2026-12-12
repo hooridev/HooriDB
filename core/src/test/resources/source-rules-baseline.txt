@@ -2,20 +2,6 @@
 S1117 core/src/main/java/dev/hoori/db/core/data/Changes.java#Changes.sql table
 S1168 core/src/main/java/dev/hoori/db/core/connection/JsonFile.java#JsonFile.read
 S1168 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.path
-S1168 core/src/main/java/dev/hoori/db/core/data/Editable.java#Editable.columns
-S1168 core/src/main/java/dev/hoori/db/core/data/Editable.java#Editable.kinds
-S1168 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java#MySqlFamilyRows.witnessed
-S1168 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java#MySqlFamilyRows.witnessed
-S1192 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java "CAST("
-S1192 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java "LOWER("
-S1192 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java "tinyint(1)"
-S1192 core/src/main/java/dev/hoori/db/core/data/PostgreSqlRows.java "pg_catalog.octet_length("
-S1192 core/src/main/java/dev/hoori/db/core/data/PostgreSqlRows.java "pg_catalog.substr("
-S1192 core/src/main/java/dev/hoori/db/core/data/Rows.java ") AS "
-S1192 core/src/main/java/dev/hoori/db/core/data/Rows.java " FROM "
-S1192 core/src/main/java/dev/hoori/db/core/data/Rows.java "provider"
-S1192 core/src/main/java/dev/hoori/db/core/data/Rows.java "SELECT "
-S1192 core/src/main/java/dev/hoori/db/core/data/Rows.java "WHERE"
 S1192 core/src/main/java/dev/hoori/db/core/dialect/MySqlFamily.java "No schemas"
 S1192 core/src/main/java/dev/hoori/db/core/dialect/PostgreSql.java "postgresql"
 S1192 core/src/main/java/dev/hoori/db/core/mcp/McpProtocol.java "Argument '"
@@ -36,8 +22,6 @@ S1845 core/src/main/java/dev/hoori/db/core/connection/WorkspaceStore.java#Worksp
 S1845 core/src/main/java/dev/hoori/db/core/connection/WorkspaceStore.java#WorkspaceStore entries/ENTRIES
 S1845 core/src/main/java/dev/hoori/db/core/connection/WorkspaceStore.java#WorkspaceStore id/ID
 S1845 core/src/main/java/dev/hoori/db/core/connection/WorkspaceStore.java#WorkspaceStore pins/PINS
-S1845 core/src/main/java/dev/hoori/db/core/data/PostgreSqlRows.java#PostgreSqlRows text/TEXT
-S1845 core/src/main/java/dev/hoori/db/core/data/Rows.java#Rows time/TIME
 S1845 core/src/main/java/dev/hoori/db/core/definition/ViewDialect.java#ViewDialect bare/BARE
 S1845 core/src/main/java/dev/hoori/db/core/dialect/ErrorDialect.java#ErrorDialect.Condition.States any/ANY
 S1845 core/src/main/java/dev/hoori/db/core/dialect/MariaDb.java#MariaDb.Connect tls/TLS
@@ -55,13 +39,8 @@ S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads select/SELECT
 S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier repeated/REPEATED
 S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier shown/SHOWN
 S1845 core/src/main/java/dev/hoori/db/core/types/PostgreSqlTypes.java#PostgreSqlTypes defined/DEFINED
-S3776 core/src/main/java/dev/hoori/db/core/data/Editable.java#Editable.of
 S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.all
 S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.oneByOne
-S3776 core/src/main/java/dev/hoori/db/core/data/PostgreSqlRows.java#PostgreSqlRows.describe
-S3776 core/src/main/java/dev/hoori/db/core/data/Rows.java#Rows.each
-S3776 core/src/main/java/dev/hoori/db/core/data/Rows.java#Rows.read
-S3776 core/src/main/java/dev/hoori/db/core/data/Rows.java#Rows.render
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPassword
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.masked
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.namesPassword
@@ -74,15 +53,6 @@ S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.r
 S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.rename
 S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.rename
 S7467 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Progress.NONE
-S7467 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java#MySqlFamilyRows.changeable
-S7467 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java#MySqlFamilyRows.estimate
-S7467 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java#MySqlFamilyRows.shifted
-S7467 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java#MySqlFamilyRows.transactional
-S7467 core/src/main/java/dev/hoori/db/core/data/PostgreSqlRows.java#PostgreSqlRows.changeable
-S7467 core/src/main/java/dev/hoori/db/core/data/PostgreSqlRows.java#PostgreSqlRows.children
-S7467 core/src/main/java/dev/hoori/db/core/data/PostgreSqlRows.java#PostgreSqlRows.describe
-S7467 core/src/main/java/dev/hoori/db/core/data/PostgreSqlRows.java#PostgreSqlRows.estimate
-S7467 core/src/main/java/dev/hoori/db/core/data/Rows.java#Rows.count
 S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.Created.of
 S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.exists
 S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.exists

@@ -44,21 +44,24 @@ class RowsFilterServerTest {
       var whereOnly = new Rows.Filter("id > 10 AND id <= 30", "");
       assertEquals(20, Rows.count(connection, provider, reading, whereOnly, false));
       assertTrue(Rows.estimate(connection, provider, reading, whereOnly, false).isPresent());
-      var page = Rows.read(connection, provider, reading, columns, 0, 10, whereOnly, false);
+      var page = Rows.read(
+          connection, provider, reading, columns, new Rows.Range(0, 10), whereOnly, false);
       assertEquals(List.of(11L, 12L, 13L, 14L, 15L, 16L, 17L, 18L, 19L, 20L), ids(page));
 
       // ORDER BY only: user order first.
       var orderOnly = new Rows.Filter("", "id DESC");
       assertEquals(5000, Rows.count(connection, provider, reading, orderOnly, false));
-      var top = Rows.read(connection, provider, reading, columns, 0, 5, orderOnly, false);
+      var top =
+          Rows.read(connection, provider, reading, columns, new Rows.Range(0, 5), orderOnly, false);
       assertEquals(List.of(5000L, 4999L, 4998L, 4997L, 4996L), ids(top));
 
       // Both WHERE and ORDER BY with ties in the user order, plus trailing -- comments.
       var ties = new Rows.Filter(
           "id <= 15 AND amount IS NOT NULL -- drop id 10", "MOD(id, 3) DESC -- tie-break by id");
       assertEquals(14, Rows.count(connection, provider, reading, ties, false));
-      var all =
-          Rows.read(connection, provider, reading, columns, 0, 20, ties, false).rows();
+      var all = Rows.read(
+              connection, provider, reading, columns, new Rows.Range(0, 20), ties, false)
+          .rows();
       assertEquals(14, all.size());
       // MOD(id, 3) = 2: 2, 5, 8, 11, 14; = 1: 1, 4, 7, 13 (10 dropped); = 0: 3, 6, 9, 12, 15.
       assertEquals(
@@ -66,7 +69,8 @@ class RowsFilterServerTest {
           all.stream().map(List::getFirst).toList());
       var paged = new ArrayList<List<Object>>();
       for (var from = 0; from < all.size(); from += 4) {
-        paged.addAll(Rows.read(connection, provider, reading, columns, from, from + 4, ties, false)
+        paged.addAll(Rows.read(
+                connection, provider, reading, columns, new Rows.Range(from, from + 4), ties, false)
             .rows());
       }
       assertEquals(all, paged);
@@ -79,8 +83,7 @@ class RowsFilterServerTest {
               provider,
               reading,
               columns,
-              0,
-              10,
+              new Rows.Range(0, 10),
               new Rows.Filter("no_such_col = 1", ""),
               false));
 
@@ -89,7 +92,7 @@ class RowsFilterServerTest {
       assertEquals(5, Rows.count(connection, provider, reading, aliased, false));
       assertEquals(
           5,
-          Rows.read(connection, provider, reading, columns, 0, 10, aliased, false)
+          Rows.read(connection, provider, reading, columns, new Rows.Range(0, 10), aliased, false)
               .rows()
               .size());
     }
@@ -110,7 +113,8 @@ class RowsFilterServerTest {
         var filter = new Rows.Filter("id = 1", "");
         assertFailure(
             Failure.COLUMNS_CHANGED,
-            () -> Rows.read(connection, provider, table, columns, 0, 10, filter, false));
+            () -> Rows.read(
+                connection, provider, table, columns, new Rows.Range(0, 10), filter, false));
       } finally {
         execute(connection, "DROP TABLE f_lost");
       }
@@ -149,8 +153,7 @@ class RowsFilterServerTest {
                       provider,
                       table,
                       columns,
-                      0,
-                      10,
+                      new Rows.Range(0, 10),
                       new Rows.Filter("id = 1", ""),
                       false));
               return null;
@@ -184,8 +187,7 @@ class RowsFilterServerTest {
                 provider,
                 table,
                 columns,
-                0,
-                10,
+                new Rows.Range(0, 10),
                 new Rows.Filter("", "octet_length"),
                 false)));
         assertEquals(
@@ -195,8 +197,7 @@ class RowsFilterServerTest {
                 provider,
                 table,
                 columns,
-                0,
-                10,
+                new Rows.Range(0, 10),
                 new Rows.Filter("", "timezone"),
                 false)));
       } finally {
@@ -257,7 +258,8 @@ class RowsFilterServerTest {
             new Rows.Filter("", "grp ASC, __hoori_order DESC"),
             new Rows.Filter("grp = 2", "__hoori_order ASC"),
             new Rows.Filter("id < 0", "__hoori_order DESC"))) {
-          var page = Rows.read(connection, provider, table, columns, 0, 10, filter, false);
+          var page =
+              Rows.read(connection, provider, table, columns, new Rows.Range(0, 10), filter, false);
           assertEquals(Kind.JSON, page.fields().get(1).kind(), filter.toString());
         }
         var ordered = Rows.read(
@@ -265,8 +267,7 @@ class RowsFilterServerTest {
             provider,
             table,
             columns,
-            0,
-            10,
+            new Rows.Range(0, 10),
             new Rows.Filter("grp = 2", "__hoori_order ASC"),
             false);
         assertEquals(List.of(3L, 1L), ids(ordered));
@@ -290,16 +291,23 @@ class RowsFilterServerTest {
         var loose = table(provider, "loose_f", Table.Kind.TABLE);
         var columns = columns(connection, provider, loose);
         var filter = new Rows.Filter("grp >= 1", "grp DESC");
-        var all = Rows.read(connection, provider, loose, columns, 0, 10, filter, false)
+        var all = Rows.read(
+                connection, provider, loose, columns, new Rows.Range(0, 10), filter, false)
             .rows();
         assertEquals(6, all.size());
         assertEquals(
             List.of(2L, 2L, 2L, 1L, 1L, 1L), all.stream().map(List::getFirst).toList());
         var paged = new ArrayList<List<Object>>();
         for (var from = 0; from < all.size(); from += 2) {
-          paged.addAll(
-              Rows.read(connection, provider, loose, columns, from, from + 2, filter, false)
-                  .rows());
+          paged.addAll(Rows.read(
+                  connection,
+                  provider,
+                  loose,
+                  columns,
+                  new Rows.Range(from, from + 2),
+                  filter,
+                  false)
+              .rows());
         }
         assertEquals(all, paged);
       } finally {
@@ -322,15 +330,22 @@ class RowsFilterServerTest {
         var parent = table(provider, "f_parent", Table.Kind.TABLE);
         var columns = columns(connection, provider, parent);
         var filter = new Rows.Filter("id >= 2", "id DESC");
-        var all = Rows.read(connection, provider, parent, columns, 0, 10, filter, false)
+        var all = Rows.read(
+                connection, provider, parent, columns, new Rows.Range(0, 10), filter, false)
             .rows();
         assertEquals(4, all.size());
         assertEquals(List.of(3L, 3L, 2L, 2L), all.stream().map(List::getFirst).toList());
         var paged = new ArrayList<List<Object>>();
         for (var from = 0; from < all.size(); from += 2) {
-          paged.addAll(
-              Rows.read(connection, provider, parent, columns, from, from + 2, filter, false)
-                  .rows());
+          paged.addAll(Rows.read(
+                  connection,
+                  provider,
+                  parent,
+                  columns,
+                  new Rows.Range(from, from + 2),
+                  filter,
+                  false)
+              .rows());
         }
         assertEquals(all, paged);
       } finally {
@@ -360,7 +375,8 @@ class RowsFilterServerTest {
         Journal.recording(sent::add, () -> {
           assertFailure(
               Failure.CLAUSE_REFUSED,
-              () -> Rows.read(connection, provider, reading, columns, 0, 10, filter, false));
+              () -> Rows.read(
+                  connection, provider, reading, columns, new Rows.Range(0, 10), filter, false));
           assertFailure(
               Failure.CLAUSE_REFUSED,
               () -> Rows.count(connection, provider, reading, filter, false));
@@ -391,7 +407,8 @@ class RowsFilterServerTest {
       Journal.recording(sent::add, () -> {
         assertFailure(
             Failure.CLAUSE_REFUSED,
-            () -> Rows.read(connection, provider, reading, columns, 0, 10, filter, true));
+            () -> Rows.read(
+                connection, provider, reading, columns, new Rows.Range(0, 10), filter, true));
         assertFailure(
             Failure.CLAUSE_REFUSED, () -> Rows.count(connection, provider, reading, filter, true));
         assertFailure(
@@ -405,7 +422,7 @@ class RowsFilterServerTest {
       var ok = new Rows.Filter("id <= 3", "id DESC");
       assertEquals(
           List.of(3L, 2L, 1L),
-          ids(Rows.read(connection, provider, reading, columns, 0, 10, ok, true)));
+          ids(Rows.read(connection, provider, reading, columns, new Rows.Range(0, 10), ok, true)));
       assertEquals(3, Rows.count(connection, provider, reading, ok, true));
     }
   }
@@ -419,7 +436,14 @@ class RowsFilterServerTest {
       var sent = new CopyOnWriteArrayList<Sent>();
       Journal.recording(
           sent::add,
-          () -> Rows.read(connection, provider, reading, columns, 0, 10, Rows.Filter.NONE, false));
+          () -> Rows.read(
+              connection,
+              provider,
+              reading,
+              columns,
+              new Rows.Range(0, 10),
+              Rows.Filter.NONE,
+              false));
       var sql = sent.getLast().text();
       assertFalse(sql.contains("WHERE"), sql);
       assertFalse(sql.contains("ROW_NUMBER"), sql);

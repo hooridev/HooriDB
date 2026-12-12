@@ -1283,7 +1283,8 @@ interface Servers {
     public Page read(Table table, List<Column> columns, long from, long to, Rows.Filter filter)
         throws QueryException {
       usable();
-      return Rows.read(connection, provider, table, columns, from, to, filter, readOnly);
+      return Rows.read(
+          connection, provider, table, columns, new Rows.Range(from, to), filter, readOnly);
     }
 
     @Override

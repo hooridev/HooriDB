@@ -14,7 +14,6 @@ import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.Clauses;
 import java.io.IOException;
-import java.io.Serial;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.Connection;
@@ -31,14 +30,9 @@ import java.time.OffsetTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeFormatterBuilder;
-import java.time.format.DateTimeParseException;
-import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -99,38 +93,15 @@ public final class Rows {
       "(\\d{4,7})-(\\d\\d)-(\\d\\d)(?: (\\d\\d):(\\d\\d):(\\d\\d)(?:\\.(\\d{1,9}))?)?"
           + "([+-]\\d\\d(?::\\d\\d){0,2})?( BC)?");
   // PostgreSQL writes an offset in hours, then minutes and seconds where they are not 0.
-  private static final Pattern TIME =
+  private static final Pattern TIME_PATTERN =
       Pattern.compile("(\\d\\d):(\\d\\d):(\\d\\d)(?:\\.(\\d{1,9}))?([+-]\\d\\d(?::\\d\\d){0,2})?");
-  // The rows of a plan's node, "rows=900" in PostgreSQL's and "rows=238e+6" in MySQL's tree.
   private static final DateTimeFormatter OFFSET = DateTimeFormatter.ofPattern("xxxxx");
-  private static final DateTimeFormatter ANY_OFFSET_TIME = new DateTimeFormatterBuilder()
-      .append(DateTimeFormatter.ISO_LOCAL_TIME)
-      .parseLenient()
-      .appendOffset("+HH:MM:ss", "Z")
-      .toFormatter(Locale.ROOT)
-      .withResolverStyle(ResolverStyle.STRICT);
-  private static final DateTimeFormatter ANY_OFFSET_DATE_TIME = new DateTimeFormatterBuilder()
-      .append(DateTimeFormatter.ISO_LOCAL_DATE)
-      .appendLiteral('T')
-      .append(DateTimeFormatter.ISO_LOCAL_TIME)
-      .parseLenient()
-      .appendOffset("+HH:MM:ss", "Z")
-      .toFormatter(Locale.ROOT)
-      .withResolverStyle(ResolverStyle.STRICT);
-  private static final String AND = " AND ";
-  private static final String OR = " OR ";
-  private static final Pattern FILTER_INTEGER = Pattern.compile("[+-]?\\d+");
-  private static final Pattern FILTER_DECIMAL =
-      Pattern.compile("[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?");
+  // The rows of a plan's node, "rows=900" in PostgreSQL's and "rows=238e+6" in MySQL's tree.
   private static final Pattern PLAN_ROWS =
       Pattern.compile("[( ]rows=(\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?)[ )]");
 
-  // The alias of the table in every statement that reads its rows, and of the table joined to it
-  // whose columns say what the table's are now.
   /** The alias by which a read names the table, which the clauses of a {@link Filter} may use. */
   public static final String ALIAS = "r";
-
-  private static final String WITNESS = "w";
 
   private Rows() {}
 
@@ -281,11 +252,24 @@ public final class Rows {
         provider,
         Purpose.ROWS,
         sql,
-        n -> Outcome.rows(1),
+        _ -> Outcome.rows(1),
         () -> Query.query(connection, provider, sql, rows -> {
           rows.next();
           return rows.getLong(1);
         }));
+  }
+
+  /** A zero-based page interval. The end is exclusive and an empty interval reads metadata only. */
+  public record Range(long from, long to) {
+    public Range {
+      if (from < 0 || to < from) {
+        throw new IllegalArgumentException("Rows from " + from + " to " + to);
+      }
+    }
+
+    long size() {
+      return to - from;
+    }
   }
 
   /**
@@ -321,7 +305,7 @@ public final class Rows {
       long from,
       long to)
       throws QueryException {
-    return read(connection, provider, table, columns, from, to, Filter.NONE, false);
+    return read(connection, provider, table, columns, new Range(from, to), Filter.NONE, false);
   }
 
   /**
@@ -339,63 +323,26 @@ public final class Rows {
       Provider provider,
       Table table,
       List<Column> columns,
-      long from,
-      long to,
+      Range range,
       Filter filter,
       boolean readOnly)
       throws QueryException {
-    if (from < 0 || to < from) {
-      throw new IllegalArgumentException("Rows from " + from + " to " + to);
-    }
+    Objects.requireNonNull(range, "range");
     requireColumnsOf(table, columns);
     check(provider, filter, readOnly);
     requireConnectedTo(connection, provider, table);
     var dialect = provider.dialect().rows();
     var described = dialect.describe(connection, provider, table, columns, false);
-    var reads = described.reads();
-    var key = columns.stream().anyMatch(column -> column.keyPosition() > 0);
-    var places = dialect.places(table);
-    // The table of a primary key and the places of its rows, where children inherit from it,
-    // which may repeat its keys: elsewhere they would slow a page far into the table by half.
-    var children =
-        !places.isEmpty() && key && dialect.children(connection, provider, described.table());
-    var witness = dialect.witness();
-    var selected = reads.stream().flatMap(r -> r.sql().stream()).toList();
-    var named = orderColumn(columns);
-    var expressions = new ArrayList<String>();
-    for (var i = 0; i < selected.size(); i++) {
-      // A bare name in a user order beside the select list names one of its outputs first: those
-      // of expressions, as substr, get names that no column has.
-      expressions.add(
-          filter.hasOrder() && !witness
-              ? selected.get(i) + " AS " + provider.quote(named + i)
-              : selected.get(i));
-    }
-    if (witness) {
-      expressions.add(WITNESS + ".*");
-    }
-    var sql = page(
-        expressions,
-        qualified(provider, table),
-        witness,
-        filter,
-        orderTerms(provider, columns, reads, places, children),
-        provider.quote(named),
-        " LIMIT " + (to - from) + " OFFSET " + from);
-    var fields = reads.stream().map(Read::field).toList();
-    Page page;
+    var projection = new RowProjection(provider, table, columns, described);
+    var sql = projection.pageSql(connection, filter, range);
+    Optional<Page> page;
     try {
       page = Journal.sql(
           provider,
           Purpose.ROWS,
           sql,
-          read -> read == null ? Outcome.DONE : Outcome.rows(read.rows().size()),
-          () -> Query.query(connection, provider, sql, result -> {
-            var shown = witness
-                ? dialect.witnessed(columns, reads, result.getMetaData(), selected.size())
-                : fields;
-            return shown == null ? null : new Page(shown, List.copyOf(rows(result, reads)));
-          }));
+          read -> read.map(value -> Outcome.rows(value.rows().size())).orElse(Outcome.DONE),
+          () -> Query.query(connection, provider, sql, projection::page));
     } catch (QueryException e) {
       if (columnGone(provider, e)) {
         if (filter.empty()) {
@@ -403,14 +350,11 @@ public final class Rows {
         }
         // An unknown column may be the user's clause's or one the table lost, also since describe()
         // compared them: no rows read without the filter fail as changed in the latter case.
-        read(connection, provider, table, columns, from, from, Filter.NONE, false);
+        read(connection, provider, table, columns, range.from(), range.from());
       }
       throw e;
     }
-    if (page == null) {
-      throw changed(table);
-    }
-    return page;
+    return page.orElseThrow(() -> changed(table));
   }
 
   /** What takes the rows of a table as {@link #each} reads them, one after another. */
@@ -461,125 +405,7 @@ public final class Rows {
       throw new IllegalArgumentException("Columns " + chosen + " of " + columns.size());
     }
     requireConnectedTo(connection, provider, table);
-    var dialect = provider.dialect().rows();
-    var session = provider.dialect().session();
-    // The columns are described in the read's transaction, where it has one of its own, so that
-    // they stay as described until its last row.
-    var own = !session.queriesInOwnTransaction().isEmpty();
-    if (own) {
-      Transactions.begin(connection, provider);
-    }
-    long read;
-    try {
-      var reads = dialect.describe(connection, provider, table, columns, true).reads();
-      var picked = chosen.stream().map(reads::get).toList();
-      var selected = picked.stream().flatMap(r -> r.sql().stream()).toList();
-      // Where the columns as they are now come with the rows, from a join to none of them, they
-      // tell the fields' kinds, as a page's do.
-      var witness = dialect.witness();
-      var expressions = new ArrayList<>(selected);
-      if (witness) {
-        expressions.add(WITNESS + ".*");
-      }
-      var from = qualified(provider, table);
-      var sql = "SELECT " + String.join(", ", expressions) + " FROM " + from + " AS " + ALIAS
-          + (witness
-              ? " LEFT JOIN (SELECT * FROM " + from + " LIMIT 0) AS " + WITNESS + " ON FALSE"
-              : "");
-      read = Journal.sql(
-          provider,
-          Purpose.EXPORT,
-          sql,
-          Outcome::rows,
-          () -> Query.stream(connection, provider, sql, session.fetchSize(PORTION), result -> {
-            try {
-              var shown = witness
-                  ? dialect.witnessed(columns, reads, result.getMetaData(), selected.size())
-                  : reads.stream().map(Read::field).toList();
-              if (shown == null) {
-                throw changed(table);
-              }
-              each.fields(chosen.stream().map(shown::get).toList());
-              var n = 0L;
-              while (result.next()) {
-                each.row(row(result, picked));
-                n++;
-              }
-              return n;
-            } catch (IOException | QueryException e) {
-              throw new Unread(unread(connection, provider, result, e));
-            } catch (SQLException e) {
-              throw unread(connection, provider, result, e);
-            } catch (RuntimeException e) {
-              throw unread(connection, provider, result, e);
-            }
-          }));
-    } catch (QueryException | RuntimeException e) {
-      // The failure of each's or of the statement's, with what ending the transaction met.
-      var failure = e.getCause() instanceof Unread unread ? unread.getCause() : e;
-      if (own) {
-        try {
-          Transactions.end(connection, provider, false);
-        } catch (QueryException ended) {
-          failure.addSuppressed(ended);
-        }
-      }
-      switch (failure) {
-        case IOException f -> throw f;
-        case QueryException f -> throw f;
-        default -> throw e;
-      }
-    }
-    if (own) {
-      Transactions.end(connection, provider, false);
-    }
-    return read;
-  }
-
-  // The failure, once the rows the result has not given yet are cancelled where they would come
-  // to their end as it closes, which reads them all first; a cancel's failure goes with it. Not
-  // where the statement was cancelled already, or the connection is lost, which ends them.
-  private static <E extends Exception> E unread(
-      Connection connection, Provider provider, ResultSet result, E failure) {
-    var session = provider.dialect().session();
-    var ended = failure instanceof SQLException e
-        && switch (Query.failure(connection, provider, e).failure()) {
-          case CANCELLED, CONNECTION_LOST -> true;
-          default -> false;
-        };
-    if (session.pendingRowsHoldConnection() && !ended) {
-      try {
-        Journal.call(Purpose.EXPORT, Journal.CANCEL, () -> {
-          session.cancel(connection, result.getStatement());
-          return null;
-        });
-      } catch (SQLException | RuntimeException cancel) {
-        failure.addSuppressed(cancel);
-      }
-    }
-    return failure;
-  }
-
-  // What ended a read of each's before its last row, through the worker of Query.
-  private static final class Unread extends RuntimeException {
-
-    @Serial
-    private static final long serialVersionUID = 1L;
-
-    Unread(Exception failure) {
-      super(failure);
-    }
-  }
-
-  // The values of the row the result is on, read as the reads say, each from its first column.
-  private static List<Object> row(ResultSet result, List<Read> reads) throws SQLException {
-    var values = new Object[reads.size()];
-    var index = 1;
-    for (var i = 0; i < values.length; i++) {
-      values[i] = reads.get(i).value().read(result, index);
-      index += reads.get(i).sql().size();
-    }
-    return Collections.unmodifiableList(Arrays.asList(values));
+    return new RowExport(connection, provider, table, columns, chosen, each).run();
   }
 
   /**
@@ -646,14 +472,6 @@ public final class Rows {
     return texts.getFirst();
   }
 
-  private static List<List<Object>> rows(ResultSet result, List<Read> reads) throws SQLException {
-    var read = new ArrayList<List<Object>>();
-    while (result.next()) {
-      read.add(row(result, reads));
-    }
-    return read;
-  }
-
   static QueryException changed(Table table) {
     return QueryException.of(
         QueryException.Failure.COLUMNS_CHANGED, "The columns of " + table.name() + " changed");
@@ -677,28 +495,7 @@ public final class Rows {
    */
   public static void check(Provider provider, Filter filter, boolean readOnly)
       throws QueryException {
-    checkClause("WHERE", filter.where(), provider, readOnly);
-    refuse("ORDER BY", Clauses.orderProblem(filter.order(), provider, readOnly));
-  }
-
-  private static void checkClause(String name, String clause, Provider provider, boolean readOnly)
-      throws QueryException {
-    refuse(name, Clauses.problem(clause, provider, readOnly));
-  }
-
-  private static void refuse(String name, Optional<Clauses.Problem> problem) throws QueryException {
-    if (problem.isPresent()) {
-      var detail = switch (problem.get()) {
-        case MULTIPLE -> "The " + name + " clause holds more than one statement";
-        case UNCLOSED -> "The " + name + " clause leaves a string or comment open";
-        case PARENTHESES -> "The " + name + " clause has unbalanced parentheses";
-        case READ_ONLY -> "The session is read-only, and the " + name + " clause may turn that off";
-        // The server would take it for a place in the page's select list.
-        case POSITION -> "The " + name + " clause orders by a position: name the column instead";
-        case LOCKING -> "The " + name + " clause holds a locking clause";
-      };
-      throw QueryException.of(QueryException.Failure.CLAUSE_REFUSED, detail);
-    }
+    SqlConditions.check(provider, filter, readOnly);
   }
 
   // The filter's WHERE clause, on lines of its own in parentheses, or nothing.
@@ -710,79 +507,6 @@ public final class Rows {
   // clause names the same in a count and an estimate.
   private static String filtered(Provider provider, Table table, Filter filter) {
     return qualified(provider, table) + (filter.hasWhere() ? " AS " + ALIAS + where(filter) : "");
-  }
-
-  // The statement of a page: without a filter as ever. Where the server has a witness, whose names
-  // a clause's bare names would clash with, the clauses go in a derived table of the table's rows;
-  // with a user order, that is the page, which an index may give, its rows numbered in that order.
-  private static String page(
-      List<String> expressions,
-      String table,
-      boolean witness,
-      Filter filter,
-      List<String> tieBreakers,
-      String number,
-      String limit) {
-    var source = table + " AS " + ALIAS + where(filter);
-    List<String> order = new ArrayList<>();
-    if (filter.hasOrder()) {
-      // Not in parentheses, as "(a DESC, b)" is no order; on lines of its own, bounded by Clauses.
-      order.add("\n" + filter.order() + "\n");
-    }
-    order.addAll(tieBreakers);
-    var rest = limit;
-    if (witness && filter.hasOrder()) {
-      var by = String.join(", ", order);
-      source = "(SELECT " + ALIAS + ".*, ROW_NUMBER() OVER (ORDER BY " + by + ") AS " + number
-          + " FROM (SELECT " + ALIAS + ".* FROM " + source + " ORDER BY " + by + limit + ") AS "
-          + ALIAS + ") AS " + ALIAS;
-      order = List.of(ALIAS + "." + number);
-      rest = "";
-    } else if (witness && filter.hasWhere()) {
-      source = "(SELECT " + ALIAS + ".* FROM " + source + ") AS " + ALIAS;
-    }
-    return "SELECT " + String.join(", ", expressions) + " FROM " + source
-        + (witness
-            ? " LEFT JOIN (SELECT * FROM " + table + " LIMIT 0) AS " + WITNESS + " ON FALSE"
-            : "")
-        + (order.isEmpty() ? "" : " ORDER BY " + String.join(", ", order))
-        + rest;
-  }
-
-  // A name for the rows' number that begins none of the table's columns' names, as the server
-  // compares names, so that it also names the select list's expressions with a number after it.
-  private static String orderColumn(List<Column> columns) {
-    var name = new StringBuilder("__hoori_order");
-    while (columns.stream()
-        .anyMatch(
-            column -> column.name().regionMatches(true, 0, name.toString(), 0, name.length()))) {
-      name.append('_');
-    }
-    return name.toString();
-  }
-
-  private static List<String> orderTerms(
-      Provider provider,
-      List<Column> columns,
-      List<Read> reads,
-      List<String> places,
-      boolean children) {
-    var order = new ArrayList<>(columns.stream()
-        .filter(column -> column.keyPosition() > 0)
-        .sorted(Comparator.comparingInt(Column::keyPosition))
-        .map(column -> column(provider, column.name()))
-        .toList());
-    if (!places.isEmpty() && (order.isEmpty() || children)) {
-      order.addAll(places);
-    } else if (order.isEmpty() && places.isEmpty()) {
-      for (var read : reads) {
-        if (read.field().kind() != Kind.OTHER && read.field().kind() != Kind.JSON) {
-          order.add(read.column());
-        }
-      }
-      reads.stream().map(Read::bytes).filter(Objects::nonNull).forEach(order::add);
-    }
-    return order;
   }
 
   // How a table's columns are read, and the table as the dialect's children() names it, or 0.
@@ -813,7 +537,7 @@ public final class Rows {
         column.nondeterministic());
   }
 
-  private static String column(Provider provider, String name) {
+  static String column(Provider provider, String name) {
     return ALIAS + "." + provider.quote(name);
   }
 
@@ -999,7 +723,7 @@ public final class Rows {
   }
 
   static Object time(String text) {
-    return parsed(text, TIME, m -> {
+    return parsed(text, TIME_PATTERN, m -> {
       var time = localTime(m, 1);
       return m.group(5) == null ? time : OffsetTime.of(time, ZoneOffset.of(m.group(5)));
     });
@@ -1116,7 +840,7 @@ public final class Rows {
       throw new IllegalArgumentException("Expected at least one column and one value per column");
     }
     var dialect = provider.dialect().rows();
-    var condition = new StringJoiner(AND);
+    var condition = new StringJoiner(" AND ");
     for (var i = 0; i < columns.size(); i++) {
       var column = columns.get(i);
       var value = values.get(i);
@@ -1140,7 +864,7 @@ public final class Rows {
   public static String contains(
       Provider provider, String expression, Field field, String text, boolean caseSensitive) {
     var dialect = provider.dialect().rows();
-    var pattern = "%" + escapeLike(text) + "%";
+    var pattern = "%" + SqlConditions.escapeLike(text) + "%";
     return caseSensitive
         ? dialect.likeExactly(expression, field, pattern)
         : dialect.like(expression, field, pattern);
@@ -1261,243 +985,7 @@ public final class Rows {
    */
   public static String where(Provider provider, String base, Condition condition, ZoneId zone)
       throws QueryException {
-    Objects.requireNonNull(provider, "provider");
-    Objects.requireNonNull(condition, "condition");
-    Objects.requireNonNull(zone, "zone");
-    var dialect = provider.dialect().rows();
-    var trimmed = base == null ? "" : base.strip();
-    var rendered = render(provider, dialect, condition, zone);
-    if (rendered.sql().isEmpty()) {
-      return trimmed;
-    }
-    if (!trimmed.isEmpty()) {
-      checkClause("WHERE", trimmed, provider, true);
-    }
-    if (trimmed.isEmpty()) {
-      return rendered.sql();
-    }
-    var added = rendered.disjunction() ? "(" + rendered.sql() + ")" : rendered.sql();
-    // A line comment at the end takes in what follows, which the check refuses; a line break ends
-    // it. MySQL's bare -- at the end, which needs the break it lost to strip(), passes the check.
-    var joined = "(" + trimmed + ")" + AND + added;
-    try {
-      if (!trimmed.endsWith("--")) {
-        checkClause("WHERE", joined, provider, true);
-        return joined;
-      }
-    } catch (QueryException _) {
-      // Ended below.
-    }
-    return "(" + trimmed + "\n)" + AND + added;
-  }
-
-  // Rendered SQL and whether it is a multi-term group or a top-level OR disjunction.
-  private record Rendered(String sql, boolean group, boolean disjunction, boolean compound) {
-    static final Rendered EMPTY = new Rendered("", false, false, false);
-  }
-
-  private static Rendered render(
-      Provider provider, RowsDialect dialect, Condition condition, ZoneId zone)
-      throws QueryException {
-    return switch (condition) {
-      case ColumnFilter filter -> {
-        var sql = condition(provider, dialect, filter, zone);
-        boolean twoBound = filter.spec() instanceof ColumnFilter.Between(var from, var to)
-            && !from.isBlank()
-            && !to.isBlank();
-        yield new Rendered(sql, false, false, twoBound);
-      }
-      case Condition.Group(boolean any, var children) -> {
-        var parts = new ArrayList<Rendered>(children.size());
-        for (var child : children) {
-          var rendered = render(provider, dialect, child, zone);
-          if (!rendered.sql().isEmpty()) {
-            parts.add(rendered);
-          }
-        }
-        if (parts.isEmpty()) {
-          yield Rendered.EMPTY;
-        }
-        if (parts.size() == 1) {
-          yield parts.getFirst();
-        }
-        var joiner = new StringJoiner(any ? OR : AND);
-        for (var part : parts) {
-          boolean wrap = part.group() || (any && part.compound());
-          joiner.add(wrap ? "(" + part.sql() + ")" : part.sql());
-        }
-        yield new Rendered(joiner.toString(), true, any, true);
-      }
-    };
-  }
-
-  private static String condition(
-      Provider provider, RowsDialect dialect, ColumnFilter filter, ZoneId zone)
-      throws QueryException {
-    var field = filter.field();
-    var name = field.name();
-    if (name == null || name.isEmpty()) {
-      throw refused("Column name cannot be empty");
-    }
-    var quoted = provider.quote(name);
-    var kind = field.kind();
-    if (filter.spec() instanceof ColumnFilter.Null(boolean isNull)) {
-      return quoted + (isNull ? " IS NULL" : " IS NOT NULL");
-    }
-    if (filter.spec() instanceof ColumnFilter.Exists) {
-      throw refused(name, "does not support existence checks");
-    }
-    if (filter.spec() instanceof ColumnFilter.Not(var inner)) {
-      return "NOT (" + condition(provider, dialect, new ColumnFilter(field, inner), zone) + ")";
-    }
-    // Binary data shows as hex, which no text of the server's matches.
-    if (kind == null || kind == Kind.JSON || kind == Kind.OTHER || kind == Kind.BINARY) {
-      throw refused(name, "cannot be filtered");
-    }
-    return switch (filter.spec()) {
-      case ColumnFilter.Null _, ColumnFilter.Exists _, ColumnFilter.Not _ ->
-        throw new AssertionError();
-      case ColumnFilter.Text(var match, var value) ->
-        textCondition(dialect, quoted, field, match, value, zone);
-      case ColumnFilter.Regex(var expression) -> {
-        if (!dialect.regularExpressions()) {
-          throw refused(provider.displayName() + " has no regular expression filters.");
-        }
-        if (expression.isEmpty()) {
-          throw refused("Regular expression for " + name + " cannot be empty");
-        }
-        yield dialect.matches(quoted, field, expression);
-      }
-      case ColumnFilter.Between(var from, var to) ->
-        betweenCondition(dialect, quoted, field, from, to, zone);
-      case ColumnFilter.OneOf(var values) -> oneOfCondition(dialect, quoted, field, values, zone);
-    };
-  }
-
-  private static String textCondition(
-      RowsDialect dialect,
-      String quoted,
-      Field field,
-      ColumnFilter.Match match,
-      String value,
-      ZoneId zone)
-      throws QueryException {
-    var kind = field.kind();
-    return switch (match) {
-      case CONTAINS -> dialect.like(quoted, field, "%" + escapeLike(value) + "%");
-      case STARTS_WITH -> dialect.like(quoted, field, escapeLike(value) + "%");
-      case EQUALS, EXACTLY -> {
-        if (kind == Kind.TEXT) {
-          yield match == ColumnFilter.Match.EXACTLY
-              ? dialect.equalsExactly(quoted, field, value)
-              : dialect.equalsIgnoringCase(quoted, field, value);
-        }
-        yield dialect.compare(quoted, field, "=", parseFilterValue(field, value, zone));
-      }
-    };
-  }
-
-  private static String betweenCondition(
-      RowsDialect dialect, String quoted, Field field, String from, String to, ZoneId zone)
-      throws QueryException {
-    var kind = field.kind();
-    if (kind == Kind.BOOLEAN) {
-      throw refused(field.name(), "does not support range filters");
-    }
-    var lo = from.strip();
-    var hi = to.strip();
-    if (lo.isEmpty() && hi.isEmpty()) {
-      throw refused("Range filter on " + field.name() + " needs at least one bound");
-    }
-    var parts = new StringJoiner(AND);
-    if (!lo.isEmpty()) {
-      parts.add(dialect.compare(quoted, field, ">=", parseFilterValue(field, lo, zone)));
-    }
-    if (!hi.isEmpty()) {
-      parts.add(dialect.compare(quoted, field, "<=", parseFilterValue(field, hi, zone)));
-    }
-    return parts.toString();
-  }
-
-  private static String oneOfCondition(
-      RowsDialect dialect, String quoted, Field field, List<String> values, ZoneId zone)
-      throws QueryException {
-    if (values.isEmpty()) {
-      return "FALSE";
-    }
-    var items = new StringJoiner(", ");
-    for (var value : values) {
-      items.add(dialect.literal(parseFilterValue(field, value, zone)));
-    }
-    return quoted + " IN (" + items + ")";
-  }
-
-  private static Object parseFilterValue(Field field, String raw, ZoneId zone)
-      throws QueryException {
-    var name = field.name();
-    return switch (field.kind()) {
-      case TEXT -> raw;
-      case INTEGER -> {
-        var s = raw.strip();
-        if (!FILTER_INTEGER.matcher(s).matches()) {
-          throw refused(name, "expects a whole number: " + raw);
-        }
-        yield new BigInteger(s);
-      }
-      case DECIMAL -> {
-        var s = raw.strip();
-        if (s.length() > 100 || !FILTER_DECIMAL.matcher(s).matches()) {
-          throw refused(name, "expects a decimal number: " + raw);
-        }
-        try {
-          var decimal = new BigDecimal(s);
-          if (Math.abs(decimal.scale()) > 1000) {
-            throw refused(name, "number exponent is too large: " + raw);
-          }
-          yield decimal;
-        } catch (NumberFormatException _) {
-          throw refused(name, "expects a decimal number: " + raw);
-        }
-      }
-      case BOOLEAN -> parseBoolean(name, raw);
-      case DATE -> {
-        try {
-          yield LocalDate.parse(raw.strip());
-        } catch (DateTimeParseException _) {
-          throw refused(name, "expects a date (YYYY-MM-DD): " + raw);
-        }
-      }
-      case TIME -> parseFilterTime(name, raw);
-      case DATE_TIME -> parseFilterDateTime(name, raw);
-      case DATE_TIME_ZONED -> parseMoment(name, raw, zone);
-      case BINARY, JSON, OTHER -> throw refused(name, "cannot be filtered");
-    };
-  }
-
-  private static Object parseFilterTime(String name, String raw) throws QueryException {
-    var s = raw.strip();
-    try {
-      return LocalTime.parse(s);
-    } catch (DateTimeParseException _) {
-      try {
-        return OffsetTime.parse(s, ANY_OFFSET_TIME);
-      } catch (DateTimeParseException _) {
-        throw refused(name, "expects a time (HH:MM:SS): " + raw);
-      }
-    }
-  }
-
-  private static LocalDateTime parseFilterDateTime(String name, String raw) throws QueryException {
-    var s = raw.strip();
-    try {
-      return LocalDateTime.parse(s.replace(' ', 'T'));
-    } catch (DateTimeParseException _) {
-      try {
-        return LocalDate.parse(s).atStartOfDay();
-      } catch (DateTimeParseException _) {
-        throw refused(name, "expects a date and time without an offset: " + raw);
-      }
-    }
+    return new SqlConditions(provider, zone).where(base, condition);
   }
 
   /**
@@ -1505,11 +993,7 @@ public final class Rows {
    * {@link QueryException.Failure#CLAUSE_REFUSED} otherwise.
    */
   public static Boolean parseBoolean(String name, String raw) throws QueryException {
-    return switch (raw.strip().toLowerCase(Locale.ROOT)) {
-      case "true", "t", "1", "yes", "y", "on" -> Boolean.TRUE;
-      case "false", "f", "0", "no", "n", "off" -> Boolean.FALSE;
-      default -> throw refused(name, "expects true or false: " + raw);
-    };
+    return FilterValues.parseBoolean(name, raw);
   }
 
   /**
@@ -1519,51 +1003,7 @@ public final class Rows {
    */
   public static OffsetDateTime parseMoment(String name, String raw, ZoneId zone)
       throws QueryException {
-    var s = raw.strip();
-    var iso = s.replace(' ', 'T');
-    try {
-      return OffsetDateTime.parse(iso, ANY_OFFSET_DATE_TIME).withOffsetSameInstant(ZoneOffset.UTC);
-    } catch (DateTimeParseException _) {
-      // Try without offset, in the user's zone.
-    }
-    try {
-      var local = LocalDateTime.parse(iso);
-      if (zone.getRules().getValidOffsets(local).size() != 1) {
-        throw refused("Time on " + name + " is skipped or repeated in " + zone.getId()
-            + "; add an offset such as +01:00");
-      }
-      return local.atZone(zone).toOffsetDateTime().withOffsetSameInstant(ZoneOffset.UTC);
-    } catch (DateTimeParseException _) {
-      // Try date-only at start of day in the user's zone.
-    }
-    try {
-      return LocalDate.parse(s)
-          .atStartOfDay(zone)
-          .toOffsetDateTime()
-          .withOffsetSameInstant(ZoneOffset.UTC);
-    } catch (DateTimeParseException _) {
-      throw refused(name, "expects a date and time: " + raw);
-    }
-  }
-
-  private static String escapeLike(String value) {
-    var out = new StringBuilder(value.length());
-    for (int i = 0; i < value.length(); i++) {
-      char c = value.charAt(i);
-      if (c == '!' || c == '%' || c == '_') {
-        out.append('!');
-      }
-      out.append(c);
-    }
-    return out.toString();
-  }
-
-  private static QueryException refused(String detail) {
-    return QueryException.of(QueryException.Failure.CLAUSE_REFUSED, detail);
-  }
-
-  private static QueryException refused(String column, String detail) {
-    return refused("Column " + column + " " + detail);
+    return FilterValues.parseMoment(name, raw, zone);
   }
 
   static void requireColumnsOf(Table table, List<Column> columns) {

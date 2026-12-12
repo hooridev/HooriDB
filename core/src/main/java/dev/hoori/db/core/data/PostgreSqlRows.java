@@ -40,6 +40,8 @@ import java.util.function.Function;
 /** How PostgreSQL's tables and results are read, with pgjdbc. */
 public final class PostgreSqlRows extends RowsDialect {
 
+  private static final String SUBSTR = "pg_catalog.substr(";
+  private static final String OCTETS = "pg_catalog.octet_length";
   private static final String NUM_NULLS = "pg_catalog.num_nulls(";
 
   // PostgreSQL's built-in types, by the OIDs it gives them for good; a user's type may have any of
@@ -50,7 +52,7 @@ public final class PostgreSqlRows extends RowsDialect {
   private static final int INT8 = 20;
   private static final int INT2 = 21;
   private static final int INT4 = 23;
-  private static final int TEXT = 25;
+  private static final int TEXT_OID = 25;
   private static final int OID = 26;
   private static final int JSON = 114;
   private static final int FLOAT4 = 700;
@@ -79,7 +81,7 @@ public final class PostgreSqlRows extends RowsDialect {
         provider,
         Purpose.ROWS,
         sql,
-        estimate -> Outcome.rows(1),
+        _ -> Outcome.rows(1),
         () -> Query.query(
             connection, provider, sql, rows -> Rows.planned(rows.next() ? rows.getString(1) : "")));
   }
@@ -102,43 +104,33 @@ public final class PostgreSqlRows extends RowsDialect {
         provider,
         Purpose.ROWS,
         sql,
-        d -> Outcome.rows(0),
-        () -> Query.query(connection, provider, sql, rows -> {
-          var metadata = rows.getMetaData();
-          if (metadata.getColumnCount() != columns.size()) {
-            return null;
-          }
-          for (var i = 0; i < columns.size(); i++) {
-            if (!metadata.getColumnLabel(i + 1).equals(columns.get(i).name())) {
-              return null;
-            }
-          }
-          if (columns.isEmpty()) {
-            return new Rows.Described(List.of(), 0);
-          }
-          var reads = new ArrayList<Rows.Read>();
-          for (var i = 0; i < columns.size(); i++) {
-            reads.add(read(Rows.source(provider, columns.get(i), whole), metadata, i + 1));
-          }
-          return new Rows.Described(
-              reads, Integer.toUnsignedLong(field(metadata, 1, "getTableOid")));
-        }));
-    if (described == null) {
-      throw Rows.changed(table);
+        _ -> Outcome.rows(0),
+        () -> Query.query(
+            connection,
+            provider,
+            sql,
+            rows -> describe(provider, columns, whole, rows.getMetaData())));
+    return described.orElseThrow(() -> Rows.changed(table));
+  }
+
+  private Optional<Rows.Described> describe(
+      Provider provider, List<Column> columns, boolean whole, ResultSetMetaData metadata)
+      throws SQLException {
+    if (!sameColumns(columns, metadata, 0)) {
+      return Optional.empty();
     }
-    return described;
+    var reads = new ArrayList<Rows.Read>(columns.size());
+    for (int i = 0; i < columns.size(); i++) {
+      reads.add(read(Rows.source(provider, columns.get(i), whole), metadata, i + 1));
+    }
+    long oid = columns.isEmpty() ? 0 : Integer.toUnsignedLong(field(metadata, 1, "getTableOid"));
+    return Optional.of(new Rows.Described(reads, oid));
   }
 
   // PostgreSQL's values are read by the types the server reports for that very read.
   @Override
   boolean witness() {
     return false;
-  }
-
-  @Override
-  List<Field> witnessed(
-      List<Column> columns, List<Rows.Read> reads, ResultSetMetaData metadata, int selected) {
-    return reads.stream().map(Rows.Read::field).toList(); // never asked, without a witness
   }
 
   // Real places of rows: a foreign table's may all be the same, and a view has none.
@@ -161,7 +153,7 @@ public final class PostgreSqlRows extends RowsDialect {
         provider,
         Purpose.ROWS,
         sql,
-        has -> Outcome.rows(1),
+        _ -> Outcome.rows(1),
         () -> Query.query(connection, provider, sql, rows -> !rows.next() || rows.getBoolean(1)));
   }
 
@@ -270,23 +262,14 @@ public final class PostgreSqlRows extends RowsDialect {
       case FLOAT4 -> Rows.plain(source, Kind.DECIMAL, Float::valueOf);
       case FLOAT8 -> Rows.plain(source, Kind.DECIMAL, Double::valueOf);
       case BOOL -> Rows.plain(source, Kind.BOOLEAN, "t"::equals);
-      case TEXT, VARCHAR, NAME ->
-        Rows.text(
-                source, Kind.TEXT, name -> "pg_catalog.substr(" + name, "pg_catalog.octet_length(")
-            .withBytes(Rows.bytes(source, name -> name + " COLLATE pg_catalog.\"C\""));
+      case TEXT_OID, VARCHAR, NAME ->
+        Rows.text(source, Kind.TEXT, name -> SUBSTR + name, OCTETS + "(")
+            .withBytes(Rows.bytes(source, PostgreSqlRows::byteOrder));
       // As the server writes it, with the spaces it is padded with, which a cast to text drops.
       case BPCHAR ->
-        Rows.text(
-                source,
-                Kind.TEXT,
-                name -> "pg_catalog.substr(pg_catalog.concat(" + name + ")",
-                "pg_catalog.octet_length(")
-            .withBytes(Rows.bytes(source, name -> name + " COLLATE pg_catalog.\"C\""));
-      case BYTEA ->
-        Rows.binary(
-            source,
-            name -> "pg_catalog.substr(" + name + ", 1, " + LIMIT + ")",
-            "pg_catalog.octet_length");
+        Rows.text(source, Kind.TEXT, name -> SUBSTR + concat(name), OCTETS + "(")
+            .withBytes(Rows.bytes(source, PostgreSqlRows::byteOrder));
+      case BYTEA -> Rows.binary(source, name -> SUBSTR + name + ", 1, " + LIMIT + ")", OCTETS);
       case DATE -> Rows.plain(source, Kind.DATE, Rows::date);
       case TIME_OF_DAY, TIMETZ -> Rows.plain(source, Kind.TIME, Rows::time);
       case TIMESTAMP -> Rows.plain(source, Kind.DATE_TIME, Rows::dateTime);
@@ -310,11 +293,19 @@ public final class PostgreSqlRows extends RowsDialect {
     };
   }
 
+  private static String concat(String expression) {
+    return "pg_catalog.concat(" + expression + ")";
+  }
+
   // The type's output function's text, as anyText() reads it, in the collation of bytes, whose
   // order is that of the code points in a database of UTF8.
   @Override
   String textOrder(String column) {
-    return "pg_catalog.concat(" + column + ") COLLATE pg_catalog.\"C\"";
+    return byteOrder(concat(column));
+  }
+
+  private static String byteOrder(String expression) {
+    return expression + " COLLATE pg_catalog.\"C\"";
   }
 
   @Override
@@ -434,8 +425,7 @@ public final class PostgreSqlRows extends RowsDialect {
   // By bytes, as equalsExactly compares, which in LIKE match characters alike.
   @Override
   String likeExactly(String column, Field field, String pattern) {
-    return asText(column, field) + " COLLATE pg_catalog.\"C\" LIKE " + literal(pattern)
-        + " ESCAPE '!'";
+    return byteOrder(asText(column, field)) + " LIKE " + literal(pattern) + " ESCAPE '!'";
   }
 
   @Override
@@ -446,7 +436,7 @@ public final class PostgreSqlRows extends RowsDialect {
   // By bytes, as a case-insensitive collation of the column would make cases alike.
   @Override
   String equalsExactly(String column, Field field, String value) {
-    return asText(column, field) + " COLLATE pg_catalog.\"C\" = " + literal(value);
+    return byteOrder(asText(column, field)) + " = " + literal(value);
   }
 
   @Override
@@ -491,8 +481,8 @@ public final class PostgreSqlRows extends RowsDialect {
       return nulls + " 1";
     }
     if (value instanceof String) {
-      return nulls + " 0 AND pg_catalog.concat(" + column + ") COLLATE pg_catalog.\"C\" "
-          + keyEquality() + " " + parameter.apply(value);
+      return nulls + " 0 AND " + textOrder(column) + " " + keyEquality() + " "
+          + parameter.apply(value);
     }
     return column + " " + keyEquality() + " " + parameter.apply(value);
   }
@@ -532,7 +522,7 @@ public final class PostgreSqlRows extends RowsDialect {
         provider,
         Purpose.CHANGES,
         sql,
-        ok -> Outcome.rows(1),
+        _ -> Outcome.rows(1),
         () -> Query.run(connection, provider, sql, statement -> {
           statement.setString(1, Rows.qualified(provider, table));
           try (var rows = statement.executeQuery()) {
@@ -547,7 +537,7 @@ public final class PostgreSqlRows extends RowsDialect {
     if (source.sql() == null) {
       return Rows.whole(source, kind);
     }
-    var text = "pg_catalog.concat(" + source.sql() + ")";
+    var text = concat(source.sql());
     if (source.whole()) {
       return new Rows.Read(
           Rows.field(source, kind),
@@ -559,8 +549,8 @@ public final class PostgreSqlRows extends RowsDialect {
         Rows.field(source, kind),
         source.sql(),
         List.of(
-            "pg_catalog.substr(" + text + ", 1, " + (LIMIT + 1) + ")",
-            "pg_catalog.octet_length(" + text + ")",
+            SUBSTR + text + ", 1, " + (LIMIT + 1) + ")",
+            OCTETS + "(" + text + ")",
             NUM_NULLS + source.sql() + ")"),
         (rows, index) ->
             rows.getInt(index + 2) == 1 ? null : Rows.cut(rows.getString(index), rows, index + 1));
