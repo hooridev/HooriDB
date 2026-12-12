@@ -501,7 +501,7 @@ final class DriversPanel {
     var versions = kind.versions;
     var target = kind.target();
     boolean installed = target != null && kind.installed().containsKey(target);
-    String age = installed ? null : versions.age(target);
+    String age = target == null || installed ? null : versions.age(target);
     El box = ComboBox.items(
             versions.values(kind.pick),
             kind.pick,

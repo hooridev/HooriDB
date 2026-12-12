@@ -364,6 +364,31 @@ class DriversTest {
   }
 
   @Test
+  void aDriverWithoutARecommendationStillAllowsAnExplicitVersion() throws Exception {
+    repository = new FakeDrivers(Files.createDirectories(dir.resolve("young")))
+        .publish(YOUNG, FakeDrivers.NOW.minus(Duration.ofDays(1)));
+    var app = app();
+    run(app, START + OPEN_DRIVERS + """
+        snap none
+        press #version-POSTGRESQL
+        frame
+        advance 1
+        frame
+        press role=option label="42.7.15"
+        frame
+        advance 1
+        frame
+        snap explicit
+        """);
+    String none = settingsTree("none");
+    String download = "label=\"Download PostgreSQL JDBC\"";
+    assertTrue(line(none, download).endsWith("disabled"), none);
+    String explicit = settingsTree("explicit");
+    assertTrue(explicit.contains(YOUNG + " is 1 day old, too new to be recommended."), explicit);
+    assertFalse(line(explicit, download).endsWith("disabled"), explicit);
+  }
+
+  @Test
   void eachDriverKeepsItsVersionChoiceAcrossNavigationAndRefresh() throws Exception {
     var app = app();
     run(app, START + OPEN_DRIVERS + """
