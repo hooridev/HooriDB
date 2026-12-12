@@ -16,7 +16,6 @@ import static dev.hoori.db.app.AgentRig.MARIA_HOST;
 import static dev.hoori.db.app.AgentRig.OPENED;
 import static dev.hoori.db.app.AgentRig.PG_HOST;
 import static dev.hoori.db.app.AgentRig.SETTLE_CONNECT;
-import static dev.hoori.db.app.AgentRig.SHOP_PG;
 import static dev.hoori.db.app.AgentRig.pumpUntil;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -45,13 +44,7 @@ import org.junit.jupiter.api.io.TempDir;
 class AgentWritesTest {
   @Test
   void sqlExecuteCommitRefusalsDatabasePinAndWarnings(@TempDir Path dir) throws Exception {
-    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
-        .withName(SHOP_PG)
-        .withHost(PG_HOST)
-        .withDatabase("shop")
-        .withUser("secret_pg_user")
-        .withColor(Color.BLUE)
-        .withAgentAccess(AgentAccess.READ_WRITE);
+    var pg = AgentRig.postgres(AgentAccess.READ_WRITE).withColor(Color.BLUE);
     var mysql = ConnectionProfile.of(Provider.MYSQL)
         .withName("shop-mysql")
         .withHost("mysql.internal")
@@ -246,12 +239,7 @@ class AgentWritesTest {
   @Test
   void aLostTransactionIsToldOutcomesOutliveRevocationAndRollbacksWaitForAnswers(@TempDir Path dir)
       throws Exception {
-    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
-        .withName(SHOP_PG)
-        .withHost(PG_HOST)
-        .withDatabase("shop")
-        .withUser("secret_pg_user")
-        .withAgentAccess(AgentAccess.READ_WRITE);
+    var pg = AgentRig.postgres(AgentAccess.READ_WRITE);
     try (var rig = new AgentRig(dir, pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pg-secret".toCharArray());
@@ -364,12 +352,7 @@ class AgentWritesTest {
   @Test
   void aWriteTimesOutAfterItsSessionEndsATeardownIsBoundedAndRestoreAsksOnce(@TempDir Path dir)
       throws Exception {
-    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
-        .withName(SHOP_PG)
-        .withHost(PG_HOST)
-        .withDatabase("shop")
-        .withUser("secret_pg_user")
-        .withAgentAccess(AgentAccess.READ_WRITE);
+    var pg = AgentRig.postgres(AgentAccess.READ_WRITE);
     try (var rig = new AgentRig(dir, pg)) {
       var s = rig.app.state();
       s.agents.queryTimeout = Duration.ofSeconds(2);
@@ -432,12 +415,7 @@ class AgentWritesTest {
   @Test
   void aWritesWarningsShowAndACommitThatRunsAsItsSessionEndsKeepsItsOutcome(@TempDir Path dir)
       throws Exception {
-    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
-        .withName(SHOP_PG)
-        .withHost(PG_HOST)
-        .withDatabase("shop")
-        .withUser("secret_pg_user")
-        .withAgentAccess(AgentAccess.READ_WRITE);
+    var pg = AgentRig.postgres(AgentAccess.READ_WRITE);
     try (var rig = new AgentRig(dir, pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pg-secret".toCharArray());

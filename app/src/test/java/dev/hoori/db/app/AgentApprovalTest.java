@@ -21,7 +21,6 @@ import static dev.hoori.db.app.AgentRig.MONGO_HOST;
 import static dev.hoori.db.app.AgentRig.OPENED;
 import static dev.hoori.db.app.AgentRig.PG_HOST;
 import static dev.hoori.db.app.AgentRig.SETTLE_CONNECT;
-import static dev.hoori.db.app.AgentRig.SHOP_PG;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -36,22 +35,18 @@ import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.mcp.McpProtocol;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
 
 class AgentApprovalTest {
   @Test
   void yoloApprovesPlainSelectsUnaskedWhileAllElseStillAsks(@TempDir Path dir) throws Exception {
-    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
-        .withName(SHOP_PG)
-        .withHost(PG_HOST)
-        .withDatabase("shop")
-        .withUser("secret_pg_user")
-        .withAgentAccess(AgentAccess.READ_WRITE)
-        .withAgentAutoApprove(true);
+    var pg = AgentRig.postgres(AgentAccess.READ_WRITE).withAgentAutoApprove(true);
     var maria = ConnectionProfile.of(Provider.MARIADB)
         .withName("inv-maria")
         .withHost(MARIA_HOST)
@@ -128,21 +123,20 @@ class AgentApprovalTest {
     }
   }
 
-  @Test
-  void approvalsConnectAndReturnTheSameCatalogResultOnRetry(@TempDir Path dir) throws Exception {
-    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
-        .withName("shop-pg")
-        .withHost(PG_HOST)
-        .withDatabase("shop")
-        .withUser("secret_pg_user")
-        .withColor(Color.BLUE)
-        .withAgentAccess(AgentAccess.READ_ONLY);
-    var maria = ConnectionProfile.of(Provider.MARIADB)
+  private static ConnectionProfile maria() {
+    return ConnectionProfile.of(Provider.MARIADB)
         .withName("inv-maria")
         .withHost(MARIA_HOST)
         .withUser("secret_maria_user")
         .withColor(Color.GREEN)
         .withAgentAccess(AgentAccess.READ_WRITE);
+  }
+
+  @Test
+  void invalidCatalogArgumentsAndHiddenConnectionsNeverReachApproval(@TempDir Path dir)
+      throws Exception {
+    var pg = AgentRig.postgres(AgentAccess.READ_ONLY);
+    var maria = maria();
     var mongo = ConnectionProfile.of(Provider.MONGODB)
         .withName("docs-mongo")
         .withHost(MONGO_HOST)
@@ -155,43 +149,49 @@ class AgentApprovalTest {
 
     try (var rig = new AgentRig(dir, pg, maria, mongo, hidden)) {
       var s = rig.app.state();
-      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
-      // Leave maria without a keyring password to exercise the password dialog path.
-      rig.servers.serve(MARIA_HOST, Provider.MARIADB, "11.4.2-MariaDB", MARIA_CATALOG, "maria-pw");
-
-      var session1 = openSession2026(s, "Claude Code");
-      var session2 = openSession2026(s, "Codex");
-
-      // Invalid args and hidden connection fail before any approval card is created.
+      var session = openSession2026(s, "Claude Code");
       var mongoSchemaRes = call(
           s,
           McpProtocol.TOOL_LIST_OBJECTS,
           "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"shop\",\"schema\":\"public\"}"
-              .formatted(session1, mongo.id()));
+              .formatted(session, mongo.id()));
       assertTrue(mongoSchemaRes.at(POINTER_IS_ERROR).asBoolean());
       assertTrue(mongoSchemaRes.at(POINTER_TEXT).stringValue().contains("does not use schemas"));
 
-      var hiddenRes = call(s, McpProtocol.TOOL_LIST_OBJECTS, connArgs(session1, hidden.id()));
+      var hiddenRes = call(s, McpProtocol.TOOL_LIST_OBJECTS, connArgs(session, hidden.id()));
       assertTrue(hiddenRes.at(POINTER_IS_ERROR).asBoolean());
 
       var missingSchema = call(
           s,
           McpProtocol.TOOL_DESCRIBE,
           "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"shop\",\"table\":\"orders\"}"
-              .formatted(session1, pg.id()));
+              .formatted(session, pg.id()));
       assertTrue(missingSchema.at(POINTER_IS_ERROR).asBoolean());
 
       var mariaWithSchema = call(
           s,
           McpProtocol.TOOL_LIST_OBJECTS,
           "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"inventory\",\"schema\":\"public\"}"
-              .formatted(session1, maria.id()));
+              .formatted(session, maria.id()));
       assertTrue(mariaWithSchema.at(POINTER_IS_ERROR).asBoolean());
       assertTrue(
           s.agents.waitingRequests().isEmpty(), "invalid calls must not create approval cards");
       assertTrue(rig.servers.calls.isEmpty(), "nothing sent before approval");
+    }
+  }
 
-      // First request for unconnected pg creates a waiting approval card and sends nothing.
+  @Test
+  void approvingTheCatalogUnlocksOnlyThatConnectionAndRetriesDoNotReread(@TempDir Path dir)
+      throws Exception {
+    var pg = AgentRig.postgres(AgentAccess.READ_ONLY).withColor(Color.BLUE);
+    var maria = maria();
+    try (var rig = new AgentRig(dir, pg, maria)) {
+      var s = rig.app.state();
+      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
+      rig.servers.serve(MARIA_HOST, Provider.MARIADB, "11.4.2-MariaDB", MARIA_CATALOG, "maria-pw");
+      var session1 = openSession2026(s, "Claude Code");
+      var session2 = openSession2026(s, "Codex");
+
       var pending = call(s, McpProtocol.TOOL_LIST_OBJECTS, connArgs(session1, pg.id()));
       assertFalse(pending.at(POINTER_IS_ERROR).asBoolean());
       assertEquals("pending (request 1)", pending.at(POINTER_TEXT).stringValue());
@@ -215,161 +215,160 @@ class AgentApprovalTest {
       var stillPending = call(s, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(session1, 1));
       assertEquals("pending (request 1)", stillPending.at(POINTER_TEXT).stringValue());
 
-      // A new request must NOT open or bring forward the Agents tab by itself.
-      var mainGroup = s.tabs.main().active();
-      assertTrue(mainGroup.tabs().isEmpty(), "new request must not open the Agents tab");
+      reviewWaitingRequest(rig, session1);
+      approveAndRetry(rig, session1, pg);
+      browseApprovedCatalog(rig, session1, pg);
+      connectWithPassword(rig, session1, pg, maria);
+    }
+  }
 
-      var waitingTree = rig.openAgents();
-      assertInstanceOf(AgentsTab.class, mainGroup.activeTab());
-      assertTrue(waitingTree.contains("Agents (1)"), waitingTree);
-      assertTrue(waitingTree.contains("Use connection"), waitingTree);
-      assertTrue(waitingTree.contains("Client unverified"), waitingTree);
-      assertTrue(waitingTree.contains("Claude Code wants to use shop-pg"), waitingTree);
-      assertTrue(waitingTree.contains("1 agent approval waiting"), waitingTree);
-      assertFalse(waitingTree.contains(PG_HOST), "host must not appear in Agents tab");
-      assertFalse(waitingTree.contains("secret_pg_user"), "user must not appear in Agents tab");
-      assertFalse(waitingTree.contains(session1), "session handle must not appear");
+  private static void reviewWaitingRequest(AgentRig rig, String session) throws IOException {
+    var s = rig.app.state();
+    var mainGroup = s.tabs.main().active();
+    assertTrue(mainGroup.tabs().isEmpty(), "new request must not open the Agents tab");
 
-      // Closing the Agents tab keeps waiting requests and sessions; reopening shows them again.
-      Script.run("key W control\n" + OPENED, rig.app, rig.out);
-      assertTrue(mainGroup.tabs().isEmpty());
-      assertEquals(1, s.agents.waitingRequests().size());
-      assertEquals(2, s.agents.sessions().size());
-      Script.run("press #agents\n" + OPENED, rig.app, rig.out);
-      assertTrue(mainGroup.activeTab() instanceof AgentsTab);
+    var waitingTree = rig.openAgents();
+    assertInstanceOf(AgentsTab.class, mainGroup.activeTab());
+    assertTrue(waitingTree.contains("Agents (1)"), waitingTree);
+    assertTrue(waitingTree.contains("Use connection"), waitingTree);
+    assertTrue(waitingTree.contains("Client unverified"), waitingTree);
+    assertTrue(waitingTree.contains("Claude Code wants to use shop-pg"), waitingTree);
+    assertTrue(waitingTree.contains("1 agent approval waiting"), waitingTree);
+    assertFalse(waitingTree.contains(PG_HOST), "host must not appear in Agents tab");
+    assertFalse(waitingTree.contains("secret_pg_user"), "user must not appear in Agents tab");
+    assertFalse(waitingTree.contains(session), "session handle must not appear");
 
-      // Approve connects shop-pg and runs list_objects (databases).
-      Script.run("""
+    // Closing the Agents tab keeps waiting requests and sessions; reopening shows them again.
+    Script.run("key W control\n" + OPENED, rig.app, rig.out);
+    assertTrue(mainGroup.tabs().isEmpty());
+    assertEquals(1, s.agents.waitingRequests().size());
+    assertEquals(2, s.agents.sessions().size());
+    Script.run("press #agents\n" + OPENED, rig.app, rig.out);
+    assertInstanceOf(AgentsTab.class, mainGroup.activeTab());
+  }
+
+  private static void approveAndRetry(AgentRig rig, String session, ConnectionProfile pg)
+      throws IOException {
+    var s = rig.app.state();
+    Script.run("""
           press #approve-request-1
           frame
           """ + SETTLE_CONNECT, rig.app, rig.out);
-      assertTrue(s.catalog.connected(pg.id()), "approved connection should be connected");
-      assertTrue(s.agents.waitingRequests().isEmpty());
-      assertEquals("Agents", ((AgentsTab) mainGroup.activeTab()).tabTitle(s));
+    assertTrue(s.catalog.connected(pg.id()), "approved connection should be connected");
+    assertTrue(s.agents.waitingRequests().isEmpty());
+    assertEquals(
+        "Agents",
+        assertInstanceOf(AgentsTab.class, s.tabs.main().active().activeTab()).tabTitle(s));
 
-      var dbsRes = call(
-          s,
-          McpProtocol.TOOL_AWAIT_APPROVAL,
-          "{\"session\":\"%s\",\"request\":1}".formatted(session1));
-      assertFalse(dbsRes.at(POINTER_IS_ERROR).asBoolean(), dbsRes.toString());
-      var dbsText = dbsRes.toString();
-      assertFalse(dbsText.contains(PG_HOST), dbsText);
-      assertFalse(dbsText.contains("secret_pg_user"), dbsText);
-      assertFalse(dbsText.contains("pg-secret"), dbsText);
-      assertEquals("databases", dbsRes.at(POINTER_LEVEL).stringValue());
-      assertEquals("shop", dbsRes.at(POINTER_STRUCTURED + "/databases/0/name").stringValue());
+    var dbsRes = call(s, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(session, 1));
+    assertFalse(dbsRes.at(POINTER_IS_ERROR).asBoolean(), dbsRes.toString());
+    var dbsText = dbsRes.toString();
+    assertFalse(dbsText.contains(PG_HOST), dbsText);
+    assertFalse(dbsText.contains("secret_pg_user"), dbsText);
+    assertFalse(dbsText.contains("pg-secret"), dbsText);
+    assertEquals("databases", dbsRes.at(POINTER_LEVEL).stringValue());
+    assertEquals("shop", dbsRes.at(POINTER_STRUCTURED + "/databases/0/name").stringValue());
 
-      // Retrying await_approval returns the exact same outcome and never runs a second time.
-      int callsAfterFirst = rig.servers.calls.size();
-      var dbsRetry = call(
-          s,
-          McpProtocol.TOOL_AWAIT_APPROVAL,
-          "{\"session\":\"%s\",\"request\":1}".formatted(session1));
-      assertEquals(dbsRes, dbsRetry);
-      assertEquals(callsAfterFirst, rig.servers.calls.size());
+    // Retrying await_approval returns the exact same outcome and never runs a second time.
+    int callsAfterFirst = rig.servers.calls.size();
+    var dbsRetry = call(s, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(session, 1));
+    assertEquals(dbsRes, dbsRetry);
+    assertEquals(callsAfterFirst, rig.servers.calls.size());
+  }
 
-      // Subsequent catalog calls on approved connection need no second approval.
-      var schemasPending = call(
-          s,
-          McpProtocol.TOOL_LIST_OBJECTS,
-          "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"shop\"}"
-              .formatted(session1, pg.id()));
-      assertTrue(s.agents.waitingRequests().isEmpty());
-      Script.run("await\nframe\n", rig.app, rig.out);
-      var schemasRes = awaitCompleted(s, session1, schemasPending);
-      assertEquals("schemas", schemasRes.at(POINTER_STRUCTURED + "/level").stringValue());
-      assertEquals(
-          "public", schemasRes.at(POINTER_STRUCTURED + "/schemas/0/name").stringValue());
+  private static void browseApprovedCatalog(AgentRig rig, String session, ConnectionProfile pg)
+      throws InterruptedException {
+    var args = AgentCalls.target(session, pg.id()).put("database", "shop");
+    var schemas = approvedCatalog(rig, session, McpProtocol.TOOL_LIST_OBJECTS, args);
+    assertEquals("schemas", schemas.get("level").stringValue());
+    assertEquals("public", schemas.at("/schemas/0/name").stringValue());
 
-      var tablesPending = call(
-          s,
-          McpProtocol.TOOL_LIST_OBJECTS,
-          "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"shop\",\"schema\":\"public\"}"
-              .formatted(session1, pg.id()));
-      Script.run("await\nframe\n", rig.app, rig.out);
-      var tablesRes = awaitCompleted(s, session1, tablesPending);
-      assertEquals("objects", tablesRes.at(POINTER_STRUCTURED + "/level").stringValue());
-      var objs = tablesRes.at(POINTER_STRUCTURED + "/objects");
-      assertEquals(3, objs.size());
-      assertEquals("customers", objs.get(0).get("name").stringValue());
-      assertEquals("table", objs.get(0).get("kind").stringValue());
-      assertEquals("order_totals", objs.get(2).get("name").stringValue());
-      assertEquals("view", objs.get(2).get("kind").stringValue());
+    args.put("schema", "public");
+    var tables = approvedCatalog(rig, session, McpProtocol.TOOL_LIST_OBJECTS, args);
+    assertEquals("objects", tables.get("level").stringValue());
+    var objects = tables.get("objects");
+    assertEquals(3, objects.size());
+    assertEquals("customers", objects.get(0).get("name").stringValue());
+    assertEquals("table", objects.get(0).get("kind").stringValue());
+    assertEquals("order_totals", objects.get(2).get("name").stringValue());
+    assertEquals("view", objects.get(2).get("kind").stringValue());
 
-      // describe returns columns, foreign keys, and indexes.
-      var descPending = call(
-          s,
-          McpProtocol.TOOL_DESCRIBE,
-          "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"shop\",\"schema\":\"public\",\"table\":\"orders\"}"
-              .formatted(session1, pg.id()));
-      Script.run("await\nframe\n", rig.app, rig.out);
-      var descRes = awaitCompleted(s, session1, descPending);
-      assertFalse(descRes.at(POINTER_IS_ERROR).asBoolean(), descRes.toString());
-      var desc = descRes.at(POINTER_STRUCTURED);
-      assertEquals("orders", desc.get("table").stringValue());
-      assertEquals("table", desc.get("kind").stringValue());
-      assertEquals("id", desc.at("/columns/0/name").stringValue());
-      assertEquals("bigint", desc.at("/columns/0/type").stringValue());
-      assertTrue(desc.at("/columns/0/primaryKey").asBoolean());
-      assertEquals(1, desc.at("/columns/0/keyPosition").intValue());
-      assertEquals(1, desc.at("/foreignKeys").size());
-      assertEquals("outgoing", desc.at("/foreignKeys/0/direction").stringValue());
-      assertEquals("public.customers", desc.at("/foreignKeys/0/referencedTable").stringValue());
-      assertEquals("cascade", desc.at("/foreignKeys/0/onDelete").stringValue());
-      assertEquals(2, desc.at("/indexes").size());
-      assertTrue(desc.at("/indexes/0/primary").asBoolean());
+    args.put("table", "orders");
+    checkOrders(approvedCatalog(rig, session, McpProtocol.TOOL_DESCRIBE, args));
+  }
 
-      // Unconnected MariaDB without keyring password opens password dialog after Approve.
-      // Open a console tab first to verify a new request does NOT bring the Agents tab forward.
-      s.openConsole(pg.id(), mainGroup);
-      Script.run(OPENED, rig.app, rig.out);
-      assertTrue(mainGroup.activeTab() instanceof ConsoleTab);
+  private static JsonNode approvedCatalog(AgentRig rig, String session, String tool, JsonNode args)
+      throws InterruptedException {
+    var state = rig.app.state();
+    var pending = call(state, tool, args.toString());
+    assertTrue(state.agents.waitingRequests().isEmpty());
+    var result = rig.awaitDone(session, pending);
+    assertFalse(result.at(POINTER_IS_ERROR).asBoolean(), result.toString());
+    return result.at(POINTER_STRUCTURED);
+  }
 
-      var mariaPending = call(
-          s,
-          McpProtocol.TOOL_LIST_OBJECTS,
-          "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"inventory\"}"
-              .formatted(session1, maria.id()));
-      int mariaReq = mariaPending.at(POINTER_STRUCTURED + "/request").intValue();
-      Script.run("frame\n", rig.app, rig.out);
-      assertTrue(
-          mainGroup.activeTab() instanceof ConsoleTab,
-          "new waiting request must not bring the Agents tab forward");
+  private static void checkOrders(JsonNode desc) {
+    assertEquals("orders", desc.get("table").stringValue());
+    assertEquals("table", desc.get("kind").stringValue());
+    assertEquals("id", desc.at("/columns/0/name").stringValue());
+    assertEquals("bigint", desc.at("/columns/0/type").stringValue());
+    assertTrue(desc.at("/columns/0/primaryKey").asBoolean());
+    assertEquals(1, desc.at("/columns/0/keyPosition").intValue());
+    assertEquals(1, desc.at("/foreignKeys").size());
+    assertEquals("outgoing", desc.at("/foreignKeys/0/direction").stringValue());
+    assertEquals("public.customers", desc.at("/foreignKeys/0/referencedTable").stringValue());
+    assertEquals("cascade", desc.at("/foreignKeys/0/onDelete").stringValue());
+    assertEquals(2, desc.at("/indexes").size());
+    assertTrue(desc.at("/indexes/0/primary").asBoolean());
+  }
 
-      Script.run(
-          """
+  private static void connectWithPassword(
+      AgentRig rig, String session, ConnectionProfile pg, ConnectionProfile maria)
+      throws IOException {
+    var s = rig.app.state();
+    var mainGroup = s.tabs.main().active();
+    s.openConsole(pg.id(), mainGroup);
+    Script.run(OPENED, rig.app, rig.out);
+    assertInstanceOf(ConsoleTab.class, mainGroup.activeTab());
+
+    var mariaPending = call(
+        s,
+        McpProtocol.TOOL_LIST_OBJECTS,
+        "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"inventory\"}"
+            .formatted(session, maria.id()));
+    int mariaReq = mariaPending.at(POINTER_REQUEST).intValue();
+    Script.run("frame\n", rig.app, rig.out);
+    assertTrue(
+        mainGroup.activeTab() instanceof ConsoleTab,
+        "new waiting request must not bring the Agents tab forward");
+
+    Script.run("""
           press role=button label="Agents"
           """ + OPENED + """
           press #approve-request-%d
           frame
           """.formatted(mariaReq) + SETTLE_CONNECT + OPENED, rig.app, rig.out);
-      assertTrue(mainGroup.activeTab() instanceof AgentsTab);
-      // Password dialog is now open; type password and press Connect.
-      Script.run("""
+    assertInstanceOf(AgentsTab.class, mainGroup.activeTab());
+    // Password dialog is now open; type password and press Connect.
+    Script.run("""
           press #password
           type "maria-pw"
           frame
           press role=button label="Connect"
           frame
           """ + SETTLE_CONNECT, rig.app, rig.out);
-      assertTrue(s.catalog.connected(maria.id()));
-      var mariaRes = awaitCompleted(s, session1, mariaPending);
-      assertFalse(mariaRes.at(POINTER_IS_ERROR).asBoolean(), mariaRes.toString());
-      assertEquals("objects", mariaRes.at(POINTER_STRUCTURED + "/level").stringValue());
-      assertEquals("items", mariaRes.at(POINTER_STRUCTURED + "/objects/0/name").stringValue());
-      assertEquals(
-          "low_stock", mariaRes.at(POINTER_STRUCTURED + "/objects/1/name").stringValue());
-    }
+    assertTrue(s.catalog.connected(maria.id()));
+    var mariaRes = awaitCompleted(s, session, mariaPending);
+    assertFalse(mariaRes.at(POINTER_IS_ERROR).asBoolean(), mariaRes.toString());
+    assertEquals("objects", mariaRes.at(POINTER_STRUCTURED + "/level").stringValue());
+    assertEquals("items", mariaRes.at(POINTER_STRUCTURED + "/objects/0/name").stringValue());
+    assertEquals(
+        "low_stock", mariaRes.at(POINTER_STRUCTURED + "/objects/1/name").stringValue());
   }
 
   @Test
   void rejectWithReasonAndExpirySendNothing(@TempDir Path dir) throws Exception {
-    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
-        .withName(SHOP_PG)
-        .withHost(PG_HOST)
-        .withDatabase("shop")
-        .withUser("u")
-        .withAgentAccess(AgentAccess.READ_ONLY);
+    var pg = AgentRig.postgres(AgentAccess.READ_ONLY).withUser("u");
     try (var rig = new AgentRig(dir, pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pw".toCharArray());
@@ -444,12 +443,7 @@ class AgentApprovalTest {
   @Test
   void cancellationUnder20251125WithdrawsWaitingAndCancelsRunningRead(@TempDir Path dir)
       throws Exception {
-    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
-        .withName(SHOP_PG)
-        .withHost(PG_HOST)
-        .withDatabase("shop")
-        .withUser("u")
-        .withAgentAccess(AgentAccess.READ_ONLY);
+    var pg = AgentRig.postgres(AgentAccess.READ_ONLY).withUser("u");
     try (var rig = new AgentRig(dir, pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pw".toCharArray());
@@ -511,12 +505,7 @@ class AgentApprovalTest {
 
   @Test
   void revocationOnLowerDisconnectChangeDeleteAndPause(@TempDir Path dir) throws Exception {
-    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
-        .withName(SHOP_PG)
-        .withHost(PG_HOST)
-        .withDatabase("shop")
-        .withUser("u")
-        .withAgentAccess(AgentAccess.READ_WRITE);
+    var pg = AgentRig.postgres(AgentAccess.READ_WRITE).withUser("u");
     try (var rig = new AgentRig(dir, pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pw".toCharArray());

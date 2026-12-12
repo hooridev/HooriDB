@@ -303,13 +303,7 @@ class AgentQueriesTest {
   @Test
   void aFailedRollbackAndATimeoutReplaceTheReadLaneAndClosingReportsFailures(@TempDir Path dir)
       throws Exception {
-    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
-        .withName(SHOP_PG)
-        .withHost(PG_HOST)
-        .withDatabase("shop")
-        .withUser("secret_pg_user")
-        .withColor(Color.BLUE)
-        .withAgentAccess(AgentAccess.READ_WRITE);
+    var pg = AgentRig.postgres(AgentAccess.READ_WRITE).withColor(Color.BLUE);
 
     try (var rig = new AgentRig(dir, pg)) {
       var s = rig.app.state();

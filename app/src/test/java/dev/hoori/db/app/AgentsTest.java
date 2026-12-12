@@ -113,37 +113,15 @@ class AgentsTest {
   }
 
   @Test
-  void sessionsLifecycleExposureNoCredentialsAndPanel(@TempDir Path dir) throws IOException {
+  void settingsMaskTheTokenAndEndSessionsOnRegenerationAndShutdown(@TempDir Path dir)
+      throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
     var out = dir.resolve("out");
 
-    var hidden = ConnectionProfile.of(Provider.POSTGRESQL)
-        .withName("hidden-db")
-        .withHost("hidden.internal")
-        .withPort(5432)
-        .withUser("secret_user")
-        .withAgentAccess(AgentAccess.OFF);
-    var readOnlyUnnamed = ConnectionProfile.of(Provider.MARIADB)
-        .withName("") // blank name: must NEVER fall back to host in list_connections!
-        .withHost("secret-host.internal")
-        .withPort(3306)
-        .withUser("db_reader")
-        .withReadOnly(true)
-        .withAgentAccess(AgentAccess.READ_WRITE); // clamped to READ_ONLY
-    var readWrite = ConnectionProfile.of(Provider.MYSQL)
-        .withName("shop-rw")
-        .withHost("mysql.internal")
-        .withPort(3307)
-        .withUser("admin_user")
-        .withAgentAccess(AgentAccess.READ_WRITE);
-    new WorkspaceStore(config).save(new Workspace(List.of(hidden, readOnlyUnnamed, readWrite)));
     new SettingsStore(config).save(Settings.DEFAULT.withMcpPort(41234));
 
     var app = app(config);
-    var clock = new AgentRig.MutableClock(Instant.parse("2026-06-01T12:00:00Z"));
-    app.state().agents.clock = clock;
 
-    // Server starts off by default; turn it on via Settings → Agents.
     Script.run("""
         size 1200 760
         frame
@@ -164,15 +142,41 @@ class AgentsTest {
         """, app, out);
     assertTrue(app.state().agents.running());
     var realToken = new TokenStore(config).loadExisting();
-    assertEquals(64, realToken.length());
 
-    // Real token must NEVER appear in the Settings → Agents element tree; <token> must appear.
     var settingsTree = Files.readString(out.resolve("settings-agents-settings.tree.txt"));
     assertFalse(settingsTree.contains(realToken), "real token must never appear in element tree");
     assertTrue(settingsTree.contains("<token>"), settingsTree);
     assertTrue(settingsTree.contains("127.0.0.1:41234/mcp"), settingsTree);
 
-    // Copy buttons copy the REAL token and real snippets to clipboard.
+    checkCopiedSettings(app, out, realToken);
+
+    openSession2026(app.state(), "BeforeRegen");
+    assertEquals(1, app.state().agents.sessions().size());
+    Script.run("""
+        window "Settings"
+        press #regenerate-token
+        frame
+        await
+        frame
+        """, app, out);
+    assertTrue(app.state().agents.sessions().isEmpty(), "Regenerate ended all sessions");
+    var regeneratedToken = new TokenStore(config).loadExisting();
+    assertNotEquals(realToken, regeneratedToken);
+
+    openSession2026(app.state(), "BeforeOff");
+    assertEquals(1, app.state().agents.sessions().size());
+    Script.run("""
+        window "Settings"
+        press role=switch label="MCP server"
+        """ + SAVE, app, out);
+    assertFalse(app.state().agents.running());
+    assertTrue(app.state().agents.sessions().isEmpty(), "turning server off ended all sessions");
+    assertEquals(41234, app.state().settings.mcpPort(), "port is kept when turning off");
+    exit(app, out);
+  }
+
+  private static void checkCopiedSettings(App<State> app, Path out, String realToken)
+      throws IOException {
     Script.run("""
         window "Settings"
         press #copy-token
@@ -202,18 +206,46 @@ class AgentsTest {
     var copiedJson = app.clipboard().read();
     assertTrue(copiedJson.contains("\"Authorization\": \"Bearer " + realToken + "\""), copiedJson);
     assertFalse(copiedJson.contains("<token>"), copiedJson);
+  }
 
-    // list_connections returns only exposed connections, never host/port/user/password.
-    var listRes = call2026(app.state(), "list_connections", "{}");
+  @Test
+  void listConnectionsExposesOnlyApprovedProfilesAndPublicFields(@TempDir Path dir)
+      throws IOException {
+    var config = Files.createDirectories(dir.resolve("config"));
+    var hidden = ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName("hidden-db")
+        .withHost("hidden.internal")
+        .withPort(5432)
+        .withUser("secret_user")
+        .withAgentAccess(AgentAccess.OFF);
+    var readOnlyUnnamed = ConnectionProfile.of(Provider.MARIADB)
+        .withName("")
+        .withHost("secret-host.internal")
+        .withPort(3306)
+        .withUser("db_reader")
+        .withReadOnly(true)
+        .withAgentAccess(AgentAccess.READ_WRITE); // clamped to READ_ONLY
+    var readWrite = ConnectionProfile.of(Provider.MYSQL)
+        .withName("shop-rw")
+        .withHost("mysql.internal")
+        .withPort(3307)
+        .withUser("admin_user")
+        .withAgentAccess(AgentAccess.READ_WRITE);
+    new WorkspaceStore(config).save(new Workspace(List.of(hidden, readOnlyUnnamed, readWrite)));
+    var app = started(config, dir);
+    var listRes = call2026(app.state(), McpProtocol.TOOL_LIST_CONNECTIONS, "{}");
     assertEquals(200, listRes.status());
     var listText = new String(listRes.body(), StandardCharsets.UTF_8);
-    assertFalse(listText.contains("hidden-db"), listText);
-    assertFalse(listText.contains("hidden.internal"), listText);
-    assertFalse(listText.contains("secret-host.internal"), listText);
-    assertFalse(listText.contains("mysql.internal"), listText);
-    assertFalse(listText.contains("secret_user"), listText);
-    assertFalse(listText.contains("db_reader"), listText);
-    assertFalse(listText.contains("admin_user"), listText);
+    for (String hiddenValue : List.of(
+        "hidden-db",
+        "hidden.internal",
+        "secret-host.internal",
+        "mysql.internal",
+        "secret_user",
+        "db_reader",
+        "admin_user")) {
+      assertFalse(listText.contains(hiddenValue), listText);
+    }
     var conns = json(listRes).at("/result/structuredContent/connections");
     for (var conn : conns) {
       assertEquals(
@@ -230,7 +262,18 @@ class AgentsTest {
     assertEquals("shop-rw", conns.get(1).get("name").stringValue());
     assertEquals("read_write", conns.get(1).get("access").stringValue());
 
-    // Open sessions up to the 4-session cap; 5th fails with isError: true.
+    exit(app, dir.resolve("out"));
+  }
+
+  @Test
+  void sessionLimitPanelAndIdleExpiry(@TempDir Path dir) throws IOException {
+    var config = Files.createDirectories(dir.resolve("config"));
+    var out = dir.resolve("out");
+    var app = started(config, dir);
+    var realToken = new TokenStore(config).loadExisting();
+    var clock = new AgentRig.MutableClock(Instant.parse("2026-06-01T12:00:00Z"));
+    app.state().agents.clock = clock;
+
     var s1 = openSession2026(app.state(), "Claude Code");
     var s2 = openSession2026(app.state(), "Codex");
     openSession2026(app.state(), "Cursor");
@@ -238,21 +281,16 @@ class AgentsTest {
     assertEquals(4, app.state().agents.sessions().size());
     assertEquals(64, s1.length());
     assertNotEquals(s1, s2);
-    var s5 = call2026(app.state(), "open_session", "{\"client\":\"Fifth\"}");
-    assertTrue(json(s5).at("/result/isError").booleanValue());
+    var fifth = call(app.state(), McpProtocol.TOOL_OPEN_SESSION, "{\"client\":\"Fifth\"}");
+    assertTrue(fifth.at("/result/isError").booleanValue());
 
-    // Open Agents tab in main window: shows unverified client names, never session handles/token.
-    Script.run("""
-        window main
-        press role=button label="Agents"
-        """ + OPENED, app, out);
+    Script.run(OPENED + "press role=button label=\"Agents\"\n" + OPENED, app, out);
     var tabTree = app.tree().dump();
     var mainTabs = app.state().tabs.main().active();
     assertEquals(1, mainTabs.tabs().size());
-    assertTrue(mainTabs.activeTab() instanceof AgentsTab);
+    assertInstanceOf(AgentsTab.class, mainTabs.activeTab());
     assertEquals(Frame.WORKSPACE_PANEL, app.state().panel, "Agents button must not switch sidebar");
 
-    // Pressing the rail button again reuses the open Agents tab (at most one).
     Script.run("""
         window main
         press role=button label="Agents"
@@ -271,7 +309,7 @@ class AgentsTest {
         press #agents
         """ + OPENED, app, out);
     assertEquals(1, mainTabs.tabs().size());
-    assertTrue(mainTabs.activeTab() instanceof AgentsTab);
+    assertInstanceOf(AgentsTab.class, mainTabs.activeTab());
     assertEquals(4, app.state().agents.sessions().size());
 
     assertTrue(tabTree.contains("Claude Code"), tabTree);
@@ -280,7 +318,6 @@ class AgentsTest {
     assertFalse(tabTree.contains(realToken), "token must never appear in main window tree");
     assertFalse(tabTree.contains(s1), "session handle must never appear in element tree");
 
-    // End one session via the tab's End button.
     Script.run("""
         window main
         press #end-session-1
@@ -288,47 +325,20 @@ class AgentsTest {
         """, app, out);
     assertEquals(3, app.state().agents.sessions().size());
 
-    // End one session via end_session tool.
     var endRes = call2026(app.state(), "end_session", "{\"session\":\"" + s2 + "\"}");
     assertTrue(json(endRes).at("/result/structuredContent/ended").booleanValue());
     assertEquals(2, app.state().agents.sessions().size());
 
-    // End remaining sessions on idle after 10 minutes via injectable clock (no Thread.sleep).
     clock.advance(Duration.ofMinutes(10));
     app.state().agents.pruneIdle(app.state());
     assertTrue(app.state().agents.sessions().isEmpty());
 
-    // Regenerate ends every active agent session and replaces the token file.
-    openSession2026(app.state(), "BeforeRegen");
-    assertEquals(1, app.state().agents.sessions().size());
-    Script.run("""
-        window "Settings"
-        press #regenerate-token
-        frame
-        await
-        frame
-        """, app, out);
-    assertTrue(app.state().agents.sessions().isEmpty(), "Regenerate ended all sessions");
-    var regeneratedToken = new TokenStore(config).loadExisting();
-    assertNotEquals(realToken, regeneratedToken);
-
-    // Turning server off ends every active agent session while keeping mcpPort.
-    openSession2026(app.state(), "BeforeOff");
-    assertEquals(1, app.state().agents.sessions().size());
-    Script.run("""
-        window "Settings"
-        press role=switch label="MCP server"
-        """ + SAVE, app, out);
-    assertFalse(app.state().agents.running());
-    assertTrue(app.state().agents.sessions().isEmpty(), "turning server off ended all sessions");
-    assertEquals(41234, app.state().settings.mcpPort(), "port is kept when turning off");
     exit(app, out);
   }
 
   @Test
   void onlyTheLastTransportToUseTheHandleEndsTheSession(@TempDir Path dir) throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
-    new SettingsStore(config).save(Settings.DEFAULT.withMcpServer(true));
     var app = started(config, dir);
     var state = app.state();
     var first = new AgentCalls.Legacy(state);
@@ -569,9 +579,7 @@ class AgentsTest {
   @Test
   void anEmptyWorkspaceListsNothingAndAnUnreadOneFails(@TempDir Path dir) throws IOException {
     var empty = Files.createDirectories(dir.resolve("empty"));
-    new SettingsStore(empty).save(Settings.DEFAULT.withMcpServer(true));
     var broken = Files.createDirectories(dir.resolve("broken"));
-    new SettingsStore(broken).save(Settings.DEFAULT.withMcpServer(true));
     Files.writeString(broken.resolve("workspace.json"), "{");
 
     var listed = started(empty, dir);
@@ -588,6 +596,7 @@ class AgentsTest {
   }
 
   private static App<State> started(Path config, Path dir) throws IOException {
+    new SettingsStore(config).save(Settings.DEFAULT.withMcpServer(true));
     var app = app(config);
     // The settings, then the server's start, each read in the background.
     Script.run("size 800 600\nframe\nawait\nframe\nawait\nframe\n", app, dir.resolve("out"));

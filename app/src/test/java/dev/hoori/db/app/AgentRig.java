@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
+import dev.hoori.db.core.connection.AgentAccess;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
@@ -123,6 +124,15 @@ final class AgentRig implements AutoCloseable {
     public Instant instant() {
       return now;
     }
+  }
+
+  static ConnectionProfile postgres(AgentAccess access) {
+    return ConnectionProfile.of(Provider.POSTGRESQL)
+        .withName(SHOP_PG)
+        .withHost(PG_HOST)
+        .withDatabase("shop")
+        .withUser("secret_pg_user")
+        .withAgentAccess(access);
   }
 
   AgentRig(Path dir, ConnectionProfile... profiles) throws Exception {
