@@ -11,12 +11,10 @@ import static dev.hoori.db.app.TableTabTest.table;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.rethinkj.ui.App;
-import com.rethinkj.ui.Script;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.secret.Keyring;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import org.junit.jupiter.api.AfterEach;
@@ -88,14 +86,10 @@ class TableDialogTest {
   @Test
   void aNarrowWindowKeepsTheDraftWhenTheUserGoesBack() throws Exception {
     var app = opened(false);
-    var out = Files.createDirectories(
-        Path.of(System.getProperty("review", dir.resolve("out").toString())));
-    Script.run(
-        EDIT + "size 640 400\n" + SHOW + ADD + SHOW + "snap table-small\n"
-            + PREVIEW + "snap table-small-preview\n" + BACK + "press #table-cancel\n" + SHOW
-            + "press #cancel\n" + SHOW + PREVIEW + "press #copy-ddl\nframe\n",
+    c.run(
         app,
-        out);
+        EDIT + "size 640 400\n" + SHOW + ADD + SHOW + PREVIEW + BACK + "press #table-cancel\n"
+            + SHOW + "press #cancel\n" + SHOW + PREVIEW + "press #copy-ddl\nframe\n");
     assertTrue(app.clipboard().read().contains("ADD COLUMN \"notes\" text"));
     app.state().dialogs.table.close(app.state());
   }
@@ -111,12 +105,11 @@ class TableDialogTest {
 
   private static String addKeys() {
     return create("Indexes") + choose("local-0", "placed_at") + "press #add-pair\nframe\n"
-        + choose("local-1", "customer_id") + "press #move-up-1\n" + SHOW + "snap table-index\n"
-        + create("Unique keys") + choose("local-0", "reference") + "snap table-unique\n"
+        + choose("local-1", "customer_id") + "press #move-up-1\n" + SHOW
+        + create("Unique keys") + choose("local-0", "reference")
         + create("Foreign keys") + choose("table", "public.customers") + SETTLE
         + choose("local-0", "customer_id") + choose("target-0", "id")
-        + "press #key-update\n" + SHOW + "press role=menuitem label=\"CASCADE\"\n" + SHOW
-        + "snap table-foreign\n";
+        + "press #key-update\n" + SHOW + "press role=menuitem label=\"CASCADE\"\n" + SHOW;
   }
 
   @Test
@@ -146,10 +139,8 @@ class TableDialogTest {
         var app = c.app(real, () -> new Keyring.Available(c.secrets), profile);
         c.ready(app, profile);
         app.state().rememberPassword(profile.id(), TestServer.password());
-        app.state().theme = Keeping.DARK;
-        var out = Files.createDirectories(
-            Path.of(System.getProperty("review", dir.resolve("out").toString())));
-        Script.run(
+        c.run(
+            app,
             START + open(profile.name()) + SETTLE + open(TestServer.DATABASE) + SETTLE
                 + open("public") + SETTLE + open("customers") + SETTLE
                 + table("orders") + SETTLE + EDIT + ADD + """
@@ -161,38 +152,29 @@ class TableDialogTest {
             frame
             advance 1
             frame
-            snap table-edit
             """ + PREVIEW
-                + "snap table-preview\npress #copy-ddl\nframe\n",
-            app,
-            out);
+                + "press #copy-ddl\nframe\n");
         assertEquals("""
             ALTER TABLE "public"."orders"
               ALTER COLUMN "reference" TYPE varchar(80),
               ADD COLUMN "notes" text;""", app.clipboard().read());
         assertEquals(6, app.state().tables(profile.id()).getFirst().columns.size());
-        app.state().theme = Keeping.LIGHT;
-        Script.run(
+        c.run(
+            app,
             BACK + "press role=option label=\"status\"\nframe\npress #drop-column\n" + SHOW
-                + "snap table-marked\n" + PREVIEW + "snap table-drop\n",
+                + PREVIEW);
+        assertTrue(line(app.tree().dump(), "#execute-ddl").contains("disabled"));
+        c.run(app, "press #confirm-drop\nframe\n");
+        assertFalse(line(app.tree().dump(), "#execute-ddl").contains("disabled"));
+        c.run(
             app,
-            out);
-        assertTrue(line(Files.readString(out.resolve("table-drop.tree.txt")), "#execute-ddl")
-            .contains("disabled"));
-        Script.run(
-            "press #confirm-drop\nframe\nsnap table-confirmed\n" + BACK
-                + "press role=button label=\"Undo drop\"\n" + SHOW + addKeys() + PREVIEW
-                + "snap table-keys\npress #copy-ddl\nframe\npress #execute-ddl\n" + SETTLE
-                + "snap table-applied\n",
-            app,
-            out);
+            BACK + "press role=button label=\"Undo drop\"\n" + SHOW + addKeys() + PREVIEW
+                + "press #copy-ddl\nframe\npress #execute-ddl\n" + SETTLE);
         var ddl = app.clipboard().read();
         assertTrue(ddl.contains("CREATE INDEX \"ix_orders_customer_id_placed_at\""), ddl);
         assertTrue(ddl.contains("UNIQUE (\"reference\")"), ddl);
         assertTrue(
             ddl.contains("REFERENCES \"public\".\"customers\" (\"id\") ON UPDATE CASCADE"), ddl);
-        assertFalse(line(Files.readString(out.resolve("table-confirmed.tree.txt")), "#execute-ddl")
-            .contains("disabled"));
         assertNull(app.state().dialogs.table);
         var tab = app.state().tables(profile.id()).getFirst();
         assertEquals("notes", tab.columns.getLast().name());

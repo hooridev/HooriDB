@@ -28,7 +28,6 @@ import dev.hoori.db.core.secret.Keyring;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.OptionalLong;
@@ -326,11 +325,7 @@ class SettingsTest {
     return Integer.parseInt(m.group(1));
   }
 
-  /**
-   * Accent and row density take effect immediately in dark and light looks: the theme's accent
-   * changes visually and Compact/Default/Comfortable resize both grid and tree rows to 20/24/28;
-   * {@code -Dreview=<folder>} also keeps the pictures there.
-   */
+  /** Changing the accent redraws the app. Row density changes both tree and grid in each theme. */
   @Test
   void accentAndDensityTakeEffectInDarkAndLightLook(@TempDir Path dir) throws Exception {
     var c = new CatalogTreeTest();
@@ -356,7 +351,6 @@ class SettingsTest {
 
       var s = app.state();
       var out = dir.resolve("out");
-      var review = System.getProperty("review");
 
       for (var look : new Settings.Look[] {Settings.Look.DARK, Settings.Look.LIGHT}) {
         String suffix = look == Settings.Look.DARK ? "dark" : "light";
@@ -390,8 +384,8 @@ class SettingsTest {
         // Compact density (20 px).
         s.choose(Settings.DEFAULT.withLook(look).withDensity(Settings.Density.COMPACT));
         app.invalidate(); // as the handler of a choice would
-        c.run(app, "frame\nadvance 1\nframe\nsnap density-compact-" + suffix + "\n");
-        var compactTree = c.tree("density-compact-" + suffix);
+        c.run(app, "frame\nadvance 1\nframe\n");
+        var compactTree = app.tree().dump();
         assertEquals(20f, s.theme.grid().rowHeight());
         assertEquals(20, height(compactTree, "#row-0"), compactTree);
         assertEquals(20, height(compactTree, "role=treeitem label=\"orders\""), compactTree);
@@ -399,27 +393,12 @@ class SettingsTest {
         // Comfortable density (28 px).
         s.choose(Settings.DEFAULT.withLook(look).withDensity(Settings.Density.COMFORTABLE));
         app.invalidate(); // as the handler of a choice would
-        c.run(app, "frame\nadvance 1\nframe\nsnap density-comfortable-" + suffix + "\n");
-        var comfortableTree = c.tree("density-comfortable-" + suffix);
+        c.run(app, "frame\nadvance 1\nframe\n");
+        var comfortableTree = app.tree().dump();
         assertEquals(28f, s.theme.grid().rowHeight());
         assertEquals(28, height(comfortableTree, "#row-0"), comfortableTree);
         assertEquals(
             28, height(comfortableTree, "role=treeitem label=\"orders\""), comfortableTree);
-
-        if (review == null) {
-          continue;
-        }
-        for (var name : new String[] {
-          "density-default-" + suffix,
-          "accent-green-" + suffix,
-          "density-compact-" + suffix,
-          "density-comfortable-" + suffix
-        }) {
-          Files.copy(
-              out.resolve(name + ".png"),
-              Files.createDirectories(Path.of(review)).resolve(name + ".png"),
-              StandardCopyOption.REPLACE_EXISTING);
-        }
       }
     } finally {
       c.tearDown();
