@@ -658,7 +658,7 @@ final class ResultEdits {
             .wrapText())
         .child(Label.label(summary).wrapText())
         .child(p.differences(Cells.Moments.of(s)))
-        .child(code.h(Math.min(10, Math.max(3, n + 1)) * t.size().control()).wFull());
+        .child(code.h(Math.clamp(n + 1, 3, 10) * t.size().control()).wFull());
     content.style().maxWidth = Len.percent(1);
     El commit = button(PRIMARY, "Commit", () -> commitPreview(s, host)).key("preview-commit");
     El cancel =
@@ -731,7 +731,7 @@ final class ResultEdits {
     var t = p.target;
     var edits = t.edits();
     switch (outcome) {
-      case Changes.Outcome.Committed committed -> {
+      case Changes.Outcome.Committed _ -> {
         t.applyCommitted(p.applied, p.structural);
         edits.changes.clear();
         t.onCleared();
@@ -755,7 +755,7 @@ final class ResultEdits {
             "Commit to " + p.changes.table().name(),
             "Not committed: " + why);
       }
-      case Changes.Outcome.Refused refused -> {
+      case Changes.Outcome.Refused _ -> {
         String why = "The changes could not be written safely in one transaction (for example, a"
             + " non-transactional table engine, inherited tables, or a timestamp in a repeated"
             + " hour). Nothing was written; your changes are kept.";
@@ -818,23 +818,27 @@ final class ResultEdits {
     }
     String title;
     String detail;
-    if (error instanceof QueryException qe) {
-      title = switch (qe.failure()) {
-        case ACCESS_DENIED -> "Access denied";
-        case NOT_FOUND -> "Table not found";
-        case CANCELLED -> ConsoleTab.CANCELLED_TEXT;
-        default -> "Commit failed";
-      };
-      detail = scrubbed(live, qe.detail());
-    } else if (error instanceof ConnectionException ce) {
-      var profile = s.profile(host.connectionId());
-      title = Words.title(ce.failure());
-      detail = profile == null
-          ? scrubbed(live, ce.detail())
-          : Words.note(ce.failure(), profile, true, lane.connectTimeout());
-    } else {
-      title = "Commit failed";
-      detail = scrubbed(live, State.messageOf(error));
+    switch (error) {
+      case QueryException qe -> {
+        title = switch (qe.failure()) {
+          case ACCESS_DENIED -> "Access denied";
+          case NOT_FOUND -> "Table not found";
+          case CANCELLED -> ConsoleTab.CANCELLED_TEXT;
+          default -> "Commit failed";
+        };
+        detail = scrubbed(live, qe.detail());
+      }
+      case ConnectionException ce -> {
+        var profile = s.profile(host.connectionId());
+        title = Words.title(ce.failure());
+        detail = profile == null
+            ? scrubbed(live, ce.detail())
+            : Words.note(ce.failure(), profile, true, lane.connectTimeout());
+      }
+      default -> {
+        title = "Commit failed";
+        detail = scrubbed(live, State.messageOf(error));
+      }
     }
     String text = detail.isEmpty()
         ? "Nothing was written; your changes are kept."
@@ -911,19 +915,7 @@ final class ResultEdits {
   static void editControls(State s, Host host, Target target, List<El> status, List<El> actions) {
     var edits = target.edits();
     if (edits.writing != null) {
-      // Beside Cancel where the actions have a line of their own: a narrow status line has no
-      // room for it beside the paging and a read's progress.
-      var line = actions != null ? actions : status;
-      line.add(Progress.spinner().label("Committing"));
-      line.add(Label.label(Label.Variant.MUTED, "Committing…").key("edit-status"));
-      if (actions != null) {
-        actions.add(button(
-                SECONDARY,
-                ConsoleTab.CANCEL_BUTTON,
-                () -> cancelWrite(s, host, target),
-                Button.options().tone(Button.Tone.DANGER))
-            .key("cancel-write"));
-      }
+      writingControls(s, host, target, status, actions);
       return;
     }
     boolean current = current(s, host, target);
@@ -935,9 +927,31 @@ final class ResultEdits {
       status.add(Tooltip.whenShortened(
           Label.label(Label.Variant.MUTED, why).key("edit-status").ellipsis(), why));
     }
-    if (edits.editable == null || actions == null) {
-      return;
+    if (edits.editable != null && actions != null) {
+      editActions(s, host, target, actions, current);
     }
+  }
+
+  private static void writingControls(
+      State s, Host host, Target target, List<El> status, List<El> actions) {
+    // Beside Cancel where the actions have a line of their own: a narrow status line has no
+    // room for it beside the paging and a read's progress.
+    var line = actions != null ? actions : status;
+    line.add(Progress.spinner().label("Committing"));
+    line.add(Label.label(Label.Variant.MUTED, "Committing…").key("edit-status"));
+    if (actions != null) {
+      actions.add(button(
+              SECONDARY,
+              ConsoleTab.CANCEL_BUTTON,
+              () -> cancelWrite(s, host, target),
+              Button.options().tone(Button.Tone.DANGER))
+          .key("cancel-write"));
+    }
+  }
+
+  private static void editActions(
+      State s, Host host, Target target, List<El> actions, boolean current) {
+    var edits = target.edits();
     int count = edits.changes.count();
     if (count > 0) {
       actions.add(Badge.badge(

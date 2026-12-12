@@ -41,7 +41,6 @@ S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.switchMode
 S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.want
 S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.asks
 S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.menus
-S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.editControls
 S3776 app/src/main/java/dev/hoori/db/app/ResultsArea.java#ResultsArea.grid
 S3776 app/src/main/java/dev/hoori/db/app/State.java#State.findScope
 S3776 app/src/main/java/dev/hoori/db/app/State.java#State.persist
