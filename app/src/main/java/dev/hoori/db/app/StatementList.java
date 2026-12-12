@@ -29,8 +29,12 @@ final class StatementList {
         .focusable()
         .focusRing(t.accent().edge())
         .scrollbars(t.scrollbars())
-        .onRowsInView((first, last) -> page = Math.max(1, last - first + 1))
+        .onRowsInView(this::rowsInView)
         .onKey(k -> key(k, count, copy));
+  }
+
+  private void rowsInView(int first, int last) {
+    page = Math.max(1, last - first + 1);
   }
 
   El item(Theme t, El body, int i, Runnable activate) {

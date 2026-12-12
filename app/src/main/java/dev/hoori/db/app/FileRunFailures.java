@@ -134,7 +134,8 @@ final class FileRunFailures {
           Divider.divider());
     }
     var message = message(s, t, f);
-    return pane.child(sql ? message.h(failures.size() > 1 ? 128 : 110) : message.grow(1));
+    int messageHeight = failures.size() > 1 ? 128 : 110;
+    return pane.child(sql ? message.h(messageHeight) : message.grow(1));
   }
 
   private El message(State s, Theme t, Failed f) {

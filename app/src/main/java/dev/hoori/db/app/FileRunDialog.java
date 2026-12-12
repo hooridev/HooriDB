@@ -582,7 +582,7 @@ final class FileRunDialog implements Guard.Guarded {
     };
     if (window != null) {
       float sides = 4 * t.space().xl() + 2 * t.size().stroke();
-      width = Math.min(width, Math.max(480, window.width() - sides));
+      width = Math.clamp(window.width() - sides, 480, width);
     }
     El content = col().w(width).gap(16);
     if (failure != null) {
@@ -702,26 +702,22 @@ final class FileRunDialog implements Guard.Guarded {
   }
 
   private String summary() {
-    var text = new StringBuilder();
+    long count = report.progress().statements();
+    String cancellation = "";
     if (report.ending() == FileRun.Ending.CANCELLED) {
-      text.append(endedBy == null ? "Cancelled after " : "Cancelled as " + endedBy + ", after ")
-          .append(statements(report.progress().statements()))
-          .append('.');
+      cancellation = (endedBy == null ? "Cancelled after " : "Cancelled as " + endedBy + ", after ")
+          + statements(count) + ".";
     }
-    switch (report.transaction()) {
-      case NONE -> {
-        if (report.ending() != FileRun.Ending.RAN && report.progress().statements() > 0) {
-          text.append(
-              " Committed changes remain. Any open transaction is rolled back when the session closes.");
-        }
-      }
-      case COMMITTED -> {
-        /* Shown in the heading. */
-      }
-      case ROLLED_BACK -> text.append(rolledBack());
-      case IN_DOUBT -> text.append(" The transaction's end failed. ").append(IN_DOUBT);
-    }
-    return text.toString().strip();
+    var effect = switch (report.transaction()) {
+      case NONE ->
+        report.ending() != FileRun.Ending.RAN && count > 0
+            ? " Committed changes remain. Any open transaction is rolled back when the session closes."
+            : "";
+      case COMMITTED -> ""; // Shown in the heading.
+      case ROLLED_BACK -> rolledBack();
+      case IN_DOUBT -> " The transaction's end failed. " + IN_DOUBT;
+    };
+    return (cancellation + effect).strip();
   }
 
   // The SQL text identifies potential commit points. Only the server knows what persisted.
