@@ -18,8 +18,6 @@ S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab gone/GONE
 S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab partly/PARTLY
 S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab unsure/UNSURE
 S1845 app/src/main/java/dev/hoori/db/app/Delivery.java#Delivery done/DONE
-S1845 app/src/main/java/dev/hoori/db/app/Frame.java#Frame notices/NOTICES
-S1845 app/src/main/java/dev/hoori/db/app/Frame.java#Frame workspace/WORKSPACE
 S1845 app/src/main/java/dev/hoori/db/app/Logos.java#Logos plain/PLAIN
 S1845 app/src/main/java/dev/hoori/db/app/Updates.java#Updates dismiss/DISMISS
 S3358 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.explain
@@ -86,37 +84,6 @@ S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Taskbar
 S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Teller
 S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses ValuePanel
 S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Words
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Agents
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses AgentsTab
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses CatalogModel
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses CatalogTree
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses ConnectionColors
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses ConnectionDialog
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses ConsoleTab
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses ConsoleView
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses DiagramTab
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses FileRunDialog
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses FindIn
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses FindTab
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Glyphs
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses GoTo
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Guard
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses HooriDb
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Logos
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses MonitorTab
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Node
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses NullabilityTab
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses RoutineTab
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses SettingsWindow
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses State
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses SyncTab
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Tab
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses TableTab
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Taskbar
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses TransferTab
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses TypesTab
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses Updates
-S6539 app/src/main/java/dev/hoori/db/app/Frame.java#Frame uses ViewTab
 S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses Agents
 S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses CatalogTree
 S6539 app/src/main/java/dev/hoori/db/app/State.java#State uses ConnectionDialog

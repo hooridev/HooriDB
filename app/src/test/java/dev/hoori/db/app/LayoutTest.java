@@ -178,7 +178,7 @@ class LayoutTest {
     assertEquals(width, stored().sidebar());
 
     var back = c.view(app, enter("Resize Sidebar"));
-    assertEquals(Frame.NOTICES_PANEL, app.state().panel);
+    assertEquals(State.NOTICES_PANEL, app.state().panel);
     assertTrue(back.contains("#notices-panel "), back);
     assertEquals(sidebarValue, valueOf(back, "label=\"Resize Notices\""));
   }

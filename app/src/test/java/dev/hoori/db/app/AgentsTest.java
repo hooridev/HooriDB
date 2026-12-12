@@ -289,7 +289,7 @@ class AgentsTest {
     var mainTabs = app.state().tabs.main().active();
     assertEquals(1, mainTabs.tabs().size());
     assertInstanceOf(AgentsTab.class, mainTabs.activeTab());
-    assertEquals(Frame.WORKSPACE_PANEL, app.state().panel, "Agents button must not switch sidebar");
+    assertEquals(State.WORKSPACE_PANEL, app.state().panel, "Agents button must not switch sidebar");
 
     Script.run("""
         window main

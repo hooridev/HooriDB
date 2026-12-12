@@ -59,6 +59,11 @@ final class State {
   // How long a change of the keyring may keep its dialog waiting before Cancel gives it up.
   static final double KEYRING_SECONDS = 5;
 
+  /** The panels of the sidebar that the rail opens, by its items' order. */
+  static final int WORKSPACE_PANEL = 0;
+
+  static final int NOTICES_PANEL = 1;
+
   App<State> app; // runs the clock and the windows, and says whether the window is maximized
   Settings settings = Settings.DEFAULT;
   Window.Progress taskbar = Window.Progress.NONE; // what the main window's taskbar button shows
@@ -69,8 +74,8 @@ final class State {
   Split.Position sidebar = DEFAULT_SIDEBAR;
   final Menu.State mainMenu = new Menu.State(); // the title bar's main menu
   final Rail.State rail = new Rail.State(); // the main window's tool windows
-  int panel = Frame.WORKSPACE_PANEL; // the sidebar's open panel, -1 for none
-  private int closedPanel = Frame.WORKSPACE_PANEL; // the one the sidebar's divider brings back
+  int panel = WORKSPACE_PANEL; // the sidebar's open panel, -1 for none
+  private int closedPanel = WORKSPACE_PANEL; // the one the sidebar's divider brings back
   final Menu.State connectionMenu = new Menu.State(); // the title bar's switcher
   // The tabs of every window: the first window's, and those torn off into windows of their own.
   final TabGroups<Tab> tabs = new TabGroups<Tab>(List.of(), this::openWindow)

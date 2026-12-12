@@ -635,7 +635,7 @@ final class Agents implements Guard.Guarded {
           "Agent rollback failed",
           Toasts.options()
               .text("Rolling back an agent transaction failed. See Notices.")
-              .action("Open Notices", () -> s.panel = Frame.NOTICES_PANEL));
+              .action("Open Notices", () -> s.panel = State.NOTICES_PANEL));
     } else {
       asked.then().run();
     }
