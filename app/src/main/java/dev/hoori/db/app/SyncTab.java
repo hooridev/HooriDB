@@ -58,7 +58,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -138,13 +137,16 @@ final class SyncTab implements Tab {
   private float[] widths = new float[0];
   private boolean closed;
 
-  private final State state; // for close, which is called without one
+  private record Opened(Lane lane, Teller teller, boolean readOnly) {
+    void close() {
+      teller.close(
+          lane,
+          "a session of the comparison",
+          ended -> Session.told(ended, null, readOnly, Sync.CLOSED, teller));
+    }
+  }
 
-  /** A session of the tab's own, and what tells of its ends with the copy of its password. */
-  private record Opened(Lane lane, Teller teller) {}
-
-  SyncTab(State state, UUID id, Table table) {
-    this.state = state;
+  SyncTab(UUID id, Table table) {
     this.id = id;
     this.table = table;
     this.suggestions = new Suggestions(id);
@@ -242,7 +244,7 @@ final class SyncTab implements Tab {
     if (sides == null) {
       return;
     }
-    start(s, Running.PAIRING, report -> Sync.pair(sides), got -> found = got, null);
+    start(s, Running.PAIRING, _ -> Sync.pair(sides), got -> found = got, null);
   }
 
   /**
@@ -396,7 +398,7 @@ final class SyncTab implements Tab {
   // reads again.
   private void applied(State s, Sync.Applied applied, String condition) {
     commit = null;
-    closeWriter(s);
+    closeWriter();
     switch (applied.outcome()) {
       case Changes.Outcome.Committed _ -> {
         say(s, "Wrote " + count(applied.written(), CHANGE) + " to " + table(target) + ".");
@@ -501,7 +503,7 @@ final class SyncTab implements Tab {
         s,
         Running.SCRIPTING,
         report -> Sync.script(sides, pairing, chosen, provider, file, publishing, report),
-        got -> {
+        _ -> {
           commit = null;
           say(s, "Saved the script to " + file.getFileName() + ".");
         },
@@ -540,12 +542,12 @@ final class SyncTab implements Tab {
     commit = null;
     running = null;
     progress = null;
-    closeWriter(state);
+    closeWriter();
   }
 
-  private void closeWriter(State s) {
+  private void closeWriter() {
     if (writer != null) {
-      close(s, writer, false);
+      writer.close();
       writer = null;
     }
   }
@@ -605,7 +607,7 @@ final class SyncTab implements Tab {
   private void failed(State s, Exception error) {
     var began = commit != null && commit.begun();
     commit = null;
-    closeWriter(s);
+    closeWriter();
     if (error instanceof InterruptedException) {
       if (began) {
         problem = new Problem("Not committed", commitFailed(s, target, error));
@@ -613,7 +615,7 @@ final class SyncTab implements Tab {
       return; // its session ended under it
     }
     if (error instanceof QueryException e && e.connectionLost()) {
-      closeSessions(s); // opened anew by the next run
+      closeSessions(); // opened anew by the next run
     }
     problem = switch (error) {
       case QueryException e when began -> new Problem("Not committed", commitFailed(s, target, e));
@@ -666,7 +668,7 @@ final class SyncTab implements Tab {
       return null;
     }
     if (targetSession != null && !target.equals(targetOf)) {
-      close(s, targetSession, true);
+      targetSession.close();
       targetSession = null;
     }
     if (source == null || source.lane().broken()) {
@@ -698,9 +700,7 @@ final class SyncTab implements Tab {
     if (session == null) {
       return null;
     }
-    var profile = s.profile(id);
-    var name = profile == null ? "" : State.name(profile);
-    return new Opened(session.lane(), new Teller(s.app, s, id, name, session.password(), null));
+    return new Opened(session.lane(), new Teller(s, id, session.password(), null), readOnly);
   }
 
   private static String database(Table table) {
@@ -720,15 +720,15 @@ final class SyncTab implements Tab {
    * its sessions close; what was found stays. A commit that has begun goes on, as its session
    * closes behind it, which Exit waits for, and what came of it shows, but no comparison follows.
    */
-  void end(State s) {
+  void end() {
     if (commit != null && commit.begun()) {
       compareAfter = false;
-      closeWriter(s);
+      closeWriter();
     } else if (running != null) {
       stop();
       problem = new Problem(NOT_CONNECTED, "A connection of the comparison ended.");
     }
-    closeSessions(s);
+    closeSessions();
   }
 
   /** Whether it uses the connection, for the source or the target. */
@@ -738,42 +738,24 @@ final class SyncTab implements Tab {
   }
 
   /** The target's connection was changed or deleted: the target goes. */
-  void forget(State s, UUID connection) {
+  void forget(UUID connection) {
     if (target != null && target.id().equals(connection) && !id.equals(connection)) {
-      end(s);
+      end();
       target = null;
       found = null;
       show(null);
     }
   }
 
-  private void closeSessions(State s) {
+  private void closeSessions() {
     if (source != null) {
-      close(s, source, true);
+      source.close();
       source = null;
     }
     if (targetSession != null) {
-      close(s, targetSession, true);
+      targetSession.close();
       targetSession = null;
     }
-  }
-
-  // Closes the session without waiting, as Exit waits for it; what its ending said goes to the
-  // notices, and its copy of the password goes once it has.
-  private static void close(State s, Opened opened, boolean reads) {
-    s.closing();
-    var tell = opened.teller();
-    var reported = new CompletableFuture<Void>();
-    opened.lane().close(ended -> {
-      try {
-        Session.told(ended, null, reads, Sync.CLOSED, tell);
-      } finally {
-        tell.wipe();
-        reported.complete(null);
-      }
-    });
-    s.app.background(
-        "close a session of the comparison", reported::get, _ -> s.closed(), _ -> s.closed());
   }
 
   /** Whether anything of the tab runs now. */
@@ -803,7 +785,7 @@ final class SyncTab implements Tab {
     whereCompletion.close();
     suggestions.close();
     stop();
-    closeSessions(state);
+    closeSessions();
   }
 
   /** Says something in the tab's status line for a while. */
@@ -1007,7 +989,7 @@ final class SyncTab implements Tab {
         .font(t.type().mono().font().get())
         .fontSize(t.type().mono().size())
         .codeWords()
-        .onSelect((caret, anchor) -> whereCaret = caret)
+        .onSelect((caret, _) -> whereCaret = caret)
         .grow(1)
         .basis(0)
         .minSize(0, 0);

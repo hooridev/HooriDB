@@ -26,7 +26,7 @@ final class AgentSession {
   // its catalog, whose first list_objects or describe still asks.
   final Set<UUID> yoloConnections = new LinkedHashSet<>();
   final Set<UUID> readGrants = new LinkedHashSet<>();
-  final Map<AgentQueries.LaneKey, CatalogTree.Session> readLanes = new LinkedHashMap<>();
+  final Map<AgentQueries.LaneKey, Live.Session> readLanes = new LinkedHashMap<>();
   final Map<UUID, AgentWrites.WriteSession> writes = new LinkedHashMap<>();
   final AgentHistory history = new AgentHistory();
   AgentRequest.Approval activeRequest;

@@ -772,8 +772,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
   @Test
   void aTellerWipedPostsNoUncheckedWords() throws Exception {
     var app = k.console(SHOP);
-    var teller =
-        new Teller(app, app.state(), null, "shop-prod", FakeSecrets.PASSWORD.toCharArray(), null);
+    var teller = new Teller(app.state(), SHOP.id(), FakeSecrets.PASSWORD.toCharArray(), null);
     teller.wipe();
     teller.tell(PAY, "password authentication failed for " + FakeSecrets.PASSWORD, true);
     c.run(app, SETTLE);

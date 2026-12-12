@@ -14,7 +14,6 @@ import dev.hoori.db.core.mcp.McpTools;
 import dev.hoori.db.core.query.QueryException;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -58,7 +57,7 @@ final class AgentWrites {
   static final class WriteSession {
     final UUID connectionId;
     final boolean documents;
-    CatalogTree.Session laneSession;
+    Live.Session laneSession;
     String laneOpenDb = "";
     String laneUsedDb; // the database a USE selected, LANE_DB_UNKNOWN after a switch that failed
     String pinnedDatabase;
@@ -323,7 +322,7 @@ final class AgentWrites {
     }
     if (existing != null) {
       ws.laneSession = null;
-      closeSession(s, ws.connectionId, existing);
+      existing.close(s, SESSION_NAME, true);
     }
     var fresh = s.catalog.agentSession(s, ws.connectionId, openDb, false);
     if (fresh == null) {
@@ -338,7 +337,7 @@ final class AgentWrites {
   private static void onExecuteDone(
       State s,
       WriteSession ws,
-      CatalogTree.Session ranSession,
+      Live.Session ranSession,
       Live live,
       String maskedStatement,
       Executed executed,
@@ -435,7 +434,7 @@ final class AgentWrites {
   private static void onExecuteError(
       State s,
       WriteSession ws,
-      CatalogTree.Session ranSession,
+      Live.Session ranSession,
       Live live,
       String maskedStatement,
       Exception error,
@@ -561,7 +560,7 @@ final class AgentWrites {
   private static void onCommitDone(
       State s,
       WriteSession ws,
-      CatalogTree.Session ranSession,
+      Live.Session ranSession,
       Live live,
       int statementCount,
       EndOutcome finished,
@@ -687,7 +686,7 @@ final class AgentWrites {
   private static void onCommitError(
       State s,
       WriteSession ws,
-      CatalogTree.Session ranSession,
+      Live.Session ranSession,
       Live live,
       Exception error,
       boolean sent,
@@ -746,7 +745,7 @@ final class AgentWrites {
   private static void onRollbackDone(
       State s,
       WriteSession ws,
-      CatalogTree.Session ranSession,
+      Live.Session ranSession,
       Live live,
       EndOutcome finished,
       Consumer<EndRun> onDone) {
@@ -799,7 +798,7 @@ final class AgentWrites {
   private static void onRollbackError(
       State s,
       WriteSession ws,
-      CatalogTree.Session ranSession,
+      Live.Session ranSession,
       Live live,
       Exception error,
       Consumer<EndRun> onDone) {
@@ -853,7 +852,7 @@ final class AgentWrites {
       return;
     }
     if (!needsRollback || laneSession.lane().broken() || s == null || s.app == null) {
-      closeSession(s, connId, laneSession);
+      laneSession.close(s, SESSION_NAME, true);
       tornDown(waiting, true, ended(), onDone);
       return;
     }
@@ -863,7 +862,7 @@ final class AgentWrites {
   private static void rollbackBeforeClose(
       State s,
       UUID connId,
-      CatalogTree.Session laneSession,
+      Live.Session laneSession,
       int statements,
       List<Consumer<EndRun>> waiting,
       Consumer<Boolean> onDone) {
@@ -885,7 +884,7 @@ final class AgentWrites {
                 var done = ok && closeRolledBack(s, connName, finished, statements)
                     ? rolledBack(live, finished.messages(), finished.took())
                     : ended();
-                closeSession(s, connId, laneSession);
+                laneSession.close(s, SESSION_NAME, true);
                 s.closed();
                 tornDown(waiting, ok, done, onDone);
               }
@@ -895,14 +894,14 @@ final class AgentWrites {
                 boolean lost = Lane.disconnected(error);
                 String detail = AgentErrors.EXECUTE.message(live, error, "Rollback failed.");
                 rollbackNotice(s, connName, detail, !lost);
-                closeSession(s, connId, laneSession);
+                laneSession.close(s, SESSION_NAME, true);
                 s.closed();
                 tornDown(waiting, lost, ended(), onDone);
               }
             });
     s.app.after(TEARDOWN.toSeconds(), () -> {
       if (settled.compareAndSet(false, true)) {
-        giveUp(s, connId, connName, laneSession);
+        giveUp(s, connName, laneSession);
         tornDown(waiting, false, null, onDone);
       }
     });
@@ -911,17 +910,17 @@ final class AgentWrites {
   // A MongoDB write takes effect by itself, so it settles before its lane closes; where it does
   // not within the bound, the lane is given up and the write's outcome is unknown.
   private static void settleAndClose(
-      State s, WriteSession ws, CatalogTree.Session laneSession, Consumer<Boolean> onDone) {
+      State s, WriteSession ws, Live.Session laneSession, Consumer<Boolean> onDone) {
     var connId = ws.connectionId;
     if (s == null || s.app == null || laneSession.lane().broken()) {
-      closeSession(s, connId, laneSession);
+      laneSession.close(s, SESSION_NAME, true);
       notifyBool(onDone, true);
       return;
     }
     var settled = new AtomicBoolean();
     Consumer<Boolean> close = ok -> {
       if (settled.compareAndSet(false, true)) {
-        closeSession(s, connId, laneSession);
+        laneSession.close(s, SESSION_NAME, true);
         s.closed();
         notifyBool(onDone, ok);
       }
@@ -1032,8 +1031,7 @@ final class AgentWrites {
 
   // The rollback, queued behind a write that may still run, did not answer within the bound: the
   // lane's closing interrupts what runs and aborts the connection where it does not end.
-  private static void giveUp(
-      State s, UUID connId, String connName, CatalogTree.Session laneSession) {
+  private static void giveUp(State s, String connName, Live.Session laneSession) {
     s.notice(
         connName,
         AgentExecute.ROLLBACK_SQL,
@@ -1043,7 +1041,7 @@ final class AgentWrites {
             + " committed once it notices.",
         true,
         null);
-    closeSession(s, connId, laneSession);
+    laneSession.close(s, SESSION_NAME, true);
     s.closed();
   }
 
@@ -1089,17 +1087,8 @@ final class AgentWrites {
     ws.laneSession = null;
     ws.clearTransaction();
     if (old != null) {
-      closeSession(s, ws.connectionId, old);
+      old.close(s, SESSION_NAME, true);
     }
-  }
-
-  private static void closeSession(State s, UUID connectionId, CatalogTree.Session session) {
-    if (s != null) {
-      s.close(session.lane(), connectionId, session.password(), SESSION_NAME);
-    } else {
-      session.lane().close();
-    }
-    Arrays.fill(session.password(), '\0');
   }
 
   private static void postWarnings(

@@ -46,7 +46,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -138,7 +137,7 @@ final class State {
   // came, each until the user dismisses it: the app's from the moment it exists.
   final List<Notice> notices = new ArrayList<>();
   private int noticed; // counted, also those dismissed
-  private int closing; // consoles' sessions whose closing has not said how it ended
+  private int closing; // sessions still closing
   private int exitAt = -1; // the notices counted when Exit began to wait for the sessions, or -1
   private int exits; // counted, so that a late patience is dropped
   // Sessions that did not say in time how they closed, which the next Exit does not wait for.
@@ -872,33 +871,15 @@ final class State {
    * @param session the session, as the notice names it, such as "the export's session"
    */
   void close(Lane lane, UUID id, char[] password, String session) {
-    var profile = profile(id);
-    var tell = new Teller(
-        app,
-        this,
-        id,
-        profile == null ? "" : name(profile),
-        password == null ? null : password.clone(),
-        null);
-    var reported = new CompletableFuture<Void>();
-    closing();
-    lane.close(ended -> {
-      try {
-        Session.told(ended, null, true, "Closing " + session + " failed: ", tell);
-      } finally {
-        tell.wipe();
-        reported.complete(null);
-      }
-    });
-    app.background("close " + session, reported::get, _ -> closed(), _ -> closed());
+    Teller.close(this, lane, id, password, session, true);
   }
 
-  /** A console's session begins to close, off the app's thread; {@link #closed} when it has. */
+  /** A session begins to close, off the app's thread; {@link #closed} when it has. */
   void closing() {
     closing++;
   }
 
-  /** A console's session has closed, after what its closing had to say. */
+  /** A session has closed, after what its closing had to say. */
   void closed() {
     closing--;
     waived = Math.min(waived, closing);
@@ -1276,7 +1257,7 @@ final class State {
     catalog.endDefinitions(this);
     dialogs.end(this, null);
     transfers(null).forEach(x -> x.end(this));
-    syncs(null).forEach(x -> x.end(this));
+    syncs(null).forEach(SyncTab::end);
     if (dialogs.fileRun != null) {
       dialogs.fileRun.end(this, "HooriDB closed");
     }
@@ -1820,7 +1801,7 @@ final class State {
     if (!SyncTab.comparable(this, id, table)) {
       return;
     }
-    var sync = new SyncTab(this, id, table);
+    var sync = new SyncTab(id, table);
     tabs.add(group, group.tabs().size(), sync);
   }
 
@@ -2291,7 +2272,7 @@ final class State {
       if (sync.id.equals(id)) {
         sources.add(sync);
       } else {
-        sync.forget(this, id);
+        sync.forget(id);
       }
     }
     return sources;
@@ -2315,7 +2296,7 @@ final class State {
     views(id).forEach(ViewTab::end);
     dialogs.end(this, id);
     transfers(id).forEach(x -> x.ended(this, id));
-    syncs(id).forEach(x -> x.end(this));
+    syncs(id).forEach(SyncTab::end);
     if (dialogs.fileRun != null && dialogs.fileRun.id.equals(id)) {
       dialogs.fileRun.end(this, "its connection ended");
     }

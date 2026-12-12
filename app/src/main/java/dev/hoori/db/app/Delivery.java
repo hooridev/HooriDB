@@ -7,125 +7,105 @@ import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.query.QueryException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * One call's outcome between the lane and the console: pending, done (the lane has it),
- * delivered (the console took it), or given up (cancelled, or its session ended). The two
- * threads meet here atomically, and whichever comes second of the outcome and the giving up
- * posts what matters of it as a notice ({@link #matters}): the lane where it was given up
- * before, the app's thread where the outcome was there and not taken.
+ * Hands one lane call to the console. If the console gives up, the second of completion
+ * and cancellation reports the outcome to the app. A call may fail before the lane runs
+ * it, in which case the console takes that failure directly.
  */
 final class Delivery {
-  static final int PENDING = 0;
-  private static final int DONE = 1;
-  private static final int DELIVERED = 2;
-  private static final int GIVEN_UP = 3;
-
-  private final Cell state;
-  private final Tell tell;
-  private final String sql; // what a notice names; null for a call whose outcome tells nothing
-  private final boolean plain;
-  private volatile Object outcome; // the value, or the exception
-
-  Delivery(Tell tell, String sql, boolean plain) {
-    this(tell, sql, plain, Cell.of(PENDING));
+  private enum Phase {
+    PENDING,
+    READY,
+    ABANDONED,
+    FINISHED
   }
 
-  Delivery(Tell tell, String sql, boolean plain, Cell state) {
+  private final Tell tell;
+  private final String sql;
+  private final boolean plain;
+  private Phase phase = Phase.PENDING;
+  private Object outcome; // Held only while the console can still take it.
+
+  Delivery(Tell tell, String sql, boolean plain) {
     this.tell = tell;
     this.sql = sql;
     this.plain = plain;
-    this.state = state;
   }
 
-  /** The one atomic variable of its state; a test steps the two threads through it. */
-  interface Cell {
-    int get();
-
-    boolean compareAndSet(int expected, int next);
-
-    static Cell of(int initial) {
-      var value = new AtomicInteger(initial);
-      return new Cell() {
-        @Override
-        public int get() {
-          return value.get();
-        }
-
-        @Override
-        public boolean compareAndSet(int expected, int next) {
-          return value.compareAndSet(expected, next);
-        }
-      };
-    }
-  }
-
-  /** On the lane: the call has its outcome. */
-  void done(Object outcome) {
-    this.outcome = outcome;
-    while (true) {
-      int now = state.get();
-      if (now == PENDING && state.compareAndSet(PENDING, DONE)) {
-        return; // the console takes it, or gives it up and posts it
+  /** Capture the answer on the lane, even if its waiting task has been cancelled. */
+  <T, E extends Exception> Lane.Call<T, E> tracking(Lane.Call<T, E> call) {
+    return link -> {
+      T result;
+      try {
+        result = call.call(link);
+      } catch (Exception e) {
+        done(e);
+        throw e;
       }
-      if (now == GIVEN_UP) {
-        post(); // the console gave it up before
+      done(result);
+      return result;
+    };
+  }
+
+  void done(Object result) {
+    synchronized (this) {
+      if (phase == Phase.PENDING) {
+        outcome = result;
+        phase = Phase.READY;
         return;
       }
-      if (now == DELIVERED) {
-        return; // the lane failed before the call, which the console took as its outcome
+      if (phase != Phase.ABANDONED) {
+        return;
       }
+      phase = Phase.FINISHED;
     }
+    post(result);
   }
 
-  /**
-   * On the app's thread, with the call's result or failure: whether it goes to the console, which
-   * then has it. Also where the lane ended the call without making it, as when it could not open
-   * its connection or was closed: what came instead is the outcome.
-   */
-  boolean deliver() {
-    while (true) {
-      int now = state.get();
-      if (now == GIVEN_UP || now == DELIVERED) {
-        return false;
-      }
-      if (state.compareAndSet(now, DELIVERED)) {
-        return true;
-      }
+  /** Claim the result or a failure that preceded the call, once. */
+  synchronized boolean deliver() {
+    if (phase != Phase.PENDING && phase != Phase.READY) {
+      return false;
     }
+    finish();
+    return true;
   }
 
-  /** On the app's thread: the console no longer waits for it. */
+  /** Report a result already waiting, or let the lane report it when it arrives. */
   void giveUp() {
-    while (true) {
-      int now = state.get();
-      if (now == PENDING && state.compareAndSet(PENDING, GIVEN_UP)) {
-        return; // the lane posts it, once it has it
-      }
-      if (now == DONE && state.compareAndSet(DONE, GIVEN_UP)) {
-        post(); // there, and not taken
+    Object result;
+    synchronized (this) {
+      if (phase == Phase.PENDING) {
+        phase = Phase.ABANDONED;
         return;
       }
-      if (now == GIVEN_UP || now == DELIVERED) {
+      if (phase != Phase.READY) {
         return;
       }
+      result = outcome;
+      finish();
     }
+    post(result);
   }
 
-  /** Whether the lane has the outcome and the console has not taken it yet. */
-  boolean waiting() {
-    return state.get() == DONE;
+  private void finish() {
+    phase = Phase.FINISHED;
+    outcome = null;
   }
 
-  /** The outcome the lane has and the console has not taken yet, or null. */
-  Object untaken() {
-    return waiting() ? outcome : null;
+  synchronized boolean waiting() {
+    return phase == Phase.READY;
   }
 
-  private void post() {
+  synchronized Object untaken() {
+    return outcome;
+  }
+
+  // Never run the notice handler while holding the delivery lock.
+  private void post(Object result) {
     if (sql != null && tell != null) {
-      matters(outcome, plain).forEach(m -> tell.tell(sql, m.what(), m.failure()));
+      matters(result, plain).forEach(m -> tell.tell(sql, m.what(), m.failure()));
     }
   }
 
