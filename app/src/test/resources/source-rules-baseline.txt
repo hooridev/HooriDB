@@ -234,7 +234,6 @@ S7467 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.giveUp
 S7467 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.want
 S7467 app/src/main/java/dev/hoori/db/app/DriversPanel.java#DriversPanel.delete
 S7467 app/src/main/java/dev/hoori/db/app/DriversPanel.java#DriversPanel.download
-S7467 app/src/main/java/dev/hoori/db/app/FileRunDialog.java#FileRunDialog.finish
 S7467 app/src/main/java/dev/hoori/db/app/HistoryDialog.java#HistoryDialog.view
 S7467 app/src/main/java/dev/hoori/db/app/HooriDb.java#HooriDb.main
 S7467 app/src/main/java/dev/hoori/db/app/HooriDb.java#HooriDb.main

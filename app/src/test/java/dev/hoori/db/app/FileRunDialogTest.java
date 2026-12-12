@@ -66,11 +66,29 @@ class FileRunDialogTest {
     c.ready(app, profile);
     var name = profile.name();
     c.run(app, START + open(name) + SETTLE + menu(name, "Server tools", CatalogTree.FILE_RUN));
+    choose(app, file);
+    return app;
+  }
+
+  private void choose(App<State> app, Path file) throws Exception {
     c.run(
         app,
         "dialog \"" + file.toString().replace("\\", "\\\\") + "\"\n"
             + "press role=button label=\"Choose…\"\nframe\nawait\nframe\n");
-    return app;
+  }
+
+  @Test
+  void h2WarnsAboutDdlAndIdentifiesTheImplicitCommitAfterAnError() throws Exception {
+    var app = c.connectedH2("file_run");
+    c.run(app, menu("local", CatalogTree.FILE_RUN));
+    choose(app, file("run.sql", "CREATE TABLE t(id INT);\nINSERT INTO t VALUES (1);\nSELEC 1;"));
+    c.run(app, "press label=\"In one transaction\"\n" + OPENS + "snap transaction\n");
+    var transaction = c.tree("transaction");
+    assertTrue(transaction.contains("H2 commits most DDL"), transaction);
+    assertFalse(transaction.contains("LOCK TABLES"), transaction);
+    c.run(app, "press role=button label=\"Run\"\n" + SETTLE + "snap rolled\n");
+    var rolled = c.tree("rolled");
+    assertTrue(rolled.contains("The statement on line 1 may have committed changes"), rolled);
   }
 
   @Test
@@ -137,8 +155,10 @@ class FileRunDialogTest {
     var stopped = c.tree("stopped");
     assertTrue(stopped.contains("Stopped at an error"), stopped);
     assertTrue(stopped.contains("It stopped at line 1, after 1 statement."), stopped);
-    // What a transaction of the file's own ran is not said to stay; the tree has the text's end.
-    assertTrue(stopped.contains("is rolled back as the session closes.\""), stopped);
+    // The file may have opened a transaction of its own.
+    assertTrue(
+        stopped.contains("Any open transaction is rolled back when the session closes.\""),
+        stopped);
     assertFalse(c.servers.calls.contains("run " + PG + " INSERT INTO t VALUES (1)"));
   }
 
@@ -185,14 +205,13 @@ class FileRunDialogTest {
     assertTrue(c.tree("transaction").contains("In one transaction an error stops the run"));
     c.run(app, "press role=button label=\"Run\"\n" + SETTLE + "snap rolled\n");
     var rolled = c.tree("rolled");
-    assertTrue(
-        rolled.contains("The transaction was rolled back: nothing of the file was kept."), rolled);
+    assertTrue(rolled.contains("The transaction was rolled back."), rolled);
     assertTrue(c.servers.calls.contains("run " + PG + " ROLLBACK"), c.servers.calls.toString());
     assertTrue(c.servers.calls.contains("autocommit " + PG + " off"), c.servers.calls.toString());
   }
 
   @Test
-  void aRollbackSaysWhatTheServerCommittedByItself() throws Exception {
+  void aRollbackIdentifiesTheLastPossibleImplicitCommit() throws Exception {
     for (var sql : List.of("LOCK TABLES t WRITE", "UNLOCK TABLES")) {
       c.servers.statement(sql, List.of(new Result.Count(0)));
     }
@@ -207,10 +226,7 @@ class FileRunDialogTest {
     assertTrue(transaction.contains("LOCK TABLES, UNLOCK TABLES and GRANT"), transaction);
     c.run(app, "press role=button label=\"Run\"\n" + SETTLE + "snap rolled\n");
     var rolled = c.tree("rolled");
-    assertTrue(
-        rolled.contains("The transaction was rolled back, but what ran up to line 3 stays, as the"
-            + " server committed it by itself there."),
-        rolled);
+    assertTrue(rolled.contains("The statement on line 3 may have committed changes"), rolled);
   }
 
   @Test
@@ -223,9 +239,9 @@ class FileRunDialogTest {
     var rolled = c.tree("rolled");
     // The procedure, which could have committed the insert, was never called, so the rollback
     // undid all that ran.
+    assertTrue(rolled.contains("The transaction was rolled back."), rolled);
     assertTrue(
-        rolled.contains("The transaction was rolled back: nothing of the file was kept."), rolled);
-    assertTrue(rolled.contains("This runs a procedure or a prepared statement"), rolled);
+        rolled.contains("A procedure, prepared statement or script can commit changes"), rolled);
     assertTrue(rolled.contains("\"2\""), rolled); // the line of the CALL
     assertFalse(
         c.servers.calls.stream().anyMatch(call -> call.endsWith("CALL commits()")),
@@ -436,7 +452,6 @@ class FileRunDialogTest {
         app, START + open("shop-prod") + SETTLE + menu("shop", CatalogTree.FILE_RUN) + "snap db\n");
     var tree = c.tree("db");
     assertTrue(tree.contains("role=dialog label=\"" + FileRunDialog.TITLE + "\""), tree);
-    assertEquals(1, app.state().dialogs.fileRun == null ? 0 : 1);
     assertEquals("shop", app.state().dialogs.fileRun.database);
     // Run waits for a file.
     assertTrue(ConnectionsTest.line(tree, "label=\"Run\"").contains("disabled"), tree);

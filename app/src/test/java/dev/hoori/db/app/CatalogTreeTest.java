@@ -361,16 +361,22 @@ class CatalogTreeTest {
     noPassword();
   }
 
-  @Test
-  void h2ConsoleAndBrowserShareTheNamedDatabaseAndCompleteItsColumns() throws Exception {
-    var profile = ConnectionProfile.of(Provider.H2).withHost("mem:orders").withName("local");
+  App<State> connectedH2(String database) throws Exception {
+    var profile = ConnectionProfile.of(Provider.H2).withHost("mem:" + database).withName("local");
     Servers real = (p, password, driver, timeout) ->
         Servers.SERVER.open(p, password, TestServer.driver(Provider.H2), timeout);
     var app = app(real, () -> new Keyring.Available(secrets), profile);
     ready(app, profile);
+    run(app, START + open("local") + SETTLE);
+    return app;
+  }
+
+  @Test
+  void h2ConsoleAndBrowserShareTheNamedDatabaseAndCompleteItsColumns() throws Exception {
+    var app = connectedH2("orders");
     run(
         app,
-        START + open("local") + SETTLE + menu("local", "New console") + SETTLE
+        menu("local", "New console") + SETTLE
             + ConsoleTest.type(
                 "CREATE TABLE items(item_id BIGINT PRIMARY KEY); INSERT INTO items VALUES (42);")
             + ConsoleTest.RUN_ALL + "snap created\n");
