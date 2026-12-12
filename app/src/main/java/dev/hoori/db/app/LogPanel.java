@@ -129,16 +129,21 @@ final class LogPanel {
   /** The workspace and the tabs, with the panel below them, collapsed while it is closed. */
   El around(State s, El work) {
     Theme t = Theme.CURRENT.get();
-    return Split.split(
-        Split.Direction.COLUMN,
-        pane,
-        COLLAPSE,
-        p -> resize(s, p),
-        work,
-        8 * t.size().control(),
-        // A collapsed pane leaves the tree: nothing of it is built.
-        open() ? view(s).margin(t.space().m(), 0, 0, 0) : col(),
-        4 * t.size().control());
+    if (!open()) {
+      // Leave room for the divider on hover so it doesn't cover the cards' bottom borders.
+      work.margin(0, 0, t.size().stroke(), 0);
+    }
+    return Split.cards(
+            Split.Direction.COLUMN,
+            pane,
+            COLLAPSE,
+            p -> resize(s, p),
+            work,
+            8 * t.size().control(),
+            // A collapsed pane leaves the tree: nothing of it is built.
+            open() ? view(s) : col(),
+            4 * t.size().control())
+        .clip(); // Both minimum heights together can exceed the space above the status bar.
   }
 
   /** What opens and closes it in the status line; expanded while it is open. */

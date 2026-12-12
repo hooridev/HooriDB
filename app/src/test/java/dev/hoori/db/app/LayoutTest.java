@@ -90,6 +90,20 @@ class LayoutTest {
   }
 
   @Test
+  void theRailAndCollapsedLogLeaveTheRoundedCatalogCornerClear() throws Exception {
+    var app = c.app(SHOP);
+    c.run(app, START);
+    float[] origin = new float[2];
+    var rail = ConsoleEditorTest.find(app.tree(), "rail", origin);
+    int x = Math.round(origin[0] + rail.width()) - 1;
+    int y = Math.round(origin[1] + rail.height()) - 1;
+    var pixels = app.render().pixels();
+    int window = app.state().theme.surface().window();
+    assertEquals(window, pixels.argb(x, y), "rail edge");
+    assertEquals(window, pixels.argb(x + 1, y), "collapsed log divider");
+  }
+
+  @Test
   void sidebarAndStatementLogOutlastARestart() throws Exception {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
