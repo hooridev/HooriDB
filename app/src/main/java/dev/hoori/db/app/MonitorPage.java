@@ -1,5 +1,6 @@
 package dev.hoori.db.app;
 
+import com.rethinkj.ui.App;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.GridTable;
 import com.rethinkj.ui.kit.Theme;
@@ -9,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.TreeSet;
+import java.util.function.Function;
 
 /** A monitor grid and the last successful read on its connection. Only the app thread changes it. */
 final class MonitorPage<T> {
@@ -44,28 +46,36 @@ final class MonitorPage<T> {
 
   @FunctionalInterface
   interface Columns<T> {
-    List<DataGrid.Column> of(GridTable<T> table, MonitorGrids.GridState grid, Theme theme);
+    List<DataGrid.Column> of(GridTable<T> table, GridColumns grid, Theme theme);
   }
 
   final Kind kind;
-  final MonitorGrids.GridState grid = new MonitorGrids.GridState();
+  private final GridColumns grid = new GridColumns();
   final DataGrid.Selection selection;
-  private final Columns<T> columns;
+  private final Columns<T> build;
+  private final Function<T, String> key;
+  private List<DataGrid.SortKey> sort = List.of();
+  List<DataGrid.Filter> filters = List.of();
+  private List<DataGrid.SortKey> sortedBy;
+  private List<DataGrid.Filter> filteredBy;
+  private List<T> arranged;
   private List<T> rows = List.of();
   private Instant updated;
   private Problem problem;
   private boolean denied;
   private boolean unsupported;
 
-  MonitorPage(Kind kind, DataGrid.Mode mode, Columns<T> columns) {
+  MonitorPage(Kind kind, DataGrid.Mode mode, Columns<T> build, Function<T, String> key) {
     this.kind = kind;
     this.selection = new DataGrid.Selection(mode);
-    this.columns = columns;
+    this.build = build;
+    this.key = key;
   }
 
   /** A new connection can point at a different server. Keep the grid layout and filters. */
   void reset() {
     rows = List.of();
+    arranged = null;
     selection.clear();
     updated = null;
     problem = null;
@@ -75,6 +85,7 @@ final class MonitorPage<T> {
 
   void received(List<T> result) {
     rows = List.copyOf(result);
+    arranged = null;
     updated = Instant.now();
     problem = null;
     denied = false;
@@ -148,7 +159,27 @@ final class MonitorPage<T> {
   }
 
   List<T> shown(Theme theme) {
-    return grid.arranged(rows, table -> columns.of(table, grid, theme));
+    if (arranged == null || !sort.equals(sortedBy) || !filters.equals(filteredBy)) {
+      var table = DataGrid.table(rows::get);
+      var columns = build.of(table, grid, theme);
+      arranged = rows.stream()
+          .filter(table.filter(columns, filters))
+          .sorted(table.comparator(columns, sort))
+          .toList();
+      sortedBy = sort;
+      filteredBy = filters;
+    }
+    return arranged;
+  }
+
+  List<DataGrid.Column> columns(List<T> shown, Theme theme) {
+    return build.of(DataGrid.table(shown::get), grid, theme);
+  }
+
+  DataGrid.Options options(App<State> app, List<T> shown) {
+    return grid.options(selection, app, shown, key)
+        .sort(sort, keys -> sort = keys)
+        .filters(filters, selected -> filters = selected);
   }
 
   // The rows that the selection holds, each once. A stale selection has no usable rows.

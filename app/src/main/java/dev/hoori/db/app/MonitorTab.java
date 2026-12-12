@@ -105,14 +105,14 @@ final class MonitorTab implements Tab {
 
   final UUID id;
   final Refresh refresh;
-  final MonitorPage<ServerSession> sessions =
-      new MonitorPage<>(Kind.SESSIONS, DataGrid.Mode.ROWS, MonitorGrids::sessionColumns);
-  final MonitorPage<ServerVariable> variables =
-      new MonitorPage<>(Kind.VARIABLES, DataGrid.Mode.CELLS, MonitorGrids::variableColumns);
-  final MonitorPage<Counter> status =
-      new MonitorPage<>(Kind.STATUS, DataGrid.Mode.CELLS, MonitorGrids::counterColumns);
-  final MonitorPage<Block> locks =
-      new MonitorPage<>(Kind.LOCKS, DataGrid.Mode.ROWS, MonitorGrids::lockColumns);
+  final MonitorPage<ServerSession> sessions = new MonitorPage<>(
+      Kind.SESSIONS, DataGrid.Mode.ROWS, MonitorGrids::sessionColumns, MonitorGrids::key);
+  final MonitorPage<ServerVariable> variables = new MonitorPage<>(
+      Kind.VARIABLES, DataGrid.Mode.CELLS, MonitorGrids::variableColumns, ServerVariable::name);
+  final MonitorPage<Counter> status = new MonitorPage<>(
+      Kind.STATUS, DataGrid.Mode.CELLS, MonitorGrids::counterColumns, Counter::name);
+  final MonitorPage<Block> locks = new MonitorPage<>(
+      Kind.LOCKS, DataGrid.Mode.ROWS, MonitorGrids::lockColumns, MonitorGrids::key);
   private final List<MonitorPage<?>> pages = List.of(sessions, variables, status, locks);
   private MonitorPage<?> page = sessions;
   Lane.Asked reading; // the read under way, or null
@@ -359,7 +359,7 @@ final class MonitorTab implements Tab {
   private void select(State s, ServerSession session) {
     int row = sessions.shown(s.theme).indexOf(session);
     if (row < 0) {
-      sessions.grid.filters = List.of();
+      sessions.filters = List.of();
       row = sessions.shown(s.theme).indexOf(session);
     }
     sessions.selection.select(row, Math.max(0, sessions.selection.column()));
@@ -771,24 +771,19 @@ final class MonitorTab implements Tab {
     return switch (page.kind) {
       case SESSIONS -> {
         var shown = sessions.shown(t);
-        yield MonitorGrids.sessions(
-            shown,
-            sessions.grid,
-            sessions.selection,
-            () -> {
-              // The one row the selection holds, which a read keeps by its id and start.
-              var at = sessions.onlySelected(shown);
-              selected = at == null ? null : at.id();
-              selectedStart = at == null ? null : at.started();
-              went = false;
-            },
-            menu,
-            menuItems(s),
-            app);
+        yield MonitorGrids.grid(
+            sessions,
+            app,
+            options -> options
+                .onSelect(() -> {
+                  var at = sessions.onlySelected(shown);
+                  selected = at == null ? null : at.id();
+                  selectedStart = at == null ? null : at.started();
+                  went = false;
+                })
+                .contextMenu(menu, menuItems(s)));
       }
-      case VARIABLES ->
-        MonitorGrids.variables(variables.shown(t), variables.grid, variables.selection, app);
-      case STATUS -> MonitorGrids.status(status.shown(t), status.grid, status.selection, app);
+      case VARIABLES, STATUS -> MonitorGrids.grid(page, app);
       case LOCKS -> {
         if (locks.unsupported()) {
           yield EmptyState.emptyState(
@@ -808,14 +803,12 @@ final class MonitorTab implements Tab {
               .key("no-locks");
         }
         var shown = locks.shown(t);
-        yield MonitorGrids.locks(
-            shown,
-            locks.grid,
-            locks.selection,
-            row -> goTo(s, shown.get(row).blocking()),
-            lockMenu,
-            lockItems(s, shown),
-            app);
+        yield MonitorGrids.grid(
+            locks,
+            app,
+            options -> options
+                .onActivate(row -> goTo(s, shown.get(row).blocking()))
+                .contextMenu(lockMenu, lockItems(s, shown)));
       }
     };
   }

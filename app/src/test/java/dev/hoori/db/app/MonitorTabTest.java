@@ -954,19 +954,25 @@ class MonitorTabTest {
         PG,
         new Counter("commits", "1284711"),
         new Counter("rollbacks", "3"),
-        new Counter("ssl", "ON"));
+        new Counter("ssl", "ON"),
+        new Counter("delta", "-12"),
+        new Counter("ratio", "12.5"),
+        new Counter("missing", ""));
     var app = monitor();
     c.run(app, "press role=radio label=\"Status\"\n" + SHOWN + SETTLE);
     c.run(app, "press role=columnheader label=\"Value\"\nframe\nsnap sorted\n");
     var sorted = c.tree("sorted");
-    // 3 before 1,284,711, which text would sort first, and a value that is no number after them.
-    assertTrue(row(sorted, 0).contains("\"rollbacks\""), sorted);
-    assertTrue(row(sorted, 1).contains("\"1,284,711\""), sorted);
-    assertTrue(row(sorted, 2).contains("\"ssl\""), sorted);
+    // Signed numbers and decimals sort numerically. Text follows, including an empty counter.
+    assertTrue(row(sorted, 0).contains("\"-12\""), sorted);
+    assertTrue(row(sorted, 1).contains("\"rollbacks\""), sorted);
+    assertTrue(row(sorted, 2).contains("\"12.5\""), sorted);
+    assertTrue(row(sorted, 3).contains("\"1,284,711\""), sorted);
+    assertTrue(row(sorted, 4).contains("\"missing\""), sorted);
+    assertTrue(row(sorted, 5).contains("\"ON\""), sorted);
     // A value is filtered by its text, as shown.
-    c.run(app, "press #cell-2-1\nframe\n" + filter("on") + "snap filtered\n");
+    c.run(app, "press #cell-5-1\nframe\n" + filter("on") + "snap filtered\n");
     var filtered = c.tree("filtered");
-    assertTrue(filtered.contains("\"1 of 3 counters\""), filtered);
+    assertTrue(filtered.contains("\"1 of 6 counters\""), filtered);
     assertTrue(row(filtered, 0).contains("\"ssl\""), filtered);
   }
 

@@ -313,7 +313,8 @@ class FindTabTest {
     // The tables are chosen, the view not.
     assertTrue(tables.contains("2 of 3 tables chosen, about 6 rows in 16 kB"), tables);
     // A table's checkbox in the grid chooses it or not.
-    assertTrue(line(tables, "label=\"Search customers\"").matches(".* checked( .*)?$"), tables);
+    assertTrue(
+        List.of(line(tables, "label=\"Search customers\"").split(" ")).contains("checked"), tables);
     c.run(app, "press label=\"Search customers\"\nframe\nsnap one\n");
     assertTrue(c.tree("one").contains("1 of 3 tables chosen"), c.tree("one"));
     c.run(app, "press label=\"Search customers\"\nframe\n");
