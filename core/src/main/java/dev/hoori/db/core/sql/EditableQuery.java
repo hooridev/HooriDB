@@ -22,7 +22,7 @@ public final class EditableQuery {
       Set.of("WHERE", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT", "OFFSET", "FETCH");
 
   // Forbidden at any depth: what writes, combines results, or repeats a row as with ROLLUP.
-  private static final Set<String> FORBIDDEN =
+  private static final Set<String> FORBIDDEN_WORDS =
       Set.of("INTO", "UNION", "INTERSECT", "EXCEPT", "ROLLUP", "CUBE", "GROUPING");
 
   // First words of a statement that runs others.
@@ -102,11 +102,15 @@ public final class EditableQuery {
     if (from < 0 || !singleTableFrom(tokens, from + 1)) {
       return null;
     }
+    var code = tokens.stream().map(Tokens.Token::text).toList();
+    return new Shape(code, selectList(tokens.subList(0, from)));
+  }
+
+  private static SelectList selectList(List<Tokens.Token> list) {
     int item = 0;
     int brackets = 0;
     var subqueries = new HashSet<Integer>();
-    var list = tokens.subList(0, from);
-    for (int i = 0; i < from; i++) {
+    for (int i = 0; i < list.size(); i++) {
       var token = list.get(i);
       if (token.is("[") || token.is("]")) {
         brackets += token.is("[") ? 1 : -1;
@@ -117,8 +121,7 @@ public final class EditableQuery {
         item++;
       }
     }
-    var code = tokens.stream().map(Tokens.Token::text).toList();
-    return new Shape(code, new SelectList(item + 1, Set.copyOf(subqueries)));
+    return new SelectList(item + 1, Set.copyOf(subqueries));
   }
 
   // Whether the parentheses pair up, as the depths of the tokens cannot tell where a reading leaves
@@ -126,9 +129,13 @@ public final class EditableQuery {
   private static boolean balanced(List<Tokens.Token> tokens) {
     int depth = 0;
     for (var token : tokens) {
-      depth += token.is("(") ? 1 : token.is(")") ? -1 : 0;
-      if (depth < 0) {
-        return false;
+      if (token.is("(")) {
+        depth++;
+      } else if (token.is(")")) {
+        depth--;
+        if (depth < 0) {
+          return false;
+        }
       }
     }
     return depth == 0;
@@ -154,7 +161,7 @@ public final class EditableQuery {
   // Forbidden anywhere, at any depth: the words above, and locking clauses.
   private static boolean forbidden(List<Tokens.Token> tokens, int i) {
     var token = tokens.get(i);
-    if (!token.ident() && FORBIDDEN.contains(Tokens.keyword(token.text()))) {
+    if (!token.ident() && FORBIDDEN_WORDS.contains(Tokens.keyword(token.text()))) {
       return true;
     }
     int n = tokens.size();
@@ -191,15 +198,19 @@ public final class EditableQuery {
     }
     for (int i = start; i < n; i++) {
       var token = tokens.get(i);
-      boolean hint = i >= k
-          && (token.is("USE") || token.is("FORCE") || token.is("IGNORE"))
-          && i + 1 < n
-          && (tokens.get(i + 1).is("INDEX") || tokens.get(i + 1).is("KEY"));
-      if (top(tokens, i) && (token.is("JOIN") || token.is("STRAIGHT_JOIN") || hint)) {
+      if (top(tokens, i)
+          && (token.is("JOIN") || token.is("STRAIGHT_JOIN") || i >= k && indexHint(tokens, i))) {
         return false;
       }
     }
     return true;
+  }
+
+  private static boolean indexHint(List<Tokens.Token> tokens, int i) {
+    var token = tokens.get(i);
+    return (token.is("USE") || token.is("FORCE") || token.is("IGNORE"))
+        && i + 1 < tokens.size()
+        && (tokens.get(i + 1).is("INDEX") || tokens.get(i + 1).is("KEY"));
   }
 
   // The index after the table's name and alias from the index on; -1 where no name begins there.

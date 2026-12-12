@@ -33,7 +33,11 @@ public final class Checks {
   }
 
   /** One quick fix that replaces {@code [from, to)} with {@code text}. */
-  public record Fix(String label, int from, int to, String text) {}
+  public record Fix(String label, int from, int to, String text) {
+    private Fix shifted(int offset) {
+      return new Fix(label, from + offset, to + offset, text);
+    }
+  }
 
   /** One finding on a span of the input text, with optional quick fixes. */
   public record Finding(int start, int end, Level level, String message, List<Fix> fixes) {
@@ -43,6 +47,15 @@ public final class Checks {
 
     public Finding(int start, int end, Level level, String message) {
       this(start, end, level, message, List.of());
+    }
+
+    private Finding shifted(int offset) {
+      return new Finding(
+          start + offset,
+          end + offset,
+          level,
+          message,
+          fixes.stream().map(fix -> fix.shifted(offset)).toList());
     }
   }
 
@@ -84,22 +97,10 @@ public final class Checks {
       // shortcut: long statements go unchecked, as each qualified column parses its statement
       // again. Upgrade to one parse per statement where long ones need the check.
       if (cachedColumns != null && !hasUnclosed && sql.length() <= COLUMNS_MAX_LENGTH) {
-        var columns = known.computeIfAbsent(sql, one -> {
-          var found = new ArrayList<Finding>();
-          checkUnknownColumns(one, 0, provider, cachedColumns, found);
-          return List.copyOf(found);
-        });
-        for (var f : columns) {
-          var shiftedFixes = f.fixes().stream()
-              .map(fix -> new Fix(
-                  fix.label(), fix.from() + stmt.start(), fix.to() + stmt.start(), fix.text()))
-              .toList();
-          findings.add(new Finding(
-              f.start() + stmt.start(),
-              f.end() + stmt.start(),
-              f.level(),
-              f.message(),
-              shiftedFixes));
+        var columns =
+            known.computeIfAbsent(sql, one -> unknownColumns(one, provider, cachedColumns));
+        for (var finding : columns) {
+          findings.add(finding.shifted(stmt.start()));
         }
       }
     }
@@ -195,43 +196,42 @@ public final class Checks {
     return token.is("RETURNING") || token.is("ORDER") || token.is("LIMIT");
   }
 
-  private static void checkUnknownColumns(
+  // Cached spans are relative to the statement, even after earlier statements change length.
+  private static List<Finding> unknownColumns(
+      String sql, Provider provider, Function<Context.Reference, List<String>> cachedColumns) {
+    var findings = new ArrayList<Finding>();
+    var tokens = Tokens.of(sql, provider, Tokens.readings(provider).getFirst());
+    for (int i = 1; i + 1 < tokens.size(); i++) {
+      if (qualifiedName(tokens, i)) {
+        checkMember(sql, provider, cachedColumns, tokens.get(i + 1), findings);
+      }
+    }
+    return List.copyOf(findings);
+  }
+
+  private static void checkMember(
       String sql,
-      int offset,
       Provider provider,
       Function<Context.Reference, List<String>> cachedColumns,
-      List<Finding> into) {
-    var syntax = provider.dialect().syntax();
-    boolean exact = syntax.caseSensitiveNames();
-
-    var reading = Tokens.readings(provider).getFirst();
-    var tokens = Tokens.of(sql, provider, reading);
-    for (int i = 1; i + 1 < tokens.size(); i++) {
-      if (!qualifiedName(tokens, i)) {
-        continue;
-      }
-      var right = tokens.get(i + 1);
-      var ref = memberOf(sql, provider, right.start(), exact);
-      if (ref == null) {
-        continue;
-      }
-      var cols = cachedColumns.apply(ref);
-      if (cols == null || cols.isEmpty()) {
-        continue;
-      }
-      var colName = unquote(right.text(), provider);
-      boolean found =
-          cols.stream().anyMatch(c -> exact ? c.equals(colName) : c.equalsIgnoreCase(colName));
-      if (!found) {
-        var fixes = suggestColumnFixes(
-            colName, cols, provider, offset + right.start(), offset + right.end());
-        into.add(new Finding(
-            offset + right.start(),
-            offset + right.end(),
-            Level.WARNING,
-            "Unknown column '" + colName + "' in '" + ref.name() + "'",
-            fixes));
-      }
+      Tokens.Token right,
+      List<Finding> findings) {
+    boolean exact = provider.dialect().syntax().caseSensitiveNames();
+    var ref = memberOf(sql, provider, right.start(), exact);
+    if (ref == null) {
+      return;
+    }
+    var columns = cachedColumns.apply(ref);
+    if (columns == null || columns.isEmpty()) {
+      return;
+    }
+    var name = unquote(right.text(), provider);
+    if (columns.stream().noneMatch(c -> exact ? c.equals(name) : c.equalsIgnoreCase(name))) {
+      findings.add(new Finding(
+          right.start(),
+          right.end(),
+          Level.WARNING,
+          "Unknown column '" + name + "' in '" + ref.name() + "'",
+          suggestColumnFixes(name, columns, provider, right.start(), right.end())));
     }
   }
 

@@ -1310,8 +1310,10 @@ class ContextTest {
         List.of(ref(null, "c", null), ref(null, "d", null)),
         at("SELECT * FROM a JOIN b ON a.offset = b.offset, c JOIN d ON |", POSTGRESQL)
             .left());
-    // A column named as a non-reserved word, such as lock or MySQL's offset, does not end the FROM
-    // clause.
+  }
+
+  @Test
+  void nonReservedNamesInJoinsRespectTheDialect() {
     assertEquals(
         List.of(ref(null, "c", null), ref(null, "d", null)),
         at("SELECT * FROM a JOIN b ON a.id = b.a_id AND offset = 0, c JOIN d ON |", MYSQL)
@@ -1345,7 +1347,10 @@ class ContextTest {
             "SELECT * FROM a JOIN b ON true, LATERAL customers() AS feed"
                 + " JOIN orders AS customers ON true",
             POSTGRESQL));
-    // Commas after clauses that end FROM are never read as tables.
+  }
+
+  @Test
+  void commasInLaterClausesAndNestedExpressionsDoNotAddTables() {
     assertEquals(
         List.of(ref(null, "a", null), ref(null, "b", null)),
         Context.tables("SELECT * FROM a, b GROUP BY a.id, b.id ORDER BY a.id, b.id", POSTGRESQL));

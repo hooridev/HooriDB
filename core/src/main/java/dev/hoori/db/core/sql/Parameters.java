@@ -412,10 +412,9 @@ public final class Parameters {
     int k = startIndex + 1;
     while (k < n) {
       var p = pieces.get(k);
-      if (p.kind() != Piece.Kind.CODE || p.start() != pieces.get(k - 1).end()) {
-        break;
-      }
-      if (!isIdentChar(sql.charAt(p.start()))) {
+      if (p.kind() != Piece.Kind.CODE
+          || p.start() != pieces.get(k - 1).end()
+          || !isIdentChar(sql.charAt(p.start()))) {
         break;
       }
       k++;

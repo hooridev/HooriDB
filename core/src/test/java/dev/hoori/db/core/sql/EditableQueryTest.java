@@ -240,7 +240,7 @@ class EditableQueryTest {
   }
 
   @Test
-  void createsTemporaryTableDetectsEveryFormAndReading() {
+  void detectsTemporaryTableDdlAndStatementsThatMayCreateTables() {
     for (var p : Provider.SQL) {
       temp(p, "CREATE TEMPORARY TABLE customer (id int)");
       temp(p, "create temporary table if not exists customer (id int)");
@@ -266,6 +266,10 @@ class EditableQueryTest {
       char q = p.dialect().syntax().identifierQuote();
       notTemp(p, "CREATE " + q + "temporary" + q + " TABLE customer (id int)");
     }
+  }
+
+  @Test
+  void temporaryTablesInExecutableCommentsDependOnTheDialect() {
     for (var p : new Provider[] {MARIADB, MYSQL}) {
       temp(p, "/*! CREATE TEMPORARY TABLE customer (id int) */");
       temp(p, "/*!50000 CREATE TEMPORARY TABLE customer (id int) */");

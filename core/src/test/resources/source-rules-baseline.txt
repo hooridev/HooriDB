@@ -29,14 +29,9 @@ S1192 core/src/main/java/dev/hoori/db/core/document/DocumentRun.java "nModified"
 S1192 core/src/main/java/dev/hoori/db/core/document/Shell.java "A number is needed"
 S1192 core/src/main/java/dev/hoori/db/core/mcp/McpProtocol.java "Argument '"
 S1192 core/src/main/java/dev/hoori/db/core/mcp/TokenStore.java "The MCP token file "
-S1192 core/src/main/java/dev/hoori/db/core/sql/Context.java "RIGHT"
 S1192 core/src/main/java/dev/hoori/db/core/types/CollectionSample.java " documents"
 S135 core/src/main/java/dev/hoori/db/core/routine/Routines.java#Routines.apply
-S135 core/src/main/java/dev/hoori/db/core/sql/Checks.java#Checks.checkUnknownColumns
-S135 core/src/main/java/dev/hoori/db/core/sql/Context.java#Context.parseCtes
-S135 core/src/main/java/dev/hoori/db/core/sql/Parameters.java#Parameters.readIdent
 S135 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPassword
-S135 core/src/main/java/dev/hoori/db/core/sql/Statements.java#Statements.nextWordIs
 S1845 core/src/main/java/dev/hoori/db/core/catalog/Table.java#Table.Kind view/VIEW
 S1845 core/src/main/java/dev/hoori/db/core/connection/HistoryStore.java#HistoryStore outcome/OUTCOME
 S1845 core/src/main/java/dev/hoori/db/core/connection/UiStateStore.java#UiStateStore detail/DETAIL
@@ -79,11 +74,9 @@ S1845 core/src/main/java/dev/hoori/db/core/mcp/McpServer.java#McpServer credenti
 S1845 core/src/main/java/dev/hoori/db/core/monitor/Credentials.java#Credentials holds/HOLDS
 S1845 core/src/main/java/dev/hoori/db/core/monitor/Credentials.java#Credentials mask/MASK
 S1845 core/src/main/java/dev/hoori/db/core/nullability/MySqlFamilyNullability.java#MySqlFamilyNullability mariadb/mariaDb
-S1845 core/src/main/java/dev/hoori/db/core/sql/EditableQuery.java#EditableQuery forbidden/FORBIDDEN
 S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads locks/LOCKS
 S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads query/QUERY
 S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads select/SELECT
-S1845 core/src/main/java/dev/hoori/db/core/sql/Statements.java#Statements.Head routine/ROUTINE
 S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier repeated/REPEATED
 S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier shown/SHOWN
 S1845 core/src/main/java/dev/hoori/db/core/types/PostgreSqlTypes.java#PostgreSqlTypes defined/DEFINED
@@ -111,7 +104,6 @@ S2925 core/src/test/java/dev/hoori/db/core/query/Relay.java#Relay.pass
 S3358 core/src/main/java/dev/hoori/db/core/dialect/MongoConnectionString.java#MongoConnectionString.parse
 S3358 core/src/main/java/dev/hoori/db/core/document/DocumentSession.java#DocumentSession.outcome
 S3358 core/src/main/java/dev/hoori/db/core/execution/Execution.java#Execution.outcome
-S3358 core/src/main/java/dev/hoori/db/core/sql/EditableQuery.java#EditableQuery.balanced
 S3776 core/src/main/java/dev/hoori/db/core/data/Editable.java#Editable.of
 S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.all
 S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.oneByOne
@@ -124,7 +116,6 @@ S3776 core/src/main/java/dev/hoori/db/core/document/DocumentSession.java#Documen
 S3776 core/src/main/java/dev/hoori/db/core/monitor/Credentials.java#Credentials.mask
 S3776 core/src/main/java/dev/hoori/db/core/monitor/SqlMonitor.java#SqlMonitor.variables
 S3776 core/src/main/java/dev/hoori/db/core/query/Query.java#Query.stop
-S3776 core/src/main/java/dev/hoori/db/core/sql/EditableQuery.java#EditableQuery.singleTable
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPassword
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.masked
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.namesPassword

@@ -105,14 +105,14 @@ public final class Statements {
     Head next(String word) {
       return switch (this) {
         case START -> word.equals("CREATE") ? CREATE : OTHER;
-        case CREATE -> word.equals("OR") ? OR : routine(word);
+        case CREATE -> word.equals("OR") ? OR : routineHead(word);
         case OR -> word.equals("REPLACE") ? REPLACE : OTHER;
-        case REPLACE -> routine(word);
+        case REPLACE -> routineHead(word);
         case ROUTINE, TRIGGER, OTHER -> this;
       };
     }
 
-    private static Head routine(String word) {
+    private static Head routineHead(String word) {
       return word.equals("FUNCTION") || word.equals("PROCEDURE") ? ROUTINE : OTHER;
     }
   }
@@ -620,12 +620,12 @@ public final class Statements {
     while (i < n) {
       if (whitespace(text.charAt(i))) {
         i++;
-        continue;
-      }
-      int start = i;
-      if (token()) {
-        i = start;
-        break;
+      } else {
+        int start = i;
+        if (token()) {
+          i = start;
+          break;
+        }
       }
     }
     int end = i;
