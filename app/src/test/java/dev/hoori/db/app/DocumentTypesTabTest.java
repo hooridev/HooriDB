@@ -74,8 +74,7 @@ class DocumentTypesTabTest {
   @Test
   void aDatabasesMenuSamplesEachCollectionInBatchesOnASessionOfItsOwn() throws Exception {
     var app = app();
-    c.run(app, menu("hoori", TYPES) + SETTLE + SETTLE + "snap database\n");
-    var tree = c.tree("database");
+    var tree = c.view(app, menu("hoori", TYPES) + SETTLE + SETTLE);
     assertTrue(tree.contains("\"2 collections and 1 view · TypeScript\""), tree);
     var text = text(app);
     assertTrue(text.contains("""
@@ -121,9 +120,9 @@ class DocumentTypesTabTest {
     var app = app();
     var gate = c.servers.hold("sample " + ORDERS + " 500");
     // Stop while the second batch is held. The first is already visible at that point.
-    c.run(app, menu("orders", TYPES) + "await\nframe\nadvance 1\nframe\nsnap first\n");
+    var firstTree = c.view(app, menu("orders", TYPES) + "await\nframe\nadvance 1\nframe\n");
     CatalogRig.eventually(() -> c.servers.calls.contains("sample " + ORDERS + " 500"));
-    var first = c.tree("first");
+    var first = firstTree;
     // The first batch shows while the second is read.
     assertTrue(first.contains("Sampling orders"), first);
     assertTrue(first.contains("500 of 1,000 documents"), first);
@@ -133,8 +132,7 @@ class DocumentTypesTabTest {
 
     c.run(app, "press role=button label=\"Stop\"\nframe\nadvance 1\nframe\n");
     gate.countDown();
-    c.run(app, SETTLE + "snap stopped\n");
-    var stopped = c.tree("stopped");
+    var stopped = c.view(app, SETTLE);
     assertTrue(stopped.contains("\"Stopped · 1 collection · TypeScript\""), stopped);
     assertTrue(stopped.contains("role=button label=\"Refresh\""), stopped);
     assertFalse(text(app).contains("note"), text(app));
@@ -156,8 +154,7 @@ class DocumentTypesTabTest {
     CatalogRig.eventually(() -> c.servers.calls.contains("sample " + ORDERS + " 0"));
     c.run(app, "press role=button label=\"Stop\"\nframe\nadvance 1\nframe\n");
     gate.countDown();
-    c.run(app, SETTLE + "snap stopped\n");
-    var stopped = c.tree("stopped");
+    var stopped = c.view(app, SETTLE);
     assertFalse(stopped.contains("Nothing to declare"), stopped);
     assertTrue(stopped.contains("\"Stopped\""), stopped);
     assertTrue(stopped.contains("role=button label=\"Refresh\""), stopped);

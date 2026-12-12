@@ -51,19 +51,17 @@ class ConsoleEditServerTest {
         var app = c.app(server, profile);
 
         String sql = "SELECT id, name FROM console_edit_test WHERE id <= 2 ORDER BY id";
-        c.run(
+        String preview = c.view(
             app,
             START + menu(profile.name(), "New console") + SETTLE + type(sql) + RUN + SETTLE
                 + TOAST_GONE
                 + "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n"
-                + "press #commit-changes\nframe\n" + OPENED + "snap preview\n");
-        String preview = c.tree("preview");
+                + "press #commit-changes\nframe\n" + OPENED);
         assertTrue(preview.contains("role=dialog label=\"DML Preview\""), preview);
         assertTrue(preview.contains("UPDATE "), preview);
         assertTrue(preview.contains("'Alicia'"), preview);
 
-        c.run(app, "press #preview-commit\nframe\n" + OPENED + SETTLE + "snap committed\n");
-        String committed = c.tree("committed");
+        String committed = c.view(app, "press #preview-commit\nframe\n" + OPENED + SETTLE);
         assertTrue(cell(committed, 0, 1).contains("\"Alicia\""), committed);
         assertTrue(line(committed, "#edit-status").contains(ResultEdits.COMMITTED_HINT), committed);
 
@@ -78,12 +76,11 @@ class ConsoleEditServerTest {
         try (var statement = connection.createStatement()) {
           statement.execute("UPDATE console_edit_test SET name = 'Robert' WHERE id = 2");
         }
-        c.run(
+        String missed = c.view(
             app,
             "press #cell-1-1\ntype \"Bobby\"\nkey Enter\nframe\n"
                 + "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n"
-                + OPENED + SETTLE + "snap missed\n");
-        String missed = c.tree("missed");
+                + OPENED + SETTLE);
         assertTrue(line(missed, "#row-1 role=row").contains("value=\"error\""), missed);
         assertTrue(line(missed, "#write-problem").contains("Changes not committed"), missed);
         try (var statement = connection.createStatement();

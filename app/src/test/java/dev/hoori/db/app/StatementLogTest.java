@@ -78,8 +78,7 @@ class StatementLogTest {
   @Test
   void thePanelIsCollapsedUntilTheStatusLineOpensIt() throws Exception {
     var app = shop();
-    c.run(app, "snap collapsed\n");
-    var collapsed = c.tree("collapsed");
+    var collapsed = app.tree().dump();
     assertFalse(collapsed.contains("#statement-log "), collapsed);
     assertTrue(line(collapsed, "#statement-log-toggle").contains("expanded=false"), collapsed);
     // What the tree read is in the log already.
@@ -88,22 +87,21 @@ class StatementLogTest {
             .anyMatch(e -> e.sent().purpose() == Purpose.CATALOG),
         app.state().statements.entries().toString());
 
-    c.run(app, TOGGLE + "snap open\n");
-    var open = c.tree("open");
+    var open = c.view(app, TOGGLE);
     assertTrue(line(open, "#statement-log-toggle").contains("expanded"), open);
     assertTrue(line(open, "#statement-log ").contains("label=\"Statement log\""), open);
     assertTrue(open.contains("\"Tree\""), open);
     assertTrue(open.contains("\"tables " + CatalogRig.PG + "/shop.public\""), open);
     assertTrue(open.contains("\"shop-prod\""), open);
 
-    c.run(app, "press #statement-log-close\nframe\nadvance 1\nframe\nsnap closed\n");
-    assertFalse(c.tree("closed").contains("#statement-log "), c.tree("closed"));
+    var closedTree = c.view(app, "press #statement-log-close\nframe\nadvance 1\nframe\n");
+    assertFalse(closedTree.contains("#statement-log "), closedTree);
   }
 
   @Test
   void theViewMenuAndThePaletteOpenItToo() throws Exception {
     var app = shop();
-    c.run(app, """
+    var menuTree = c.view(app, """
         press #main-menu
         frame
         advance 1
@@ -116,10 +114,9 @@ class StatementLogTest {
         frame
         advance 1
         frame
-        snap menu
         """);
-    assertTrue(c.tree("menu").contains("#statement-log "), c.tree("menu"));
-    c.run(app, """
+    assertTrue(menuTree.contains("#statement-log "), menuTree);
+    var paletteTree = c.view(app, """
         key P control shift
         frame
         advance 1
@@ -130,9 +127,8 @@ class StatementLogTest {
         frame
         advance 1
         frame
-        snap palette
         """);
-    assertFalse(c.tree("palette").contains("#statement-log "), c.tree("palette"));
+    assertFalse(paletteTree.contains("#statement-log "), paletteTree);
   }
 
   @Test
@@ -140,8 +136,7 @@ class StatementLogTest {
     var app = k.console(SHOP);
     c.run(app, type(COUNT) + RUN + "press #sql\nkey A control\nkey Delete\n" + type(MISSING) + RUN);
     c.run(app, open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE);
-    c.run(app, table("orders") + SETTLE + TOGGLE + "snap log\n");
-    var log = c.tree("log");
+    var log = c.view(app, table("orders") + SETTLE + TOGGLE);
     assertTrue(log.contains("\"Grid\""), log);
     assertTrue(log.contains("\"read " + CatalogRig.PG + "/shop.public.orders 0-200\""), log);
     // The newest is chosen, its statement whole beside the rows.
@@ -149,8 +144,7 @@ class StatementLogTest {
     assertTrue(line(log, "#statement-log-statement").contains(last.sent().text()), log);
     assertEquals("shop", last.sent().database());
 
-    c.run(app, "wheel #statement-log-entries 0 -400\nframe\nframe\nsnap earlier\n");
-    var earlier = c.tree("earlier");
+    var earlier = c.view(app, "wheel #statement-log-entries 0 -400\nframe\nframe\n");
     assertTrue(earlier.contains("\"" + COUNT + "\""), earlier);
     assertTrue(earlier.contains("\"1 row\""), earlier);
     assertTrue(earlier.contains("\"Console\""), earlier);
@@ -211,47 +205,44 @@ class StatementLogTest {
   @Test
   void theFiltersAndTheSearchNarrowTheEntries() throws Exception {
     var app = ran();
-    c.run(app, filter("Part", "Console") + "snap console\n");
-    var console = panel(c.tree("console"));
+    var consoleTree = c.view(app, filter("Part", "Console"));
+    var console = panel(consoleTree);
     assertTrue(console.contains("\"" + COUNT + "\""), console);
     assertTrue(console.contains("\"" + MISSING + "\""), console);
     assertFalse(console.contains("\"Tree\""), console);
 
-    c.run(app, filter("Outcome", "Failed") + "snap failed\n");
-    var failed = panel(c.tree("failed"));
+    var failedTree = c.view(app, filter("Outcome", "Failed"));
+    var failed = panel(failedTree);
     assertTrue(failed.contains("\"" + MISSING + "\""), failed);
     assertFalse(failed.contains("\"" + COUNT + "\""), failed);
 
-    c.run(
+    var searchTree = c.view(
         app,
-        filter("Outcome", "Any outcome") + "press #statement-log-search\ntype \"COUNT(\"\nframe\n"
-            + "snap search\n");
-    var search = panel(c.tree("search"));
+        filter("Outcome", "Any outcome") + "press #statement-log-search\ntype \"COUNT(\"\nframe\n");
+    var search = panel(searchTree);
     assertTrue(search.contains("\"" + COUNT + "\""), search);
     assertFalse(search.contains("\"" + MISSING + "\""), search);
 
-    c.run(app, """
+    var noneTree = c.view(app, """
         press #statement-log-search
         key A control
         type "nothing like it"
         frame
         advance 1
         frame
-        snap none
         """);
-    assertTrue(c.tree("none").contains("\"No entry matches\""), c.tree("none"));
-    assertTrue(c.tree("none").contains("role=columnheader label=\"Statement\""), c.tree("none"));
+    assertTrue(noneTree.contains("\"No entry matches\""), noneTree);
+    assertTrue(noneTree.contains("role=columnheader label=\"Statement\""), noneTree);
     // The empty view under the grid's header scrolls where the panel is short.
-    c.run(app, """
+    var allTree = c.view(app, """
         wheel #statement-log-entries 0 200
         frame
         press #statement-log-unfilter
         frame
         advance 1
         frame
-        snap all
         """);
-    assertTrue(panel(c.tree("all")).contains("\"Tree\""), c.tree("all"));
+    assertTrue(panel(allTree).contains("\"Tree\""), allTree);
   }
 
   @Test
@@ -266,7 +257,7 @@ class StatementLogTest {
         new Sent(at, Purpose.CATALOG, "shop", MISSING, Duration.ofMillis(4), Outcome.rows(1));
     app.state().statements.add(new Logged(SHOP.id(), read));
     // Console shows the count alone, Tree the other one alone: one row each.
-    c.run(app, SETTLE + TOGGLE + filter("Part", "Console") + """
+    var foundTree = c.view(app, SETTLE + TOGGLE + filter("Part", "Console") + """
         press #cell-0-0
         key F control
         frame
@@ -274,11 +265,9 @@ class StatementLogTest {
         frame
         type "COUNT("
         frame
-        snap found
         """);
-    assertTrue(line(c.tree("found"), "#count").contains("\"1 of 1\""), c.tree("found"));
-    c.run(app, filter("Part", "Tree") + "frame\nsnap tree\n");
-    String tree = c.tree("tree");
+    assertTrue(line(foundTree, "#count").contains("\"1 of 1\""), foundTree);
+    String tree = c.view(app, filter("Part", "Tree") + "frame\n");
     assertTrue(line(tree, "#count").contains("\"No results\""), tree);
   }
 
@@ -290,7 +279,7 @@ class StatementLogTest {
     var count =
         new Sent(at, Purpose.STATEMENT, "shop", COUNT, Duration.ofMillis(4), Outcome.rows(1));
     app.state().statements.add(new Logged(SHOP.id(), count));
-    c.run(app, SETTLE + TOGGLE + """
+    var berlinTree = c.view(app, SETTLE + TOGGLE + """
         press #cell-0-0
         key F control
         frame
@@ -298,14 +287,13 @@ class StatementLogTest {
         frame
         type "11:30"
         frame
-        snap berlin
         """);
-    assertTrue(panel(c.tree("berlin")).contains("\"11:30:00.000\""), c.tree("berlin"));
-    assertTrue(line(c.tree("berlin"), "#count").contains("\"1 of 1\""), c.tree("berlin"));
+    assertTrue(panel(berlinTree).contains("\"11:30:00.000\""), berlinTree);
+    assertTrue(line(berlinTree, "#count").contains("\"1 of 1\""), berlinTree);
     app.post(() -> app.state().choose(Settings.DEFAULT.withTimeZone(ZoneId.of("UTC"))));
-    c.run(app, "await\nframe\nframe\nsnap utc\n");
-    assertTrue(panel(c.tree("utc")).contains("\"10:30:00.000\""), c.tree("utc"));
-    assertTrue(line(c.tree("utc"), "#count").contains("\"No results\""), c.tree("utc"));
+    var utcTree = c.view(app, "await\nframe\nframe\n");
+    assertTrue(panel(utcTree).contains("\"10:30:00.000\""), utcTree);
+    assertTrue(line(utcTree, "#count").contains("\"No results\""), utcTree);
   }
 
   @Test
@@ -316,7 +304,7 @@ class StatementLogTest {
     var count =
         new Sent(at, Purpose.STATEMENT, "shop", COUNT, Duration.ofMillis(4), Outcome.rows(1));
     app.state().statements.add(new Logged(SHOP.id(), count));
-    c.run(app, SETTLE + TOGGLE + """
+    var namedTree = c.view(app, SETTLE + TOGGLE + """
         press #cell-0-0
         key F control
         frame
@@ -324,12 +312,11 @@ class StatementLogTest {
         frame
         type "shop-prod"
         frame
-        snap named
         """);
-    assertTrue(line(c.tree("named"), "#count").contains("\"1 of 1\""), c.tree("named"));
+    assertTrue(line(namedTree, "#count").contains("\"1 of 1\""), namedTree);
     app.post(() -> app.state().profiles = List.of(SHOP.withName("billing")));
-    c.run(app, "await\nframe\nframe\nsnap renamed\n");
-    assertTrue(line(c.tree("renamed"), "#count").contains("\"No results\""), c.tree("renamed"));
+    var renamedTree = c.view(app, "await\nframe\nframe\n");
+    assertTrue(line(renamedTree, "#count").contains("\"No results\""), renamedTree);
   }
 
   @Test
@@ -354,16 +341,15 @@ class StatementLogTest {
     var app = ran();
     var file = dir.resolve("config").resolve(StatementLogStore.FILE);
     assertTrue(Files.exists(file));
-    c.run(app, "press #statement-log-clear\nframe\nsnap asked\n");
+    var askedTree = c.view(app, "press #statement-log-clear\nframe\n");
     assertTrue(
-        line(c.tree("asked"), "#statement-log-clear")
-            .contains("label=\"Confirm Clear statement log\""),
-        c.tree("asked"));
-    assertTrue(c.tree("asked").contains("\"Clear log?\""), c.tree("asked"));
+        line(askedTree, "#statement-log-clear").contains("label=\"Confirm Clear statement log\""),
+        askedTree);
+    assertTrue(askedTree.contains("\"Clear log?\""), askedTree);
     assertFalse(app.state().statements.entries().isEmpty(), "nothing goes before the answer");
-    c.run(app, "press #statement-log-clear\nframe\n" + SETTLE + "snap cleared\n");
+    var clearedTree = c.view(app, "press #statement-log-clear\nframe\n" + SETTLE);
     assertTrue(app.state().statements.entries().isEmpty());
-    assertTrue(c.tree("cleared").contains("\"Nothing sent yet\""), c.tree("cleared"));
+    assertTrue(clearedTree.contains("\"Nothing sent yet\""), clearedTree);
     assertFalse(Files.exists(file));
   }
 
@@ -485,7 +471,7 @@ class StatementLogTest {
     servers.locks(PG, new Block("101", "102", "public.orders", "ShareLock"));
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(
+    var monitorTree = c.view(
         app,
         START + open("shop-prod") + SETTLE + menu("shop-prod", "Server tools", "Server monitor")
             + SETTLE
@@ -495,7 +481,7 @@ class StatementLogTest {
             + "press role=radio label=\"Sessions\"\n" + MonitorTabTest.SHOWN + SETTLE
             + MonitorTabTest.pick(2) + "press #end-session\n" + MonitorTabTest.SHOWN
             + "press #question-go\n" + MonitorTabTest.SHOWN + SETTLE + TOGGLE
-            + filter("Part", "Monitor") + "snap monitor\n");
+            + filter("Part", "Monitor"));
     var entries = app.state().statements.entries();
     assertTrue(
         entries.stream()
@@ -509,7 +495,7 @@ class StatementLogTest {
                 || e.sent().text().startsWith("status ")
                 || e.sent().text().startsWith("locks ")),
         entries.toString());
-    var log = panel(c.tree("monitor"));
+    var log = panel(monitorTree);
     assertTrue(log.contains("\"Monitor\""), log);
     assertTrue(log.contains("\"end " + PG + " 102\""), log);
     assertFalse(log.contains("\"Tree\""), log);

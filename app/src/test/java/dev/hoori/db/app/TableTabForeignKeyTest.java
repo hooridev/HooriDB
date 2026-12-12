@@ -159,15 +159,14 @@ class TableTabForeignKeyTest {
     c.run(app, table("orders") + SETTLE + "press #cell-0-2\n" + SHOWN);
     var tab = tabNamed(app, "orders");
     assertFalse(servers.calls.contains("foreign keys " + ORDERS));
-    c.run(app, "key Q control\n" + SHOWN + SETTLE + "snap preview\n");
-    String preview = c.tree("preview");
+    String preview = c.view(app, "key Q control\n" + SHOWN + SETTLE);
     assertTrue(line(preview, "role=listitem label=\"name\"").contains("value=\"Alice\""), preview);
     assertTrue(
         servers.calls.contains("read " + CUSTOMERS + " 0-2 WHERE \"id\" = 10"),
         servers.calls.toString());
     assertEquals(1, app.state().tables(null).size());
-    c.run(app, "key Escape\n" + SHOWN + "snap back\n");
-    assertFalse(c.tree("back").contains("#related-close"));
+    var backTree = c.view(app, "key Escape\n" + SHOWN);
+    assertFalse(backTree.contains("#related-close"));
     assertEquals(0, tab.selection.row());
     assertEquals(2, tab.selection.column());
     c.run(app, "key ArrowRight\n" + SHOWN);
@@ -179,11 +178,10 @@ class TableTabForeignKeyTest {
   @Test
   void previewAndHeaderInfoFollowTheVisibleColumnWhenAnEarlierOneIsHidden() throws Exception {
     var app = openOrders();
-    c.run(
+    String header = c.view(
         app,
         TableRig.header(1, "Column layout", "Hide column") + "press #cell-0-1\nkey ArrowUp alt\n"
-            + SHOWN + "snap header-info\n");
-    String header = c.tree("header-info");
+            + SHOWN);
     assertTrue(header.contains("role=dialog label=\"customer_id integer\""), header);
     c.run(
         app,
@@ -209,8 +207,8 @@ class TableTabForeignKeyTest {
     } finally {
       gate.countDown();
     }
-    c.run(app, SETTLE + "snap after-keys\n");
-    assertFalse(c.tree("after-keys").contains("#related-close"));
+    var afterKeys = c.view(app, SETTLE);
+    assertFalse(afterKeys.contains("#related-close"));
     assertFalse(servers.calls.stream().anyMatch(x -> x.startsWith("read " + CUSTOMERS)));
   }
 
@@ -233,10 +231,8 @@ class TableTabForeignKeyTest {
   @Test
   void compositePreviewDraftsAQuotedJoinWithoutRunningIt() throws Exception {
     var app = openOrders();
-    c.run(
-        app,
-        "press #cell-0-4\n" + SHOWN + "press #related-0-4\n" + SHOWN + SETTLE + "snap region\n");
-    String region = c.tree("region");
+    String region =
+        c.view(app, "press #cell-0-4\n" + SHOWN + "press #related-0-4\n" + SHOWN + SETTLE);
     assertTrue(region.contains("value=\"Europe\""), region);
     c.run(app, "press #related-join\n" + SHOWN + SETTLE);
     var tab = tabNamed(app, "orders");
@@ -256,14 +252,12 @@ class TableTabForeignKeyTest {
   @Test
   void nullAndAmbiguousKeysDoNotGuessATarget() throws Exception {
     var app = openOrders();
-    c.run(app, "press #cell-1-2\nkey Q control\n" + SHOWN + SETTLE + "snap missing\n");
-    assertTrue(c.tree("missing").contains("complete, committed key"), c.tree("missing"));
-    c.run(
+    var missingTree = c.view(app, "press #cell-1-2\nkey Q control\n" + SHOWN + SETTLE);
+    assertTrue(missingTree.contains("complete, committed key"), missingTree);
+    String choices = c.view(
         app,
         "key Escape\n" + SHOWN + rightClick(0, 6)
-            + "press role=menuitem label=\"Preview related row\"\n" + SHOWN + SETTLE
-            + "snap choices\n");
-    String choices = c.tree("choices");
+            + "press role=menuitem label=\"Preview related row\"\n" + SHOWN + SETTLE);
     assertTrue(choices.contains("(dual_id) → customers(id)"), choices);
     assertTrue(choices.contains("(dual_id) → partners(id)"), choices);
     assertFalse(servers.calls.stream().anyMatch(x -> x.startsWith("read " + CUSTOMERS)));
@@ -286,8 +280,8 @@ class TableTabForeignKeyTest {
     } finally {
       gate.countDown();
     }
-    c.run(app, SETTLE + "snap moved\n");
-    assertFalse(c.tree("moved").contains("#related-close"), c.tree("moved"));
+    var movedTree = c.view(app, SETTLE);
+    assertFalse(movedTree.contains("#related-close"), movedTree);
     assertEquals(1, tabNamed(app, "orders").selection.row());
     assertEquals(
         1, servers.calls.stream().filter(x -> x.startsWith("read " + CUSTOMERS)).count());
@@ -304,8 +298,7 @@ class TableTabForeignKeyTest {
 
     // Right-clicking customer_id (col 2) triggers reading foreign keys on demand; once settled,
     // both "Go to customers" and "Referenced by" appear in the open menu.
-    c.run(app, rightClick(0, 2) + SETTLE + "snap key-col\n");
-    String keyCol = c.tree("key-col");
+    String keyCol = c.view(app, rightClick(0, 2) + SETTLE);
     assertTrue(servers.calls.contains("foreign keys " + ORDERS), servers.calls.toString());
     assertFalse(
         line(keyCol, "role=menuitem label=\"Go to customers\"").contains("disabled"), keyCol);
@@ -313,17 +306,13 @@ class TableTabForeignKeyTest {
     assertTrue(keyCol.contains("role=menuitem label=\"Refresh\""), keyCol);
 
     // Open Referenced by submenu: shows both incoming keys with referencing columns.
-    c.run(app, "press role=menuitem label=\"Referenced by\"\n" + SHOWN + "snap incoming\n");
-    String incoming = c.tree("incoming");
+    String incoming = c.view(app, "press role=menuitem label=\"Referenced by\"\n" + SHOWN);
     assertTrue(incoming.contains("role=menuitem label=\"order_items (order_id → id)\""), incoming);
     assertTrue(incoming.contains("role=menuitem label=\"orders (parent_id → id)\""), incoming);
 
     // Choose order_items (order_id → id): opens order_items tab filtered to "order_id" = 1.
-    c.run(
-        app,
-        "press role=menuitem label=\"order_items (order_id → id)\"\n" + SHOWN + SETTLE
-            + "snap items-tab\n");
-    String itemsTree = c.tree("items-tab");
+    String itemsTree =
+        c.view(app, "press role=menuitem label=\"order_items (order_id → id)\"\n" + SHOWN + SETTLE);
     assertTrue(line(itemsTree, "role=tab label=\"order_items\"").contains("selected"), itemsTree);
     assertEquals("\"order_id\" = 1", tabNamed(app, "order_items").filter.where());
     assertTrue(
@@ -334,28 +323,23 @@ class TableTabForeignKeyTest {
         "must not read unfiltered first: " + servers.calls);
 
     // Back to orders, right-click non-FK column `total` (col 1): no Go to, still has Referenced by.
-    c.run(app, "press role=tab label=\"orders\"\n" + SHOWN + rightClick(0, 1) + "snap plain-col\n");
-    String plain = c.tree("plain-col");
+    String plain = c.view(app, "press role=tab label=\"orders\"\n" + SHOWN + rightClick(0, 1));
     assertFalse(plain.contains("label=\"Go to"), plain);
     assertTrue(plain.contains("role=menuitem label=\"Referenced by\""), plain);
 
     // Right-click `dual_id` (col 6, in TWO outgoing FKs): shows "Go to" submenu with both targets.
-    c.run(app, "key Escape\n" + SHOWN + rightClick(0, 6) + "snap multi-fk\n");
-    String multi = c.tree("multi-fk");
+    String multi = c.view(app, "key Escape\n" + SHOWN + rightClick(0, 6));
     assertTrue(multi.contains("role=menuitem label=\"Go to\""), multi);
-    c.run(app, "press role=menuitem label=\"Go to\"\n" + SHOWN + "snap multi-sub\n");
-    String multiSub = c.tree("multi-sub");
+    String multiSub = c.view(app, "press role=menuitem label=\"Go to\"\n" + SHOWN);
     assertTrue(multiSub.contains("role=menuitem label=\"customers (dual_id → id)\""), multiSub);
     assertTrue(multiSub.contains("role=menuitem label=\"partners (dual_id → id)\""), multiSub);
 
     // Choose customers (dual_id → id) from the Go to submenu: opens customers filtered to "id" =
     // 20.
-    c.run(
-        app,
-        "press role=menuitem label=\"customers (dual_id → id)\"\n" + SHOWN + SETTLE
-            + "snap cust-tab\n");
+    var custTab =
+        c.view(app, "press role=menuitem label=\"customers (dual_id → id)\"\n" + SHOWN + SETTLE);
     assertEquals("\"id\" = 20", tabNamed(app, "customers").filter.where());
-    assertTrue(cell(c.tree("cust-tab"), 0, 1).contains("\"Bob\""), c.tree("cust-tab"));
+    assertTrue(cell(custTab, 0, 1).contains("\"Bob\""), custTab);
   }
 
   @Test
@@ -364,28 +348,22 @@ class TableTabForeignKeyTest {
 
     // Rows 0 and 1 selected, active cell in row 1 (customer_id = NULL): pressing row 0's cell
     // follows row 0 (customer_id = 10), not the active cell.
-    c.run(
-        app,
-        "press #cell-0-2\nframe\npress #cell-1-2 shift\nframe\n" + rightClick(0, 2)
-            + "snap two-rows\n");
-    String twoRows = c.tree("two-rows");
+    String twoRows =
+        c.view(app, "press #cell-0-2\nframe\npress #cell-1-2 shift\nframe\n" + rightClick(0, 2));
     assertFalse(
         line(twoRows, "role=menuitem label=\"Go to customers\"").contains("disabled"), twoRows);
     assertTrue(twoRows.contains("role=menuitem label=\"Referenced by\""), twoRows);
-    c.run(
-        app,
-        "press role=menuitem label=\"Go to customers\"\n" + SHOWN + SETTLE + "snap two-rows-go\n");
+    var twoRowsGo = c.view(app, "press role=menuitem label=\"Go to customers\"\n" + SHOWN + SETTLE);
     assertEquals("\"id\" = 10", tabNamed(app, "customers").filter.where());
-    assertTrue(cell(c.tree("two-rows-go"), 0, 1).contains("\"Alice\""), c.tree("two-rows-go"));
+    assertTrue(cell(twoRowsGo, 0, 1).contains("\"Alice\""), twoRowsGo);
 
     // Row 1 deselected with Ctrl while active cell stays at row 1: pressing row 0 still follows
     // row 0.
-    c.run(
+    String deselected = c.view(
         app,
         "press role=tab label=\"orders\"\n" + SHOWN + "press #cell-0-2\nframe\n"
             + "press #cell-1-2 shift\nframe\npress #cell-1-2 control\nframe\n"
-            + rightClick(0, 2) + "snap deselected\n");
-    String deselected = c.tree("deselected");
+            + rightClick(0, 2));
     assertFalse(
         line(deselected, "role=menuitem label=\"Go to customers\"").contains("disabled"),
         deselected);
@@ -393,15 +371,13 @@ class TableTabForeignKeyTest {
     // Back to orders, row 0 selected, right-click row 1's number: shows all outgoing keys in
     // "Go to" plus "Referenced by", acting on row 1 (customer_id NULL -> disabled; dual_id = 10 ->
     // enabled and filters customers to "id" = 10).
-    c.run(
+    String rowNumber = c.view(
         app,
         "press role=tab label=\"orders\"\n" + SHOWN + "press #cell-0-2\nframe\n"
-            + "press #number-1 right\n" + SHOWN + "snap row-number\n");
-    String rowNumber = c.tree("row-number");
+            + "press #number-1 right\n" + SHOWN);
     assertTrue(rowNumber.contains("role=menuitem label=\"Go to\""), rowNumber);
     assertTrue(rowNumber.contains("role=menuitem label=\"Referenced by\""), rowNumber);
-    c.run(app, "press role=menuitem label=\"Go to\"\n" + SHOWN + "snap row-number-go\n");
-    String rowNumberGo = c.tree("row-number-go");
+    String rowNumberGo = c.view(app, "press role=menuitem label=\"Go to\"\n" + SHOWN);
     assertTrue(
         line(rowNumberGo, "role=menuitem label=\"customers (customer_id → id)\"")
             .contains("disabled"),
@@ -412,95 +388,75 @@ class TableTabForeignKeyTest {
     assertTrue(
         rowNumberGo.contains("role=menuitem label=\"billing.regions (region_a, region_b → a, b)\""),
         rowNumberGo);
-    c.run(
-        app,
-        "press role=menuitem label=\"customers (dual_id → id)\"\n" + SHOWN + SETTLE
-            + "snap row-number-target\n");
+    var rowNumberTarget =
+        c.view(app, "press role=menuitem label=\"customers (dual_id → id)\"\n" + SHOWN + SETTLE);
     assertEquals("\"id\" = 10", tabNamed(app, "customers").filter.where());
-    assertTrue(
-        cell(c.tree("row-number-target"), 0, 1).contains("\"Alice\""), c.tree("row-number-target"));
+    assertTrue(cell(rowNumberTarget, 0, 1).contains("\"Alice\""), rowNumberTarget);
 
     // Nothing selected, right-click row 0's number: still acts on row 0 (dual_id = 20).
     c.run(app, "press role=tab label=\"orders\"\n" + SHOWN);
     tabNamed(app, "orders").selection.clear();
-    c.run(
+    var clearedNumber = c.view(
         app,
         "frame\npress #number-0 right\n" + SHOWN + "press role=menuitem label=\"Go to\"\n" + SHOWN
-            + "press role=menuitem label=\"customers (dual_id → id)\"\n" + SHOWN + SETTLE
-            + "snap cleared-number\n");
+            + "press role=menuitem label=\"customers (dual_id → id)\"\n" + SHOWN + SETTLE);
     assertEquals("\"id\" = 20", tabNamed(app, "customers").filter.where());
-    assertTrue(cell(c.tree("cleared-number"), 0, 1).contains("\"Bob\""), c.tree("cleared-number"));
+    assertTrue(cell(clearedNumber, 0, 1).contains("\"Bob\""), clearedNumber);
 
     // On a table with a single outgoing key (order_items), right-clicking a row number offers
     // "Go to orders" directly (no submenu).
-    c.run(
-        app,
-        table("order_items") + SETTLE + "press #number-0 right\n" + SHOWN + SETTLE
-            + "snap single-out-number\n");
-    String singleOut = c.tree("single-out-number");
+    String singleOut =
+        c.view(app, table("order_items") + SETTLE + "press #number-0 right\n" + SHOWN + SETTLE);
     assertTrue(singleOut.contains("role=menuitem label=\"Go to orders\""), singleOut);
     assertFalse(singleOut.contains("label=\"Referenced by\""), singleOut);
     c.run(app, "key Escape\n" + SHOWN);
 
     // Menu key (ContextMenu) acts on the focused cell: select row 0 customer_id (10) and open via
     // ContextMenu key -> follows "id" = 10.
-    c.run(
+    String menuKey = c.view(
         app,
         "press role=tab label=\"orders\"\n" + SHOWN + "press #cell-0-2\nframe\n"
-            + "key ContextMenu\n" + SHOWN + "snap menu-key\n");
-    String menuKey = c.tree("menu-key");
+            + "key ContextMenu\n" + SHOWN);
     assertFalse(
         line(menuKey, "role=menuitem label=\"Go to customers\"").contains("disabled"), menuKey);
     assertTrue(menuKey.contains("role=menuitem label=\"Referenced by\""), menuKey);
-    c.run(
-        app,
-        "press role=menuitem label=\"Go to customers\"\n" + SHOWN + SETTLE
-            + "snap menu-key-target\n");
+    var menuKeyTarget =
+        c.view(app, "press role=menuitem label=\"Go to customers\"\n" + SHOWN + SETTLE);
     assertEquals("\"id\" = 10", tabNamed(app, "customers").filter.where());
-    assertTrue(
-        cell(c.tree("menu-key-target"), 0, 1).contains("\"Alice\""), c.tree("menu-key-target"));
+    assertTrue(cell(menuKeyTarget, 0, 1).contains("\"Alice\""), menuKeyTarget);
 
     // Nothing selected and Menu key pressed (no cell, row -1): menu has Refresh alone.
     c.run(app, "press role=tab label=\"orders\"\n" + SHOWN);
     tabNamed(app, "orders").selection.clear();
-    c.run(app, "frame\nkey ContextMenu\n" + SHOWN + "snap no-cell\n");
-    assertFalse(c.tree("no-cell").contains("label=\"Go to"), c.tree("no-cell"));
-    assertFalse(c.tree("no-cell").contains("label=\"Referenced by\""), c.tree("no-cell"));
-    assertTrue(c.tree("no-cell").contains("role=menuitem label=\"Refresh\""), c.tree("no-cell"));
+    var noCell = c.view(app, "frame\nkey ContextMenu\n" + SHOWN);
+    assertFalse(noCell.contains("label=\"Go to"), noCell);
+    assertFalse(noCell.contains("label=\"Referenced by\""), noCell);
+    assertTrue(noCell.contains("role=menuitem label=\"Refresh\""), noCell);
   }
 
   @Test
   void compositeAndCrossDatabaseForeignKeysFilterBothDirections() throws Exception {
     // 1. Composite cross-schema FK on PostgreSQL: (region_a, region_b) -> billing.regions(a, b).
     var app = openOrders();
-    c.run(app, rightClick(0, 4) + "snap comp-menu\n");
-    String compMenu = c.tree("comp-menu");
+    String compMenu = c.view(app, rightClick(0, 4));
     assertTrue(compMenu.contains("role=menuitem label=\"Go to billing.regions\""), compMenu);
-    c.run(
-        app,
-        "press role=menuitem label=\"Go to billing.regions\"\n" + SHOWN + SETTLE
-            + "snap regions-tab\n");
-    String regionsTree = c.tree("regions-tab");
+    String regionsTree =
+        c.view(app, "press role=menuitem label=\"Go to billing.regions\"\n" + SHOWN + SETTLE);
     assertTrue(line(regionsTree, "role=tab label=\"regions\"").contains("selected"), regionsTree);
     assertEquals("\"a\" = 100 AND \"b\" = 'eu'", tabNamed(app, "regions").filter.where());
     assertTrue(cell(regionsTree, 0, 2).contains("\"Europe\""), regionsTree);
 
     // Follow Referenced by back from billing.regions to public.orders (composite incoming key).
-    c.run(
-        app,
-        rightClick(0, 0) + SETTLE + "press role=menuitem label=\"Referenced by\"\n" + SHOWN
-            + "snap rev-comp\n");
-    String revComp = c.tree("rev-comp");
+    String revComp = c.view(
+        app, rightClick(0, 0) + SETTLE + "press role=menuitem label=\"Referenced by\"\n" + SHOWN);
     assertTrue(
         revComp.contains("role=menuitem label=\"public.orders (region_a, region_b → a, b)\""),
         revComp);
-    c.run(
+    var backOrders = c.view(
         app,
-        "press role=menuitem label=\"public.orders (region_a, region_b → a, b)\"\n" + SHOWN + SETTLE
-            + "snap back-orders\n");
-    assertTrue(
-        line(c.tree("back-orders"), "role=tab label=\"orders\"").contains("selected"),
-        c.tree("back-orders"));
+        "press role=menuitem label=\"public.orders (region_a, region_b → a, b)\"\n" + SHOWN
+            + SETTLE);
+    assertTrue(line(backOrders, "role=tab label=\"orders\"").contains("selected"), backOrders);
     assertEquals(
         "\"region_a\" = 100 AND \"region_b\" = 'eu'",
         tabNamed(app, "orders").filter.where());
@@ -524,7 +480,7 @@ class TableTabForeignKeyTest {
 
     var maria = c.app(INVENTORY);
     c.ready(maria, INVENTORY);
-    c.run(
+    String mariaOut = c.view(
         maria,
         START
             + open("inventory")
@@ -535,25 +491,17 @@ class TableTabForeignKeyTest {
             + SETTLE
             + table("orders")
             + SETTLE
-            + rightClick(0, 1)
-            + "snap maria-out\n");
-    String mariaOut = c.tree("maria-out");
+            + rightClick(0, 1));
     assertTrue(mariaOut.contains("role=menuitem label=\"Go to billing.accounts\""), mariaOut);
-    c.run(
-        maria,
-        "press role=menuitem label=\"Go to billing.accounts\"\n" + SHOWN + SETTLE
-            + "snap maria-acc\n");
+    var mariaAcc =
+        c.view(maria, "press role=menuitem label=\"Go to billing.accounts\"\n" + SHOWN + SETTLE);
     assertEquals("`id` = 7", tabNamed(maria, "accounts").filter.where());
-    assertTrue(cell(c.tree("maria-acc"), 0, 1).contains("\"Acme\""), c.tree("maria-acc"));
+    assertTrue(cell(mariaAcc, 0, 1).contains("\"Acme\""), mariaAcc);
 
     // Incoming cross-database key from billing.accounts back to shop.orders.
-    c.run(
-        maria,
-        rightClick(0, 0) + SETTLE + "press role=menuitem label=\"Referenced by\"\n" + SHOWN
-            + "snap maria-in\n");
-    assertTrue(
-        c.tree("maria-in").contains("role=menuitem label=\"shop.orders (account_id → id)\""),
-        c.tree("maria-in"));
+    var mariaIn = c.view(
+        maria, rightClick(0, 0) + SETTLE + "press role=menuitem label=\"Referenced by\"\n" + SHOWN);
+    assertTrue(mariaIn.contains("role=menuitem label=\"shop.orders (account_id → id)\""), mariaIn);
     c.run(maria, "press role=menuitem label=\"shop.orders (account_id → id)\"\n" + SHOWN + SETTLE);
     assertEquals("`account_id` = 7", tabNamed(maria, "orders").filter.where());
   }
@@ -563,69 +511,55 @@ class TableTabForeignKeyTest {
     var app = openOrders();
 
     // Row 1: customer_id (col 2) is NULL -> Go to customers disabled.
-    c.run(app, rightClick(1, 2) + "snap null-key\n");
+    var nullKey = c.view(app, rightClick(1, 2));
     assertTrue(
-        line(c.tree("null-key"), "role=menuitem label=\"Go to customers\"").contains("disabled"),
-        c.tree("null-key"));
+        line(nullKey, "role=menuitem label=\"Go to customers\"").contains("disabled"), nullKey);
 
     // Row 1: composite region_fk has region_a=100, region_b=NULL -> disabled even from region_a.
-    c.run(app, "key Escape\n" + SHOWN + rightClick(1, 4) + "snap null-comp\n");
+    var nullComp = c.view(app, "key Escape\n" + SHOWN + rightClick(1, 4));
     assertTrue(
-        line(c.tree("null-comp"), "role=menuitem label=\"Go to billing.regions\"")
-            .contains("disabled"),
-        c.tree("null-comp"));
+        line(nullComp, "role=menuitem label=\"Go to billing.regions\"").contains("disabled"),
+        nullComp);
 
     // Pending edit on non-key column `total` (row 0, col 1) leaves Go to customers enabled.
     c.run(app, "key Escape\n" + SHOWN + "press #cell-0-1\ntype \"99.00\"\nkey Enter\nframe\n");
-    c.run(app, rightClick(0, 2) + "snap other-edited\n");
+    var otherEdited = c.view(app, rightClick(0, 2));
     assertFalse(
-        line(c.tree("other-edited"), "role=menuitem label=\"Go to customers\"")
-            .contains("disabled"),
-        c.tree("other-edited"));
+        line(otherEdited, "role=menuitem label=\"Go to customers\"").contains("disabled"),
+        otherEdited);
 
     // Pending edit on `customer_id` itself (row 0, col 2) disables Go to customers.
-    c.run(
+    var keyEdited = c.view(
         app,
         "key Escape\n" + SHOWN + "press #cell-0-2\ntype \"20\"\nkey Enter\nframe\n"
-            + rightClick(0, 2) + "snap key-edited\n");
+            + rightClick(0, 2));
     assertTrue(
-        line(c.tree("key-edited"), "role=menuitem label=\"Go to customers\"").contains("disabled"),
-        c.tree("key-edited"));
+        line(keyEdited, "role=menuitem label=\"Go to customers\"").contains("disabled"), keyEdited);
 
     // Pending edit on `id` (row 0, col 0) disables incoming Referenced by items for this row.
-    c.run(
+    var pkEdited = c.view(
         app,
         "key Escape\n" + SHOWN + "press #cell-0-0\ntype \"99\"\nkey Enter\nframe\n"
-            + rightClick(0, 0) + "press role=menuitem label=\"Referenced by\"\n" + SHOWN
-            + "snap pk-edited\n");
+            + rightClick(0, 0) + "press role=menuitem label=\"Referenced by\"\n" + SHOWN);
     assertTrue(
-        line(c.tree("pk-edited"), "role=menuitem label=\"order_items (order_id → id)\"")
-            .contains("disabled"),
-        c.tree("pk-edited"));
+        line(pkEdited, "role=menuitem label=\"order_items (order_id → id)\"").contains("disabled"),
+        pkEdited);
 
     // Staged new row (Insert): Go to customers is disabled.
-    c.run(
-        app,
-        "key Escape\n" + SHOWN + "press #cell-0-2\nkey Insert\nframe\n" + rightClick(1, 2)
-            + "snap new-row\n");
+    var newRow = c.view(
+        app, "key Escape\n" + SHOWN + "press #cell-0-2\nkey Insert\nframe\n" + rightClick(1, 2));
     assertTrue(
-        line(c.tree("new-row"), "role=menuitem label=\"Go to customers\"").contains("disabled"),
-        c.tree("new-row"));
+        line(newRow, "role=menuitem label=\"Go to customers\"").contains("disabled"), newRow);
 
     // Cut text and cut binary in `notes`: cut values disabled, whole values enabled.
     c.run(app, "key Escape\n" + SHOWN + table("notes") + SETTLE);
-    c.run(app, rightClick(1, 1) + SETTLE + "snap cut-text\n");
-    assertTrue(
-        line(c.tree("cut-text"), "role=menuitem label=\"Go to tags\"").contains("disabled"),
-        c.tree("cut-text"));
-    c.run(app, "key Escape\n" + SHOWN + rightClick(1, 2) + "snap cut-bin\n");
-    assertTrue(
-        line(c.tree("cut-bin"), "role=menuitem label=\"Go to blobs\"").contains("disabled"),
-        c.tree("cut-bin"));
-    c.run(app, "key Escape\n" + SHOWN + rightClick(0, 2) + "snap whole-bin\n");
+    var cutText = c.view(app, rightClick(1, 1) + SETTLE);
+    assertTrue(line(cutText, "role=menuitem label=\"Go to tags\"").contains("disabled"), cutText);
+    var cutBin = c.view(app, "key Escape\n" + SHOWN + rightClick(1, 2));
+    assertTrue(line(cutBin, "role=menuitem label=\"Go to blobs\"").contains("disabled"), cutBin);
+    var wholeBin = c.view(app, "key Escape\n" + SHOWN + rightClick(0, 2));
     assertFalse(
-        line(c.tree("whole-bin"), "role=menuitem label=\"Go to blobs\"").contains("disabled"),
-        c.tree("whole-bin"));
+        line(wholeBin, "role=menuitem label=\"Go to blobs\"").contains("disabled"), wholeBin);
   }
 
   @Test
@@ -642,13 +576,11 @@ class TableTabForeignKeyTest {
     assertEquals(1, tabNamed(app, "customers").pendingChanges());
 
     // Switch to orders and follow dual_id = 20 -> customers (dual_id → id).
-    c.run(
+    String asked = c.view(
         app,
         "press role=tab label=\"orders\"\n" + SHOWN + rightClick(0, 6)
             + "press role=menuitem label=\"Go to\"\n" + SHOWN
-            + "press role=menuitem label=\"customers (dual_id → id)\"\n" + SHOWN + OPENED
-            + "snap asked\n");
-    String asked = c.tree("asked");
+            + "press role=menuitem label=\"customers (dual_id → id)\"\n" + SHOWN + OPENED);
     assertEquals(2, app.state().tables(null).size(), "must reuse existing customers tab");
     assertTrue(line(asked, "role=tab label=\"customers\"").contains("selected"), asked);
     assertTrue(asked.contains("role=dialog label=\"Discard 1 change?\""), asked);
@@ -660,17 +592,17 @@ class TableTabForeignKeyTest {
     assertEquals("\"name\" DESC", tabNamed(app, "customers").filter.order());
 
     // Follow again and Discard: drops edit, applies WHERE "id" = 20, and keeps ORDER BY.
-    c.run(
+    var reusedTree = c.view(
         app,
         "press role=tab label=\"orders\"\n" + SHOWN + rightClick(0, 6)
             + "press role=menuitem label=\"Go to\"\n" + SHOWN
             + "press role=menuitem label=\"customers (dual_id → id)\"\n" + SHOWN + OPENED
-            + "press #answer-discard\n" + SHOWN + OPENED + SETTLE + "snap reused\n");
+            + "press #answer-discard\n" + SHOWN + OPENED + SETTLE);
     var customers = tabNamed(app, "customers");
     assertEquals(0, customers.pendingChanges());
     assertEquals("\"id\" = 20", customers.filter.where());
     assertEquals("\"name\" DESC", customers.filter.order());
-    assertTrue(cell(c.tree("reused"), 0, 1).contains("\"Bob\""), c.tree("reused"));
+    assertTrue(cell(reusedTree, 0, 1).contains("\"Bob\""), reusedTree);
   }
 
   @Test
@@ -680,11 +612,8 @@ class TableTabForeignKeyTest {
     c.run(app, "press #cell-0-1\ntype \"88.00\"\nkey Enter\nframe\n");
 
     // Follow self-reference on parent_id (col 3, value 2) -> asks before filtering orders itself.
-    c.run(
-        app,
-        rightClick(0, 3) + "press role=menuitem label=\"Go to orders\"\n" + SHOWN + OPENED
-            + "snap self-asked\n");
-    String selfAsked = c.tree("self-asked");
+    String selfAsked = c.view(
+        app, rightClick(0, 3) + "press role=menuitem label=\"Go to orders\"\n" + SHOWN + OPENED);
     assertEquals(1, app.state().tables(null).size(), "must filter its own tab");
     assertTrue(selfAsked.contains("role=dialog label=\"Discard 1 change?\""), selfAsked);
 
@@ -694,14 +623,14 @@ class TableTabForeignKeyTest {
     assertEquals("", tabNamed(app, "orders").filter.where());
 
     // Follow again and Discard: filters orders to "id" = 2.
-    c.run(
+    var selfFiltered = c.view(
         app,
         rightClick(0, 3) + "press role=menuitem label=\"Go to orders\"\n" + SHOWN + OPENED
-            + "press #answer-discard\n" + SHOWN + OPENED + SETTLE + "snap self-filtered\n");
+            + "press #answer-discard\n" + SHOWN + OPENED + SETTLE);
     assertEquals(1, app.state().tables(null).size());
     assertEquals(0, tabNamed(app, "orders").pendingChanges());
     assertEquals("\"id\" = 2", tabNamed(app, "orders").filter.where());
-    assertTrue(cell(c.tree("self-filtered"), 0, 0).contains("\"2\""), c.tree("self-filtered"));
+    assertTrue(cell(selfFiltered, 0, 0).contains("\"2\""), selfFiltered);
   }
 
   @Test
@@ -710,10 +639,8 @@ class TableTabForeignKeyTest {
     var orders = tabNamed(app, "orders");
 
     // Context menu offers the cached outgoing key on customer_id (col 2).
-    c.run(app, rightClick(0, 2) + "snap before-refresh\n");
-    assertTrue(
-        c.tree("before-refresh").contains("role=menuitem label=\"Go to customers\""),
-        c.tree("before-refresh"));
+    var beforeRefresh = c.view(app, rightClick(0, 2));
+    assertTrue(beforeRefresh.contains("role=menuitem label=\"Go to customers\""), beforeRefresh);
 
     // Drop the customer_id foreign key on the server and Refresh from the grid's context menu.
     String withoutCustomerFk = FK_OUTLINE.replace(
@@ -727,8 +654,7 @@ class TableTabForeignKeyTest {
     assertNull(app.state().catalog.foreignKeys(orders.id, orders.table));
 
     // Reopening the context menu reads keys anew: the dropped key is gone, Referenced by remains.
-    c.run(app, rightClick(0, 2) + SETTLE + "snap after-refresh\n");
-    String afterRefresh = c.tree("after-refresh");
+    String afterRefresh = c.view(app, rightClick(0, 2) + SETTLE);
     assertEquals(
         keysBefore + 1,
         servers.calls.stream()
@@ -761,9 +687,8 @@ class TableTabForeignKeyTest {
     String withoutParentFk = withoutCustomerFk.replace(
         "parent_id: bigint > orders.id on update set null", "parent_id: bigint");
     servers.serve(PG, Provider.POSTGRESQL, "16.4", withoutParentFk);
-    c.run(app, rightClick(0, 3) + SETTLE + "snap after-inflight\n");
-    assertFalse(
-        c.tree("after-inflight").contains("label=\"Go to orders\""), c.tree("after-inflight"));
+    var afterInflight = c.view(app, rightClick(0, 3) + SETTLE);
+    assertFalse(afterInflight.contains("label=\"Go to orders\""), afterInflight);
   }
 
   @Test
@@ -799,8 +724,7 @@ class TableTabForeignKeyTest {
         "a grid Refresh forgets keys alone, so the tree read's indexes stay");
 
     // Next context menu reads keys anew and does not offer the dropped key.
-    c.run(app, rightClick(0, 2) + SETTLE + "snap after-tree-race\n");
-    String after = c.tree("after-tree-race");
+    String after = c.view(app, rightClick(0, 2) + SETTLE);
     assertEquals(2, servers.calls.stream().filter(key::equals).count(), servers.calls.toString());
     assertFalse(after.contains("label=\"Go to customers\""), after);
     assertTrue(after.contains("role=menuitem label=\"Referenced by\""), after);
@@ -859,8 +783,7 @@ class TableTabForeignKeyTest {
         "in-flight table-tab read must not restore stale keys after tree Refresh");
 
     // Next context menu reads keys anew and does not offer the dropped key.
-    c.run(app, rightClick(0, 2) + SETTLE + "snap after-tab-race\n");
-    String after = c.tree("after-tab-race");
+    String after = c.view(app, rightClick(0, 2) + SETTLE);
     assertEquals(2, servers.calls.stream().filter(key::equals).count(), servers.calls.toString());
     assertFalse(after.contains("label=\"Go to customers\""), after);
     assertTrue(after.contains("role=menuitem label=\"Referenced by\""), after);

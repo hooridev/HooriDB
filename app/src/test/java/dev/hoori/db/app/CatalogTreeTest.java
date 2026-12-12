@@ -84,19 +84,20 @@ class CatalogTreeTest {
   @Test
   void h2ConsoleAndBrowserShareTheNamedDatabaseAndCompleteItsColumns() throws Exception {
     var app = rig.connectedH2("orders");
-    rig.run(
+    var createdTree = rig.view(
         app,
-        menu("local", "New console") + SETTLE
+        menu("local", "New console")
+            + SETTLE
             + ConsoleRig.type(
                 "CREATE TABLE items(item_id BIGINT PRIMARY KEY); INSERT INTO items VALUES (42);")
-            + ConsoleRig.RUN_ALL + "snap created\n");
-    assertTrue(rows(rig.tree("created")).contains("  ORDERS"), rig.tree("created"));
-    rig.run(
+            + ConsoleRig.RUN_ALL);
+    assertTrue(rows(createdTree).contains("  ORDERS"), createdTree);
+    var columnsTree = rig.view(
         app,
         open("ORDERS") + SETTLE + open("PUBLIC") + SETTLE + open("ITEMS") + SETTLE
             + "press #sql\nkey A control\n" + ConsoleRig.type("SELECT * FROM items i WHERE i.")
-            + ConsoleEditorTest.COMPLETE + SETTLE + "snap columns\n");
-    var options = ConsoleEditorTest.options(rig.tree("columns"));
+            + ConsoleEditorTest.COMPLETE + SETTLE);
+    var options = ConsoleEditorTest.options(columnsTree);
     assertTrue(options.contains("ITEM_ID"), options.toString());
 
     rig.run(
@@ -119,9 +120,9 @@ class CatalogTreeTest {
     rig.secrets.stored.put(SHOP.id(), "from-the-keyring");
     var app = rig.app(SHOP);
     app.state().rememberPassword(SHOP.id(), PASSWORD.toCharArray());
-    rig.run(app, START + open("shop-prod") + SETTLE + "snap end\n");
+    var endTree = rig.view(app, START + open("shop-prod") + SETTLE);
     assertEquals(List.of(PASSWORD), rig.servers.passwords);
-    assertTrue(rows(rig.tree("end")).contains("  shop"));
+    assertTrue(rows(endTree).contains("  shop"));
   }
 
   @Test
@@ -162,7 +163,7 @@ class CatalogTreeTest {
   void aPasswordNotKeptIsAskedForAgain() throws Exception {
     rig.downloaded(SHOP);
     var app = rig.app(SHOP);
-    rig.run(
+    var endTree = rig.view(
         app,
         START + open("shop-prod") + SETTLE + """
         press role=textbox label="Password"
@@ -172,9 +173,9 @@ class CatalogTreeTest {
         advance 1
         frame
         """ + SETTLE + menu("shop-prod", "Disconnect")
-            + open("shop-prod") + SETTLE + "snap end\n");
+            + open("shop-prod") + SETTLE);
     assertFalse(app.state().remembers(SHOP.id()));
-    assertTrue(line(rig.tree("end"), "role=dialog").contains("\"Password for shop-prod\""));
+    assertTrue(line(endTree, "role=dialog").contains("\"Password for shop-prod\""));
   }
 
   @Test
@@ -324,8 +325,7 @@ class CatalogTreeTest {
     rig.ready(app, SHOP);
     rig.run(app, START + open("shop-prod") + SETTLE);
     var schemas = rig.servers.hold("schemas " + PG + "/shop");
-    rig.run(app, open("shop") + "snap loading\n");
-    String loading = rig.tree("loading");
+    String loading = rig.view(app, open("shop"));
     assertTrue(loading.contains("\"Loading…\""), loading);
     schemas.countDown();
     rig.run(
@@ -430,23 +430,22 @@ class CatalogTreeTest {
     assertFalse(rig.tree("prefix").contains("label=\"archives\""));
     assertTrue(line(rig.tree("refined"), "label=\"archives\"").contains("selected"));
     assertTrue(line(rig.tree("part"), "label=\"saved_archives\"").contains("selected"));
-    rig.run(app, "key Tab\nframe\nkey 0 control\nframe\ntype \"a\"\nframe\nsnap back\n");
-    assertTrue(line(rig.tree("back"), "label=\"active\"").contains("selected"));
+    var backTree = rig.view(app, "key Tab\nframe\nkey 0 control\nframe\ntype \"a\"\nframe\n");
+    assertTrue(line(backTree, "label=\"active\"").contains("selected"));
   }
 
   @Test
   void aServerWithoutSchemasHasItsTablesUnderTheDatabase() throws Exception {
     var app = rig.app(INVENTORY);
     rig.ready(app, INVENTORY);
-    rig.run(app, START + open("inventory") + SETTLE + "snap databases\n");
+    var databasesTree = rig.view(app, START + open("inventory") + SETTLE);
     // The connection and its database share the name: the database is the second row.
-    rig.run(
-        app,
-        "press #row-1\nkey ArrowRight\nframe\n" + SETTLE + open("stock") + SETTLE + "snap end\n");
+    var endTree =
+        rig.view(app, "press #row-1\nkey ArrowRight\nframe\n" + SETTLE + open("stock") + SETTLE);
     assertEquals(
         List.of(
             "inventory", "  inventory", "  information_schema", "  mysql", "  performance_schema"),
-        rows(rig.tree("databases")));
+        rows(databasesTree));
     assertEquals(
         List.of(
             "inventory",
@@ -461,8 +460,8 @@ class CatalogTreeTest {
             "  information_schema",
             "  mysql",
             "  performance_schema"),
-        rows(rig.tree("end")));
-    String end = rig.tree("end");
+        rows(endTree));
+    String end = endTree;
     assertTrue(row(end, "warehouse").contains("label=\"key\""), end);
     assertTrue(row(end, "low_stock").contains("label=\"view\""), end);
     assertFalse(rig.servers.calls.stream().anyMatch(c -> c.startsWith("schemas")), "no schemas");
@@ -472,10 +471,15 @@ class CatalogTreeTest {
   void aSecondDatabaseOpensASecondConnection() throws Exception {
     var app = rig.app(SHOP);
     rig.ready(app, SHOP);
-    rig.run(
+    var endTree = rig.view(
         app,
-        START + open("shop-prod") + SETTLE + open("analytics") + SETTLE + open("tracking") + SETTLE
-            + "snap end\n");
+        START
+            + open("shop-prod")
+            + SETTLE
+            + open("analytics")
+            + SETTLE
+            + open("tracking")
+            + SETTLE);
     assertEquals(
         List.of(
             "shop-prod",
@@ -487,7 +491,7 @@ class CatalogTreeTest {
             "  postgres",
             "  template0",
             "  template1"),
-        rows(rig.tree("end")));
+        rows(endTree));
     assertEquals(
         List.of(
             "open " + PG + "/shop",
@@ -525,11 +529,11 @@ class CatalogTreeTest {
     assertTrue(end.contains("    public"), rig.tree("end"));
     assertTrue(end.contains("    The database could not be opened"), rig.tree("end"));
     rig.servers.heal("open " + PG + "/postgres");
-    rig.run(
+    var againTree = rig.view(
         app,
         "press role=treeitem label=\"The database could not be opened\"\nframe\n"
-            + "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap again\n");
-    assertTrue(rows(rig.tree("again")).contains("    reports"), rig.tree("again"));
+            + "press role=button label=\"Try again\"\nframe\n" + SETTLE);
+    assertTrue(rows(againTree).contains("    reports"), againTree);
   }
 
   @Test
@@ -543,7 +547,7 @@ class CatalogTreeTest {
     assertEquals(1, slow.getCount());
     assertFalse(rig.servers.done.contains("databases " + PG));
     slow.countDown();
-    rig.run(app, SETTLE + "snap end\n");
+    var endTree = rig.view(app, SETTLE);
     assertEquals(
         List.of(
             "shop-prod",
@@ -556,7 +560,7 @@ class CatalogTreeTest {
             "  legacy",
             "  mysql",
             "  sys"),
-        rows(rig.tree("end")));
+        rows(endTree));
   }
 
   @Test
@@ -582,7 +586,7 @@ class CatalogTreeTest {
     // The first call is in the server, held, while the others are asked for behind it.
     eventually(() -> rig.servers.calls.contains("columns " + PG + "/shop.public.customers"));
     first.countDown();
-    rig.run(app, SETTLE + "snap end\n");
+    var endTree = rig.view(app, SETTLE);
     assertFalse(rig.servers.overlapped, "two calls ran at once on one connection");
     var columns =
         rig.servers.calls.stream().filter(c -> c.startsWith("columns")).toList();
@@ -593,7 +597,7 @@ class CatalogTreeTest {
             "columns " + PG + "/shop.public.order_totals",
             "columns " + PG + "/shop.sales.invoices"),
         columns);
-    assertTrue(rows(rig.tree("end")).contains("        amount"), rig.tree("end"));
+    assertTrue(rows(endTree).contains("        amount"), endTree);
   }
 
   @Test
@@ -638,11 +642,17 @@ class CatalogTreeTest {
     rig.ready(app, SHOP);
     var key = "tables " + PG + "/shop.public";
     rig.servers.fail(key, FakeServers.notRead(CatalogException.Failure.CONNECTION_LOST));
-    rig.run(
+    String lost = rig.view(
         app,
-        START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("analytics") + SETTLE
-            + open("public") + SETTLE + "snap lost\n");
-    String lost = rig.tree("lost");
+        START
+            + open("shop-prod")
+            + SETTLE
+            + open("shop")
+            + SETTLE
+            + open("analytics")
+            + SETTLE
+            + open("public")
+            + SETTLE);
     assertEquals(List.of("shop-prod", "  Disconnected"), rows(lost));
     String lostToast = message(lost);
     assertTrue(
@@ -651,8 +661,8 @@ class CatalogTreeTest {
         lost.contains("The connection was lost: the server closed it, or the network to it"), lost);
     eventually(() -> rig.servers.closed.containsAll(List.of(PG + "/shop", PG + "/analytics")));
     rig.servers.heal(key);
-    rig.run(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
-    assertTrue(rows(rig.tree("end")).contains("  shop"), rig.tree("end"));
+    var endTree = rig.view(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE);
+    assertTrue(rows(endTree).contains("  shop"), endTree);
   }
 
   @Test
@@ -672,10 +682,10 @@ class CatalogTreeTest {
             + SETTLE);
     rig.servers.serve(
         PG, Provider.POSTGRESQL, "16.4", PG_OUTLINE.replace("    orders\n", "    refunds\n"));
-    rig.run(app, menu("public", "Refresh") + SETTLE + "snap end\n");
-    var end = rows(rig.tree("end"));
-    assertTrue(end.contains("      refunds"), rig.tree("end"));
-    assertFalse(end.contains("      orders"), rig.tree("end"));
+    var endTree = rig.view(app, menu("public", "Refresh") + SETTLE);
+    var end = rows(endTree);
+    assertTrue(end.contains("      refunds"), endTree);
+    assertFalse(end.contains("      orders"), endTree);
     assertFalse(end.stream().anyMatch(r -> r.contains("bigint")), "what was below went");
   }
 
@@ -741,15 +751,13 @@ class CatalogTreeTest {
     var app = rig.app(SHOP, INVENTORY);
     rig.ready(app, SHOP, INVENTORY);
     var held = rig.servers.hold("open " + MARIA);
-    rig.run(
-        app,
-        START + open("shop-prod") + SETTLE + open("inventory") + "frame\n".repeat(3)
-            + "snap one\n");
-    String one = line(rig.tree("one"), "#connected");
+    var oneTree =
+        rig.view(app, START + open("shop-prod") + SETTLE + open("inventory") + "frame\n".repeat(3));
+    String one = line(oneTree, "#connected");
     assertTrue(one.contains("label=\"1 connected\"") && one.contains("value=\"busy\""), one);
     held.countDown();
-    rig.run(app, SETTLE + "snap two\n");
-    String two = line(rig.tree("two"), "#connected");
+    var twoTree = rig.view(app, SETTLE);
+    String two = line(twoTree, "#connected");
     assertTrue(two.contains("label=\"2 connected\"") && two.contains("value=\"ok\""), two);
   }
 
@@ -758,8 +766,7 @@ class CatalogTreeTest {
     var app = rig.app(SHOP);
     rig.ready(app, SHOP);
     rig.run(app, START + open("shop-prod") + SETTLE + open("analytics") + SETTLE + "snap menu\n");
-    rig.run(app, menu("shop-prod", "Disconnect") + "snap end\n");
-    String end = rig.tree("end");
+    String end = rig.view(app, menu("shop-prod", "Disconnect"));
     assertEquals(List.of("shop-prod"), rows(end));
     assertTrue(row(end, "shop-prod").contains("expanded=false"), end);
     assertTrue(message(end).contains("Disconnected from shop-prod"), end);
@@ -802,13 +809,13 @@ class CatalogTreeTest {
         PG, Provider.POSTGRESQL, "16.4", PG_OUTLINE.replace("    orders\n", "    refunds\n"));
     rig.run(app, menu("public", "Refresh"));
     gate.countDown();
-    rig.run(app, SETTLE + "snap end\n");
-    var end = rows(rig.tree("end"));
+    var endTree = rig.view(app, SETTLE);
+    var end = rows(endTree);
     // The first read answered with orders, after the refresh; only the second one counts.
     assertEquals(
         2, rig.servers.done.stream().filter(c -> c.startsWith("tables")).count());
-    assertTrue(end.contains("      refunds"), rig.tree("end"));
-    assertFalse(end.contains("      orders"), rig.tree("end"));
+    assertTrue(end.contains("      refunds"), endTree);
+    assertFalse(end.contains("      orders"), endTree);
     assertFalse(rig.servers.overlapped);
   }
 
@@ -873,14 +880,13 @@ class CatalogTreeTest {
     rig.ready(app, SHOP);
     var key = "databases " + PG;
     rig.servers.fail(key, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
-    rig.run(app, START + open("shop-prod") + SETTLE + "snap denied\n");
-    String denied = rig.tree("denied");
+    String denied = rig.view(app, START + open("shop-prod") + SETTLE);
     assertEquals(List.of("shop-prod", "  Access denied"), rows(denied));
     assertTrue(line(denied, "role=note").contains("label=\"Access denied\""), denied);
     assertTrue(denied.contains("The server does not let this user read what shop-prod holds."));
     rig.servers.heal(key);
-    rig.run(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
-    assertTrue(rows(rig.tree("end")).contains("  shop"), rig.tree("end"));
+    var endTree = rig.view(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE);
+    assertTrue(rows(endTree).contains("  shop"), endTree);
   }
 
   /** What a server says is checked against the password before anything of it is kept. */
@@ -937,8 +943,8 @@ class CatalogTreeTest {
     eventually(() -> rig.servers.interrupted.contains(key));
     opening.countDown();
     rig.servers.heal(key);
-    rig.run(app, SETTLE + open("analytics") + SETTLE + "snap end\n");
-    assertTrue(rows(rig.tree("end")).contains("    tracking"), rig.tree("end"));
+    var endTree = rig.view(app, SETTLE + open("analytics") + SETTLE);
+    assertTrue(rows(endTree).contains("    tracking"), endTree);
     assertEquals(2, rig.servers.calls.stream().filter(key::equals).count());
   }
 
@@ -974,8 +980,8 @@ class CatalogTreeTest {
     rig.run(app, open("customers") + open("orders"));
     eventually(() -> rig.servers.calls.contains(first));
     gate.countDown();
-    rig.run(app, SETTLE + "snap end\n");
-    assertEquals(List.of("shop-prod", "  Disconnected"), rows(rig.tree("end")));
+    var endTree = rig.view(app, SETTLE);
+    assertEquals(List.of("shop-prod", "  Disconnected"), rows(endTree));
     assertFalse(rig.servers.calls.contains("columns " + PG + "/shop.public.orders"), "used again");
     eventually(() -> rig.servers.closed.contains(PG + "/shop"));
   }
@@ -988,8 +994,7 @@ class CatalogTreeTest {
     var app = rig.app(SHOP);
     rig.ready(app, SHOP);
     rig.servers.hold("open " + PG + "/shop");
-    rig.run(app, START + open("shop-prod") + SETTLE + "snap timed\n");
-    String timed = rig.tree("timed");
+    String timed = rig.view(app, START + open("shop-prod") + SETTLE);
     assertTrue(timed.contains("No answer in time"), timed);
     assertTrue(timed.contains("did not answer on port 5432 within 1 second."), timed);
     assertEquals(List.of(Duration.ofSeconds(1)), rig.servers.timeouts);
@@ -1000,7 +1005,7 @@ class CatalogTreeTest {
     rig.servers.serve(PG, Provider.POSTGRESQL, "16.4", FK_OUTLINE);
     var app = rig.app(SHOP);
     rig.ready(app, SHOP);
-    rig.run(
+    var fkTree = rig.view(
         app,
         START
             + open("shop-prod")
@@ -1013,9 +1018,7 @@ class CatalogTreeTest {
             + SETTLE
             + open("Foreign keys")
             + open("References")
-            + open("Referenced by")
-            + "snap foreign-keys-tree\n");
-    var fkTree = rig.tree("foreign-keys-tree");
+            + open("Referenced by"));
     assertEquals(
         List.of(
             "shop-prod",
@@ -1095,28 +1098,18 @@ class CatalogTreeTest {
         row(fkTree, "order_items_order_id_fkey"));
 
     // Enter on an outgoing entry opens the referenced table; Enter on incoming opens referencing.
-    rig.run(
-        app,
-        "press role=treeitem label=\"orders_customer_id_fkey\"\nkey Enter\nframe\n"
-            + SETTLE
-            + "snap opened-ref\n");
-    assertTrue(
-        line(rig.tree("opened-ref"), "role=tab label=\"customers\"").contains("selected"),
-        rig.tree("opened-ref"));
+    var openedRef = rig.view(
+        app, "press role=treeitem label=\"orders_customer_id_fkey\"\nkey Enter\nframe\n" + SETTLE);
+    assertTrue(line(openedRef, "role=tab label=\"customers\"").contains("selected"), openedRef);
 
-    rig.run(
+    var openedInc = rig.view(
         app,
-        "press role=treeitem label=\"order_items_order_id_fkey\"\nkey Enter\nframe\n"
-            + SETTLE
-            + "snap opened-inc\n");
-    assertTrue(
-        line(rig.tree("opened-inc"), "role=tab label=\"order_items\"").contains("selected"),
-        rig.tree("opened-inc"));
+        "press role=treeitem label=\"order_items_order_id_fkey\"\nkey Enter\nframe\n" + SETTLE);
+    assertTrue(line(openedInc, "role=tab label=\"order_items\"").contains("selected"), openedInc);
 
     // A column that is both primary key and foreign key shows the foreign key's icon, in the
     // primary key's color, and its target.
-    rig.run(app, open("order_items") + SETTLE + "snap pk-fk\n");
-    var pkFk = rig.tree("pk-fk");
+    var pkFk = rig.view(app, open("order_items") + SETTLE);
     assertTrue(row(pkFk, "order_id").contains("label=\"foreign key\""), row(pkFk, "order_id"));
     assertTrue(row(pkFk, "order_id").contains("\"bigint → orders.id\""), row(pkFk, "order_id"));
   }
@@ -1132,7 +1125,7 @@ class CatalogTreeTest {
         """);
     var app = rig.app(INVENTORY);
     rig.ready(app, INVENTORY);
-    rig.run(
+    var mariaFkTree = rig.view(
         app,
         START
             + open("inventory")
@@ -1142,9 +1135,8 @@ class CatalogTreeTest {
             + open("stock")
             + SETTLE
             + open("Foreign keys")
-            + open("References")
-            + "snap maria-fk\n");
-    var mariaFk = row(rig.tree("maria-fk"), "stock_item_id_fkey");
+            + open("References"));
+    var mariaFk = row(mariaFkTree, "stock_item_id_fkey");
     assertTrue(mariaFk.contains("\"(item_id) → items(id) · ON UPDATE CASCADE\""), mariaFk);
     assertFalse(mariaFk.contains("RESTRICT"), mariaFk);
   }
@@ -1157,7 +1149,7 @@ class CatalogTreeTest {
     var ordersKey = "foreign keys " + PG + "/shop.public.orders";
     var customersKey = "foreign keys " + PG + "/shop.public.customers";
     rig.servers.fail(customersKey, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
-    rig.run(
+    var initialTree = rig.view(
         app,
         START
             + open("shop-prod")
@@ -1169,15 +1161,14 @@ class CatalogTreeTest {
             + open("orders")
             + SETTLE
             + open("customers")
-            + SETTLE
-            + "snap initial\n");
+            + SETTLE);
     assertEquals(
         1,
         rig.servers.calls.stream().filter(ordersKey::equals).count(),
         rig.servers.calls.toString());
     // customers' key read failed alone: its columns are still shown, no Foreign keys node, not
     // cached.
-    var initial = rig.tree("initial");
+    var initial = initialTree;
     assertTrue(rows(initial).contains("        name"), initial);
     assertEquals(
         1, rows(initial).stream().filter("        Foreign keys"::equals).count(), initial);
@@ -1246,7 +1237,7 @@ class CatalogTreeTest {
     rig.servers.serve(PG, Provider.POSTGRESQL, "16.4", INDEX_OUTLINE);
     var app = rig.app(SHOP);
     rig.ready(app, SHOP);
-    rig.run(
+    var idxTree = rig.view(
         app,
         START
             + open("shop-prod")
@@ -1259,9 +1250,7 @@ class CatalogTreeTest {
             + SETTLE
             + open("Indexes")
             + open("notes")
-            + SETTLE
-            + "snap indexes-tree\n");
-    var idxTree = rig.tree("indexes-tree");
+            + SETTLE);
     assertEquals(
         List.of(
             "shop-prod",
@@ -1333,7 +1322,7 @@ class CatalogTreeTest {
     rig.ready(app, SHOP);
     var customersIdx = "indexes " + PG + "/shop.public.customers";
     rig.servers.fail(customersIdx, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
-    rig.run(
+    var initial = rig.view(
         app,
         START
             + open("shop-prod")
@@ -1343,9 +1332,7 @@ class CatalogTreeTest {
             + open("public")
             + SETTLE
             + open("customers")
-            + SETTLE
-            + "snap initial\n");
-    var initial = rig.tree("initial");
+            + SETTLE);
     assertTrue(rows(initial).contains("        email"), initial);
     assertTrue(rows(initial).contains("        Foreign keys"), initial);
     assertFalse(rows(initial).contains("        Indexes"), initial);
@@ -1356,9 +1343,9 @@ class CatalogTreeTest {
     assertEquals(null, app.state().catalog.indexes(SHOP.id(), customers));
 
     rig.servers.heal(customersIdx);
-    rig.run(app, menu("customers", "Refresh") + SETTLE + "snap healed\n");
+    var healedTree = rig.view(app, menu("customers", "Refresh") + SETTLE);
     assertEquals(2, app.state().catalog.indexes(SHOP.id(), customers).size());
-    assertTrue(rows(rig.tree("healed")).contains("        Indexes"), rig.tree("healed"));
+    assertTrue(rows(healedTree).contains("        Indexes"), healedTree);
   }
 
   @Test
@@ -1369,7 +1356,7 @@ class CatalogTreeTest {
     var docs = DocumentConsoleTest.DOCS;
     var app = rig.app(docs);
     rig.ready(app, docs);
-    rig.run(
+    var idxTree = rig.view(
         app,
         START
             + open(docs.name())
@@ -1382,9 +1369,7 @@ class CatalogTreeTest {
             + open("customers")
             + SETTLE
             + open("paid_orders")
-            + SETTLE
-            + "snap mongo-indexes\n");
-    var idxTree = rig.tree("mongo-indexes");
+            + SETTLE);
     assertEquals(
         List.of(
             "docs",
@@ -1424,14 +1409,12 @@ class CatalogTreeTest {
 
     // Healing customers' index read and refreshing shows unique, sparse and text indexes.
     rig.servers.heal(customersIdx);
-    rig.run(
+    var healed = rig.view(
         app,
         "press role=treeitem label=\"orders\"\nkey ArrowLeft\nframe\n"
             + menu("customers", "Refresh")
             + SETTLE
-            + open("Indexes")
-            + "snap healed\n");
-    var healed = rig.tree("healed");
+            + open("Indexes"));
     assertTrue(
         row(healed, "email_1").contains("\"(email: 1) · unique · sparse\""),
         row(healed, "email_1"));

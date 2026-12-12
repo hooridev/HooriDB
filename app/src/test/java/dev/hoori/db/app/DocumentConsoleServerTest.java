@@ -122,40 +122,33 @@ class DocumentConsoleServerTest {
   @Test
   void aFindShowsItsDocumentsAsAGridJsonAndATree() throws Exception {
     var app = console(docs());
-    c.run(
-        app,
-        type("db.orders.find({ paid: true }, { total: 1 }).sort({ _id: -1 }).limit(3)") + RUN
-            + "snap grid\n");
-    var grid = c.tree("grid");
+    var grid = c.view(
+        app, type("db.orders.find({ paid: true }, { total: 1 }).sort({ _id: -1 }).limit(3)") + RUN);
     assertTrue(cell(grid, 0, 0).contains("\"250\""), grid);
     assertTrue(cell(grid, 0, 1).contains("\"375\""), grid);
     assertTrue(near(grid, "#result-status").contains("3 documents"), grid);
-    c.run(app, show("JSON") + "snap json\n");
-    var json = line(c.tree("json"), "#json");
+    var jsonTree = c.view(app, show("JSON"));
+    var json = line(jsonTree, "#json");
     assertTrue(json.contains("\\\"_id\\\": 250,"), json);
     assertTrue(json.contains("\\\"$numberDecimal\\\": \\\"375\\\""), json);
-    c.run(app, show("Tree") + "snap tree\n");
-    var tree = c.tree("tree");
+    var tree = c.view(app, show("Tree"));
     assertTrue(DocumentsServerTest.documents(tree).contains("250"), tree);
   }
 
   @Test
   void anEmptyFindStillShowsTheViewSwitcherAndZeroDocuments() throws Exception {
     var app = console(docs());
-    c.run(app, type("db.orders.find({ _id: \"none\" })") + RUN + "snap empty-grid\n");
-    var grid = c.tree("empty-grid");
+    var grid = c.view(app, type("db.orders.find({ _id: \"none\" })") + RUN);
     assertTrue(near(grid, "#result-status").contains("0 documents"), grid);
     assertTrue(
         line(grid, "#result-shown ").contains("role=combobox label=\"Show documents as\""), grid);
     assertTrue(near(grid, "#result-shown").contains("\"Grid\""), grid);
-    c.run(app, show("Tree") + "snap empty-tree\n");
-    var tree = c.tree("empty-tree");
+    var tree = c.view(app, show("Tree"));
     assertTrue(near(tree, "#result-shown").contains("\"Tree\""), tree);
     assertTrue(tree.contains("#no-documents"), tree);
     assertTrue(line(tree, "#rows-in-view").contains("\"No documents\""), tree);
     assertTrue(line(tree, "role=button label=\"Next page\"").contains("disabled"), tree);
-    c.run(app, show("JSON") + "snap empty-json\n");
-    var json = c.tree("empty-json");
+    var json = c.view(app, show("JSON"));
     assertTrue(near(json, "#result-shown").contains("\"JSON\""), json);
     assertTrue(json.contains("#no-documents"), json);
     assertTrue(line(json, "#rows-in-view").contains("\"No documents\""), json);
@@ -165,9 +158,9 @@ class DocumentConsoleServerTest {
   @Test
   void aFieldADocumentLacksIsAnEmptyCellAndANullIsNull() throws Exception {
     var app = console(docs());
-    c.run(app, type("db.customers.find({}, { email: 1 }).sort({ _id: 1 })") + RUN + "snap grid\n");
+    var gridTree = c.view(app, type("db.customers.find({}, { email: 1 }).sort({ _id: 1 })") + RUN);
     // Grace's email is null; Edsger has none.
-    var grid = c.tree("grid");
+    var grid = gridTree;
     assertTrue(cell(grid, 1, 1).contains("\"NULL\""), grid);
     assertFalse(cell(grid, 2, 1).contains("NULL"), grid);
   }
@@ -175,22 +168,19 @@ class DocumentConsoleServerTest {
   @Test
   void theDocumentsShownWholeTurnAPageAtATimeAndTheNextIsRead() throws Exception {
     var app = console(docs());
-    c.run(app, type("db.orders.find()") + RUN + show("JSON") + "snap first\n");
-    var first = c.tree("first");
+    var first = c.view(app, type("db.orders.find()") + RUN + show("JSON"));
     assertTrue(line(first, "#rows-in-view").contains("\"Documents 1–200\""), first);
     assertTrue(line(first, "role=button label=\"Previous page\"").contains("disabled"), first);
     assertFalse(line(first, "role=button label=\"Next page\"").contains("disabled"), first);
     // The last page is known only once the result is read to its end.
     assertTrue(line(first, "role=button label=\"Last page\"").contains("disabled"), first);
     // Not past the page that is read: one page back is the page that was read on.
-    c.run(
+    var back = c.view(
         app,
         "press role=button label=\"Next page\"\nframe\n".repeat(2)
-            + "press role=button label=\"Previous page\"\nframe\nsnap back\n");
-    var back = c.tree("back");
+            + "press role=button label=\"Previous page\"\nframe\n");
     assertTrue(line(back, "#rows-in-view").contains("\"Documents 1–200\""), back);
-    c.run(app, "press role=button label=\"Next page\"\nframe\n" + SETTLE + "snap second\n");
-    var second = c.tree("second");
+    var second = c.view(app, "press role=button label=\"Next page\"\nframe\n" + SETTLE);
     assertTrue(line(second, "#rows-in-view").contains("\"Documents 201–250\""), second);
     assertTrue(line(second, "#json").contains("\\\"_id\\\": 201"), second);
     assertTrue(line(second, "role=button label=\"Next page\"").contains("disabled"), second);
@@ -217,19 +207,18 @@ class DocumentConsoleServerTest {
   @Test
   void aCountAndAnAggregateAndAUse() throws Exception {
     var app = console(docs());
-    c.run(app, type("db.orders.countDocuments({ paid: false })") + RUN + "snap count\n");
-    assertTrue(cell(c.tree("count"), 0, 0).contains("\"125\""), c.tree("count"));
-    c.run(
+    var countTree = c.view(app, type("db.orders.countDocuments({ paid: false })") + RUN);
+    assertTrue(cell(countTree, 0, 0).contains("\"125\""), countTree);
+    var aggregate = c.view(
         app,
         "key A control\nkey Delete\n"
             + type("db.orders.aggregate([{ $group: { _id: '$customer', n: { $sum: 1 } } },"
                 + " { $sort: { _id: 1 } }])")
-            + RUN + "snap aggregate\n");
-    var aggregate = c.tree("aggregate");
+            + RUN);
     assertTrue(cell(aggregate, 0, 1).contains("\"83\""), aggregate);
     assertTrue(cell(aggregate, 1, 1).contains("\"84\""), aggregate);
-    c.run(app, "key A control\nkey Delete\n" + type("use admin") + RUN + "snap use\n");
-    assertTrue(near(c.tree("use"), "#database").contains("\"admin\""), c.tree("use"));
+    var useTree = c.view(app, "key A control\nkey Delete\n" + type("use admin") + RUN);
+    assertTrue(near(useTree, "#database").contains("\"admin\""), useTree);
   }
 
   /**
@@ -257,27 +246,26 @@ class DocumentConsoleServerTest {
   @Test
   void aRunToTheStageAtTheCaretShowsWhatThatStageGives() throws Exception {
     var app = console(docs().withReadOnly(true));
-    c.run(
-        app, type("""
+    var sortTree =
+        c.view(app, type("""
                 db.orders.aggregate([
                 { $group: { _id: '$customer', n: { $sum: 1 } } },
                 { $sort: { _id: 1 } },
                 { $limit: 1 },
                 { $out: 'counted' }
-                ])""") + "key ArrowUp\nkey ArrowUp\nkey ArrowUp\n" + RUN_TO_STAGE + "snap sort\n");
+                ])""") + "key ArrowUp\nkey ArrowUp\nkey ArrowUp\n" + RUN_TO_STAGE);
     // In $sort: the customers' counts, before $limit takes the first.
-    var sort = c.tree("sort");
+    var sort = sortTree;
     assertTrue(near(sort, "#result-status").contains("3 documents"), sort);
     assertTrue(cell(sort, 0, 1).contains("\"83\""), sort);
     assertTrue(cell(sort, 1, 1).contains("\"84\""), sort);
     // In $out, the last stage: all of it, which writes.
-    c.run(app, "key ArrowDown\nkey ArrowDown\n" + RUN_TO_STAGE + MESSAGES + "snap out\n");
-    assertTrue(c.tree("out").contains("The connection is read-only"), c.tree("out"));
+    var outTree = c.view(app, "key ArrowDown\nkey ArrowDown\n" + RUN_TO_STAGE + MESSAGES);
+    assertTrue(outTree.contains("The connection is read-only"), outTree);
     // In no stage.
-    c.run(app, "press #sql\nkey Home control\n" + RUN_TO_STAGE + "snap none\n");
+    var noneTree = c.view(app, "press #sql\nkey Home control\n" + RUN_TO_STAGE);
     assertTrue(
-        c.tree("none").contains("Put the caret in a stage of an aggregation's pipeline"),
-        c.tree("none"));
+        noneTree.contains("Put the caret in a stage of an aggregation's pipeline"), noneTree);
   }
 
   /** A use takes effect for the statements after it in the same run. */
@@ -299,10 +287,10 @@ class DocumentConsoleServerTest {
   @Test
   void theStatementAtTheCaretRunsOnTheDatabaseOfTheConsole() throws Exception {
     var app = console(docs());
-    c.run(app, type("use admin\ndb.getName()") + RUN + "snap alone\n");
-    assertTrue(cell(c.tree("alone"), 0, 0).contains("\"hoori\""), c.tree("alone"));
-    c.run(app, "key Home control\n" + RUN + "key End control\n" + RUN + "snap after\n");
-    assertTrue(cell(c.tree("after"), 0, 0).contains("\"admin\""), c.tree("after"));
+    var aloneTree = c.view(app, type("use admin\ndb.getName()") + RUN);
+    assertTrue(cell(aloneTree, 0, 0).contains("\"hoori\""), aloneTree);
+    var afterTree = c.view(app, "key Home control\n" + RUN + "key End control\n" + RUN);
+    assertTrue(cell(afterTree, 0, 0).contains("\"admin\""), afterTree);
   }
 
   @Test
@@ -321,23 +309,19 @@ class DocumentConsoleServerTest {
   void aWriteChangesDocumentsAndAnUpdateOfAllAsksFirst() throws Exception {
     var app = console(docs());
     try {
-      c.run(
-          app,
-          type("db.scratch.insertMany([{ _id: 1, n: 1 }, { _id: 2, n: 2 }])") + RUN
-              + "snap inserted\n");
-      assertTrue(c.tree("inserted").contains("2 documents changed"), c.tree("inserted"));
-      c.run(
+      var insertedTree =
+          c.view(app, type("db.scratch.insertMany([{ _id: 1, n: 1 }, { _id: 2, n: 2 }])") + RUN);
+      assertTrue(insertedTree.contains("2 documents changed"), insertedTree);
+      var asked = c.view(
           app,
           "key A control\nkey Delete\n" + type("db.scratch.updateMany({}, { $inc: { n: 1 } })")
-              + "key Enter control\nframe\nadvance 1\nframe\nsnap asked\n");
-      var asked = c.tree("asked");
+              + "key Enter control\nframe\nadvance 1\nframe\n");
       assertTrue(asked.contains("role=dialog label=\"Update every document?\""), asked);
-      c.run(app, "press role=button label=\"Run anyway\"\nframe\n" + SETTLE + "snap updated\n");
-      assertTrue(c.tree("updated").contains("2 documents changed"), c.tree("updated"));
-      c.run(
-          app,
-          "key A control\nkey Delete\n" + type("db.scratch.find({ n: 3 })") + RUN + "snap found\n");
-      assertTrue(near(c.tree("found"), "#result-status").contains("1 document"), c.tree("found"));
+      var updatedTree = c.view(app, "press role=button label=\"Run anyway\"\nframe\n" + SETTLE);
+      assertTrue(updatedTree.contains("2 documents changed"), updatedTree);
+      var foundTree =
+          c.view(app, "key A control\nkey Delete\n" + type("db.scratch.find({ n: 3 })") + RUN);
+      assertTrue(near(foundTree, "#result-status").contains("1 document"), foundTree);
     } finally {
       c.run(app, "key A control\nkey Delete\n" + type("db.scratch.drop()") + RUN);
     }
@@ -351,8 +335,7 @@ class DocumentConsoleServerTest {
   void explainSumsUpAnIndexScanAndMarksACollectionScan() throws Exception {
     var app = console(docs().withReadOnly(true));
     var explain = "press role=button label=\"Explain\" in #console-actions\nframe\n" + SETTLE;
-    c.run(app, type("db.orders.find({ customer: 2 })") + explain + "snap index\n");
-    var index = c.tree("index");
+    var index = c.view(app, type("db.orders.find({ customer: 2 })") + explain);
     assertTrue(
         near(index, "#plan-summary")
             .contains("IXSCAN → FETCH · index customer_1 · 84 keys examined"
@@ -360,11 +343,10 @@ class DocumentConsoleServerTest {
         index);
     assertFalse(index.contains("#collection-scan"), index);
     assertTrue(index.contains("label=\"Plan 1\""), index);
-    c.run(
+    var scan = c.view(
         app,
-        "press #sql\nkey A control\nkey Delete\n" + type("db.orders.find({ paid: true })") + explain
-            + "snap collection\n");
-    var scan = c.tree("collection");
+        "press #sql\nkey A control\nkey Delete\n" + type("db.orders.find({ paid: true })")
+            + explain);
     assertTrue(
         near(scan, "#plan-summary")
             .contains("COLLSCAN · 0 keys examined · 250 documents examined · 125 returned · "),
@@ -375,48 +357,41 @@ class DocumentConsoleServerTest {
   @Test
   void aReadOnlyConnectionRefusesAWriteWithoutSendingIt() throws Exception {
     var app = console(docs().withReadOnly(true));
-    c.run(app, type("db.orders.deleteMany({ paid: true })") + RUN + MESSAGES + "snap refused\n");
-    var refused = c.tree("refused");
+    var refused = c.view(app, type("db.orders.deleteMany({ paid: true })") + RUN + MESSAGES);
     assertTrue(refused.contains("The connection is read-only"), refused);
     assertFalse(refused.contains("role=dialog"), refused);
-    c.run(
+    var countTree = c.view(
         app,
-        "press #sql\nkey A control\nkey Delete\n" + type("db.orders.countDocuments({})") + RUN
-            + "snap count\n");
-    assertTrue(cell(c.tree("count"), 0, 0).contains("\"250\""), c.tree("count"));
+        "press #sql\nkey A control\nkey Delete\n" + type("db.orders.countDocuments({})") + RUN);
+    assertTrue(cell(countTree, 0, 0).contains("\"250\""), countTree);
   }
 
   @Test
   void afterDbTheCollectionsAreOffered() throws Exception {
     var app = console(docs());
-    c.run(app, open("hoori") + SETTLE + "press #sql\ntype \"db.or\"\nframe\nsnap offered\n");
-    var options = ConsoleEditorTest.options(c.tree("offered"));
+    var offeredTree = c.view(app, open("hoori") + SETTLE + "press #sql\ntype \"db.or\"\nframe\n");
+    var options = ConsoleEditorTest.options(offeredTree);
     assertEquals("orders", options.getFirst(), options.toString());
   }
 
   @Test
   void stopReadingFreesTheOpenCursorAndLeavesTheLoadedDocuments() throws Exception {
     var app = console(docs());
-    c.run(app, type("db.orders.find()") + RUN + "snap open\n");
-    String open = c.tree("open");
+    String open = c.view(app, type("db.orders.find()") + RUN);
     assertTrue(near(open, "#result-status").contains("200 documents so far · cursor open"), open);
     assertTrue(open.contains("role=button label=\"Stop reading\""), open);
-    c.run(app, "press role=button label=\"Stop reading\"\nframe\n" + SETTLE + "snap stopped\n");
-    String stopped = c.tree("stopped");
+    String stopped = c.view(app, "press role=button label=\"Stop reading\"\nframe\n" + SETTLE);
     assertTrue(
         near(stopped, "#result-status").contains("the first 200 documents; reading stopped"),
         stopped);
     assertFalse(stopped.contains("role=button label=\"Stop reading\""), stopped);
     // In JSON view, Next page is disabled because no more documents will be read.
-    c.run(app, show("JSON") + "snap json\n");
-    assertTrue(
-        line(c.tree("json"), "role=button label=\"Next page\"").contains("disabled"),
-        c.tree("json"));
+    var jsonTree = c.view(app, show("JSON"));
+    assertTrue(line(jsonTree, "role=button label=\"Next page\"").contains("disabled"), jsonTree);
     // The session stays usable for the next statement.
-    c.run(
+    var countTree = c.view(
         app,
-        "press #sql\nkey A control\nkey Delete\n" + type("db.orders.countDocuments({})") + RUN
-            + "snap count\n");
-    assertTrue(cell(c.tree("count"), 0, 0).contains("\"250\""), c.tree("count"));
+        "press #sql\nkey A control\nkey Delete\n" + type("db.orders.countDocuments({})") + RUN);
+    assertTrue(cell(countTree, 0, 0).contains("\"250\""), countTree);
   }
 }

@@ -159,7 +159,7 @@ class FoldersTest {
   void aNewConnectionGoesIntoTheFolderOfTheSelection() throws Exception {
     var team = folder("team", false, INVENTORY);
     var app = c.app(new Workspace(List.of(SHOP, team)));
-    c.run(
+    var endTree = c.view(
         app,
         START + "press role=treeitem label=\"team\"\nframe\n" + add("New connection…")
             + """
@@ -170,8 +170,8 @@ class FoldersTest {
             frame
             key Enter
             """
-            + SETTLE + "snap end\n");
-    assertEquals(List.of("shop-prod", "team", "  inventory", "  crm"), rows(c.tree("end")));
+            + SETTLE);
+    assertEquals(List.of("shop-prod", "team", "  inventory", "  crm"), rows(endTree));
     var saved = saved();
     var folder = (Workspace.Folder) saved.entries().get(1);
     assertEquals(
@@ -185,8 +185,8 @@ class FoldersTest {
   void whatIsOpenOutlastsARestart() throws Exception {
     var team = folder("team", false, INVENTORY);
     var app = c.app(new Workspace(List.of(SHOP, team)));
-    c.run(app, START + open("team") + SETTLE + "snap opened\n");
-    assertEquals(List.of("shop-prod", "team", "  inventory"), rows(c.tree("opened")));
+    var openedTree = c.view(app, START + open("team") + SETTLE);
+    assertEquals(List.of("shop-prod", "team", "  inventory"), rows(openedTree));
     var again = c.restarted();
     c.run(
         again,
@@ -206,16 +206,16 @@ class FoldersTest {
     var team = folder("team", true, INVENTORY);
     var empty = folder("empty", true);
     var app = c.app(new Workspace(List.of(SHOP, team, empty)));
-    c.run(app, START + drag("shop-prod", into("empty"), "into") + "snap intoEnd\n");
+    var intoEndTree = c.view(app, START + drag("shop-prod", into("empty"), "into"));
     var into = c.tree("into");
     assertTrue(line(into, "label=\"shop-prod\"").contains("grabbed"), into);
     assertTrue(into.contains("#marker"), into);
-    assertEquals(List.of("team", "  inventory", "empty", "  shop-prod"), rows(c.tree("intoEnd")));
-    c.run(app, drag("empty", before("team"), "before") + "snap beforeEnd\n");
-    assertEquals(List.of("empty", "  shop-prod", "team", "  inventory"), rows(c.tree("beforeEnd")));
-    c.run(app, drag("inventory", after("shop-prod"), "after") + "snap afterEnd\n");
-    assertEquals(List.of("empty", "  shop-prod", "  inventory", "team"), rows(c.tree("afterEnd")));
-    assertTrue(line(c.tree("afterEnd"), "label=\"inventory\"").contains("selected"));
+    assertEquals(List.of("team", "  inventory", "empty", "  shop-prod"), rows(intoEndTree));
+    var beforeEndTree = c.view(app, drag("empty", before("team"), "before"));
+    assertEquals(List.of("empty", "  shop-prod", "team", "  inventory"), rows(beforeEndTree));
+    var afterEndTree = c.view(app, drag("inventory", after("shop-prod"), "after"));
+    assertEquals(List.of("empty", "  shop-prod", "  inventory", "team"), rows(afterEndTree));
+    assertTrue(line(afterEndTree, "label=\"inventory\"").contains("selected"));
     assertEquals(
         new Workspace(List.of(
             new Workspace.Folder(empty.id(), "empty", true, List.of(SHOP, INVENTORY)),
@@ -232,15 +232,13 @@ class FoldersTest {
     var team = folder("team", true);
     var app = c.app(new Workspace(List.of(SHOP, team)));
     c.ready(app, SHOP);
-    c.run(
+    var connected = c.view(
         app,
         START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE
             + "press role=treeitem label=\"customers\"\nkey Enter\nframe\n" + SETTLE
-            + menu("shop-prod", "New console") + SETTLE + "snap connected\n");
-    var connected = c.tree("connected");
+            + menu("shop-prod", "New console") + SETTLE);
     var before = rows(connected);
-    c.run(app, moveTo("shop-prod", "team") + SETTLE + "snap moved\n");
-    var moved = c.tree("moved");
+    var moved = c.view(app, moveTo("shop-prod", "team") + SETTLE);
     var expected = new java.util.ArrayList<String>(List.of("team"));
     before.stream().filter(r -> !r.equals("team")).map(r -> "  " + r).forEach(expected::add);
     assertEquals(expected, rows(moved));
@@ -270,11 +268,11 @@ class FoldersTest {
     var app = c.app(new Workspace(List.of(chain, SHOP)));
     c.run(app, START);
     app.state().selected = new Node.Folder(deepest);
-    c.run(app, "frame\n" + FILE + "snap deep\n");
-    assertTrue(line(c.tree("deep"), "label=\"New folder…\"").endsWith("disabled"));
+    var deepTree = c.view(app, "frame\n" + FILE);
+    assertTrue(line(deepTree, "label=\"New folder…\"").endsWith("disabled"));
     app.state().selected = new Node.Connection(SHOP.id());
-    c.run(app, "key Escape\nkey Escape\n" + SHOWN + FILE + "snap top\n");
-    assertFalse(line(c.tree("top"), "label=\"New folder…\"").endsWith("disabled"));
+    var topTree = c.view(app, "key Escape\nkey Escape\n" + SHOWN + FILE);
+    assertFalse(line(topTree, "label=\"New folder…\"").endsWith("disabled"));
   }
 
   static final String DELETE_CONTENTS = "press role=button label=\"Delete contents\"\nframe\n";
@@ -320,8 +318,7 @@ class FoldersTest {
     c.secrets.stored.put(SHOP.id(), PASSWORD);
     c.secrets.stored.put(INVENTORY.id(), PASSWORD);
     c.secrets.refused.add(SHOP.id()); // the first one
-    c.run(app, START + menu("prod", "Delete…") + DELETE_CONTENTS + SETTLE + "snap kept\n");
-    var kept = c.tree("kept");
+    var kept = c.view(app, START + menu("prod", "Delete…") + DELETE_CONTENTS + SETTLE);
     assertTrue(line(kept, "role=dialog").contains("label=\"Delete folder\""), kept);
     assertTrue(kept.contains("Not all connections were deleted"), kept);
     assertTrue(kept.contains("These stayed, and the folder with them: shop-prod."), kept);
@@ -360,8 +357,8 @@ class FoldersTest {
     assertTrue(
         given.contains("These stayed, and the folder with them: shop-prod, inventory."), given);
     c.secrets.gate.countDown();
-    c.run(app, SETTLE + "snap after\n");
-    assertEquals(List.of("prod", "  shop-prod", "  inventory"), rows(c.tree("after")));
+    var afterTree = c.view(app, SETTLE);
+    assertEquals(List.of("prod", "  shop-prod", "  inventory"), rows(afterTree));
     assertEquals(new Workspace(List.of(prod)), saved());
   }
 
@@ -400,15 +397,13 @@ class FoldersTest {
     var cancelled = c.tree("cancelled");
     assertTrue(line(cancelled, "role=dialog").contains("label=\"Delete folder\""), cancelled);
     assertEquals(2, app.state().profiles.size());
-    c.run(
-        app,
-        DELETE_CONTENTS + OPENED + "press #answer-rollback\nframe\n" + OPENED + SETTLE
-            + "snap second\n");
-    assertTrue(c.tree("second").contains("before prod is deleted."), c.tree("second"));
+    var secondTree =
+        c.view(app, DELETE_CONTENTS + OPENED + "press #answer-rollback\nframe\n" + OPENED + SETTLE);
+    assertTrue(secondTree.contains("before prod is deleted."), secondTree);
     assertEquals(2, app.state().profiles.size(), "nothing before the last answer");
     assertEquals(2, c.secrets.stored.size());
-    c.run(app, "press #answer-rollback\nframe\n" + OPENED + SETTLE + "snap end\n");
-    assertFalse(c.tree("end").contains("role=dialog"), c.tree("end"));
+    var endTree = c.view(app, "press #answer-rollback\nframe\n" + OPENED + SETTLE);
+    assertFalse(endTree.contains("role=dialog"), endTree);
     assertEquals(List.of(), app.state().profiles);
     assertEquals(List.of(), app.state().consoles(null));
     assertEquals(Set.of(), c.secrets.stored.keySet());

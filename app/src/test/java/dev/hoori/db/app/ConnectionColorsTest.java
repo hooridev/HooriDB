@@ -184,22 +184,26 @@ class ConnectionColorsTest {
     var shop = SHOP.withColor(Color.RED);
     var app = c.app(shop);
     c.ready(app, shop);
-    c.run(
+    String red = c.view(
         app,
-        START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE
-            + table("orders") + SETTLE + "snap red\n");
-    String red = c.tree("red");
+        START
+            + open("shop-prod")
+            + SETTLE
+            + open("shop")
+            + SETTLE
+            + open("public")
+            + SETTLE
+            + table("orders")
+            + SETTLE);
     assertTrue(line(red, "role=tab label=\"orders\"").contains("value=\"red\""), red);
     assertEquals(1, marks(row(red, "shop-prod"), "red"), red);
     // The row's mark, the title bar switcher's and the line under the tab's header.
     assertEquals(3, marks(red, "red"), red);
 
-    c.run(
+    String green = c.view(
         app,
         menu("shop-prod", "Color")
-            + "press role=menuitem label=\"Green\"\nframe\nadvance 1\nframe\n" + SETTLE
-            + "snap green\n");
-    String green = c.tree("green");
+            + "press role=menuitem label=\"Green\"\nframe\nadvance 1\nframe\n" + SETTLE);
     assertEquals("orders", tabs(green), "the tab stays");
     assertTrue(line(green, "role=tab label=\"orders\"").contains("value=\"green\""), green);
     assertEquals(3, marks(green, "green"), green);

@@ -101,9 +101,9 @@ class ConsoleEditorTest {
 
   /** What the console's editor underlines in the last frame, or null for nothing. */
   Failure.Place underlined(App<State> app) throws Exception {
-    console.c.run(app, "snap underlined\n");
-    var underline = Pattern.compile(" squiggle (\\d+)-(\\d+)")
-        .matcher(line(console.c.tree("underlined"), "#sql"));
+    var underlinedTree = app.tree().dump();
+    var underline =
+        Pattern.compile(" squiggle (\\d+)-(\\d+)").matcher(line(underlinedTree, "#sql"));
     return underline.find()
         ? new Failure.Place(
             Integer.parseInt(underline.group(1)), Integer.parseInt(underline.group(2)))
@@ -150,28 +150,27 @@ class ConsoleEditorTest {
     var app = console.console(SHOP);
     var text = COUNT + ";\n" + WRONG + ";";
     int at = text.indexOf(WRONG) + WRONG.indexOf("WHERE id");
-    console.c.run(app, type(text) + RUN_ALL + "snap failed\n");
-    String failed = console.c.tree("failed");
+    String failed = console.c.view(app, type(text) + RUN_ALL);
     assertEquals(new Failure.Place(at, at + 5), underlined(app));
     assertEquals(String.valueOf(at), caret(failed), line(failed, "#sql"));
     assertTrue(line(failed, "#sql").contains("squiggle " + at + "-" + (at + 5)), failed);
     assertTrue(failed.contains("\"syntax error at or near \\\"WHERE\\\"\""), failed);
     assertTrue(line(failed, "#end-3").contains("syntax error at or near"), failed);
     // Typing before it moves the underline and keeps its inline message.
-    console.c.run(app, "type \" \"\nframe\nsnap typed\n");
+    var typedTree = console.c.view(app, "type \" \"\nframe\n");
     assertEquals(new Failure.Place(at + 1, at + 6), underlined(app));
-    assertTrue(line(console.c.tree("typed"), "#end-3").contains("syntax error at or near"));
+    assertTrue(line(typedTree, "#end-3").contains("syntax error at or near"));
     // Inserting a line above moves the underline and its inline message down a line.
-    console.c.run(app, "key Home control\nkey Enter\nframe\nsnap shifted\n");
+    var shiftedTree = console.c.view(app, "key Home control\nkey Enter\nframe\n");
     assertEquals(new Failure.Place(at + 2, at + 7), underlined(app));
-    assertTrue(line(console.c.tree("shifted"), "#end-4").contains("syntax error at or near"));
+    assertTrue(line(shiftedTree, "#end-4").contains("syntax error at or near"));
     // Editing the underlined text itself drops the underline and inline message.
     console.c.run(app, "key Z control\nframe\n");
     console.tab(app).editor.select(at + 2, at + 2);
     app.invalidate();
-    console.c.run(app, "frame\ntype \"X\"\nframe\nsnap edited\n");
+    var editedTree = console.c.view(app, "frame\ntype \"X\"\nframe\n");
     assertNull(underlined(app));
-    assertFalse(console.c.tree("edited").contains("#end-"), console.c.tree("edited"));
+    assertFalse(editedTree.contains("#end-"), editedTree);
     // Undoing back to the sent text restores the underline; while a new run runs, it is gone.
     console.c.run(app, "key Z control\nframe\nkey Z control\nframe\n");
     assertEquals(new Failure.Place(at, at + 5), underlined(app));
@@ -212,13 +211,12 @@ class ConsoleEditorTest {
     var held = servers.hold(key);
     console.c.run(app, type("\n" + WRONG + ";") + "key Enter control\nframe\nframe\n");
     CatalogRig.eventually(() -> servers.calls.contains(key));
-    console.c.run(app, "key N control\nframe\nadvance 1\nframe\nsnap other\n");
-    var other = console.c.tree("other");
+    var other = console.c.view(app, "key N control\nframe\nadvance 1\nframe\n");
     held.countDown();
-    console.c.run(app, SETTLE + "key PageUp control\nframe\nadvance 1\nframe\nsnap shown\n");
+    var shownTree = console.c.view(app, SETTLE + "key PageUp control\nframe\nadvance 1\nframe\n");
     assertEquals(2, app.state().consoles(null).size(), other);
     assertEquals(new Failure.Place(at, at + 5), underlined(app));
-    var shown = console.c.tree("shown");
+    var shown = shownTree;
     assertEquals(String.valueOf(at), caret(shown), line(shown, "#sql"));
   }
 
@@ -266,11 +264,8 @@ class ConsoleEditorTest {
     // The second comma of the last line: MariaDB's text begins after it.
     int at = text.indexOf(",, 'b'") + 1;
     // Selected from the start of the second line to the end.
-    console.c.run(
-        app,
-        type(text) + "key Home control\nkey ArrowDown\nkey End control shift\nframe\n" + RUN
-            + "snap failed\n");
-    String failed = console.c.tree("failed");
+    String failed = console.c.view(
+        app, type(text) + "key Home control\nkey ArrowDown\nkey End control shift\nframe\n" + RUN);
     assertEquals(new Failure.Place(at, at + 1), underlined(app));
     assertEquals(String.valueOf(at), caret(failed), line(failed, "#sql"));
   }
@@ -313,15 +308,15 @@ class ConsoleEditorTest {
   void afterAnAliasAndADotTheColumnsOfItsTableAlsoWhereItsFromComesLater() throws Exception {
     var app = console.console(SHOP);
     // The caret right after "SELECT " of the statement.
-    console.c.run(
+    var columnsTree = console.c.view(
         app,
         TREE + type("SELECT  FROM orders o") + "key Home\n" + "key ArrowRight\n".repeat(7)
-            + "type \"o.\"\n" + COMPLETE + "snap columns\n");
-    var columns = options(console.c.tree("columns"));
+            + "type \"o.\"\n" + COMPLETE);
+    var columns = options(columnsTree);
     assertEquals(List.of("customer_id", "id", "placed_at", "total"), columns);
     // Typed on: those that start with it.
-    console.c.run(app, "type \"t\"\nframe\nsnap typed\n");
-    assertEquals(List.of("total", "customer_id", "placed_at"), options(console.c.tree("typed")));
+    var typedTree = console.c.view(app, "type \"t\"\nframe\n");
+    assertEquals(List.of("total", "customer_id", "placed_at"), options(typedTree));
     console.c.run(app, "key Enter\nframe\n");
     assertEquals("SELECT o.total FROM orders o", console.tab(app).text);
   }
@@ -329,8 +324,8 @@ class ConsoleEditorTest {
   @Test
   void afterASchemaAndADotItsTablesAndViews() throws Exception {
     var app = console.console(SHOP);
-    console.c.run(app, TREE + type("SELECT * FROM public.") + COMPLETE + "snap tables\n");
-    assertEquals(List.of("customers", "order_totals", "orders"), options(console.c.tree("tables")));
+    var tablesTree = console.c.view(app, TREE + type("SELECT * FROM public.") + COMPLETE);
+    assertEquals(List.of("customers", "order_totals", "orders"), options(tablesTree));
   }
 
   /** A dot typed after a schema or an alias opens the list at once; one after a number does not. */
@@ -356,35 +351,34 @@ class ConsoleEditorTest {
     var app = console.console(SHOP);
     var tables = "all tables " + PG + "/shop";
     var held = servers.hold(tables);
-    console.c.run(
+    var unreadTree = console.c.view(
         app,
         open("shop-prod") + SETTLE + type("SELECT * FROM o") + "type \"r\"\n"
-            + "frame\nadvance 1\nframe\nsnap unread\n");
+            + "frame\nadvance 1\nframe\n");
     // Nothing of shop is read yet: the list stays open on its loading row while it is read.
-    var unread = console.c.tree("unread");
+    var unread = unreadTree;
     assertEquals(List.of(), options(unread));
     assertTrue(unread.contains("#completions") && unread.contains("#loading"), unread);
     held.countDown();
     // What the read brought shows without another keystroke.
-    console.c.run(app, SETTLE + "frame\nsnap arrived\n");
-    var arrived = console.c.tree("arrived");
+    var arrived = console.c.view(app, SETTLE + "frame\n");
     assertEquals(List.of("order_totals", "orders"), options(arrived).subList(0, 2));
     assertFalse(arrived.contains("#loading"), arrived);
-    console.c.run(app, "type \"d\"\nframe\nadvance 1\nframe\nsnap read\n");
-    assertEquals(List.of("order_totals", "orders"), options(console.c.tree("read")));
+    var readTree = console.c.view(app, "type \"d\"\nframe\nadvance 1\nframe\n");
+    assertEquals(List.of("order_totals", "orders"), options(readTree));
     assertEquals(
         1, servers.calls.stream().filter(tables::equals).count(), servers.calls.toString());
     // On the tree's connection, not on the console's, which is not even open.
     assertEquals(
         1, servers.calls.stream().filter(("open " + PG + "/shop")::equals).count());
     // The columns of a table of the statement, as soon as it is one.
-    console.c.run(
+    var columnsTree = console.c.view(
         app,
         "key Escape\ntype \"ers o WHERE \"\n" + COMPLETE + SETTLE
-            + "type \"t\"\ntype \"o\"\nframe\n" + "advance 1\nframe\nsnap columns\n");
+            + "type \"t\"\ntype \"o\"\nframe\n" + "advance 1\nframe\n");
     assertTrue(
         servers.calls.contains("columns " + PG + "/shop.public.orders"), servers.calls.toString());
-    assertEquals("total", options(console.c.tree("columns")).getFirst());
+    assertEquals("total", options(columnsTree).getFirst());
   }
 
   @Test
@@ -392,11 +386,8 @@ class ConsoleEditorTest {
     var app = console.console(SHOP);
     servers.fail(
         "all tables " + PG + "/shop", FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
-    console.c.run(
-        app,
-        open("shop-prod") + SETTLE + type("SELECT o") + "type \"r\"\n" + SETTLE
-            + "frame\nsnap failed\n");
-    var failed = console.c.tree("failed");
+    var failed = console.c.view(
+        app, open("shop-prod") + SETTLE + type("SELECT o") + "type \"r\"\n" + SETTLE + "frame\n");
     assertTrue(options(failed).contains("ORDER"), failed);
     assertFalse(failed.contains("#loading"), failed);
   }
@@ -411,10 +402,10 @@ class ConsoleEditorTest {
         TREE + type("SELECT * FROM orders JOIN o") + "type \"r\"\nframe\nadvance 1\nframe\n"
             + SETTLE + SETTLE + "snap settled\n");
     long asked = servers.calls.stream().filter(keys::equals).count();
-    console.c.run(app, SETTLE + SETTLE + SETTLE + "snap later\n");
+    var laterTree = console.c.view(app, SETTLE + SETTLE + SETTLE);
     assertEquals(
         asked, servers.calls.stream().filter(keys::equals).count(), servers.calls.toString());
-    var later = console.c.tree("later");
+    var later = laterTree;
     assertTrue(options(later).contains("orders"), later);
     assertFalse(later.contains("#loading"), later);
   }
@@ -422,11 +413,10 @@ class ConsoleEditorTest {
   @Test
   void theHighlightedTableShowsItsDocumentationBesideTheList() throws Exception {
     var app = console.console(SHOP);
-    console.c.run(
+    var orders = console.c.view(
         app,
         TREE + type("SELECT * FROM or") + "type \"d\"\nframe\nadvance 1\nframe\n"
-            + "key ArrowDown\nframe\n" + DOCUMENTED + "snap orders\n");
-    var orders = console.c.tree("orders");
+            + "key ArrowDown\nframe\n" + DOCUMENTED);
     assertEquals(List.of("order_totals", "orders"), options(orders));
     assertTrue(orders.contains("#documentation"), orders);
     assertTrue(orders.contains("Table public.orders"), orders);
@@ -438,14 +428,14 @@ class ConsoleEditorTest {
       throws Exception {
     var app = console.console(SHOP);
     // The table at first, which reads its columns, and once they are, its columns.
-    console.c.run(
+    var readTree = console.c.view(
         app,
         TREE + type("SELECT * FROM cu") + "type \"s\"\n" + "frame\nadvance 1\nframe\n" + DOCUMENTED
-            + DOCUMENTED + "snap read\n");
+            + DOCUMENTED);
     assertTrue(
         servers.calls.contains("columns " + PG + "/shop.public.customers"),
         servers.calls.toString());
-    var read = console.c.tree("read");
+    var read = readTree;
     assertTrue(read.contains("email character varying(255)"), read);
   }
 
@@ -456,11 +446,9 @@ class ConsoleEditorTest {
   void aColumnOfTwoTablesIsListedForEachWithItsTable() throws Exception {
     var app = console.console(SHOP);
     var sql = "SELECT i FROM orders o JOIN customers c";
-    console.c.run(
+    var repeated = console.c.view(
         app,
-        TREE + type(sql) + "key Home\n" + "key ArrowRight\n".repeat(8) + "type \"d\"\n" + READ
-            + "snap repeated\n");
-    var repeated = console.c.tree("repeated");
+        TREE + type(sql) + "key Home\n" + "key ArrowRight\n".repeat(8) + "type \"d\"\n" + READ);
     assertEquals(List.of("id", "id"), options(repeated).subList(0, 2));
     var list = repeated.substring(repeated.indexOf("#completions"));
     // The alias names the table, and the documentation follows the highlight.
@@ -495,11 +483,9 @@ class ConsoleEditorTest {
   void anAliasThatIsAnotherTablesNameNamesEachColumnByItsTable() throws Exception {
     var app = console.console(SHOP);
     var sql = "SELECT i FROM customers orders UNION ALL SELECT id FROM orders";
-    console.c.run(
+    var named = console.c.view(
         app,
-        TREE + type(sql) + "key Home\n" + "key ArrowRight\n".repeat(8) + "type \"d\"\n" + READ
-            + "snap named\n");
-    var named = console.c.tree("named");
+        TREE + type(sql) + "key Home\n" + "key ArrowRight\n".repeat(8) + "type \"d\"\n" + READ);
     assertEquals(List.of("id", "id"), options(named).subList(0, 2));
     var list = named.substring(named.indexOf("#completions"));
     assertTrue(list.contains("text \"orders\"") && list.contains("text \"customers\""), list);
@@ -509,17 +495,14 @@ class ConsoleEditorTest {
   void aColumnOfATableJoinedToItselfIsListedForEachAlias() throws Exception {
     var app = console.console(SHOP);
     var sql = "SELECT i FROM orders parent JOIN orders child";
-    console.c.run(
+    var self = console.c.view(
         app,
-        TREE + type(sql) + "key Home\n" + "key ArrowRight\n".repeat(8) + "type \"d\"\n" + READ
-            + "snap self\n");
-    var self = console.c.tree("self");
+        TREE + type(sql) + "key Home\n" + "key ArrowRight\n".repeat(8) + "type \"d\"\n" + READ);
     assertEquals(List.of("id", "id"), options(self).subList(0, 2));
     var list = self.substring(self.indexOf("#completions"));
     assertTrue(list.contains("text \"parent\"") && list.contains("text \"child\""), list);
     // Two entries, so the documentation of the second is asked for anew.
-    console.c.run(app, "key ArrowDown\nframe\n" + DOCUMENTED + "snap child\n");
-    var child = console.c.tree("child");
+    var child = console.c.view(app, "key ArrowDown\nframe\n" + DOCUMENTED);
     assertTrue(
         child.contains("option-1 role=option label=\"id\"") && child.contains("selected"), child);
     assertTrue(child.contains("In table public.orders"), child);
@@ -529,8 +512,8 @@ class ConsoleEditorTest {
   void aColumnOfTwoTablesGoesInBareWhereSqlTakesNoTableBeforeIt() throws Exception {
     var app = console.console(SHOP);
     var using = "SELECT * FROM orders o JOIN customers c USING (";
-    console.c.run(app, TREE + type(using + "i") + "type \"d\"\n" + READ + "snap using\n");
-    assertEquals(List.of("id", "id"), options(console.c.tree("using")).subList(0, 2));
+    var usingTree = console.c.view(app, TREE + type(using + "i") + "type \"d\"\n" + READ);
+    assertEquals(List.of("id", "id"), options(usingTree).subList(0, 2));
     console.c.run(app, "key ArrowDown\nframe\nkey Enter\nframe\n");
     assertEquals(using + "id", console.tab(app).text);
     // The target of SET, though its value may name a table.
@@ -655,11 +638,11 @@ class ConsoleEditorTest {
               total: numeric(12,2)
         """);
     var app = console.console(AUDITED);
-    console.c.run(
+    var columnsTree = console.c.view(
         app,
         open("audited") + SETTLE + type("SELECT  FROM orders o") + "key Home\n"
-            + "key ArrowRight\n".repeat(7) + "type \"o.\"\n" + READ + "snap columns\n");
-    assertEquals(List.of("id", "total"), options(console.c.tree("columns")));
+            + "key ArrowRight\n".repeat(7) + "type \"o.\"\n" + READ);
+    assertEquals(List.of("id", "total"), options(columnsTree));
     console.c.run(app, """
             key Escape
             key A control
@@ -675,16 +658,14 @@ class ConsoleEditorTest {
     assertEquals(List.of("audit.events"), options(console.c.tree("events")));
     assertEquals("SELECT * FROM audit.events", console.tab(app).text);
     // The name of two tables: the one the server finds says its schema.
-    console.c.run(app, """
+    var orders = console.c.view(app, """
         key A control
         type "SELECT * FROM o"
         type "r"
         frame
         advance 1
         frame
-        snap orders
         """);
-    var orders = console.c.tree("orders");
     assertEquals(List.of("orders", "audit.orders"), options(orders).subList(0, 2));
     var list = orders.substring(orders.indexOf("#completions"));
     assertTrue(list.contains("text \"public\""), list);
@@ -703,11 +684,8 @@ class ConsoleEditorTest {
               total: numeric
         """);
     var app = console.console(AUDITED);
-    console.c.run(
-        app,
-        open("audited") + SETTLE + type("SELECT * FROM o") + "type \"r\"\n" + READ
-            + "snap shadowed\n");
-    var shadowed = console.c.tree("shadowed");
+    var shadowed = console.c.view(
+        app, open("audited") + SETTLE + type("SELECT * FROM o") + "type \"r\"\n" + READ);
     assertEquals(List.of("orders", "public.orders"), options(shadowed).subList(0, 2));
     // The bare name is the table the server takes for it, which its detail names.
     var list = shadowed.substring(shadowed.indexOf("#completions"));
@@ -743,15 +721,13 @@ class ConsoleEditorTest {
             + open("public")
             + SETTLE);
     var held = servers.hold("all tables " + PATHS + "/shop");
-    console.c.run(
-        app, type("SELECT * FROM o") + "type \"r\"\nframe\nadvance 1\nframe\nsnap unread\n");
-    var unread = console.c.tree("unread");
+    var unread =
+        console.c.view(app, type("SELECT * FROM o") + "type \"r\"\nframe\nadvance 1\nframe\n");
     assertEquals(List.of("orders", "audit.orders"), options(unread).subList(0, 2));
     var list = unread.substring(unread.indexOf("#completions"));
     assertFalse(list.contains("text \"public\""), list);
     held.countDown();
-    console.c.run(app, SETTLE + "frame\nsnap read\n");
-    var read = console.c.tree("read");
+    var read = console.c.view(app, SETTLE + "frame\n");
     assertTrue(read.substring(read.indexOf("#completions")).contains("text \"shop_app\""), read);
   }
 
@@ -786,8 +762,7 @@ class ConsoleEditorTest {
             + "key ArrowDown\nframe\nkey ArrowUp\nframe\nadvance 1\nframe\n");
     held.countDown();
     // shop_app has no orders: the bare name is public's, documented without reopening the list.
-    console.c.run(app, SETTLE + DOCUMENTED + "snap read\n");
-    var read = console.c.tree("read");
+    var read = console.c.view(app, SETTLE + DOCUMENTED);
     assertEquals(List.of("orders", "zorro"), options(read));
     assertTrue(read.contains("Table public.orders"), read);
   }
@@ -804,9 +779,9 @@ class ConsoleEditorTest {
         app, open("orders") + type("SELECT * FROM orders o WHERE ") + COMPLETE + "frame\n");
     CatalogRig.eventually(() -> servers.calls.contains(key));
     held.countDown();
-    console.c.run(app, SETTLE + COMPLETE + "snap read\n");
+    var readTree = console.c.view(app, SETTLE + COMPLETE);
     assertEquals(1, servers.calls.stream().filter(key::equals).count(), servers.calls.toString());
-    assertTrue(options(console.c.tree("read")).contains("total"), console.c.tree("read"));
+    assertTrue(options(readTree).contains("total"), readTree);
   }
 
   @Test
@@ -821,8 +796,8 @@ class ConsoleEditorTest {
     console.c.run(app, "key Escape\n" + open("customers"));
     CatalogRig.eventually(() -> servers.interrupted.contains(key));
     held.countDown();
-    console.c.run(app, SETTLE + "snap tree\n");
-    assertTrue(console.c.tree("tree").contains("role=treeitem label=\"email\""));
+    var treeTree = console.c.view(app, SETTLE);
+    assertTrue(treeTree.contains("role=treeitem label=\"email\""));
     assertFalse(servers.overlapped, "two calls ran at once on one connection");
   }
 
@@ -832,10 +807,10 @@ class ConsoleEditorTest {
     console.c.run(app, TREE + type("SELECT * FROM or") + "type \"d\"\nframe\nadvance 1\nframe\n");
     var suggestions = console.tab(app).help.suggestions;
     int made = suggestions.made;
-    console.c.run(
-        app, "key ArrowDown\nframe\nkey ArrowDown\nframe\nkey ArrowUp\nframe\nsnap moved\n");
+    var movedTree =
+        console.c.view(app, "key ArrowDown\nframe\nkey ArrowDown\nframe\nkey ArrowUp\nframe\n");
     assertEquals(made, suggestions.made);
-    assertEquals(List.of("order_totals", "orders"), options(console.c.tree("moved")));
+    assertEquals(List.of("order_totals", "orders"), options(movedTree));
     console.c.run(app, "type \"e\"\nframe\n");
     assertEquals(made + 1, suggestions.made);
   }
@@ -843,15 +818,14 @@ class ConsoleEditorTest {
   @Test
   void aMariadbConsoleCompletesTheTablesOfADatabaseAndTheColumnsOfAnAlias() throws Exception {
     var app = console.console(INVENTORY);
-    console.c.run(
-        app,
-        open("inventory") + SETTLE + type("SELECT * FROM inventory.") + READ + "snap tables\n");
-    assertEquals(List.of("items", "low_stock", "stock"), options(console.c.tree("tables")));
-    console.c.run(
+    var tablesTree =
+        console.c.view(app, open("inventory") + SETTLE + type("SELECT * FROM inventory.") + READ);
+    assertEquals(List.of("items", "low_stock", "stock"), options(tablesTree));
+    var columnsTree = console.c.view(
         app,
         "key Escape\nkey A control\ntype \"SELECT i. FROM inventory.items i\"\nkey Home\n"
-            + "key ArrowRight\n".repeat(9) + READ + "snap columns\n");
-    assertEquals(List.of("id", "name", "sku"), options(console.c.tree("columns")));
+            + "key ArrowRight\n".repeat(9) + READ);
+    assertEquals(List.of("id", "name", "sku"), options(columnsTree));
   }
 
   @Test
@@ -1049,11 +1023,8 @@ class ConsoleEditorTest {
 
     // Hover over table name `orders`: shows kind, schema and columns with types.
     String ordersPt = pointAt(app, sql.indexOf("orders") + 2);
-    console.c.run(
-        app,
-        "move " + ordersPt
-            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap table-doc\n");
-    String tableDoc = console.c.tree("table-doc");
+    String tableDoc = console.c.view(
+        app, "move " + ordersPt + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertTrue(tableDoc.contains("#documentation"), tableDoc);
     assertTrue(tableDoc.contains("Table public.orders"), tableDoc);
     assertTrue(tableDoc.contains("id bigint"), tableDoc);
@@ -1061,11 +1032,10 @@ class ConsoleEditorTest {
 
     // Move away and hover over qualified column `o.total`: shows type and table.
     String totalPt = pointAt(app, sql.indexOf("total") + 2);
-    console.c.run(
+    String colDoc = console.c.view(
         app,
         "leave\nframe\nadvance 1\nframe\nframe\nadvance 1\nframe\nmove " + totalPt
-            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap col-doc\n");
-    String colDoc = console.c.tree("col-doc");
+            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertTrue(colDoc.contains("#documentation"), colDoc);
     assertTrue(colDoc.contains("Column total numeric(12,2)"), colDoc);
     assertTrue(colDoc.contains("In table public.orders"), colDoc);
@@ -1073,9 +1043,8 @@ class ConsoleEditorTest {
     // Ctrl+Q on unqualified column `customer_id` shows its documentation too.
     console.tab(app).editor.select(sql.indexOf("customer_id") + 2, sql.indexOf("customer_id") + 2);
     app.invalidate();
-    console.c.run(
-        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap key-doc\n");
-    String keyDoc = console.c.tree("key-doc");
+    String keyDoc =
+        console.c.view(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertTrue(keyDoc.contains("#documentation"), keyDoc);
     assertTrue(keyDoc.contains("Column customer_id integer"), keyDoc);
     assertTrue(keyDoc.contains("In table public.orders"), keyDoc);
@@ -1085,11 +1054,8 @@ class ConsoleEditorTest {
     var customersSql = "SELECT * FROM customers";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(customersSql) + "frame\n");
     String custPt = pointAt(app, customersSql.indexOf("customers") + 2);
-    console.c.run(
-        app,
-        "move " + custPt
-            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap cust-first\n");
-    String custFirst = console.c.tree("cust-first");
+    String custFirst = console.c.view(
+        app, "move " + custPt + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertTrue(custFirst.contains("Table public.customers"), custFirst);
     assertTrue(custFirst.contains("email character varying(255)"), custFirst);
     assertTrue(
@@ -1108,8 +1074,7 @@ class ConsoleEditorTest {
     console.c.run(app, open("shop-prod") + SETTLE + type(sql) + "frame\n");
     String at = pointAt(app, sql.indexOf("orders") + 2);
     String hover = "move " + at + "\nframe\nadvance 1\nframe\nadvance 1\nframe\n";
-    console.c.run(app, hover + "await\nframe\nadvance 1\nframe\nsnap first\n");
-    String first = console.c.tree("first");
+    String first = console.c.view(app, hover + "await\nframe\nadvance 1\nframe\n");
     assertTrue(first.contains("Table public.orders"), first);
     assertTrue(first.contains("id bigint"), first);
   }
@@ -1124,9 +1089,7 @@ class ConsoleEditorTest {
         FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
     console.tab(app).editor.select(sql.indexOf("email") + 2, sql.indexOf("email") + 2);
     app.invalidate();
-    console.c.run(
-        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap email-doc\n");
-    var doc = console.c.tree("email-doc");
+    var doc = console.c.view(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertTrue(doc.contains("Column email character varying(255)"), doc);
     assertTrue(doc.contains("In table public.customers"), doc);
   }
@@ -1177,8 +1140,7 @@ class ConsoleEditorTest {
             + "frame\n");
     console.tab(app).editor.select(at, at);
     app.invalidate();
-    console.c.run(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap doc\n");
-    return console.c.tree("doc");
+    return console.c.view(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n");
   }
 
   @Test
@@ -1220,10 +1182,8 @@ class ConsoleEditorTest {
     var sql = "SELECT * FROM tracking.events";
     console.c.run(app, type(sql) + "frame\n");
     String at = pointAt(app, sql.indexOf("events") + 2);
-    console.c.run(
-        app,
-        "move " + at + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap doc\n");
-    String doc = console.c.tree("doc");
+    String doc = console.c.view(
+        app, "move " + at + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertTrue(doc.contains("Table tracking.events"), doc);
     assertTrue(doc.contains("kind text"), doc);
   }
@@ -1247,9 +1207,9 @@ class ConsoleEditorTest {
     String at = pointAt(app, sql.indexOf("events") + 2);
     String hover = "move " + at + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\n";
     String away = "leave\nframe\nadvance 1\nframe\nframe\nadvance 1\nframe\n";
-    console.c.run(app, hover + SETTLE + away + hover + "snap doc\n");
+    var docTree = console.c.view(app, hover + SETTLE + away + hover);
     assertEquals(2, servers.calls.stream().filter(key::equals).count(), servers.calls.toString());
-    String doc = console.c.tree("doc");
+    String doc = docTree;
     assertTrue(doc.contains("kind text"), doc);
   }
 
@@ -1272,16 +1232,14 @@ class ConsoleEditorTest {
   @Test
   void aLookupInFlightAsTheDatabaseSwitchesShowsNoPopover() throws Exception {
     var app = whileLookingUp("SELECT * FROM customers", "customers", "Q");
-    console.c.run(app, "await\nframe\nadvance 1\nframe\nsnap switched\n");
-    String switched = console.c.tree("switched");
+    String switched = console.c.view(app, "await\nframe\nadvance 1\nframe\n");
     assertFalse(switched.contains("#documentation"), switched);
   }
 
   @Test
   void aLookupInFlightAsTheDatabaseSwitchesOpensNoTab() throws Exception {
     var app = whileLookingUp("SELECT email FROM customers", "email", "B");
-    console.c.run(app, "await\nframe\n" + SETTLE + "snap switched\n");
-    String switched = console.c.tree("switched");
+    String switched = console.c.view(app, "await\nframe\n" + SETTLE);
     assertFalse(switched.contains("role=tab label=\"customers\""), switched);
   }
 
@@ -1315,8 +1273,7 @@ class ConsoleEditorTest {
     int ordersAt = sql.indexOf("orders") + 2;
     console.tab(app).editor.select(ordersAt, ordersAt);
     app.invalidate();
-    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap orders-tab\n");
-    String ordersTab = console.c.tree("orders-tab");
+    String ordersTab = console.c.view(app, "frame\nkey B control\nframe\n" + SETTLE);
     assertTrue(line(ordersTab, "role=tab label=\"orders\"").contains("selected"), ordersTab);
 
     // Switch back to the console; Ctrl+B on column `o.total` opens its table (`orders`).
@@ -1326,18 +1283,15 @@ class ConsoleEditorTest {
     int totalAt = sql.indexOf("total") + 2;
     console.tab(app).editor.select(totalAt, totalAt);
     app.invalidate();
-    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap col-tab\n");
-    assertTrue(
-        line(console.c.tree("col-tab"), "role=tab label=\"orders\"").contains("selected"),
-        console.c.tree("col-tab"));
+    var colTab = console.c.view(app, "frame\nkey B control\nframe\n" + SETTLE);
+    assertTrue(line(colTab, "role=tab label=\"orders\"").contains("selected"), colTab);
 
     // Switch back to the console; Ctrl+hover marks `customers` navigable, Ctrl+click opens it.
     console.c.run(app, "press role=tab label=\"shop-prod: shop\"\nframe\nadvance 1\nframe\n");
     String customersPt = pointAt(app, sql.indexOf("customers") + 2);
     console.c.run(app, "move " + customersPt + " control\nframe\nadvance 1\nframe\nawait\nframe\n");
     assertEquals(Cursor.POINTER, app.cursor());
-    console.c.run(app, "press " + customersPt + " control\nframe\n" + SETTLE + "snap click-tab\n");
-    String clickTab = console.c.tree("click-tab");
+    String clickTab = console.c.view(app, "press " + customersPt + " control\nframe\n" + SETTLE);
     assertTrue(line(clickTab, "role=tab label=\"customers\"").contains("selected"), clickTab);
   }
 
@@ -1350,8 +1304,7 @@ class ConsoleEditorTest {
     int at = sql.indexOf("total") + 2;
     console.tab(app).editor.select(at, at);
     app.invalidate();
-    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap call-goto\n");
-    var tree = console.c.tree("call-goto");
+    var tree = console.c.view(app, "frame\nkey B control\nframe\n" + SETTLE);
     assertFalse(tree.contains("role=tab label=\"orders\""), tree);
     // An inner table behind an outer derived table's alias still opens.
     var inner = "SELECT * FROM (SELECT 1 AS id) o WHERE EXISTS (SELECT o.total FROM orders o)";
@@ -1359,8 +1312,7 @@ class ConsoleEditorTest {
     int total = inner.indexOf("total") + 2;
     console.tab(app).editor.select(total, total);
     app.invalidate();
-    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap inner-goto\n");
-    var opened = console.c.tree("inner-goto");
+    var opened = console.c.view(app, "frame\nkey B control\nframe\n" + SETTLE);
     assertTrue(line(opened, "role=tab label=\"orders\"").contains("selected"), opened);
   }
 
@@ -1399,19 +1351,15 @@ class ConsoleEditorTest {
     int custAt = sql.indexOf("customer_id") + 2;
     console.tab(app).editor.select(custAt, custAt);
     app.invalidate();
-    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap fk-one\n");
-    assertTrue(
-        line(console.c.tree("fk-one"), "role=tab label=\"customers\"").contains("selected"),
-        console.c.tree("fk-one"));
+    var fkOne = console.c.view(app, "frame\nkey B control\nframe\n" + SETTLE);
+    assertTrue(line(fkOne, "role=tab label=\"customers\"").contains("selected"), fkOne);
 
     // Column in a single composite cross-schema FK (`o.region_a` -> `billing.regions`): Ctrl+click
     // opens `regions`.
     console.c.run(app, "press role=tab label=\"shop-prod: shop\"\nframe\nadvance 1\nframe\n");
     String regionPt = pointAt(app, sql.indexOf("region_a") + 2);
-    console.c.run(app, "press " + regionPt + " control\nframe\n" + SETTLE + "snap fk-composite\n");
-    assertTrue(
-        line(console.c.tree("fk-composite"), "role=tab label=\"regions\"").contains("selected"),
-        console.c.tree("fk-composite"));
+    var fkComposite = console.c.view(app, "press " + regionPt + " control\nframe\n" + SETTLE);
+    assertTrue(line(fkComposite, "role=tab label=\"regions\"").contains("selected"), fkComposite);
 
     // Column in TWO outgoing FKs (`o.dual_id`): Ctrl+B opens its own table (`orders`).
     console.c.run(
@@ -1420,10 +1368,8 @@ class ConsoleEditorTest {
     int dualAt = sql.indexOf("dual_id") + 2;
     console.tab(app).editor.select(dualAt, dualAt);
     app.invalidate();
-    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap fk-multi\n");
-    assertTrue(
-        line(console.c.tree("fk-multi"), "role=tab label=\"orders\"").contains("selected"),
-        console.c.tree("fk-multi"));
+    var fkMulti = console.c.view(app, "frame\nkey B control\nframe\n" + SETTLE);
+    assertTrue(line(fkMulti, "role=tab label=\"orders\"").contains("selected"), fkMulti);
 
     // Column with NO outgoing FK (only incoming: `o.id`, and plain: `o.total`): opens `orders`.
     console.c.run(
@@ -1432,10 +1378,9 @@ class ConsoleEditorTest {
     int idAt = sql.indexOf("o.id") + 3;
     console.tab(app).editor.select(idAt, idAt);
     app.invalidate();
-    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap fk-incoming-only\n");
+    var fkIncomingOnly = console.c.view(app, "frame\nkey B control\nframe\n" + SETTLE);
     assertTrue(
-        line(console.c.tree("fk-incoming-only"), "role=tab label=\"orders\"").contains("selected"),
-        console.c.tree("fk-incoming-only"));
+        line(fkIncomingOnly, "role=tab label=\"orders\"").contains("selected"), fkIncomingOnly);
   }
 
   @Test
@@ -1443,8 +1388,7 @@ class ConsoleEditorTest {
     servers.statement(ConsoleRig.PAY, List.of(new Result.Count(3)));
     var app = console.console(SHOP);
     var text = COUNT + ";\n" + WRONG + ";\n" + ConsoleRig.PAY + ";";
-    console.c.run(app, type(text) + "frame\nsnap before\n");
-    String before = console.c.tree("before");
+    String before = console.c.view(app, type(text) + "frame\n");
     assertTrue(gutterLine(before, 0).contains("role=button label=\"Run statement\""), before);
     assertTrue(gutterLine(before, 1).contains("role=button label=\"Run statement\""), before);
     assertTrue(gutterLine(before, 4).contains("role=button label=\"Run statement\""), before);
@@ -1455,8 +1399,7 @@ class ConsoleEditorTest {
     assertEquals(builtBefore, console.tab(app).help.markersBuilt);
 
     // Run statement 1 and statement 2 with Run all: line 0 succeeds, line 1 fails, line 4 unrun.
-    console.c.run(app, RUN_ALL + "snap ran\n");
-    String ran = console.c.tree("ran");
+    String ran = console.c.view(app, RUN_ALL);
     assertTrue(
         gutterLine(ran, 0).contains("role=button label=\"Ran in 4.0 ms · 1 row\""),
         gutterLine(ran, 0));
@@ -1467,16 +1410,13 @@ class ConsoleEditorTest {
         gutterLine(ran, 4).contains("role=button label=\"Run statement\""), gutterLine(ran, 4));
 
     // Pressing line 4's unique "Run statement" marker runs the UPDATE statement alone.
-    console.c.run(
-        app, "press role=button label=\"Run statement\"\nframe\n" + SETTLE + "snap pay\n");
-    String pay = console.c.tree("pay");
+    String pay = console.c.view(app, "press role=button label=\"Run statement\"\nframe\n" + SETTLE);
     assertTrue(
         gutterLine(pay, 4).contains("role=button label=\"Ran in 4.0 ms · 3 rows changed\""),
         gutterLine(pay, 4));
 
     // Inserting a line at the top moves every marker down by one line.
-    console.c.run(app, "press #sql\nkey Home control\nkey Enter\nframe\nsnap moved\n");
-    String moved = console.c.tree("moved");
+    String moved = console.c.view(app, "press #sql\nkey Home control\nkey Enter\nframe\n");
     assertTrue(
         gutterLine(moved, 1).contains("role=button label=\"Ran in 4.0 ms · 1 row\""),
         gutterLine(moved, 1));
@@ -1499,8 +1439,7 @@ class ConsoleEditorTest {
     int countEnd = console.tab(app).text.indexOf(COUNT) + COUNT.length();
     console.tab(app).editor.select(countEnd, countEnd);
     app.invalidate();
-    console.c.run(app, "frame\ntype \" o\"\nframe\nsnap edited-stmt\n");
-    String editedStmt = console.c.tree("edited-stmt");
+    String editedStmt = console.c.view(app, "frame\ntype \" o\"\nframe\n");
     assertTrue(
         gutterLine(editedStmt, 1).contains("role=button label=\"Run statement\""),
         gutterLine(editedStmt, 1));
@@ -1519,11 +1458,8 @@ class ConsoleEditorTest {
     // Hover over table `orders`: lists References (with rules + composite cross-schema) and
     // Referenced by.
     String ordersPt = pointAt(app, sql.indexOf("orders") + 2);
-    console.c.run(
-        app,
-        "move " + ordersPt
-            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap foreign-keys-doc\n");
-    String tableDoc = console.c.tree("foreign-keys-doc");
+    String tableDoc = console.c.view(
+        app, "move " + ordersPt + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertTrue(tableDoc.contains("#documentation"), tableDoc);
     assertTrue(tableDoc.contains("Table public.orders"), tableDoc);
     assertTrue(tableDoc.contains("References"), tableDoc);
@@ -1540,9 +1476,8 @@ class ConsoleEditorTest {
     // Ctrl+Q on outgoing key column `o.customer_id`: lists its target and non-default rule.
     console.tab(app).editor.select(sql.indexOf("customer_id") + 2, sql.indexOf("customer_id") + 2);
     app.invalidate();
-    console.c.run(
-        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap fk-col-out\n");
-    String outColDoc = console.c.tree("fk-col-out");
+    String outColDoc =
+        console.c.view(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertTrue(outColDoc.contains("Column customer_id integer"), outColDoc);
     assertTrue(outColDoc.contains("References"), outColDoc);
     assertTrue(outColDoc.contains("→ customers.id · ON DELETE CASCADE"), outColDoc);
@@ -1550,9 +1485,8 @@ class ConsoleEditorTest {
     // Ctrl+Q on referenced key column `o.id`: lists incoming keys that reference it.
     console.tab(app).editor.select(sql.indexOf("o.id") + 3, sql.indexOf("o.id") + 3);
     app.invalidate();
-    console.c.run(
-        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap fk-col-in\n");
-    String inColDoc = console.c.tree("fk-col-in");
+    String inColDoc =
+        console.c.view(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertTrue(inColDoc.contains("Column id bigint"), inColDoc);
     assertTrue(inColDoc.contains("Referenced by"), inColDoc);
     assertTrue(inColDoc.contains("order_items_order_id_fkey"), inColDoc);
@@ -1563,11 +1497,8 @@ class ConsoleEditorTest {
     var custSql = "SELECT c.id FROM customers c";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(custSql) + "frame\n");
     String custPt = pointAt(app, custSql.indexOf("customers") + 2);
-    console.c.run(
-        app,
-        "move " + custPt
-            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap cust-first\n");
-    String cust = console.c.tree("cust-first");
+    String cust = console.c.view(
+        app, "move " + custPt + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertTrue(cust.contains("Referenced by"), cust);
     assertTrue(cust.contains("orders_customer_id_fkey"), cust);
     assertTrue(cust.contains("orders(customer_id) → (id) · ON DELETE CASCADE"), cust);
@@ -1602,11 +1533,11 @@ class ConsoleEditorTest {
     // outgoing and incoming keys for the column.
     console.tab(app).editor.select(sql.indexOf("o.id") + 3, sql.indexOf("o.id") + 3);
     app.invalidate();
-    console.c.run(
-        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap both-col\n");
+    var bothCol =
+        console.c.view(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertEquals(
         2, servers.calls.stream().filter(keysCall::equals).count(), servers.calls.toString());
-    String both = console.c.tree("both-col");
+    String both = bothCol;
     assertTrue(both.contains("Column id integer"), both);
     assertTrue(both.contains("References"), both);
     assertTrue(both.contains("→ customers.id · ON DELETE CASCADE"), both);
@@ -1624,11 +1555,8 @@ class ConsoleEditorTest {
 
     // Hover over already-read table `orders`: lists Indexes with columns and unique / primary key.
     String ordersPt = pointAt(app, sql.indexOf("orders") + 2);
-    console.c.run(
-        app,
-        "move " + ordersPt
-            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap orders-idx\n");
-    String ordersTree = console.c.tree("orders-idx");
+    String ordersTree = console.c.view(
+        app, "move " + ordersPt + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertTrue(ordersTree.contains("#documentation"), ordersTree);
     String ordersDoc = ordersTree.substring(ordersTree.indexOf("#documentation"));
     assertTrue(ordersDoc.contains("References"), ordersDoc);
@@ -1643,11 +1571,8 @@ class ConsoleEditorTest {
     var custSql = "SELECT c.id FROM customers c";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(custSql) + "frame\n");
     String custPt = pointAt(app, custSql.indexOf("customers") + 2);
-    console.c.run(
-        app,
-        "move " + custPt
-            + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\nsnap cust-first\n");
-    String custTree = console.c.tree("cust-first");
+    String custTree = console.c.view(
+        app, "move " + custPt + "\nframe\nadvance 1\nframe\nawait\nframe\nadvance 1\nframe\n");
     String cust = custTree.substring(custTree.indexOf("#documentation"));
     assertTrue(cust.contains("Indexes"), cust);
     assertTrue(cust.contains("customers_pkey (id) · primary key"), cust);
@@ -1670,11 +1595,11 @@ class ConsoleEditorTest {
     // Ctrl+Q on `orders` waits for the indexes its columns lack and shows them.
     console.tab(app).editor.select(sql.indexOf("orders") + 2, sql.indexOf("orders") + 2);
     app.invalidate();
-    console.c.run(
-        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap idx-loaded\n");
+    var idxLoaded =
+        console.c.view(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertEquals(
         2, servers.calls.stream().filter(idxCall::equals).count(), servers.calls.toString());
-    String loadedTree = console.c.tree("idx-loaded");
+    String loadedTree = idxLoaded;
     String loaded = loadedTree.substring(loadedTree.indexOf("#documentation"));
     assertTrue(loaded.contains("Indexes"), loaded);
     assertTrue(loaded.contains("orders_pkey (id) · primary key"), loaded);
@@ -1698,9 +1623,8 @@ class ConsoleEditorTest {
     console.c.run(app, TREE + type(sql) + "frame\n");
     console.tab(app).editor.select(sql.indexOf("orders") + 2, sql.indexOf("orders") + 2);
     app.invalidate();
-    console.c.run(
-        app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap detail-doc\n");
-    String docTree = console.c.tree("detail-doc");
+    String docTree =
+        console.c.view(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n");
     String doc = docTree.substring(docTree.indexOf("#documentation"));
     assertTrue(doc.contains("orders_pkey (id) · primary key"), doc);
     assertTrue(doc.contains("orders_email_uidx (email) · unique · sparse"), doc);
@@ -1722,26 +1646,24 @@ class ConsoleEditorTest {
   void cteDerivedTableInsertColumnsWildcardExpansionAndFunctionsComplete() throws Exception {
     var app = console.console(SHOP);
     // CTE columns and CTE shadowing of a real table.
-    console.c.run(
+    var cteTree = console.c.view(
         app,
         TREE
             + type("WITH orders AS (SELECT 1 AS cte_only) SELECT o. FROM orders o")
             + "key Home\n"
             + "key ArrowRight\n".repeat(47)
-            + COMPLETE
-            + "snap cte\n");
-    assertEquals(List.of("cte_only"), options(console.c.tree("cte")));
+            + COMPLETE);
+    assertEquals(List.of("cte_only"), options(cteTree));
 
     // INSERT INTO orders (|) lists only unused columns of orders.
-    console.c.run(
+    var insertTree = console.c.view(
         app,
         "key A control\nkey Backspace\n"
             + type("INSERT INTO orders (id, ) VALUES (1, 2)")
             + "key Home\n"
             + "key ArrowRight\n".repeat(24)
-            + COMPLETE
-            + "snap insert\n");
-    assertEquals(List.of("customer_id", "placed_at", "total"), options(console.c.tree("insert")));
+            + COMPLETE);
+    assertEquals(List.of("customer_id", "placed_at", "total"), options(insertTree));
 
     // SELECT *| expands all columns of the referenced table.
     console.c.run(
@@ -1842,10 +1764,10 @@ class ConsoleEditorTest {
     var renamed = "SELECT o. FROM orders AS o(order_no)";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(renamed) + "frame\n");
     caretAfter(app, renamed, "o.");
-    console.c.run(app, "frame\n" + COMPLETE + "snap renamed\n");
+    var renamedTree = console.c.view(app, "frame\n" + COMPLETE);
     assertEquals(
         List.of("customer_id", "order_no", "placed_at", "total"),
-        options(console.c.tree("renamed")).stream().sorted().toList());
+        options(renamedTree).stream().sorted().toList());
     assertExpands(
         app,
         "SELECT o.* FROM orders AS o(order_no)",
@@ -1865,18 +1787,18 @@ class ConsoleEditorTest {
     var beside = "WITH x AS (SELECT 1 AS k, * FROM orders AS o(order_no)) SELECT x. FROM x";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(beside) + "frame\n");
     caretAfter(app, beside, "SELECT x.");
-    console.c.run(app, "frame\n" + COMPLETE + "snap beside\n");
+    var besideTree = console.c.view(app, "frame\n" + COMPLETE);
     assertEquals(
         List.of("customer_id", "k", "order_no", "placed_at", "total"),
-        options(console.c.tree("beside")).stream().sorted().toList());
+        options(besideTree).stream().sorted().toList());
     // A bare star that also takes a subquery without an alias does not expand.
     assertEquals(
         List.of(), expansions(app, "SELECT * FROM orders CROSS JOIN (SELECT 2 AS b)", "SELECT *"));
     var join = "SELECT * FROM orders AS o(order_no) JOIN ";
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(join) + "frame\n");
     caretAfter(app, join, join);
-    console.c.run(app, "frame\n" + COMPLETE + "snap join-renamed\n");
-    assertFalse(options(console.c.tree("join-renamed")).contains("o"));
+    var joinRenamed = console.c.view(app, "frame\n" + COMPLETE);
+    assertFalse(options(joinRenamed).contains("o"));
   }
 
   @Test
@@ -1886,10 +1808,10 @@ class ConsoleEditorTest {
     var shadowed = "SELECT o. FROM orders o, (SELECT 1 AS fake) orders";
     console.c.run(app, TREE + type(shadowed) + "frame\n");
     caretAfter(app, shadowed, "o.");
-    console.c.run(app, "frame\n" + COMPLETE + "snap derived-alias\n");
+    var derivedAlias = console.c.view(app, "frame\n" + COMPLETE);
     assertEquals(
         List.of("customer_id", "id", "placed_at", "total"),
-        options(console.c.tree("derived-alias")).stream().sorted().toList());
+        options(derivedAlias).stream().sorted().toList());
 
     // A name two derived tables have goes in after the table it is chosen of.
     var twice = "SELECT i FROM (SELECT 1 AS id) a, (SELECT 2 AS id) b";
@@ -1905,8 +1827,8 @@ class ConsoleEditorTest {
   private List<String> expansions(App<State> app, String sql, String before) throws Exception {
     console.c.run(app, "key Escape\nkey A control\nkey Delete\n" + type(sql) + "frame\n");
     caretAfter(app, sql, before);
-    console.c.run(app, "frame\n" + COMPLETE + "snap star\n");
-    var shown = options(console.c.tree("star"));
+    var starTree = console.c.view(app, "frame\n" + COMPLETE);
+    var shown = options(starTree);
     return shown.isEmpty() || !shown.getFirst().contains("expand columns")
         ? List.of()
         : List.of(shown.getFirst());
@@ -1968,14 +1890,14 @@ class ConsoleEditorTest {
 
     // 3. Multi-line SQL statement folding and Alt+Up/Alt+Down statement navigation.
     var multi = "SELECT id\nFROM orders;\nSELECT id\nFROM customers;";
-    console.c.run(
+    var foldedTree = console.c.view(
         app,
         "key A control\nkey Backspace\n"
             + type(multi)
             + "frame\n"
             + "key Home control\nframe\n"
-            + "move #line-0\nframe\npress #fold-line-0\nframe\nsnap folded\n");
-    assertTrue(console.c.tree("folded").contains("#fold-0"), console.c.tree("folded"));
+            + "move #line-0\nframe\npress #fold-line-0\nframe\n");
+    assertTrue(foldedTree.contains("#fold-0"), foldedTree);
     // Unfold, then jump between statements with Ctrl+Alt+ArrowDown and Ctrl+Alt+ArrowUp.
     console.c.run(app, """
         press #fold-0
@@ -2004,24 +1926,16 @@ class ConsoleEditorTest {
   @Test
   void functionCompletionPlacesCaretInsideParensAndAvoidsDoublingExistingParens() throws Exception {
     var app = console.console(SHOP);
-    console.c.run(
-        app, "press #sql\n" + type("SELECT cou") + COMPLETE + "key Enter\nframe\nsnap with-args\n");
+    var withArgs =
+        console.c.view(app, "press #sql\n" + type("SELECT cou") + COMPLETE + "key Enter\nframe\n");
     assertEquals("SELECT count()", console.tab(app).text);
-    assertEquals(
-        String.valueOf("SELECT count(".length()),
-        caret(console.c.tree("with-args")),
-        line(console.c.tree("with-args"), "#sql"));
+    assertEquals(String.valueOf("SELECT count(".length()), caret(withArgs), line(withArgs, "#sql"));
 
     // Zero-arg function places caret after the closing parenthesis.
-    console.c.run(
-        app,
-        "key A control\nkey Delete\n" + type("SELECT now") + COMPLETE
-            + "key Enter\nframe\nsnap zero-arg\n");
+    var zeroArg = console.c.view(
+        app, "key A control\nkey Delete\n" + type("SELECT now") + COMPLETE + "key Enter\nframe\n");
     assertEquals("SELECT now()", console.tab(app).text);
-    assertEquals(
-        String.valueOf("SELECT now()".length()),
-        caret(console.c.tree("zero-arg")),
-        line(console.c.tree("zero-arg"), "#sql"));
+    assertEquals(String.valueOf("SELECT now()".length()), caret(zeroArg), line(zeroArg, "#sql"));
 
     // Existing opening parenthesis is not doubled when replacing the function name.
     console.c.run(
@@ -2045,11 +1959,10 @@ class ConsoleEditorTest {
               total: numeric(12,2)
         """);
     var app = console.console(SHOP);
-    console.c.run(
+    var cols = console.c.view(
         app,
         TREE + type("SELECT o. FROM orders o") + "key Home\n"
-            + "key ArrowRight\n".repeat("SELECT o.".length()) + COMPLETE + "snap cols\n");
-    var cols = console.c.tree("cols");
+            + "key ArrowRight\n".repeat("SELECT o.".length()) + COMPLETE);
     var list = cols.substring(cols.indexOf("#completions"));
     assertTrue(list.contains("text \"PK\""), list);
     assertTrue(list.contains("text \"→ customers.id\""), list);
@@ -2060,8 +1973,7 @@ class ConsoleEditorTest {
     var app = console.console(SHOP);
     var sql = "INSERT INTO orders (customer_id, total) VALUES (42, 99.5);\n"
         + "SELECT date_trunc('day', created_at) FROM orders";
-    console.c.run(app, type(sql) + "frame\nsnap hints\n");
-    var tree = console.c.tree("hints");
+    var tree = console.c.view(app, type(sql) + "frame\n");
     assertTrue(tree.contains("customer_id:"), tree);
     assertTrue(tree.contains("total:"), tree);
     assertTrue(tree.contains("field:"), tree);
@@ -2076,8 +1988,7 @@ class ConsoleEditorTest {
     int at = typo.indexOf("totla") + 2;
     console.tab(app).editor.select(at, at);
     app.invalidate();
-    console.c.run(app, "frame\nkey Enter alt\nframe\nadvance 1\nframe\nsnap typo-fix\n");
-    var fixMenu = console.c.tree("typo-fix");
+    var fixMenu = console.c.view(app, "frame\nkey Enter alt\nframe\nadvance 1\nframe\n");
     assertTrue(fixMenu.contains("Replace with 'total'"), fixMenu);
     console.c.run(app, "key Enter\nframe\n");
     assertEquals("SELECT o.total FROM orders o", console.tab(app).text);
@@ -2087,8 +1998,7 @@ class ConsoleEditorTest {
     console.c.run(app, "key A control\nkey Delete\n" + type(del) + "frame\n");
     console.tab(app).editor.select(2, 2);
     app.invalidate();
-    console.c.run(app, "frame\nkey Enter alt\nframe\nadvance 1\nframe\nsnap where-fix\n");
-    var whereMenu = console.c.tree("where-fix");
+    var whereMenu = console.c.view(app, "frame\nkey Enter alt\nframe\nadvance 1\nframe\n");
     assertTrue(whereMenu.contains("Add WHERE clause"), whereMenu);
     console.c.run(app, "key Enter\nframe\n");
     assertEquals("DELETE FROM orders WHERE ", console.tab(app).text);
@@ -2098,32 +2008,28 @@ class ConsoleEditorTest {
   void completesDataTypesAfterDoubleColonAndCastAndSelectAliasesInOrderBy() throws Exception {
     var app = console.console(SHOP);
     // Single colon does not auto-open completion; second colon (::) opens PostgreSQL types.
-    console.c.run(
-        app,
-        "press #sql\n" + type("SELECT id") + "type \":\"\nframe\nadvance 1\nframe\nsnap single\n");
-    assertFalse(console.c.tree("single").contains("#completions"), console.c.tree("single"));
-    console.c.run(app, "type \":\"\nframe\nadvance 1\nframe\nsnap cast-types\n");
-    var castTypes = options(console.c.tree("cast-types"));
+    var singleTree = console.c.view(
+        app, "press #sql\n" + type("SELECT id") + "type \":\"\nframe\nadvance 1\nframe\n");
+    assertFalse(singleTree.contains("#completions"), singleTree);
+    var castTypesTree = console.c.view(app, "type \":\"\nframe\nadvance 1\nframe\n");
+    var castTypes = options(castTypesTree);
     assertTrue(castTypes.containsAll(List.of("bigint", "boolean", "bytea")), castTypes.toString());
-    console.c.run(app, "type \"js\"\nframe\nsnap cast-json\n");
-    assertTrue(options(console.c.tree("cast-json")).contains("jsonb"));
+    var castJson = console.c.view(app, "type \"js\"\nframe\n");
+    assertTrue(options(castJson).contains("jsonb"));
 
     // CAST(id AS ...) offers types too.
-    console.c.run(
-        app,
-        "key Escape\nkey A control\nkey Delete\n" + type("SELECT CAST(id AS time") + COMPLETE
-            + "snap cast-as\n");
-    var castAs = options(console.c.tree("cast-as"));
+    var castAsTree = console.c.view(
+        app, "key Escape\nkey A control\nkey Delete\n" + type("SELECT CAST(id AS time") + COMPLETE);
+    var castAs = options(castAsTree);
     assertTrue(castAs.containsAll(List.of("time", "timestamp", "timestamptz")), castAs.toString());
 
     // SELECT aliases are offered in ORDER BY.
-    console.c.run(
+    var aliasOrder = console.c.view(
         app,
         "key Escape\nkey A control\nkey Delete\n"
             + type("SELECT sum(total) AS revenue FROM orders ORDER BY rev")
-            + COMPLETE
-            + "snap alias-order\n");
-    assertEquals("revenue", options(console.c.tree("alias-order")).getFirst());
+            + COMPLETE);
+    assertEquals("revenue", options(aliasOrder).getFirst());
   }
 
   @Test
@@ -2194,8 +2100,8 @@ class ConsoleEditorTest {
     int fnAt = console.tab(app).text.indexOf("calc_tax") + 2;
     console.tab(app).editor.select(fnAt, fnAt);
     app.invalidate();
-    console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap routine-opened\n");
-    assertEquals(1, app.state().routines(null).size(), console.c.tree("routine-opened"));
+    var routineOpened = console.c.view(app, "frame\nkey B control\nframe\n" + SETTLE);
+    assertEquals(1, app.state().routines(null).size(), routineOpened);
     assertEquals("calc_tax", app.state().routines(null).getFirst().routine.name());
   }
 }

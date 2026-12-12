@@ -98,19 +98,18 @@ class ConsoleHistoryTest {
     var bound = "ALTER ROLE shop PASSWORD 's3cret'";
     servers.statement(bound, List.of(new Result.Count(0)));
     var app = k.console(SHOP);
-    c.run(
+    var typed = c.view(
         app,
         type(template) + "key Enter control\nframe\nadvance 1\nframe\n"
-            + "press #param-p\nframe\ntype \"s3cret\"\nframe\nsnap typed\n");
-    var typed = c.tree("typed");
+            + "press #param-p\nframe\ntype \"s3cret\"\nframe\n");
     assertTrue(typed.contains("#param-p"), typed);
     assertFalse(typed.contains("s3cret"), typed);
-    c.run(
+    var messagesTree = c.view(
         app,
         "press #parameters-run\nframe\nadvance 1\nframe\n" + SETTLE
-            + "press role=tab label=\"Messages\"\nframe\nsnap messages\n");
+            + "press role=tab label=\"Messages\"\nframe\n");
     assertTrue(servers.calls.contains("run " + PG + " " + bound), servers.calls.toString());
-    var messages = c.tree("messages");
+    var messages = messagesTree;
     assertTrue(messages.contains(template), messages);
     assertFalse(messages.contains("s3cret"), messages);
     assertEquals(
@@ -128,8 +127,7 @@ class ConsoleHistoryTest {
     // One that the tree has not connected: what it has is the text and where it runs.
     var opened = servers.calls.size();
     var again = c.again(SHOP);
-    c.run(again, START + "snap again\n");
-    String tree = c.tree("again");
+    String tree = c.view(again, START);
     assertTrue(tabs(tree).startsWith("shop-prod: shop"), tabs(tree));
     assertTrue(line(tree, "#sql").contains("\"SELECT 'kept';\""), tree);
     assertEquals(opened, servers.calls.size(), "nothing connects: " + servers.calls);
@@ -249,8 +247,8 @@ class ConsoleHistoryTest {
   @Test
   void historyListsTheNewestFirstFindsAndInsertsAtTheCaret() throws Exception {
     var app = ran();
-    c.run(app, type("-- before\n\n-- after") + "key ArrowUp\n" + HISTORY + "snap history\n");
-    String history = dialog(c.tree("history"));
+    var historyTree = c.view(app, type("-- before\n\n-- after") + "key ArrowUp\n" + HISTORY);
+    String history = dialog(historyTree);
     assertTrue(line(history, "role=dialog").contains("label=\"History of shop-prod\""), history);
     assertTrue(line(history, "role=textbox label=\"Search\"").contains("focused"), history);
     assertTrue(cell(history, 0, 0).contains("\"" + ORDERS + "\""), history);
@@ -262,19 +260,18 @@ class ConsoleHistoryTest {
     assertTrue(line(history, "#row-0").contains("selected"), "the newest is chosen: " + history);
     assertTrue(line(history, "#history-preview").contains(ORDERS), history);
     // Any case, any part.
-    c.run(app, "type \"FROM o\"\nframe\nframe\nsnap found\n");
-    String found = dialog(c.tree("found"));
+    var foundTree = c.view(app, "type \"FROM o\"\nframe\nframe\n");
+    String found = dialog(foundTree);
     assertTrue(cell(found, 0, 0).contains("\"" + ORDERS + "\""), found);
     assertTrue(cell(found, 1, 0).contains("\"" + COUNT + "\""), found);
     assertFalse(found.contains("#cell-2-0"), found);
     // The second, by the keyboard: Enter puts it in at the caret, on the empty line, closed.
-    c.run(app, "press #cell-1-0\nframe\nsnap selected-entry\n");
-    String selected = dialog(c.tree("selected-entry"));
+    var selectedEntry = c.view(app, "press #cell-1-0\nframe\n");
+    String selected = dialog(selectedEntry);
     assertTrue(line(selected, "#history-preview").contains(COUNT), selected);
     assertTrue(line(selected, "#history-preview").contains("readonly"), selected);
     assertEquals("-- before\n\n-- after", k.tab(app).text);
-    c.run(app, "key Enter\nframe\nadvance 1\nframe\nsnap inserted\n");
-    String inserted = c.tree("inserted");
+    String inserted = c.view(app, "key Enter\nframe\nadvance 1\nframe\n");
     assertFalse(inserted.contains("role=dialog"), inserted);
     assertEquals("-- before\n" + COUNT + ";\n-- after", k.tab(app).text);
     assertTrue(line(inserted, "#sql").contains("focused"), inserted);
@@ -287,11 +284,9 @@ class ConsoleHistoryTest {
   @ValueSource(strings = {"key Enter", "press #cell-0-0 clicks 2", "press #history-insert"})
   void enterFromTheSearchADoublePressAndInsertEachInsertTheChosenOne(String how) throws Exception {
     var app = ran();
-    c.run(
-        app,
-        HISTORY + "type \"count\"\nframe\nframe\n" + how + "\nframe\nadvance 1\nframe\n"
-            + "snap inserted\n");
-    assertFalse(c.tree("inserted").contains("role=dialog"), c.tree("inserted"));
+    var insertedTree = c.view(
+        app, HISTORY + "type \"count\"\nframe\nframe\n" + how + "\nframe\nadvance 1\nframe\n");
+    assertFalse(insertedTree.contains("role=dialog"), insertedTree);
     assertEquals(COUNT + ";", k.tab(app).text);
   }
 
@@ -385,8 +380,7 @@ class ConsoleHistoryTest {
   @Test
   void aSearchThatFindsNothingSaysSoAndInsertWaits() throws Exception {
     var app = ran();
-    c.run(app, HISTORY + "type \"nothing like it\"\nframe\nframe\nsnap none\n");
-    String none = c.tree("none");
+    String none = c.view(app, HISTORY + "type \"nothing like it\"\nframe\nframe\n");
     assertTrue(none.contains("No statement holds"), none);
     assertTrue(line(none, "label=\"Insert\"").contains("disabled"), none);
   }
@@ -511,9 +505,9 @@ class ConsoleHistoryTest {
     var tab = k.tab(app);
     tab.text = "SELECT '" + "x".repeat(HistoryStore.LONGEST) + "'";
     tab.editor.select(0, 0); // the editor has the focus, the caret before it
-    c.run(app, "frame\n" + RUN + "snap long\n");
+    var longTree = c.view(app, "frame\n" + RUN);
     // Sent, and the made-up server does not know it: short, it would be kept as failed.
-    assertTrue(line(c.tree("long"), "#run-status").contains("Failed after"), c.tree("long"));
+    assertTrue(line(longTree, "#run-status").contains("Failed after"), longTree);
     assertEquals(List.of(), app.state().keeping.history);
   }
 
@@ -529,15 +523,12 @@ class ConsoleHistoryTest {
     var app = c.again(SHOP);
     c.ready(app, SHOP);
     app.state().zone = ZoneId.of("Asia/Tokyo");
-    c.run(app, START + menu(SHOP.name(), "New console") + SETTLE + HISTORY + "snap tokyo\n");
-    assertTrue(
-        cell(dialog(c.tree("tokyo")), 0, 1).contains("2026-01-15 19:30:00"),
-        dialog(c.tree("tokyo")));
+    var tokyoTree = c.view(app, START + menu(SHOP.name(), "New console") + SETTLE + HISTORY);
+    assertTrue(cell(dialog(tokyoTree), 0, 1).contains("2026-01-15 19:30:00"), dialog(tokyoTree));
     app.state().zone = ZoneId.of("America/New_York");
     app.invalidate();
-    c.run(app, "frame\nsnap ny\n");
-    assertTrue(
-        cell(dialog(c.tree("ny")), 0, 1).contains("2026-01-15 05:30:00"), dialog(c.tree("ny")));
+    var nyTree = c.view(app, "frame\n");
+    assertTrue(cell(dialog(nyTree), 0, 1).contains("2026-01-15 05:30:00"), dialog(nyTree));
   }
 
   /** With keepHistory off, running statements leaves history.json unchanged and keeps what was there. */

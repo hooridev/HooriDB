@@ -190,10 +190,8 @@ class ConsoleEditTest {
     // 1. Running another statement asks; Cancel keeps changes, Discard runs it.
     var app = openCustomers();
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
-    c.run(app, "press #sql\nkey Enter control\nframe\n" + OPENED + "snap run-asked\n");
-    assertTrue(
-        c.tree("run-asked").contains("role=dialog label=\"Discard 1 change?\""),
-        c.tree("run-asked"));
+    var runAsked = c.view(app, "press #sql\nkey Enter control\nframe\n" + OPENED);
+    assertTrue(runAsked.contains("role=dialog label=\"Discard 1 change?\""), runAsked);
     c.run(app, "press #answer-cancel\nframe\n" + OPENED);
     assertEquals(1, k.tab(app).pendingChanges(false));
     c.run(
@@ -205,8 +203,8 @@ class ConsoleEditTest {
 
     // 1b. Pinning the result preserves its pending changes when running another statement.
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\npress #pin\nframe\n");
-    c.run(app, "press #sql\n" + RUN + SETTLE + "snap pinned-run\n");
-    assertFalse(c.tree("pinned-run").contains("role=dialog"), c.tree("pinned-run"));
+    var pinnedRun = c.view(app, "press #sql\n" + RUN + SETTLE);
+    assertFalse(pinnedRun.contains("role=dialog"), pinnedRun);
     assertEquals(1, k.tab(app).pendingChanges(false));
     assertEquals(0, k.tab(app).pendingChanges(true));
     assertEquals(0, servers.writeCount());
@@ -216,8 +214,8 @@ class ConsoleEditTest {
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
     String chooseDb = "press #database\nframe\n" + OPENED
         + "press role=menuitem label=\"analytics\"\nframe\n" + OPENED;
-    c.run(app, chooseDb + "snap db-asked\n");
-    assertTrue(c.tree("db-asked").contains("Discard 1 change?"), c.tree("db-asked"));
+    var dbAsked = c.view(app, chooseDb);
+    assertTrue(dbAsked.contains("Discard 1 change?"), dbAsked);
     c.run(app, "press #answer-cancel\nframe\n" + OPENED);
     assertEquals("shop", k.tab(app).database);
     c.run(app, chooseDb + "press #answer-discard\nframe\n" + OPENED + SETTLE);
@@ -227,8 +225,8 @@ class ConsoleEditTest {
     // 3. Switching mode (Auto -> Manual) asks; Cancel stays, Discard switches.
     app = openCustomers();
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
-    c.run(app, "press role=radio label=\"Manual\"\nframe\n" + OPENED + "snap mode-asked\n");
-    assertTrue(c.tree("mode-asked").contains("Discard 1 change?"), c.tree("mode-asked"));
+    var modeAsked = c.view(app, "press role=radio label=\"Manual\"\nframe\n" + OPENED);
+    assertTrue(modeAsked.contains("Discard 1 change?"), modeAsked);
     c.run(app, "press #answer-cancel\nframe\n" + OPENED);
     assertEquals(ConsoleTab.Mode.AUTO, k.tab(app).mode);
     c.run(
@@ -241,8 +239,8 @@ class ConsoleEditTest {
     // 4. Closing tab asks; Cancel keeps tab, Discard closes it.
     app = openCustomers();
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
-    c.run(app, "press #close-0\nframe\n" + OPENED + "snap close-asked\n");
-    assertTrue(c.tree("close-asked").contains("Discard 1 change?"), c.tree("close-asked"));
+    var closeAsked = c.view(app, "press #close-0\nframe\n" + OPENED);
+    assertTrue(closeAsked.contains("Discard 1 change?"), closeAsked);
     c.run(app, "press #answer-cancel\nframe\n" + OPENED);
     assertEquals(1, app.state().consoles(null).size());
     c.run(
@@ -297,14 +295,12 @@ class ConsoleEditTest {
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
 
     // Commit… first asks the transaction question, without discarding edits.
-    c.run(app, "press #commit-changes\nframe\n" + OPENED + "snap tx-asked\n");
-    String txAsked = c.tree("tx-asked");
+    String txAsked = c.view(app, "press #commit-changes\nframe\n" + OPENED);
     assertTrue(txAsked.contains("role=dialog label=\"Commit the transaction?\""), txAsked);
     assertTrue(txAsked.contains("before the changes are committed."), txAsked);
 
     // Committing the console transaction proceeds directly to the DML Preview with edits intact.
-    c.run(app, "press #answer-commit\nframe\n" + OPENED + SETTLE + OPENED + "snap preview\n");
-    String preview = c.tree("preview");
+    String preview = c.view(app, "press #answer-commit\nframe\n" + OPENED + SETTLE + OPENED);
     assertTrue(servers.calls.contains("run " + PG + " COMMIT"), servers.calls.toString());
     assertTrue(preview.contains("role=dialog label=\"DML Preview\""), preview);
     assertTrue(preview.contains("Alicia"), preview);
@@ -326,11 +322,10 @@ class ConsoleEditTest {
             List.of(1L, "ChangedElsewhere", "alice@example.com"),
             List.of(2L, "Bob", "bob@example.com"),
             List.of(3L, "Carol", "carol@example.com")));
-    c.run(
+    String missed = c.view(
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
-            + SETTLE + "snap missed\n");
-    String missed = c.tree("missed");
+            + SETTLE);
     assertTrue(line(missed, "#row-0 role=row").contains("value=\"error\""), missed);
     assertTrue(line(missed, "#cell-0-1 ").contains("invalid"), missed);
     assertTrue(line(missed, "#write-problem").contains("Changes not committed"), missed);
@@ -347,24 +342,22 @@ class ConsoleEditTest {
 
     // 2. Refused.
     servers.refuse(WRITE_CUSTOMERS);
-    c.run(
+    var refusedTree = c.view(
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
-            + SETTLE + "snap refused\n");
-    assertTrue(
-        line(c.tree("refused"), "#write-problem").contains("Changes refused"), c.tree("refused"));
-    assertTrue(line(c.tree("refused"), "#pending-changes").contains("1 change"));
+            + SETTLE);
+    assertTrue(line(refusedTree, "#write-problem").contains("Changes refused"), refusedTree);
+    assertTrue(line(refusedTree, "#pending-changes").contains("1 change"));
     servers.allow(WRITE_CUSTOMERS);
 
     // 3. Server failure (e.g. constraint error).
     servers.fail(
         WRITE_CUSTOMERS,
         QueryException.of(QueryException.Failure.OTHER, "violates check constraint"));
-    c.run(
+    String failed = c.view(
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
-            + SETTLE + "snap failed\n");
-    String failed = c.tree("failed");
+            + SETTLE);
     assertTrue(line(failed, "#write-problem").contains("Commit failed"), failed);
     assertTrue(failed.contains("violates check constraint"), failed);
     assertTrue(line(failed, "#pending-changes").contains("1 change"));
@@ -372,11 +365,10 @@ class ConsoleEditTest {
     // 4. CONNECTION_LOST / ABORTED: says outcome is not known, keeps changes, never retries.
     long beforeLost = servers.writeCount();
     servers.fail(WRITE_CUSTOMERS, QueryException.of(QueryException.Failure.CONNECTION_LOST, "eof"));
-    c.run(
+    String lost = c.view(
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
-            + SETTLE + "snap lost\n");
-    String lost = c.tree("lost");
+            + SETTLE);
     assertTrue(line(lost, "#write-problem").contains(ConsoleTab.UNSURE), lost);
     assertTrue(line(lost, "#pending-changes").contains("1 change"), lost);
     assertEquals(beforeLost + 1, servers.writeCount(), "must not retry automatically");
@@ -392,11 +384,11 @@ class ConsoleEditTest {
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
             + "frame\n");
     eventually(() -> servers.calls.contains(WRITE_CUSTOMERS));
-    c.run(app, "frame\nsnap writing\n");
-    assertTrue(c.tree("writing").contains("#cancel-write"), c.tree("writing"));
-    c.run(app, "press #cancel-write\nframe\n" + OPENED + "snap cancelled\n");
+    var writingTree = c.view(app, "frame\n");
+    assertTrue(writingTree.contains("#cancel-write"), writingTree);
+    var cancelledTree = c.view(app, "press #cancel-write\nframe\n" + OPENED);
     eventually(() -> servers.interrupted.contains(WRITE_CUSTOMERS));
-    String cancelled = c.tree("cancelled");
+    String cancelled = cancelledTree;
     assertTrue(line(cancelled, "#write-problem").contains(ConsoleTab.UNSURE), cancelled);
     assertTrue(line(cancelled, "#pending-changes").contains("1 change"), cancelled);
     gate.countDown();
@@ -413,11 +405,11 @@ class ConsoleEditTest {
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
             + "frame\n");
     eventually(() -> servers.calls.contains(WRITE_CUSTOMERS));
-    c.run(app, menu("shop-prod", "Disconnect") + OPENED + "snap waiting\n");
-    assertTrue(c.tree("waiting").contains("#answer-cancel-commit"), c.tree("waiting"));
-    c.run(app, "press #answer-cancel-commit\nframe\n" + OPENED + "snap asked\n");
+    var waitingTree = c.view(app, menu("shop-prod", "Disconnect") + OPENED);
+    assertTrue(waitingTree.contains("#answer-cancel-commit"), waitingTree);
+    var askedTree = c.view(app, "press #answer-cancel-commit\nframe\n" + OPENED);
     eventually(() -> servers.interrupted.contains(WRITE_CUSTOMERS));
-    assertTrue(c.tree("asked").contains("Discard 1 change?"), c.tree("asked"));
+    assertTrue(askedTree.contains("Discard 1 change?"), askedTree);
     assertEquals(1, k.tab(app).pendingChanges(false));
     assertTrue(app.state().catalog.connected(SHOP.id()));
     gate.countDown();
@@ -428,9 +420,9 @@ class ConsoleEditTest {
   void aResultOfAConnectionOpenedAgainIsReadOnly() throws Exception {
     var app = openCustomers();
     c.run(app, menu("shop-prod", "Disconnect") + OPENED + SETTLE);
-    c.run(app, CatalogRig.open("shop-prod") + SETTLE + "snap again\n");
+    var againTree = c.view(app, CatalogRig.open("shop-prod") + SETTLE);
     assertTrue(app.state().catalog.connected(SHOP.id()));
-    String again = c.tree("again");
+    String again = againTree;
     assertTrue(line(again, "#edit-status").contains(ResultEdits.CONNECTION_CHANGED), again);
     assertFalse(again.contains("#commit-changes"), again);
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
@@ -502,8 +494,8 @@ class ConsoleEditTest {
     var o = k.tab(app).outputs.getFirst();
     o.selection.selectAll(1);
     assertFalse(ResultEdits.hasSelectedChanges(o));
-    c.run(app, "press #cell-1-2\nkey A control\nframe\nframe\nsnap all\n");
-    assertFalse(line(c.tree("all"), "#revert-selection").contains("disabled"), c.tree("all"));
+    var allTree = c.view(app, "press #cell-1-2\nkey A control\nframe\nframe\n");
+    assertFalse(line(allTree, "#revert-selection").contains("disabled"), allTree);
   }
 
   @Test
@@ -544,8 +536,7 @@ class ConsoleEditTest {
     // 1. Read-only connection.
     var ro = SHOP.withReadOnly(true);
     var app = k.console(ro);
-    c.run(app, type(SELECT_CUSTOMERS) + RUN + SETTLE + "snap readonly\n");
-    String roTree = c.tree("readonly");
+    String roTree = c.view(app, type(SELECT_CUSTOMERS) + RUN + SETTLE);
     assertTrue(line(roTree, "#edit-status").contains(ResultEdits.READ_ONLY_CONNECTION), roTree);
     assertFalse(roTree.contains("#commit-changes"), roTree);
 
@@ -553,8 +544,8 @@ class ConsoleEditTest {
     String join = "SELECT c.id, o.total FROM customers c JOIN orders o ON c.id = o.customer_id";
     servers.statement(join, List.of(FakeServers.made(1, "id: integer", "total: numeric(12,2)")));
     app = k.console(SHOP);
-    c.run(app, type(join) + RUN + SETTLE + "snap join\n");
-    assertTrue(line(c.tree("join"), "#edit-status").contains(ResultEdits.NOT_SINGLE_TABLE));
+    var joinTree = c.view(app, type(join) + RUN + SETTLE);
+    assertTrue(line(joinTree, "#edit-status").contains(ResultEdits.NOT_SINGLE_TABLE));
 
     // 3. Session created a temporary table on MariaDB -> read-only until reconnect.
     String createTemp = "CREATE TEMPORARY TABLE items (id int PRIMARY KEY, name varchar(50))";
@@ -569,13 +560,9 @@ class ConsoleEditTest {
             0,
             List.of(List.of(1L, "Widget")))));
     app = k.console(INVENTORY);
-    c.run(
-        app,
-        type(createTemp + ";\n" + selectItems) + "key Enter control shift\n" + SETTLE
-            + "snap temp\n");
-    assertTrue(
-        line(c.tree("temp"), "#edit-status").contains(ResultEdits.TEMP_TABLE_SESSION),
-        c.tree("temp"));
+    var tempTree =
+        c.view(app, type(createTemp + ";\n" + selectItems) + "key Enter control shift\n" + SETTLE);
+    assertTrue(line(tempTree, "#edit-status").contains(ResultEdits.TEMP_TABLE_SESSION), tempTree);
 
     // 4. Editable result with expression column, repeated column, and Cut cell.
     String mixed = "SELECT id, upper(name) AS up, name, name AS again, email FROM customers";
@@ -594,13 +581,12 @@ class ConsoleEditTest {
                 1L, "ALICE", "Alice", "Alice", new Cut("short...", OptionalLong.empty()))))));
     app = k.console(SHOP);
     c.run(app, type(mixed) + RUN + SETTLE);
-    c.run(app, "press #cell-0-1\nframe\nsnap expr\n");
-    assertTrue(line(c.tree("expr"), "#edit-status").contains("expression"), c.tree("expr"));
-    c.run(app, "press #cell-0-2\nframe\nsnap repeated\n");
-    assertTrue(
-        line(c.tree("repeated"), "#edit-status").contains("repeated column"), c.tree("repeated"));
-    c.run(app, "press #cell-0-4\nframe\nsnap cutcell\n");
-    assertTrue(line(c.tree("cutcell"), "#edit-status").contains("cut short"), c.tree("cutcell"));
+    var exprTree = c.view(app, "press #cell-0-1\nframe\n");
+    assertTrue(line(exprTree, "#edit-status").contains("expression"), exprTree);
+    var repeatedTree = c.view(app, "press #cell-0-2\nframe\n");
+    assertTrue(line(repeatedTree, "#edit-status").contains("repeated column"), repeatedTree);
+    var cutcellTree = c.view(app, "press #cell-0-4\nframe\n");
+    assertTrue(line(cutcellTree, "#edit-status").contains("cut short"), cutcellTree);
 
     // 5. MariaDB timestamp column stays read-only inside an editable result.
     servers.serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", """
@@ -621,8 +607,8 @@ class ConsoleEditTest {
             0,
             List.of(List.of(1L, "ok", "2026-01-01 10:00:00")))));
     app = k.console(INVENTORY);
-    c.run(app, type(selectEvents) + RUN + SETTLE + "press #cell-0-2\nframe\nsnap ts\n");
-    assertTrue(line(c.tree("ts"), "#edit-status").contains("timestamp"), c.tree("ts"));
+    var tsTree = c.view(app, type(selectEvents) + RUN + SETTLE + "press #cell-0-2\nframe\n");
+    assertTrue(line(tsTree, "#edit-status").contains("timestamp"), tsTree);
   }
 
   @Test
@@ -686,21 +672,14 @@ class ConsoleEditTest {
     if (sidebar > 0) {
       app.state().sidebar = Split.Position.first(sidebar);
     }
-    c.run(
-        app,
-        "size 841 760\nframe\n"
-            + type(mixed)
-            + RUN
-            + SETTLE
-            + "press #cell-0-1\nframe\nsnap narrow-edit\n");
-    String tree = c.tree("narrow-edit");
+    String tree = c.view(
+        app, "size 841 760\nframe\n" + type(mixed) + RUN + SETTLE + "press #cell-0-1\nframe\n");
     assertTrue(line(tree, "#edit-status").contains("expression"), tree);
     assertFalse(tree.contains("#commit-changes"), tree);
     assertTrue(widthOf(tree, "#result-status ") >= 80, tree);
     assertTrue(widthOf(tree, "#edit-status ") >= 60, tree);
     assertTrue(TableRig.end(tree, "#pin ") <= TableRig.end(tree, "#grid "), tree);
-    c.run(app, "move #result-status\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
-    String tip = c.tree("tip");
+    String tip = c.view(app, "move #result-status\nframe\nadvance 1\nframe\nframe\n");
     assertTrue(TreeText.line(tip, "role=tooltip").contains("expression"), tip);
   }
 }

@@ -105,8 +105,7 @@ class PaletteTest {
   @Test
   void thePaletteListsTheMenusCommandsWithTheirShortcutsAndRunsOne() throws Exception {
     var app = c.app(SHOP);
-    c.run(app, START + PALETTE + "snap open\n");
-    var open = c.tree("open");
+    var open = c.view(app, START + PALETTE);
     assertTrue(line(open, "role=dialog").contains("label=\"Command palette\""), open);
     var all = options(open);
     assertTrue(
@@ -242,8 +241,7 @@ class PaletteTest {
         Workspace.Diagram.Mode.ALL,
         java.util.Map.of());
     var app = c.app(new Workspace(List.of(SHOP, diagram)));
-    c.run(app, START + GO_TO + "type \"Example\"\nframe\nframe\nsnap saved\n");
-    var saved = c.tree("saved");
+    var saved = c.view(app, START + GO_TO + "type \"Example\"\nframe\nframe\n");
     assertTrue(saved.contains("shop.public.orders"), saved);
     assertTrue(saved.contains("Depth 1"), saved);
     assertTrue(c.servers.calls.isEmpty(), c.servers.calls.toString());
@@ -292,16 +290,15 @@ class PaletteTest {
   @Test
   void aSecondConnectionsTableIsFoundAndOpened() throws Exception {
     var app = connected();
-    c.run(app, GO_TO + "type \"st\"\nframe\nsnap found\n");
-    var found = c.tree("found");
+    var found = c.view(app, GO_TO + "type \"st\"\nframe\n");
     var all = options(found);
     // Its start, then a word's start, then anywhere: of both connections.
     assertEquals("stock", all.get(0), found);
     assertEquals("low_stock", all.get(1), found);
     assertTrue(all.contains("customers"), found);
     assertTrue(option(found, "stock").contains("\"inventory · inventory\""), found);
-    c.run(app, "key Enter\n" + SHOWN + SETTLE + "snap end\n");
-    assertEquals("stock", tabs(c.tree("end")));
+    var endTree = c.view(app, "key Enter\n" + SHOWN + SETTLE);
+    assertEquals("stock", tabs(endTree));
     assertEquals(INVENTORY.id(), app.state().tables(null).getFirst().id);
   }
 
@@ -309,8 +306,7 @@ class PaletteTest {
   void aDatabaseNotReadYetSaysSoAndIsReadWhenChosen() throws Exception {
     var app = connected();
     var held = c.servers.hold("all tables " + PG + "/analytics");
-    c.run(app, GO_TO + "type \"ev\"\nframe\nsnap unread\n");
-    var unread = c.tree("unread");
+    var unread = c.view(app, GO_TO + "type \"ev\"\nframe\n");
     assertTrue(unread.contains("role=group label=\"" + GoTo.UNREAD + "\""), unread);
     assertTrue(
         option(unread, "analytics").contains("\"shop-prod · choose to read its tables\""), unread);
@@ -318,23 +314,21 @@ class PaletteTest {
     assertFalse(options(unread).contains("events"), unread);
     // The system's databases need no word.
     assertFalse(options(unread).contains("template0"), unread);
-    c.run(app, "press role=option label=\"analytics\"\n" + SHOWN + "snap reading\n");
-    var reading = c.tree("reading");
+    var reading = c.view(app, "press role=option label=\"analytics\"\n" + SHOWN);
     assertTrue(line(reading, "role=dialog").contains("label=\"Command palette\""), reading);
     assertTrue(option(reading, "analytics").contains("reading its tables…"), reading);
     assertTrue(option(reading, "analytics").contains("label=\"Reading\""), "it waits: " + reading);
     assertTrue(line(reading, "role=option label=\"analytics\"").contains("disabled"), reading);
     held.countDown();
-    c.run(app, SETTLE + "snap read\n");
-    var read = c.tree("read");
+    var read = c.view(app, SETTLE);
     assertEquals("events", options(read).getFirst(), read);
     assertTrue(option(read, "events").contains("\"shop-prod · analytics · tracking\""), read);
     assertFalse(options(read).contains("analytics"), read);
     // The tree did not open it.
     assertFalse(
         app.state().catalog.open.stream().anyMatch(n -> n.toString().contains("analytics")));
-    c.run(app, "press role=option label=\"events\"\n" + SHOWN + SETTLE + "snap end\n");
-    assertEquals("events", tabs(c.tree("end")));
+    var endTree = c.view(app, "press role=option label=\"events\"\n" + SHOWN + SETTLE);
+    assertEquals("events", tabs(endTree));
   }
 
   @Test
@@ -357,8 +351,7 @@ class PaletteTest {
   @Test
   void withoutAnOpenConnectionThePaletteSaysWhereTablesComeFrom() throws Exception {
     var app = c.app(SHOP);
-    c.run(app, START + GO_TO + "snap none\n");
-    var none = c.tree("none");
+    var none = c.view(app, START + GO_TO);
     assertTrue(line(none, "label=\"No connection is open\"").contains("disabled"), none);
     assertTrue(none.contains("\"Open one in the tree to find its tables\""), none);
   }
@@ -438,11 +431,10 @@ class PaletteTest {
     assertEquals("customers", active(waiting));
     assertFalse(focused(waiting).contains("role=grid"), focused(waiting));
     // Control+1 while the grid is still missing: it takes the focus once it is built.
-    c.run(app, "key 0 control\nframe\nkey 1 control\nframe\nsnap still\n");
-    assertFalse(focused(c.tree("still")).contains("role=tree "), focused(c.tree("still")));
+    var stillTree = c.view(app, "key 0 control\nframe\nkey 1 control\nframe\n");
+    assertFalse(focused(stillTree).contains("role=tree "), focused(stillTree));
     held.countDown();
-    c.run(app, SETTLE + "frame\nsnap built\n");
-    var built = c.tree("built");
+    var built = c.view(app, SETTLE + "frame\n");
     assertTrue(line(built, "role=grid").contains("customers"), built);
     assertTrue(focused(built).contains("role=grid"), focused(built));
     // Where the focus was last in the tab, not its grid.
@@ -729,11 +721,11 @@ class PaletteTest {
             + "snap reading\nkey Escape\n" + SHOWN + open("customers"));
     assertTrue(option(c.tree("reading"), "shop").contains("reading its tables…"));
     held.countDown();
-    c.run(app, SETTLE + GO_TO + "type \"inv\"\nframe\nsnap after\n");
+    var afterTree = c.view(app, SETTLE + GO_TO + "type \"inv\"\nframe\n");
     assertFalse(c.servers.calls.contains("all tables " + PG + "/shop"), c.servers.calls.toString());
     assertTrue(c.servers.done.contains("columns " + PG + "/shop.public.orders"));
     assertTrue(c.servers.done.contains("columns " + PG + "/shop.public.customers"));
-    var after = c.tree("after");
+    var after = afterTree;
     assertTrue(option(after, "shop").contains("choose to read its tables"), after);
     assertFalse(options(after).contains("invoices"), after);
   }
@@ -764,11 +756,9 @@ class PaletteTest {
     var app = connected();
     var key = "all tables " + PG + "/analytics";
     c.servers.fail(key, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
-    c.run(
+    var failed = c.view(
         app,
-        GO_TO + "type \"ev\"\nframe\npress role=option label=\"analytics\"\n" + SHOWN + SETTLE
-            + "snap failed\n");
-    var failed = c.tree("failed");
+        GO_TO + "type \"ev\"\nframe\npress role=option label=\"analytics\"\n" + SHOWN + SETTLE);
     assertTrue(
         option(failed, "analytics").contains("\"shop-prod · Access denied, choose to try again\""),
         failed);
@@ -776,8 +766,8 @@ class PaletteTest {
     // Not in the tree, whose node was never opened.
     assertFalse(TreeText.rows(failed).contains("    tracking"), failed);
     c.servers.heal(key);
-    c.run(app, "press role=option label=\"analytics\"\n" + SHOWN + SETTLE + "snap read\n");
-    assertEquals("events", options(c.tree("read")).getFirst(), c.tree("read"));
+    var readTree = c.view(app, "press role=option label=\"analytics\"\n" + SHOWN + SETTLE);
+    assertEquals("events", options(readTree).getFirst(), readTree);
   }
 
   @Test
@@ -870,13 +860,13 @@ class PaletteTest {
   @Test
   void tiesGoToTheShorterNameAndThenInTheOrderOfTheTree() throws Exception {
     var app = connected();
-    c.run(app, GO_TO + "type \"o\"\nframe\nsnap ties\n");
-    var all = options(c.tree("ties"));
+    var tiesTree = c.view(app, GO_TO + "type \"o\"\nframe\n");
+    var all = options(tiesTree);
     // Its start, then anywhere: stock before customers and low_stock, which are as long.
     assertEquals(
         List.of("orders", "order_totals", "stock", "customers", "low_stock"),
         all.subList(0, 5),
-        c.tree("ties"));
+        tiesTree);
   }
 
   @Test
@@ -933,18 +923,15 @@ class PaletteTest {
   @Test
   void findWithoutAScopeAsksForAConnectionAndThenItsDatabaseOrSchema() throws Exception {
     var app = connected();
-    c.run(app, FindTabTest.INVENTORY_ROW + PALETTE + "type \"file: find\"\nframe\nsnap command\n");
-    var command = c.tree("command");
+    var command = c.view(app, FindTabTest.INVENTORY_ROW + PALETTE + "type \"file: find\"\nframe\n");
     assertFalse(line(command, "label=\"File: Find…\"").contains("disabled"), command);
-    c.run(app, "press role=option label=\"File: Find…\"\n" + SHOWN + "snap connections\n");
-    var connections = c.tree("connections");
+    var connections = c.view(app, "press role=option label=\"File: Find…\"\n" + SHOWN);
     assertTrue(
         line(connections, "role=textbox").contains("label=\"" + FindIn.CONNECTION + "\""),
         connections);
     assertEquals(List.of("shop-prod", "inventory"), options(connections), connections);
     assertTrue(option(connections, "shop-prod").contains("\"PostgreSQL\""), connections);
-    c.run(app, "type \"shop\"\nframe\nkey Enter\n" + SHOWN + "snap where\n");
-    var where = c.tree("where");
+    var where = c.view(app, "type \"shop\"\nframe\nkey Enter\n" + SHOWN);
     assertTrue(
         line(where, "role=textbox").contains("label=\"Database or schema of shop-prod to search\""),
         where);
@@ -965,8 +952,7 @@ class PaletteTest {
         options(where),
         where);
     assertTrue(line(where, "role=option label=\"shop\"").contains("selected"), where);
-    c.run(app, "type \"sales\"\nframe\nkey Enter\n" + SHOWN + SETTLE + "snap opened\n");
-    var opened = c.tree("opened");
+    var opened = c.view(app, "type \"sales\"\nframe\nkey Enter\n" + SHOWN + SETTLE);
     assertTrue(opened.contains("role=tab label=\"shop-prod: Find in shop.sales\""), opened);
     assertFalse(opened.contains("label=\"Command palette\""), opened);
   }
@@ -975,11 +961,10 @@ class PaletteTest {
   void findHighlightsTheDatabaseConnectedToWhereTheProfileNamesNone() throws Exception {
     // PostgreSQL connects to the database of the user's name, which is not the first.
     var app = connected(SHOP.withDatabase("").withUser("analytics"), INVENTORY);
-    c.run(
+    var where = c.view(
         app,
         FindTabTest.INVENTORY_ROW + "key F control shift\n" + SHOWN
-            + "type \"shop\"\nframe\nkey Enter\n" + SHOWN + "snap where\n");
-    var where = c.tree("where");
+            + "type \"shop\"\nframe\nkey Enter\n" + SHOWN);
     assertTrue(line(where, "role=option label=\"analytics\"").contains("selected"), where);
     assertFalse(line(where, "role=option label=\"shop\"").contains("selected"), where);
   }
@@ -1001,8 +986,7 @@ class PaletteTest {
         List.of("inventory", "information_schema", "mysql", "performance_schema"),
         options(where),
         where);
-    c.run(app, "key Enter\n" + SHOWN + SETTLE + "snap opened\n");
-    var opened = c.tree("opened");
+    var opened = c.view(app, "key Enter\n" + SHOWN + SETTLE);
     assertTrue(opened.contains("role=tab label=\"inventory: Find in inventory\""), opened);
   }
 
@@ -1011,11 +995,10 @@ class PaletteTest {
     var app = c.app(SHOP, INVENTORY);
     c.ready(app, SHOP, INVENTORY);
     c.servers.fail("databases " + PG, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
-    c.run(
+    var asked = c.view(
         app,
         START + open("inventory") + SETTLE + open("shop-prod") + SETTLE + FindTabTest.INVENTORY_ROW
-            + "key F control shift\n" + SHOWN + "snap asked\n");
-    var asked = c.tree("asked");
+            + "key F control shift\n" + SHOWN);
     assertTrue(line(asked, "role=option label=\"shop-prod\"").contains("disabled"), asked);
     assertTrue(option(asked, "shop-prod").contains("\"Its databases are not read\""), asked);
     assertFalse(line(asked, "role=option label=\"inventory\"").contains("disabled"), asked);
@@ -1024,8 +1007,8 @@ class PaletteTest {
   @Test
   void findIsDisabledWhileNoConnectionIsOpen() throws Exception {
     var app = c.app(SHOP, INVENTORY);
-    c.run(app, START + "key F control shift\n" + SHOWN + "snap none\n");
-    assertFalse(c.tree("none").contains("label=\"Command palette\""), c.tree("none"));
+    var noneTree = c.view(app, START + "key F control shift\n" + SHOWN);
+    assertFalse(noneTree.contains("label=\"Command palette\""), noneTree);
     assertTrue(app.state().finds(null).isEmpty());
   }
 }

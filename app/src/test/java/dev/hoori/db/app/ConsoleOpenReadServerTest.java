@@ -68,28 +68,25 @@ class ConsoleOpenReadServerTest {
       c.run(app, type("SELECT pg_backend_pid()") + RUN);
       long pid = ((Number) tab(app).outputs.getFirst().rows.getFirst().getFirst()).longValue();
 
-      c.run(
+      var openTree = c.view(
           app,
           "press #sql\nkey A control\nkey Delete\n"
               + type("SELECT n FROM generate_series(1, 500) n")
-              + RUN
-              + "snap open\n");
+              + RUN);
       var output = tab(app).outputs.getFirst();
       assertTrue(output.more);
       assertEquals(200, output.rows.size());
-      assertTrue(
-          near(c.tree("open"), "#result-status").contains(" so far · cursor open"), c.tree("open"));
+      assertTrue(near(openTree, "#result-status").contains(" so far · cursor open"), openTree);
       assertEquals(
           "idle in transaction",
           single(watcher, "SELECT state FROM pg_stat_activity WHERE pid = " + pid));
 
-      c.run(app, "press role=button label=\"Stop reading\"\nframe\n" + SETTLE + "snap stopped\n");
+      var stoppedTree = c.view(app, "press role=button label=\"Stop reading\"\nframe\n" + SETTLE);
       assertFalse(output.more);
       assertTrue(output.cut);
       assertEquals(200, output.rows.size());
       assertTrue(
-          near(c.tree("stopped"), "#result-status").contains(" rows; reading stopped"),
-          c.tree("stopped"));
+          near(stoppedTree, "#result-status").contains(" rows; reading stopped"), stoppedTree);
       Await.until(
           Duration.ofSeconds(5),
           "the transaction to end",
@@ -121,14 +118,13 @@ class ConsoleOpenReadServerTest {
       assertTrue(output.more);
       assertEquals("Query", single(watcher, command));
 
-      c.run(app, "advance " + ConsoleTab.IDLE_SECONDS + "\nframe\n" + SETTLE + "snap idle\n");
+      var idleTree = c.view(app, "advance " + ConsoleTab.IDLE_SECONDS + "\nframe\n" + SETTLE);
       assertFalse(output.more);
       assertTrue(output.cut);
       assertEquals(200, output.rows.size());
       assertTrue(
-          near(c.tree("idle"), "#result-status")
-              .contains(" rows; reading stopped after being idle"),
-          c.tree("idle"));
+          near(idleTree, "#result-status").contains(" rows; reading stopped after being idle"),
+          idleTree);
 
       Await.until(
           Duration.ofSeconds(10),

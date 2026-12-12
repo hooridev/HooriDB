@@ -97,10 +97,8 @@ class ValuePanelTest {
     t.servers.whole(KINDS, "doc", "2", LONG);
     var app = kinds(List.of(
         kinds(1, "{\"a\": 1}"), kinds(2, new Cut(LONG.substring(0, 1024), OptionalLong.empty()))));
-    t.c.run(
-        app,
-        "press #cell-1-" + DOC + "\nkey Enter shift\nadvance 1\nframe\n" + SETTLE + "snap whole\n");
-    String whole = t.c.tree("whole");
+    String whole =
+        t.c.view(app, "press #cell-1-" + DOC + "\nkey Enter shift\nadvance 1\nframe\n" + SETTLE);
     // Formatted whole: the dump writes its start, its end and its length.
     var formatted = Json.format(LONG).text();
     var editor = editor(whole);
@@ -112,15 +110,13 @@ class ValuePanelTest {
     assertTrue(whole.contains("text role=heading \"doc\""), whole);
     assertTrue(t.servers.calls.contains("whole " + KINDS + " doc 2"), t.servers.calls.toString());
     // The panel follows the selection: a value read whole shows as it is.
-    t.c.run(app, "key ArrowUp\nframe\nsnap first\n");
-    assertTrue(
-        editor(t.c.tree("first")).contains("\"" + dumped("{\n    \"a\": 1\n}") + "\""),
-        t.c.tree("first"));
+    var firstTree = t.c.view(app, "key ArrowUp\nframe\n");
+    assertTrue(editor(firstTree).contains("\"" + dumped("{\n    \"a\": 1\n}") + "\""), firstTree);
     // Shift+Enter closes it from the grid, and from the panel.
-    t.c.run(app, "key Enter shift\nadvance 1\nframe\nsnap closed\n");
-    assertFalse(t.c.tree("closed").contains("#value-panel"), t.c.tree("closed"));
+    var closedTree = t.c.view(app, "key Enter shift\nadvance 1\nframe\n");
+    assertFalse(closedTree.contains("#value-panel"), closedTree);
     assertFalse(t.tab(app).value.open);
-    t.c.run(app, """
+    var closedThere = t.c.view(app, """
             key Enter shift
             advance 1
             frame
@@ -128,20 +124,16 @@ class ValuePanelTest {
             key Enter shift
             advance 1
             frame
-            snap closed-there
             """);
-    assertFalse(t.c.tree("closed-there").contains("#value-panel"), t.c.tree("closed-there"));
+    assertFalse(closedThere.contains("#value-panel"), closedThere);
     assertFalse(t.tab(app).value.open);
   }
 
   @Test
   void jsonThatIsNotValidShowsAsItCameWithItsProblem() throws Exception {
     var app = kinds(List.of(kinds(1, "{\"a\": }")));
-    t.c.run(
-        app,
-        "press #cell-0-" + DOC + "\npress role=button label=\"Value\"\nadvance 1\nframe\n"
-            + "snap invalid\n");
-    var invalid = t.c.tree("invalid");
+    var invalid = t.c.view(
+        app, "press #cell-0-" + DOC + "\npress role=button label=\"Value\"\nadvance 1\nframe\n");
     var editor = editor(invalid);
     assertTrue(editor.contains("\"" + dumped("{\"a\": }") + "\""), editor);
     assertTrue(editor.contains("squiggle 6-7"), editor);
@@ -154,23 +146,20 @@ class ValuePanelTest {
     t.servers.hold(key);
     var app = kinds(List.of(
         kinds(1, "{\"a\": 1}"), kinds(2, new Cut(LONG.substring(0, 1024), OptionalLong.empty()))));
-    t.c.run(app, "press #cell-1-" + DOC + "\nkey Enter shift\nadvance 1\nframe\nsnap waiting\n");
+    var waitingTree =
+        t.c.view(app, "press #cell-1-" + DOC + "\nkey Enter shift\nadvance 1\nframe\n");
     eventually(() -> t.servers.calls.contains(key));
-    assertTrue(t.c.tree("waiting").contains("label=\"Reading the value\""), t.c.tree("waiting"));
-    t.c.run(app, "key ArrowUp\nframe\nsnap moved\n");
-    assertTrue(
-        editor(t.c.tree("moved")).contains("\"" + dumped("{\n    \"a\": 1\n}") + "\""),
-        t.c.tree("moved"));
+    assertTrue(waitingTree.contains("label=\"Reading the value\""), waitingTree);
+    var movedTree = t.c.view(app, "key ArrowUp\nframe\n");
+    assertTrue(editor(movedTree).contains("\"" + dumped("{\n    \"a\": 1\n}") + "\""), movedTree);
     eventually(() -> t.servers.interrupted.contains(key));
   }
 
   @Test
   void aWholeValueThatCannotBeReadSaysWhy() throws Exception {
     var app = kinds(List.of(kinds(2, new Cut(LONG.substring(0, 1024), OptionalLong.empty()))));
-    t.c.run(
-        app,
-        "press #cell-0-" + DOC + "\nkey Enter shift\nadvance 1\nframe\n" + SETTLE + "snap gone\n");
-    String gone = t.c.tree("gone");
+    String gone =
+        t.c.view(app, "press #cell-0-" + DOC + "\nkey Enter shift\nadvance 1\nframe\n" + SETTLE);
     assertTrue(
         gone.contains("\"Could not be read whole: the server's words for NOT_FOUND\""), gone);
     // What the page holds shows meanwhile, as it came.
@@ -182,11 +171,9 @@ class ValuePanelTest {
     var logs = CatalogRig.PG + "/shop.public.logs";
     t.servers.values(logs, List.of(List.of(new Cut("x".repeat(1024), OptionalLong.of(5_000)))));
     var app = t.shop();
-    t.c.run(
+    String keyless = t.c.view(
         app,
-        table("logs") + SETTLE + "press #cell-0-0\nkey Enter shift\nadvance 1\nframe\n" + SETTLE
-            + "snap keyless\n");
-    String keyless = t.c.tree("keyless");
+        table("logs") + SETTLE + "press #cell-0-0\nkey Enter shift\nadvance 1\nframe\n" + SETTLE);
     assertTrue(
         keyless.contains("\"Cut short: the first 1024 characters of 5.0 kB; without a whole"
             + " primary or unique key the rest cannot be read\""),
@@ -344,13 +331,12 @@ class ValuePanelTest {
     row[0] = 1L;
     row[9] = OffsetDateTime.of(2026, 11, 13, 13, 30, 0, 0, ZoneOffset.UTC);
     var app = kinds(List.of(Arrays.asList(row)));
-    t.c.run(app, "press #cell-0-9\nkey Enter shift\nadvance 1\nframe\nsnap berlin\n");
-    assertTrue(
-        editor(t.c.tree("berlin")).contains("\"2026-11-13 14:30:00+01\""), t.c.tree("berlin"));
+    var berlinTree = t.c.view(app, "press #cell-0-9\nkey Enter shift\nadvance 1\nframe\n");
+    assertTrue(editor(berlinTree).contains("\"2026-11-13 14:30:00+01\""), berlinTree);
 
     app.post(() -> app.state().choose(app.state().settings.withTimeZone(ZoneId.of("UTC"))));
-    t.c.run(app, "await\nframe\nsnap utc\n");
-    assertTrue(editor(t.c.tree("utc")).contains("\"2026-11-13 13:30:00+00\""), t.c.tree("utc"));
+    var utcTree = t.c.view(app, "await\nframe\n");
+    assertTrue(editor(utcTree).contains("\"2026-11-13 13:30:00+00\""), utcTree);
   }
 
   /** Copy NULL setting controls single-cell and multi-cell copies in console results. */
@@ -389,13 +375,12 @@ class ValuePanelTest {
   void theCellsPageStaysWhileThePanelShowsItAndARowGoneShowsNone() throws Exception {
     t.servers.rows(TableRig.BIG, 10_000, OptionalLong.of(10_000));
     var app = t.shop();
-    t.c.run(
+    var farTree = t.c.view(
         app,
         table("big") + SETTLE + "press #cell-2-1\nkey Enter shift\nadvance 1\nframe\n"
             + IntStream.rangeClosed(1, 12)
                 .mapToObj(i -> TableRig.scroll(i * 400L) + SETTLE)
-                .collect(Collectors.joining())
-            + "snap far\n");
+                .collect(Collectors.joining()));
     // More pages than are kept were read on the way; the one of the cell stays.
     assertTrue(t.servers.calls.contains("read " + TableRig.BIG + " 4800-5000"));
     var first = "read " + TableRig.BIG + " 0-200";
@@ -407,13 +392,12 @@ class ValuePanelTest {
     eventually(() -> t.servers.calls.stream().filter(first::equals).count() == 2);
     t.c.run(app, TableRig.scroll(5200));
     held.countDown();
-    t.c.run(app, SETTLE + "snap refreshed\n");
+    var refreshedTree = t.c.view(app, SETTLE);
     assertFalse(t.servers.interrupted.contains(first), t.servers.interrupted.toString());
-    assertTrue(editor(t.c.tree("refreshed")).contains("\"name 3\""), t.c.tree("refreshed"));
-    assertTrue(editor(t.c.tree("far")).contains("\"name 3\""), editor(t.c.tree("far")));
+    assertTrue(editor(refreshedTree).contains("\"name 3\""), refreshedTree);
+    assertTrue(editor(farTree).contains("\"name 3\""), editor(farTree));
     t.servers.rows(TableRig.BIG, 2, OptionalLong.of(2));
-    t.c.run(app, "press role=button label=\"Refresh\"\n" + SETTLE + "snap gone\n");
-    String gone = t.c.tree("gone");
+    String gone = t.c.view(app, "press role=button label=\"Refresh\"\n" + SETTLE);
     assertFalse(gone.contains("Reading the value"), gone);
     assertTrue(gone.contains("\"No cell\""), gone);
   }

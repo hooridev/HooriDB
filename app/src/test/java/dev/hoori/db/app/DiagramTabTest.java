@@ -108,7 +108,7 @@ class DiagramTabTest {
         c.tree("viewmenu").contains("role=menuitem label=\"" + DiagramTab.TITLE + "\""),
         c.tree("viewmenu"));
 
-    c.run(app, menu("orders", "Structure", DiagramTab.TITLE) + SETTLE + "snap er\n");
+    var erTree = c.view(app, menu("orders", "Structure", DiagramTab.TITLE) + SETTLE);
     var tab = diagramTab(app);
     // Default depth 2: orders (0), customers & order_items (1), products (2); not
     // billing.categories (3).
@@ -125,8 +125,8 @@ class DiagramTabTest {
                 && e.sent().purpose() == Purpose.CATALOG),
         app.state().statements.entries().toString());
     // Non-primary indexes appear in the tree dump; primary-key indexes are omitted.
-    assertTrue(c.tree("er").contains("customers_email_uq"), c.tree("er"));
-    assertFalse(c.tree("er").contains("orders_pkey"), c.tree("er"));
+    assertTrue(erTree.contains("customers_email_uq"), erTree);
+    assertFalse(erTree.contains("orders_pkey"), erTree);
 
     // Pressing a table card focuses the canvas and selects it; Space opens its rows tab.
     c.run(app, "press #public.orders\nframe\nkey Space\nframe\n" + SETTLE);
@@ -207,8 +207,8 @@ class DiagramTabTest {
     c.run(app, SETTLE + "frame\n");
     assertNotNull(app.state().diagram(saved.id()));
     app.state().tabs.select(main, main.tabs().indexOf(reopened));
-    c.run(app, "frame\nsnap diagram-gone\n");
-    assertTrue(c.tree("diagram-gone").contains("Connection deleted"), c.tree("diagram-gone"));
+    var diagramGone = c.view(app, "frame\n");
+    assertTrue(diagramGone.contains("Connection deleted"), diagramGone);
   }
 
   @Test
@@ -235,14 +235,14 @@ class DiagramTabTest {
     assertNull(DiagramTab.targetFor(app.state(), main));
 
     // Open the ER diagram of schema public from its context menu: regular tables only, no Depth.
-    c.run(app, menu("public", "Structure", DiagramTab.TITLE) + SETTLE + "snap schema-er\n");
+    var schemaEr = c.view(app, menu("public", "Structure", DiagramTab.TITLE) + SETTLE);
     var schemaTab = diagramTab(app);
     assertTrue(schemaTab.wholeContainer());
     assertEquals("shop-prod: ER diagram of public", schemaTab.tabTitle(app.state()));
     assertEquals(
         List.of("customers", "order_items", "orders", "products"),
         schemaTab.found.members().stream().map(m -> m.table().name()).toList());
-    assertFalse(c.tree("schema-er").contains("label=\"Depth\""), c.tree("schema-er"));
+    assertFalse(schemaEr.contains("label=\"Depth\""), schemaEr);
     assertTrue(
         app.state().statements.entries().stream()
             .anyMatch(e -> e.sent()
@@ -255,36 +255,34 @@ class DiagramTabTest {
     assertEquals(1, main.tabs().size());
 
     // Select a table in the schema diagram and open "Diagram of selected" -> new tab for orders.
-    c.run(
+    var walkedTree = c.view(
         app,
         "press #public.orders\nframe\npress role=button label=\"Diagram of selected\"\nframe\n"
-            + SETTLE + "snap walked\n");
-    assertEquals(2, main.tabs().size(), c.tree("walked"));
+            + SETTLE);
+    assertEquals(2, main.tabs().size(), walkedTree);
     var ordersTab = (DiagramTab) main.activeTab();
     assertFalse(ordersTab.wholeContainer());
     assertEquals("orders", ordersTab.tableName);
     // Start table is selected on open, so "Diagram of selected" is disabled until another table is
     // chosen.
     assertTrue(
-        c.tree("walked")
+        walkedTree
             .lines()
             .anyMatch(l -> l.contains("label=\"Diagram of selected\"") && l.contains("disabled")),
-        c.tree("walked"));
+        walkedTree);
 
     // Hold a new diagram read and cancel it -> empty state with Try again; cancel a refresh ->
     // keeps previous diagram.
     var gate = c.servers.hold("columns " + PG + "/shop.public.customers");
-    c.run(
-        app,
-        menu("customers", "Structure", DiagramTab.TITLE)
-            + "frame\nadvance 1\nframe\nsnap reading\n");
-    assertTrue(c.tree("reading").contains("role=button label=\"Cancel\""), c.tree("reading"));
-    c.run(app, "press role=button label=\"Cancel\"\nframe\nadvance 1\nframe\nsnap cancelled\n");
+    var readingTree =
+        c.view(app, menu("customers", "Structure", DiagramTab.TITLE) + "frame\nadvance 1\nframe\n");
+    assertTrue(readingTree.contains("role=button label=\"Cancel\""), readingTree);
+    var cancelledTree =
+        c.view(app, "press role=button label=\"Cancel\"\nframe\nadvance 1\nframe\n");
     gate.countDown();
     c.run(app, SETTLE);
-    assertTrue(c.tree("cancelled").contains("Reading cancelled"), c.tree("cancelled"));
-    assertTrue(
-        c.tree("cancelled").contains("role=button label=\"Try again\""), c.tree("cancelled"));
+    assertTrue(cancelledTree.contains("Reading cancelled"), cancelledTree);
+    assertTrue(cancelledTree.contains("role=button label=\"Try again\""), cancelledTree);
 
     // Cancelling a refresh of an already-loaded diagram restores the previous diagram.
     var refreshGate = c.servers.hold("columns " + PG + "/shop.public.orders");
@@ -299,12 +297,12 @@ class DiagramTabTest {
         frame
         """);
     assertTrue(ordersTab.busy());
-    c.run(app, "press role=button label=\"Cancel\"\nframe\nadvance 1\nframe\nsnap kept\n");
+    var keptTree = c.view(app, "press role=button label=\"Cancel\"\nframe\nadvance 1\nframe\n");
     refreshGate.countDown();
     c.run(app, SETTLE);
     assertFalse(ordersTab.busy());
     assertNotNull(ordersTab.found);
-    assertTrue(c.tree("kept").contains("customers_email_uq"), c.tree("kept"));
+    assertTrue(keptTree.contains("customers_email_uq"), keptTree);
   }
 
   /** The pin and the mode given to the products table, as kept. */

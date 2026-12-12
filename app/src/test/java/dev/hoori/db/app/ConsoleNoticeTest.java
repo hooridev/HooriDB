@@ -55,15 +55,15 @@ class ConsoleNoticeTest extends ConsoleTransactions {
         app, close + "snap first\npress #answer-cancel\nframe\n" + OPENED + close + "snap again\n");
     assertTrue(c.tree("again").contains("role=dialog label=\"The outcome is not known\""));
     // Another statement does not clear it.
-    c.run(app, "press #answer-cancel\nframe\n" + OPENED + "press #sql\n" + RUN + "snap ran\n");
-    assertTrue(c.tree("ran").contains("#doubt"), c.tree("ran"));
-    c.run(app, "press role=button label=\"Acknowledge\"\nframe\n" + OPENED + "snap read\n");
-    assertFalse(c.tree("read").contains("#doubt"), c.tree("read"));
-    c.run(app, "press role=tab label=\"Messages\"\nframe\nsnap messages\n");
-    assertTrue(c.tree("messages").contains("Outcome not known"), c.tree("messages"));
+    var ranTree = c.view(app, "press #answer-cancel\nframe\n" + OPENED + "press #sql\n" + RUN);
+    assertTrue(ranTree.contains("#doubt"), ranTree);
+    var readTree = c.view(app, "press role=button label=\"Acknowledge\"\nframe\n" + OPENED);
+    assertFalse(readTree.contains("#doubt"), readTree);
+    var messagesTree = c.view(app, "press role=tab label=\"Messages\"\nframe\n");
+    assertTrue(messagesTree.contains("Outcome not known"), messagesTree);
     // What asks now is the transaction the statement began, not the outcome that was read.
-    c.run(app, close + "snap open\n");
-    assertTrue(c.tree("open").contains("role=dialog label=\"Commit the transaction?\""));
+    var openTree = c.view(app, close);
+    assertTrue(openTree.contains("role=dialog label=\"Commit the transaction?\""));
     c.run(app, "press #answer-rollback\nframe\n" + OPENED + SETTLE);
     assertTrue(app.state().consoles(null).isEmpty());
   }
@@ -74,15 +74,13 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     servers.failsAtGiveUp(
         ORDERS, FakeServers.serverError(Failure.Kind.CONSTRAINT, "the commit at give-up failed"));
     var app = k.console(SHOP);
-    c.run(app, type(ORDERS + ";\n" + COUNT) + RUN_ALL + "snap given\n");
+    var givenTree = c.view(app, type(ORDERS + ";\n" + COUNT) + RUN_ALL);
     assertTrue(servers.calls.contains("close " + PG + " " + ORDERS), servers.calls.toString());
     // The fifth review's first finding: what came after it is not sent, and the run stops.
     assertFalse(servers.calls.contains("run " + PG + " " + COUNT), servers.calls.toString());
-    assertTrue(line(c.tree("given"), "#problem").contains("Not run"), c.tree("given"));
-    c.run(app, "press role=tab label=\"Messages\"\nframe\n" + OPENED + "snap messages\n");
-    assertTrue(
-        c.tree("messages").contains(Session.ENDED + "the commit at give-up failed"),
-        c.tree("messages"));
+    assertTrue(line(givenTree, "#problem").contains("Not run"), givenTree);
+    var messagesTree = c.view(app, "press role=tab label=\"Messages\"\nframe\n" + OPENED);
+    assertTrue(messagesTree.contains(Session.ENDED + "the commit at give-up failed"), messagesTree);
     assertTrue(noticed(app).contains(Session.ENDED + "the commit at give-up failed"));
   }
 
@@ -108,12 +106,11 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       }
       return !app.state().notices.isEmpty();
     });
-    c.run(app, "frame\n" + NOTICES + "snap told\n");
-    String told = c.tree("told");
+    String told = c.view(app, "frame\n" + NOTICES);
     assertTrue(near(told, "#notice-1").contains("shop-prod · " + ORDERS), told);
     assertTrue(noticed(app).contains("could not serialize access"), noticed(app));
-    c.run(app, "press #close in #notice-1\nframe\nadvance 1\nframe\nsnap dismissed\n");
-    assertFalse(c.tree("dismissed").contains("#notice-1"), c.tree("dismissed"));
+    var dismissedTree = c.view(app, "press #close in #notice-1\nframe\nadvance 1\nframe\n");
+    assertFalse(dismissedTree.contains("#notice-1"), dismissedTree);
     assertTrue(app.state().notices.isEmpty());
   }
 
@@ -130,7 +127,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
             Failure.Kind.OTHER,
             "Timed out after 10 s as the statement was ended: the connection was closed."));
     var app = k.console(SHOP);
-    c.run(app, type(ORDERS + ";\n" + COUNT) + RUN_ALL + "snap given\n");
+    var givenTree = c.view(app, type(ORDERS + ";\n" + COUNT) + RUN_ALL);
     String notice = app.state().notices.getFirst().what();
     assertEquals(
         Session.ENDED
@@ -138,7 +135,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
         notice);
     assertFalse(notice.contains("changed"), notice);
     assertFalse(notice.contains(".."), notice);
-    String given = c.tree("given");
+    String given = givenTree;
     assertFalse(near(given, "#problem").contains("What it changed"), given);
     assertFalse(near(given, "#problem").contains(".."), given);
 
@@ -202,7 +199,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.ready(app, SHOP);
     c.run(app, CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
     c.secrets.gate = new CountDownLatch(1);
-    c.run(app, """
+    var waitsTree = c.view(app, """
             press role=textbox label="User"
             type "2"
             press role=textbox label="Password"
@@ -211,14 +208,12 @@ class ConsoleNoticeTest extends ConsoleTransactions {
             frame
             press role=button label="Save"
             frame
-            snap waits
             """);
-    assertTrue(line(c.tree("waits"), "role=button label=\"Cancel\"").contains("disabled"));
+    assertTrue(line(waitsTree, "role=button label=\"Cancel\"").contains("disabled"));
     assertNotNull(app.state().guard.pending(), "the save holds its lock");
-    c.run(app, "advance " + State.KEYRING_SECONDS + "\nframe\nsnap slow\n");
-    assertTrue(c.tree("slow").contains("The system keyring does not answer"), c.tree("slow"));
-    c.run(app, "press role=button label=\"Cancel\"\nframe\nsnap given\n");
-    String given = c.tree("given");
+    var slowTree = c.view(app, "advance " + State.KEYRING_SECONDS + "\nframe\n");
+    assertTrue(slowTree.contains("The system keyring does not answer"), slowTree);
+    String given = c.view(app, "press role=button label=\"Cancel\"\nframe\n");
     assertTrue(given.contains("the save was given up"), given);
     assertNull(app.state().guard.pending(), "the lock ended");
     assertFalse(app.state().dialogs.dialog.changing());
@@ -240,9 +235,9 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       c.run(app, type(ORDERS) + RUN);
       c.run(app, type(";\n" + COUNT) + "key Enter control\nframe\nframe\n");
       eventually(() -> servers.calls.contains("close " + PG + " " + ORDERS));
-      c.run(app, after + OPENED + SETTLE + NOTICES + "snap after\n");
+      var afterTree = c.view(app, after + OPENED + SETTLE + NOTICES);
       assertTrue(noticed(app).contains(Session.ENDED + DUPLICATE), after + noticed(app));
-      assertTrue(near(c.tree("after"), "#notice-1").contains(DUPLICATE), c.tree("after"));
+      assertTrue(near(afterTree, "#notice-1").contains(DUPLICATE), afterTree);
       servers.calls.clear();
     }
   }
@@ -296,7 +291,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.run(app, CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
     var late = new CountDownLatch(1);
     c.secrets.late = late;
-    c.run(
+    var waitingTree = c.view(
         app,
         "press role=textbox label=\"User\"\ntype \"2\"\n"
             + "press role=textbox label=\"Password\"\ntype \"first\"\n"
@@ -309,8 +304,8 @@ class ConsoleNoticeTest extends ConsoleTransactions {
             + "press role=button label=\"Discard\"\nframe\n" + OPENED
             + menu("shop-prod", "Delete…") + OPENED
             + "press role=button label=\"Delete\"\nframe\nadvance " + State.KEYRING_SECONDS
-            + "\nframe\nadvance 1\nframe\nsnap waiting\n");
-    assertTrue(c.tree("waiting").contains("this one waits behind it"), c.tree("waiting"));
+            + "\nframe\nadvance 1\nframe\n");
+    assertTrue(waitingTree.contains("this one waits behind it"), waitingTree);
     late.countDown(); // the save given up writes now, as a native call can
     c.run(app, SETTLE + "snap deleted\n");
     assertFalse(c.secrets.stored.containsKey(SHOP.id()), "the delete came last");
@@ -369,9 +364,9 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     var app = k.console(SHOP);
     c.run(app, type(ORDERS) + RUN + menu("shop-prod", "New console") + SETTLE + type(ORDERS) + RUN);
     assertEquals(2, app.state().consoles(null).size());
-    c.run(app, menu("shop-prod", "Disconnect") + OPENED + SETTLE + NOTICES + "snap both\n");
+    var bothTree = c.view(app, menu("shop-prod", "Disconnect") + OPENED + SETTLE + NOTICES);
     assertEquals(2, app.state().notices.size(), noticed(app));
-    String both = c.tree("both");
+    String both = bothTree;
     assertTrue(near(both, "#notice-1").contains(DUPLICATE), both);
     assertTrue(near(both, "#notice-2").contains(DUPLICATE), both);
   }
@@ -381,8 +376,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
   void aSwitchThatGivesUpAReadLeavesItsGridCut() throws Exception {
     var app = k.console(SHOP);
     c.run(app, type(ORDERS) + RUN + MANUAL);
-    c.run(app, "scroll #grid row 180\nframe\nframe\n" + SETTLE + "snap scrolled\n");
-    String scrolled = c.tree("scrolled");
+    String scrolled = c.view(app, "scroll #grid row 180\nframe\nframe\n" + SETTLE);
     assertFalse(
         servers.calls.contains("next " + PG + " " + ORDERS + " 200"), servers.calls.toString());
     assertTrue(near(scrolled, "#result-status").contains("the rest was not read"), scrolled);
@@ -547,8 +541,8 @@ class ConsoleNoticeTest extends ConsoleTransactions {
         app,
         "press #close-0\nframe\n" + OPENED + "press #answer-rollback\nframe\n" + OPENED + SETTLE);
     assertEquals(1, app.state().consoles(null).size(), "the failed Rollback stopped the close");
-    c.run(app, "press #close-0\nframe\n" + OPENED + "snap again\n");
-    assertTrue(c.tree("again").contains("End the connection"), c.tree("again"));
+    var againTree = c.view(app, "press #close-0\nframe\n" + OPENED);
+    assertTrue(againTree.contains("End the connection"), againTree);
     c.run(app, "press #answer-go-on\nframe\n" + OPENED + SETTLE);
     assertTrue(app.state().consoles(null).isEmpty());
     assertTrue(noticed(app).contains(ConsoleTab.WENT_ON), noticed(app));
@@ -562,10 +556,10 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     servers.hold(key);
     c.run(app, "press #close-0\nframe\n" + OPENED + "press #answer-commit\nframe\nframe\n");
     eventually(() -> servers.calls.contains(key));
-    c.run(app, "frame\nsnap waiting\n");
-    assertFalse(c.tree("waiting").contains("End the connection"), "not at once");
-    c.run(app, "advance " + ConsoleTab.FIRM_SECONDS + "\nframe\n" + OPENED + "snap overdue\n");
-    assertTrue(c.tree("overdue").contains("End the connection"), c.tree("overdue"));
+    var waitingTree = c.view(app, "frame\n");
+    assertFalse(waitingTree.contains("End the connection"), "not at once");
+    var overdueTree = c.view(app, "advance " + ConsoleTab.FIRM_SECONDS + "\nframe\n" + OPENED);
+    assertTrue(overdueTree.contains("End the connection"), overdueTree);
     c.run(app, "press #answer-go-on\nframe\n" + OPENED + SETTLE);
     assertTrue(app.state().consoles(null).isEmpty());
     assertTrue(noticed(app).contains(ConsoleTab.WENT_ON), noticed(app));
@@ -580,10 +574,9 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.secrets.stored.put(SHOP.id(), "old");
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(
-        app,
-        CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE + "snap kept\n");
-    assertTrue(line(c.tree("kept"), "role=checkbox").contains("checked"), "it says it holds one");
+    var keptTree =
+        c.view(app, CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
+    assertTrue(line(keptTree, "role=checkbox").contains("checked"), "it says it holds one");
     var late = new CountDownLatch(1);
     c.secrets.late = late;
     c.run(
@@ -595,8 +588,8 @@ class ConsoleNoticeTest extends ConsoleTransactions {
             + OPENED);
     c.secrets.fails = true; // the delete given up fails, and so does the refresh behind it
     late.countDown();
-    c.run(app, SETTLE + "snap unknown\n");
-    assertTrue(c.tree("unknown").contains("is not known"), c.tree("unknown"));
+    var unknownTree = c.view(app, SETTLE);
+    assertTrue(unknownTree.contains("is not known"), unknownTree);
     assertTrue(c.secrets.stored.containsKey(SHOP.id()), "still there");
     c.secrets.fails = false;
     c.run(app, "press role=button label=\"Save\"\nframe\n" + SETTLE);
@@ -616,11 +609,10 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     app.state().forgetPassword(SHOP.id()); // from the keyring, not this session
     var never = new CountDownLatch(1);
     c.secrets.late = never;
-    c.run(
+    String asked = c.view(
         app,
         CatalogRig.START + CatalogRig.open("shop-prod") + "frame\nadvance " + State.KEYRING_SECONDS
-            + "\nframe\n" + OPENED + "snap asked\n");
-    String asked = c.tree("asked");
+            + "\nframe\n" + OPENED);
     assertTrue(asked.contains("The system keyring did not answer"), asked);
     c.run(
         app,
@@ -638,12 +630,11 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.secrets.late = never;
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(
+    String ready = c.view(
         app,
         CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED
             + "press role=textbox label=\"User\"\ntype \"2\"\nframe\nadvance "
-            + State.KEYRING_SECONDS + "\nframe\nadvance 1\nframe\nsnap ready\n");
-    String ready = c.tree("ready");
+            + State.KEYRING_SECONDS + "\nframe\nadvance 1\nframe\n");
     assertFalse(line(ready, "role=button label=\"Save\"").contains("disabled"), ready);
     assertTrue(ready.contains("is not known"), ready);
     never.countDown();
@@ -724,12 +715,10 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       assertTrue(tab.outputs.getFirst().more, "a read left open on the stuck connection");
       stuck.arm();
       // Its give-up runs to its short deadline, which the shipped one would overrun.
-      c.run(
+      String ended = c.view(
           app,
-          type(";\n" + COUNT) + "key Enter control\nframe\nawait "
-              + ShortEnding.CLOSES.toSeconds() + "\nframe\n" + SETTLE
-              + "snap ended\n");
-      String ended = c.tree("ended");
+          type(";\n" + COUNT) + "key Enter control\nframe\nawait " + ShortEnding.CLOSES.toSeconds()
+              + "\nframe\n" + SETTLE);
       assertFalse(tab.connected(), "the session is over");
       assertTrue(line(ended, "#problem").contains("Disconnected"), ended);
       assertEquals(
@@ -774,9 +763,9 @@ class ConsoleNoticeTest extends ConsoleTransactions {
         "open " + PG + "/shop",
         FakeServers.notConnected(
             dev.hoori.db.core.connect.ConnectionException.Failure.UNREACHABLE));
-    c.run(app, type(";\n" + COUNT) + RUN + "snap failed\n");
+    var failedTree = c.view(app, type(";\n" + COUNT) + RUN);
     assertFalse(k.tab(app).busy(), "not busy");
-    assertTrue(line(c.tree("failed"), "#problem").contains("role=note"), c.tree("failed"));
+    assertTrue(line(failedTree, "#problem").contains("role=note"), failedTree);
   }
 
   /** 3: a Teller wiped with its session posts no word of the server's that arrives after. */
@@ -872,9 +861,8 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       assertTrue(noticed(app).contains(Session.ENDED + DUPLICATE), trigger + noticed(app));
       assertFalse(k.tab(app).outputs.getFirst().more);
       assertTrue(k.tab(app).outputs.getFirst().cut);
-      c.run(app, "press #sql\nkey A control\nkey Delete\n" + type(COUNT) + RUN + "snap next\n");
-      assertTrue(
-          ConsoleRig.status(c.tree("next")).contains("\"Ran in 4.0 ms · 1 row\""), c.tree("next"));
+      var nextTree = c.view(app, "press #sql\nkey A control\nkey Delete\n" + type(COUNT) + RUN);
+      assertTrue(ConsoleRig.status(nextTree).contains("\"Ran in 4.0 ms · 1 row\""), nextTree);
       servers.calls.clear();
     }
     // A give-up that lost the connection closes the session so the next Run opens a new one.
@@ -884,11 +872,10 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.run(app, type(ORDERS) + RUN + "press role=button label=\"Stop reading\"\nframe\n" + SETTLE);
     assertFalse(k.tab(app).connected());
     assertTrue(noticed(app).contains(Session.ENDED + "server gone"), noticed(app));
-    c.run(
-        app, "press #sql\nkey A control\nkey Delete\n" + type(COUNT) + RUN + "snap reconnected\n");
+    var reconnectedTree =
+        c.view(app, "press #sql\nkey A control\nkey Delete\n" + type(COUNT) + RUN);
     assertTrue(k.tab(app).connected());
     assertTrue(
-        ConsoleRig.status(c.tree("reconnected")).contains("\"Ran in 4.0 ms · 1 row\""),
-        c.tree("reconnected"));
+        ConsoleRig.status(reconnectedTree).contains("\"Ran in 4.0 ms · 1 row\""), reconnectedTree);
   }
 }

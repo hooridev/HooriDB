@@ -85,16 +85,14 @@ class TransferTabTest {
   @Test
   void itOpensOnTheDatabaseWithTheTargetToChoose() throws Exception {
     var app = opened(MARIA);
-    c.run(app, "snap opened\n");
-    var tree = c.tree("opened");
+    var tree = app.tree().dump();
     assertTrue(tree.contains(TAB), tree);
     assertTrue(tree.contains("label=\"items\""), tree);
     assertTrue(tree.contains("label=\"stock\""), tree);
     // The same database on both ends reads what it writes.
     assertTrue(tree.contains("The source and the target are the same"), tree);
 
-    c.run(app, choose("Target database", "archive") + SETTLE + "snap chosen\n");
-    var chosen = c.tree("chosen");
+    var chosen = c.view(app, choose("Target database", "archive") + SETTLE);
     assertFalse(chosen.contains("The source and the target are the same"), chosen);
     assertTrue(chosen.contains("In the target"), chosen);
     assertTrue(chosen.contains("Not in the target"), chosen);
@@ -105,11 +103,10 @@ class TransferTabTest {
   @Test
   void aCopyCreatesATableTheTargetLacksAndAddsItsKeysAfterTheRows() throws Exception {
     var app = opened(MARIA);
-    c.run(app, choose("Target database", "archive") + SETTLE + "snap chosen\n");
-    assertTrue(c.tree("chosen").contains("Not in the target: created first"), c.tree("chosen"));
+    var chosenTree = c.view(app, choose("Target database", "archive") + SETTLE);
+    assertTrue(chosenTree.contains("Not in the target: created first"), chosenTree);
 
-    c.run(app, COPY + SETTLE + "snap copied\n");
-    var tree = c.tree("copied");
+    var tree = c.view(app, COPY + SETTLE);
     assertTrue(tree.contains("Copied"), tree);
     assertTrue(tree.contains("5 rows copied"), tree);
     assertTrue(tree.contains("3 rows copied, created"), tree);
@@ -133,36 +130,31 @@ class TransferTabTest {
   void dropAndCreateMakesTheTargetsTableAnewAsTheSourcesIs() throws Exception {
     c.servers.values(ITEMS, List.of(List.of(7, "old", "x")));
     var app = opened(MARIA);
-    c.run(
+    var chosen = c.view(
         app,
         choose("Target database", "archive")
             + SETTLE
             + "press role=checkbox label=\"stock\"\nframe\n"
-            + "press role=radio label=\"Drop and create\"\nframe\nadvance 1\nframe\n"
-            + "snap chosen\n");
-    var chosen = c.tree("chosen");
+            + "press role=radio label=\"Drop and create\"\nframe\nadvance 1\nframe\n");
     assertTrue(chosen.contains("In the target: dropped and created"), chosen);
     // What is done where it has rows does not matter for a table created anew.
     assertFalse(chosen.contains("label=\"Where items has rows\""), chosen);
 
     // It asks first, naming the table it drops, and that MariaDB keeps a drop it commits.
-    c.run(app, COPY + "advance 1\nframe\nsnap asked\n");
-    var asked = c.tree("asked");
+    var asked = c.view(app, COPY + "advance 1\nframe\n");
     assertTrue(asked.contains("Drop a table?"), asked);
     assertTrue(asked.contains("The target's table items is dropped with all its rows"), asked);
     assertTrue(asked.contains("where a table cannot be created after it, it stays dropped"), asked);
-    c.run(app, "press #drop-cancel\nframe\nadvance 1\nframe\n" + SETTLE + "snap kept\n");
-    assertFalse(c.tree("kept").contains("Drop a table?"), c.tree("kept"));
+    var keptTree = c.view(app, "press #drop-cancel\nframe\nadvance 1\nframe\n" + SETTLE);
+    assertFalse(keptTree.contains("Drop a table?"), keptTree);
     assertTrue(
         c.servers.calls.stream().noneMatch(call -> call.startsWith("copy ")),
         c.servers.calls.toString());
     assertEquals(List.of(List.of(7, "old", "x")), c.servers.rowsOf(ITEMS));
 
-    c.run(
-        app,
-        COPY + "advance 1\nframe\npress #drop-go\nframe\nadvance 1\nframe\n" + SETTLE
-            + "snap copied\n");
-    assertTrue(c.tree("copied").contains("5 rows copied, created"), c.tree("copied"));
+    var copiedTree =
+        c.view(app, COPY + "advance 1\nframe\npress #drop-go\nframe\nadvance 1\nframe\n" + SETTLE);
+    assertTrue(copiedTree.contains("5 rows copied, created"), copiedTree);
     var rows = c.servers.rowsOf(ITEMS);
     assertEquals(5, rows.size());
     assertEquals(2, rows.getFirst().size()); // the source's columns, without note
@@ -189,11 +181,10 @@ class TransferTabTest {
     tab.target.tables = many.stream()
         .map(t -> new Table(new Database("archive", false), t.name(), t.kind()))
         .toList();
-    c.run(
+    var asked = c.view(
         app,
         "frame\npress role=radio label=\"Drop and create\"\nframe\nadvance 1\nframe\n" + COPY
-            + "advance 1\nframe\nsnap asked\n");
-    var asked = c.tree("asked");
+            + "advance 1\nframe\n");
     assertTrue(asked.contains("Drop 8 tables?"), asked);
     assertTrue(asked.contains("t1, t2, t3, t4, t5 and 3 more are dropped"), asked);
     assertTrue(asked.contains("label=\"Drop 8 and copy\""), asked);
@@ -218,8 +209,8 @@ class TransferTabTest {
     assertFalse(named.contains("The source and the target are the same"), named);
     assertTrue(named.contains("Not in the target: created first"), named);
 
-    c.run(app, COPY + SETTLE + "snap copied\n");
-    assertTrue(c.tree("copied").contains("5 rows copied, created"), c.tree("copied"));
+    var copiedTree = c.view(app, COPY + SETTLE);
+    assertTrue(copiedTree.contains("5 rows copied, created"), copiedTree);
     assertEquals(5, c.servers.rowsOf(HOST + "/shop.items_copy").size());
     assertTrue(
         c.servers.calls.contains("copy ddl " + HOST + " CREATE TABLE shop.items_copy (*id: int(11);"
@@ -230,13 +221,12 @@ class TransferTabTest {
   @Test
   void twoTablesIntoOneNameBlockTheCopy() throws Exception {
     var app = opened(MARIA);
-    c.run(
+    var tree = c.view(
         app,
         choose("Target database", "archive")
             + SETTLE
             + "press role=textbox label=\"stock in the target\"\nframe\n"
-            + "key A control\ntype \"items\"\nframe\nsnap blocked\n");
-    var tree = c.tree("blocked");
+            + "key A control\ntype \"items\"\nframe\n");
     assertTrue(tree.contains("Two tables go into items in the target"), tree);
     assertTrue(
         tree.lines().anyMatch(l -> l.contains("label=\"Copy\"") && l.contains("disabled")), tree);
@@ -246,7 +236,7 @@ class TransferTabTest {
   void skippingRowsLeavesOutThoseTheTargetRefusesAndListsThem() throws Exception {
     c.servers.refusesImported(ITEMS, "3");
     var app = opened(MARIA);
-    c.run(
+    var tree = c.view(
         app,
         choose("Target database", "archive")
             + SETTLE
@@ -254,8 +244,7 @@ class TransferTabTest {
             + "press role=radio label=\"Skip the row\"\nframe\n"
             + COPY
             + SETTLE
-            + "advance 1\nframe\nsnap copied\n");
-    var tree = c.tree("copied");
+            + "advance 1\nframe\n");
     assertTrue(tree.contains("1 row skipped, which the target refused"), tree);
     assertTrue(tree.contains("4 rows copied, 1 row skipped"), tree);
     assertTrue(tree.contains("label=\"Rows skipped\""), tree);
@@ -268,22 +257,20 @@ class TransferTabTest {
   void aTargetWithRowsStopsTheCopyBeforeAnythingIsWritten() throws Exception {
     c.servers.values(ITEMS, List.of(List.of(7, "old", "x"), List.of(8, "old", "y")));
     var app = opened(MARIA);
-    c.run(
+    var tree = c.view(
         app,
         choose("Target database", "archive")
             + SETTLE
             + "press role=checkbox label=\"stock\"\nframe\n"
             + COPY
-            + SETTLE
-            + "snap stopped\n");
-    var tree = c.tree("stopped");
+            + SETTLE);
     assertTrue(tree.contains("The copy stopped at a failure"), tree);
     assertTrue(tree.contains("has rows"), tree);
     assertEquals(2, c.servers.rowsOf(ITEMS).size());
     assertTrue(c.servers.calls.stream().noneMatch(k -> k.startsWith("copy write")));
 
-    c.run(app, choose("Where items has rows", "Empty it first") + COPY + SETTLE + "snap emptied\n");
-    assertTrue(c.tree("emptied").contains("Copied"), c.tree("emptied"));
+    var emptiedTree = c.view(app, choose("Where items has rows", "Empty it first") + COPY + SETTLE);
+    assertTrue(emptiedTree.contains("Copied"), emptiedTree);
     assertEquals(5, c.servers.rowsOf(ITEMS).size());
   }
 
@@ -291,12 +278,12 @@ class TransferTabTest {
   void aCancelRollsBackWhatWasNotCommitted() throws Exception {
     var app = opened(MARIA);
     var gate = running(app);
-    c.run(app, "frame\nsnap running\n");
-    assertTrue(c.tree("running").contains("label=\"Cancel the copy\""), c.tree("running"));
-    c.run(
-        app, "press role=button label=\"Cancel the copy\"\nframe\n" + SETTLE + "snap cancelled\n");
+    var runningTree = c.view(app, "frame\n");
+    assertTrue(runningTree.contains("label=\"Cancel the copy\""), runningTree);
+    var cancelledTree =
+        c.view(app, "press role=button label=\"Cancel the copy\"\nframe\n" + SETTLE);
     gate.countDown();
-    var tree = c.tree("cancelled");
+    var tree = cancelledTree;
     assertTrue(tree.contains("Cancelled"), tree);
     assertTrue(
         c.servers.interrupted.contains("copy write " + ITEMS), c.servers.interrupted.toString());
@@ -325,8 +312,7 @@ class TransferTabTest {
   @Test
   void aReadOnlyTargetIsRefusedBeforeTheCopy() throws Exception {
     var app = opened(MARIA.withReadOnly(true));
-    c.run(app, choose("Target database", "archive") + SETTLE + "snap read-only\n");
-    var tree = c.tree("read-only");
+    var tree = c.view(app, choose("Target database", "archive") + SETTLE);
     assertTrue(tree.contains("The target connection is read-only"), tree);
     assertTrue(
         tree.lines().anyMatch(l -> l.contains("label=\"Copy\"") && l.contains("disabled")), tree);
@@ -354,17 +340,16 @@ class TransferTabTest {
   void theFileMenuOpensItForTheConnectionSelected() throws Exception {
     var app = c.app(MARIA);
     c.ready(app, MARIA);
-    c.run(
+    var fileTree = c.view(
         app,
         START
             + open("maria")
             + SETTLE
             + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
             + "press role=menuitem label=\"Copy tables…\"\nframe\nadvance 1\nframe\n"
-            + SETTLE
-            + "snap file\n");
+            + SETTLE);
     assertEquals(1, app.state().transfers(null).size());
-    assertTrue(c.tree("file").contains(TAB), c.tree("file"));
+    assertTrue(fileTree.contains(TAB), fileTree);
     assertEquals(
         List.of(),
         app.state().transfers(null).getFirst().checked().stream()
@@ -394,8 +379,7 @@ class TransferTabTest {
   void closingTheTabWhileACopyRunsAsksFirstAndStopsTheCopy() throws Exception {
     var app = opened(MARIA);
     var held = running(app);
-    c.run(app, "key W control\nframe\nadvance 1\nframe\nsnap asked\n");
-    var asked = c.tree("asked");
+    var asked = c.view(app, "key W control\nframe\nadvance 1\nframe\n");
     assertTrue(asked.contains("Stop the copy?"), asked);
     assertEquals(1, app.state().transfers(null).size());
 
@@ -403,15 +387,14 @@ class TransferTabTest {
     assertEquals(1, app.state().transfers(null).size());
     assertTrue(app.state().transfers(null).getFirst().running != null);
 
-    c.run(
+    var closedTree = c.view(
         app,
         "key W control\nframe\nadvance 1\nframe\n"
             + "press role=button label=\"Stop the copy\"\nframe\n"
-            + SETTLE
-            + "snap closed\n");
+            + SETTLE);
     held.countDown();
     assertEquals(List.of(), app.state().transfers(null));
-    assertFalse(c.tree("closed").contains("Stop the copy?"), c.tree("closed"));
+    assertFalse(closedTree.contains("Stop the copy?"), closedTree);
     assertTrue(
         c.servers.interrupted.contains("copy write " + ITEMS), c.servers.interrupted.toString());
     assertEquals(0, c.servers.rowsOf(ITEMS).size());
@@ -421,8 +404,8 @@ class TransferTabTest {
   void disconnectingWhileACopyRunsAsksFirst() throws Exception {
     var app = opened(MARIA);
     var held = running(app);
-    c.run(app, menu("maria", "Disconnect") + "snap asked\n");
-    assertTrue(c.tree("asked").contains("Stop the copy?"), c.tree("asked"));
+    var askedTree = c.view(app, menu("maria", "Disconnect"));
+    assertTrue(askedTree.contains("Stop the copy?"), askedTree);
     assertTrue(app.state().catalog.connected(MARIA.id()));
 
     c.run(app, "press role=button label=\"Stop the copy\"\nframe\n" + SETTLE + "snap ended\n");
@@ -441,7 +424,7 @@ class TransferTabTest {
         .withUser("other");
     var app = c.app(MARIA, other);
     c.ready(app, MARIA, other);
-    c.run(
+    var tree = c.view(
         app,
         START
             + open("maria")
@@ -453,13 +436,11 @@ class TransferTabTest {
             + choose("Target connection", "maria 2")
             + SETTLE
             + choose("Target database", "shop")
-            + SETTLE
-            + "snap same\n");
-    var tree = c.tree("same");
+            + SETTLE);
     assertTrue(tree.contains("The source and the target are the same"), tree);
 
-    c.run(app, choose("Target database", "archive") + SETTLE + "snap other\n");
-    assertFalse(c.tree("other").contains("The source and the target are the same"));
+    var otherTree = c.view(app, choose("Target database", "archive") + SETTLE);
+    assertFalse(otherTree.contains("The source and the target are the same"));
   }
 
   @Test
@@ -493,7 +474,7 @@ class TransferTabTest {
         .withDatabase("shop");
     var app = c.app(pg);
     c.ready(app, pg);
-    c.run(
+    var tree = c.view(
         app,
         START
             + open("pg")
@@ -501,9 +482,7 @@ class TransferTabTest {
             + menu("shop", "Data", "Copy tables…")
             + SETTLE
             + choose("Target database", "bare")
-            + SETTLE
-            + "snap bare\n");
-    var tree = c.tree("bare");
+            + SETTLE);
     assertTrue(tree.contains("Target: choose its schema."), tree);
     assertTrue(
         tree.lines().anyMatch(l -> l.contains("label=\"Copy\"") && l.contains("disabled")), tree);
@@ -535,7 +514,7 @@ class TransferTabTest {
         .withDatabase("shop");
     var app = c.app(pg);
     c.ready(app, pg);
-    c.run(
+    var denied = c.view(
         app,
         START
             + open("pg")
@@ -545,13 +524,10 @@ class TransferTabTest {
             + choose("Target database", "archive")
             + SETTLE
             + choose("Source schema", "secret")
-            + SETTLE
-            + "snap denied\n");
-    var denied = c.tree("denied");
+            + SETTLE);
     assertTrue(denied.contains("Source not read"), denied);
 
-    c.run(app, choose("Source schema", "public") + SETTLE + "snap public\n");
-    var tree = c.tree("public");
+    var tree = c.view(app, choose("Source schema", "public") + SETTLE);
     assertFalse(tree.contains("Source not read"), tree);
     assertTrue(
         tree.lines().anyMatch(l -> l.contains("label=\"Copy\"") && !l.contains("disabled")), tree);

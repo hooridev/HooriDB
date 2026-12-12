@@ -41,14 +41,14 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   @Test
   void theStatusBarBringsAConsoleThatMayHoldUncommittedWorkForward() throws Exception {
     var app = open(SHOP);
-    c.run(app, menu(SHOP.name(), "New console") + MANUAL + type(PAY) + RUN + "snap other\n");
-    String other = c.tree("other");
+    String other = c.view(app, menu(SHOP.name(), "New console") + MANUAL + type(PAY) + RUN);
     String first = "role=tab label=\"shop-prod: shop (1)\"";
     assertFalse(line(other, first).contains("selected"), other);
     String two = "2 consoles may hold uncommitted work";
     assertTrue(line(other, "#uncommitted").contains("role=button label=\"" + two + "\""), other);
-    c.run(app, "press role=button label=\"" + two + "\"\nframe\nadvance 1\nframe\nsnap shown\n");
-    assertTrue(line(c.tree("shown"), first).contains("selected"), c.tree("shown"));
+    var shownTree =
+        c.view(app, "press role=button label=\"" + two + "\"\nframe\nadvance 1\nframe\n");
+    assertTrue(line(shownTree, first).contains("selected"), shownTree);
   }
 
   /**
@@ -102,15 +102,13 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   @Test
   void closingTheTabAsksAndCancelStays() throws Exception {
     var app = open(SHOP);
-    c.run(app, "press #close-0\nframe\n" + OPENED + "snap asked\n");
-    String asked = c.tree("asked");
+    String asked = c.view(app, "press #close-0\nframe\n" + OPENED);
     assertTrue(asked.contains("role=dialog label=\"Commit the transaction?\""), asked);
     assertTrue(
         asked.contains(
             "after 1 statement. Commit it or roll it back before the" + " console closes."),
         asked);
-    c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE + "snap stayed\n");
-    String stayed = c.tree("stayed");
+    String stayed = c.view(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE);
     assertFalse(stayed.contains("role=dialog"), stayed);
     assertEquals(1, app.state().consoles(null).size());
     assertEquals(Transaction.OPEN, k.tab(app).transaction);
@@ -120,14 +118,14 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   @Test
   void controlWAndTheMenusCloseTabAskToo() throws Exception {
     var app = open(SHOP);
-    c.run(app, "key W control\nframe\n" + OPENED + "snap key\n");
-    assertTrue(c.tree("key").contains("role=dialog label=\"Commit the transaction?\""));
-    c.run(
+    var keyTree = c.view(app, "key W control\nframe\n" + OPENED);
+    assertTrue(keyTree.contains("role=dialog label=\"Commit the transaction?\""));
+    var menuTree = c.view(
         app,
         "press #answer-cancel\nframe\n" + OPENED
             + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 0.3\nframe\n"
-            + "press role=menuitem label=\"Close tab\"\nframe\n" + OPENED + "snap menu\n");
-    assertTrue(c.tree("menu").contains("role=dialog label=\"Commit the transaction?\""));
+            + "press role=menuitem label=\"Close tab\"\nframe\n" + OPENED);
+    assertTrue(menuTree.contains("role=dialog label=\"Commit the transaction?\""));
     assertEquals(1, app.state().consoles(null).size());
   }
 
@@ -167,15 +165,14 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   @Test
   void switchingToAutoAsks() throws Exception {
     var app = open(SHOP);
-    c.run(app, "press role=radio label=\"Auto\"\nframe\n" + OPENED + "snap asked\n");
-    assertTrue(c.tree("asked").contains("before it switches to Auto."), c.tree("asked"));
+    var askedTree = c.view(app, "press role=radio label=\"Auto\"\nframe\n" + OPENED);
+    assertTrue(askedTree.contains("before it switches to Auto."), askedTree);
     c.run(app, "press #answer-cancel\nframe\n" + OPENED);
     assertEquals(ConsoleTab.Mode.MANUAL, k.tab(app).mode);
-    c.run(
+    String auto = c.view(
         app,
         "press role=radio label=\"Auto\"\nframe\n" + OPENED + "press #answer-commit\nframe\n"
-            + OPENED + SETTLE + "snap auto\n");
-    String auto = c.tree("auto");
+            + OPENED + SETTLE);
     assertTrue(servers.calls.contains("run " + PG + " COMMIT"), servers.calls.toString());
     assertTrue(line(auto, "role=radio label=\"Auto\"").contains("checked"), auto);
     assertFalse(auto.contains("#transaction"), auto);
@@ -190,13 +187,13 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     var app = open(SHOP);
     var choose = "press #database\nframe\n" + OPENED
         + "press role=menuitem label=\"analytics\"\nframe\n" + OPENED;
-    c.run(app, choose + "snap asked\n");
-    assertTrue(c.tree("asked").contains("before it switches to analytics."), c.tree("asked"));
+    var askedTree = c.view(app, choose);
+    assertTrue(askedTree.contains("before it switches to analytics."), askedTree);
     c.run(app, "press #answer-cancel\nframe\n" + OPENED);
     assertEquals("shop", k.tab(app).database);
-    c.run(app, choose + "press #answer-rollback\nframe\n" + OPENED + SETTLE + "snap switched\n");
+    var switchedTree = c.view(app, choose + "press #answer-rollback\nframe\n" + OPENED + SETTLE);
     assertTrue(servers.calls.contains("run " + PG + " ROLLBACK"), servers.calls.toString());
-    assertTrue(tabs(c.tree("switched")).startsWith("shop-prod: analytics,"), c.tree("switched"));
+    assertTrue(tabs(switchedTree).startsWith("shop-prod: analytics,"), switchedTree);
   }
 
   @Test
@@ -218,19 +215,18 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   void closingHooriDbAsksAboveAnOpenExport() throws Exception {
     var app = open(SHOP);
     app.state().openExport(SHOP.id(), new Database("shop", false));
-    c.run(app, "frame\n" + OPENED + SETTLE + "snap export\n");
-    assertTrue(c.tree("export").contains("export-dialog"), c.tree("export"));
+    var exportTree = c.view(app, "frame\n" + OPENED + SETTLE);
+    assertTrue(exportTree.contains("export-dialog"), exportTree);
     app.state().requestClose(); // the window's close button, under the dialog
     // The export fades out, and then the question in.
-    c.run(app, "frame\n" + OPENED + OPENED + OPENED + "snap asked\n");
-    String asked = c.tree("asked");
+    String asked = c.view(app, "frame\n" + OPENED + OPENED + OPENED);
     assertTrue(asked.contains("before HooriDB closes."), asked);
     // The export gave way, as it fades out.
     assertTrue(
         asked.lines().noneMatch(l -> l.contains("#export-dialog") && !l.contains("exiting")),
         asked);
-    c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE + "snap stayed\n");
-    assertTrue(c.tree("stayed").contains("export-dialog"), c.tree("stayed"));
+    var stayedTree = c.view(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE);
+    assertTrue(stayedTree.contains("export-dialog"), stayedTree);
   }
 
   @Test
@@ -248,22 +244,21 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   @Test
   void disconnectingAsksAndCancelLeavesItConnected() throws Exception {
     var app = open(SHOP);
-    c.run(app, menu("shop-prod", "Disconnect") + OPENED + "snap asked\n");
-    String asked = c.tree("asked");
+    String asked = c.view(app, menu("shop-prod", "Disconnect") + OPENED);
     assertTrue(asked.contains("role=dialog label=\"Commit the transaction?\""), asked);
     assertTrue(asked.contains("before shop-prod disconnects."), asked);
     c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE);
     assertTrue(app.state().catalog.connected(SHOP.id()));
     assertEquals(Transaction.OPEN, k.tab(app).transaction);
     assertTrue(servers.closed.isEmpty(), servers.closed.toString());
-    c.run(
+    var endedTree = c.view(
         app,
         menu("shop-prod", "Disconnect") + OPENED + "press #answer-rollback\nframe\n" + OPENED
-            + SETTLE + "snap ended\n");
+            + SETTLE);
     assertTrue(servers.calls.contains("run " + PG + " ROLLBACK"), servers.calls.toString());
     assertFalse(app.state().catalog.connected(SHOP.id()));
     assertFalse(k.tab(app).connected());
-    assertFalse(c.tree("ended").contains("role=dialog"), c.tree("ended"));
+    assertFalse(endedTree.contains("role=dialog"), endedTree);
     eventually(() -> servers.closed.contains(PG + "/shop"));
   }
 
@@ -337,11 +332,8 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     var gate = servers.hold(COMMITTING);
     c.run(app, "press role=button label=\"Commit\"\nframe\nframe\n");
     eventually(() -> servers.calls.contains(COMMITTING));
-    c.run(
-        app,
-        "press role=button label=\"Commit\"\nframe\npress #close-0\nframe\n" + OPENED
-            + "snap waiting\n");
-    String waiting = c.tree("waiting");
+    String waiting =
+        c.view(app, "press role=button label=\"Commit\"\nframe\npress #close-0\nframe\n" + OPENED);
     assertTrue(waiting.contains("role=dialog label=\"Waiting for the commit\""), waiting);
     assertFalse(waiting.contains("#answer-rollback"), waiting);
     assertTrue(line(waiting, "#run ").contains("label=\"Run\""), "a commit runs to its end");
@@ -366,8 +358,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     var gate = servers.hold(key);
     c.run(app, type("\n" + PAY) + "key Enter control\nframe\nframe\n");
     eventually(() -> servers.calls.contains(key));
-    c.run(app, "press #close-0\nframe\n" + OPENED + "snap asked\n");
-    String asked = c.tree("asked");
+    String asked = c.view(app, "press #close-0\nframe\n" + OPENED);
     assertTrue(asked.contains("role=dialog label=\"Waiting for " + PAY + "\""), asked);
     // The dump cuts the long text short: its end, of what will not be known, is in the picture.
     assertTrue(asked.contains(PAY + " still runs on shop-prod: shop. Wait"), asked);
@@ -402,8 +393,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     app.state().put(SHOP.withColor(Color.RED));
     // And as the tree's connection is given up, as when its password is not given.
     app.state().catalog.drop(app.state(), SHOP.id());
-    c.run(app, "frame\n" + SETTLE + "snap colored\n");
-    String colored = c.tree("colored");
+    String colored = c.view(app, "frame\n" + SETTLE);
     assertFalse(colored.contains("role=dialog"), colored);
     assertTrue(k.tab(app).connected());
     assertEquals(Transaction.OPEN, k.tab(app).transaction);
@@ -461,16 +451,16 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     long asked = probes(MARIA);
     c.run(app, type(";\n" + DEADLOCKED) + "key Enter control\nframe\nawait\nframe\n");
     eventually(() -> probes(MARIA) > asked); // held: what the statement left is asked
-    c.run(
+    var askedTree = c.view(
         app,
         "frame\npress #database\nframe\n" + OPENED
-            + "press role=menuitem label=\"inventory\"\nframe\n" + OPENED + "snap asked\n");
-    assertTrue(c.tree("asked").contains("before it switches to inventory."), c.tree("asked"));
+            + "press role=menuitem label=\"inventory\"\nframe\n" + OPENED);
+    assertTrue(askedTree.contains("before it switches to inventory."), askedTree);
     probe.countDown(); // the deadlock rolled it back: nothing is open
-    c.run(app, SETTLE + OPENED + "snap switched\n");
+    var switchedTree = c.view(app, SETTLE + OPENED);
     assertTrue(servers.calls.contains("use " + MARIA + " inventory"), servers.calls.toString());
-    assertTrue(tabs(c.tree("switched")).startsWith("inventory: inventory,"), c.tree("switched"));
-    assertFalse(c.tree("switched").contains("role=dialog"), c.tree("switched"));
+    assertTrue(tabs(switchedTree).startsWith("inventory: inventory,"), switchedTree);
+    assertFalse(switchedTree.contains("role=dialog"), switchedTree);
   }
 
   /** 10: with chained completion, the user's Commit or Rollback still lets the way out go on. */
@@ -528,8 +518,8 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     var app = open(SHOP);
     var edit = menu("shop-prod", "Profile", "Edit…")
         + "press role=button label=\"Disconnect\"\nframe\n" + OPENED;
-    c.run(app, edit + "snap asked\n");
-    assertTrue(c.tree("asked").contains("before shop-prod disconnects."), c.tree("asked"));
+    var askedTree = c.view(app, edit);
+    assertTrue(askedTree.contains("before shop-prod disconnects."), askedTree);
     c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE + "snap stayed\n");
     assertTrue(app.state().catalog.connected(SHOP.id()));
     assertNull(app.state().dialogs.dialog, "no edit before the console's answer");
@@ -548,11 +538,10 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   @Test
   void deletingTheConnectionAsksItsConsolesFirst() throws Exception {
     var app = open(SHOP);
-    c.run(
+    var askedTree = c.view(
         app,
-        menu("shop-prod", "Delete…") + "press role=button label=\"Disconnect\"\nframe\n" + OPENED
-            + "snap asked\n");
-    assertTrue(c.tree("asked").contains("before shop-prod disconnects."), c.tree("asked"));
+        menu("shop-prod", "Delete…") + "press role=button label=\"Disconnect\"\nframe\n" + OPENED);
+    assertTrue(askedTree.contains("before shop-prod disconnects."), askedTree);
     c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE);
     assertNull(app.state().dialogs.deleting);
     assertEquals(1, app.state().profiles.size());
@@ -630,8 +619,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     var gate = servers.hold(COMMITTING);
     c.run(app, type(";\nCOMMIT") + "key Enter control\nframe\nframe\n");
     eventually(() -> servers.calls.contains(COMMITTING));
-    c.run(app, "press #close-0\nframe\n" + OPENED + "snap waiting\n");
-    String waiting = c.tree("waiting");
+    String waiting = c.view(app, "press #close-0\nframe\n" + OPENED);
     assertTrue(waiting.contains("role=dialog label=\"Waiting for COMMIT\""), waiting);
     assertFalse(waiting.contains("#answer-rollback"), waiting);
     gate.countDown();
@@ -668,12 +656,11 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   void aCommitNotSentGivesUpThePendingClose() throws Exception {
     var app = open(INVENTORY);
     servers.rollBackBehind(MARIA);
-    c.run(
+    var notTree = c.view(
         app,
-        "press #close-0\nframe\n" + OPENED + "press #answer-commit\nframe\n" + OPENED + SETTLE
-            + "snap not\n");
+        "press #close-0\nframe\n" + OPENED + "press #answer-commit\nframe\n" + OPENED + SETTLE);
     assertEquals(1, app.state().consoles(null).size());
-    assertTrue(line(c.tree("not"), "#problem").contains("Not committed"), c.tree("not"));
+    assertTrue(line(notTree, "#problem").contains("Not committed"), notTree);
     assertFalse(servers.calls.contains("run " + MARIA + " COMMIT"), servers.calls.toString());
   }
 
@@ -830,8 +817,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
       // A session the server said had nothing open, then a read in Manual.
       c.run(app, type(COUNT + ";") + RUN + MANUAL + type("\n" + COUNT) + RUN);
       assertEquals(Transaction.OPEN, k.tab(app).transaction, profile.name());
-      c.run(app, "press #close-0\nframe\n" + OPENED + "snap asked\n");
-      String asked = c.tree("asked");
+      String asked = c.view(app, "press #close-0\nframe\n" + OPENED);
       assertTrue(asked.contains("role=dialog label=\"Commit the transaction?\""), asked);
       assertTrue(asked.contains("has a transaction open, after 1 statement. Commit it or"), asked);
       assertFalse(asked.contains("changes"), asked);
@@ -857,8 +843,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     assertTrue(
         app.state().guard.lock(app.state(), save, "shop-prod is being saved", Set.of(SHOP.id())));
     opening.countDown();
-    c.run(app, SETTLE + "snap refused\n");
-    String refused = c.tree("refused");
+    String refused = c.view(app, SETTLE);
     assertFalse(servers.calls.contains("run " + PG + " " + PAY), servers.calls.toString());
     assertTrue(line(refused, "#problem").contains("Not run"), refused);
     assertTrue(refused.contains("shop-prod is being saved"), refused);
@@ -882,9 +867,9 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     assertTrue(
         app.state().guard.lock(app.state(), save, "shop-prod is being saved", Set.of(SHOP.id())));
     held.countDown();
-    c.run(app, SETTLE + "snap stopped\n");
+    var stoppedTree = c.view(app, SETTLE);
     assertFalse(servers.calls.contains("run " + PG + " " + PAY), servers.calls.toString());
-    assertTrue(line(c.tree("stopped"), "#problem").contains("Not run"), c.tree("stopped"));
+    assertTrue(line(stoppedTree, "#problem").contains("Not run"), stoppedTree);
     app.state().guard.drop(save);
   }
 
@@ -958,11 +943,9 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   void aRollbackInPartStopsTheCloseItAnswered() throws Exception {
     servers.statement(ConsoleTab.ROLLBACK, List.of(new Result.Count(0)), NOT_ROLLED_BACK);
     var app = open(INVENTORY);
-    c.run(
+    String partly = c.view(
         app,
-        "press #close-0\nframe\n" + OPENED + "press #answer-rollback\nframe\n" + OPENED + SETTLE
-            + "snap partly\n");
-    String partly = c.tree("partly");
+        "press #close-0\nframe\n" + OPENED + "press #answer-rollback\nframe\n" + OPENED + SETTLE);
     assertEquals(1, app.state().consoles(null).size(), "the close stopped");
     assertNull(app.state().guard.pending());
     assertTrue(line(partly, "#problem").contains(ConsoleTab.PARTLY), partly);
