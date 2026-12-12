@@ -1,14 +1,11 @@
 package dev.hoori.db.core.dialect;
 
-import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.data.H2Rows;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.util.Collections;
 import java.util.List;
 
 /** H2 2.x information schema. Catalog names come from the session, never the file name. */
-final class H2Catalog implements CatalogDialect, FindDialect {
+final class H2Catalog implements EmbeddedSql.Catalog {
   private static final String SYSTEM = "INFORMATION_SCHEMA";
   private static final String KIND = "CASE table_type WHEN 'VIEW' THEN 'v' ELSE 'r' END";
   private static final String FROM_TABLES = " FROM information_schema.tables WHERE ";
@@ -24,16 +21,6 @@ final class H2Catalog implements CatalogDialect, FindDialect {
   @Override
   public String databases() {
     return "SELECT CURRENT_CATALOG";
-  }
-
-  @Override
-  public Database database(ResultSet rows) throws SQLException {
-    return new Database(rows.getString(1), false);
-  }
-
-  @Override
-  public boolean systemDatabase(String name) {
-    return false;
   }
 
   @Override

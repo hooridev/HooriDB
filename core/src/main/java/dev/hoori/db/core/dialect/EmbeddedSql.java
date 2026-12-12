@@ -1,17 +1,20 @@
 package dev.hoori.db.core.dialect;
 
+import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Tls;
+import dev.hoori.db.core.data.RowsDialect;
 import dev.hoori.db.core.definition.DefinitionDialect;
+import dev.hoori.db.core.definition.TableDialect;
 import dev.hoori.db.core.definition.ViewDialect;
 import dev.hoori.db.core.dump.DumpDialect;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.nullability.NullabilityDialect;
+import dev.hoori.db.core.types.TypesDialect;
 import java.io.Reader;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +27,101 @@ import java.util.function.Supplier;
 abstract class EmbeddedSql implements Dialect {
   static final String BEGIN = "BEGIN";
   static final String ROLLBACK = "ROLLBACK";
+
+  /** The single user database supplies both the browser and object search. */
+  interface Catalog extends CatalogDialect, FindDialect {
+    @Override
+    default Database database(ResultSet rows) throws SQLException {
+      return new Database(rows.getString(1), false);
+    }
+
+    @Override
+    default boolean systemDatabase(String name) {
+      return false;
+    }
+  }
+
+  record Storage(Catalog catalog, RowsDialect rows, TypesDialect types, TableDialect tables) {}
+
+  private final ConnectDialect connecting;
+  private final SyntaxDialect syntax;
+  private final ClientDialect client;
+  private final SessionDialect session;
+  private final ErrorDialect errors;
+  private final PlanDialect plan;
+  private final Storage storage;
+
+  EmbeddedSql(
+      ConnectDialect connecting,
+      SyntaxDialect syntax,
+      ClientDialect client,
+      SessionDialect session,
+      ErrorDialect errors,
+      PlanDialect plan,
+      Storage storage) {
+    this.connecting = connecting;
+    this.syntax = syntax;
+    this.client = client;
+    this.session = session;
+    this.errors = errors;
+    this.plan = plan;
+    this.storage = storage;
+  }
+
+  @Override
+  public ConnectDialect connecting() {
+    return connecting;
+  }
+
+  @Override
+  public SyntaxDialect syntax() {
+    return syntax;
+  }
+
+  @Override
+  public ClientDialect client() {
+    return client;
+  }
+
+  @Override
+  public SessionDialect session() {
+    return session;
+  }
+
+  @Override
+  public ErrorDialect errors() {
+    return errors;
+  }
+
+  @Override
+  public PlanDialect plan() {
+    return plan;
+  }
+
+  @Override
+  public CatalogDialect catalog() {
+    return storage.catalog();
+  }
+
+  @Override
+  public FindDialect find() {
+    return storage.catalog();
+  }
+
+  @Override
+  public RowsDialect rows() {
+    return storage.rows();
+  }
+
+  @Override
+  public TypesDialect types() {
+    return storage.types();
+  }
+
+  @Override
+  public TableDialect tables() {
+    return storage.tables();
+  }
 
   @Override
   public RoutineDialect routines() {
@@ -160,21 +258,6 @@ abstract class EmbeddedSql implements Dialect {
     }
 
     @Override
-    public boolean commitsImplicitly(List<String> words) {
-      return false;
-    }
-
-    @Override
-    public boolean mayEndUnseen(List<String> words) {
-      return false;
-    }
-
-    @Override
-    public TableLocks tableLocks(List<String> words) {
-      return TableLocks.KEEPS;
-    }
-
-    @Override
     public boolean copiesFromClient(String first, Supplier<List<String>> words) {
       return false;
     }
@@ -214,26 +297,6 @@ abstract class EmbeddedSql implements Dialect {
       } catch (SQLException _) {
         return Optional.empty();
       }
-    }
-
-    @Override
-    public Optional<String> statusQuery() {
-      return Optional.empty();
-    }
-
-    @Override
-    public void followAutoCommit(Connection connection, int status) {
-      // JDBC keeps the mode.
-    }
-
-    @Override
-    public void keepWriteTimeout(Connection connection) {
-      // No write timeout to adjust.
-    }
-
-    @Override
-    public void cancel(Connection connection, Statement statement) throws SQLException {
-      statement.cancel();
     }
 
     @Override

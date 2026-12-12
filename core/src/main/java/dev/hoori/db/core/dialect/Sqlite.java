@@ -10,7 +10,6 @@ import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.ConnectionParameters;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
-import dev.hoori.db.core.data.RowsDialect;
 import dev.hoori.db.core.data.SqliteRows;
 import dev.hoori.db.core.definition.TableDialect;
 import dev.hoori.db.core.driver.Driver;
@@ -21,7 +20,6 @@ import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.sql.Statements;
 import dev.hoori.db.core.types.SqliteTypes;
-import dev.hoori.db.core.types.TypesDialect;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -51,17 +49,17 @@ public final class Sqlite extends EmbeddedSql {
       always(),
       EXPLAIN,
       always(EXPLAIN_PREFIX));
-  private final ConnectDialect connecting = new Connect();
-  private final SqliteCatalog catalog = new SqliteCatalog();
-  private final SyntaxDialect syntax = new Syntax();
-  private final ClientDialect client = new Client();
-  private final SessionDialect session = new Session();
-  private final ErrorDialect errors = new Errors();
-  private final PlanDialect plan = new Plan();
-  private final RowsDialect rows = new SqliteRows();
-  private final TypesDialect types = new SqliteTypes();
 
-  private Sqlite() {}
+  private Sqlite() {
+    super(
+        new Connect(),
+        new Syntax(),
+        new Client(),
+        new Session(),
+        new Errors(),
+        new Plan(),
+        new Storage(new SqliteCatalog(), new SqliteRows(), new SqliteTypes(), TableDialect.FILE));
+  }
 
   @Override
   public String displayName() {
@@ -96,61 +94,6 @@ public final class Sqlite extends EmbeddedSql {
   @Override
   public Map<Capability, Since> capabilities() {
     return capabilities;
-  }
-
-  @Override
-  public ConnectDialect connecting() {
-    return connecting;
-  }
-
-  @Override
-  public CatalogDialect catalog() {
-    return catalog;
-  }
-
-  @Override
-  public FindDialect find() {
-    return catalog;
-  }
-
-  @Override
-  public SyntaxDialect syntax() {
-    return syntax;
-  }
-
-  @Override
-  public ClientDialect client() {
-    return client;
-  }
-
-  @Override
-  public SessionDialect session() {
-    return session;
-  }
-
-  @Override
-  public ErrorDialect errors() {
-    return errors;
-  }
-
-  @Override
-  public PlanDialect plan() {
-    return plan;
-  }
-
-  @Override
-  public RowsDialect rows() {
-    return rows;
-  }
-
-  @Override
-  public TypesDialect types() {
-    return types;
-  }
-
-  @Override
-  public TableDialect tables() {
-    return TableDialect.FILE;
   }
 
   private static final class Connect extends EmbeddedSql.Connect {

@@ -25,7 +25,6 @@ import dev.hoori.db.core.sql.Statements;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -382,22 +381,6 @@ public final class MariaDb extends MySqlFamily {
       } catch (ReflectiveOperationException | RuntimeException _) {
         return -1;
       }
-    }
-
-    @Override
-    public void followAutoCommit(Connection connection, int status) {
-      // MariaDB Connector/J reads auto-commit from the status itself.
-    }
-
-    @Override
-    public void keepWriteTimeout(Connection connection) {
-      // MariaDB Connector/J leaves the session's time limits as they are while it streams rows.
-    }
-
-    // MariaDB Connector/J cancels as long as it reads.
-    @Override
-    public void cancel(Connection connection, Statement statement) throws SQLException {
-      statement.cancel();
     }
 
     @Override

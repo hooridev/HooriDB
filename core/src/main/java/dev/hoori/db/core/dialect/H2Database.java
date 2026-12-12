@@ -10,12 +10,10 @@ import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.ConnectionString;
 import dev.hoori.db.core.connection.Tls;
 import dev.hoori.db.core.data.H2Rows;
-import dev.hoori.db.core.data.RowsDialect;
 import dev.hoori.db.core.definition.TableDialect;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.types.H2Types;
-import dev.hoori.db.core.types.TypesDialect;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.sql.SQLException;
@@ -49,17 +47,17 @@ public final class H2Database extends EmbeddedSql {
       always(EXPLAIN_PREFIX),
       EXPLAIN_ANALYZE,
       always(ANALYZE_PREFIX));
-  private final Connect connecting = new Connect();
-  private final H2Catalog catalog = new H2Catalog();
-  private final SyntaxDialect syntax = new H2Syntax();
-  private final ClientDialect client = new Client();
-  private final SessionDialect session = new Session();
-  private final ErrorDialect errors = new Errors();
-  private final PlanDialect plan = new Plan();
-  private final RowsDialect rows = new H2Rows();
-  private final TypesDialect types = new H2Types();
 
-  private H2Database() {}
+  private H2Database() {
+    super(
+        new Connect(),
+        new H2Syntax(),
+        new Client(),
+        new Session(),
+        new Errors(),
+        new Plan(),
+        new Storage(new H2Catalog(), new H2Rows(), new H2Types(), TableDialect.STANDARD));
+  }
 
   @Override
   public String displayName() {
@@ -84,7 +82,7 @@ public final class H2Database extends EmbeddedSql {
   @Override
   public Optional<ConnectionString> connectionString(String text) {
     if (!text.startsWith(PREFIX)) return Optional.empty();
-    if (connecting.address(text, false).isEmpty()) {
+    if (connecting().address(text, false).isEmpty()) {
       throw new IllegalArgumentException("Enter a named H2 database without URL settings.");
     }
     return Optional.of(new ConnectionString(
@@ -109,61 +107,6 @@ public final class H2Database extends EmbeddedSql {
   @Override
   public Map<Capability, Since> capabilities() {
     return capabilities;
-  }
-
-  @Override
-  public ConnectDialect connecting() {
-    return connecting;
-  }
-
-  @Override
-  public CatalogDialect catalog() {
-    return catalog;
-  }
-
-  @Override
-  public FindDialect find() {
-    return catalog;
-  }
-
-  @Override
-  public SyntaxDialect syntax() {
-    return syntax;
-  }
-
-  @Override
-  public SessionDialect session() {
-    return session;
-  }
-
-  @Override
-  public ClientDialect client() {
-    return client;
-  }
-
-  @Override
-  public ErrorDialect errors() {
-    return errors;
-  }
-
-  @Override
-  public PlanDialect plan() {
-    return plan;
-  }
-
-  @Override
-  public RowsDialect rows() {
-    return rows;
-  }
-
-  @Override
-  public TypesDialect types() {
-    return types;
-  }
-
-  @Override
-  public TableDialect tables() {
-    return TableDialect.STANDARD;
   }
 
   private static final class Connect extends EmbeddedSql.Connect {
