@@ -64,6 +64,7 @@ class SettingsWindowTest {
       // First Control+, from main opens Settings.
       c.run(app, "window main\nkey , control\nframe\n");
       assertEquals(3, app.windows().all().size());
+      assertWindowBorders(app, 0xFF494C56);
       var settingsHandle = app.windows().all().stream()
           .filter(h -> SettingsWindow.TITLE.equals(h.title()))
           .findFirst()
@@ -328,9 +329,25 @@ class SettingsWindowTest {
     assertEquals(savedEditor, new SettingsStore(config).load().settings());
   }
 
-  /** Changing the theme in the Settings window updates the main window in the same frame. */
+  private static void assertWindowBorders(App<State> app, int gray) {
+    int accent = app.state().theme.accent().edge();
+    for (var window : app.windows().all()) {
+      var pixels = window.app().render().pixels();
+      int x = pixels.width() / 2;
+      int y = pixels.height() / 2;
+      assertEquals(accent, pixels.argb(x, 0));
+      assertEquals(accent, pixels.argb(x, 1));
+      assertNotEquals(accent, pixels.argb(x, 2));
+      assertEquals(gray, pixels.argb(0, y));
+      assertNotEquals(gray, pixels.argb(1, y));
+      assertEquals(gray, pixels.argb(pixels.width() - 1, y));
+      assertEquals(gray, pixels.argb(x, pixels.height() - 1));
+    }
+  }
+
+  /** Changing the theme or accent in Settings updates both windows in the same frame. */
   @Test
-  void changingThemeUpdatesMainWindowInSameFrame(@TempDir Path dir) throws IOException {
+  void changingThemeAndAccentUpdatesBothWindowsInSameFrame(@TempDir Path dir) throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
     var out = dir.resolve("out");
     var app = openSettings(config, out);
@@ -354,6 +371,15 @@ class SettingsWindowTest {
         app.tree().fill(),
         "main window switched to light in the same frame");
     assertNotEquals(darkFill, app.tree().fill());
+    assertWindowBorders(app, 0xFFBFC3CD);
+
+    Script.run("""
+        window "Settings"
+        press role=radio label="Blue"
+        frame
+        """, app, out);
+    assertEquals(Color.BLUE, app.state().settings.accent());
+    assertWindowBorders(app, 0xFFBFC3CD);
   }
 
   @Test
@@ -373,6 +399,7 @@ class SettingsWindowTest {
         frame
         """, app, out);
     assertSame(ThemePreset.MIDNIGHT_GOLD.dark(), app.state().theme);
+    assertWindowBorders(app, 0xFF494C56);
     var orbit = Frame.find(app.tree(), "welcome-ribbons").vector();
     for (var window : app.windows().all()) {
       assertEquals(

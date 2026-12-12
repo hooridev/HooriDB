@@ -6,6 +6,7 @@ import static com.rethinkj.ui.kit.Button.button;
 import static com.rethinkj.ui.kit.Label.label;
 
 import com.rethinkj.ui.App;
+import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Key;
 import com.rethinkj.ui.Style;
@@ -32,12 +33,28 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.Predicate;
 
-/** The main window: menus in the title bar, the catalog beside the tabs, the status line. */
+/** The shared window frame and the views for the main window and torn-off tabs. */
 final class Frame {
 
   private static final String TAB_LIST = "tablist";
 
   private Frame() {}
+
+  /** Draw the border over the shell so the title bar keeps its full drag and button areas. */
+  static El shell(State s, Symbol symbol, String title, List<El> start, List<El> end, El content) {
+    Theme t = Theme.CURRENT.get();
+    El icon = HooriDb.appIcon((int) t.space().xxl(), symbol);
+    float stroke = t.size().stroke();
+    boolean dark = Colors.luminance(t.surface().window()) < 0.5;
+    int gray = Colors.rgb(dark ? 0x494C56 : 0xBFC3CD);
+    El border = el().absolute(0, 0)
+        .wFull()
+        .hFull()
+        .inert()
+        .border(t.size().indicator(), stroke, stroke, stroke, gray)
+        .borderColors(t.accent().edge(), gray, gray, gray);
+    return AppShell.appShell(icon, title, start, end, s.decoration(), content).child(border);
+  }
 
   // The dialogs of the main window over it, those open.
   private static void overlayDialogs(State s, El root) {
@@ -95,8 +112,7 @@ final class Frame {
         .fill(0)
         .border(0, 0)
         .margin(t.space().s(), 0, 0, 0);
-    El root = AppShell.appShell(
-            icon(), HooriDb.NAME, start, end, s.decoration(), col().children(workspace, status))
+    El root = shell(s, Symbol.DATABASE, HooriDb.NAME, start, end, col().children(workspace, status))
         .onKey(keys(mainMenuKeys(s.mainMenu, menus), s.mainMenu, s.palette(main), modal, tabs));
     closeOnRequest(s);
     Taskbar.show(s);
@@ -247,8 +263,7 @@ final class Frame {
     El tabs = tabs(s, group, app, modal, start).key("tabs");
     List<Menu.Item> menus = menus(s, group, modal);
     closePalette(s, group, modal);
-    return AppShell.appShell(
-            icon(), HooriDb.NAME, start, transaction(s, group), s.decoration(), tabs)
+    return shell(s, Symbol.DATABASE, HooriDb.NAME, start, transaction(s, group), tabs)
         .onKey(keys(Menu.shortcuts(menus), null, s.palette(group), modal, tabs))
         .overlay(asked)
         .overlay(question)
@@ -313,11 +328,6 @@ final class Frame {
         .key("connection-switcher");
     start.add(switcher);
     start.addAll(database(s, group));
-  }
-
-  /** The app's icon before a title bar's title, as the window's. */
-  private static El icon() {
-    return HooriDb.appIcon((int) Theme.CURRENT.get().space().xxl(), Symbol.DATABASE);
   }
 
   /** What a tab of the window asks about what may be open in it, or null. */
