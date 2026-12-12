@@ -503,7 +503,7 @@ final class AgentsTab implements Tab {
     return sb.toString();
   }
 
-  private static void addRepeatNotice(El body, State s, AgentRequest.Statement req) {
+  private static void addRepeatNotice(El body, State s, AgentRequest.StatementApproval req) {
     var prior = req.session.history.previous(req.shownTarget());
     if (prior != null) {
       String at = TIME.text(LocalTime.ofInstant(prior.at(), s.zone));

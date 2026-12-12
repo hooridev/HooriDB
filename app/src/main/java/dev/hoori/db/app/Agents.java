@@ -10,6 +10,9 @@ import com.rethinkj.ui.kit.Toasts;
 import dev.hoori.db.app.AgentRequest.Approval;
 import dev.hoori.db.app.AgentRequest.RequestState;
 import dev.hoori.db.app.AgentRequest.Transport;
+import dev.hoori.db.app.AgentTools.Immediate;
+import dev.hoori.db.app.AgentTools.Pending;
+import dev.hoori.db.app.AgentTools.Submitted;
 import dev.hoori.db.core.connection.AgentAccess;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Settings;
@@ -92,16 +95,6 @@ final class Agents implements Guard.Guarded {
   // same.
   private record Started(
       String token, McpServer.Handle handle, McpProtocol protocol, IOException failure) {}
-
-  private record Submitted(
-      McpTools.ToolResult immediate,
-      int requestNumber,
-      CompletableFuture<McpTools.ToolResult> waitFuture,
-      Transport awaitKey) {
-    static Submitted of(McpTools.ToolResult immediate) {
-      return new Submitted(immediate, 0, null, null);
-    }
-  }
 
   private final TokenStore tokenStore;
   Callable<String> rotate; // writes a new token for Regenerate; tests hold it at a gate
@@ -948,193 +941,44 @@ final class Agents implements Guard.Guarded {
   }
 
   private McpTools directTools(State s) {
-    return new Tools(s) {
+    return new AgentTools(s) {
       @Override
       <T> T dispatch(Supplier<T> command) {
         return command.get();
       }
 
       @Override
-      ToolResult result(Submitted pending) {
+      ToolResult result(Pending pending) {
         if (pending.waitFuture().isDone()) {
           return pending.waitFuture().join();
         }
-        return pendingResult(pending.requestNumber());
+        return pending.pendingResult();
       }
     };
   }
 
   private McpTools postedTools(State s) {
-    return new Tools(s) {
+    return new AgentTools(s) {
       @Override
       <T> T dispatch(Supplier<T> command) {
         return onAppThread(s, this, command);
       }
 
       @Override
-      ToolResult result(Submitted pending) {
+      ToolResult result(Pending pending) {
         return awaitResult(pending);
       }
     };
   }
 
-  /** Dispatch every tool on the app thread. Only the server thread may wait for an approval. */
-  private abstract class Tools implements McpTools {
-    private final State state;
-
-    Tools(State state) {
-      this.state = state;
-    }
-
-    abstract <T> T dispatch(Supplier<T> command);
-
-    abstract ToolResult result(Submitted pending);
-
-    private void dispatch(Runnable command) {
-      dispatch(() -> {
-        command.run();
-        return null;
-      });
-    }
-
-    private ToolResult submit(Supplier<Submitted> command) {
-      var submitted = dispatch(command);
-      if (submitted.immediate() != null) {
-        return submitted.immediate();
-      }
-      try {
-        return result(submitted);
-      } finally {
-        if (submitted.awaitKey() != null) {
-          awaitWaiters.remove(submitted.awaitKey(), submitted.waitFuture());
-        }
-      }
-    }
-
-    @Override
-    public ToolResult openSession(String client, String transportSessionId) {
-      return dispatch(() -> handleOpenSession(state, client, transportSessionId));
-    }
-
-    @Override
-    public ToolResult endSession(String session) {
-      return dispatch(() -> handleEndSession(state, session));
-    }
-
-    @Override
-    public ToolResult listConnections() {
-      return dispatch(() -> handleListConnections(state));
-    }
-
-    @Override
-    public ToolResult listObjects(
-        String session,
-        String connection,
-        String database,
-        String schema,
-        String transportSessionId,
-        String transportRequestId) {
-      return submit(() -> submitCatalogRequest(
-          state,
-          session,
-          connection,
-          new AgentCatalog.Operation.ListObjects(database, schema),
-          new Transport(transportSessionId, transportRequestId)));
-    }
-
-    @Override
-    public ToolResult describe(
-        String session,
-        String connection,
-        String database,
-        String schema,
-        String table,
-        String transportSessionId,
-        String transportRequestId) {
-      return submit(() -> submitCatalogRequest(
-          state,
-          session,
-          connection,
-          new AgentCatalog.Operation.Describe(database, schema, table),
-          new Transport(transportSessionId, transportRequestId)));
-    }
-
-    @Override
-    public ToolResult query(
-        String session,
-        String connection,
-        String database,
-        String statement,
-        int maxRows,
-        String transportSessionId,
-        String transportRequestId) {
-      return submit(() -> submitQueryRequest(
-          state,
-          session,
-          connection,
-          database,
-          statement,
-          maxRows,
-          new Transport(transportSessionId, transportRequestId)));
-    }
-
-    @Override
-    public ToolResult execute(
-        String session,
-        String connection,
-        String database,
-        String statement,
-        String transportSessionId,
-        String transportRequestId) {
-      return submit(() -> submitExecuteRequest(
-          state,
-          session,
-          connection,
-          database,
-          statement,
-          new Transport(transportSessionId, transportRequestId)));
-    }
-
-    @Override
-    public ToolResult commit(
-        String session, String connection, String transportSessionId, String transportRequestId) {
-      return submit(() -> submitCommitRequest(
-          state, session, connection, new Transport(transportSessionId, transportRequestId)));
-    }
-
-    @Override
-    public ToolResult rollback(
-        String session, String connection, String transportSessionId, String transportRequestId) {
-      return submit(() -> submitRollbackRequest(
-          state, session, connection, new Transport(transportSessionId, transportRequestId)));
-    }
-
-    @Override
-    public ToolResult awaitApproval(
-        String session, int request, String transportSessionId, String transportRequestId) {
-      return submit(() -> submitAwaitApproval(
-          state, session, request, new Transport(transportSessionId, transportRequestId)));
-    }
-
-    @Override
-    public void transportSessionEnded(String transportSessionId) {
-      dispatch(() -> handleTransportSessionEnded(state, transportSessionId));
-    }
-
-    @Override
-    public void requestCancelled(String transportSessionId, String requestId) {
-      dispatch(() -> handleRequestCancelled(state, transportSessionId, requestId));
-    }
-  }
-
-  private McpTools.ToolResult awaitResult(Submitted sub) {
+  private McpTools.ToolResult awaitResult(Pending sub) {
     var waiter = sub.waitFuture().copy();
     inFlight.add(waiter);
     try {
       long timeoutMillis = Math.max(1L, waitBound.toMillis());
       return waiter.get(timeoutMillis, TimeUnit.MILLISECONDS);
     } catch (TimeoutException _) {
-      return pendingResult(sub.requestNumber());
+      return sub.pendingResult();
     } catch (InterruptedException _) {
       Thread.currentThread().interrupt();
       return McpTools.ToolResult.error("Request interrupted.");
@@ -1185,7 +1029,7 @@ final class Agents implements Guard.Guarded {
     }
   }
 
-  private McpTools.ToolResult handleOpenSession(State s, String client, String transportSessionId) {
+  McpTools.ToolResult handleOpenSession(State s, String client, String transportSessionId) {
     pruneIdle(s);
     if (!running) {
       return McpTools.ToolResult.error(SERVER_OFF_ERROR);
@@ -1208,7 +1052,7 @@ final class Agents implements Guard.Guarded {
     return McpTools.ToolResult.ok(McpProtocol.newObject().put("session", handle));
   }
 
-  private McpTools.ToolResult handleEndSession(State s, String handle) {
+  McpTools.ToolResult handleEndSession(State s, String handle) {
     pruneIdle(s);
     if (allPaused(s)) {
       return McpTools.ToolResult.error(PAUSED_ERROR);
@@ -1221,7 +1065,7 @@ final class Agents implements Guard.Guarded {
     return McpTools.ToolResult.ok(McpProtocol.newObject().put("ended", true));
   }
 
-  private McpTools.ToolResult handleListConnections(State s) {
+  McpTools.ToolResult handleListConnections(State s) {
     pruneIdle(s);
     var unavailable = workspaceError(s);
     if (unavailable != null) {
@@ -1291,7 +1135,7 @@ final class Agents implements Guard.Guarded {
         && profile.agentAccess() == AgentAccess.READ_WRITE;
   }
 
-  private Submitted submitExecuteRequest(
+  Submitted submitExecuteRequest(
       State s,
       String sessionHandle,
       String connectionArg,
@@ -1300,29 +1144,29 @@ final class Agents implements Guard.Guarded {
       Transport transport) {
     var checked = checkSessionAndConnection(s, sessionHandle, connectionArg, transport.sessionId());
     if (checked.error() != null) {
-      return Submitted.of(checked.error());
+      return new Immediate(checked.error());
     }
     var profile = checked.profile();
     if (!allowsWrites(profile)) {
-      return Submitted.of(McpTools.ToolResult.error(READ_ONLY_CONNECTION));
+      return new Immediate(McpTools.ToolResult.error(READ_ONLY_CONNECTION));
     }
     var session = checked.session();
     var ws = session.writeSession(profile.id());
     String pinError = AgentWrites.checkDatabasePin(ws, database);
     if (pinError != null) {
-      return Submitted.of(McpTools.ToolResult.error(pinError));
+      return new Immediate(McpTools.ToolResult.error(pinError));
     }
     String invalid =
         AgentExecute.validate(statement, profile.provider(), ws != null && ws.hasUncommitted());
     if (invalid != null) {
-      return Submitted.of(McpTools.ToolResult.error(invalid));
+      return new Immediate(McpTools.ToolResult.error(invalid));
     }
     var blocked = checkAvailability(s, session, profile.id());
     if (blocked != null) {
-      return Submitted.of(blocked);
+      return new Immediate(blocked);
     }
     if (ws != null && ws.busy()) {
-      return Submitted.of(McpTools.ToolResult.error(
+      return new Immediate(McpTools.ToolResult.error(
           "A write, commit, or rollback is already running on this connection."));
     }
     var req = new AgentRequest.Execute(
@@ -1337,30 +1181,30 @@ final class Agents implements Guard.Guarded {
         ++requestSeq, session, connection, transport, clock.instant().plus(REQUEST_EXPIRY));
   }
 
-  private Submitted submitCommitRequest(
+  Submitted submitCommitRequest(
       State s, String sessionHandle, String connectionArg, Transport transport) {
     var checked = checkSessionAndConnection(s, sessionHandle, connectionArg, transport.sessionId());
     if (checked.error() != null) {
-      return Submitted.of(checked.error());
+      return new Immediate(checked.error());
     }
     var profile = checked.profile();
     if (profile.provider().keepsDocuments()) {
       withdrawWaiting(s, checked.session(), profile.id(), "Request withdrawn by commit.");
-      return Submitted.of(McpTools.ToolResult.error(profile.provider().displayName()
+      return new Immediate(McpTools.ToolResult.error(profile.provider().displayName()
           + " has no transactions to commit; each approved execute takes effect immediately."));
     }
     if (!allowsWrites(profile)) {
-      return Submitted.of(McpTools.ToolResult.error(READ_ONLY_CONNECTION));
+      return new Immediate(McpTools.ToolResult.error(READ_ONLY_CONNECTION));
     }
     if (isPaused(s, profile.id())) {
-      return Submitted.of(McpTools.ToolResult.error(CONNECTION_BUSY));
+      return new Immediate(McpTools.ToolResult.error(CONNECTION_BUSY));
     }
     var session = checked.session();
     withdrawWaiting(s, session, profile.id(), "Request withdrawn by commit.");
     var ws = session.writeSession(profile.id());
     var commitBlock = commitBlockReason(ws);
     if (commitBlock != null) {
-      return Submitted.of(McpTools.ToolResult.error(commitBlock));
+      return new Immediate(McpTools.ToolResult.error(commitBlock));
     }
     var req = new AgentRequest.Commit(origin(session, profile.id(), transport), ws);
     if (session.activeRequest == null) {
@@ -1370,7 +1214,7 @@ final class Agents implements Guard.Guarded {
     waiting.add(req);
     scheduleRequestExpiry(s, req);
     notifyIfBackground(s, req);
-    return new Submitted(null, req.number, req.outcome, null);
+    return new Pending(req);
   }
 
   private static String commitBlockReason(AgentWrites.WriteSession ws) {
@@ -1393,30 +1237,30 @@ final class Agents implements Guard.Guarded {
     return null;
   }
 
-  private Submitted submitRollbackRequest(
+  Submitted submitRollbackRequest(
       State s, String sessionHandle, String connectionArg, Transport transport) {
     var checked = checkSessionAndConnection(s, sessionHandle, connectionArg, transport.sessionId());
     if (checked.error() != null) {
-      return Submitted.of(checked.error());
+      return new Immediate(checked.error());
     }
     var profile = checked.profile();
     if (profile.provider().keepsDocuments()) {
       withdrawWaiting(s, checked.session(), profile.id(), "Request withdrawn by rollback.");
-      return Submitted.of(McpTools.ToolResult.error(profile.provider().displayName()
+      return new Immediate(McpTools.ToolResult.error(profile.provider().displayName()
           + " has no transactions to roll back; each approved execute takes effect"
           + " immediately."));
     }
     if (!allowsWrites(profile)) {
-      return Submitted.of(McpTools.ToolResult.error(READ_ONLY_CONNECTION));
+      return new Immediate(McpTools.ToolResult.error(READ_ONLY_CONNECTION));
     }
     if (isPaused(s, profile.id())) {
-      return Submitted.of(McpTools.ToolResult.error(CONNECTION_BUSY));
+      return new Immediate(McpTools.ToolResult.error(CONNECTION_BUSY));
     }
     var session = checked.session();
     withdrawWaiting(s, session, profile.id(), "Request withdrawn by rollback.");
     var ws = session.writeSession(profile.id());
     if (ws != null && ws.runningCommit) {
-      return Submitted.of(McpTools.ToolResult.error(
+      return new Immediate(McpTools.ToolResult.error(
           "Cannot roll back while a commit is running on this connection."));
     }
     var req = new AgentRequest.Rollback(origin(session, profile.id(), transport));
@@ -1426,7 +1270,7 @@ final class Agents implements Guard.Guarded {
     } else {
       runRollback(s, session, ws, req);
     }
-    return new Submitted(null, req.number, req.outcome, null);
+    return new Pending(req);
   }
 
   /**
@@ -1569,7 +1413,7 @@ final class Agents implements Guard.Guarded {
         target, new AgentHistory.Summary(outcome, duration), clock.instant(), false, null);
   }
 
-  private Submitted submitCatalogRequest(
+  Submitted submitCatalogRequest(
       State s,
       String sessionHandle,
       String connectionArg,
@@ -1577,15 +1421,15 @@ final class Agents implements Guard.Guarded {
       Transport transport) {
     var checked = checkSessionAndConnection(s, sessionHandle, connectionArg, transport.sessionId());
     if (checked.error() != null) {
-      return Submitted.of(checked.error());
+      return new Immediate(checked.error());
     }
     String invalid = AgentCatalog.validate(checked.profile(), operation);
     if (invalid != null) {
-      return Submitted.of(McpTools.ToolResult.error(invalid));
+      return new Immediate(McpTools.ToolResult.error(invalid));
     }
     var blocked = checkAvailability(s, checked.session(), checked.profile().id());
     if (blocked != null) {
-      return Submitted.of(blocked);
+      return new Immediate(blocked);
     }
     var session = checked.session();
     var connection = checked.profile().id();
@@ -1595,7 +1439,7 @@ final class Agents implements Guard.Guarded {
     return registerRequest(s, req, approved);
   }
 
-  private Submitted submitQueryRequest(
+  Submitted submitQueryRequest(
       State s,
       String sessionHandle,
       String connectionArg,
@@ -1605,16 +1449,16 @@ final class Agents implements Guard.Guarded {
       Transport transport) {
     var checked = checkSessionAndConnection(s, sessionHandle, connectionArg, transport.sessionId());
     if (checked.error() != null) {
-      return Submitted.of(checked.error());
+      return new Immediate(checked.error());
     }
     var profile = checked.profile();
     String invalid = AgentQuery.validate(statement, profile.provider());
     if (invalid != null) {
-      return Submitted.of(McpTools.ToolResult.error(invalid));
+      return new Immediate(McpTools.ToolResult.error(invalid));
     }
     var blocked = checkAvailability(s, checked.session(), profile.id());
     if (blocked != null) {
-      return Submitted.of(blocked);
+      return new Immediate(blocked);
     }
     var session = checked.session();
     var connection = profile.id();
@@ -1644,7 +1488,7 @@ final class Agents implements Guard.Guarded {
         notifyIfBackground(s, req);
       }
     }
-    return new Submitted(null, req.number, req.outcome, null);
+    return new Pending(req);
   }
 
   /**
@@ -1667,32 +1511,32 @@ final class Agents implements Guard.Guarded {
     req.autoApproved = !waiting.contains(req);
   }
 
-  private Submitted submitAwaitApproval(
+  Submitted submitAwaitApproval(
       State s, String sessionHandle, int requestNumber, Transport transport) {
     pruneIdle(s);
     if (!running) {
-      return Submitted.of(McpTools.ToolResult.error(SERVER_OFF_ERROR));
+      return new Immediate(McpTools.ToolResult.error(SERVER_OFF_ERROR));
     }
     var session = findSession(sessionHandle);
     if (session == null) {
-      return Submitted.of(McpTools.ToolResult.error(UNKNOWN_SESSION));
+      return new Immediate(McpTools.ToolResult.error(UNKNOWN_SESSION));
     }
     attach(session, transport.sessionId());
     touch(s, session);
     var outcome = session.outcome(requestNumber);
     if (outcome == null) {
-      return Submitted.of(McpTools.ToolResult.error("Unknown request: " + requestNumber));
+      return new Immediate(McpTools.ToolResult.error("Unknown request: " + requestNumber));
     }
     if (outcome.isDone()) {
-      return Submitted.of(outcome.join());
+      return new Immediate(outcome.join());
     }
     if (transport.identified()) {
       // Cancelling this wait must not cancel the underlying request or any other waiter.
       var waiter = outcome.copy();
       awaitWaiters.put(transport, waiter);
-      return new Submitted(null, requestNumber, waiter, transport);
+      return new Pending(requestNumber, waiter, () -> awaitWaiters.remove(transport, waiter));
     }
-    return new Submitted(null, requestNumber, outcome, null);
+    return new Pending(requestNumber, outcome, null);
   }
 
   void approve(State s, Approval req) {
@@ -1997,7 +1841,7 @@ final class Agents implements Guard.Guarded {
     }
   }
 
-  private void handleTransportSessionEnded(State s, String transportSessionId) {
+  void handleTransportSessionEnded(State s, String transportSessionId) {
     if (transportSessionId == null) {
       return;
     }
@@ -2008,7 +1852,7 @@ final class Agents implements Guard.Guarded {
     }
   }
 
-  private void handleRequestCancelled(State s, String transportSessionId, String requestId) {
+  void handleRequestCancelled(State s, String transportSessionId, String requestId) {
     var transport = new Transport(transportSessionId, requestId);
     if (!transport.identified()) {
       return;
@@ -2235,12 +2079,6 @@ final class Agents implements Guard.Guarded {
       case Live.Lost _ -> "Connection to " + name + " was lost.";
       default -> prefix + ".";
     };
-  }
-
-  private static McpTools.ToolResult pendingResult(int requestNumber) {
-    String text = "pending (request " + requestNumber + ")";
-    var structured = McpProtocol.newObject().put("status", "pending").put("request", requestNumber);
-    return new McpTools.ToolResult(text, structured, false);
   }
 
   private static String sanitizeClient(String raw) {

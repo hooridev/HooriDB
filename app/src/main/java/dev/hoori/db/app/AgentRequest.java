@@ -90,12 +90,13 @@ abstract sealed class AgentRequest {
     }
   }
 
-  abstract static sealed class Statement extends Approval {
+  abstract static sealed class StatementApproval extends Approval {
     final String database;
     final AgentStatement statement;
     private final String tool;
 
-    private Statement(Origin origin, String database, AgentStatement statement, String tool) {
+    private StatementApproval(
+        Origin origin, String database, AgentStatement statement, String tool) {
       super(origin);
       this.database = AgentCatalog.optionalName(database);
       this.statement = statement;
@@ -121,7 +122,7 @@ abstract sealed class AgentRequest {
     }
   }
 
-  static final class Query extends Statement {
+  static final class Query extends StatementApproval {
     final int maxRows;
     boolean grantReads;
     AgentQueries.LaneKey laneKey;
@@ -132,7 +133,7 @@ abstract sealed class AgentRequest {
     }
   }
 
-  static final class Execute extends Statement {
+  static final class Execute extends StatementApproval {
     Lane.Stoppable runningWrite;
     boolean timedOut;
 
