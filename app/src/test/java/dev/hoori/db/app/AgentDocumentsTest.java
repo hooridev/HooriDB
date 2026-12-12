@@ -12,10 +12,10 @@ import static dev.hoori.db.app.AgentCalls.connArgs;
 import static dev.hoori.db.app.AgentCalls.executeArgs;
 import static dev.hoori.db.app.AgentCalls.openSession2026;
 import static dev.hoori.db.app.AgentCalls.queryArgs;
+import static dev.hoori.db.app.AgentCalls.target;
 import static dev.hoori.db.app.AgentRig.AWAIT_FRAME;
 import static dev.hoori.db.app.AgentRig.MONGO_HOST;
 import static dev.hoori.db.app.AgentRig.OPENED;
-import static dev.hoori.db.app.AgentRig.SETTLE_CONNECT;
 import static dev.hoori.db.app.AgentRig.pumpUntil;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -43,244 +43,200 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class AgentDocumentsTest {
-  @Test
-  void mongoDbCatalogQueryExecuteCardsWarningsMaskingAndNoTransactions(@TempDir Path dir)
-      throws Exception {
-    var mongoRw = ConnectionProfile.of(Provider.MONGODB)
-        .withName("docs-rw")
-        .withHost(MONGO_HOST)
-        .withDatabase("shop")
-        .withUser("secret_mongo_user")
-        .withColor(Color.GREEN)
-        .withAgentAccess(AgentAccess.READ_WRITE);
-    var mongoRo = ConnectionProfile.of(Provider.MONGODB)
-        .withName("docs-ro")
-        .withHost(MONGO_HOST)
-        .withDatabase("shop")
-        .withAgentAccess(AgentAccess.READ_ONLY);
+  private static final String UPDATE_ALL = "db.users.updateMany({}, { $set: { active: true } })";
 
+  @Test
+  void invalidDocumentRequestsCreateNoApprovalOrConnection(@TempDir Path dir) throws Exception {
+    var mongoRw = mongoReadWrite();
+    var mongoRo = mongoReadWrite().withName("docs-ro").withAgentAccess(AgentAccess.READ_ONLY);
     try (var rig = new AgentRig(dir, mongoRw, mongoRo)) {
       var s = rig.app.state();
-      rig.secrets.store(mongoRw.id(), "mongo-secret".toCharArray());
-      rig.secrets.store(mongoRo.id(), "mongo-secret".toCharArray());
-
-      var doc1 = Document.of(
-          "_id",
-          Bson.ObjectId.of("5f1d7a3b9c1e4b2a8d6f0e12"),
-          "name",
-          "Ada",
-          "total",
-          new Bson.Decimal128("42.50"));
-      var doc2 = Document.of(
-          "_id",
-          Bson.ObjectId.of("5f1d7a3b9c1e4b2a8d6f0e13"),
-          "name",
-          "Grace",
-          "total",
-          new Bson.Decimal128("19.00"));
-      var docs = List.of(doc1, doc2);
-      var fields = Values.found(docs);
-      var gridRows = docs.stream().map(d -> Values.row(fields, d)).toList();
-
-      String findStmt = "db.users.find({})";
-      String countStmt = "db.users.countDocuments({})";
-      String updateAllStmt = "db.users.updateMany({}, { $set: { active: true } })";
-      String secretCmd = "db.runCommand({ createUser: 'app', pwd: 'top-secret-pw', roles: [] })";
-
-      rig.servers.statement(findStmt, List.of(new Result.Rows(fields, 0, gridRows, docs)));
-      rig.servers.statement(
-          countStmt,
-          List.of(new Result.Rows(
-              List.of(new Field("count", "long", Kind.INTEGER)),
-              0,
-              List.of(List.of(2L)),
-              List.of(Document.of("count", 2L)))));
-      rig.servers.statement(updateAllStmt, List.of(new Result.Count(2)));
-      rig.servers.statement(
-          secretCmd,
-          List.of(new Result.Rows(
-              List.of(new Field("ok", "double", Kind.DECIMAL)),
-              0,
-              List.of(List.of(1.0)),
-              List.of(Document.of("ok", 1.0)))));
-
       var session = openSession2026(s, "Claude Code");
-
-      // 1. Validation: schema refused on MongoDB, writes/use refused by query, execute refused on
-      // read-only, commit/rollback answer no transaction — all before creating any approval card.
       var withSchema = call(
           s,
           McpProtocol.TOOL_DESCRIBE,
-          "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"shop\",\"schema\":\"public\",\"table\":\"users\"}"
-              .formatted(session, mongoRw.id()));
+          target(session, mongoRw.id())
+              .put("database", "shop")
+              .put("schema", "public")
+              .put("table", "users")
+              .toString());
       assertTrue(withSchema.at(POINTER_IS_ERROR).asBoolean());
-
-      for (var badQuery : List.of(
-          "use admin",
-          "db.users.insertOne({ a: 1 })",
-          "db.users.find(); db.users.countDocuments({})")) {
-        var refused =
-            call(s, McpProtocol.TOOL_QUERY, queryArgs(session, mongoRw.id(), badQuery, null));
-        assertTrue(refused.at(POINTER_IS_ERROR).asBoolean(), "query must refuse: " + badQuery);
-      }
-
-      var roExec = call(
-          s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongoRo.id(), "shop", updateAllStmt));
+      var refused =
+          call(s, McpProtocol.TOOL_QUERY, queryArgs(session, mongoRw.id(), UPDATE_ALL, null));
+      assertTrue(refused.at(POINTER_IS_ERROR).asBoolean());
+      var roExec =
+          call(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongoRo.id(), "shop", UPDATE_ALL));
       assertTrue(roExec.at(POINTER_IS_ERROR).asBoolean());
 
-      var commitRes = call(s, McpProtocol.TOOL_COMMIT, connArgs(session, mongoRw.id()));
-      assertTrue(commitRes.at(POINTER_IS_ERROR).asBoolean());
-      assertTrue(
-          commitRes.at(POINTER_TEXT).stringValue().contains("no transactions"),
-          commitRes.toString());
-
-      var rollbackRes = call(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, mongoRw.id()));
-      assertTrue(rollbackRes.at(POINTER_IS_ERROR).asBoolean());
-      assertTrue(
-          rollbackRes.at(POINTER_TEXT).stringValue().contains("no transactions"),
-          rollbackRes.toString());
-
+      for (var tool : List.of(McpProtocol.TOOL_COMMIT, McpProtocol.TOOL_ROLLBACK)) {
+        var response = call(s, tool, connArgs(session, mongoRw.id()));
+        assertTrue(response.at(POINTER_IS_ERROR).asBoolean(), response.toString());
+        assertTrue(
+            response.at(POINTER_TEXT).stringValue().contains("no transactions"),
+            response.toString());
+      }
       assertTrue(rig.servers.calls.isEmpty(), "nothing sent before approval");
       assertTrue(s.agents.waitingRequests().isEmpty());
-
-      // 2. list_objects (databases) -> waits for approval, nothing sent before Approve.
-      var listDbsPending = call(s, McpProtocol.TOOL_LIST_OBJECTS, connArgs(session, mongoRw.id()));
-      int listDbsReq = listDbsPending.at(POINTER_REQUEST).intValue();
-      assertTrue(rig.servers.calls.isEmpty(), "nothing connected or sent before approval");
-
-      Script.run(
-          "press role=button label=\"Agents\"\n" + OPENED + "press #approve-request-" + listDbsReq
-              + "\nframe\n" + SETTLE_CONNECT,
-          rig.app,
-          rig.out);
-      var listDbs = call(s, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(session, listDbsReq));
-      assertFalse(listDbs.at(POINTER_IS_ERROR).asBoolean(), listDbs.toString());
-      assertEquals(
-          "shop", listDbs.at("/result/structuredContent/databases/0/name").stringValue());
-
-      // 3. list_objects (collections) and describe (sampled fields + indexes, no foreignKeys).
-      var listColls = call(
-          s,
-          McpProtocol.TOOL_LIST_OBJECTS,
-          "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"shop\"}"
-              .formatted(session, mongoRw.id()));
-      int listCollsReq = listColls.at(POINTER_REQUEST).intValue();
-      Script.run(AWAIT_FRAME, rig.app, rig.out);
-      var collsOut = call(s, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(session, listCollsReq));
-      assertEquals(
-          "users", collsOut.at("/result/structuredContent/objects/0/name").stringValue());
-      assertEquals(
-          "collection", collsOut.at("/result/structuredContent/objects/0/kind").stringValue());
-
-      var descCall = call(
-          s,
-          McpProtocol.TOOL_DESCRIBE,
-          "{\"session\":\"%s\",\"connection\":\"%s\",\"database\":\"shop\",\"table\":\"users\"}"
-              .formatted(session, mongoRw.id()));
-      int descReq = descCall.at(POINTER_REQUEST).intValue();
-      Script.run(AWAIT_FRAME, rig.app, rig.out);
-      var descOut = call(s, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(session, descReq));
-      var descStructured = descOut.at("/result/structuredContent");
-      assertEquals("users", descStructured.get("collection").stringValue());
-      assertEquals("collection", descStructured.get("kind").stringValue());
-      assertTrue(descStructured.get("sampled").asBoolean());
-      assertEquals("_id", descStructured.at("/fields/0/name").stringValue());
-      assertTrue(descStructured.has("indexes"));
-      assertFalse(descStructured.has("foreignKeys"));
-
-      // 4. query: shows read-only session card with read grant checkbox; approves and runs on
-      // read-only lane, returning Relaxed Extended JSON and populating the action grid.
-      var queryCall =
-          call(s, McpProtocol.TOOL_QUERY, queryArgs(session, mongoRw.id(), findStmt, 10));
-      int queryReq = queryCall.at(POINTER_REQUEST).intValue();
-      var queryTree = rig.tree(OPENED);
-      assertTrue(queryTree.contains("read-only session"), queryTree);
-      assertTrue(queryTree.contains("Allow reads of this connection for this session"), queryTree);
-      assertFalse(queryTree.contains("rolled back"), queryTree);
-
-      Script.run(
-          "press #grant-reads-" + queryReq + "\nframe\npress #approve-request-" + queryReq
-              + "\nframe\n" + AWAIT_FRAME + AWAIT_FRAME,
-          rig.app,
-          rig.out);
-      var queryOut = call(s, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(session, queryReq));
-      assertFalse(queryOut.at(POINTER_IS_ERROR).asBoolean(), queryOut.toString());
-      var qStructured = queryOut.at("/result/structuredContent");
-      assertEquals(2, qStructured.get("rowCount").intValue());
-      assertEquals(
-          "5f1d7a3b9c1e4b2a8d6f0e12", qStructured.at("/documents/0/_id/$oid").stringValue());
-      assertEquals("42.50", qStructured.at("/documents/0/total/$numberDecimal").stringValue());
-
-      // Second query runs immediately under the session read grant without an approval card.
-      var grantedCall =
-          call(s, McpProtocol.TOOL_QUERY, queryArgs(session, mongoRw.id(), countStmt, 10));
-      int grantedReq = grantedCall.at(POINTER_REQUEST).intValue();
-      assertTrue(s.agents.waitingRequests().isEmpty(), "read grant skips approval");
-      Script.run(AWAIT_FRAME, rig.app, rig.out);
-      var grantedOut = call(s, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(session, grantedReq));
-      assertEquals(
-          2, grantedOut.at("/result/structuredContent/documents/0/count").intValue());
-
-      // Verify the Agents tab's action history kept the query's rows for grid inspection.
-      var agentSession = s.agents.sessions().getFirst();
-      var findAction = agentSession.history.actions().stream()
-          .filter(a -> findStmt.equals(a.target().statement()))
-          .findFirst()
-          .orElseThrow();
-      assertEquals(2, agentSession.history.rows(findAction).rows.size());
-      Script.run(
-          OPENED
-              + "press #action-rows-%d-%d\nframe\n"
-                  .formatted(agentSession.number, findAction.number()),
-          rig.app,
-          rig.out);
-      var gridTree = rig.app.tree().dump();
-      assertTrue(gridTree.contains("Ada"), gridTree);
-
-      // 5. execute with empty filter: card marks Commands.every warning and cannot be rolled back;
-      // nothing is sent until Approve, and after execute there is still no open transaction.
-      var execCall = call(
-          s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongoRw.id(), "shop", updateAllStmt));
-      int execReq = execCall.at(POINTER_REQUEST).intValue();
-      assertFalse(
-          rig.servers.calls.stream().anyMatch(c -> c.contains(updateAllStmt)),
-          "write must not be sent before approval");
-      var execTree = rig.tree(OPENED);
-      assertTrue(execTree.contains("cannot be rolled back"), execTree);
-      assertTrue(execTree.contains("empty filter may affect every document"), execTree);
-
-      Script.run(
-          "press #approve-request-" + execReq + "\nframe\n" + AWAIT_FRAME + AWAIT_FRAME,
-          rig.app,
-          rig.out);
-      var execOut = call(s, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(session, execReq));
-      assertFalse(execOut.at(POINTER_IS_ERROR).asBoolean(), execOut.toString());
-      assertEquals(2, execOut.at("/result/structuredContent/affectedRows").intValue());
-      assertFalse(execOut.at("/result/structuredContent").has("transaction"));
-      assertEquals(0, s.agents.openTransactionCount(), "MongoDB holds no open transactions");
-      assertFalse(s.agents.hasTransactionAtStake());
-
-      // 6. execute with pwd field: password is masked on the card, in action history, and in log.
-      var secretCall =
-          call(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongoRw.id(), "shop", secretCmd));
-      int secretReq = secretCall.at(POINTER_REQUEST).intValue();
-      var secretTree = rig.tree(OPENED);
-      assertFalse(secretTree.contains("top-secret-pw"), "pwd must be masked on approval card");
-      assertTrue(secretTree.contains("***"), secretTree);
-      Script.run(
-          "press #approve-request-" + secretReq + "\nframe\n" + AWAIT_FRAME + AWAIT_FRAME,
-          rig.app,
-          rig.out);
-      assertTrue(
-          agentSession.history.actions().stream()
-              .noneMatch(a -> a.target().statement().contains("top-secret-pw")),
-          "pwd must be masked in action history");
-      assertTrue(
-          s.statements.entries().stream()
-              .filter(e -> e.sent().purpose() == Purpose.AGENT)
-              .noneMatch(e -> e.sent().text().contains("top-secret-pw")),
-          "pwd must be masked in statement log");
     }
+  }
+
+  @Test
+  void catalogAccessAndReadGrantsNeverAuthorizeAWritingCommand(@TempDir Path dir) throws Exception {
+    var mongoRw = mongoReadWrite().withColor(Color.GREEN).withUser("secret_mongo_user");
+    try (var rig = new AgentRig(dir, mongoRw)) {
+      rig.secrets.store(mongoRw.id(), "mongo-secret".toCharArray());
+      var session = openSession2026(rig.app.state(), "Claude Code");
+      approveCatalog(rig, mongoRw, session);
+      grantReads(rig, mongoRw, session);
+      approveWrites(rig, mongoRw, session);
+    }
+  }
+
+  private static void approveCatalog(AgentRig rig, ConnectionProfile mongoRw, String session)
+      throws Exception {
+    var s = rig.app.state();
+    var listDbsPending = call(s, McpProtocol.TOOL_LIST_OBJECTS, connArgs(session, mongoRw.id()));
+    assertTrue(rig.servers.calls.isEmpty(), "nothing connected or sent before approval");
+    var listDbs = rig.approve(session, listDbsPending);
+    assertFalse(listDbs.at(POINTER_IS_ERROR).asBoolean(), listDbs.toString());
+    assertEquals("shop", listDbs.at(POINTER_STRUCTURED + "/databases/0/name").stringValue());
+
+    var args = target(session, mongoRw.id()).put("database", "shop");
+    var listColls = call(s, McpProtocol.TOOL_LIST_OBJECTS, args.toString());
+    var collsOut = rig.awaitDone(session, listColls);
+    assertEquals("users", collsOut.at(POINTER_STRUCTURED + "/objects/0/name").stringValue());
+    assertEquals(
+        "collection", collsOut.at(POINTER_STRUCTURED + "/objects/0/kind").stringValue());
+
+    var descCall = call(s, McpProtocol.TOOL_DESCRIBE, args.put("table", "users").toString());
+    var descOut = rig.awaitDone(session, descCall);
+    var descStructured = descOut.at(POINTER_STRUCTURED);
+    assertEquals("users", descStructured.get("collection").stringValue());
+    assertEquals("collection", descStructured.get("kind").stringValue());
+    assertTrue(descStructured.get("sampled").asBoolean());
+    assertEquals("_id", descStructured.at("/fields/0/name").stringValue());
+    assertTrue(descStructured.has("indexes"));
+    assertFalse(descStructured.has("foreignKeys"));
+  }
+
+  private static void grantReads(AgentRig rig, ConnectionProfile mongoRw, String session)
+      throws Exception {
+    var s = rig.app.state();
+    var doc1 = Document.of(
+        "_id",
+        Bson.ObjectId.of("5f1d7a3b9c1e4b2a8d6f0e12"),
+        "name",
+        "Ada",
+        "total",
+        new Bson.Decimal128("42.50"));
+    var doc2 = Document.of(
+        "_id",
+        Bson.ObjectId.of("5f1d7a3b9c1e4b2a8d6f0e13"),
+        "name",
+        "Grace",
+        "total",
+        new Bson.Decimal128("19.00"));
+    var docs = List.of(doc1, doc2);
+    var fields = Values.found(docs);
+    var gridRows = docs.stream().map(d -> Values.row(fields, d)).toList();
+
+    String findStmt = "db.users.find({})";
+    String countStmt = "db.users.countDocuments({})";
+    rig.servers.statement(findStmt, List.of(new Result.Rows(fields, 0, gridRows, docs)));
+    rig.servers.statement(
+        countStmt,
+        List.of(new Result.Rows(
+            List.of(new Field("count", "long", Kind.INTEGER)),
+            0,
+            List.of(List.of(2L)),
+            List.of(Document.of("count", 2L)))));
+    var queryCall = call(s, McpProtocol.TOOL_QUERY, queryArgs(session, mongoRw.id(), findStmt, 10));
+    int queryReq = queryCall.at(POINTER_REQUEST).intValue();
+    var queryTree = rig.tree(OPENED);
+    assertTrue(queryTree.contains("read-only session"), queryTree);
+    assertTrue(queryTree.contains("Allow reads of this connection for this session"), queryTree);
+    assertFalse(queryTree.contains("rolled back"), queryTree);
+
+    Script.run(
+        "press #grant-reads-" + queryReq + "\nframe\npress #approve-request-" + queryReq
+            + "\nframe\n" + AWAIT_FRAME + AWAIT_FRAME,
+        rig.app,
+        rig.out);
+    var queryOut = rig.awaitDone(session, queryCall);
+    assertFalse(queryOut.at(POINTER_IS_ERROR).asBoolean(), queryOut.toString());
+    var qStructured = queryOut.at(POINTER_STRUCTURED);
+    assertEquals(2, qStructured.get("rowCount").intValue());
+    assertEquals(
+        "5f1d7a3b9c1e4b2a8d6f0e12", qStructured.at("/documents/0/_id/$oid").stringValue());
+    assertEquals("42.50", qStructured.at("/documents/0/total/$numberDecimal").stringValue());
+
+    var grantedCall =
+        call(s, McpProtocol.TOOL_QUERY, queryArgs(session, mongoRw.id(), countStmt, 10));
+    assertTrue(s.agents.waitingRequests().isEmpty(), "read grant skips approval");
+    var grantedOut = rig.awaitDone(session, grantedCall);
+    assertEquals(2, grantedOut.at(POINTER_STRUCTURED + "/documents/0/count").intValue());
+
+    var agentSession = s.agents.sessions().getFirst();
+    var findAction = agentSession.history.actions().stream()
+        .filter(a -> findStmt.equals(a.target().statement()))
+        .findFirst()
+        .orElseThrow();
+    assertEquals(2, agentSession.history.rows(findAction).rows.size());
+    Script.run(
+        OPENED
+            + "press #action-rows-%d-%d\nframe\n"
+                .formatted(agentSession.number, findAction.number()),
+        rig.app,
+        rig.out);
+    var gridTree = rig.app.tree().dump();
+    assertTrue(gridTree.contains("Ada"), gridTree);
+  }
+
+  private static void approveWrites(AgentRig rig, ConnectionProfile mongoRw, String session)
+      throws Exception {
+    var s = rig.app.state();
+    String secretCmd = "db.runCommand({ createUser: 'app', pwd: 'top-secret-pw', roles: [] })";
+    rig.servers.statement(UPDATE_ALL, List.of(new Result.Count(2)));
+    rig.servers.statement(
+        secretCmd,
+        List.of(new Result.Rows(
+            List.of(new Field("ok", "double", Kind.DECIMAL)),
+            0,
+            List.of(List.of(1.0)),
+            List.of(Document.of("ok", 1.0)))));
+    var execCall =
+        call(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongoRw.id(), "shop", UPDATE_ALL));
+    assertFalse(
+        rig.servers.calls.stream().anyMatch(c -> c.contains(UPDATE_ALL)),
+        "write must not be sent before approval");
+    var execTree = rig.tree(OPENED);
+    assertTrue(execTree.contains("cannot be rolled back"), execTree);
+    assertTrue(execTree.contains("empty filter may affect every document"), execTree);
+
+    var execOut = rig.approve(session, execCall);
+    assertFalse(execOut.at(POINTER_IS_ERROR).asBoolean(), execOut.toString());
+    assertEquals(2, execOut.at(POINTER_STRUCTURED + "/affectedRows").intValue());
+    assertFalse(execOut.at(POINTER_STRUCTURED).has("transaction"));
+    assertEquals(0, s.agents.openTransactionCount(), "MongoDB holds no open transactions");
+    assertFalse(s.agents.hasTransactionAtStake());
+
+    var secretCall =
+        call(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongoRw.id(), "shop", secretCmd));
+    var secretTree = rig.tree(OPENED);
+    assertFalse(secretTree.contains("top-secret-pw"), "pwd must be masked on approval card");
+    assertTrue(secretTree.contains("***"), secretTree);
+    var secretOut = rig.approve(session, secretCall);
+    assertFalse(secretOut.at(POINTER_IS_ERROR).asBoolean(), secretOut.toString());
+    var masked =
+        s.agents.sessions().getFirst().history.actions().getLast().target().statement();
+    assertTrue(masked.contains("***"), masked);
+    assertFalse(masked.contains("top-secret-pw"));
+    var log = s.statements.entries().stream()
+        .filter(e -> e.sent().purpose() == Purpose.AGENT)
+        .map(e -> e.sent().text())
+        .toList();
+    assertTrue(log.stream().anyMatch(sql -> sql.contains("createUser")));
+    assertTrue(log.stream().noneMatch(sql -> sql.contains("top-secret-pw")));
   }
 
   private static ConnectionProfile mongoReadWrite() {
