@@ -658,7 +658,7 @@ final class ResultEdits {
             .wrapText())
         .child(Label.label(summary).wrapText())
         .child(p.differences(Cells.Moments.of(s)))
-        .child(code.h(Math.clamp(n + 1, 3, 10) * t.size().control()).wFull());
+        .child(code.h(Math.clamp(n + 1L, 3, 10) * t.size().control()).wFull());
     content.style().maxWidth = Len.percent(1);
     El commit = button(PRIMARY, "Commit", () -> commitPreview(s, host)).key("preview-commit");
     El cancel =
@@ -782,7 +782,7 @@ final class ResultEdits {
     List<Object> row;
     switch (change) {
       case Change.Update update -> row = update.row();
-      case Change.Delete delete -> row = delete.row();
+      case Change.Delete(var deleted) -> row = deleted;
       case Change.Insert _ -> {
         return;
       }
