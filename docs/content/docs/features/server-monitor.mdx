@@ -27,7 +27,11 @@ Choose a view at the top of the tab.
 | **Status**    | Check counters such as connections or queries. Numeric values sort by number.                                                                 |
 | **Locks**     | See each waiting session and the ID of the session blocking it. MongoDB does not provide this view's lock information.                        |
 
-Click a column header to sort. To filter a column, select a cell in it and press `Alt+ArrowDown`. The filter badges above the grid let you remove filters. Sorting and filters stay in place across refreshes.
+In **Sessions**, select one row to inspect its database, client, elapsed time, wait reason and statement. The inspector appears on the right, or below the list in a narrow tab. **Copy statement** copies the full text shown by the monitor, including any masking.
+
+Use **Active**, **Waiting** or **Idle** to narrow the list. A reported wait takes precedence over the server's state, so an active query waiting for a lock appears under **Waiting**. **Idle** includes sessions idle in a transaction. **Other** appears for states outside these groups. Choose **All** to remove the group filter.
+
+Click a column header to sort. To filter a column, select a cell in it and press `Alt+ArrowDown`. The filter badges above the grid let you remove filters. Sorting and filters stay in place across refreshes. The group counts reflect your column filters. To show additional session columns, right-click a column header and choose **Columns**.
 
 ### Find a blocking session
 
@@ -39,7 +43,7 @@ Click a column header to sort. To filter a column, select a cell in it and press
 
 ### Control refreshes
 
-**Sessions**, **Status** and supported **Locks** refresh every five seconds by default. Choose an interval of 1, 2, 5, 10 or 30 seconds in the status bar. Use **Pause** to inspect a snapshot and **Resume** to read again. **Refresh** works while paused. The monitor suspends periodic reads while its tab is hidden or a confirmation is open.
+**Sessions**, **Status** and supported **Locks** refresh every five seconds by default. Choose an interval of 1, 2, 5, 10 or 30 seconds at the top of the tab. Use **Pause** to inspect a snapshot and **Resume** to read again. **Refresh** works while paused. The monitor suspends periodic reads while its tab is hidden or a confirmation is open.
 
 **Variables** loads when you first open it. Use **Refresh** to read it again. If the server refuses access to a view, HooriDB stops automatic retries for that view. After your permissions change, choose **Try again** or **Refresh**.
 
@@ -47,7 +51,7 @@ Check the time of the last successful read before acting. A failed refresh can l
 
 ## Cancel a statement or end a session
 
-Select a single row in **Sessions**. The toolbar and context menu offer two actions, subject to your server permissions.
+Select a single row in **Sessions**. The inspector and context menu offer two actions, subject to your server permissions.
 
 - **Cancel statement** asks the server to stop the current statement and keep the session connected.
 - **End session** asks the server to close the connection. Uncommitted work rolls back. MongoDB only supports cancelling a statement here.

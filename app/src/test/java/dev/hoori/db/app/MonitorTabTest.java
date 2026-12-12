@@ -96,7 +96,10 @@ class MonitorTabTest {
     var app = monitor();
     var tree = app.tree().dump();
     assertTrue(tree.contains("label=\"" + TAB + "\""), tree);
-    assertTrue(tree.contains("SELECT pg_sleep(60)"), tree);
+    assertTrue(tree.contains("Select one session"), tree);
+    var selected = c.view(app, pick(1));
+    assertTrue(selected.contains("SELECT pg_sleep(60)"), selected);
+    assertTrue(selected.contains("psql (10.0.0.101:5000)"), selected);
     assertTrue(tree.contains("\"4 sessions\""), tree);
     // The monitor's own session, first, is marked.
     assertTrue(row(tree, 0).contains("label=\"person\""), row(tree, 0));
@@ -209,6 +212,7 @@ class MonitorTabTest {
   @Test
   void disconnectingEndsItsSessionAndConnectingOpensItAnew() throws Exception {
     var app = monitor();
+    c.run(app, pick(1));
     int closed = c.servers.closed.size();
     var disconnectedTree = c.view(app, menu("shop-prod", "Disconnect") + SETTLE);
     // The tree's connection and the monitor's.
@@ -387,12 +391,15 @@ class MonitorTabTest {
   void theLocksLeadToTheSessionThatBlocks() throws Exception {
     c.servers.locks(PG, new Block("101", "102", "public.orders", "ShareLock"));
     var app = monitor();
-    var tree = c.view(app, "press role=radio label=\"Locks\"\n" + SHOWN + SETTLE);
+    var tree = c.view(
+        app, "press #group-active\nframe\npress role=radio label=\"Locks\"\n" + SHOWN + SETTLE);
     assertTrue(tree.contains("\"public.orders\"") && tree.contains("\"ShareLock\""), tree);
     assertTrue(tree.contains("\"1 wait\""), tree);
     var blocker = c.view(app, "press #cell-0-1 clicks 2\n" + SHOWN + SETTLE);
     assertTrue(line(blocker, "role=radio label=\"Sessions\"").contains("checked"), blocker);
-    // The session that blocks is selected, to be ended.
+    // Go to the idle blocker even though the session filter had hidden it.
+    assertTrue(line(blocker, "#group-all").endsWith("checked"), blocker);
+    assertTrue(blocker.contains("Session 102"), blocker);
     assertTrue(row(blocker, 2).contains("selected"), row(blocker, 2));
     assertFalse(line(blocker, "#end-session").contains("disabled"), blocker);
   }
@@ -519,7 +526,9 @@ class MonitorTabTest {
     var other = c.view(app, "press #question-go\n" + SHOWN + SETTLE);
     assertTrue(other.contains("\"Session 101 has ended\""), other);
     assertFalse(c.servers.calls.stream().anyMatch(k -> k.startsWith("cancel ")));
-    assertTrue(other.contains("SELECT pg_sleep(60)"), other);
+    assertFalse(other.contains("#copy-statement"), other);
+    var replacement = c.view(app, pick(1));
+    assertTrue(replacement.contains("SELECT pg_sleep(60)"), replacement);
   }
 
   @Test
@@ -1027,11 +1036,90 @@ class MonitorTabTest {
   }
 
   @Test
+  void aGroupKeepsTheInspectedSessionUntilItLeavesTheGroup() throws Exception {
+    var app = monitor();
+    var monitor = app.state().monitors(null).getFirst();
+    var active = c.view(app, pick(3) + "press #group-active\nframe\nframe\n");
+    assertEquals("103", monitor.chosen().id());
+    assertTrue(active.contains("Session 103") && active.contains("3 of 4 sessions"), active);
+    c.servers.sessions(
+        PG,
+        session("101", "ada", "SELECT 1"),
+        session("103", "eve", ""),
+        session("104", "fred", "SELECT 2"));
+    var later = c.view(app, after(5));
+    assertTrue(monitor.sessions.selection.isEmpty(), later);
+    assertFalse(later.contains("#copy-statement"), later);
+    assertTrue(line(later, "#end-session").contains("disabled"), later);
+    var idle = c.view(app, "press #group-idle\nframe\n" + pick(0));
+    assertTrue(idle.contains("Session 103") && idle.contains("No statement reported"), idle);
+    assertTrue(line(idle, "#cancel-statement").contains("disabled"), idle);
+    assertFalse(line(idle, "#end-session").contains("disabled"), idle);
+  }
+
+  @Test
+  void waitingUsesTheReportedWaitAndWorksWithColumnFilters() throws Exception {
+    c.servers.sessions(
+        PG,
+        session("101", "ada", "SELECT 1"),
+        session(
+            "102",
+            "ada",
+            "active",
+            "psql",
+            "UPDATE inventory SET quantity = 0",
+            14,
+            "Lock: transactionid"),
+        session("103", "bob", "active", "psql", "SELECT 2", 5, "IO: DataFileRead"));
+    var app = monitor();
+    var tree = c.view(app, pick(1) + filter("ada") + "press #group-waiting\nframe\n" + pick(0));
+    assertTrue(tree.contains("1 of 4 sessions") && tree.contains("Session 102"), tree);
+    assertTrue(tree.contains("Lock: transactionid"), tree);
+    assertFalse(tree.contains("DataFileRead"), tree);
+    var hidden = c.view(app, "press #group-active\nframe\nframe\n");
+    assertFalse(hidden.contains("Session 102"), hidden);
+    assertTrue(line(hidden, "#cancel-statement").contains("disabled"), hidden);
+    assertTrue(line(hidden, "#end-session").contains("disabled"), hidden);
+  }
+
+  @Test
+  void emptyAndProviderSpecificStatesStayInspectable() throws Exception {
+    c.servers.sessions(
+        PG,
+        session("101", "ada", "Sleep", "localhost", "", 2, ""),
+        session("102", "bob", "idle in transaction", "psql", "SELECT 1", 5, ""),
+        session("103", "", "", "", "", 3, ""));
+    var app = monitor();
+    var empty = c.view(app, "press #group-waiting\nframe\n");
+    assertTrue(empty.contains("No matching sessions"), empty);
+    var idle = c.view(app, "press #group-idle\nframe\n" + pick(1));
+    assertTrue(idle.contains("2 of 4 sessions") && idle.contains("Session 102"), idle);
+    assertTrue(idle.contains("Sleep") && idle.contains("idle in transaction"), idle);
+    var other = c.view(app, "press #group-other\nframe\n" + pick(0));
+    assertTrue(other.contains("1 of 4 sessions") && other.contains("Session 103"), other);
+  }
+
+  @Test
+  void aSmallTabCopiesTheWholeStatementAndKeepsTheSelectionOnResize() throws Exception {
+    var sql = "SELECT 1\n" + "UNION ALL SELECT 2\n".repeat(80);
+    c.servers.sessions(PG, session("101", "ada", sql));
+    var app = monitor();
+    var tree =
+        c.view(app, pick(1) + "size 880 620\nframe\n" + SHOWN + "press #copy-statement\nframe\n");
+    assertEquals(sql, app.clipboard().read());
+    assertTrue(tree.contains("Session 101"), tree);
+    var wide = c.view(app, "size 1280 800\nframe\nframe\n");
+    assertTrue(wide.contains("Session 101"), wide);
+    assertFalse(line(wide, "#cancel-statement").contains("disabled"), wide);
+  }
+
+  @Test
   void theConnectionsPasswordInAStatementNeverReachesTheTree() throws Exception {
     var app = monitor();
-    var tree = app.tree().dump();
+    var tree = c.view(app, pick(3) + SHOWN + "press #copy-statement\nframe\n");
     assertFalse(tree.contains(PASSWORD), tree);
     assertTrue(tree.contains("the key is •••"), tree);
+    assertEquals("SELECT 'the key is •••'", app.clipboard().read());
   }
 
   /** A new server monitor starts at the interval configured in settings. */

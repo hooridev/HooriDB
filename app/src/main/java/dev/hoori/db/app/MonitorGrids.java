@@ -8,8 +8,6 @@ import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Format;
 import com.rethinkj.ui.kit.GridTable;
-import com.rethinkj.ui.kit.Icon;
-import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.monitor.Block;
 import dev.hoori.db.core.monitor.Counter;
@@ -24,33 +22,11 @@ import java.util.function.UnaryOperator;
 /**
  * The grids of a server monitor's views: its sessions, variables, status counters and locks. Their
  * columns are typed, so that a header sorts ids and times as numbers and filters by the type; the
- * tab keeps each grid's widths, fitted once to the first rows, its sort keys and its filters, which
- * hold across reads.
+ * tab keeps each grid's widths, sort keys and filters across reads.
  */
 final class MonitorGrids {
 
   private MonitorGrids() {}
-
-  /** The sessions' columns; the monitor's own session is marked. */
-  static List<DataGrid.Column> sessionColumns(
-      GridTable<ServerSession> table, GridColumns w, Theme t) {
-    w.size(8);
-    return List.of(
-        table
-            .column("ID", w.width(0, 4, t), Format.LONG.optional(), x -> number(x.id()))
-            .cell(row -> table.row(row).id())
-            .cellIcon(row -> table.row(row).own()
-                ? DataGrid.CellIcon.before(Symbol.PERSON, Icon.Variant.ACCENT)
-                    .tooltip("The monitor's own session")
-                : null),
-        table.column("User", w.width(1, 5, t), Format.TEXT, ServerSession::user),
-        table.column("State", w.width(2, 6, t), Format.TEXT, ServerSession::state),
-        table.column("Time", w.width(3, 4, t), Format.DURATION.optional(), ServerSession::elapsed),
-        table.column("Statement", w.width(4, 16, t), Format.TEXT, ServerSession::statement),
-        table.column("Waiting for", w.width(5, 6, t), Format.TEXT, ServerSession::waiting),
-        table.column("Database", w.width(6, 5, t), Format.TEXT, ServerSession::database),
-        table.column("Client", w.width(7, 8, t), Format.TEXT, ServerSession::client));
-  }
 
   /** A session's key, by which a grid follows it: its id and start, as a server reuses ids. */
   static String key(ServerSession session) {

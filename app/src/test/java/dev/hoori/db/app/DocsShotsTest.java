@@ -12,6 +12,7 @@ import static dev.hoori.db.app.ConsoleRig.type;
 import static dev.hoori.db.app.ConsoleTransactions.MANUAL;
 import static dev.hoori.db.app.DriversTest.OPEN_DRIVERS;
 import static dev.hoori.db.app.FakeSecrets.PASSWORD;
+import static dev.hoori.db.app.FakeServers.session;
 import static dev.hoori.db.app.FoldersTest.SHOWN;
 import static dev.hoori.db.app.FoldersTest.folder;
 import static dev.hoori.db.app.PaletteTest.GO_TO;
@@ -42,7 +43,6 @@ import dev.hoori.db.core.driver.DriverStore;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.find.Found;
-import dev.hoori.db.core.monitor.ServerSession;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
@@ -53,7 +53,6 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.text.Normalizer;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -784,8 +783,11 @@ class DocsShotsTest {
             "active",
             "shop-api (10.0.4.21:51734)",
             """
-                UPDATE inventory SET quantity = quantity - $1, updated_at = now() \
-                WHERE product_id = $2 AND warehouse = $3""",
+                UPDATE inventory
+                SET quantity = quantity - $1,
+                    updated_at = now()
+                WHERE product_id = $2
+                  AND warehouse = $3""",
             2,
             "Lock: transactionid"),
         session("18344", "shop_app", "idle", "shop-api (10.0.4.21:51740)", "", 41, ""),
@@ -819,34 +821,9 @@ class DocsShotsTest {
         START + open("shop-prod") + SETTLE + menu("shop-prod", "Server tools", "Server monitor")
             + SETTLE
             // The session that waits for a lock, which Cancel statement and End session act on.
-            + "press #cell-1-1\nframe\n",
+            + "press #cell-1-1\nframe\nmove 4,4\nadvance 2\nframe\nadvance 1\nframe\n",
         "server-monitor",
         look);
-  }
-
-  /** A session of another client, as PostgreSQL's monitor lists it. */
-  static ServerSession session(
-      String id,
-      String user,
-      String state,
-      String client,
-      String statement,
-      int seconds,
-      String waiting) {
-    return new ServerSession(
-        id,
-        statement.isEmpty() ? "" : id,
-        "",
-        "",
-        false,
-        true,
-        user,
-        client,
-        "shop",
-        state,
-        statement,
-        Duration.ofSeconds(seconds),
-        waiting);
   }
 
   @ParameterizedTest

@@ -1,6 +1,7 @@
 package dev.hoori.db.app;
 
 import com.rethinkj.ui.App;
+import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Theme;
 import java.util.Arrays;
@@ -30,6 +31,12 @@ final class GridColumns {
    */
   <T> DataGrid.Options options(
       DataGrid.Selection selection, App<State> app, List<T> shown, Function<T, String> key) {
+    return resizable(selection, app, shown, key).fitColumns(fit);
+  }
+
+  /** Keep the supplied initial widths, including room for custom cell views. */
+  <T> DataGrid.Options resizable(
+      DataGrid.Selection selection, App<State> app, List<T> shown, Function<T, String> key) {
     long[] keys = shown.stream().mapToLong(x -> hash(key.apply(x))).toArray();
     return DataGrid.options()
         .compactMenus(true)
@@ -37,8 +44,30 @@ final class GridColumns {
         .columnLines(true)
         .rowKey(row -> keys[row])
         .copy(app.clipboard())
-        .onResize((c, width) -> widths[c] = width)
-        .fitColumns(fit);
+        .onResize((c, width) -> widths[c] = width);
+  }
+
+  /** More space for multi-line cells, retaining the user's density and accent. */
+  static Theme spaced(float extra) {
+    var t = Theme.CURRENT.get();
+    var g = t.grid();
+    return t.withGrid(new Theme.Grid(
+        g.rowHeight() + extra,
+        g.minColumn(),
+        g.maxColumn(),
+        g.handle(),
+        g.mark(),
+        t.surface().band(),
+        t.surface().panel(),
+        t.surface().panel(),
+        g.selected(),
+        g.selectedInactive(),
+        g.cursor(),
+        g.cursorWidth(),
+        Colors.alpha(t.accent().edge(), .045f),
+        0,
+        0,
+        g.error()));
   }
 
   // 64-bit FNV-1a: two items of one read that share it are too unlikely to matter.

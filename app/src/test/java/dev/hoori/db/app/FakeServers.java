@@ -694,6 +694,31 @@ final class FakeServers implements Servers {
         "");
   }
 
+  /** A session of another client, as PostgreSQL's monitor lists it. */
+  static ServerSession session(
+      String id,
+      String user,
+      String state,
+      String client,
+      String statement,
+      int seconds,
+      String waiting) {
+    return new ServerSession(
+        id,
+        statement.isEmpty() ? "" : id,
+        "",
+        "",
+        false,
+        true,
+        user,
+        client,
+        "shop",
+        state,
+        statement,
+        Duration.ofSeconds(seconds),
+        waiting);
+  }
+
   /** Rows of the columns, given as {@code name: type}, made up from their position. */
   static Result.Rows made(long count, String... columns) {
     var fields = Arrays.stream(columns)
