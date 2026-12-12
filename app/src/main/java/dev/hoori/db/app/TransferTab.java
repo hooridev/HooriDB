@@ -666,11 +666,13 @@ final class TransferTab implements Tab, Guard.Guarded {
   }
 
   /** The question before a copy that drops tables of the target, while it asks; or null. */
-  El dropQuestion(State s) {
+  @Override
+  public Overlay overlay() {
     var dropped = dropping;
-    if (dropped == null) {
-      return null;
-    }
+    return dropped == null ? null : (s, _) -> dropQuestion(s, dropped);
+  }
+
+  private El dropQuestion(State s, List<String> dropped) {
     Theme t = Theme.CURRENT.get();
     var provider = provider(s, target);
     var named = dropped.size() <= NAMED + 1

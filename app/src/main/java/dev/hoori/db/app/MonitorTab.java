@@ -869,12 +869,14 @@ final class MonitorTab implements Tab {
   }
 
   /** The question before an action on a session, naming it; null while none is asked. */
-  El question(State s) {
-    Theme t = Theme.CURRENT.get();
+  @Override
+  public Overlay overlay() {
     var what = asked;
-    if (what == null) {
-      return null;
-    }
+    return what == null ? null : (s, _) -> question(s, what);
+  }
+
+  private El question(State s, Asked what) {
+    Theme t = Theme.CURRENT.get();
     var session = what.session();
     var who = SESSION
         + session.id()

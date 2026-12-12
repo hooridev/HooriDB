@@ -924,11 +924,12 @@ final class RoutineTab implements Tab, Guard.Guarded {
   }
 
   /** The question before Save or Drop, or the form of Run, over the tab's window; or null. */
-  El dialog(State s, App<State> app) {
+  @Override
+  public Overlay overlay() {
     return switch (asked) {
       case null -> null;
-      case Preview p -> preview(s, app, p);
-      case Arguments f -> form(s, f);
+      case Preview p -> (s, app) -> preview(s, app, p);
+      case Arguments f -> (s, _) -> form(s, f);
     };
   }
 

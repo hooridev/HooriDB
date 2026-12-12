@@ -924,11 +924,13 @@ final class ViewTab implements Tab, Guard.Guarded {
   }
 
   /** The statements shown before they run, while they are; in the tab's window. */
-  El preview(State s, App<State> app) {
-    var preview = asked;
-    if (preview == null) {
-      return null;
-    }
+  @Override
+  public Overlay overlay() {
+    var change = asked;
+    return change == null ? null : (s, app) -> preview(s, app, change);
+  }
+
+  private El preview(State s, App<State> app, Preview preview) {
     Theme t = Theme.CURRENT.get();
     var provider = provider(s);
     var change = preview.change();

@@ -3526,14 +3526,9 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     return ui.question(s);
   }
 
-  /** What is asked before a statement is sent, while it is; in the console's window. */
-  El confirmation(State s) {
-    return ui.confirmation(s);
-  }
-
-  /** The DML Preview dialog before committing result edits, while it is open; or null. */
-  El preview(State s, App<State> app) {
-    return ResultEdits.previewDialog(s, this, app);
+  @Override
+  public Overlay overlay() {
+    return ui.overlay();
   }
 
   /**

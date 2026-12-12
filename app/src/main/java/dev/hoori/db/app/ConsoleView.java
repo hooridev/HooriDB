@@ -646,16 +646,25 @@ final class ConsoleView {
             .key("answer-rollback")));
   }
 
-  /** What is asked before a statement is sent, while it is; in the console's window. */
-  El confirmation(State s) {
-    if (tab.parameterPrompt != null) {
-      return parametersDialog(tab.parameterPrompt);
+  /** The same priority determines which dialog appears and whether another tab can take focus. */
+  Tab.Overlay overlay() {
+    var prompt = tab.parameterPrompt;
+    if (prompt != null) {
+      return (_, _) -> parametersDialog(prompt);
     }
+    var question = tab.confirming;
+    if (question != null) {
+      return (s, _) -> confirmation(s, question);
+    }
+    if (tab.preview != null) {
+      return tab.preview.dialog(tab);
+    }
+    var history = tab.history;
+    return history == null ? null : (s, app) -> history.view(s, tab, app);
+  }
+
+  private El confirmation(State s, ConsoleTab.Confirm asked) {
     Theme t = Theme.CURRENT.get();
-    var asked = tab.confirming;
-    if (asked == null) {
-      return null;
-    }
     var options = asked.danger() ? Button.options().tone(Button.Tone.DANGER) : Button.options();
     return Dialog.dialog(
             asked.title(),

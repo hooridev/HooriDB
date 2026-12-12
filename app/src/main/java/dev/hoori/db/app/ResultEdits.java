@@ -265,6 +265,10 @@ final class ResultEdits {
       this.structural = structural;
     }
 
+    Tab.Overlay dialog(Host host) {
+      return (s, app) -> previewDialog(s, host, app, this);
+    }
+
     private static final int LIMIT = 4;
 
     /** Keep the full SQL in view, even for a large paste. Follow its statement order. */
@@ -659,12 +663,7 @@ final class ResultEdits {
     EditPlan.preview(t, profile.provider(), s.zone).ifPresent(host::preview);
   }
 
-  /** The DML Preview dialog while open in the host's window, or null. */
-  static El previewDialog(State s, Host host, App<State> app) {
-    var p = host.preview();
-    if (p == null) {
-      return null;
-    }
+  private static El previewDialog(State s, Host host, App<State> app, Preview p) {
     Theme t = Theme.CURRENT.get();
     var profile = s.profile(host.connectionId());
     var provider = profile == null ? null : profile.provider();

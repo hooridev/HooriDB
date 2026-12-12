@@ -1,5 +1,7 @@
 package dev.hoori.db.app;
 
+import com.rethinkj.ui.App;
+import com.rethinkj.ui.El;
 import java.util.UUID;
 
 /**
@@ -18,6 +20,17 @@ sealed interface Tab
         TransferTab,
         BrowsingTab,
         AgentsTab {
+
+  /** A tab can report a modal dialog before its window is ready to build it. */
+  @FunctionalInterface
+  interface Overlay {
+    El view(State state, App<State> app);
+  }
+
+  /** The next dialog to show when this tab is in front, or null while none is open. */
+  default Overlay overlay() {
+    return null;
+  }
 
   /** The tab was closed: what it has under way ends, and nothing of it arrives any more. */
   void close();

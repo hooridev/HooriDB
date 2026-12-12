@@ -1363,10 +1363,12 @@ final class SyncTab implements Tab {
   }
 
   /** The dialog of the statements before they are applied, while it is open; or null. */
-  El previewDialog(State s, App<State> app) {
-    if (preview == null || compared == null) {
-      return null;
-    }
+  @Override
+  public Overlay overlay() {
+    return preview == null || compared == null ? null : this::previewDialog;
+  }
+
+  private El previewDialog(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
     var provider = provider(s);
     long all = compared.tally().taken(choice);

@@ -760,23 +760,14 @@ final class Frame {
     return s.tabs.main().active();
   }
 
-  /**
-   * Whether the window of these tabs shows a dialog of its own, without making it: a tab's
-   * question, a DML preview, what its console in front asks before a statement or its History, or
-   * what the catalog asks there.
-   */
+  /** Whether this window is waiting for a dialog, without building any of its controls. */
   static boolean asks(State s, TabGroups.Group<Tab> group) {
-    return questioned(s, group) != null
-        || group.activeTab() instanceof TableTab table
-            && (table.preview != null || table.documentDialog != null || table.conditions.open)
-        || group.activeTab() instanceof ConsoleTab console
-            && (console.confirming != null || console.preview != null || console.history != null)
-        || group.activeTab() instanceof MonitorTab monitor && monitor.asked != null
-        || group.activeTab() instanceof ViewTab view && view.asked != null
-        || group.activeTab() instanceof SyncTab sync && sync.preview != null
-        || group.activeTab() instanceof TransferTab transfer && transfer.dropping != null
-        || group.activeTab() instanceof RoutineTab routine && routine.asked != null
-        || s.catalog.asks(s, group);
+    return questioned(s, group) != null || tabDialog(group) != null || s.catalog.asks(s, group);
+  }
+
+  private static Tab.Overlay tabDialog(TabGroups.Group<Tab> group) {
+    var tab = group.activeTab();
+    return tab == null ? null : tab.overlay();
   }
 
   /**
@@ -797,41 +788,8 @@ final class Frame {
    * is shown.
    */
   private static El confirmation(State s, TabGroups.Group<Tab> group) {
-    if (group.activeTab() instanceof MonitorTab monitor) {
-      return monitor.question(s);
-    }
-    if (group.activeTab() instanceof ViewTab view) {
-      return view.preview(s, app(s, group));
-    }
-    if (group.activeTab() instanceof SyncTab sync) {
-      return sync.previewDialog(s, app(s, group));
-    }
-    if (group.activeTab() instanceof TransferTab transfer) {
-      return transfer.dropQuestion(s);
-    }
-    if (group.activeTab() instanceof RoutineTab routine) {
-      return routine.dialog(s, app(s, group));
-    }
-    if (group.activeTab() instanceof TableTab table) {
-      El document = table.documentView(s, app(s, group));
-      if (document != null) {
-        return document;
-      }
-      El preview = table.previewDialog(s, app(s, group));
-      return preview != null ? preview : table.conditionsDialog(s);
-    }
-    if (!(group.activeTab() instanceof ConsoleTab console)) {
-      return null;
-    }
-    El asked = console.confirmation(s);
-    if (asked != null) {
-      return asked;
-    }
-    El preview = console.preview(s, app(s, group));
-    if (preview != null) {
-      return preview;
-    }
-    return console.history == null ? null : console.history.view(s, console, app(s, group));
+    var dialog = tabDialog(group);
+    return dialog == null ? null : dialog.view(s, app(s, group));
   }
 
   /** The app of the window of these tabs. */
