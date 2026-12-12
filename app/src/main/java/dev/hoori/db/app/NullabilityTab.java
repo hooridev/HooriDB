@@ -148,13 +148,10 @@ final class NullabilityTab extends BrowsingTab {
   /** Opens or focuses the nullability check tab for a schema, schemaless database, or SQL table. */
   static NullabilityTab open(
       State s, UUID id, Container container, Optional<Table> table, TabGroups.Group<Tab> group) {
-    for (var each : s.tabs.groups()) {
-      for (int i = 0; i < each.tabs().size(); i++) {
-        if (each.tabs().get(i) instanceof NullabilityTab x && x.matches(id, container, table)) {
-          s.tabs.select(each, i);
-          return x;
-        }
-      }
+    var existing = s.findTab(NullabilityTab.class, tab -> tab.matches(id, container, table));
+    if (existing != null) {
+      s.showTab(existing);
+      return existing;
     }
     var targetGroup = group == null ? s.tabs.main().active() : group;
     var tab = new NullabilityTab(s, id, container, table);
