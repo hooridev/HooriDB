@@ -198,7 +198,7 @@ final class GoTo {
         case Found.OfTable table -> columns(s, pane, table);
         case Found.OfQuery q -> {
           var query = q.query();
-          heading(pane, q, query.language() == Workspace.Language.SQL ? "SQL" : "Shell");
+          heading(pane, query.language() == Workspace.Language.SQL ? "SQL" : "Shell");
           String text = query.text();
           String start = text.substring(0, Math.min(1024, text.length())).strip();
           if (start.isEmpty()) {
@@ -215,7 +215,7 @@ final class GoTo {
           var diagram = d.diagram();
           var profile = s.profile(diagram.connection());
           String schema = diagram.schema().isEmpty() ? "" : diagram.schema() + ".";
-          heading(pane, d, "ER diagram");
+          heading(pane, "ER diagram");
           pane.child(Label.label(
                       Label.Variant.SMALL, profile == null ? "Missing connection" : profile.name())
                   .ellipsis())
@@ -230,46 +230,44 @@ final class GoTo {
       }
       return pane;
     }
-  }
 
-  private static void heading(El pane, Found found, String type) {
-    pane.child(row()
-            .align(Style.Align.CENTER)
-            .gap(Theme.CURRENT.get().space().s())
-            .child(Label.label(Label.Variant.STRONG, found.name()).grow(1).ellipsis())
-            .child(Label.label(Label.Variant.SMALL, type).shrink(0)))
-        .child(Label.label(Label.Variant.SMALL, found.where()).ellipsis());
-  }
-
-  private static List<Column> knownColumns(State s, Found.OfTable found) {
-    for (var tab : s.tables(found.id())) {
-      if (tab.table.equals(found.table()) && tab.columns != null) {
-        return tab.columns;
-      }
+    private void heading(El pane, String type) {
+      pane.child(row()
+              .align(Style.Align.CENTER)
+              .gap(Theme.CURRENT.get().space().s())
+              .child(Label.label(Label.Variant.STRONG, found.name()).grow(1).ellipsis())
+              .child(Label.label(Label.Variant.SMALL, type).shrink(0)))
+          .child(Label.label(Label.Variant.SMALL, found.where()).ellipsis());
     }
-    return s.catalog.columns(found.id(), found.table());
-  }
 
-  private static void columns(State s, El pane, Found.OfTable found) {
-    var columns = knownColumns(s, found);
-    String type = found.table().kind().view() ? "View" : "Table";
-    if (columns == null) {
-      heading(pane, found, type);
-      pane.child(Label.label(Label.Variant.MUTED, "Open to load columns").ellipsis());
-      return;
-    }
-    var t = Theme.CURRENT.get();
-    heading(
-        pane,
-        found,
-        type + "  ·  " + columns.size() + (columns.size() == 1 ? " column" : " columns"));
-    for (var c : columns.stream().limit(3).toList()) {
-      var line = row().gap(t.space().s()).align(Style.Align.CENTER);
-      if (c.keyPosition() > 0) {
-        line.child(Icon.icon(Symbol.KEY, Icon.Variant.ACCENT));
+    private static List<Column> knownColumns(State s, Found.OfTable match) {
+      for (var tab : s.tables(match.id())) {
+        if (tab.table.equals(match.table()) && tab.columns != null) {
+          return tab.columns;
+        }
       }
-      pane.child(line.child(Label.label(Label.Variant.MONO, c.name()).grow(1).ellipsis())
-          .child(Label.label(Label.Variant.SMALL, c.type()).ellipsis()));
+      return s.catalog.columns(match.id(), match.table());
+    }
+
+    private void columns(State s, El pane, Found.OfTable match) {
+      var columns = knownColumns(s, match);
+      String type = match.table().kind().view() ? "View" : "Table";
+      if (columns == null) {
+        heading(pane, type);
+        pane.child(Label.label(Label.Variant.MUTED, "Open to load columns").ellipsis());
+        return;
+      }
+      var t = Theme.CURRENT.get();
+      heading(
+          pane, type + "  ·  " + columns.size() + (columns.size() == 1 ? " column" : " columns"));
+      for (var c : columns.stream().limit(3).toList()) {
+        var line = row().gap(t.space().s()).align(Style.Align.CENTER);
+        if (c.keyPosition() > 0) {
+          line.child(Icon.icon(Symbol.KEY, Icon.Variant.ACCENT));
+        }
+        pane.child(line.child(Label.label(Label.Variant.MONO, c.name()).grow(1).ellipsis())
+            .child(Label.label(Label.Variant.SMALL, c.type()).ellipsis()));
+      }
     }
   }
 
