@@ -43,11 +43,11 @@ To open a table or view in a tab, double-click it in the tree, select it and pre
 
 Right-click a table in **Workspace** and choose **Edit table…**. This command is disabled on read-only connections. Finish any pending row edits before applying a change.
 
-1. Select a column to edit its name, data type, default or **Allow NULL** setting. Enter defaults as SQL, for example `'pending'` or `0`. Clear the field to remove a default.
+1. Filter the columns by name and expand a row to edit it. Choose a suggested data type or enter your own. For types such as `varchar(100)`, use **Length** to change the size. Set **Allow NULL** if the column can hold NULL. Enter defaults as SQL, for example `'pending'` or `0`. Clear the field to remove a default.
 2. Use **Add column** to append a column or **Drop column** to mark one for removal. **Reset** reverts the selected column. **Undo drop** keeps any edits you made before marking it.
 3. In **Indexes**, **Unique keys** or **Foreign keys**, use **Add** to create a definition. Select the columns in order. Use **+** for another column and the up arrow to change the order. The suggested name follows the selected columns until you edit it.
 4. For a foreign key, choose the referenced table in the same database. Pair each local column with a referenced column and choose the actions for updates and deletes. The database checks the relationship when you execute the DDL.
-5. Choose **Preview DDL** to inspect the generated SQL. **Back** returns to the draft. **Copy SQL** lets you use the statements elsewhere without running them.
+5. Turn on **Show SQL** to see the SQL as you edit. It starts off each time you open the editor. Choose **Review DDL** to check all changes before execution. **Back** returns to the draft. **Copy SQL** lets you use the statements elsewhere without running them.
 6. Check the target connection and table. Changing a type can alter existing values. Dropping a column deletes its values and requires an extra confirmation. Only **Execute DDL** sends the changes.
 
 The editor uses its own session. It checks the current columns, indexes and outgoing foreign keys again before applying the preview. If they have changed, reopen the editor. PostgreSQL and SQLite run the changes in one transaction. MySQL and MariaDB run a single `ALTER TABLE` that commits immediately. H2 commits each statement separately, so earlier changes remain if a later statement fails. After success, Workspace and the open table tab reload their columns.
