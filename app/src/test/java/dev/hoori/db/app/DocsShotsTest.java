@@ -1065,17 +1065,18 @@ class DocsShotsTest {
             Listed.of(new Item(PUBLIC, Item.Kind.FUNCTION, "order_total", "bigint", "")),
             Listed.of(new Item(PUBLIC, Item.Kind.PROCEDURE, "archive_orders", "date", "")),
             Listed.of(new Item(PUBLIC, Item.Kind.TRIGGER, "stamp_updated_at", "", "inventory")));
-    // Ready to export: the made-up server would write a file too small for the rows it counts.
     var app = app(look);
     shot(
         app,
-        START
-            + SHOP_TREE
-            + menu("public", "Data", "Export to SQL…")
-            + SETTLE
+        START + SHOP_TREE + menu("public", "Data", "Export to SQL…") + SETTLE,
+        "export-sql",
+        look);
+    shot(
+        app,
+        ExportDialogTest.NEXT
             + ExportDialogTest.choose(local("exports").resolve("shop-public.sql"))
             + SETTLE,
-        "export-sql",
+        "export-sql-options",
         look);
   }
 

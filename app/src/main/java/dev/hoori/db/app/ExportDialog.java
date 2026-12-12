@@ -1,33 +1,36 @@
 package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
+import static com.rethinkj.ui.El.el;
 import static com.rethinkj.ui.El.row;
-import static com.rethinkj.ui.kit.Button.Variant.GHOST;
 import static com.rethinkj.ui.kit.Button.Variant.PRIMARY;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
+import static com.rethinkj.ui.kit.Icon.icon;
 import static com.rethinkj.ui.kit.Label.label;
 
 import com.rethinkj.ui.App;
+import com.rethinkj.ui.Colors;
+import com.rethinkj.ui.Cursor;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.FileDialog;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.Work;
+import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
-import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.Checkbox;
 import com.rethinkj.ui.kit.Dialog;
-import com.rethinkj.ui.kit.Form;
+import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.Format;
-import com.rethinkj.ui.kit.Group;
+import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.NumberField;
 import com.rethinkj.ui.kit.Progress;
-import com.rethinkj.ui.kit.Radio;
-import com.rethinkj.ui.kit.TextField;
+import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Toasts;
+import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.connect.ConnectionException;
@@ -42,11 +45,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -87,8 +87,7 @@ final class ExportDialog {
   Lane.Asked listing; // the objects being read, or null
   List<Listed> objects; // as read, or null before
   String unread; // why they could not be read, or null
-  final Set<Item> unchecked = new HashSet<>(); // all are checked at first
-  String filter = "";
+  private final ExportObjects picker = new ExportObjects();
   Dump.Content content = Dump.Content.STRUCTURE_AND_DATA;
   boolean drop;
   boolean create;
@@ -96,7 +95,7 @@ final class ExportDialog {
   boolean transaction;
   boolean noForeignKeyChecks;
   int rowsPerInsert = Dump.ROWS_PER_INSERT;
-  boolean advancedOpen;
+  private boolean optionsOpen;
   Path file; // the file chosen, or null
   Replacing replacing; // the file chosen whose replacement the system's dialog did not ask, or null
   private Work looking; // the look for it, or null
@@ -222,40 +221,7 @@ final class ExportDialog {
     if (objects == null) {
       return List.of();
     }
-    return objects.stream()
-        .map(Listed::item)
-        .filter(item -> !unchecked.contains(item))
-        .toList();
-  }
-
-  /** The objects the filter shows: those whose name holds it, in any case. */
-  List<Listed> shown() {
-    if (objects == null) {
-      return List.of();
-    }
-    var part = filter.strip().toLowerCase(Locale.ROOT);
-    return objects.stream()
-        .filter(l -> l.item().name().toLowerCase(Locale.ROOT).contains(part))
-        .toList();
-  }
-
-  /** Checks or unchecks all of the schema's objects that the filter shows. */
-  void checkAll(Container container, boolean check) {
-    for (var listed : shown()) {
-      if (listed.item().container().equals(container)) {
-        if (check) {
-          unchecked.remove(listed.item());
-        } else {
-          unchecked.add(listed.item());
-        }
-      }
-    }
-  }
-
-  private void toggle(Item item) {
-    if (!unchecked.remove(item)) {
-      unchecked.add(item);
-    }
+    return objects.stream().filter(picker::checked).map(Listed::item).toList();
   }
 
   /** Opens the system's dialog to choose the file. */
@@ -349,8 +315,7 @@ final class ExportDialog {
   // none is checked.
   private boolean noData() {
     return !content.includesStructure()
-        && (objects == null
-            || objects.stream().filter(l -> !unchecked.contains(l.item())).noneMatch(Listed::data));
+        && (objects == null || objects.stream().filter(picker::checked).noneMatch(Listed::data));
   }
 
   /** Writes what is checked to the file chosen. */
@@ -509,256 +474,311 @@ final class ExportDialog {
 
   // The view
 
-  // A line of the list: a schema's, with All and None; a kind's within it; or an object's.
-  private sealed interface Line {}
-
-  private record Heading(Container container) implements Line {}
-
-  private record Kind(Item.Kind kind) implements Line {}
-
-  private record Entry(Listed listed) implements Line {}
-
-  private List<Line> lines() {
-    var lines = new ArrayList<Line>();
-    Container container = null;
-    Item.Kind kind = null;
-    for (var listed : shown()) {
-      var item = listed.item();
-      if (!item.container().equals(container)) {
-        container = item.container();
-        kind = null;
-        lines.add(new Heading(container));
-      }
-      if (item.kind() != kind) {
-        kind = item.kind();
-        lines.add(new Kind(kind));
-      }
-      lines.add(new Entry(listed));
-    }
-    return lines;
+  static El line() {
+    return row().align(Style.Align.CENTER).gap(8);
   }
 
-  private static String plural(Item.Kind kind) {
-    return switch (kind) {
-      case TABLE -> "Tables";
-      case VIEW -> "Views";
-      case SEQUENCE -> "Sequences";
-      case FUNCTION -> "Functions";
-      case PROCEDURE -> "Procedures";
-      case TRIGGER -> "Triggers";
-    };
+  static El note(String text) {
+    return label(Label.Variant.MUTED, text).fontSize(13);
+  }
+
+  static El shortName(El text, String value) {
+    return Tooltip.whenShortened(text.ellipsis().minSize(0, 0), value);
+  }
+
+  static int tint(Theme t) {
+    int panel = t.surface().panel();
+    return Colors.mix(panel, t.accent().edge(), Colors.lightness(panel) > 50 ? .15 : .095);
+  }
+
+  static String number(long value) {
+    return String.format(Locale.ROOT, "%,d", value);
   }
 
   El view(State s) {
-    Theme t = Theme.CURRENT.get();
-    float unit = t.size().control();
+    var t = Theme.CURRENT.get();
+    var window = s.app.windows().of(s.app);
+    float sides = 4 * t.space().xl() + 2 * t.size().stroke();
+    float width = window == null ? 936 : Math.min(936, window.width() - sides);
+    float height = window == null ? 600 : window.height() - sides;
+    var body = col().w(width).gap(16);
+    var dialog = Dialog.options().leading(icon(Symbol.ARROW_EXPORT_LTR, Icon.Variant.ACCENT, 22));
     boolean running = exporting != null;
-    El body = col().gap(t.space().m());
-    if (objects == null) {
-      body.w(36 * unit);
-      if (unread != null) {
-        body.child(Callout.callout(
-            Callout.Kind.DANGER,
-            "The objects could not be read",
-            unread,
-            button(SECONDARY, "Try again", () -> list(s)).key("export-retry")));
-      } else {
-        body.child(row()
-            .gap(t.space().s())
-            .align(Style.Align.CENTER)
-            .role("status")
-            .label("Reading the objects")
-            .child(Progress.spinner())
-            .child(label(Label.Variant.MUTED, "Reading what " + name() + " holds…")));
-      }
-    } else {
-      body.child(row()
-          .gap(t.space().l())
-          .child(objectsView(objects, unit, running))
-          .child(optionsView(s, unit, running)));
-      body.w(41 * unit).child(statusView(s, objects));
-    }
-    El export = button(
-            PRIMARY,
-            EXPORT_LABEL,
-            ready() ? () -> export(s) : null,
-            Button.options().state(running ? Button.State.BUSY : Button.State.READY))
-        .key("export-go");
     Runnable dismiss = running ? () -> cancel(s) : () -> close(s);
-    El close = button(SECONDARY, running ? "Cancel" : "Close", dismiss).key("export-close");
-    return Dialog.dialog(
-            EXPORT_LABEL + " " + name() + " to SQL",
-            body,
-            List.of(close, export),
-            dismiss,
-            Dialog.options().defaultButton(export))
+    var close = button(SECONDARY, running ? "Cancel" : "Close", dismiss).key("export-close");
+    var buttons = buttons(s, body, dialog, close, width, height);
+    dialog.trailing(
+        source(s, width),
+        optionsOpen && !running ? Button.close(dismiss).key("export-close") : null);
+    return Dialog.dialog("Export to SQL", body, buttons, dismiss, dialog)
+        .label("Export " + name() + " to SQL")
         .key("export-dialog");
   }
 
-  private El objectsView(List<Listed> all, float unit, boolean running) {
-    Theme t = Theme.CURRENT.get();
-    var lines = lines();
-    float height = t.size().control();
-    El list;
-    if (lines.isEmpty()) {
-      list = col()
-          .padding(t.space().m())
-          .child(label(
-                  Label.Variant.MUTED,
-                  all.isEmpty()
-                      ? name() + " holds nothing to export."
-                      : "No object's name holds “" + filter + "”.")
-              .wrapText());
-    } else {
-      list = col()
-          .key("export-objects")
-          .role("list")
-          .label("Objects")
-          .wFull()
-          .grow(1)
-          .scrollbars(t.scrollbars())
-          .rows(lines.size(), height, i -> line(lines.get(i), i, height, running));
+  private List<El> buttons(
+      State s, El body, Dialog.Options dialog, El close, float width, float height) {
+    if (objects == null) {
+      body.child(loading(s));
+      return List.of(close);
     }
-    var checked = Set.copyOf(checked());
-    var tables = all.stream()
-        .filter(l -> l.item().kind() == Item.Kind.TABLE && checked.contains(l.item()))
-        .toList();
-    var summary = new StringBuilder(String.format(
-        Locale.ROOT,
-        "%,d of %s checked, %,d %s",
-        checked.size(),
-        objects(all.size()),
-        tables.size(),
-        tables.size() == 1 ? "table" : "tables"));
+    boolean running = exporting != null;
+    var selected = objects.stream().filter(picker::checked).toList();
+    var tables =
+        selected.stream().filter(l -> l.item().kind() == Item.Kind.TABLE).toList();
+    int count = selected.size();
+    dialog.start(summary(count, tables, width));
+    body.child(steps(running, count));
+    if (optionsOpen) {
+      optionsView(s, body, width, running);
+      body.child(statusView(s, tables, count));
+      return exportButtons(s, close, running);
+    }
+    body.child(picker.view(objects, !(on instanceof Schema) && schemas(), width, height));
+    var next = button(
+            PRIMARY, Symbol.ARROW_RIGHT, "Next", count == 0 ? null : () -> optionsOpen = true)
+        .key("export-next");
+    dialog.defaultButton(next);
+    return List.of(close, next);
+  }
+
+  private List<El> exportButtons(State s, El cancel, boolean running) {
+    var export = button(
+            PRIMARY,
+            EXPORT_LABEL,
+            ready() ? () -> export(s) : null,
+            Button.options()
+                .icon(Symbol.ARROW_EXPORT_LTR)
+                .state(running ? Button.State.BUSY : Button.State.READY))
+        .key("export-go");
+    var back = running
+        ? cancel
+        : button(SECONDARY, Symbol.ARROW_LEFT, "Back", () -> optionsOpen = false)
+            .key("export-back");
+    return List.of(back, export);
+  }
+
+  private El loading(State s) {
+    if (unread != null) {
+      return Callout.callout(
+          Callout.Kind.DANGER,
+          "The objects could not be read",
+          unread,
+          button(SECONDARY, "Try again", () -> list(s)).key("export-retry"));
+    }
+    return line()
+        .role("status")
+        .label("Reading the objects")
+        .children(Progress.spinner(), note("Reading what " + name() + " holds…"));
+  }
+
+  private El source(State s, float width) {
+    var profile = s.profile(id);
+    var trail = line().gap(6).w(width - 215).justify(Style.Content.END);
+    if (profile != null) {
+      var name = State.name(profile);
+      trail.children(
+          icon(Logos.plain(provider), Icon.Variant.MUTED, 16),
+          shortName(note(name), name),
+          chevron());
+    }
+    if (on instanceof Schema schema) {
+      var db = schema.database().name();
+      trail.children(shortName(note(db), db), chevron());
+    }
+    return trail.child(shortName(label(Label.Variant.STRONG, on.name()), on.name()));
+  }
+
+  private static El chevron() {
+    return icon(Symbol.CHEVRON_RIGHT, Icon.Variant.MUTED, 16);
+  }
+
+  private El steps(boolean running, int count) {
+    var steps = line()
+        .gap(14)
+        .children(
+            step(1, "Choose objects", !optionsOpen, !running).key("export-selection"),
+            chevron(),
+            step(2, "Options & file", optionsOpen, count > 0 && !running).key("export-options"));
+    if (optionsOpen) steps.children(el().grow(1), Badge.badge(number(count) + " selected"));
+    return steps;
+  }
+
+  private El step(int number, String title, boolean active, boolean enabled) {
+    var t = Theme.CURRENT.get();
+    var disc = el().size(25, 25)
+        .radius(15)
+        .center()
+        .fill(active ? tint(t) : t.surface().band());
+    if (!active && number == 1) disc.child(icon(Symbol.CHECKMARK, Icon.Variant.ACCENT, 18));
+    else
+      disc.child(label(Label.Variant.STRONG, Integer.toString(number))
+          .fontSize(13)
+          .color(active ? t.accent().edge() : t.text().muted()));
+    var step = line()
+        .role("button")
+        .label(title)
+        .selected(active)
+        .disabled(!enabled)
+        .children(disc, active ? label(Label.Variant.STRONG, title) : note(title));
+    if (enabled && !active) step.cursor(Cursor.POINTER).onPress(() -> optionsOpen = number == 2);
+    return step;
+  }
+
+  private El summary(int count, List<Listed> tables, float width) {
+    String selected = number(count) + " of " + number(objects.size()) + " selected";
+    String detail = number(tables.size()) + (tables.size() == 1 ? " table" : " tables");
     if (content.includesData() && !tables.isEmpty()) {
       long rows = 0;
       long bytes = 0;
       boolean known = true;
       for (var table : tables) {
-        known &= table.rows().isPresent();
+        known &= table.rows().isPresent() && table.bytes().isPresent();
         rows += table.rows().orElse(0);
         bytes += table.bytes().orElse(0);
       }
-      summary
-          .append(known ? ", about " : ", at least about ")
-          .append(ConsoleTab.rows(rows))
-          .append(" in ")
-          .append(Format.BYTES.text(bytes));
+      detail += (known ? " · ~" : " · At least ~") + ConsoleTab.rows(rows) + " · "
+          + Format.BYTES.text(bytes);
     }
-    return col()
-        .w(22 * unit)
-        .gap(t.space().s())
-        .child(TextField.searchField(filter, "Filter by name", v -> filter = v)
-            .key("export-filter")
-            .wFull())
-        .child(Card.flush(list).wFull().h(14 * unit))
-        .child(label(Label.Variant.MUTED, summary.toString()).wrapText().key("export-summary"));
+    String full = selected + " · " + detail;
+    return line()
+        .key("export-summary")
+        .label(full)
+        .w(width - 215)
+        .children(
+            icon(Symbol.CHECKBOX_CHECKED, Icon.Variant.ACCENT, 16),
+            label(Label.Variant.STRONG, selected).shrink(0),
+            shortName(note("· " + detail), full));
   }
 
-  private El line(Line line, int index, float height, boolean running) {
-    Theme t = Theme.CURRENT.get();
-    El row = row()
-        .key("line-" + index)
-        .role("listitem")
-        .h(height)
-        .wFull()
-        .align(Style.Align.CENTER)
-        .gap(t.space().s())
-        .padding(0, t.space().s());
-    return switch (line) {
-      case Heading(var container) -> {
-        var name = container.name();
-        yield row.child(Label.label(Label.Variant.STRONG, name).ellipsis().grow(1))
-            .child(button(GHOST, "All", running ? null : () -> checkAll(container, true))
-                .label("Check all of " + name))
-            .child(button(GHOST, "None", running ? null : () -> checkAll(container, false))
-                .label("Check none of " + name));
-      }
-      case Kind(var kind) ->
-        row.padding(0, t.space().l()).child(label(Label.Variant.MUTED, plural(kind)));
-      case Entry(var listed) -> {
-        var item = listed.item();
-        var box = Checkbox.checkbox(
-                !unchecked.contains(item), item.shown(), running ? null : () -> toggle(item))
-            .grow(1);
-        row.padding(0, t.space().l()).child(box);
-        detail(listed).ifPresent(detail -> row.child(label(Label.Variant.MUTED, detail)));
-        yield row;
-      }
-    };
-  }
-
-  // A table's estimates, as the list shows them beside it.
-  private static Optional<String> detail(Listed listed) {
-    var bytes = listed.bytes().stream().mapToObj(Format.BYTES::text).findFirst();
-    if (listed.rows().isEmpty()) {
-      return bytes;
+  private void optionsView(State s, El body, float width, boolean running) {
+    var choices =
+        col().gap(18).child(heading(Symbol.CODE, "Script contents")).child(contents(running));
+    var settings = col()
+        .gap(16)
+        .children(
+            heading(Symbol.SETTINGS, "Script options"),
+            scriptOptions(running),
+            Divider.divider(),
+            label(Label.Variant.STRONG, "Advanced options"),
+            advancedOptions(running));
+    body.child(Divider.divider());
+    if (width < 800) {
+      body.children(choices, Divider.divider(), settings);
+    } else {
+      body.child(row()
+          .gap(25)
+          .padding(2, 5)
+          .children(choices.w(Math.min(390, width * .42f)), Divider.vertical(), settings.grow(1)));
     }
-    var rows = "~" + ConsoleTab.rows(listed.rows().getAsLong());
-    return Optional.of(bytes.map(b -> rows + ", " + b).orElse(rows));
+    body.children(Divider.divider(), fileRow(s, running));
   }
 
-  private El optionsView(State s, float unit, boolean running) {
-    Theme t = Theme.CURRENT.get();
-    var what = Form.field(
-        EXPORT_LABEL,
-        Radio.radioGroup(
-                List.of(Dump.Content.values()),
-                content,
-                ExportDialog::title,
-                running ? null : v -> content = v)
-            .key("export-content")
-            .label(EXPORT_LABEL));
-    return col()
-        .w(18 * unit)
-        .gap(t.space().m())
-        .child(Form.form(
-            Form.Labels.ABOVE, Form.group(null, what, howField(running), fileField(s, running))))
-        .child(advancedOptionsView(running));
+  private static El heading(Symbol symbol, String title) {
+    return line()
+        .children(icon(symbol, Icon.Variant.MUTED, 16), label(Label.Variant.STRONG, title));
   }
 
-  private El advancedOptionsView(boolean running) {
-    Theme t = Theme.CURRENT.get();
-    boolean structure = content.includesStructure();
+  private El contents(boolean running) {
+    var group = col()
+        .gap(18)
+        .key("export-content")
+        .role("radiogroup")
+        .label(EXPORT_LABEL)
+        .disabled(running)
+        .children(
+            choice(
+                Dump.Content.STRUCTURE_AND_DATA,
+                Symbol.DATABASE,
+                "Structure and data",
+                "Create objects and load their rows.",
+                running),
+            choice(
+                Dump.Content.STRUCTURE,
+                Symbol.BRACES,
+                "Structure only",
+                "Create objects without inserting rows.",
+                running),
+            choice(
+                Dump.Content.DATA,
+                Symbol.TABLE,
+                "Data only",
+                "Load data into existing objects.",
+                running));
+    if (!running)
+      group
+          .focusable()
+          .keepFocus()
+          .focusRing(Theme.CURRENT.get().accent().edge())
+          .onKey(key -> {
+            var values = Dump.Content.values();
+            int index = content.ordinal();
+            switch (key.name()) {
+              case "ArrowUp", "ArrowLeft" ->
+                content = values[Math.floorMod(index - 1, values.length)];
+              case "ArrowDown", "ArrowRight" -> content = values[(index + 1) % values.length];
+              case "Home" -> content = values[0];
+              case "End" -> content = values[values.length - 1];
+              default -> {
+                return false;
+              }
+            }
+            return true;
+          });
+    return group;
+  }
+
+  private El choice(
+      Dump.Content value, Symbol symbol, String title, String description, boolean running) {
+    var t = Theme.CURRENT.get();
+    boolean chosen = value == content;
+    var card = line()
+        .role("radio")
+        .label(title)
+        .checked(chosen)
+        .disabled(running)
+        .gap(12)
+        .padding(13)
+        .radius(8)
+        .fill(chosen ? tint(t) : t.surface().panel())
+        .border(1, chosen ? t.accent().edge() : t.border().subtle())
+        .children(
+            icon(symbol, chosen ? Icon.Variant.ACCENT : Icon.Variant.MUTED, 22),
+            col()
+                .gap(5)
+                .minSize(0, 0)
+                .grow(1)
+                .children(label(Label.Variant.STRONG, title), note(description).wrapText()),
+            chosen ? icon(Symbol.CHECKMARK_CIRCLE, Icon.Variant.ACCENT, 18) : null);
+    if (!running)
+      card.cursor(Cursor.POINTER)
+          .onPress(() -> content = value)
+          .whenHovered(e -> e.border(1, t.accent().edge()));
+    return card;
+  }
+
+  private El advancedOptions(boolean running) {
     boolean data = content.includesData();
-    var rows = Form.field(
-        "Rows per INSERT",
-        NumberField.numberField(
-                rowsPerInsert,
-                1,
-                MOST_ROWS_PER_INSERT,
-                10,
-                running || !data ? null : v -> rowsPerInsert = v)
-            .key("export-rows-per-insert")
-            .label("Rows per INSERT"));
-    var keysAfter = Checkbox.checkbox(
-            keysAfterData && structure && data,
+    boolean both = data && content.includesStructure();
+    var keys = Checkbox.checkbox(
+            keysAfterData && both,
             "Indexes and foreign keys after the rows",
-            running || !(structure && data) ? null : () -> keysAfterData = !keysAfterData)
+            running || !both ? null : () -> keysAfterData = !keysAfterData)
         .key("export-keys-after");
-    var summaryParts = new ArrayList<String>(2);
-    if (data) {
-      summaryParts.add(rowsPerInsert + " rows/INSERT");
-    }
-    if (keysAfterData && structure && data) {
-      summaryParts.add("Keys after rows");
-    }
-    String summary =
-        summaryParts.isEmpty() ? "None apply for structure only" : String.join(" · ", summaryParts);
-    El inner =
-        col().gap(t.space().s()).child(Form.form(Form.Labels.ABOVE, rows)).child(keysAfter);
-    return Group.group(Group.expander(
-            "Advanced options",
-            summary,
-            advancedOpen,
-            () -> advancedOpen = !advancedOpen,
-            Group.box(inner))
-        .key("export-sql-advanced"));
+    String title = "Rows per INSERT";
+    var rows = NumberField.numberField(
+            rowsPerInsert,
+            1,
+            MOST_ROWS_PER_INSERT,
+            10,
+            running || !data ? null : v -> rowsPerInsert = v)
+        .key("export-rows-per-insert")
+        .label(title)
+        .w(120);
+    return col().gap(16).children(keys, line().children(label(title), el().grow(1), rows));
   }
 
   // The options, each of them disabled where what goes has no use for it.
-  private Form.Field howField(boolean running) {
-    Theme t = Theme.CURRENT.get();
+  private El scriptOptions(boolean running) {
     boolean structure = content.includesStructure();
     boolean data = content.includesData();
     var options = new ArrayList<El>();
@@ -784,58 +804,52 @@ final class ExportDialog {
               running ? null : () -> noForeignKeyChecks = !noForeignKeyChecks)
           .key("export-no-checks"));
     }
-    return Form.field("Options", col().gap(t.space().s()).children(options.toArray(El[]::new)));
+    return col().gap(12).children(options.toArray(El[]::new));
   }
 
-  // The file's name, and its folder below, each cut short where it is long.
-  private Form.Field fileField(State s, boolean running) {
-    Theme t = Theme.CURRENT.get();
-    El chosen = col().grow(1).minSize(0, 0);
-    if (file == null) {
-      chosen.child(label(Label.Variant.MUTED, "No file chosen"));
-    } else {
-      chosen
-          .key("export-file")
-          .label(file.toString())
-          .child(label(String.valueOf(file.getFileName())).ellipsis().wFull())
-          .child(label(Label.Variant.MUTED, String.valueOf(file.getParent()))
-              .ellipsis()
-              .wFull());
+  private El fileRow(State s, boolean running) {
+    var t = Theme.CURRENT.get();
+    String name = file == null ? "Choose a SQL file" : file.getFileName().toString();
+    var text = col()
+        .gap(3)
+        .grow(1)
+        .minSize(0, 0)
+        .child(shortName(label(Label.Variant.STRONG, name).fontSize(15), name));
+    if (file == null) text.child(note("No destination selected"));
+    else {
+      text.key("export-file").label(file.toString());
+      if (file.getParent() != null) {
+        String parent = file.getParent().toString();
+        text.child(shortName(note(parent), parent));
+      }
     }
-    return Form.field(
-            "File",
-            row()
-                .wFull()
-                .gap(t.space().s())
-                .align(Style.Align.CENTER)
-                .child(chosen)
-                .child(button(SECONDARY, "Choose…", running ? null : () -> choose(s))
-                    .key("export-choose")
-                    .label("Choose the file")))
-        .required();
-  }
-
-  private static String title(Dump.Content content) {
-    return switch (content) {
-      case STRUCTURE_AND_DATA -> "Structure and data";
-      case STRUCTURE -> "Structure only";
-      case DATA -> "Data only, of the tables";
-    };
+    return line()
+        .gap(12)
+        .children(
+            el().size(38, 38)
+                .center()
+                .radius(10)
+                .fill(tint(t))
+                .child(icon(Symbol.DOCUMENT_DATA, Icon.Variant.ACCENT, 21)),
+            text,
+            button(
+                    SECONDARY,
+                    Symbol.FOLDER_OPEN,
+                    file == null ? "Choose…" : "Change…",
+                    running ? null : () -> choose(s))
+                .label("Choose the file")
+                .key("export-choose"));
   }
 
   // How far the export is, or how it ended; and what of the snapshot an engine cannot keep.
-  private El statusView(State s, List<Listed> all) {
+  private El statusView(State s, List<Listed> tables, int count) {
     Theme t = Theme.CURRENT.get();
     El status = col().wFull().gap(t.space().s());
-    var checked = Set.copyOf(checked());
-    var tables = all.stream()
-        .filter(l -> l.item().kind() == Item.Kind.TABLE && checked.contains(l.item()))
-        .toList();
     long outside = tables.stream().filter(l -> !l.consistent()).count();
     if (content.includesData() && outside > 0) {
       status.child(outsideView(outside));
     }
-    if (!checked.isEmpty() && noData()) {
+    if (count > 0 && noData()) {
       status.child(label(
               Label.Variant.MUTED,
               "Data only writes the rows of tables, the values of sequences and the refresh of"
@@ -843,7 +857,7 @@ final class ExportDialog {
           .wrapText()
           .key("export-no-data"));
     }
-    var triggered = objects == null ? List.<String>of() : triggered();
+    var triggered = triggered();
     if (!triggered.isEmpty()) {
       status.child(Callout.callout(
               Callout.Kind.WARNING,
@@ -860,11 +874,11 @@ final class ExportDialog {
       status.child(replacingView(s));
     }
     if (exporting != null) {
-      status.child(progressView(tables, checked.size()));
+      status.child(progressView(tables, count));
     } else {
       status.child(endedView());
     }
-    return status;
+    return status.children().isEmpty() ? null : status;
   }
 
   // The file .sql was added to exists, and the system's dialog asked about another.
