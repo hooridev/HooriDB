@@ -26,13 +26,17 @@ final class Dialogs {
 
   /** Whether a dialog is open, which an act that opens one must not replace. */
   boolean anyOpen() {
+    return export != null || blocksCatalog();
+  }
+
+  /** Export to SQL waits behind catalog questions. The other main dialogs take precedence. */
+  boolean blocksCatalog() {
     return dialog != null
         || deleting != null
         || folderDialog != null
         || queryDialog != null
         || about
         || fileRun != null && fileRun.shown()
-        || export != null
         || dataExport != null
         || table != null
         || importing != null;

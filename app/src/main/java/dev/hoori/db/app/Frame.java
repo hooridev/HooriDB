@@ -84,9 +84,9 @@ final class Frame {
     Theme t = Theme.CURRENT.get();
     var main = s.tabs.main().active();
     // One dialog at a time: what the catalog asks waits for the others to close.
-    El asked = ownDialog(s) ? null : s.catalog.dialog(s, main);
+    El asked = s.dialogs.blocksCatalog() ? null : catalogDialog(s, main);
     El question = question(s, main);
-    boolean before = ownDialog(s) || asked != null || s.dialogs.export != null || question != null;
+    boolean before = s.dialogs.anyOpen() || asked != null || question != null;
     El confirmation = before ? null : confirmation(s, main);
     boolean modal = before || confirmation != null;
     closePalette(s, main, modal);
@@ -150,7 +150,10 @@ final class Frame {
   // Export to SQL, while neither the window's own dialog, what the catalog asks nor what a console
   // asks, as before HooriDB closes, is open.
   private static El exportDialog(State s, El asked, El question) {
-    return s.dialogs.export != null && !ownDialog(s) && asked == null && question == null
+    return s.dialogs.export != null
+            && !s.dialogs.blocksCatalog()
+            && asked == null
+            && question == null
         ? s.dialogs.export.view(s)
         : null;
   }
@@ -163,20 +166,9 @@ final class Frame {
     }
   }
 
-  /**
-   * Whether a dialog of the window's own is open: a connection's, a delete's, a folder's or About,
-   * which what the catalog asks, the drivers and the confirmations wait for.
-   */
-  private static boolean ownDialog(State s) {
-    return s.dialogs.dialog != null
-        || s.dialogs.deleting != null
-        || s.dialogs.folderDialog != null
-        || s.dialogs.queryDialog != null
-        || s.dialogs.about
-        || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
-        || s.dialogs.dataExport != null
-        || s.dialogs.table != null
-        || s.dialogs.importing != null;
+  private static El catalogDialog(State s, TabGroups.Group<Tab> group) {
+    var dialog = s.catalog.dialog(s, group);
+    return dialog == null ? null : dialog.get();
   }
 
   /**
@@ -625,12 +617,12 @@ final class Frame {
   static El window(State s, TabGroups.Group<Tab> group) {
     App<State> app = app(s, group);
     // What a console of this window asked for, such as a password.
-    El asked = s.catalog.dialog(s, group);
+    El asked = catalogDialog(s, group);
     // What its console asks about what may be open in it.
     El question = question(s, group);
     El confirmation = asked == null && question == null ? confirmation(s, group) : null;
     // The menus' commands without the bar, acting on this window's tabs.
-    boolean modal = asks(s, group);
+    boolean modal = asked != null || question != null || confirmation != null;
     var start = new ArrayList<>(database(s, group));
     El tabs = tabs(s, group, app, modal, start).key("tabs");
     List<Menu.Item> menus = menus(s, group, modal);
@@ -761,8 +753,10 @@ final class Frame {
   }
 
   /** Whether this window is waiting for a dialog, without building any of its controls. */
-  static boolean asks(State s, TabGroups.Group<Tab> group) {
-    return questioned(s, group) != null || tabDialog(group) != null || s.catalog.asks(s, group);
+  private static boolean asks(State s, TabGroups.Group<Tab> group) {
+    return questioned(s, group) != null
+        || tabDialog(group) != null
+        || s.catalog.dialog(s, group) != null;
   }
 
   private static Tab.Overlay tabDialog(TabGroups.Group<Tab> group) {
@@ -776,11 +770,7 @@ final class Frame {
    */
   static boolean waits(State s, TabGroups.Group<Tab> group) {
     var front = group.frame().active(); // the group in front, whose questions the window shows
-    if (asks(s, front)) {
-      return true;
-    }
-    return s.inMain(front)
-        && (ownDialog(s) || s.dialogs.export != null || s.catalog.dialog(s, front) != null);
+    return asks(s, front) || s.inMain(front) && s.dialogs.anyOpen();
   }
 
   /**
@@ -1496,17 +1486,7 @@ final class Frame {
    * asks there.
    */
   private static boolean mainDialog(State s) {
-    return s.dialogs.dialog != null
-        || s.dialogs.deleting != null
-        || s.dialogs.folderDialog != null
-        || s.dialogs.queryDialog != null
-        || s.dialogs.about
-        || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
-        || s.dialogs.export != null
-        || s.dialogs.dataExport != null
-        || s.dialogs.table != null
-        || s.dialogs.importing != null
-        || asks(s, s.tabs.main().active());
+    return s.dialogs.anyOpen() || asks(s, s.tabs.main().active());
   }
 
   /** Gives the focus to the tree of the workspace. */
