@@ -387,7 +387,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
         servers.calls.contains("next " + PG + " " + ORDERS + " 200"), servers.calls.toString());
     assertTrue(near(scrolled, "#result-status").contains("the rest was not read"), scrolled);
     assertEquals(Transaction.NONE, k.tab(app).transaction);
-    assertEquals(null, k.tab(app).problem);
+    assertNull(k.tab(app).problem);
   }
 
   /** Exit waits for the sessions it ends; one that reports a failure keeps HooriDB open. */
@@ -602,7 +602,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.secrets.fails = false;
     c.run(app, "press role=button label=\"Save\"\nframe\n" + SETTLE);
     assertFalse(c.secrets.stored.containsKey(SHOP.id()), "asked to delete, as chosen");
-    assertEquals(null, app.state().dialogs.dialog);
+    assertNull(app.state().dialogs.dialog);
   }
 
   /**

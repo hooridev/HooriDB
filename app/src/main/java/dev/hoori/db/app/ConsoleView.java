@@ -503,7 +503,6 @@ final class ConsoleView {
     return label == null ? null : Badge.badge(label, o).key("transaction");
   }
 
-  /** What the question about what may be open says, and the buttons it adds to Cancel. */
   /** Ask about grid edits first, except when the pending action protects the transaction alone. */
   El question(State s) {
     var asked = tab.asked(s);

@@ -24,6 +24,7 @@ import static dev.hoori.db.app.TableTabTest.tabs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -55,22 +56,18 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   @Test
   void manualKeepsTheChangeOpenUntilCommitOrRollback() throws Exception {
     var app = k.console(SHOP);
-    c.run(app, "snap auto\n");
-    String auto = c.tree("auto");
+    var auto = app.tree().dump();
     assertTrue(line(auto, "role=radio label=\"Auto\"").contains("checked"), auto);
-    assertTrue(line(auto, "#commit").contains("disabled"), "Commit off in Auto: " + auto);
+    assertTrue(line(auto, "#commit").contains("disabled"), auto);
     assertFalse(auto.contains("#transaction"), auto);
-    c.run(app, MANUAL + "snap manual\n");
-    String manual = c.tree("manual");
+
+    c.run(app, MANUAL);
+    var manual = app.tree().dump();
     assertTrue(line(manual, "role=radio label=\"Manual\"").contains("checked"), manual);
-    assertTrue(line(manual, "#commit").contains("disabled"), manual);
-    assertTrue(line(manual, "#rollback").contains("disabled"), manual);
-    assertTrue(badge(manual).contains("No transaction"), manual);
-    assertFalse(line(manual, TAB).contains("modified"), manual);
-    assertFalse(manual.contains("#uncommitted"), manual);
+    assertIdleManual(manual);
     // A change opens it; the connection turned auto-commit off first.
-    c.run(app, type(PAY) + RUN + "snap changed\n");
-    String changed = c.tree("changed");
+    c.run(app, type(PAY) + RUN);
+    var changed = app.tree().dump();
     assertTrue(
         line(changed, "#uncommitted").contains("\"1 console may hold uncommitted work\""), changed);
     assertTrue(servers.calls.contains("autocommit " + PG + " off"), servers.calls.toString());
@@ -80,26 +77,30 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     assertFalse(line(changed, "#commit").contains("disabled"), changed);
     assertFalse(line(changed, "#rollback").contains("disabled"), changed);
     // Commit leaves the results as they are, and the console says so.
-    c.run(app, "press role=button label=\"Commit\"\nframe\n" + SETTLE + "snap committed\n");
-    String committed = c.tree("committed");
-    assertTrue(servers.calls.contains("run " + PG + " COMMIT"), servers.calls.toString());
-    assertTrue(badge(committed).contains("No transaction"), committed);
-    assertFalse(line(committed, TAB).contains("modified"), committed);
-    assertTrue(line(committed, "#commit").contains("disabled"), committed);
+    c.run(app, "press role=button label=\"Commit\"\nframe\n" + SETTLE);
+    var committed = app.tree().dump();
+    assertTrue(servers.calls.contains(COMMITTING), servers.calls.toString());
+    assertIdleManual(committed);
     assertTrue(tabs(committed).endsWith("Result 1,Messages"), tabs(committed));
     assertTrue(line(committed, "#said").contains("Committed"), committed);
     assertTrue(status(committed).contains("3 rows changed"), committed);
-    assertFalse(committed.contains("#uncommitted"), committed);
-    assertFalse(committed.contains("Transaction open in this console"), committed);
     // Control+Shift+R rolls back, from the editor.
-    c.run(app, "press #sql\n" + RUN + "key R control shift\nframe\n" + SETTLE + "snap undone\n");
+    c.run(app, "press #sql\n" + RUN + "key R control shift\nframe\n" + SETTLE);
     assertTrue(servers.calls.contains("run " + PG + " ROLLBACK"), servers.calls.toString());
-    assertTrue(badge(c.tree("undone")).contains("No transaction"), c.tree("undone"));
+    assertIdleManual(app.tree().dump());
     // Control+Shift+C commits.
     c.run(app, RUN + "key C control shift\nframe\n" + SETTLE);
-    assertEquals(
-        2, servers.calls.stream().filter(x -> x.equals("run " + PG + " COMMIT")).count());
+    assertEquals(2, servers.calls.stream().filter(COMMITTING::equals).count());
     assertFalse(servers.overlapped, "two calls ran at once on one connection");
+  }
+
+  private static void assertIdleManual(String tree) {
+    assertTrue(badge(tree).contains("No transaction"), tree);
+    assertTrue(line(tree, "#commit").contains("disabled"), tree);
+    assertTrue(line(tree, "#rollback").contains("disabled"), tree);
+    assertFalse(line(tree, TAB).contains("modified"), tree);
+    assertFalse(tree.contains("#uncommitted"), tree);
+    assertFalse(tree.contains("Transaction open in this console"), tree);
   }
 
   /**
@@ -109,7 +110,6 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   @Test
   void thePaletteRunsAllCommitsAndRollsBackTheConsoleInFront() throws Exception {
     var app = k.console(SHOP);
-    app.state().theme = Theme.LIGHT; // for the menu's picture
     c.run(
         app,
         MANUAL + type(PAY + ";\n" + PAY) + palette("run all", "listed") + "key Enter\n" + SHOWN
@@ -377,7 +377,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     assertEquals(Transaction.FAILED, link.status().transaction());
     var ended = Session.finish(link, ConsoleTab.COMMIT, (sql, what, failure) -> {});
     assertEquals(Transaction.FAILED, ended.before());
-    assertEquals(null, ended.portion());
+    assertNull(ended.portion());
     assertFalse(servers.calls.contains(COMMITTING), servers.calls.toString());
   }
 

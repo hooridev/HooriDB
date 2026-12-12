@@ -277,7 +277,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     var gate = commitHeld(app);
     assertTrue(line(c.tree("shop-prod-shop-held"), "#confirm-run").contains("disabled"));
     tab.proceed(app.state());
-    assertTrue(tab.confirming != null, "still asked");
+    assertNotNull(tab.confirming, "still asked");
     gate.countDown();
     c.run(app, SETTLE);
     var wipe = "run " + PG + " " + ConsoleConfirmationTest.WIPE;
@@ -302,7 +302,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     var gate = commitHeld(app);
     assertTrue(line(c.tree("shop-prod-shop-held"), "#parameters-run").contains("disabled"));
     tab.parameterPrompt.onRun.accept(Map.of("id", "7"));
-    assertTrue(tab.parameterPrompt != null, "still asked");
+    assertNotNull(tab.parameterPrompt, "still asked");
     gate.countDown();
     c.run(app, SETTLE);
     var update = "run " + PG + " " + bound;
@@ -532,10 +532,10 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     assertTrue(c.tree("asked").contains("before shop-prod disconnects."), c.tree("asked"));
     c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE + "snap stayed\n");
     assertTrue(app.state().catalog.connected(SHOP.id()));
-    assertEquals(null, app.state().dialogs.dialog, "no edit before the console's answer");
+    assertNull(app.state().dialogs.dialog, "no edit before the console's answer");
     assertEquals(Transaction.OPEN, k.tab(app).transaction);
     c.run(app, edit + "press #answer-rollback\nframe\n" + OPENED + SETTLE);
-    assertTrue(app.state().dialogs.dialog != null, "the edit goes on");
+    assertNotNull(app.state().dialogs.dialog, "the edit goes on");
     assertFalse(k.tab(app).connected());
     // A color leaves the console's session as it is.
     var colored = open(SHOP);
@@ -554,7 +554,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
             + "snap asked\n");
     assertTrue(c.tree("asked").contains("before shop-prod disconnects."), c.tree("asked"));
     c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE);
-    assertEquals(null, app.state().dialogs.deleting);
+    assertNull(app.state().dialogs.deleting);
     assertEquals(1, app.state().profiles.size());
     assertEquals(Transaction.OPEN, k.tab(app).transaction);
   }
@@ -592,7 +592,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     c.run(app, SETTLE + in(window) + OPENED + "snap saved\n");
     assertFalse(c.tree("shop-prod-shop-saved").contains("role=dialog"));
     assertEquals(SHOP.user() + "2", app.state().profile(SHOP.id()).user());
-    assertEquals(null, app.state().dialogs.dialog);
+    assertNull(app.state().dialogs.dialog);
     assertNull(app.state().guard.pending());
     assertFalse(k.tab(app).connected(), "its session, opened with what changed, ended");
     assertFalse(servers.calls.contains("run " + PG + " " + PAY), servers.calls.toString());
@@ -739,9 +739,9 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
         app,
         in("main") + "press role=button label=\"Save\"\nframe\n" + OPENED + in(window)
             + "press #answer-rollback\nframe\n" + OPENED + SETTLE);
-    assertEquals(null, app.state().dialogs.dialog);
+    assertNull(app.state().dialogs.dialog);
     assertEquals(SHOP.user() + "2", app.state().profile(SHOP.id()).user());
-    assertEquals(null, app.state().profile(SHOP.id()).driverVersion());
+    assertNull(app.state().profile(SHOP.id()).driverVersion());
   }
 
   /** New 5: so with the delete dialog's Cancel. */
@@ -812,7 +812,8 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     // Closing B's tab asks in B's window; an Exit from the main window meanwhile is refused.
     c.run(app, in(b) + "press #close-0\nframe\n" + OPENED);
     var pending = app.state().guard.pending();
-    assertTrue(pending != null && pending.what().equals("the console closes"));
+    assertNotNull(pending);
+    assertEquals("the console closes", pending.what());
     c.run(app, in("main") + EXIT + "snap refused\n");
     assertSame(pending, app.state().guard.pending(), "not replaced");
     assertTrue(CatalogTreeTest.message(c.tree("refused")).contains("waits for its answer"));
@@ -945,8 +946,8 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
             + "press role=button label=\"Disconnect\"\nframe\n" + OPENED);
     assertSame(edit, app.state().guard.pending(), "the edit still waits");
     c.run(app, in(window) + "press #answer-rollback\nframe\n" + SETTLE + OPENED);
-    assertTrue(app.state().dialogs.dialog != null, "the edit goes on");
-    assertEquals(null, app.state().dialogs.deleting);
+    assertNotNull(app.state().dialogs.dialog, "the edit goes on");
+    assertNull(app.state().dialogs.deleting);
   }
 
   /**
