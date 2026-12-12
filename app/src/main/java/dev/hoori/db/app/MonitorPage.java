@@ -55,9 +55,7 @@ final class MonitorPage<T> {
   private final Columns<T> build;
   private final Function<T, String> key;
   private List<DataGrid.SortKey> sort = List.of();
-  List<DataGrid.Filter> filters = List.of();
-  private List<DataGrid.SortKey> sortedBy;
-  private List<DataGrid.Filter> filteredBy;
+  private List<DataGrid.Filter> filters = List.of();
   private List<T> arranged;
   private List<T> rows = List.of();
   private Instant updated;
@@ -159,15 +157,13 @@ final class MonitorPage<T> {
   }
 
   List<T> shown(Theme theme) {
-    if (arranged == null || !sort.equals(sortedBy) || !filters.equals(filteredBy)) {
+    if (arranged == null) {
       var table = DataGrid.table(rows::get);
       var columns = build.of(table, grid, theme);
       arranged = rows.stream()
           .filter(table.filter(columns, filters))
           .sorted(table.comparator(columns, sort))
           .toList();
-      sortedBy = sort;
-      filteredBy = filters;
     }
     return arranged;
   }
@@ -178,8 +174,22 @@ final class MonitorPage<T> {
 
   DataGrid.Options options(App<State> app, List<T> shown) {
     return grid.options(selection, app, shown, key)
-        .sort(sort, keys -> sort = keys)
-        .filters(filters, selected -> filters = selected);
+        .sort(sort, this::sortBy)
+        .filters(filters, this::filterBy);
+  }
+
+  private void sortBy(List<DataGrid.SortKey> keys) {
+    sort = keys;
+    arranged = null;
+  }
+
+  List<DataGrid.Filter> filters() {
+    return filters;
+  }
+
+  void filterBy(List<DataGrid.Filter> selected) {
+    filters = selected;
+    arranged = null;
   }
 
   // The rows that the selection holds, each once. A stale selection has no usable rows.

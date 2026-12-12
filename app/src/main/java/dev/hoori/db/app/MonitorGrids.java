@@ -132,7 +132,7 @@ final class MonitorGrids {
         .key(page.kind.name().toLowerCase(Locale.ROOT))
         .label(page.kind.title);
     var view = col().grow(1).minSize(0, 0).key("grid");
-    var bar = DataGrid.filterBar(columns, page.filters, filters -> page.filters = filters);
+    var bar = DataGrid.filterBar(columns, page.filters(), page::filterBy);
     if (bar != null) {
       view.child(Card.filters(bar).shrink(0).key("filters"));
     }

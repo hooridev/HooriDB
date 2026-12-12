@@ -359,7 +359,7 @@ final class MonitorTab implements Tab {
   private void select(State s, ServerSession session) {
     int row = sessions.shown(s.theme).indexOf(session);
     if (row < 0) {
-      sessions.filters = List.of();
+      sessions.filterBy(List.of());
       row = sessions.shown(s.theme).indexOf(session);
     }
     sessions.selection.select(row, Math.max(0, sessions.selection.column()));
