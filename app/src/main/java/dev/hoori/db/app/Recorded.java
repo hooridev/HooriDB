@@ -23,6 +23,8 @@ import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.definition.Definition;
 import dev.hoori.db.core.definition.Listed;
 import dev.hoori.db.core.definition.Placement;
+import dev.hoori.db.core.definition.TableChange;
+import dev.hoori.db.core.definition.TableDefinition;
 import dev.hoori.db.core.definition.ViewChange;
 import dev.hoori.db.core.definition.ViewDefinition;
 import dev.hoori.db.core.definition.Views;
@@ -816,6 +818,19 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
           }
         }
       };
+    }
+
+    @Override
+    public TableDefinition definition(Table table) throws QueryException {
+      return recorded(of(table), () -> link.definition(table));
+    }
+
+    @Override
+    public void alter(TableChange change) throws QueryException {
+      recorded(of(change.table()), () -> {
+        link.alter(change);
+        return null;
+      });
     }
 
     // What reads and changes a view, logged about the view's database.

@@ -5,6 +5,7 @@ import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.definition.TableDialect;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.monitor.ServerSession;
@@ -49,6 +50,11 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
       boolean functionalIndexExpressions,
       boolean nullDefaultAsText) {
     catalog = new Catalog(flagsHiddenIndexColumns, functionalIndexExpressions, nullDefaultAsText);
+  }
+
+  @Override
+  public TableDialect tables() {
+    return TableDialect.MYSQL_FAMILY;
   }
 
   @Override

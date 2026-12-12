@@ -27,6 +27,7 @@ import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.connection.Workspace;
+import dev.hoori.db.core.definition.TableChange;
 import dev.hoori.db.core.document.DocumentSession.SampledPath;
 import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.driver.LoadedDriver;
@@ -1548,6 +1549,32 @@ final class CatalogTree {
         Toasts.options().text("The connection was lost."));
   }
 
+  /** A foreign key appears at both ends. Reread already loaded neighbors without expanding them. */
+  void tableChanged(State s, UUID id, TableChange change) {
+    if (!connected(id)) return;
+    var live = lives.get(id);
+    var table = change.table();
+    var related = new HashSet<Table>();
+    for (var key : change.keys()) {
+      if (key.reference() != null) related.add(key.reference().table());
+    }
+    // A rename or drop can also change the mapping of an existing key.
+    live.keys.forEach((other, keys) -> {
+      if (keys.stream().anyMatch(k -> k.table().equals(table) || k.referenced().equals(table))) {
+        related.add(other);
+      }
+    });
+    related.remove(table);
+    refresh(s, new Node.OfTable(id, table));
+    for (var other : related) {
+      var node = new Node.OfTable(id, other);
+      forgetForeignKeys(id, other);
+      if (live.levels.get(node) instanceof Read || live.levels.get(node) instanceof Reading) {
+        read(s, live, node);
+      }
+    }
+  }
+
   /** Refresh: reads the node's children again, and forgets what was below them. */
   void refresh(State s, Node node) {
     var live = lives.get(node.id());
@@ -2244,6 +2271,12 @@ final class CatalogTree {
     }
     var items = new ArrayList<Menu.Item>();
     items.add(open);
+    if (table.kind() == Table.Kind.TABLE) {
+      items.add(Menu.item(
+              "Edit table…",
+              connected && !profile.readOnly() ? () -> s.dialogs.editTable(s, n.id(), table) : null)
+          .icon(Symbol.EDIT));
+    }
     items.add(compare);
     if (table.kind().view() && profile.provider().sqlServer()) {
       viewItems(s, n, connected && !profile.readOnly(), connected, items);

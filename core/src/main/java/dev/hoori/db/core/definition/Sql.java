@@ -10,10 +10,12 @@ import dev.hoori.db.core.query.QueryException;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Where definitions are read, changed or exported: a connection, the provider that speaks on it,
@@ -31,6 +33,33 @@ public record Sql(Connection connection, Provider provider, Purpose purpose) {
   /** How a row of a query becomes a value. */
   public interface Row<T> {
     T read(ResultSet rows) throws SQLException;
+  }
+
+  // A plain statement, as the user's text says it: a prepared one would take a ? for a parameter.
+  void send(String statement) throws QueryException {
+    var running = new AtomicReference<Statement>();
+    Journal.sql(
+        provider,
+        purpose,
+        statement,
+        _ -> Outcome.DONE,
+        () -> Query.run(
+            connection,
+            provider,
+            () -> {
+              var sent = running.get();
+              if (sent != null) {
+                sent.cancel();
+              }
+            },
+            () -> {
+              try (var sent = connection.createStatement()) {
+                running.set(sent);
+                sent.setEscapeProcessing(false);
+                return sent.execute(statement);
+              }
+            },
+            _ -> false));
   }
 
   /** Runs the statement, which gives no rows that count. */

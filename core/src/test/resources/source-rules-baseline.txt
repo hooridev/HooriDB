@@ -194,8 +194,6 @@ S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.jav
 S7467 core/src/main/java/dev/hoori/db/core/definition/PostgreSqlViews.java#PostgreSqlViews.unset
 S7467 core/src/main/java/dev/hoori/db/core/definition/Sql.java#Sql.ending
 S7467 core/src/main/java/dev/hoori/db/core/definition/Sql.java#Sql.execute
-S7467 core/src/main/java/dev/hoori/db/core/definition/SqlViews.java#SqlViews.send
-S7467 core/src/main/java/dev/hoori/db/core/definition/SqlViews.java#SqlViews.send
 S7467 core/src/main/java/dev/hoori/db/core/dialect/MongoDb.java#MongoDb.Monitor.cancel
 S7467 core/src/main/java/dev/hoori/db/core/dialect/MySqlFamilyRoutines.java#MySqlFamilyRoutines.call
 S7467 core/src/main/java/dev/hoori/db/core/document/DocumentSession.java#DocumentSession.collectPaths

@@ -79,6 +79,44 @@ public final class Clauses {
     return Optional.empty();
   }
 
+  // A column type or default must not introduce another column, constraint or ALTER action.
+  private static final Set<String> COLUMN_OPTIONS = Set.of(
+      ",",
+      "PRIMARY",
+      "UNIQUE",
+      "REFERENCES",
+      "CHECK",
+      "CONSTRAINT",
+      "DEFAULT",
+      "NOT",
+      "GENERATED",
+      "AUTO_INCREMENT",
+      "COMMENT",
+      "COLLATE",
+      "AFTER",
+      "FIRST",
+      "ON");
+
+  /** One type or default expression, with no trailing comment hiding the next clause. */
+  public static boolean columnFragment(String text, Provider provider) {
+    if (text.isBlank()
+        || text.indexOf('\0') >= 0
+        || problem(text, provider, false).isPresent()) {
+      return false;
+    }
+    for (var reading : Tokens.readings(provider)) {
+      if (Statements.pieces(text, provider, reading.quoting()).stream()
+              .anyMatch(p -> p.kind() == Statements.Piece.Kind.COMMENT)
+          || Tokens.of(text, provider, reading).stream()
+              .anyMatch(t -> t.depth() == 0
+                  && !t.ident()
+                  && COLUMN_OPTIONS.contains(Tokens.keyword(t.text())))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * As {@link #problem}, of the expressions of an {@code ORDER BY} clause, which also may not hold
    * an item that is a number, read by any reading of the text, nor a locking clause.

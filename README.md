@@ -21,6 +21,7 @@ Early development. Only nightly builds are published so far, as pre-releases on 
 
 - **Workspace**: Organize connections in nested folders, mark tree rows and tabs with one of ten colors, store passwords in the system keyring, and move items without disconnecting open connections.
 - **Schema browser**: Connect to multiple servers at once and expand databases, schemas (PostgreSQL), tables, views, and columns on demand.
+- **Edit table**: Add, rename, change, or drop columns on writable SQL connections. Create indexes, unique keys, and foreign keys. Preview and copy the generated DDL before deciding whether to execute it.
 - **Table data**: Read table and view rows in pages as you scroll or use paging buttons, with columns sized to their content when a table, view, collection, or console result opens, and inspect cells in a side value panel that formats and colors JSON, marks syntax errors, and loads shortened table values whole by primary key when the table has one.
 - **SQL console**: Run the statement at the caret, a selection, or all statements on a dedicated connection with keyword and object completions, inline error underlines, pinned result tabs, and a Messages log; open consoles are restored unconnected on the next start.
 - **Functions and procedures**: Browse the routines of PostgreSQL, MySQL, and MariaDB schemas with their arguments, read their source, edit, create, and drop them after a preview of the statements, and run them with a value or NULL for each argument in a console that binds the values.

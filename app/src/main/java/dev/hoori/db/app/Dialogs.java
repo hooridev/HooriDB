@@ -1,5 +1,6 @@
 package dev.hoori.db.app;
 
+import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import java.util.UUID;
 
@@ -14,6 +15,7 @@ final class Dialogs {
   FolderDialog folderDialog; // a folder's name or the question before its delete; null while closed
   QueryDialog queryDialog; // a query's name, save or delete dialog; null while closed
   DataExportDialog dataExport; // Export data…, null while closed
+  TableDialog table; // Edit table…, null while closed
   ImportDialog importing; // Import data…, null while closed
   UUID placing; // the folder the new connection's dialog puts it in, or null for the top
   boolean about; // whether the About dialog is open
@@ -32,13 +34,21 @@ final class Dialogs {
         || fileRun != null && fileRun.shown()
         || export != null
         || dataExport != null
+        || table != null
         || importing != null;
+  }
+
+  void editTable(State s, UUID id, Table target) {
+    if (!anyOpen()) TableDialog.open(s, id, target);
   }
 
   /** Ends the sessions of the dialogs that have one, of the connection or of all where null. */
   void end(State s, UUID id) {
     if (dataExport != null && (id == null || dataExport.id.equals(id))) {
       dataExport.end(s);
+    }
+    if (table != null && (id == null || table.id.equals(id))) {
+      table.close(s);
     }
     if (importing != null && (id == null || importing.id.equals(id))) {
       importing.end(s);
