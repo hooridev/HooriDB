@@ -77,23 +77,7 @@ public final class McpProtocol {
   private static final String FIELD_ERROR = "error";
   private static final String FIELD_NAME = "name";
   private static final String FIELD_TYPE = "type";
-  private static final String FIELD_DESCRIPTION = "description";
-  private static final String FIELD_PROPERTIES = "properties";
-  private static final String FIELD_INPUT_SCHEMA = "inputSchema";
-  private static final String FIELD_ADDITIONAL_PROPERTIES = "additionalProperties";
   private static final String FIELD_TOOLS = "tools";
-  private static final String FIELD_SESSION = "session";
-  private static final String FIELD_CONNECTION = "connection";
-  private static final String FIELD_DATABASE = "database";
-  private static final String FIELD_SCHEMA = "schema";
-  private static final String FIELD_TABLE = "table";
-  private static final String FIELD_STATEMENT = "statement";
-  private static final String FIELD_MAX_ROWS = "max_rows";
-  private static final String FIELD_REQUEST = "request";
-  private static final String FIELD_REQUIRED = "required";
-  private static final String TYPE_OBJECT = "object";
-  private static final String TYPE_STRING = "string";
-  private static final String TYPE_INTEGER = "integer";
   private static final String FIELD_META = "_meta";
   private static final String FIELD_RESULT_TYPE = "resultType";
   private static final String RESULT_COMPLETE = "complete";
@@ -482,154 +466,40 @@ public final class McpProtocol {
       return errorResponse(200, id, INVALID_PARAMS, "Tool arguments must be a JSON object", null);
     }
     ObjectNode args = argsNode == null ? MAPPER.createObjectNode() : (ObjectNode) argsNode;
-    var toolName = nameNode.stringValue();
+    var tool = McpTool.named(nameNode.stringValue());
+    if (tool.isEmpty()) {
+      return errorResponse(
+          200, id, INVALID_PARAMS, "Unknown tool: " + nameNode.stringValue(), null);
+    }
     var requestId = id.toString(); // as JSON text, so that the string "7" and the number 7 differ
     McpTools.ToolResult outcome;
     try {
-      outcome = invokeTool(toolName, args, fallbackClient, transport, requestId);
+      outcome = invokeTool(tool.get(), args, fallbackClient, transport, requestId);
     } catch (IllegalArgumentException invalid) {
       return errorResponse(200, id, INVALID_PARAMS, invalid.getMessage(), null);
-    }
-    if (outcome == null) {
-      return errorResponse(200, id, INVALID_PARAMS, "Unknown tool: " + toolName, null);
     }
     return resultResponse(200, Map.of(), id, toolCallResult(outcome, modern));
   }
 
   private McpTools.ToolResult invokeTool(
-      String toolName,
+      McpTool tool,
       ObjectNode args,
       String fallbackClient,
       TransportSession transport,
-      String transportRequestId) {
-    var transportSessionId = transport == null ? null : transport.id;
-    return switch (toolName) {
-      case TOOL_OPEN_SESSION -> openSession(args, fallbackClient, transport);
-      case TOOL_END_SESSION -> tools.endSession(requiredString(args, FIELD_SESSION));
-      case TOOL_LIST_CONNECTIONS -> tools.listConnections();
-      case TOOL_LIST_OBJECTS ->
-        tools.listObjects(
-            requiredString(args, FIELD_SESSION),
-            requiredString(args, FIELD_CONNECTION),
-            optionalString(args, FIELD_DATABASE),
-            optionalString(args, FIELD_SCHEMA),
-            transportSessionId,
-            transportRequestId);
-      case TOOL_DESCRIBE ->
-        tools.describe(
-            requiredString(args, FIELD_SESSION),
-            requiredString(args, FIELD_CONNECTION),
-            requiredString(args, FIELD_DATABASE),
-            optionalString(args, FIELD_SCHEMA),
-            requiredString(args, FIELD_TABLE),
-            transportSessionId,
-            transportRequestId);
-      case TOOL_QUERY ->
-        tools.query(
-            requiredString(args, FIELD_SESSION),
-            requiredString(args, FIELD_CONNECTION),
-            optionalString(args, FIELD_DATABASE),
-            requiredString(args, FIELD_STATEMENT),
-            optionalBoundedInt(
-                args, FIELD_MAX_ROWS, AgentQuery.DEFAULT_MAX_ROWS, 1, AgentQuery.MAX_ROWS_LIMIT),
-            transportSessionId,
-            transportRequestId);
-      case TOOL_EXECUTE ->
-        tools.execute(
-            requiredString(args, FIELD_SESSION),
-            requiredString(args, FIELD_CONNECTION),
-            optionalString(args, FIELD_DATABASE),
-            requiredString(args, FIELD_STATEMENT),
-            transportSessionId,
-            transportRequestId);
-      case TOOL_COMMIT ->
-        tools.commit(
-            requiredString(args, FIELD_SESSION),
-            requiredString(args, FIELD_CONNECTION),
-            transportSessionId,
-            transportRequestId);
-      case TOOL_ROLLBACK ->
-        tools.rollback(
-            requiredString(args, FIELD_SESSION),
-            requiredString(args, FIELD_CONNECTION),
-            transportSessionId,
-            transportRequestId);
-      case TOOL_AWAIT_APPROVAL ->
-        tools.awaitApproval(
-            requiredString(args, FIELD_SESSION),
-            requiredPositiveInt(args, FIELD_REQUEST),
-            transportSessionId,
-            transportRequestId);
-      default -> null;
-    };
-  }
-
-  private McpTools.ToolResult openSession(
-      ObjectNode args, String fallbackClient, TransportSession transport) {
-    var client = optionalString(args, "client");
-    var opened = tools.openSession(
-        client != null && !client.isBlank() ? client : fallbackClient,
-        transport == null ? null : transport.id);
-    if (transport == null || !transport.deleted || opened.isError()) {
-      return opened;
+      String requestId) {
+    var result = tool.invoke(
+        tools, args, fallbackClient, transport == null ? null : transport.id, requestId);
+    if (tool != McpTool.OPEN_SESSION
+        || transport == null
+        || !transport.deleted
+        || result.isError()) {
+      return result;
     }
-    // Its DELETE may have ended the transport's agent sessions before this one was opened.
+    // DELETE may have ended this transport's agent sessions before open_session completed.
     tools.transportSessionEnded(transport.id);
     return McpTools.ToolResult.error(
         "The MCP session was deleted while open_session ran, so this call left no agent session"
             + " open.");
-  }
-
-  private static String optionalString(ObjectNode args, String field) {
-    var node = args.get(field);
-    if (node == null || node.isNull()) {
-      return null;
-    }
-    if (!node.isString()) {
-      throw new IllegalArgumentException("Argument '" + field + "' must be a string");
-    }
-    return node.stringValue();
-  }
-
-  private static String requiredString(ObjectNode args, String field) {
-    var value = optionalString(args, field);
-    if (value == null || value.isEmpty()) {
-      throw new IllegalArgumentException("Missing required argument '" + field + "'");
-    }
-    return value;
-  }
-
-  private static int requiredPositiveInt(ObjectNode args, String field) {
-    var node = args.get(field);
-    if (node == null || node.isNull()) {
-      throw new IllegalArgumentException("Missing required argument '" + field + "'");
-    }
-    return exactIntInRange(node, field, 1, Integer.MAX_VALUE);
-  }
-
-  private static int optionalBoundedInt(
-      ObjectNode args, String field, int fallback, int min, int max) {
-    var node = args.get(field);
-    if (node == null || node.isNull()) {
-      return fallback;
-    }
-    return exactIntInRange(node, field, min, max);
-  }
-
-  // 7.0 is the integer 7 to JSON Schema; 7.5 is not.
-  private static int exactIntInRange(JsonNode node, String field, int min, int max) {
-    if (!node.isNumber()
-        || node.decimalValue().stripTrailingZeros().scale() > 0
-        || !node.canConvertToInt()) {
-      throw new IllegalArgumentException(
-          "Argument '" + field + "' must be an integer between " + min + " and " + max);
-    }
-    int value = node.intValue();
-    if (value < min || value > max) {
-      throw new IllegalArgumentException(
-          "Argument '" + field + "' must be between " + min + " and " + max);
-    }
-    return value;
   }
 
   // What server/discover, tools/list, skills/*, and resources/* give changes with HooriDB's
@@ -738,16 +608,9 @@ public final class McpProtocol {
       cacheable(result);
     }
     var list = result.putArray(FIELD_TOOLS);
-    list.add(openSessionTool());
-    list.add(endSessionTool());
-    list.add(listConnectionsTool());
-    list.add(listObjectsTool());
-    list.add(describeTool());
-    list.add(queryTool());
-    list.add(executeTool());
-    list.add(commitTool());
-    list.add(rollbackTool());
-    list.add(awaitApprovalTool());
+    for (var tool : McpTool.values()) {
+      list.add(tool.definition());
+    }
     if (modern) {
       result.putObject(FIELD_META).set(META_SERVER_INFO, serverInfo());
     }
@@ -771,349 +634,6 @@ public final class McpProtocol {
       result.putObject(FIELD_META).set(META_SERVER_INFO, serverInfo());
     }
     return result;
-  }
-
-  private static ObjectNode openSessionTool() {
-    var tool = MAPPER.createObjectNode();
-    tool.put(FIELD_NAME, TOOL_OPEN_SESSION);
-    tool.put(
-        FIELD_DESCRIPTION,
-        "Opens a HooriDB agent session and returns an opaque session handle to pass to other"
-            + " tools. Sessions expire after 10 minutes with no call, and at most 4 sessions may"
-            + " be open at once.");
-    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
-    schema.put(FIELD_TYPE, TYPE_OBJECT);
-    schema
-        .putObject(FIELD_PROPERTIES)
-        .putObject("client")
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(
-            FIELD_DESCRIPTION,
-            "Optional client name shown to the user in HooriDB (marked as unverified).");
-    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
-    return tool;
-  }
-
-  private static final String DESC_SESSION = "The session handle returned by open_session.";
-  private static final String DESC_CONNECTION = "The connection id returned by list_connections.";
-
-  private static ObjectNode endSessionTool() {
-    var tool = MAPPER.createObjectNode();
-    tool.put(FIELD_NAME, TOOL_END_SESSION);
-    tool.put(
-        FIELD_DESCRIPTION,
-        "Ends an open HooriDB agent session, rolling back any open transactions (never"
-            + " committing) and closing its database sessions. A commit already running finishes,"
-            + " but its outcome is then reported only to the HooriDB user, as await_approval no"
-            + " longer finds the session: await a pending commit before ending the session.");
-    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
-    schema.put(FIELD_TYPE, TYPE_OBJECT);
-    schema
-        .putObject(FIELD_PROPERTIES)
-        .putObject(FIELD_SESSION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_SESSION);
-    schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION);
-    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
-    return tool;
-  }
-
-  private static ObjectNode listConnectionsTool() {
-    var tool = MAPPER.createObjectNode();
-    tool.put(FIELD_NAME, TOOL_LIST_CONNECTIONS);
-    tool.put(
-        FIELD_DESCRIPTION,
-        "Lists the database connections that the user has exposed to AI agents in HooriDB,"
-            + " returning each connection's id, name, provider, access level, and whether it is"
-            + " connected.");
-    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
-    schema.put(FIELD_TYPE, TYPE_OBJECT);
-    schema.putObject(FIELD_PROPERTIES);
-    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
-    return tool;
-  }
-
-  private static ObjectNode listObjectsTool() {
-    var tool = MAPPER.createObjectNode();
-    tool.put(FIELD_NAME, TOOL_LIST_OBJECTS);
-    tool.put(
-        FIELD_DESCRIPTION,
-        "Lists database catalog objects one level at a time: omit database to list databases; pass"
-            + " database to list schemas (PostgreSQL), tables and views (MariaDB/MySQL), or"
-            + " collections and views (MongoDB); pass database and schema to list tables and views"
-            + " with their kind on PostgreSQL. The first request for a connection in a session asks"
-            + " the user in HooriDB to approve using it (connecting it if needed). At most one"
-            + " request per session may wait or run at a time; if still waiting after ~50 s,"
-            + " returns 'pending (request n)' so you can call await_approval.");
-    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
-    schema.put(FIELD_TYPE, TYPE_OBJECT);
-    var props = schema.putObject(FIELD_PROPERTIES);
-    props
-        .putObject(FIELD_SESSION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_SESSION);
-    props
-        .putObject(FIELD_CONNECTION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_CONNECTION);
-    props
-        .putObject(FIELD_DATABASE)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, "Optional database name to inspect.");
-    props
-        .putObject(FIELD_SCHEMA)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(
-            FIELD_DESCRIPTION,
-            "Optional schema name (for providers with schemas, e.g. PostgreSQL; omit on MariaDB,"
-                + " MySQL, and MongoDB).");
-    schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION).add(FIELD_CONNECTION);
-    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
-    return tool;
-  }
-
-  private static ObjectNode describeTool() {
-    var tool = MAPPER.createObjectNode();
-    tool.put(FIELD_NAME, TOOL_DESCRIBE);
-    tool.put(
-        FIELD_DESCRIPTION,
-        "Describes a SQL table or view (columns with type, nullable, primary key position; foreign"
-            + " keys; indexes) or a MongoDB collection or view (sampled fields from up to 100"
-            + " documents and indexes). The first request for a connection in a session asks the"
-            + " user in HooriDB to approve using it (connecting it if needed). At most one request"
-            + " per session may wait or run at a time; if still waiting after ~50 s, returns"
-            + " 'pending (request n)' so you can call await_approval.");
-    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
-    schema.put(FIELD_TYPE, TYPE_OBJECT);
-    var props = schema.putObject(FIELD_PROPERTIES);
-    props
-        .putObject(FIELD_SESSION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_SESSION);
-    props
-        .putObject(FIELD_CONNECTION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_CONNECTION);
-    props
-        .putObject(FIELD_DATABASE)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, "The database containing the table, view, or collection.");
-    props
-        .putObject(FIELD_SCHEMA)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(
-            FIELD_DESCRIPTION,
-            "The schema containing the table or view (required on PostgreSQL; omit on MariaDB,"
-                + " MySQL, and MongoDB).");
-    props
-        .putObject(FIELD_TABLE)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, "The table, view, or MongoDB collection name to describe.");
-    schema
-        .putArray(FIELD_REQUIRED)
-        .add(FIELD_SESSION)
-        .add(FIELD_CONNECTION)
-        .add(FIELD_DATABASE)
-        .add(FIELD_TABLE);
-    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
-    return tool;
-  }
-
-  private static ObjectNode queryTool() {
-    var tool = MAPPER.createObjectNode();
-    tool.put(FIELD_NAME, TOOL_QUERY);
-    tool.put(
-        FIELD_DESCRIPTION,
-        "Runs a single read-only statement on a read-only session of this agent session: on SQL,"
-            + " one plain-read statement (SELECT, SHOW, VALUES, TABLE, or WITH of them without"
-            + " INTO) inside a transaction rolled back when it ends (does not see uncommitted"
-            + " writes from execute; run SELECT through execute to inspect uncommitted changes;"
-            + " USE, SET, transaction control, writes, and multiple statements are refused"
-            + " unsent); on MongoDB, one read-only shell statement without JavaScript (find,"
-            + " findOne, aggregate without $out or $merge, counts, distinct, show, or read"
-            + " runCommand; use, writes, and multiple statements are refused unsent). Every query"
-            + " asks the user in HooriDB for approval unless the user grants reads of this"
-            + " connection for the session or has it approve plain SELECTs. Returns columns, rows,"
-            + " rowCount, and truncated on SQL,"
-            + " or documents (as Relaxed Extended JSON), rowCount, and truncated on MongoDB"
-            + " (default 100 rows, max 1,000; cells cut at 1,000 chars; 256 KiB response limit;"
-            + " 60 s timeout; SQL exact numbers outside IEEE 754 double precision as strings,"
-            + " moments as ISO 8601, binary as hex). At most one request per session may wait or"
-            + " run at a time; if still waiting after ~50 s, returns 'pending (request n)' so you"
-            + " can call await_approval.");
-    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
-    schema.put(FIELD_TYPE, TYPE_OBJECT);
-    var props = schema.putObject(FIELD_PROPERTIES);
-    props
-        .putObject(FIELD_SESSION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_SESSION);
-    props
-        .putObject(FIELD_CONNECTION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_CONNECTION);
-    props
-        .putObject(FIELD_DATABASE)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(
-            FIELD_DESCRIPTION,
-            "Optional database name to run the query against. Defaults to the connection's"
-                + " database.");
-    props
-        .putObject(FIELD_STATEMENT)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(
-            FIELD_DESCRIPTION,
-            "A single plain-read SQL statement or read-only MongoDB shell statement to run.");
-    props
-        .putObject(FIELD_MAX_ROWS)
-        .put(FIELD_TYPE, TYPE_INTEGER)
-        .put("minimum", 1)
-        .put("maximum", AgentQuery.MAX_ROWS_LIMIT)
-        .put(
-            FIELD_DESCRIPTION,
-            "Optional maximum number of rows to return (default "
-                + AgentQuery.DEFAULT_MAX_ROWS
-                + ", maximum "
-                + AgentQuery.MAX_ROWS_LIMIT
-                + ").");
-    schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION).add(FIELD_CONNECTION).add(FIELD_STATEMENT);
-    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
-    return tool;
-  }
-
-  private static ObjectNode executeTool() {
-    var tool = MAPPER.createObjectNode();
-    tool.put(FIELD_NAME, TOOL_EXECUTE);
-    tool.put(
-        FIELD_DESCRIPTION,
-        "Runs a single statement on a Read and write connection. On SQL, runs inside a transaction"
-            + " HooriDB holds open (never auto-commit), pinned to the database of its first"
-            + " statement until commit or rollback, except that an implicit-commit statement run"
-            + " alone and a write to a table without transactions take effect once execute is"
-            + " approved (see below); a SELECT through execute sees this session's uncommitted"
-            + " writes (unlike query). Refused unsent on SQL: multiple statements, SQL USE,"
-            + " transaction control (BEGIN, COMMIT, ROLLBACK, SET autocommit, XA), statements that"
-            + " may end a transaction unseen (CALL, EXECUTE on MariaDB/MySQL), LOCK/UNLOCK TABLES,"
-            + " and implicit-commit statements (such as DDL on MariaDB/MySQL) while the transaction"
-            + " holds uncommitted statements (alone, an implicit-commit statement commits"
-            + " immediately). On MariaDB and MySQL, a table whose storage engine keeps no"
-            + " transactions (such as MyISAM) takes a write immediately and cannot be rolled back."
-            + " On MongoDB, runs one MongoDB shell statement without JavaScript (multiple"
-            + " statements and the shell's use are refused unsent); each approved execute takes"
-            + " effect immediately and cannot be rolled back (no shell sessions or transactions)."
-            + " Every execute call asks the user in HooriDB for approval. Returns affectedRows or"
-            + " bounded rows on SQL / Relaxed Extended JSON documents on MongoDB (100 rows, 1,000"
-            + " chars per cell, 256 KiB response, 60 s timeout) and, on SQL, transaction state. If"
-            + " still waiting after ~50 s, returns 'pending (request n)' for await_approval.");
-    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
-    schema.put(FIELD_TYPE, TYPE_OBJECT);
-    var props = schema.putObject(FIELD_PROPERTIES);
-    props
-        .putObject(FIELD_SESSION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_SESSION);
-    props
-        .putObject(FIELD_CONNECTION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_CONNECTION);
-    props
-        .putObject(FIELD_DATABASE)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(
-            FIELD_DESCRIPTION,
-            "Optional database name. On SQL, pins the open transaction on its first statement;"
-                + " subsequent execute calls in the same transaction must omit it or match the"
-                + " pinned database.");
-    props
-        .putObject(FIELD_STATEMENT)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, "A single SQL statement or MongoDB shell statement to run.");
-    schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION).add(FIELD_CONNECTION).add(FIELD_STATEMENT);
-    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
-    return tool;
-  }
-
-  private static ObjectNode commitTool() {
-    var tool = MAPPER.createObjectNode();
-    tool.put(FIELD_NAME, TOOL_COMMIT);
-    tool.put(
-        FIELD_DESCRIPTION,
-        "Asks the user in HooriDB to approve committing the open SQL transaction for the"
-            + " connection, listing every statement run in it (MongoDB has no transactions; each"
-            + " approved execute takes effect immediately). Withdraws any waiting approval request"
-            + " for that connection first. Before sending COMMIT, HooriDB checks the server's"
-            + " transaction status; an uncertain commit outcome is reported and never repeated"
-            + " automatically. If still waiting after ~50 s, returns 'pending (request n)' for"
-            + " await_approval.");
-    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
-    schema.put(FIELD_TYPE, TYPE_OBJECT);
-    var props = schema.putObject(FIELD_PROPERTIES);
-    props
-        .putObject(FIELD_SESSION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_SESSION);
-    props
-        .putObject(FIELD_CONNECTION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_CONNECTION);
-    schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION).add(FIELD_CONNECTION);
-    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
-    return tool;
-  }
-
-  private static ObjectNode rollbackTool() {
-    var tool = MAPPER.createObjectNode();
-    tool.put(FIELD_NAME, TOOL_ROLLBACK);
-    tool.put(
-        FIELD_DESCRIPTION,
-        "Rolls back the open SQL transaction for the connection without asking for approval"
-            + " (MongoDB has no transactions; each approved execute takes effect immediately)."
-            + " Withdraws any waiting approval request for that connection first, waits for any"
-            + " running execute on that connection to settle, and is refused while a commit is"
-            + " running.");
-    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
-    schema.put(FIELD_TYPE, TYPE_OBJECT);
-    var props = schema.putObject(FIELD_PROPERTIES);
-    props
-        .putObject(FIELD_SESSION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_SESSION);
-    props
-        .putObject(FIELD_CONNECTION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_CONNECTION);
-    schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION).add(FIELD_CONNECTION);
-    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
-    return tool;
-  }
-
-  private static ObjectNode awaitApprovalTool() {
-    var tool = MAPPER.createObjectNode();
-    tool.put(FIELD_NAME, TOOL_AWAIT_APPROVAL);
-    tool.put(
-        FIELD_DESCRIPTION,
-        "Waits up to ~50 s for a pending request in the session to finish and returns its outcome,"
-            + " or 'pending (request n)' if still waiting. Calling await_approval again for one"
-            + " of the session's last 50 requests returns the same outcome without running it"
-            + " again; an older one is unknown. Waiting requests expire after 10 minutes without"
-            + " approval.");
-    var schema = tool.putObject(FIELD_INPUT_SCHEMA);
-    schema.put(FIELD_TYPE, TYPE_OBJECT);
-    var props = schema.putObject(FIELD_PROPERTIES);
-    props
-        .putObject(FIELD_SESSION)
-        .put(FIELD_TYPE, TYPE_STRING)
-        .put(FIELD_DESCRIPTION, DESC_SESSION);
-    props
-        .putObject(FIELD_REQUEST)
-        .put(FIELD_TYPE, TYPE_INTEGER)
-        .put("minimum", 1)
-        .put("maximum", Integer.MAX_VALUE)
-        .put(FIELD_DESCRIPTION, "The positive request number from a 'pending (request n)' result.");
-    schema.putArray(FIELD_REQUIRED).add(FIELD_SESSION).add(FIELD_REQUEST);
-    schema.put(FIELD_ADDITIONAL_PROPERTIES, false);
-    return tool;
   }
 
   private ObjectNode serverInfo() {
