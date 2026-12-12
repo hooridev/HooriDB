@@ -44,15 +44,31 @@ If the console has an open transaction, HooriDB asks what to do with it before s
 
 Each statement that returns rows or changes rows creates a result tab (**Result 1**, **Result 2**, and so on) below the editor.
 
-- Statements that modify rows show the count of affected rows (for example, `1 row changed`).
+- Statements that modify rows show the count of affected rows (for example, `1 row changed`). If the console still has an open transaction with work in it, an unpinned result also reminds you to commit or roll back.
 - In **Auto** mode with no open transaction, plain read queries load rows as you scroll down. Other results, and every result in **Manual** mode or while a transaction is open, are read whole before they appear, keeping the first 100,000 rows, and HooriDB asks first when the server estimates more (see [Transactions](/docs/features/transactions)).
-- A result's columns open as wide as their header and first rows; rows read later as you scroll leave the widths as they are.
+- Columns fit their names and first values. Types appear where space permits. Press `Alt+ArrowUp` in a cell to see its full column name and type. Rows read later leave the widths as they are.
 - Press **Pin** (the pin icon in a result tab's footer) to keep that result tab across future runs. Press **Unpin** to allow the next run to replace it.
 - Press `Shift+Enter` or the **Value** button in a result tab's footer to open the [value panel](/docs/features/table-data#inspect-a-cell-in-the-value-panel) for the selected cell. A console result keeps up to 1,024 characters of a value and cannot read more from the server.
 - Select cells and press `Ctrl+C` (or `Ctrl+Insert`) to copy from a result grid.
 - Open the **Messages** tab to see every statement run in the console, how long it took, and its result, warnings, or errors.
 
+## Chart a query result
+
+Choose **Chart** in the result footer when the grid has a visible numeric column. Choose the value on the left and a label column or **Row number** on the right. Drag the divider to resize the chart. In a narrow tab, the chart takes the place of the grid. In a short window it also uses the editor's space. Close the chart to return to your previous layout.
+
+<Shot
+  name="result-chart"
+  alt="Revenue by country in a bar chart beside the SQL result, with the Netherlands bar and its revenue cell selected"
+/>
+
+- The chart follows the grid and compares up to 12 visible rows in their original order. The caption shows the range and the number of loaded rows. Opening the chart never runs the query again.
+- Select a bar to highlight its cell. With the chart focused, use the arrow keys, `Home`, or `End`. Selecting a cell in the plotted column highlights its bar. The caption gives the selected row's value at its original precision.
+- Missing and non-finite numbers have no bar. The chart pauses during edits and resumes after you commit or revert them.
+- Pin a result to keep its chart and column choices across runs.
+
 ## Edit query results
+
+The **DML Preview** shows the target connection and database, then up to four changes with their old and new values above the complete SQL.
 
 When a PostgreSQL, MySQL, or MariaDB `SELECT` reads directly from a single permanent table and includes all of its primary key columns (on a writable connection), you can edit its cells directly in the result grid:
 

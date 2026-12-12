@@ -221,6 +221,8 @@ class AgentsTest {
 
     Script.run("""
         window "Settings"
+        wheel #page-AGENTS 0 400
+        frame
         press #copy-claude-command
         frame
         """, app, out);
@@ -231,8 +233,6 @@ class AgentsTest {
 
     Script.run("""
         window "Settings"
-        wheel #page-AGENTS 0 400
-        frame
         press #copy-json-config
         frame
         wheel #page-AGENTS 0 -400

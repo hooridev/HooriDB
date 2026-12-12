@@ -1,5 +1,6 @@
 package dev.hoori.db.app;
 
+import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.El.row;
 
 import com.rethinkj.ui.El;
@@ -7,10 +8,12 @@ import com.rethinkj.ui.Style;
 import com.rethinkj.ui.kit.CommandPalette;
 import com.rethinkj.ui.kit.FilterList;
 import com.rethinkj.ui.kit.Icon;
+import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TabGroups;
 import com.rethinkj.ui.kit.Theme;
+import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
@@ -141,19 +144,20 @@ final class GoTo {
         var symbol = Glyphs.table(table.kind());
         var color = s.color(t.id());
         yield FilterList.entry(
-                table.name(), () -> Frame.focusContent(s, s.openTable(t.id(), table, group)))
+                table.name(),
+                new Open(f, () -> Frame.focusContent(s, s.openTable(t.id(), table, group))))
             .key(key(t.id(), table))
             .detail(t.where())
             .leading(() -> lead(color, Icon.icon(symbol, Icon.Variant.MUTED)));
       }
       case Found.OfQuery q -> {
         var item = q.query();
-        yield FilterList.entry(item.name(), () -> {
+        yield FilterList.entry(item.name(), new Open(f, () -> {
               var opened = s.openQuery(item.id(), group);
               if (opened != null) {
                 Frame.focusContent(s, opened);
               }
-            })
+            }))
             .key("query\0" + item.id())
             .detail(q.where())
             .leading(
@@ -162,17 +166,109 @@ final class GoTo {
       case Found.OfDiagram d -> {
         var item = d.diagram();
         var color = s.color(item.connection());
-        yield FilterList.entry(item.name(), () -> {
+        yield FilterList.entry(item.name(), new Open(f, () -> {
               var opened = DiagramTab.openSaved(s, item.id(), group);
               if (opened != null) {
                 Frame.focusContent(s, opened);
               }
-            })
+            }))
             .key("diagram\0" + item.id())
             .detail(d.where())
             .leading(() -> lead(color, Icon.icon(Symbol.SHAPES, Icon.Variant.MUTED)));
       }
     };
+  }
+
+  /** Only the highlighted entry reaches here. Hover and keyboard navigation never start a read. */
+  static El preview(State s, FilterList.Entry entry) {
+    return entry.onChoose() instanceof Open open ? open.preview(s) : null;
+  }
+
+  // Keep the exact match through ranking and grouping, even for names shared by several profiles.
+  private record Open(Found found, Runnable action) implements Runnable {
+    @Override
+    public void run() {
+      action.run();
+    }
+
+    El preview(State s) {
+      var t = Theme.CURRENT.get();
+      var pane = col().gap(t.space().xs()).minSize(0, 0);
+      switch (found) {
+        case Found.OfTable table -> columns(s, pane, table);
+        case Found.OfQuery q -> {
+          var query = q.query();
+          heading(pane, query.language() == Workspace.Language.SQL ? "SQL" : "Shell");
+          String text = query.text();
+          String start = text.substring(0, Math.min(1024, text.length())).strip();
+          if (start.isEmpty()) {
+            pane.child(Label.label(Label.Variant.MUTED, text.isBlank() ? "Empty query" : "…"));
+          } else {
+            start
+                .lines()
+                .limit(3)
+                .forEach(
+                    line -> pane.child(Label.label(Label.Variant.MONO, line).ellipsis()));
+          }
+        }
+        case Found.OfDiagram d -> {
+          var diagram = d.diagram();
+          var profile = s.profile(diagram.connection());
+          String schema = diagram.schema().isEmpty() ? "" : diagram.schema() + ".";
+          heading(pane, "ER diagram");
+          pane.child(Label.label(
+                      Label.Variant.SMALL, profile == null ? "Missing connection" : profile.name())
+                  .ellipsis())
+              .child(Label.label(
+                      Label.Variant.MONO, diagram.database() + "." + schema + diagram.table())
+                  .ellipsis())
+              .child(Label.label(
+                      Label.Variant.MUTED,
+                      "Depth " + diagram.depth() + "  ·  " + diagram.pins().size() + " pinned")
+                  .ellipsis());
+        }
+      }
+      return pane;
+    }
+
+    private void heading(El pane, String type) {
+      pane.child(row()
+              .align(Style.Align.CENTER)
+              .gap(Theme.CURRENT.get().space().s())
+              .child(Label.label(Label.Variant.STRONG, found.name()).grow(1).ellipsis())
+              .child(Label.label(Label.Variant.SMALL, type).shrink(0)))
+          .child(Label.label(Label.Variant.SMALL, found.where()).ellipsis());
+    }
+
+    private static List<Column> knownColumns(State s, Found.OfTable match) {
+      for (var tab : s.tables(match.id())) {
+        if (tab.table.equals(match.table()) && tab.columns != null) {
+          return tab.columns;
+        }
+      }
+      return s.catalog.columns(match.id(), match.table());
+    }
+
+    private void columns(State s, El pane, Found.OfTable match) {
+      var columns = knownColumns(s, match);
+      String type = match.table().kind().view() ? "View" : "Table";
+      if (columns == null) {
+        heading(pane, type);
+        pane.child(Label.label(Label.Variant.MUTED, "Open to load columns").ellipsis());
+        return;
+      }
+      var t = Theme.CURRENT.get();
+      heading(
+          pane, type + "  ·  " + columns.size() + (columns.size() == 1 ? " column" : " columns"));
+      for (var c : columns.stream().limit(3).toList()) {
+        var line = row().gap(t.space().s()).align(Style.Align.CENTER);
+        if (c.keyPosition() > 0) {
+          line.child(Icon.icon(Symbol.KEY, Icon.Variant.ACCENT));
+        }
+        pane.child(line.child(Label.label(Label.Variant.MONO, c.name()).grow(1).ellipsis())
+            .child(Label.label(Label.Variant.SMALL, c.type()).ellipsis()));
+      }
+    }
   }
 
   /** One search of the palette: the tables and queries that match, and unread databases. */

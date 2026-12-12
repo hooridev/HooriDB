@@ -75,6 +75,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
         line(changed, "#uncommitted").contains("\"1 console may hold uncommitted work\""), changed);
     assertTrue(servers.calls.contains("autocommit " + PG + " off"), servers.calls.toString());
     assertTrue(badge(changed).contains("Transaction open · 1 statement"), changed);
+    assertTrue(changed.contains("Transaction open in this console"), changed);
     assertTrue(line(changed, TAB).contains("modified"), "the tab's dot: " + changed);
     assertFalse(line(changed, "#commit").contains("disabled"), changed);
     assertFalse(line(changed, "#rollback").contains("disabled"), changed);
@@ -89,6 +90,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     assertTrue(line(committed, "#said").contains("Committed"), committed);
     assertTrue(status(committed).contains("3 rows changed"), committed);
     assertFalse(committed.contains("#uncommitted"), committed);
+    assertFalse(committed.contains("Transaction open in this console"), committed);
     // Control+Shift+R rolls back, from the editor.
     c.run(app, "press #sql\n" + RUN + "key R control shift\nframe\n" + SETTLE + "snap undone\n");
     assertTrue(servers.calls.contains("run " + PG + " ROLLBACK"), servers.calls.toString());

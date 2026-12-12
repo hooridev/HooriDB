@@ -1,9 +1,9 @@
 ---
 title: Command palette
-description: Run any command from the keyboard and open tables, views, and workspace queries by name.
+description: Run any command from the keyboard and open tables, views, saved queries, and ER diagrams by name.
 ---
 
-The command palette lets you run any menu command from the keyboard and jump directly to tables, views, and workspace queries by name.
+The command palette lets you run any menu command from the keyboard and jump directly to tables, views, saved queries, and ER diagrams by name.
 
 <Shot
   name="palette"
@@ -20,19 +20,25 @@ The palette lists every item from the **File**, **View**, **Go**, and **Help** m
 
 The command palette works in torn-off windows too. Tab commands act on that window's tabs, while main-window dialogs (such as **New connection…** and **About HooriDB**) open in the main window and bring it to the front, and **Settings: Drivers** opens the modeless Settings window on the Drivers page.
 
-## Open a table, view, or workspace query by name
+## Open a table, view, query, or diagram by name
 
 <Shot
   name="palette-tables"
-  alt="The command palette in @ mode filtering tables matching @ord and listing an unread database below under Not read yet"
+  alt="The command palette filtering tables matching @ord and previewing the orders table with its columns and primary key"
 />
 
-1. Open the command palette (`Ctrl+Shift+P`, `F1`, or the title bar search field) and start typing a table, view, or workspace query name. Matching tables and queries appear after the matching commands (blank text lists commands only).
-2. To search tables, views, and workspace queries alone, press `Ctrl+P`, choose **Go > Go to table…**, or type `@` at the start of the command palette.
+1. Open the command palette (`Ctrl+Shift+P`, `F1`, or the title bar search field) and start typing a table, view, saved query, or diagram name. Results appear after the matching commands (blank text lists commands only).
+2. To search tables, views, saved queries, and diagrams alone, press `Ctrl+P`, choose **Go > Go to table…**, or type `@` at the start of the command palette.
 3. Matching is case-insensitive and matches exact names, prefixes, word starts, word initials (such as `oi` for `order_items`), or text anywhere in the name.
-4. Press `Enter` to open the selected table, view, or query in the current window (or switch to it if it is already open).
+4. Press `Enter` to open the selected table, view, query, or diagram in the current window (or switch to it if it is already open).
 
-The list searches every table and view that Workspace has loaded across all open connections (showing each connection's color bar, name, database, and schema) as well as every [workspace query](/docs/features/saved-queries) with its folder path.
+The list searches every table and view that Workspace has loaded across all open connections (showing each connection's color bar, name, database, and schema) as well as every [workspace query](/docs/features/saved-queries) and saved diagram with its folder path.
+
+### Preview a match
+
+Highlight a result with the arrow keys or the pointer. When there is room, the pane beside the list shows the first columns and their types for a table or view, the opening lines of a saved query, or the starting table and depth of a saved [ER diagram](/docs/features/er-diagrams).
+
+The preview uses information already available in Workspace and open table tabs. If the columns are unknown, press `Enter` to open the table and load them. Moving between results leaves your tabs and connections alone.
 
 ### Find the text in a database
 

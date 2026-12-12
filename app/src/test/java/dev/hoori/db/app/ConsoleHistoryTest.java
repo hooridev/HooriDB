@@ -266,6 +266,7 @@ class ConsoleHistoryTest {
     assertTrue(cell(history, 2, 3).contains("\"3 rows changed\""), history);
     assertTrue(cell(history, 3, 3).contains("\"Rows\""), history);
     assertTrue(line(history, "#row-0").contains("selected"), "the newest is chosen: " + history);
+    assertTrue(line(history, "#history-preview").contains(ORDERS), history);
     // Any case, any part.
     c.run(app, "type \"FROM o\"\nframe\nframe\nsnap found\n");
     String found = dialog(c.tree("found"));
@@ -273,7 +274,12 @@ class ConsoleHistoryTest {
     assertTrue(cell(found, 1, 0).contains("\"" + COUNT + "\""), found);
     assertFalse(found.contains("#cell-2-0"), found);
     // The second, by the keyboard: Enter puts it in at the caret, on the empty line, closed.
-    c.run(app, "press #cell-1-0\nframe\nkey Enter\nframe\nadvance 1\nframe\nsnap inserted\n");
+    c.run(app, "press #cell-1-0\nframe\nsnap selected-entry\n");
+    String selected = dialog(c.tree("selected-entry"));
+    assertTrue(line(selected, "#history-preview").contains(COUNT), selected);
+    assertTrue(line(selected, "#history-preview").contains("readonly"), selected);
+    assertEquals("-- before\n\n-- after", k.tab(app).text);
+    c.run(app, "key Enter\nframe\nadvance 1\nframe\nsnap inserted\n");
     String inserted = c.tree("inserted");
     assertFalse(inserted.contains("role=dialog"), inserted);
     assertEquals("-- before\n" + COUNT + ";\n-- after", k.tab(app).text);

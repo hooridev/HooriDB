@@ -218,7 +218,7 @@ class ConsoleTest {
     assertTrue(servers.calls.contains("run " + PG + " " + COUNT), servers.calls.toString());
     assertFalse(servers.calls.contains("run " + PG + " " + ORDERS), servers.calls.toString());
     assertTrue(tabs(one).startsWith("shop-prod: shop,Result 1,Messages"), tabs(one));
-    assertTrue(line(one, "#column-0").contains("label=\"count\""), one);
+    assertTrue(line(one, "#column-0").contains("label=\"count bigint\""), one);
     assertTrue(cell(one, 0, 0).contains("\"1\""), one);
     assertTrue(status(one).contains("\"Ran in 4.0 ms · 1 row\""), one);
     // Its own connection and the planner's, opened behind the tree's, which the status bar counts
@@ -235,7 +235,7 @@ class ConsoleTest {
             + "snap selected\n");
     String selected = c.tree("selected");
     assertTrue(servers.calls.contains("run " + PG + " " + ORDERS), servers.calls.toString());
-    assertTrue(line(selected, "#column-1").contains("label=\"total\""), selected);
+    assertTrue(line(selected, "#column-1").contains("label=\"total numeric(12,2)\""), selected);
     assertTrue(line(selected, "#sql").contains("focused"), "Run leaves the focus: " + selected);
     assertFalse(servers.overlapped, "two calls ran at once on one connection");
   }
@@ -273,6 +273,127 @@ class ConsoleTest {
     assertTrue(cell(messages, 3, 2).contains("\"3 rows already paid (01000)\""), messages);
     assertTrue(cell(messages, 4, 2).contains("relation \\\"missing\\\" does not exist"), messages);
     assertTrue(cell(messages, 4, 2).contains("label=\"error_circle\""), messages);
+  }
+
+  @Test
+  void chartFollowsTheVisiblePortionAndSelectsTheMeasureWithoutReadingMore() throws Exception {
+    var app = console(SHOP);
+    c.run(app, type(ORDERS) + RUN);
+    var calls = List.copyOf(servers.calls);
+    var result = tab(app).shown;
+    c.run(app, """
+        press #chart-toggle
+        frame
+        frame
+        advance 1
+        frame
+        press #bar-2-0
+        frame
+        snap picked
+        """);
+    assertTrue(line(c.tree("picked"), "#bar-2-0 ").contains("selected"), c.tree("picked"));
+    assertEquals(2, result.selection.row());
+    assertEquals(1, result.selection.column());
+    c.run(app, "focus #chart-bars\nkey ArrowRight\nframe\n");
+    assertEquals(3, result.selection.row());
+    c.run(app, """
+        press #cell-1-1
+        frame
+        snap from-grid
+        scroll #grid row 75
+        frame
+        frame
+        advance 1
+        frame
+        press #bar-1-0
+        frame
+        snap scrolled
+        """);
+    assertTrue(line(c.tree("from-grid"), "#bar-1-0 ").contains("selected"), c.tree("from-grid"));
+    assertEquals(76, result.selection.row(), c.tree("scrolled"));
+    assertTrue(line(c.tree("scrolled"), "#chart-range").contains("Rows 76–"));
+    c.run(app, TableTabTest.header(0, "Hide column") + "press #bar-2-0\nframe\n" + SETTLE);
+    assertEquals(77, result.selection.row());
+    assertEquals(0, result.selection.column());
+    assertEquals(1, result.layout.column(0));
+    assertEquals(calls, servers.calls);
+    assertEquals(200, result.rows.size());
+  }
+
+  @Test
+  void chartKeepsItsChoicesWithItsPinnedResultAndLeavesRoomForTheValuePanel() throws Exception {
+    var app = console(SHOP);
+    servers.statement(ORDERS, List.of(DocsShotsTest.revenue()));
+    c.run(app, type(ORDERS) + RUN + """
+        press #chart-toggle
+        frame
+        frame
+        press #chart-measure
+        frame
+        advance 1
+        frame
+        press role=menuitem label="orders"
+        frame
+        advance 1
+        frame
+        press #pin
+        frame
+        """ + type(";\n" + COUNT) + RUN + "snap new\n");
+    assertFalse(c.tree("new").contains("#result-chart"));
+    c.run(app, """
+        press role=tab label="Result 1"
+        frame
+        frame
+        advance 1
+        frame
+        press #bar-1-0
+        frame
+        snap back
+        size 640 400
+        frame
+        frame
+        snap small
+        press #chart-close
+        frame
+        snap closed
+        """);
+    assertEquals(1, tab(app).shown.selection.column());
+    assertTrue(c.tree("back").contains("1207"), c.tree("back"));
+    assertTrue(c.tree("small").contains("#chart-bars"));
+    assertFalse(c.tree("small").contains("#sql "));
+    assertTrue(c.tree("closed").contains("#sql "));
+    assertFalse(c.tree("small").contains("#cell-0-0 "));
+    assertTrue(c.tree("closed").contains("#grid "));
+    c.run(
+        app,
+        "size 1200 760\nframe\npress #chart-toggle\nframe\npress #value-toggle\nframe\nsnap value\n");
+    assertFalse(c.tree("value").contains("#result-chart"));
+    assertTrue(c.tree("value").contains("#value-close"));
+  }
+
+  @Test
+  void chartsSkipMissingAndNonFiniteValuesButKeepTheOriginalRowIndexes() throws Exception {
+    servers.statement(
+        ORDERS,
+        List.of(DocsShotsTest.rows(
+            "name: text, total: numeric",
+            List.of(
+                List.of("first", -2L),
+                Arrays.asList("absent", null),
+                List.of("nan", Double.NaN),
+                List.of("zero", 0L)))));
+    servers.statement(NAMES, List.of(FakeServers.made(1, "name: text")));
+    var app = console(SHOP);
+    c.run(
+        app,
+        type(ORDERS) + RUN + "press #chart-toggle\nframe\nframe\nsnap bars\n"
+            + "focus #chart-bars\nkey End\nframe\n");
+    String bars = c.tree("bars");
+    assertTrue(bars.contains("#bar-0-0 ") && bars.contains("#bar-3-0 "), bars);
+    assertFalse(bars.contains("#bar-1-0 ") || bars.contains("#bar-2-0 "), bars);
+    assertEquals(3, tab(app).shown.selection.row());
+    c.run(app, type(";\n" + NAMES) + RUN + "snap text-only\n");
+    assertFalse(c.tree("text-only").contains("#chart-toggle"));
   }
 
   @Test

@@ -196,6 +196,9 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   private final Menu.State exportMenu = new Menu.State();
   private final Toolbar.State tools = new Toolbar.State(); // what does not fit goes into More
   final ValuePanel value = new ValuePanel();
+  final ForeignKeys.Preview related = new ForeignKeys.Preview(this);
+  private boolean stackedFilters;
+  private boolean filtersHidden;
   Rows.Filter filter = Rows.Filter.NONE; // the clauses applied to reads and counts
   private int query; // counts the applied queries, so that JSON and Tree start anew with each
   private List<Sort> sorted = List.of(); // the header sort that made the applied order
@@ -873,7 +876,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
             e.failure(), profile.withDatabase(table.container().database().name()), true, timeout);
   }
 
-  private static Problem problem(Exception error) {
+  static Problem problem(Exception error) {
     return switch (error) {
       case QueryException e ->
         switch (e.failure()) {
@@ -899,7 +902,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     };
   }
 
-  private static String detail(Exception error) {
+  static String detail(Exception error) {
     return switch (error) {
       case QueryException e -> e.detail();
       case CatalogException e -> e.detail();
@@ -914,6 +917,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    */
   void stop() {
     var gone = asked(page -> true);
+    related.stop(gone);
     if (whole != null && whole.asked() != null) {
       gone.add(whole.asked());
     }
@@ -1078,7 +1082,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
   }
 
-  /** Reads this table's foreign keys on its lane in the background when the context menu opens. */
+  /** Reads this table's foreign keys on its lane in the background on demand. */
   void readForeignKeys(State s) {
     if (closed || keysFailed || readingKeys != null || table.kind() != Table.Kind.TABLE) {
       return;
@@ -1099,6 +1103,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
           readingKeys = null;
           if (!closed && s.catalog.live(id) == live) {
             s.catalog.foreignKeysRead(id, of, keys, asked);
+            related.keysReady(s);
           }
         },
         error -> {
@@ -1112,6 +1117,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
                 s, live, CatalogTree.words(live, detail(error)), problem == Problem.DISCARDED);
           } else {
             keysFailed = true;
+            related.failed(CatalogTree.words(live, detail(error)));
           }
         });
   }
@@ -1673,7 +1679,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     El top = toolbar(s, connected, ofDocuments, showsGrid(presented, ofDocuments));
     El line = ConnectionColors.line(s.color(id));
     El content = col().grow(1).minSize(0, 0).child(top);
-    content.child(Card.filters(filters(s, app, ofDocuments)).shrink(0));
+    filtersHidden &= canHideFilters();
+    if (!filtersHidden) {
+      content.child(Card.filters(filters(s, app, ofDocuments)).shrink(0));
+    }
     addFilterBar(content, s, ofDocuments);
     content.child(line == null ? Divider.divider() : line);
     El note = note(s, connected, ofDocuments);
@@ -1717,15 +1726,19 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         Card.filters(DataGrid.filterBar(cols, active, next -> filter(s, next))).shrink(0));
   }
 
+  private boolean canHideFilters() {
+    return where.text.isBlank() && order.text.isBlank() && filter.empty();
+  }
+
   /** The WHERE/ORDER BY or Filter/Sort fields above the view. */
   private El filters(State s, App<State> app, boolean ofDocuments) {
     Theme t = Theme.CURRENT.get();
-    return row()
+    return (stackedFilters ? col() : row().align(Style.Align.CENTER))
         .key("filter-bar")
+        .onResize((w, _) -> stackedFilters = w < 20 * t.size().control())
         .grow(1)
         .minSize(0, 0)
         .gap(t.space().m())
-        .align(Style.Align.CENTER)
         .child(clauseGroup(s, app, where, 3, ofDocuments))
         .child(clauseGroup(s, app, order, 2, ofDocuments));
   }
@@ -1757,7 +1770,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     // room for More, so that a long path shortens before More goes.
     return bar.child(Toolbar.toolbar(tools, "Table", tools(s, connected, ofDocuments))
         .key("table-actions")
-        .grow(1)
+        // The document switcher leaves less space to share with the breadcrumb.
+        .grow(ofDocuments ? 2 : 1)
         .basis(0)
         .minSize(t.size().control(), 0));
   }
@@ -1833,9 +1847,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .child(Label.label(Label.Variant.MUTED, clause.label(ofDocuments).toUpperCase(Locale.ROOT))
             .font(t.type().mono().font().get())
             .fontSize(t.type().small().size()));
-    El group = row()
-        .grow(grow)
-        .basis(0)
+    El group = (stackedFilters ? row() : row().grow(grow).basis(0))
         .minSize(0, 0)
         .gap(t.space().xs())
         .align(Style.Align.CENTER)
@@ -1947,10 +1959,24 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
             .key("document-tab-problem"));
   }
 
+  private void layoutActions(State s, boolean ofDocuments, List<Toolbar.Item> items) {
+    if (layout.customized()) {
+      items.add(
+          Toolbar.button(Symbol.ARROW_UNDO, "Reset table layout", () -> layout.reset(s, this)));
+    }
+    if (!ofDocuments && canHideFilters()) {
+      items.add(Toolbar.button(
+          Symbol.FILTER,
+          filtersHidden ? "Show filters" : "Hide filters",
+          () -> filtersHidden = !filtersHidden));
+    }
+  }
+
   /** The toolbar's actions, at its end: document edits, Explain, Open in console, and Refresh. */
   private List<Toolbar.Item> tools(State s, boolean connected, boolean ofDocuments) {
     var items = new ArrayList<Toolbar.Item>();
     items.add(Toolbar.spacer());
+    layoutActions(s, ofDocuments, items);
     if (ofDocuments && canEditDocuments(s)) {
       items.addAll(documentActions(s, connected));
     }
@@ -1958,6 +1984,9 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       items.add(
           Toolbar.button(Symbol.FLASH, "Explain", connected ? () -> explainInConsole(s) : null));
     } else {
+      if (table.kind() == Table.Kind.TABLE) {
+        items.add(related.tool(s));
+      }
       items.add(exportMenu(s));
     }
     items.add(Toolbar.button(Symbol.CODE, "Open in console", () -> openInConsole(s)));
@@ -2149,7 +2178,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    * key as the panel shows it, and given up once it shows another cell or closes.
    */
   private DocumentPresentation.GridView gridView(State s, App<State> app, boolean ofDocuments) {
-    layout.of(columns.stream().map(Column::name).toList());
+    layout.of(s, this, names(columns));
     var shows = inPanel(s);
     // What was asked for a cell the panel no longer shows is given up.
     if (!shows.wanted() && whole != null) {
@@ -2509,16 +2538,17 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     var shown = new ArrayList<DataGrid.Column>();
     for (int c = 0; c < columns.size(); c++) {
       var col = column(c, ofDocuments, moments);
-      shown.add(
-          edited ? ResultEdits.editedColumn(this, col, c, free, false, moments, inserted) : col);
+      if (edited) {
+        col = ResultEdits.editedColumn(this, col, c, free, false, moments, inserted);
+      }
+      shown.add(related.column(s, col, c));
     }
     keysFailed &= menu.isOpen();
     var options = DataGrid.options()
         .select(selection)
-        .onResize((c, w) -> widths[c] = w)
-        .fitColumns(fit)
         .rowNumbers()
-        .columnLines(true)
+        .adaptiveHeaders()
+        .highlightCrosshair()
         .nullBadge(true)
         .copy(app.clipboard())
         .nullText(Cells.nullText(s.settings.copyNull()))
@@ -2533,14 +2563,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .onRowsInView((from, to) -> {});
     sorting(s, options);
     filtering(s, options, ofDocuments);
-    layout.apply(options);
-    // Only once the end is known: an estimate or a page past the end says nothing of it.
-    if (count == 0
-        && counted == Counted.EXACT
-        && !filter.where().isEmpty()
-        && fields != null
-        && opening == null
-        && failure == null) {
+    layout.apply(options, s, this);
+    if (noMatches(count)) {
       options.empty(noMatch(s, ofDocuments));
     }
     if (edited) {
@@ -2566,7 +2590,17 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       Predicate<Key> guard = k -> ResultEdits.rejectUnloadedKey(app, this, k);
       grid.onKeyFirst(guard);
     }
-    return grid;
+    return ofDocuments ? grid : related.around(s, grid);
+  }
+
+  // Only once the end is known. A page past the end or an estimate says nothing of it.
+  private boolean noMatches(int count) {
+    return count == 0
+        && counted == Counted.EXACT
+        && !filter.where().isEmpty()
+        && fields != null
+        && opening == null
+        && failure == null;
   }
 
   /** What the grid shows under its header where the applied filter keeps no row. */

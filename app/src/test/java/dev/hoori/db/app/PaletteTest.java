@@ -209,6 +209,57 @@ class PaletteTest {
   }
 
   @Test
+  void movingThroughPreviewsUsesOnlyColumnsAlreadyReadAndKeepsTheSearchFocused() throws Exception {
+    var app = connected();
+    c.run(app, TableTabTest.table("orders") + SETTLE);
+    var before = List.copyOf(c.servers.calls);
+    c.run(app, GO_TO + """
+        type "ord"
+        frame
+        frame
+        snap known
+        key ArrowDown
+        frame
+        snap unknown
+        size 480 400
+        frame
+        frame
+        snap narrow
+        key Escape
+        frame
+        """ + SETTLE);
+    String known = c.tree("known");
+    assertTrue(known.contains("#preview"), known);
+    assertTrue(known.substring(known.indexOf("#preview")).contains("customer_id"), known);
+    var unknown = c.tree("unknown");
+    assertTrue(unknown.contains("Open to load columns"), unknown);
+    assertTrue(focused(unknown).contains("role=textbox"));
+    assertFalse(c.tree("narrow").contains("#preview"));
+    assertEquals(before, c.servers.calls);
+  }
+
+  @Test
+  void savedDiagramPreviewShowsTheTargetWithoutOpeningAConnection() throws Exception {
+    var diagram = new Workspace.Diagram(
+        java.util.UUID.randomUUID(),
+        "Example",
+        SHOP.id(),
+        "shop",
+        "public",
+        "orders",
+        1,
+        java.util.Map.of(),
+        Workspace.Diagram.Mode.ALL,
+        java.util.Map.of());
+    var app = c.app(new Workspace(List.of(SHOP, diagram)));
+    c.run(app, START + GO_TO + "type \"Example\"\nframe\nframe\nsnap saved\n");
+    var saved = c.tree("saved");
+    assertTrue(saved.contains("shop.public.orders"), saved);
+    assertTrue(saved.contains("Depth 1"), saved);
+    assertTrue(c.servers.calls.isEmpty(), c.servers.calls.toString());
+  }
+
+  @Test
   void atOrdFindsOrdersFirstAndEnterOpensItsTab() throws Exception {
     var app = connected();
     c.run(
@@ -854,6 +905,7 @@ class PaletteTest {
         START + GO_TO + "type \"quick\"\nframe\nsnap quick\nkey Enter\n" + SHOWN + SETTLE
             + "snap openedQuick\n");
     var quickTree = c.tree("quick");
+    assertTrue(quickTree.contains("SELECT 2;"), quickTree);
     assertEquals("Quick check", options(quickTree).getFirst(), quickTree);
     assertTrue(option(quickTree, "Quick check").contains("\"Workspace\""), quickTree);
     assertEquals("Quick check", tabs(c.tree("openedQuick")));

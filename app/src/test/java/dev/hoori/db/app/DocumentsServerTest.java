@@ -171,8 +171,8 @@ class DocumentsServerTest {
     hoori();
     c.run(app, table("orders") + SETTLE + "snap orders\n");
     var tree = c.tree("orders");
-    assertTrue(line(tree, "#column-0").contains("label=\"_id\""), tree);
-    assertTrue(line(tree, "#column-2").contains("label=\"total\""), tree);
+    assertTrue(line(tree, "#column-0").contains("label=\"_id int\""), tree);
+    assertTrue(line(tree, "#column-2").contains("label=\"total decimal\""), tree);
     assertTrue(cell(tree, 0, 0).contains("\"1\""), tree);
     assertTrue(cell(tree, 0, 2).contains("\"1.5\""), tree);
     assertTrue(TableTabTest.status(tree).contains("\"250 documents\""), tree);
@@ -386,11 +386,11 @@ class DocumentsServerTest {
         frame
         advance 1
         frame
-        press role=columnheader label="total"
+        press role=columnheader label="total decimal"
         frame
         """ + SETTLE + """
             snap asc
-            press role=columnheader label="total"
+            press role=columnheader label="total decimal"
             frame
             """ + SETTLE + "snap desc\n");
     var asc = c.tree("asc");

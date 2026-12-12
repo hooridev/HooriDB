@@ -12,6 +12,7 @@ import com.rethinkj.ui.Len;
 import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.kit.Badge;
+import com.rethinkj.ui.kit.BarChart;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
@@ -24,6 +25,8 @@ import com.rethinkj.ui.kit.Kbd;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
+import com.rethinkj.ui.kit.Select;
+import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Tabs;
 import com.rethinkj.ui.kit.Theme;
@@ -31,6 +34,7 @@ import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.data.Export;
 import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.PlanSummary;
 import dev.hoori.db.core.document.Values;
@@ -53,6 +57,7 @@ final class ResultsArea {
   private static final long COPY_LIMIT = 100_000;
 
   private final ConsoleTab tab;
+  private boolean compactFooter;
   private Cells.Moments momentsShown; // as the results' grids last showed moments
   private final DataGrid.Selection logSelection = new DataGrid.Selection(DataGrid.Mode.CELLS);
   // The whole document value last read for the value panel, reused across frames while on the same
@@ -60,6 +65,224 @@ final class ResultsArea {
   private Document wholeDocument;
   private Field wholeField;
   private Object wholeValue;
+
+  /**
+   * A chart of a result's visible rows. Each result owns its choices, even when pinned. Only the
+   * grid requests rows. The chart keeps field indexes and translates them at the grid boundary.
+   */
+  static final class Chart {
+    private static final int ROW_NUMBER = -1;
+    private static final int MAX_BARS = 12;
+    private final Menu.State labels = new Menu.State();
+    private final Menu.State measures = new Menu.State();
+    private int label = ROW_NUMBER;
+    private int measure = -1;
+    private boolean open;
+    private boolean narrow;
+    private boolean shortPanel;
+    private Split.Position split;
+
+    boolean open() {
+      return open;
+    }
+
+    private static boolean numeric(Kind kind) {
+      return kind == Kind.INTEGER || kind == Kind.DECIMAL;
+    }
+
+    private static boolean hasMeasure(ConsoleTab.Output o) {
+      for (int i = 0; i < o.layout.shownCount(); i++) {
+        if (numeric(o.fields.get(o.layout.column(i)).kind())) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    El toggle(ConsoleTab.Output o, ValuePanel value) {
+      if (!hasMeasure(o)) {
+        return null;
+      }
+      return Button.toggleIcon(Symbol.ARROW_TRENDING, "Chart", open, on -> {
+            open = on;
+            if (on) {
+              value.open = false;
+            }
+          })
+          .key("chart-toggle");
+    }
+
+    El around(ConsoleTab.Output o, ValuePanel value, El grid, Cells.Moments moments) {
+      if (!open || value.open || o.rows.isEmpty()) {
+        open = false;
+        return grid;
+      }
+      var columns = o.layout.key();
+      var numbers =
+          columns.stream().filter(c -> numeric(o.fields.get(c).kind())).toList();
+      if (numbers.isEmpty()) {
+        open = false;
+        return grid;
+      }
+      choose(o, columns, numbers);
+      float unit = Theme.CURRENT.get().size().control();
+      var panel = panel(o, columns, numbers, moments);
+      var first = Split.Position.second(16 * unit);
+      var position = split == null ? first : split;
+      El view = narrow
+          ? panel
+          : Split.split(
+              Split.Direction.ROW,
+              position,
+              first,
+              p -> split = p,
+              grid,
+              8 * unit,
+              panel,
+              10 * unit);
+      return col()
+          .grow(1)
+          .minSize(0, 0)
+          .onResize((w, _) -> narrow = w < 20 * unit)
+          .child(view.grow(1));
+    }
+
+    private void choose(ConsoleTab.Output o, List<Integer> columns, List<Integer> numbers) {
+      if (!numbers.contains(measure)) {
+        int current = o.layout.column(o.selection.column());
+        measure = numbers.contains(current) ? current : numbers.getLast();
+        label = columns.stream()
+            .filter(c -> !numeric(o.fields.get(c).kind()))
+            .findFirst()
+            .orElse(ROW_NUMBER);
+      }
+      if (o.layout.place(label) < 0) {
+        label = ROW_NUMBER;
+      }
+    }
+
+    private El panel(
+        ConsoleTab.Output o, List<Integer> columns, List<Integer> numbers, Cells.Moments moments) {
+      Theme t = Theme.CURRENT.get();
+      // Two projected columns can have the same alias. Their labels must still be distinguishable.
+      var counts = new java.util.HashMap<String, Integer>();
+      counts.put("Row number", 1);
+      columns.forEach(c -> counts.merge(name(o, c), 1, Integer::sum));
+      Function<Integer, String> title = c -> {
+        String text = name(o, c);
+        if (c != ROW_NUMBER && (text.isBlank() || counts.get(text) > 1)) {
+          return text + " (#" + (c + 1) + ")";
+        }
+        return text;
+      };
+      var choices = new ArrayList<>(columns);
+      choices.addFirst(ROW_NUMBER);
+      var header = row()
+          .gap(t.space().s())
+          .align(Style.Align.CENTER)
+          .shrink(0)
+          .child(Select.select(numbers, measure, title, measures, c -> measure = c)
+              .key("chart-measure")
+              .label("Chart value")
+              .grow(1)
+              .basis(0)
+              .minSize(0, 0))
+          .child(Label.label(Label.Variant.MUTED, "by"))
+          .child(Select.select(choices, label, title, labels, c -> label = c)
+              .key("chart-label")
+              .label("Chart labels")
+              .grow(1)
+              .basis(0)
+              .minSize(0, 0))
+          .child(Button.close(() -> open = false).key("chart-close"));
+      var panel = col()
+          .key("result-chart")
+          .onKey(k -> {
+            if (k.modifiers() == 0 && k.name().equals("Escape")) {
+              open = false;
+              return true;
+            }
+            return false;
+          })
+          .padding(t.space().m())
+          .gap(t.space().s())
+          .minSize(0, 0)
+          .clip()
+          .child(header);
+      if (o.selection.isEditing() || o.edits.barShown(o)) {
+        return panel.child(Label.label(
+                Label.Variant.MUTED,
+                "Finish editing and commit or discard changes to see the chart.")
+            .wrapText());
+      }
+      float minimum = 8 * t.size().control();
+      var chart = plot(panel, o, moments);
+      var box = col().minSize(0, 0).onResize((_, h) -> shortPanel = h < minimum);
+      return shortPanel ? box.scroll().child(chart.h(minimum)) : box.child(chart.grow(1));
+    }
+
+    private static String name(ConsoleTab.Output o, int column) {
+      return column == ROW_NUMBER ? "Row number" : o.fields.get(column).name();
+    }
+
+    private El plot(El panel, ConsoleTab.Output o, Cells.Moments moments) {
+      int first = Math.clamp(o.selection.firstRowInView(), 0, o.rows.size() - 1);
+      int last = o.selection.lastRowInView();
+      if (last < first) {
+        last = first + MAX_BARS - 1;
+      }
+      last = Math.min(last, o.rows.size() - 1);
+      int current = o.selection.row();
+      int limit = narrow ? 9 : MAX_BARS;
+      if (current >= first && current <= last) {
+        first = Math.max(first, current - limit + 1);
+      }
+      last = Math.min(last, first + limit - 1);
+      var names = new ArrayList<String>();
+      var values = new ArrayList<Double>();
+      for (int i = first; i <= last; i++) {
+        var row = o.rows.get(i);
+        names.add(
+            label == ROW_NUMBER ? Integer.toString(i + 1) : category(row.get(label), moments));
+        values.add(row.get(measure) instanceof Number n ? n.doubleValue() : null);
+      }
+      int start = first;
+      int place = o.layout.place(measure);
+      var selected =
+          o.selection.column() == place ? new BarChart.Selection(current - start, 0) : null;
+      var options = BarChart.options()
+          .select(selected, picked -> o.selection.select(start + picked.category(), place));
+      if (names.stream().anyMatch(text -> text.length() > 4)) {
+        options.horizontal();
+      }
+      var series = new BarChart.Series(name(o, measure), values);
+      El bars = BarChart.barChart(names, List.of(series), options)
+          .key("chart-bars")
+          .label(series.name())
+          .grow(1)
+          .basis(0);
+      String caption =
+          "Rows " + (first + 1) + "–" + (last + 1) + " of " + o.rows.size() + " loaded";
+      if (current >= first && current <= last) {
+        Object exact = o.rows.get(current).get(measure);
+        caption += "   ·   " + names.get(current - first) + "   "
+            + (exact == null ? "NULL" : Cells.cell(exact, moments));
+      }
+      return panel
+          .child(bars)
+          .child(Tooltip.whenShortened(
+              Label.label(Label.Variant.SMALL, caption).key("chart-range").ellipsis(), caption));
+    }
+
+    private static String category(Object value, Cells.Moments moments) {
+      String text = Cells.cell(value, moments);
+      if (text == null) {
+        return "NULL";
+      }
+      text = text.replace('\n', ' ').replace('\r', ' ');
+      return text.length() <= 64 ? text : text.substring(0, 63) + "…";
+    }
+  }
 
   ResultsArea(ConsoleTab tab) {
     this.tab = tab;
@@ -254,7 +477,7 @@ final class ResultsArea {
               .key("stop-reading"));
     }
     if (!ofDocuments && o.plan == null && !o.rows.isEmpty()) {
-      actions.child(exportMenu(s, app, o));
+      actions.child(exportMenu(s, app, o)).child(o.chart.toggle(o, tab.value));
     }
     for (El e : presented.footer()) {
       // No Columns button: too wide for a narrow result, whose headers' menu opens the same chooser
@@ -282,7 +505,18 @@ final class ResultsArea {
     if (edited != null) {
       ResultEdits.addBar(content, edited);
     }
-    return content.child(Card.footer(status, footer.toArray(El[]::new)));
+    return content.child(resultFooter(status, footer));
+  }
+
+  /** Leave room for both status texts even beside Stop reading, Chart, Export, Value and Pin. */
+  private El resultFooter(El status, List<El> parts) {
+    Theme t = Theme.CURRENT.get();
+    var bar = Card.footer(status, parts.toArray(El[]::new))
+        .onResize((w, _) -> compactFooter = w < 18 * t.size().control());
+    if (compactFooter) {
+      bar.padding(0, t.space().s()).gap(t.space().xs());
+    }
+    return bar;
   }
 
   /** Above the reply of an explain: its plan in a line, and a mark where it reads every document. */
@@ -356,13 +590,15 @@ final class ResultsArea {
 
   /** A count: the number of rows, or documents, the statement changed. */
   private El changed(State s, ConsoleTab.Output o, El pin) {
+    boolean open =
+        !o.pinned && tab.transaction == Transaction.OPEN && !tab.empty && tab.doubt == null;
     return col()
         .grow(1)
         .minSize(0, 0)
         .child(EmptyState.emptyState(
-                Symbol.CHECKMARK_CIRCLE,
+                open ? Symbol.LOCK_OPEN : Symbol.CHECKMARK_CIRCLE,
                 ConsoleTab.rows(o.count, tab.documents(s)) + ConsoleTab.CHANGED,
-                null,
+                open ? "Transaction open in this console. Commit or roll back to finish." : null,
                 null)
             .key("changed"))
         .child(Card.footer(
@@ -569,7 +805,8 @@ final class ResultsArea {
         .onResize((c, w) -> o.widths[c] = w)
         .fitColumns(o.fit)
         .rowNumbers()
-        .columnLines(true)
+        .adaptiveHeaders()
+        .highlightCrosshair()
         .nullBadge(true)
         .copy(app.clipboard())
         .find(app, o.find)
@@ -578,6 +815,10 @@ final class ResultsArea {
         // clear of a selection (rethinkj/ui#511).
         .copyLimit(editable == null ? 0 : 100_000, copy -> copy(app, o, copy, moments, nullText))
         .loading(row -> row < o.rows.size(), (_, last) -> tab.want(s, o, last));
+    if (o.chart.open()) {
+      // Keep the chart in step with the rows the grid already shows, even on a wheel scroll.
+      options.onRowsInView((_, _) -> {});
+    }
     o.layout.apply(options);
     int count;
     if (editable != null && changes != null) {
@@ -605,7 +846,7 @@ final class ResultsArea {
           ResultEdits.rejectUnloadedKey(app, o, k) || copiesOneWhole(app, o, k, moments, nullText);
       grid.onKeyFirst(guard);
     }
-    return grid;
+    return o.chart.around(o, tab.value, grid, moments);
   }
 
   /**

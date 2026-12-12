@@ -509,7 +509,7 @@ class ConnectionsTest {
         snap end
         """);
     String typed = tree("typed");
-    assertTrue(line(typed, "label=\"Save\"").endsWith("56x24"), "Save can go: " + typed);
+    assertFalse(line(typed, "label=\"Save\"").contains("disabled"), "Save can go: " + typed);
     // It fits, also with the checkbox at its end: no scrollbar.
     assertFalse(line(typed, "#dialog-content").contains("thumb-y"), typed);
     assertFalse(typed.contains("role=heading \"Server\""), "no headings: " + typed);

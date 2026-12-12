@@ -396,6 +396,48 @@ class DocsShotsTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"dark", "light"})
+  void relatedRow(String look) throws Exception {
+    servers.serve(
+        PROD,
+        Provider.POSTGRESQL,
+        "17.2",
+        SHOP_OUTLINE.replace("customer_id: integer", "customer_id: integer > customers.id"));
+    long id = (long) order(4).get(1);
+    servers.values(
+        PROD + "/shop.public.customers WHERE \"id\" = " + id,
+        List.of(customer(Math.toIntExact(id - 1001))));
+    var app = app(look);
+    shot(
+        app,
+        START + SHOP_TREE + table("orders") + SETTLE + "press #cell-4-1\nkey Q control\n" + SHOWN
+            + SETTLE,
+        "related-row",
+        look);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void reviewEdits(String look) throws Exception {
+    var app = app(look);
+    shot(
+        app,
+        START + SHOP_TREE + table("orders") + SETTLE + """
+            press #cell-4-2
+            type "delivered"
+            key Enter
+            frame
+            press #cell-7-2
+            type "cancelled"
+            key Enter
+            frame
+            press #commit-changes
+            """ + SHOWN + SETTLE,
+        "review-edits",
+        look);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
   void valuePanel(String look) throws Exception {
     var app = app(look);
     shot(
@@ -411,6 +453,18 @@ class DocsShotsTest {
     var app = app(look);
     c.run(app, START + SHOP_TREE + menu("shop-prod", "New console") + SETTLE);
     return app;
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"dark", "light"})
+  void resultChart(String look) throws Exception {
+    var app = withConsole(look);
+    shot(
+        app,
+        type(REVENUE) + RUN
+            + "press #chart-toggle\nframe\nframe\nadvance 1\nframe\npress #bar-2-0\nframe\n",
+        "result-chart",
+        look);
   }
 
   @ParameterizedTest
