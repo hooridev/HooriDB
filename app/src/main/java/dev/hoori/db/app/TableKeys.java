@@ -94,6 +94,12 @@ final class TableKeys {
     return added.size();
   }
 
+  long size(Page page) {
+    if (page == Page.COLUMNS) return columns.stream().filter(d -> !d.dropped).count();
+    return existing.stream().filter(k -> k.page() == page).count()
+        + added.stream().filter(k -> k.page == page).count();
+  }
+
   List<TableKey> edits() {
     return added.stream().map(Key::edit).toList();
   }
