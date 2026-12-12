@@ -47,7 +47,7 @@ public sealed interface Outcome {
       case QueryException q -> q.failure() == QueryException.Failure.CANCELLED;
       case CatalogException c -> c.failure() == CatalogException.Failure.CANCELLED;
       case DocumentException d -> d.kind() == DocumentException.Kind.CANCELLED;
-      case InterruptedException i -> true;
+      case InterruptedException _ -> true;
       default -> false;
     };
     if (cancelled) {

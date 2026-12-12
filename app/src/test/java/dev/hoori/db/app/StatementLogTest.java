@@ -107,15 +107,35 @@ class StatementLogTest {
   @Test
   void theViewMenuAndThePaletteOpenItToo() throws Exception {
     var app = shop();
-    c.run(
-        app,
-        "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"View\"\nframe\nadvance 0.3\nframe\n"
-            + "press role=menuitem label=\"Statement log\"\nframe\nadvance 1\nframe\nsnap menu\n");
+    c.run(app, """
+        press #main-menu
+        frame
+        advance 1
+        frame
+        press role=menuitem label="View"
+        frame
+        advance 0.3
+        frame
+        press role=menuitem label="Statement log"
+        frame
+        advance 1
+        frame
+        snap menu
+        """);
     assertTrue(c.tree("menu").contains("#statement-log "), c.tree("menu"));
-    c.run(
-        app,
-        "key P control shift\nframe\nadvance 1\nframe\ntype \"Statement log\"\nframe\n"
-            + "key Enter\nframe\nadvance 1\nframe\nsnap palette\n");
+    c.run(app, """
+        key P control shift
+        frame
+        advance 1
+        frame
+        type "Statement log"
+        frame
+        key Enter
+        frame
+        advance 1
+        frame
+        snap palette
+        """);
     assertFalse(c.tree("palette").contains("#statement-log "), c.tree("palette"));
   }
 
@@ -214,10 +234,15 @@ class StatementLogTest {
     assertTrue(search.contains("\"" + COUNT + "\""), search);
     assertFalse(search.contains("\"" + MISSING + "\""), search);
 
-    c.run(
-        app,
-        "press #statement-log-search\nkey A control\ntype \"nothing like it\"\nframe\n"
-            + "advance 1\nframe\nsnap none\n");
+    c.run(app, """
+        press #statement-log-search
+        key A control
+        type "nothing like it"
+        frame
+        advance 1
+        frame
+        snap none
+        """);
     assertTrue(c.tree("none").contains("\"No entry matches\""), c.tree("none"));
     assertTrue(c.tree("none").contains("role=columnheader label=\"Statement\""), c.tree("none"));
     // The empty view under the grid's header scrolls where the panel is short.
@@ -279,9 +304,11 @@ class StatementLogTest {
         frame
         snap berlin
         """);
+    assertTrue(panel(c.tree("berlin")).contains("\"11:30:00.000\""), c.tree("berlin"));
     assertTrue(line(c.tree("berlin"), "#count").contains("\"1 of 1\""), c.tree("berlin"));
     app.post(() -> app.state().choose(Settings.DEFAULT.withTimeZone(ZoneId.of("UTC"))));
     c.run(app, "await\nframe\nframe\nsnap utc\n");
+    assertTrue(panel(c.tree("utc")).contains("\"10:30:00.000\""), c.tree("utc"));
     assertTrue(line(c.tree("utc"), "#count").contains("\"No results\""), c.tree("utc"));
   }
 
@@ -490,29 +517,5 @@ class StatementLogTest {
     assertTrue(log.contains("\"Monitor\""), log);
     assertTrue(log.contains("\"end " + PG + " 102\""), log);
     assertFalse(log.contains("\"Tree\""), log);
-  }
-
-  /** Changing the time zone setting updates the times shown in the statement log. */
-  @Test
-  void timeZoneSettingUpdatesStatementLogTimes() throws Exception {
-    var app = c.app(SHOP);
-    c.run(app, START);
-    app.state()
-        .statements
-        .add(new Logged(
-            SHOP.id(),
-            new Sent(
-                Instant.parse("2026-01-15T10:30:00Z"),
-                Purpose.STATEMENT,
-                "shop",
-                COUNT,
-                Duration.ofMillis(4),
-                Outcome.rows(1))));
-    c.run(app, SETTLE + TOGGLE + "snap berlin\n");
-    assertTrue(panel(c.tree("berlin")).contains("\"11:30:00.000\""), panel(c.tree("berlin")));
-
-    app.post(() -> app.state().choose(Settings.DEFAULT.withTimeZone(ZoneId.of("UTC"))));
-    c.run(app, "await\nframe\nsnap utc\n");
-    assertTrue(panel(c.tree("utc")).contains("\"10:30:00.000\""), panel(c.tree("utc")));
   }
 }

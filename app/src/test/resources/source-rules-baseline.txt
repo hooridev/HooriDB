@@ -5,13 +5,6 @@ S1117 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.startBound b
 S1117 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.start value
 S1117 app/src/main/java/dev/hoori/db/app/RoutineTab.java#RoutineTab.failed said
 S1117 app/src/main/java/dev/hoori/db/app/SqlAssist.java#SqlAssist.Described.of entry
-S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.add app
-S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.next app
-S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.start loaded
-S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.start store
-S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.take since
-S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.turn store
-S1117 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.write store
 S1117 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.changesKey value
 S1168 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.columns
 S1168 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.routines
@@ -64,7 +57,6 @@ S2925 app/src/test/java/dev/hoori/db/app/ConsoleOpenReadServerTest.java#ConsoleO
 S2925 app/src/test/java/dev/hoori/db/app/DriversTest.java#DriversTest.aDeleteWaitsForAConnectionThatCloses
 S2925 app/src/test/java/dev/hoori/db/app/TestConnectionTest.java#TestConnectionTest.assertNothingIn
 S3358 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.explain
-S3358 app/src/main/java/dev/hoori/db/app/LogPanel.java#LogPanel.view
 S3358 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.send
 S3358 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.pendingCount
 S3776 app/src/main/java/dev/hoori/db/app/AgentWrites.java#AgentWrites.rollBackAndClose
@@ -280,7 +272,6 @@ S7467 app/src/main/java/dev/hoori/db/app/ResultsArea.java#ResultsArea.tabs
 S7467 app/src/main/java/dev/hoori/db/app/RoutineTab.java#RoutineTab.saved
 S7467 app/src/main/java/dev/hoori/db/app/State.java#State.palette
 S7467 app/src/main/java/dev/hoori/db/app/State.java#State.readForPalette
-S7467 app/src/main/java/dev/hoori/db/app/StatementLog.java#StatementLog.next
 S7467 app/src/main/java/dev/hoori/db/app/Sync.java#Sync.apply
 S7467 app/src/main/java/dev/hoori/db/app/Sync.java#Sync.apply
 S7467 app/src/main/java/dev/hoori/db/app/Sync.java#Sync.apply

@@ -70,8 +70,8 @@ final class LogPanel {
   LogFilter filter = LogFilter.ALL;
   private final Button.Confirm clearConfirm = new Button.Confirm();
   private final Menu.State connections = new Menu.State();
-  private final Menu.State parts = new Menu.State();
-  private final Menu.State endings = new Menu.State();
+  private final Menu.State partMenu = new Menu.State();
+  private final Menu.State outcomeMenu = new Menu.State();
   private CodeEditor.State editor = new CodeEditor.State().readOnly(true);
   private Logged chosen; // the entry whose statement shows, or null
   // The entries shown, and the changes of the log and the filter they were found from.
@@ -148,6 +148,13 @@ final class LogPanel {
         .expanded(open());
   }
 
+  private String countLabel(int visible, int total) {
+    if (filter.narrows()) {
+      return visible + " of " + total;
+    }
+    return total == 1 ? "1 entry" : total + " entries";
+  }
+
   private El view(State s) {
     Theme t = Theme.CURRENT.get();
     var log = s.statements;
@@ -155,9 +162,7 @@ final class LogPanel {
     var entries = shown(s, log);
     El top = Card.toolbar(
         TITLE,
-        filter.narrows()
-            ? entries.size() + " of " + all.size()
-            : all.size() == 1 ? "1 entry" : all.size() + " entries",
+        countLabel(entries.size(), all.size()),
         Tooltip.tooltip(
             Button.icon(
                     Button.Variant.GHOST,
@@ -296,14 +301,14 @@ final class LogPanel {
         .child(Select.select(
                 partNames,
                 filter.part() == null ? 0 : PARTS.indexOf(filter.part()) + 1,
-                parts,
+                partMenu,
                 i -> filter = filter.withPart(i == 0 ? null : PARTS.get(i - 1)))
             .label("Part")
             .w(5 * unit))
         .child(Select.select(
                 endingNames,
                 filter.ended() == null ? 0 : ENDINGS.indexOf(filter.ended()) + 1,
-                endings,
+                outcomeMenu,
                 i -> filter = filter.withEnded(i == 0 ? null : ENDINGS.get(i - 1)))
             .label("Outcome")
             .w(5 * unit))
@@ -513,11 +518,12 @@ final class LogPanel {
   /** How it ended, as a console's Messages says it. */
   static String outcome(Outcome outcome) {
     return switch (outcome) {
-      case Outcome.Rows r -> ConsoleTab.rows(r.count()) + (r.more() ? " so far" : "");
-      case Outcome.Changed c -> ConsoleTab.rows(c.count()) + " changed";
-      case Outcome.Done d -> "Done";
-      case Outcome.Failed f -> f.message();
-      case Outcome.Cancelled c -> "Cancelled";
+      case Outcome.Rows(long count, boolean more) ->
+        ConsoleTab.rows(count) + (more ? " so far" : "");
+      case Outcome.Changed(long count) -> ConsoleTab.rows(count) + " changed";
+      case Outcome.Done() -> "Done";
+      case Outcome.Failed(String message) -> message;
+      case Outcome.Cancelled() -> "Cancelled";
     };
   }
 }

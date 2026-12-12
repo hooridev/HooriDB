@@ -69,7 +69,6 @@ import dev.hoori.db.core.transfer.Target;
 import dev.hoori.db.core.types.CollectionSample;
 import dev.hoori.db.core.types.TableType;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
@@ -153,34 +152,34 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
         if (wiped) {
           return;
         }
-        checked = checked(sent, database, password);
+        checked = checked(sent, database);
       }
       log.add(new Logged(connection, checked));
+    }
+
+    // The entry as it is logged: on the database it was sent to, and without what holds the
+    // password, in its text, its database or its failure's message; a file's statement cut short
+    // once the whole of it was looked at for the password.
+    private Sent checked(Sent sent, String database) {
+      var on = sent.database() != null ? sent.database() : database;
+      if (on != null && Probe.contains(on, password)) {
+        on = null;
+      }
+      var text = Probe.contains(sent.text(), password) ? WITHHELD : sent.text();
+      if (sent.purpose() == Purpose.FILE) {
+        text = shortened(text);
+      }
+      var outcome = sent.outcome() instanceof Outcome.Failed(String message)
+              && Probe.contains(message, password)
+          ? new Outcome.Failed(ConnectionException.WITHHELD)
+          : sent.outcome();
+      return new Sent(sent.at(), sent.purpose(), on, text, sent.took(), outcome);
     }
 
     synchronized void wipe() {
       wiped = true;
       Arrays.fill(password, '\0');
     }
-  }
-
-  // The entry as it is logged: on the database it was sent to, and without what holds the
-  // password, in its text, its database or its failure's message; a file's statement cut short
-  // once the whole of it was looked at for the password.
-  private static Sent checked(Sent sent, String database, char[] password) {
-    var on = sent.database() != null ? sent.database() : database;
-    if (on != null && Probe.contains(on, password)) {
-      on = null;
-    }
-    var text = Probe.contains(sent.text(), password) ? WITHHELD : sent.text();
-    if (sent.purpose() == Purpose.FILE) {
-      text = shortened(text);
-    }
-    var outcome =
-        sent.outcome() instanceof Outcome.Failed f && Probe.contains(f.message(), password)
-            ? new Outcome.Failed(ConnectionException.WITHHELD)
-            : sent.outcome();
-    return new Sent(sent.at(), sent.purpose(), on, text, sent.took(), outcome);
   }
 
   // The first SHOWN chars of the text, as Texts.start cuts it, and its length.
@@ -393,10 +392,13 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
     private <T> T withFiles(String database, FileCall<T> call) throws QueryException, IOException {
       try {
         return recorded(database, call::call);
-      } catch (QueryException | IOException | RuntimeException e) {
-        throw e;
-      } catch (Exception e) {
-        throw new IllegalStateException(e); // none other is thrown
+      } catch (Exception failure) {
+        switch (failure) {
+          case QueryException query -> throw query;
+          case IOException io -> throw io;
+          case RuntimeException runtime -> throw runtime;
+          default -> throw new IllegalStateException(failure);
+        }
       }
     }
 
@@ -573,10 +575,14 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
         throws QueryException, CatalogException, InterruptedException {
       try {
         return recorded(database, call);
-      } catch (QueryException | CatalogException | InterruptedException | RuntimeException e) {
-        throw e;
-      } catch (Exception e) {
-        throw new IllegalStateException("A copy's session failed as none of its calls fail", e);
+      } catch (Exception failure) {
+        switch (failure) {
+          case QueryException query -> throw query;
+          case CatalogException catalog -> throw catalog;
+          case InterruptedException interrupted -> throw interrupted;
+          case RuntimeException runtime -> throw runtime;
+          default -> throw new IllegalStateException("Unexpected copy failure", failure);
+        }
       }
     }
 
@@ -805,17 +811,7 @@ record Recorded(Servers servers, StatementLog log) implements Servers {
         @Override
         public Dump.Written write(Dump.Choice choice, Path file, Dump.Progress progress)
             throws QueryException, IOException {
-          try {
-            return recorded(choice.database().name(), () -> {
-              try {
-                return exporter.write(choice, file, progress);
-              } catch (IOException e) {
-                throw new UncheckedIOException(e); // one kind of failure through the journal
-              }
-            });
-          } catch (UncheckedIOException e) {
-            throw e.getCause();
-          }
+          return withFiles(choice.database().name(), () -> exporter.write(choice, file, progress));
         }
       };
     }

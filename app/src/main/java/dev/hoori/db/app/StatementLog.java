@@ -93,9 +93,9 @@ final class StatementLog {
     if (!on || entry.sent().at().isBefore(since) || !arriving.offer(entry)) {
       return;
     }
-    var app = this.app;
-    if (app != null && posted.compareAndSet(false, true)) {
-      app.post(this::take);
+    var ui = app;
+    if (ui != null && posted.compareAndSet(false, true)) {
+      ui.post(this::take);
     }
   }
 
@@ -103,28 +103,20 @@ final class StatementLog {
   void start(App<?> app, Runnable settled) {
     this.app = app;
     this.settled = settled;
-    var store = this.store;
     app.background(
         "read the statement log",
-        () -> {
-          boolean enabled = store.enabled();
-          try {
-            return new Loaded(enabled, store.recent(KEPT), null);
-          } catch (IOException e) {
-            return new Loaded(enabled, List.of(), e.getMessage());
-          }
-        },
-        loaded -> {
-          if (!chosen && !loaded.enabled()) {
+        this::load,
+        snapshot -> {
+          if (!chosen && !snapshot.enabled()) {
             // Off since the last time: what came before the setting was read is not logged.
             suspend();
           }
           if (!cleared) {
-            entries.addAll(0, loaded.recent());
-            trim();
+            entries.addAll(0, snapshot.recent());
+            keepNewest(entries, KEPT);
           }
-          if (loaded.problem() != null) {
-            problem = loaded.problem();
+          if (snapshot.problem() != null) {
+            problem = snapshot.problem();
           }
           changes++;
           read();
@@ -142,12 +134,25 @@ final class StatementLog {
     next(); // what was asked before
   }
 
+  private Loaded load() throws IOException {
+    boolean enabled = store.enabled();
+    try {
+      return new Loaded(enabled, store.recent(KEPT), null);
+    } catch (IOException e) {
+      return new Loaded(enabled, List.of(), e.getMessage());
+    }
+  }
+
   // Off before the setting was read: what came meanwhile is not logged.
   private void suspend() {
     on = false;
-    arriving.clear();
     entries.clear();
-    unsaved = new ArrayList<>();
+    discardPending();
+  }
+
+  private void discardPending() {
+    arriving.clear();
+    unsaved.clear();
     dropped++;
   }
 
@@ -192,22 +197,17 @@ final class StatementLog {
     chosen = true;
     if (!on) {
       // What waits goes, also for the file; a batch the file is given already is written.
-      arriving.clear();
-      unsaved = new ArrayList<>();
-      dropped++;
+      discardPending();
     }
     changes++;
-    var store = this.store;
     call("keep whether the statement log is on", () -> store.enable(on), null);
   }
 
   /** Empties the log, here and on the disk. */
   void clear() {
     cleared |= !loaded;
-    arriving.clear();
     entries.clear();
-    unsaved = new ArrayList<>();
-    dropped++;
+    discardPending();
     problem = null;
     changes++;
     call("clear the statement log", store::clear, null);
@@ -218,9 +218,9 @@ final class StatementLog {
     posted.set(false);
     var batch = new ArrayList<Logged>();
     arriving.drainTo(batch);
-    var since = this.since;
+    var cutoff = since;
     // Off, or of a statement sent before it was last turned on: in the queue as it was turned off.
-    batch.removeIf(e -> !on || e.sent().at().isBefore(since));
+    batch.removeIf(e -> !on || e.sent().at().isBefore(cutoff));
     if (batch.isEmpty()) {
       return;
     }
@@ -233,18 +233,16 @@ final class StatementLog {
       }
       entries.add(at, entry);
     }
-    trim();
+    keepNewest(entries, KEPT);
     unsaved.addAll(batch);
-    if (unsaved.size() > WAITING) {
-      unsaved.subList(0, unsaved.size() - WAITING).clear();
-    }
+    keepNewest(unsaved, WAITING);
     changes++;
     write();
   }
 
-  private void trim() {
-    if (entries.size() > KEPT) {
-      entries.subList(0, entries.size() - KEPT).clear();
+  private static void keepNewest(List<Logged> list, int limit) {
+    if (list.size() > limit) {
+      list.subList(0, list.size() - limit).clear();
     }
   }
 
@@ -255,7 +253,6 @@ final class StatementLog {
     }
     var batch = List.copyOf(unsaved);
     unsaved = new ArrayList<>();
-    var store = this.store;
     writing = true;
     call("write the statement log", () -> store.append(batch), batch);
   }
@@ -266,27 +263,10 @@ final class StatementLog {
     next();
   }
 
-  // A call has ended: the next one runs, and a batch that waited for a write is written. Of a
-  // batch that failed, what was not written waits for the next, unless it was dropped meanwhile:
-  // tried again as more comes, which may have come while it failed, not at once, so that a disk
-  // that keeps failing is not kept busy.
   private void ended(Call call, Exception error) {
     calling = null;
     if (call.batch() != null) {
-      writing = false;
-      boolean more = error == null || !unsaved.isEmpty();
-      if (error != null && call.dropped() == dropped) {
-        int written = error instanceof StatementLogStore.Unwritten u ? u.written() : 0;
-        var rest = new ArrayList<>(call.batch().subList(written, call.batch().size()));
-        rest.addAll(unsaved);
-        if (rest.size() > WAITING) {
-          rest.subList(0, rest.size() - WAITING).clear();
-        }
-        unsaved = rest;
-      }
-      if (more) {
-        write();
-      }
+      finishWrite(call, error);
     }
     next();
     if (calling == null && calls.isEmpty()) {
@@ -294,14 +274,29 @@ final class StatementLog {
     }
   }
 
+  // Retry only when more entries arrive. A failing disk must never drive a retry loop or
+  // block exit. Clearing or turning off the log invalidates any older failed batch.
+  private void finishWrite(Call call, Exception error) {
+    writing = false;
+    boolean more = !unsaved.isEmpty();
+    if (error != null && call.dropped() == dropped) {
+      int written = error instanceof StatementLogStore.Unwritten u ? u.written() : 0;
+      unsaved.addAll(0, call.batch().subList(written, call.batch().size()));
+      keepNewest(unsaved, WAITING);
+    }
+    if (more) {
+      write();
+    }
+  }
+
   private void next() {
-    var app = this.app;
-    if (calling != null || calls.isEmpty() || app == null) {
+    var ui = app;
+    if (calling != null || calls.isEmpty() || ui == null) {
       return;
     }
     var call = calls.poll();
     var before = this.beforeCall;
-    calling = app.background(
+    calling = ui.background(
         call.name(),
         () -> {
           if (before != null) {
@@ -310,7 +305,7 @@ final class StatementLog {
           call.step().run();
           return null;
         },
-        done -> ended(call, null),
+        _ -> ended(call, null),
         error -> {
           problem = error.getMessage();
           changes++;

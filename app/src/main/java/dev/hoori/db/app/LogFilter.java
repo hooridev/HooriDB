@@ -27,11 +27,9 @@ record LogFilter(UUID connection, Purpose part, Ended ended, String search) {
 
     static Ended of(Outcome outcome) {
       return switch (outcome) {
-        case Outcome.Failed f -> FAILED;
-        case Outcome.Cancelled c -> CANCELLED;
-        case Outcome.Rows r -> SUCCEEDED;
-        case Outcome.Changed c -> SUCCEEDED;
-        case Outcome.Done d -> SUCCEEDED;
+        case Outcome.Failed _ -> FAILED;
+        case Outcome.Cancelled() -> CANCELLED;
+        case Outcome.Rows _, Outcome.Changed _, Outcome.Done _ -> SUCCEEDED;
       };
     }
   }
