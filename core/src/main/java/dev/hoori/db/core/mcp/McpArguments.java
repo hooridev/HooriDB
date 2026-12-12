@@ -21,16 +21,12 @@ final class McpArguments {
       new Text("connection", true, "The connection id returned by list_connections.");
   static final Text LIST_OBJECTS_DATABASE =
       new Text(DATABASE, false, "Optional database name to inspect.");
-  static final Text LIST_OBJECTS_SCHEMA = new Text(
-      SCHEMA,
-      false,
-      "Optional schema name (for providers with schemas, e.g. PostgreSQL; omit on MariaDB, MySQL, and MongoDB).");
+  static final Text LIST_OBJECTS_SCHEMA =
+      new Text(SCHEMA, false, "Optional PostgreSQL schema. Omit for MariaDB, MySQL and MongoDB.");
   static final Text DESCRIBE_DATABASE =
       new Text(DATABASE, true, "The database containing the table, view, or collection.");
-  static final Text DESCRIBE_SCHEMA = new Text(
-      SCHEMA,
-      false,
-      "The schema containing the table or view (required on PostgreSQL; omit on MariaDB, MySQL, and MongoDB).");
+  static final Text DESCRIBE_SCHEMA =
+      new Text(SCHEMA, false, "Required on PostgreSQL. Omit for MariaDB, MySQL and MongoDB.");
   static final Text TABLE =
       new Text("table", true, "The table, view, or MongoDB collection name to describe.");
   static final Text QUERY_DATABASE = new Text(
@@ -50,7 +46,7 @@ final class McpArguments {
   static final Text EXECUTE_DATABASE = new Text(
       DATABASE,
       false,
-      "Optional database name. On SQL, pins the open transaction on its first statement; subsequent execute calls in the same transaction must omit it or match the pinned database.");
+      "Optional database. Within a SQL transaction, omit or repeat the first database.");
   static final Text EXECUTE_STATEMENT =
       new Text(STATEMENT, true, "A single SQL statement or MongoDB shell statement to run.");
   static final Count REQUEST = new Count(

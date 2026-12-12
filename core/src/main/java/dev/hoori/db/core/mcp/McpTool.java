@@ -24,43 +24,36 @@ import tools.jackson.databind.node.ObjectNode;
 enum McpTool {
   OPEN_SESSION(
       McpProtocol.TOOL_OPEN_SESSION,
-      "Opens a HooriDB agent session and returns an opaque session handle to pass to other"
-          + " tools. Sessions expire after 10 minutes with no call, and at most 4 sessions may"
-          + " be open at once.",
+      "Open a HooriDB agent session and pass the returned handle to subsequent tools. Up to four"
+          + " sessions can be open. After 10 idle minutes a session expires if no request is active and no"
+          + " SQL transaction is open or possibly open.",
       CLIENT),
   END_SESSION(
       McpProtocol.TOOL_END_SESSION,
-      "Ends an open HooriDB agent session, rolling back any open transactions (never"
-          + " committing) and closing its database sessions. A commit already running finishes,"
-          + " but its outcome is then reported only to the HooriDB user, as await_approval no"
-          + " longer finds the session: await a pending commit before ending the session.",
+      "End the session, withdraw waiting requests, roll back open SQL transactions and close"
+          + " database sessions. Await any running commit first. Otherwise it finishes in the background"
+          + " and only the user receives its outcome.",
       SESSION),
   LIST_CONNECTIONS(
       McpProtocol.TOOL_LIST_CONNECTIONS,
-      "Lists the database connections that the user has exposed to AI agents in HooriDB,"
-          + " returning each connection's id, name, provider, access level, and whether it is"
-          + " connected."),
+      "List the connections exposed to agents, including their IDs, names, providers, access levels"
+          + " and connection status. This call needs no session."),
   LIST_OBJECTS(
       McpProtocol.TOOL_LIST_OBJECTS,
-      "Lists database catalog objects one level at a time: omit database to list databases; pass"
-          + " database to list schemas (PostgreSQL), tables and views (MariaDB/MySQL), or"
-          + " collections and views (MongoDB); pass database and schema to list tables and views"
-          + " with their kind on PostgreSQL. The first request for a connection in a session asks"
-          + " the user in HooriDB to approve using it (connecting it if needed). At most one"
-          + " request per session may wait or run at a time; if still waiting after ~50 s,"
-          + " returns 'pending (request n)' so you can call await_approval.",
+      "Browse the catalog one level at a time. Omit database to list databases. Set database to"
+          + " list PostgreSQL schemas, MariaDB or MySQL tables and views, or MongoDB collections and"
+          + " views. Set both database and schema for PostgreSQL tables and views. Catalog access needs"
+          + " approval once per connection and session. Use await_approval if the call returns pending.",
       SESSION,
       CONNECTION,
       LIST_OBJECTS_DATABASE,
       LIST_OBJECTS_SCHEMA),
   DESCRIBE(
       McpProtocol.TOOL_DESCRIBE,
-      "Describes a SQL table or view (columns with type, nullable, primary key position; foreign"
-          + " keys; indexes) or a MongoDB collection or view (sampled fields from up to 100"
-          + " documents and indexes). The first request for a connection in a session asks the"
-          + " user in HooriDB to approve using it (connecting it if needed). At most one request"
-          + " per session may wait or run at a time; if still waiting after ~50 s, returns"
-          + " 'pending (request n)' so you can call await_approval.",
+      "Read columns, types, nullability, primary key positions, foreign keys and indexes for a SQL"
+          + " table or view. For MongoDB, read indexes and infer fields from up to 100 sample documents."
+          + " Catalog access needs approval once per connection and session. Use await_approval if the"
+          + " call returns pending.",
       SESSION,
       CONNECTION,
       DESCRIBE_DATABASE,
@@ -68,23 +61,16 @@ enum McpTool {
       TABLE),
   QUERY(
       McpProtocol.TOOL_QUERY,
-      "Runs a single read-only statement on a read-only session of this agent session: on SQL,"
-          + " one plain-read statement (SELECT, SHOW, VALUES, TABLE, or WITH of them without"
-          + " INTO) inside a transaction rolled back when it ends (does not see uncommitted"
-          + " writes from execute; run SELECT through execute to inspect uncommitted changes;"
-          + " USE, SET, transaction control, writes, and multiple statements are refused"
-          + " unsent); on MongoDB, one read-only shell statement without JavaScript (find,"
-          + " findOne, aggregate without $out or $merge, counts, distinct, show, or read"
-          + " runCommand; use, writes, and multiple statements are refused unsent). Every query"
-          + " asks the user in HooriDB for approval unless the user grants reads of this"
-          + " connection for the session or has it approve plain SELECTs. Returns columns, rows,"
-          + " rowCount, and truncated on SQL,"
-          + " or documents (as Relaxed Extended JSON), rowCount, and truncated on MongoDB"
-          + " (default 100 rows, max 1,000; cells cut at 1,000 chars; 256 KiB response limit;"
-          + " 60 s timeout; SQL exact numbers outside IEEE 754 double precision as strings,"
-          + " moments as ISO 8601, binary as hex). At most one request per session may wait or"
-          + " run at a time; if still waiting after ~50 s, returns 'pending (request n)' so you"
-          + " can call await_approval.",
+      "Run one read on a dedicated read-only session. SQL accepts plain SELECT, SHOW, VALUES, TABLE"
+          + " or a read-only WITH without INTO. The transaction is rolled back. Use execute to inspect"
+          + " uncommitted changes. MongoDB accepts one JavaScript-free read such as find, findOne,"
+          + " aggregate without $out or $merge, count, distinct, show or a supported read command. The"
+          + " user approves each query unless a session read grant applies or the connection automatically"
+          + " approves a plain SELECT. Results include rowCount and truncated, plus SQL columns and rows"
+          + " or MongoDB documents in Relaxed Extended JSON. The default is 100 rows, up to 1,000. Cells"
+          + " are limited to 1,000 characters, results to 256 KiB and statements to 60 seconds. SQL exact"
+          + " numbers outside double precision are strings, dates and times use ISO 8601 and binary is"
+          + " hex. Use await_approval if pending.",
       SESSION,
       CONNECTION,
       QUERY_DATABASE,
@@ -92,56 +78,40 @@ enum McpTool {
       MAX_ROWS),
   EXECUTE(
       McpProtocol.TOOL_EXECUTE,
-      "Runs a single statement on a Read and write connection. On SQL, runs inside a transaction"
-          + " HooriDB holds open (never auto-commit), pinned to the database of its first"
-          + " statement until commit or rollback, except that an implicit-commit statement run"
-          + " alone and a write to a table without transactions take effect once execute is"
-          + " approved (see below); a SELECT through execute sees this session's uncommitted"
-          + " writes (unlike query). Refused unsent on SQL: multiple statements, SQL USE,"
-          + " transaction control (BEGIN, COMMIT, ROLLBACK, SET autocommit, XA), statements that"
-          + " may end a transaction unseen (CALL, EXECUTE on MariaDB/MySQL), LOCK/UNLOCK TABLES,"
-          + " and implicit-commit statements (such as DDL on MariaDB/MySQL) while the transaction"
-          + " holds uncommitted statements (alone, an implicit-commit statement commits"
-          + " immediately). On MariaDB and MySQL, a table whose storage engine keeps no"
-          + " transactions (such as MyISAM) takes a write immediately and cannot be rolled back."
-          + " On MongoDB, runs one MongoDB shell statement without JavaScript (multiple"
-          + " statements and the shell's use are refused unsent); each approved execute takes"
-          + " effect immediately and cannot be rolled back (no shell sessions or transactions)."
-          + " Every execute call asks the user in HooriDB for approval. Returns affectedRows or"
-          + " bounded rows on SQL / Relaxed Extended JSON documents on MongoDB (100 rows, 1,000"
-          + " chars per cell, 256 KiB response, 60 s timeout) and, on SQL, transaction state. If"
-          + " still waiting after ~50 s, returns 'pending (request n)' for await_approval.",
+      "Ask the user to approve one statement on a Read and write connection. SQL runs in a"
+          + " transaction pinned to its first database. Use SELECT here to see uncommitted changes."
+          + " HooriDB handles transaction control. Multiple statements, USE, transaction control, LOCK or"
+          + " UNLOCK TABLES and statements that may hide a transaction end are refused. MySQL and MariaDB"
+          + " statements that commit implicitly can only run alone. They and writes to nontransactional"
+          + " tables take effect immediately. MongoDB executes one JavaScript-free shell statement without"
+          + " use, sessions or transactions. Its changes take effect immediately. Returns affectedRows or"
+          + " bounded SQL rows or MongoDB documents in Relaxed Extended JSON, plus transaction state for"
+          + " SQL. Results are limited to 100 rows, 1,000 characters per cell and 256 KiB, with a"
+          + " 60-second timeout. Use await_approval if pending.",
       SESSION,
       CONNECTION,
       EXECUTE_DATABASE,
       EXECUTE_STATEMENT),
   COMMIT(
       McpProtocol.TOOL_COMMIT,
-      "Asks the user in HooriDB to approve committing the open SQL transaction for the"
-          + " connection, listing every statement run in it (MongoDB has no transactions; each"
-          + " approved execute takes effect immediately). Withdraws any waiting approval request"
-          + " for that connection first. Before sending COMMIT, HooriDB checks the server's"
-          + " transaction status; an uncertain commit outcome is reported and never repeated"
-          + " automatically. If still waiting after ~50 s, returns 'pending (request n)' for"
-          + " await_approval.",
+      "Request approval of the full statement list for the open SQL transaction. Withdraws any"
+          + " waiting request for that connection first. HooriDB checks transaction status before"
+          + " committing and reports an uncertain outcome without retrying. Use await_approval if pending."
+          + " MongoDB has no open transaction here.",
       SESSION,
       CONNECTION),
   ROLLBACK(
       McpProtocol.TOOL_ROLLBACK,
-      "Rolls back the open SQL transaction for the connection without asking for approval"
-          + " (MongoDB has no transactions; each approved execute takes effect immediately)."
-          + " Withdraws any waiting approval request for that connection first, waits for any"
-          + " running execute on that connection to settle, and is refused while a commit is"
-          + " running.",
+      "Roll back the open SQL transaction without asking for approval. Withdraws any waiting"
+          + " request for that connection and waits for a running execute. Refused during commit. MongoDB"
+          + " writes have already taken effect.",
       SESSION,
       CONNECTION),
   AWAIT_APPROVAL(
       McpProtocol.TOOL_AWAIT_APPROVAL,
-      "Waits up to ~50 s for a pending request in the session to finish and returns its outcome,"
-          + " or 'pending (request n)' if still waiting. Calling await_approval again for one"
-          + " of the session's last 50 requests returns the same outcome without running it"
-          + " again; an older one is unknown. Waiting requests expire after 10 minutes without"
-          + " approval.",
+      "Wait up to about 50 seconds for a pending request and return its outcome. If still pending,"
+          + " call again with the same number. Outcomes for the last 50 requests can be retrieved without"
+          + " rerunning the statements. Requests awaiting user approval expire after 10 minutes.",
       SESSION,
       REQUEST);
 

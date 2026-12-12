@@ -5,7 +5,7 @@ description: Work with PostgreSQL, MariaDB, MySQL, and MongoDB databases through
 
 # Using HooriDB over MCP
 
-HooriDB exposes database connections that the user explicitly opted into (**Read only** or **Read and write**). The user sees every connection use, query, write, and SQL commit in HooriDB's **Agents** tab. Each one waits for the user's approval before HooriDB sends it, except catalog reads after the connection's first approval, reads covered by a session read grant (section 3), and `rollback`.
+HooriDB exposes database connections that the user explicitly opted into (**Read only** or **Read and write**). The user sees every connection use, query, write, and SQL commit in HooriDB's **Agents** tab. Approval depends on the operation, the user's grants and the connection settings (section 3).
 
 ## 1. Session lifecycle
 
@@ -26,12 +26,12 @@ HooriDB exposes database connections that the user explicitly opted into (**Read
 - `describe(session, connection, database, schema?, table)` returns:
   - **SQL:** columns (type, nullable, primary key position), foreign keys, and indexes.
   - **MongoDB:** sampled fields from up to 100 documents and indexes.
-- The first session request touching a connection asks the user to approve using it (connecting it if needed). Once approved, catalog calls (`list_objects`, `describe`) run on the tree's read-only connection without asking again for the rest of the session.
+- The first catalog request asks the user to approve the connection unless they already approved its use in this session. Automatic approval of a plain SELECT does not grant catalog access. Once approved, catalog calls (`list_objects`, `describe`) run on the tree's read-only connection without asking again for the rest of the session.
 
 ## 3. Approvals and `await_approval`
 
-- **Use connection:** asked once per connection per session (if the first request is `execute`, approving it connects the connection and runs the statement shown on the card).
-- **`query`:** asks on every call unless the user checks **Allow reads of this connection for this session** on the approval card.
+- **Use connection:** a catalog request can ask the user to connect and approve catalog access. Approving a statement can also connect the database and run the statement shown on its card.
+- **`query`:** asks on each call unless the user grants reads for the session or the SQL profile automatically approves a plain SELECT. MongoDB has no SELECT auto-approval.
 - **`execute`:** always asks on every call.
 - **`commit`:** always asks, listing every statement in the open SQL transaction; if another statement is added meanwhile, HooriDB updates the card and asks again.
 - **`rollback`:** needs no approval.
@@ -40,14 +40,14 @@ HooriDB exposes database connections that the user explicitly opted into (**Read
   - Call `await_approval(session, request)` with that positive integer `n` to wait another ~50 seconds for the outcome; repeat it on the same request until it finishes. Do not send the statement again.
   - Calling `await_approval` again for any of the session's **last 50 requests** returns the same outcome without running it again.
   - Waiting requests expire after **10 minutes** without approval.
-- If the user lowers a connection's access, disconnects, edits, or deletes it, waiting requests are rejected unsent and the connection's session grant ends so the next call asks again.
+- Lowering access, disconnecting, changing the target or deleting a connection withdraws waiting requests and revokes session grants.
 
 ## 4. `query` vs `execute`
 
 | Aspect | `query` | `execute` |
 | --- | --- | --- |
 | Required access | `read_only` or `read_write` | `read_write` only |
-| Approval | Each call, or session read grant | Every call |
+| Approval | Each call unless a read grant or plain SELECT auto-approval applies | Every call |
 | SQL session | Dedicated read-only session in a transaction rolled back at the end | Dedicated writable session with auto-commit off (manual transaction) |
 | Sees uncommitted SQL writes | **No** (separate session) | **Yes** (run `SELECT` through `execute` to inspect uncommitted changes) |
 | MongoDB session | Dedicated read-only `DocumentSession` | Dedicated writable `DocumentSession`; takes effect immediately |

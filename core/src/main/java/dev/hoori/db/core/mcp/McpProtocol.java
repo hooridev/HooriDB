@@ -98,31 +98,27 @@ public final class McpProtocol {
   private static final String BASE64_SUFFIX = "?=";
   private static final String ALLOW_HEADER = "Allow";
   private static final String SERVER_NAME = "HooriDB";
-  private static final String INSTRUCTIONS =
-      "Call open_session to obtain a session handle before calling session-scoped tools, and"
-          + " end_session when finished (ending a session rolls back any open SQL transaction,"
-          + " never commits). Sessions expire after 10 minutes with no call, no waiting request,"
-          + " and no open or possibly open transaction, and up to 4 sessions may be open at once."
-          + " Call list_connections to see exposed connections, list_objects and describe to browse"
-          + " SQL catalogs and MongoDB databases/collections (sampled fields and indexes), query to"
-          + " run a single plain-read SQL statement (on a read-only session in a rolled-back"
-          + " transaction; does not see uncommitted writes from execute) or a single read-only"
-          + " MongoDB shell statement without JavaScript (on a read-only session; use is refused;"
-          + " results as Relaxed Extended JSON; 100 rows default, up to 1,000; 1,000 chars per"
-          + " cell; 256 KiB per response; 60 s timeout), and execute on Read and write connections"
-          + " to run one SQL statement inside an open transaction HooriDB holds (never auto-commit,"
-          + " pinned to the database of its first statement; run SELECT through execute to see your"
-          + " uncommitted writes; an implicit-commit statement such as DDL on MariaDB/MySQL, run"
-          + " alone, and a write to a table without transactions such as MyISAM take effect once"
-          + " execute is approved, without commit) or one MongoDB shell statement without"
-          + " JavaScript (each approved execute takes effect immediately and cannot be rolled back;"
-          + " MongoDB has no shell sessions or transactions). Every execute and commit asks for"
-          + " approval in HooriDB (commit lists every statement in the SQL transaction); rollback"
-          + " needs no approval (MongoDB has no transactions for commit or rollback). At most one"
-          + " request per session waits or runs at a time (commit and rollback first withdraw any"
-          + " waiting request of that connection). A call answers within ~50 seconds with its"
-          + " outcome or 'pending (request n)'; call await_approval with that request number to"
-          + " wait for or retrieve the outcome (waiting requests expire after 10 minutes).";
+  private static final String INSTRUCTIONS = """
+      Use list_connections to discover connections the user has shared with agents.
+      Call open_session before session tools. End the session when finished.
+      A session expires after 10 idle minutes if no request is active and no SQL transaction
+      is open or possibly open. Up to four sessions can be open at a time.
+
+      Use list_objects and describe to inspect the catalog. Use query for one read on a
+      separate read-only session. It cannot see uncommitted changes. The user can grant
+      session reads or enable automatic approval for plain SELECTs on a SQL connection.
+
+      Every execute asks for approval. For SQL, use execute to inspect uncommitted changes
+      and commit to request approval of the full transaction, or rollback to discard it.
+      MySQL and MariaDB statements that commit implicitly run alone. They and writes to
+      nontransactional tables can take effect immediately. MongoDB uses a JavaScript-free
+      shell and Relaxed Extended JSON. Its writes are immediate and cannot be rolled back.
+
+      Allow one active request per session. A commit or rollback first withdraws a waiting
+      request for that connection. If a call returns pending (request n) after about 50 seconds,
+      use await_approval with that number instead of repeating the statement. Waiting approvals
+      expire after 10 minutes. Await a running commit before ending the session.
+      """;
 
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final HexFormat HEX = HexFormat.of();
