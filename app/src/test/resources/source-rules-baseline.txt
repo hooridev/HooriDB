@@ -17,7 +17,6 @@ S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab ends/ENDS
 S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab gone/GONE
 S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab partly/PARTLY
 S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab unsure/UNSURE
-S1845 app/src/main/java/dev/hoori/db/app/Delivery.java#Delivery done/DONE
 S1845 app/src/main/java/dev/hoori/db/app/Logos.java#Logos plain/PLAIN
 S1845 app/src/main/java/dev/hoori/db/app/Updates.java#Updates dismiss/DISMISS
 S3358 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.explain

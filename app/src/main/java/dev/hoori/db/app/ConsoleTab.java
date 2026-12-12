@@ -1664,32 +1664,20 @@ final class ConsoleTab implements ResultEdits.Host {
         s.app,
         what,
         Lane.Priority.VIEW,
-        link -> {
-          T result;
-          try {
-            result = call.call(link);
-          } catch (Exception e) {
-            delivery.done(e);
-            throw e;
-          }
-          delivery.done(result);
-          return result;
-        },
-        result -> {
-          outstanding.remove(delivery);
-          if (delivery.deliver()) {
-            done.accept(result);
-            settle(s);
-          }
-        },
-        error -> {
-          outstanding.remove(delivery);
-          if (delivery.deliver()) {
-            failed.accept(error);
-            settle(s);
-          }
-        });
+        delivery.tracking(call),
+        receive(s, delivery, done),
+        receive(s, delivery, failed));
     return new Asking(asked, delivery);
+  }
+
+  private <T> Consumer<T> receive(State s, Delivery delivery, Consumer<T> handler) {
+    return result -> {
+      outstanding.remove(delivery);
+      if (delivery.deliver()) {
+        handler.accept(result);
+        settle(s);
+      }
+    };
   }
 
   /** A call asked for through {@link #through}: giving it up gives up its outcome's delivery. */
