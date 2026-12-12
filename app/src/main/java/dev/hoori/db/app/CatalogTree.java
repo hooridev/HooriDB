@@ -2276,7 +2276,7 @@ final class CatalogTree {
           open, typesItem(s, connected, id, container, scope), Menu.separator(), refresh, copy);
     }
     boolean changes = connected && !profile.readOnly();
-    boolean view = table.kind().view() && profile.provider().sqlServer();
+    boolean view = table.kind().isView() && profile.provider().sqlServer();
     var items = new ArrayList<Menu.Item>();
     items.add(open);
     if (table.kind() == Table.Kind.TABLE) {

@@ -4575,7 +4575,7 @@ final class FakeServers implements Servers {
   }
 
   private static boolean view(Outline node) {
-    return kindOf(node).view();
+    return kindOf(node).isView();
   }
 
   private static Outline find(Outline parent, String name) {

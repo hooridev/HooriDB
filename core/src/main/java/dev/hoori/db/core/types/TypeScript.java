@@ -379,7 +379,7 @@ public record TypeScript(TypeScript.Options options) implements Generator {
 
   // What a declaration is named where the table's name holds no letter or digit.
   private static String fallback(Table table) {
-    return table.kind().view() ? "View" : "Table";
+    return table.kind().isView() ? "View" : "Table";
   }
 
   // Gives each named enumeration that the type is or holds a name of its own.

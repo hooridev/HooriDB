@@ -1023,7 +1023,7 @@ final class Frame {
       if (k.name().equals("Enter")
           && k.modifiers() == Key.SHIFT
           && s.selected instanceof Node.OfTable(var id, var table)
-          && table.kind().view()) {
+          && table.kind().isView()) {
         s.openView(id, table);
         return true;
       }

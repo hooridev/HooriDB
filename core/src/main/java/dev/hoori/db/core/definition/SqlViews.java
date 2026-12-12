@@ -34,7 +34,7 @@ public record SqlViews(Connection connection, Provider provider, boolean readOnl
 
   @Override
   public ViewDefinition read(Table view) throws QueryException {
-    if (!view.kind().view()) {
+    if (!view.kind().isView()) {
       throw new IllegalArgumentException(view.name() + " is no view");
     }
     var definitions = provider.dialect().definitions();
