@@ -52,13 +52,13 @@ import java.util.stream.Collectors;
 /** The visible page and its inspector. Only the checkboxes and All/None change the write set. */
 final class SyncResults {
   private static final String ALL = "All changes";
-  private static final String CHANGES = "Changes";
+  private static final String CHANGES_TITLE = "Changes";
   private static final String ROW_DETAILS = "Row details";
   private static final String REVIEW = "Review SQL…";
   private static final String SAVE = "Save as script…";
   private static final String COLUMNS = "Columns";
   private static final List<String> VIEWS = List.of("Current", "New");
-  private static final List<String> FIELDS = List.of("Changed columns", "All columns");
+  private static final List<String> COLUMN_MODES = List.of("Changed columns", "All columns");
   private static final int FIRST = 2;
 
   private final SyncTab tab;
@@ -75,7 +75,7 @@ final class SyncResults {
   private boolean current;
   private boolean allColumns;
   private boolean full;
-  private float height = 600;
+  private float height;
   private String pairingText;
   private String keys;
 
@@ -240,7 +240,7 @@ final class SyncResults {
                 .h(49)
                 .padding(0, 9)
                 .children(
-                    heading(CHANGES),
+                    heading(CHANGES_TITLE),
                     grow(el()),
                     Tooltip.tooltip(
                         muted("Apply").fontSize(12), "Include this kind of change on every page")),
@@ -339,7 +339,7 @@ final class SyncResults {
 
   private El actions(State s, boolean compact, boolean shortLabels) {
     var reason = tab.cannotApply(s);
-    var chosen = tab.compared.tally().taken(tab.choice);
+    var chosen = tab.selectedChanges();
     Runnable review = reason == null ? tab::openPreview : null;
     Runnable script = tab.busy() || chosen == 0 ? null : () -> tab.saveScript(s);
     var save = shortLabels
@@ -369,8 +369,8 @@ final class SyncResults {
 
   private El bulk(boolean all) {
     var text = all ? "All" : "None";
-    return button(
-            GHOST, text, tab.busy() ? null : () -> tab.choice = all ? Choice.ALL : Choice.NONE)
+    var choice = all ? Choice.ALL : Choice.NONE;
+    return button(GHOST, text, tab.busy() ? null : () -> tab.choice = choice)
         .label("Choose " + text.toLowerCase(Locale.ROOT));
   }
 
@@ -390,12 +390,12 @@ final class SyncResults {
               grow(col()).scroll().scrollbars(Theme.CURRENT.get().scrollbars()).child(groups()),
               rule(),
               line().children(bulk(true), bulk(false)));
-      bar.child(Popover.popover(anchor.key("changes"), changes, CHANGES, panel));
+      bar.child(Popover.popover(anchor.key("changes"), changes, CHANGES_TITLE, panel));
     }
     var modes =
         Segmented.segmented(VIEWS, current ? 0 : 1, i -> current = i == 0).label("Target values");
     var columns = Select.select(
-            FIELDS,
+            COLUMN_MODES,
             showAll() ? 1 : 0,
             columnsMenu,
             changed.size() == fields.size() ? null : this::showColumns)
@@ -521,7 +521,7 @@ final class SyncResults {
   private Theme gridTheme() {
     var t = Theme.CURRENT.get();
     var g = t.grid();
-    float extra = height < 440 ? 2 : 16;
+    float extra = height < 440 ? 2f : 16f;
     return t.withGrid(new Theme.Grid(
         g.rowHeight() + extra,
         g.minColumn(),
@@ -672,7 +672,8 @@ final class SyncResults {
                 .rows(
                     shownFields.size(), 33, i -> detail(d, shownFields.get(i), fieldWidth, moments))
                 .reveal(List.of(selection.row(), full, group(filter)), 0, 0, 1, 1));
-    float size = Math.min(35 + shownFields.size() * 33, Math.max(70, height * .48f - 54));
+    // Keep at least one full field visible and stop growing once every field fits.
+    float size = Math.clamp(height * .48f - 54, 68f, 35f + shownFields.size() * 33f);
     return col()
         .fill(t.surface().raised())
         .shrink(0)

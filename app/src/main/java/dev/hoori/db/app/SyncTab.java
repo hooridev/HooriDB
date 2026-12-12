@@ -382,7 +382,7 @@ final class SyncTab implements Tab {
   }
 
   private static final String COMMIT_STATEMENT = "COMMIT";
-  private static final String WHERE = "Where";
+  private static final String WHERE_LABEL = "Where";
   private static final String CHANGE = "change";
   private static final String DIFFERENCE = "difference";
   private static final String NOT_CONNECTED = "Not connected";
@@ -435,6 +435,11 @@ final class SyncTab implements Tab {
     };
   }
 
+  /** The selection spans every page and every visible filter. */
+  long selectedChanges() {
+    return compared == null ? 0 : compared.tally().taken(choice);
+  }
+
   /** Why the changes cannot be applied now, or null where they can. */
   String cannotApply(State s) {
     if (compared == null) {
@@ -450,7 +455,7 @@ final class SyncTab implements Tab {
     if (profile.readOnly()) {
       return State.name(profile) + " is read-only: its tables can be compared, not changed.";
     }
-    if (!choice.any() || compared.tally().taken(choice) == 0) {
+    if (!choice.any() || selectedChanges() == 0) {
       return "There is nothing to apply.";
     }
     return null;
@@ -803,8 +808,8 @@ final class SyncTab implements Tab {
 
   // The view
   private boolean showWhere;
-  private float width = 900;
-  private float height = 600;
+  private float width;
+  private float height;
 
   El view(State s, App<State> app) {
     var t = Theme.CURRENT.get();
@@ -844,7 +849,7 @@ final class SyncTab implements Tab {
         showWhere = !showWhere;
         whereCompletion.close();
       };
-      var title = where.isBlank() ? WHERE : WHERE + " •";
+      var title = where.isBlank() ? WHERE_LABEL : WHERE_LABEL + " •";
       var filter = compact
           ? Button.icon(GHOST, Symbol.FILTER, title, toggle)
           : button(GHOST, Symbol.FILTER, title, toggle);
@@ -950,7 +955,7 @@ final class SyncTab implements Tab {
       route.children(el().size(1, 18).fill(t.border().subtle()), actions(s, compact));
     }
     if (compared == null || showWhere) {
-      bar.child(line().children(muted(WHERE), condition(s, app, t)));
+      bar.child(line().children(muted(WHERE_LABEL), condition(s, app, t)));
     }
     if (compared != null && !where.strip().equals(compared.where())) {
       bar.child(muted(
@@ -1035,7 +1040,7 @@ final class SyncTab implements Tab {
             "All rows, or a condition of both tables' columns",
             connected && running == null ? v -> where = v : null)
         .key("where")
-        .label(WHERE)
+        .label(WHERE_LABEL)
         .font(t.type().mono().font().get())
         .fontSize(t.type().mono().size())
         .codeWords()
@@ -1211,7 +1216,7 @@ final class SyncTab implements Tab {
   private El previewDialog(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
     var provider = provider(s);
-    long all = compared.tally().taken(choice);
+    long all = selectedChanges();
     var summary = count(all, CHANGE) + " will be written to " + table(target)
         + " in one transaction, after the tables are compared again.";
     if (preview.statements < all) {
