@@ -513,7 +513,7 @@ public final class Copier {
         if (key.table().equals(key.referenced())) {
           selfReferring.add(key.table());
         } else {
-          refers.computeIfAbsent(key.table(), t -> new HashSet<>()).add(key.referenced());
+          refers.computeIfAbsent(key.table(), _ -> new HashSet<>()).add(key.referenced());
         }
       }
     }

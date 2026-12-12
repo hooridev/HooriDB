@@ -72,7 +72,7 @@ public record SqlTarget(
         provider,
         Purpose.TRANSFER,
         sql,
-        most -> Outcome.rows(1),
+        _ -> Outcome.rows(1),
         () -> Query.query(connection, provider, sql, rows -> {
           if (!rows.next()) {
             return OptionalLong.empty();
@@ -117,7 +117,7 @@ public record SqlTarget(
         provider,
         Purpose.TRANSFER,
         sql,
-        any -> Outcome.rows(any ? 1 : 0),
+        any -> Outcome.rows(any.booleanValue() ? 1 : 0),
         () -> Query.query(connection, provider, sql, rows -> rows.next()));
   }
 
@@ -129,7 +129,7 @@ public record SqlTarget(
           provider,
           Purpose.TRANSFER,
           sql,
-          done -> Outcome.DONE,
+          _ -> Outcome.DONE,
           () -> Query.run(connection, provider, sql, statement -> statement.execute()));
     }
     return !statements.isEmpty();
@@ -156,7 +156,7 @@ public record SqlTarget(
         provider,
         Purpose.TRANSFER,
         text,
-        count -> Outcome.rows(1),
+        _ -> Outcome.rows(1),
         () -> Query.query(connection, provider, text, rows -> rows.next() ? rows.getLong(1) : 0L));
   }
 
@@ -192,7 +192,7 @@ public record SqlTarget(
         provider,
         Purpose.CATALOG,
         sql,
-        is -> Outcome.rows(1),
+        _ -> Outcome.rows(1),
         () -> Query.run(connection, provider, sql, statement -> {
           statement.setString(1, table.container().name());
           statement.setString(2, table.name());
@@ -367,7 +367,7 @@ public record SqlTarget(
           provider,
           Purpose.TRANSFER,
           sql,
-          done -> Outcome.DONE,
+          _ -> Outcome.DONE,
           () -> Query.run(
               connection,
               provider,
@@ -384,7 +384,7 @@ public record SqlTarget(
                   return statement.execute(sql);
                 }
               },
-              done -> false));
+              _ -> false));
     }
   }
 

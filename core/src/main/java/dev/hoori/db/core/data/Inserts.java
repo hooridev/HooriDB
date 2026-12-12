@@ -28,6 +28,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.StringJoiner;
 
@@ -150,7 +151,7 @@ public final class Inserts {
   @FunctionalInterface
   public interface Progress {
 
-    Progress NONE = count -> {};
+    Progress NONE = _ -> {};
 
     void at(Count count);
   }
@@ -320,9 +321,8 @@ public final class Inserts {
           () -> Query.run(connection, provider, sql, statement -> statement.executeLargeUpdate()));
     }
 
-    // Writes every row of the source, a batch at a time, up to the row it stops at.
     Report all(Source source, int rows) throws QueryException, IOException {
-      var batch = new ArrayList<Row.Values>();
+      var pending = new ArrayList<Row.Values>();
       long characters = 0;
       for (var row = source.next(); row != null; row = source.next()) {
         read++;
@@ -330,49 +330,57 @@ public final class Inserts {
           case Row.Unreadable(var line, var reason) -> {
             var failure = new Failed(line, reason);
             if (options.onError() == OnError.STOP) {
-              // A row before it may fail first; what went in is taken back all the same.
-              var earlier = batch.isEmpty() ? null : batch(batch, false);
+              // An earlier row can fail first. Keep both in the transaction we roll back.
+              var earlier = flush(pending, false);
               return stop(earlier != null ? earlier : failure);
             }
             fail(failure);
           }
           case Row.Values values -> {
-            if (values.values().size() != kinds.size()) {
-              throw new IllegalArgumentException(
-                  values.values().size() + " values for " + kinds.size() + " columns");
-            }
-            batch.add(values);
-            characters += values.values().stream()
-                .mapToLong(v -> v == null ? 0 : v.length())
-                .sum();
+            characters += size(values);
+            pending.add(values);
           }
         }
-        if (batch.size() >= rows || characters >= CHARACTERS) {
-          var stopped = batch(batch, true);
+        if (pending.size() >= rows || characters >= CHARACTERS) {
+          var stopped = flush(pending, true);
           if (stopped != null) {
             return stop(stopped);
           }
-          batch.clear();
+          pending.clear();
           characters = 0;
         }
       }
-      // A cancel as the last rows were read, of which none went: the commit has not begun.
+      // Cancellation while reading the tail must still prevent its commit.
       if (Thread.currentThread().isInterrupted()) {
         throw QueryException.of(QueryException.Failure.CANCELLED, "");
       }
-      var stopped = batch.isEmpty() ? null : batch(batch, true);
+      var stopped = flush(pending, true);
       return stopped != null ? stop(stopped) : new Report(count(), failed, null, false);
     }
 
-    // Writes the batch, and in a transaction of each batch commits it where asked: the row it
-    // stopped at, or null. Rows with a moment that the server would store as another go one by
-    // one, which fails them.
-    private Failed batch(List<Row.Values> batch, boolean commit) throws QueryException {
-      var bound = batch.stream().map(row -> new Bound(row.line(), values(row))).toList();
+    private long size(Row.Values row) {
+      var values = row.values();
+      if (values.size() != kinds.size()) {
+        throw new IllegalArgumentException(
+            values.size() + " values for " + kinds.size() + " columns");
+      }
+      return values.stream().filter(Objects::nonNull).mapToLong(String::length).sum();
+    }
+
+    private Failed flush(List<Row.Values> pending, boolean commit) throws QueryException {
+      if (pending.isEmpty()) {
+        return null;
+      }
+      var bound =
+          pending.stream().map(row -> new Bound(row.line(), values(row))).toList();
       var shifted = shifted(bound);
-      var stopped = shifted.isEmpty() ? whole(bound) : oneByOne(bound, shifted);
-      if (stopped != null) {
-        return stopped;
+      // A batch containing an ambiguous moment needs the same per-row diagnosis as a
+      // statement the server rejected. Never send the ambiguous values to the server.
+      if (!shifted.isEmpty() || attempt(bound).isPresent()) {
+        var stopped = oneByOne(bound, shifted);
+        if (stopped != null) {
+          return stopped;
+        }
       }
       if (commit && options.commit() == Commit.EACH_BATCH) {
         Transactions.commit(connection, provider);
@@ -382,58 +390,48 @@ public final class Inserts {
       return null;
     }
 
-    // Writes the rows in one statement, or one at a time where it fails: the row it stopped at, or
-    // null.
-    private Failed whole(List<Bound> rows) throws QueryException {
+    // Only row errors allow another attempt. The caller either isolates the offending row
+    // or reports its message when it has already tried the row on its own.
+    private Optional<String> attempt(List<Bound> rows) throws QueryException {
       var savepoint = Transactions.savepoint(connection, provider, Purpose.IMPORT);
       try {
         insert(rows);
         Transactions.release(connection, provider, Purpose.IMPORT, savepoint);
         written += rows.size();
-        return null;
+        return Optional.empty();
       } catch (QueryException e) {
         if (ofTable(e)) {
           throw e;
         }
         Transactions.rollBack(connection, provider, Purpose.IMPORT, savepoint);
-        return oneByOne(rows, Set.of());
+        return Optional.of(e.detail().isEmpty() ? e.getMessage() : e.detail());
       }
     }
 
-    // Writes the rows one at a time, each within a savepoint, but those with a shifted moment: the
-    // row it stopped at, or null.
     private Failed oneByOne(List<Bound> rows, Set<OffsetDateTime> shifted) throws QueryException {
       for (var row : rows) {
-        var moment = row.values().stream()
-            .filter(v -> v instanceof OffsetDateTime && shifted.contains(v))
-            .findFirst();
-        Failed failure;
-        if (moment.isPresent()) {
-          failure = new Failed(
-              row.line(),
-              "The server would store another moment than " + moment.get()
-                  + ": the session's time zone shows its time twice, or it is out of range");
-        } else {
-          var savepoint = Transactions.savepoint(connection, provider, Purpose.IMPORT);
-          try {
-            insert(List.of(row));
-            Transactions.release(connection, provider, Purpose.IMPORT, savepoint);
-            written++;
-            continue;
-          } catch (QueryException e) {
-            if (ofTable(e)) {
-              throw e;
-            }
-            Transactions.rollBack(connection, provider, Purpose.IMPORT, savepoint);
-            failure = new Failed(row.line(), e.detail().isEmpty() ? e.getMessage() : e.detail());
-          }
+        var problem = writeOne(row, shifted);
+        if (problem.isEmpty()) {
+          continue;
         }
+        var failure = new Failed(row.line(), problem.get());
         if (options.onError() == OnError.STOP) {
           return failure;
         }
         fail(failure);
       }
       return null;
+    }
+
+    private Optional<String> writeOne(Bound row, Set<OffsetDateTime> shifted)
+        throws QueryException {
+      for (var value : row.values()) {
+        if (value instanceof OffsetDateTime moment && shifted.contains(moment)) {
+          return Optional.of("The server would store another moment than " + moment
+              + ": the session's time zone shows its time twice, or it is out of range");
+        }
+      }
+      return attempt(List.of(row));
     }
 
     // The values of the row as they are bound, as its columns' kinds read them and as each column

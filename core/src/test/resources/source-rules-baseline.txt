@@ -1,5 +1,4 @@
 # Findings of SourceRules that the code held when the rules came; this list only shrinks.
-S1117 core/src/main/java/dev/hoori/db/core/data/Changes.java#Changes.sql table
 S1168 core/src/main/java/dev/hoori/db/core/connection/JsonFile.java#JsonFile.read
 S1168 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.path
 S1192 core/src/main/java/dev/hoori/db/core/dialect/MySqlFamily.java "No schemas"
@@ -40,7 +39,6 @@ S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier repeated/
 S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier shown/SHOWN
 S1845 core/src/main/java/dev/hoori/db/core/types/PostgreSqlTypes.java#PostgreSqlTypes defined/DEFINED
 S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.all
-S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.oneByOne
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPassword
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.masked
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.namesPassword
@@ -52,7 +50,6 @@ S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.r
 S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.rename
 S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.rename
 S7467 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.rename
-S7467 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Progress.NONE
 S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.Created.of
 S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.exists
 S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.exists
@@ -73,17 +70,5 @@ S7467 core/src/main/java/dev/hoori/db/core/dump/PostgreSqlDump.java#PostgreSqlDu
 S7467 core/src/main/java/dev/hoori/db/core/execution/Status.java#Status.of
 S7467 core/src/main/java/dev/hoori/db/core/find/DocumentFinder.java#DocumentFinder.held
 S7467 core/src/main/java/dev/hoori/db/core/find/Finder.java#Finder.candidates
-S7467 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier.circles
-S7467 core/src/main/java/dev/hoori/db/core/transfer/Order.java#Order.of
-S7467 core/src/main/java/dev/hoori/db/core/transfer/SqlSource.java#SqlSource.count
-S7467 core/src/main/java/dev/hoori/db/core/transfer/SqlSource.java#SqlSource.identity
-S7467 core/src/main/java/dev/hoori/db/core/transfer/SqlSource.java#SqlSource.prepare
-S7467 core/src/main/java/dev/hoori/db/core/transfer/SqlSource.java#SqlSource.SqlReading.read
-S7467 core/src/main/java/dev/hoori/db/core/transfer/SqlTarget.java#SqlTarget.execute
-S7467 core/src/main/java/dev/hoori/db/core/transfer/SqlTarget.java#SqlTarget.execute
-S7467 core/src/main/java/dev/hoori/db/core/transfer/SqlTarget.java#SqlTarget.keyChecks
-S7467 core/src/main/java/dev/hoori/db/core/transfer/SqlTarget.java#SqlTarget.statementLimit
-S7467 core/src/main/java/dev/hoori/db/core/transfer/SqlTarget.java#SqlTarget.transactional
-S7467 core/src/main/java/dev/hoori/db/core/transfer/SqlTarget.java#SqlTarget.unmatched
 S7467 core/src/main/java/dev/hoori/db/core/types/DocumentTypes.java#DocumentTypes.Values.add
 S7467 core/src/main/java/dev/hoori/db/core/types/DocumentTypes.java#DocumentTypes.Values.add

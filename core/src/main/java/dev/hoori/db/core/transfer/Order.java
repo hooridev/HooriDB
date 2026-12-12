@@ -28,7 +28,7 @@ public final class Order {
       if (among.contains(key.table())
           && among.contains(key.referenced())
           && !key.table().equals(key.referenced())) {
-        refers.computeIfAbsent(key.table(), t -> new HashSet<>()).add(key.referenced());
+        refers.computeIfAbsent(key.table(), _ -> new HashSet<>()).add(key.referenced());
       }
     }
     var ordered = new ArrayList<Table>();

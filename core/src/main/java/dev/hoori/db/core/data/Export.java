@@ -225,7 +225,7 @@ public final class Export {
       // Not the grid's text, in a zone of its own and with an offset the server may not read.
       case OffsetDateTime moment when literals != null -> literals.copiedLiteral(moment);
       case String text when kind == Kind.JSON && literals != null -> literals.copiedJson(text);
-      case Boolean b -> b ? "TRUE" : "FALSE";
+      case Boolean b -> b.booleanValue() ? "TRUE" : "FALSE";
       // Infinity and NaN are no SQL numbers; PostgreSQL takes them as quoted text.
       case Double d when !Double.isFinite(d) -> "'" + d + "'";
       case Float f when !Float.isFinite(f) -> "'" + f + "'";
