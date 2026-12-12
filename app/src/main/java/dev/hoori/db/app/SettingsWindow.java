@@ -445,13 +445,7 @@ final class SettingsWindow {
         !modifiedOnly && matchesExtra(tokens, DRIVERS_SEARCH_TEXT),
         !modifiedOnly && matchesExtra(tokens, AGENTS_EXTRA_SEARCH_TEXT));
     El content = row().gap(t.space().m()).children(sidebarView(s, hits), contentPane(s, hits));
-    return AppShell.appShell(
-            HooriDb.appIcon((int) t.space().xxl(), Symbol.SETTINGS),
-            TITLE,
-            List.of(),
-            List.of(),
-            s.decoration(),
-            content)
+    return Frame.shell(s, Symbol.SETTINGS, TITLE, List.of(), List.of(), content)
         .onKey(k -> onKey(s, k));
   }
 

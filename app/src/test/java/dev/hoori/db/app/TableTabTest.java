@@ -1792,7 +1792,8 @@ class TableTabTest {
             + menu("shop-prod", "Disconnect")
             + "press #tab-0 right\nframe\nadvance 1\nframe\n"
             + "press role=menuitem label=\"Move to new window\"\nframe\nadvance 1\nframe\n"
-            + "window \"events\"\n"
+            // Leave room for Open in console beside the full table path.
+            + "window \"events\"\nsize 1200 600\nframe\nadvance 1\nframe\n"
             + "press role=button label=\"Open in console\"\nframe\nadvance 1\nframe\n");
     var tornGroup = app.state().tabs.groupOf(rig.tab(app));
     var tornConsole = assertInstanceOf(ConsoleTab.class, tornGroup.activeTab());

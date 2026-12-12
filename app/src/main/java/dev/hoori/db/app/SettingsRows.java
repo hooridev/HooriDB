@@ -257,7 +257,7 @@ final class SettingsRows {
         ctx -> previews(ctx, ThemeChooser.themeChooser(ctx.value(), ctx.write())));
     colors.add(
         "Accent",
-        "Override the preset color for buttons and switches",
+        "Override the preset color for buttons, switches and the top window border",
         List.of("accent", "color", "hue", THEME_KEYWORD),
         Settings::accent,
         Settings::withAccent,
