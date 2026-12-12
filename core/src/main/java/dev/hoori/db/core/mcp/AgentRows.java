@@ -6,9 +6,17 @@ import static dev.hoori.db.core.mcp.AgentQuery.REASON_RESPONSE_SIZE;
 import static dev.hoori.db.core.mcp.AgentQuery.REASON_TOO_WIDE;
 
 import dev.hoori.db.core.data.Field;
+import dev.hoori.db.core.execution.Abandoned;
+import dev.hoori.db.core.execution.Failure;
+import dev.hoori.db.core.execution.Portion;
+import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.mcp.AgentQuery.Outcome;
+import dev.hoori.db.core.mcp.AgentQuery.ReadStep;
 import java.time.Duration;
 import java.util.List;
+import java.util.function.Function;
+import java.util.function.IntFunction;
+import java.util.function.Supplier;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -16,6 +24,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /** The shared size budget and JSON envelope for SQL rows and MongoDB documents. */
 abstract sealed class AgentRows permits AgentQuery.Builder, AgentQuery.DocumentBuilder {
+  static final int PORTION_SIZE = 100;
   static final JsonMapper COMPACT = JsonMapper.builder().build();
   // A result goes out twice, as JSON and as text, where escaping can double it.
   static final int CONTENT_BYTES = AgentQuery.MAX_RESPONSE_BYTES / 3;
@@ -35,6 +44,57 @@ abstract sealed class AgentRows permits AgentQuery.Builder, AgentQuery.DocumentB
     budget = maxBytes;
     used = envelopeBytes();
   }
+
+  /** Read until exhausted or bounded. Release the cursor even when fetching the next portion fails. */
+  public final ReadStep read(IntFunction<Portion> next, Supplier<Abandoned> release) {
+    return read(next, release, this::apply);
+  }
+
+  final ReadStep read(
+      IntFunction<Portion> next, Supplier<Abandoned> release, Function<Portion, Failure> accept) {
+    ReadStep step;
+    Abandoned ended;
+    try {
+      step = readAll(next, accept);
+    } finally {
+      ended = release.get();
+    }
+    return ended.connectionLost() ? new ReadStep(step.failure(), true) : step;
+  }
+
+  final ReadStep readAll(IntFunction<Portion> next, Function<Portion, Failure> accept) {
+    while (hasRoom()) {
+      var portion = next.apply(Math.min(limit - rowCount(), PORTION_SIZE));
+      var failure = accept.apply(portion);
+      if (failure != null) {
+        return new ReadStep(failure, portion.connectionLoss() != null);
+      }
+      if (!portion.more()) {
+        break;
+      }
+    }
+    return new ReadStep(null, false);
+  }
+
+  // A failure in the same portion still counts after the last row that fit.
+  final Failure apply(Portion portion) {
+    for (var result : portion.results()) {
+      switch (result) {
+        case Failure f -> {
+          return f;
+        }
+        case Result.Rows rows -> add(rows);
+        case Result.Count _ -> {
+          // A read can end with a status count.
+        }
+      }
+    }
+    return null;
+  }
+
+  abstract void add(Result.Rows rows);
+
+  public abstract Outcome.Rows finish(Duration took, boolean connectionLost);
 
   public final int rowCount() {
     return entries.size();

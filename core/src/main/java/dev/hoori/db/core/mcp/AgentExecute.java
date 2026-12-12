@@ -44,7 +44,6 @@ public final class AgentExecute {
       "Cannot verify the session's auto-commit state; refusing to execute without a confirmed"
           + " manual transaction.";
 
-  private static final int PORTION_SIZE = 100;
   private static final String EMPTY_STATEMENT = "Statement must not be empty.";
   private static final String FIELD_TRANSACTION = "transaction";
   private static final String FIELD_AFFECTED_ROWS = "affectedRows";
@@ -187,7 +186,7 @@ public final class AgentExecute {
     if (statement == null || statement.isBlank()) {
       return EMPTY_STATEMENT;
     }
-    return AgentQuery.documentRefusal(Script.Parsed.of(statement), McpProtocol.TOOL_EXECUTE);
+    return AgentDocuments.refusal(Script.Parsed.of(statement), McpProtocol.TOOL_EXECUTE);
   }
 
   /**
@@ -203,61 +202,25 @@ public final class AgentExecute {
    * shown, generated {@code _id}s included, is what is sent.
    */
   public static Outcome run(DocumentSession session, String database, Script.Parsed statement) {
-    var invalid = AgentQuery.documentRefusal(statement, McpProtocol.TOOL_EXECUTE);
+    var invalid = AgentDocuments.refusal(statement, McpProtocol.TOOL_EXECUTE);
     if (invalid != null) {
       return new Outcome.Refused(invalid);
     }
     long started = System.nanoTime();
     var collector = new DocumentCollector();
-    Failure failure = null;
-    boolean connectionLost = false;
-    var run = new DocumentRun(session, database, statement, _ -> {}, Purpose.AGENT);
-    try {
-      var step = readAllDocuments(run::next, collector);
-      failure = step.failure();
-      connectionLost = step.connectionLost();
-    } finally {
-      var abandoned = run.close();
-      if (abandoned.connectionLost()) {
-        connectionLost = true;
-      }
-    }
+    var step = AgentDocuments.run(session, database, statement, collector.docs, collector::apply);
     var took = elapsed(started);
-    if (failure != null) {
+    if (step.failure() != null) {
       return new Outcome.Failed(
-          failure,
-          Transaction.NONE,
-          took,
-          connectionLost || failure.kind() == Failure.Kind.CONNECTION_LOST,
-          collector.written());
+          step.failure(), Transaction.NONE, took, step.connectionLost(), collector.written());
     }
-    return collector.finish(took, connectionLost);
+    return collector.finish(took, step.connectionLost());
   }
 
-  /** Reads portions of a document execute until finished or bounded; returns the first failure. */
+  /** Reads a bounded document result when the caller owns the cursor. */
   public static ReadStep readAllDocuments(IntFunction<Portion> next, DocumentCollector collector) {
-    boolean more = true;
-    while (more) {
-      int want = Math.min(AgentQuery.DEFAULT_MAX_ROWS - collector.rowCount(), PORTION_SIZE);
-      if (want < 1) {
-        collector.markMoreRows();
-        return new ReadStep(null, Transaction.NONE, false);
-      }
-      var portion = next.apply(want);
-      var failure = collector.apply(portion);
-      if (failure != null) {
-        return new ReadStep(failure, Transaction.NONE, lost(portion));
-      }
-      more = portion.more();
-      if (collector.truncated()) {
-        return new ReadStep(null, Transaction.NONE, false);
-      }
-      if (more && collector.rowCount() >= AgentQuery.DEFAULT_MAX_ROWS) {
-        collector.markMoreRows();
-        return new ReadStep(null, Transaction.NONE, false);
-      }
-    }
-    return new ReadStep(null, Transaction.NONE, false);
+    var step = collector.docs.readAll(next, collector::apply);
+    return new ReadStep(step.failure(), Transaction.NONE, step.connectionLost());
   }
 
   /** JSON label for a {@link Transaction} state in agent tool results. */
@@ -373,7 +336,7 @@ public final class AgentExecute {
     Transaction tx = Transaction.UNKNOWN;
     boolean more = true;
     while (more) {
-      var portion = next.apply(PORTION_SIZE);
+      var portion = next.apply(AgentRows.PORTION_SIZE);
       tx = portion.transaction();
       var failure = collector.apply(portion);
       if (failure != null) {
@@ -527,25 +490,11 @@ public final class AgentExecute {
           case Failure f -> {
             return f;
           }
-          case Result.Rows r -> {
-            if (!rows.hasFields()) {
-              rows.fields(r.fields());
-            }
-            addRows(r.rows());
-          }
+          case Result.Rows r -> rows.add(r);
           case Result.Count(var count) -> affectedRows += Math.max(0L, count);
         }
       }
       return null;
-    }
-
-    // Rows beyond the limits are discarded: none is kept after the first that did not fit.
-    private void addRows(List<List<Object>> list) {
-      for (var row : list) {
-        if (rows.truncated() || !rows.addRow(row)) {
-          return;
-        }
-      }
     }
 
     /** Finalizes the result into either {@link Outcome.Rows} or {@link Outcome.Count}. */
@@ -612,7 +561,7 @@ public final class AgentExecute {
           case Result.Rows r -> {
             sawRows = true;
             lastReply = r.documents().size() == 1 ? r.documents().getFirst() : null;
-            addDocuments(r.documents());
+            docs.add(r);
           }
           case Result.Count(var count) -> {
             sawCount = true;
@@ -628,14 +577,6 @@ public final class AgentExecute {
       if (!sawCount && lastReply != null && lastReply.has("writeErrors") && lastReply.has("n")) {
         sawCount = true;
         affectedRows = DocumentRun.changed(lastReply);
-      }
-    }
-
-    private void addDocuments(List<Document> list) {
-      for (var doc : list) {
-        if (!docs.addDocument(doc)) {
-          return;
-        }
       }
     }
 

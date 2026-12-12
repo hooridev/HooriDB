@@ -15,6 +15,7 @@ import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.document.Bson;
 import dev.hoori.db.core.document.Document;
+import dev.hoori.db.core.execution.Abandoned;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Portion;
@@ -174,6 +175,13 @@ class AgentExecuteTest {
         new AgentExecute.Collector());
     assertEquals(sqlError, step.failure());
     assertTrue(step.connectionLost());
+
+    var read = new AgentQuery.Builder(1)
+        .read(
+            _ -> portion(List.of(sqlError, Failure.connectionLost()), false),
+            () -> Abandoned.NOTHING);
+    assertEquals(sqlError, read.failure());
+    assertTrue(read.connectionLost());
 
     var alone =
         AgentExecute.readAll(_ -> portion(List.of(sqlError), false), new AgentExecute.Collector());
