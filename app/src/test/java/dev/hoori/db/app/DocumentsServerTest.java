@@ -93,8 +93,8 @@ class DocumentsServerTest {
   @Test
   void theTreeHasDatabasesCollectionsAndFields() throws Exception {
     hoori();
-    c.run(app, open("customers") + SETTLE + "snap tree\n");
-    var rows = rows(c.tree("tree"));
+    var treeTree = c.view(app, open("customers") + SETTLE);
+    var rows = rows(treeTree);
     assertTrue(rows.containsAll(List.of("docs", "  hoori", "    customers")), rows.toString());
     var at = rows.indexOf("    customers");
     assertEquals(
@@ -113,8 +113,7 @@ class DocumentsServerTest {
         rows.subList(at + 1, at + 12));
     assertTrue(rows.contains("  admin"), rows.toString());
 
-    c.run(app, open("Indexes") + "snap customer-indexes\n");
-    var customerIndexes = c.tree("customer-indexes");
+    var customerIndexes = c.view(app, open("Indexes"));
     assertTrue(
         row(customerIndexes, "_id_").contains("\"(_id: 1) · primary key\""),
         row(customerIndexes, "_id_"));
@@ -125,16 +124,14 @@ class DocumentsServerTest {
         row(customerIndexes, "name_text_tags_text").contains("\"(name: text, tags: text)\""),
         row(customerIndexes, "name_text_tags_text"));
 
-    c.run(
+    var orderIndexes = c.view(
         app,
         "press role=treeitem label=\"customers\"\nkey ArrowLeft\nframe\n"
             + open("orders")
             + SETTLE
             + open("Indexes")
             + open("paid_orders")
-            + SETTLE
-            + "snap order-indexes\n");
-    var orderIndexes = c.tree("order-indexes");
+            + SETTLE);
     assertTrue(
         row(orderIndexes, "_id_").contains("\"(_id: 1) · primary key\""),
         row(orderIndexes, "_id_"));
@@ -159,15 +156,13 @@ class DocumentsServerTest {
   @Test
   void aCollectionOpensInATabWithItsDocumentsInTheGrid() throws Exception {
     hoori();
-    c.run(app, table("orders") + SETTLE + "snap orders\n");
-    var tree = c.tree("orders");
+    var tree = c.view(app, table("orders") + SETTLE);
     assertTrue(line(tree, "#column-0").contains("label=\"_id int\""), tree);
     assertTrue(line(tree, "#column-2").contains("label=\"total decimal\""), tree);
     assertTrue(cell(tree, 0, 0).contains("\"1\""), tree);
     assertTrue(cell(tree, 0, 2).contains("\"1.5\""), tree);
     assertTrue(TableRig.status(tree).contains("\"250 documents\""), tree);
-    c.run(app, table("customers") + SETTLE + "snap customers\n");
-    var customers = c.tree("customers");
+    var customers = c.view(app, table("customers") + SETTLE);
     // Relaxed Extended JSON, as the element tree writes a text with quotes.
     assertTrue(cell(customers, 0, 4).contains("[\\\"math\\\", \\\"poetry\\\"]"), customers);
     assertTrue(cell(customers, 0, 3).contains("\"1815-12-10 00:53:28+00:53:28\""), customers);
@@ -176,13 +171,13 @@ class DocumentsServerTest {
   @Test
   void aFieldADocumentLacksIsAnEmptyCellAndANullIsNull() throws Exception {
     hoori();
-    c.run(
+    var missingTree = c.view(
         app,
         table("customers") + SETTLE
             + "clipboard \"x\"\npress #cell-2-2\nframe\nkey C control\nframe\n"
-            + "key Enter shift\nadvance 1\nframe\nsnap missing\n");
+            + "key Enter shift\nadvance 1\nframe\n");
     // Grace's email is null; Edsger has none.
-    var missing = c.tree("missing");
+    var missing = missingTree;
     assertTrue(cell(missing, 1, 2).contains("\"NULL\""), missing);
     assertFalse(cell(missing, 2, 2).contains("NULL"), missing);
     // The kit's empty field, quoted where it is alone on its line.
@@ -216,13 +211,11 @@ class DocumentsServerTest {
     assertTrue(line(json, "role=button label=\"Next page\"").contains("disabled"), json);
     var tree = c.tree("tree");
     assertEquals(List.of("1", "2", "3"), documents(tree));
-    c.run(app, """
+    var open = c.view(app, """
         press #cell-0-0
         key ArrowRight
         frame
-        snap open
         """);
-    var open = c.tree("open");
     assertEquals(
         List.of("1", "  _id", "  name", "  email", "  born", "  tags", "  address", "2", "3"),
         documents(open));
@@ -262,7 +255,7 @@ class DocumentsServerTest {
   @Test
   void explainOfTheAppliedFilterAndSortShowsItsPlanInAConsole() throws Exception {
     hoori();
-    c.run(
+    var explained = c.view(
         app,
         table("orders") + SETTLE + """
             press role=textbox label="Filter"
@@ -276,9 +269,7 @@ class DocumentsServerTest {
             key Enter
             frame
             """ + SETTLE
-            + "press role=button label=\"Explain\" in #table-actions\nframe\n" + SETTLE
-            + "snap explained\n");
-    var explained = c.tree("explained");
+            + "press role=button label=\"Explain\" in #table-actions\nframe\n" + SETTLE);
     var summary = line(explained, "#plan-summary");
     assertTrue(summary.contains("FETCH → SORT · index customer_1 · 84 keys examined"), explained);
     assertTrue(summary.contains("84 returned"), explained);
@@ -411,7 +402,7 @@ class DocumentsServerTest {
         c.run(app, "size 1600 760\nframe\n" + table(name) + SETTLE);
 
         // Insert a new document.
-        c.run(
+        var insertedTree = c.view(
             app,
             "press role=button label=\"Insert document\" in #table-actions\nframe\n"
                 + ConsoleTransactions.OPENED
@@ -422,9 +413,8 @@ class DocumentsServerTest {
                 + ConsoleTransactions.OPENED
                 + "press #document-preview-confirm\nframe\n"
                 + SETTLE
-                + ConsoleTransactions.OPENED
-                + "snap inserted\n");
-        assertTrue(TableRig.status(c.tree("inserted")).contains("\"2 documents\""));
+                + ConsoleTransactions.OPENED);
+        assertTrue(TableRig.status(insertedTree).contains("\"2 documents\""));
 
         // Edit row 0, but change it behind the tab first: conflict keeps text and writes nothing.
         c.run(
@@ -445,7 +435,7 @@ class DocumentsServerTest {
                     "u",
                     Document.of("$set", Document.of("score", 99L))))));
         var escaped = edited.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
-        c.run(
+        var conflictTree = c.view(
             app,
             "press #document-editor\nkey A control\nclipboard \"" + escaped
                 + "\"\nkey V control\nframe\n"
@@ -453,9 +443,8 @@ class DocumentsServerTest {
                 + ConsoleTransactions.OPENED
                 + "press #document-preview-confirm\nframe\n"
                 + SETTLE
-                + ConsoleTransactions.OPENED
-                + "snap conflict\n");
-        assertTrue(c.tree("conflict").contains("Document changed"), c.tree("conflict"));
+                + ConsoleTransactions.OPENED);
+        assertTrue(conflictTree.contains("Document changed"), conflictTree);
         assertTrue(tab.documentDialog.text.contains("Alicia"), tab.documentDialog.text);
         c.run(app, "press #document-cancel\nframe\n" + ConsoleTransactions.OPENED);
 
@@ -468,7 +457,7 @@ class DocumentsServerTest {
                 + ConsoleTransactions.OPENED);
         var fresh = tab.documentDialog.text.replace("Ada", "Ada Updated");
         var freshEscaped = fresh.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
-        c.run(
+        var updatedTree = c.view(
             app,
             "press #document-editor\nkey A control\nclipboard \"" + freshEscaped
                 + "\"\nkey V control\nframe\n"
@@ -476,19 +465,17 @@ class DocumentsServerTest {
                 + ConsoleTransactions.OPENED
                 + "press #document-preview-confirm\nframe\n"
                 + SETTLE
-                + ConsoleTransactions.OPENED
-                + "snap updated\n");
-        assertTrue(cell(c.tree("updated"), 0, 1).contains("\"Ada Updated\""), c.tree("updated"));
+                + ConsoleTransactions.OPENED);
+        assertTrue(cell(updatedTree, 0, 1).contains("\"Ada Updated\""), updatedTree);
 
-        c.run(
+        var deletedTree = c.view(
             app,
             "press #cell-1-1\nframe\npress role=button label=\"Delete document\" in #table-actions\nframe\n"
                 + ConsoleTransactions.OPENED
                 + "press #document-preview-confirm\nframe\n"
                 + SETTLE
-                + ConsoleTransactions.OPENED
-                + "snap deleted\n");
-        assertTrue(TableRig.status(c.tree("deleted")).contains("\"1 document\""));
+                + ConsoleTransactions.OPENED);
+        assertTrue(TableRig.status(deletedTree).contains("\"1 document\""));
       } finally {
         try {
           session.command(TestServer.DATABASE, Document.of("drop", name));

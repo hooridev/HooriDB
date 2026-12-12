@@ -44,14 +44,13 @@ class ValuePanelServerTest {
       try (var c = new CatalogRig(dir)) {
         var profile = server.profile();
         var app = c.app(server, profile);
-        c.run(
+        var wholeTree = c.view(
             app,
             START + open(profile.name()) + SETTLE + open(TestServer.DATABASE) + SETTLE
                 + (pg ? open("public") + SETTLE : "") + table("value_panel") + SETTLE
-                + "press #cell-0-1\nkey Enter shift\nadvance 1\nframe\n" + SETTLE
-                + "snap whole\n");
+                + "press #cell-0-1\nkey Enter shift\nadvance 1\nframe\n" + SETTLE);
         var formatted = Json.format(LONG).text();
-        var editor = editor(c.tree("whole"));
+        var editor = editor(wholeTree);
         assertTrue(editor.contains(" \"" + dumped(formatted.substring(0, 60))), editor);
         assertTrue(
             editor.contains(dumped(formatted.substring(formatted.length() - 25)) + "\" length "

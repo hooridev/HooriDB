@@ -204,22 +204,19 @@ class DocumentEditTest {
     var app = openItems(DOCS);
 
     // 1. Insert a new document (without _id) via toolbar button.
-    c.run(
-        app,
-        "press role=button label=\"Insert document\" in #table-actions\nframe\n" + OPENED
-            + "snap insert-open\n");
-    assertTrue(c.tree("insert-open").contains("role=dialog label=\"Insert document\""));
-    c.run(
+    var insertOpen = c.view(
+        app, "press role=button label=\"Insert document\" in #table-actions\nframe\n" + OPENED);
+    assertTrue(insertOpen.contains("role=dialog label=\"Insert document\""));
+    var insertPreview = c.view(
         app,
         replaceEditor("{ name: 'Edsger', count: Long('9') }") + "press #document-save\nframe\n"
-            + OPENED + "snap insert-preview\n");
-    var insertPreview = c.tree("insert-preview");
+            + OPENED);
     assertTrue(insertPreview.contains("db.getCollection('items').insertOne("), insertPreview);
-    c.run(app, "press #document-preview-confirm\nframe\n" + SETTLE + OPENED + "snap inserted\n");
+    var insertedTree = c.view(app, "press #document-preview-confirm\nframe\n" + SETTLE + OPENED);
     assertEquals(3, c.servers.documentsOf(ITEMS).size());
     assertEquals("Edsger", c.servers.documentsOf(ITEMS).get(2).get("name"));
     assertEquals(9L, c.servers.documentsOf(ITEMS).get(2).get("count"));
-    assertTrue(cell(c.tree("inserted"), 2, 1).contains("\"Edsger\""), c.tree("inserted"));
+    assertTrue(cell(insertedTree, 2, 1).contains("\"Edsger\""), insertedTree);
 
     // 2. Copy row 0 via grid context menu: dialog opens without _id.
     c.run(
@@ -238,21 +235,18 @@ class DocumentEditTest {
     assertEquals("Ada Copy", c.servers.documentsOf(ITEMS).get(3).get("name"));
 
     // 3. Delete row 1 via toolbar: confirmation names _id and previews deleteOne.
-    c.run(
+    var deleteConfirm = c.view(
         app,
         "press #cell-1-1\nframe\npress role=button label=\"Delete document\" in #table-actions\nframe\n"
-            + OPENED + "snap delete-confirm\n");
-    var deleteConfirm = c.tree("delete-confirm");
+            + OPENED);
     assertTrue(deleteConfirm.contains("role=dialog label=\"Delete document\""), deleteConfirm);
     assertTrue(deleteConfirm.contains("ObjectId('64b7f0c2a1b2c3d4e5f60719')"), deleteConfirm);
     assertTrue(deleteConfirm.contains("db.getCollection('items').deleteOne("), deleteConfirm);
 
     // Conflict on delete reports Document changed and deletes nothing.
     c.servers.missNext(EDIT_ITEMS);
-    c.run(
-        app,
-        "press #document-preview-confirm\nframe\n" + SETTLE + OPENED + "snap delete-conflict\n");
-    assertTrue(c.tree("delete-conflict").contains("Document changed"), c.tree("delete-conflict"));
+    var deleteConflict = c.view(app, "press #document-preview-confirm\nframe\n" + SETTLE + OPENED);
+    assertTrue(deleteConflict.contains("Document changed"), deleteConflict);
     assertEquals(4, c.servers.documentsOf(ITEMS).size());
     c.run(app, "press #document-preview-cancel\nframe\n" + OPENED);
 
@@ -277,21 +271,19 @@ class DocumentEditTest {
 
     // 1. Syntax error marks error and sends nothing.
     int callsBefore = c.servers.calls.size();
-    c.run(
+    var syntaxTree = c.view(
         app,
         replaceEditor("{ _id: ObjectId('64b7f0c2a1b2c3d4e5f60718'), name: }")
-            + "press #document-save\nframe\nsnap syntax-error\n");
-    var syntaxTree = c.tree("syntax-error");
+            + "press #document-save\nframe\n");
     assertTrue(syntaxTree.contains("Invalid document"), syntaxTree);
     assertTrue(syntaxTree.contains("role=dialog label=\"Edit document\""), syntaxTree);
     assertEquals(callsBefore, c.servers.calls.size());
 
     // 2. Changed _id is refused and sends nothing.
-    c.run(
+    var changedId = c.view(
         app,
         replaceEditor("{ _id: ObjectId('64b7f0c2a1b2c3d4e5f60719'), name: 'Ada' }")
-            + "press #document-save\nframe\nsnap changed-id\n");
-    var changedId = c.tree("changed-id");
+            + "press #document-save\nframe\n");
     assertTrue(changedId.contains("_id cannot be changed"), changedId);
     assertTrue(changedId.contains("role=dialog label=\"Edit document\""), changedId);
     assertEquals(callsBefore, c.servers.calls.size());
@@ -384,7 +376,7 @@ class DocumentEditTest {
     assertEquals(ID_ONE, tab.currentDocument().get("_id"));
 
     // Delete the selected document from Grid, which reads the page anew, and go back to Tree.
-    c.run(
+    var treeAfter = c.view(
         app,
         "press role=radio label=\"Grid\"\nframe\nadvance 1\nframe\n"
             + "press #cell-0-1\nframe\npress role=button label=\"Delete document\" in #table-actions\nframe\n"
@@ -392,12 +384,10 @@ class DocumentEditTest {
             + "press #document-preview-confirm\nframe\n"
             + SETTLE
             + OPENED
-            + "press role=radio label=\"Tree\"\nframe\nadvance 1\nframe\nsnap tree-after\n");
+            + "press role=radio label=\"Tree\"\nframe\nadvance 1\nframe\n");
     assertEquals(1, c.servers.documentsOf(ITEMS).size());
     assertNull(tab.currentDocument());
-    assertTrue(
-        line(c.tree("tree-after"), "label=\"Delete document\"").contains("disabled"),
-        c.tree("tree-after"));
+    assertTrue(line(treeAfter, "label=\"Delete document\"").contains("disabled"), treeAfter);
   }
 
   @Test
@@ -437,16 +427,14 @@ class DocumentEditTest {
     var tab = app.state().tables(DOCS.id()).getFirst();
     c.servers.nextEdit(
         EDIT_ITEMS, new DocumentEdit.Outcome.Unconfirmed("waiting for replication timed out"));
-    c.run(
+    var tree = c.view(
         app,
         replaceEditor(tab.documentDialog.text.replace("Ada", "Ada Unsure"))
             + "press #document-save\nframe\n"
             + OPENED
             + "press #document-preview-confirm\nframe\n"
             + SETTLE
-            + OPENED
-            + "snap unconfirmed\n");
-    var tree = c.tree("unconfirmed");
+            + OPENED);
     assertTrue(tree.contains("could not confirm the write"), tree);
     assertTrue(tree.contains("waiting for replication timed out"), tree);
     assertTrue(tree.contains("role=dialog label=\"Edit document\""), tree);
@@ -554,27 +542,22 @@ class DocumentEditTest {
     c.servers.documents(ITEMS, List.of(badDoc));
     var app = openItems(DOCS);
 
-    c.run(
+    var refusedEdit = c.view(
         app,
-        "press #cell-0-1\nframe\npress role=button label=\"Edit document\" in #table-actions\nframe\nsnap refused-edit\n");
+        "press #cell-0-1\nframe\npress role=button label=\"Edit document\" in #table-actions\nframe\n");
     var tab = app.state().tables(DOCS.id()).getFirst();
     assertNull(tab.documentDialog);
-    assertTrue(
-        c.tree("refused-edit").contains("Document cannot be edited"), c.tree("refused-edit"));
+    assertTrue(refusedEdit.contains("Document cannot be edited"), refusedEdit);
 
-    c.run(
-        app,
-        "press role=button label=\"Copy document\" in #table-actions\nframe\nsnap refused-copy\n");
+    var refusedCopy =
+        c.view(app, "press role=button label=\"Copy document\" in #table-actions\nframe\n");
     assertNull(tab.documentDialog);
-    assertTrue(
-        c.tree("refused-copy").contains("Document cannot be copied"), c.tree("refused-copy"));
+    assertTrue(refusedCopy.contains("Document cannot be copied"), refusedCopy);
 
-    c.run(
-        app,
-        "press role=button label=\"Delete document\" in #table-actions\nframe\nsnap refused-delete\n");
+    var refusedDelete =
+        c.view(app, "press role=button label=\"Delete document\" in #table-actions\nframe\n");
     assertNull(tab.documentDialog);
-    assertTrue(
-        c.tree("refused-delete").contains("Document cannot be deleted"), c.tree("refused-delete"));
+    assertTrue(refusedDelete.contains("Document cannot be deleted"), refusedDelete);
   }
 
   @Test
@@ -609,15 +592,13 @@ class DocumentEditTest {
     // 1. Read-only connection: edit buttons absent, status shows Read-only connection.
     var roProfile = DOCS.withName("docs-ro").withReadOnly(true);
     var roApp = openItems(roProfile);
-    c.run(roApp, "snap ro\n");
-    var roTree = c.tree("ro");
+    var roTree = roApp.tree().dump();
     assertFalse(roTree.contains("label=\"Insert document\""), roTree);
     assertFalse(roTree.contains("label=\"Edit document\""), roTree);
     assertFalse(roTree.contains("label=\"Copy document\""), roTree);
     assertFalse(roTree.contains("label=\"Delete document\""), roTree);
     assertTrue(line(roTree, "#edit-status").contains(ResultEdits.READ_ONLY_CONNECTION), roTree);
-    c.run(roApp, rightClickCell(0, 1) + "snap ro-menu\n");
-    var roMenu = c.tree("ro-menu");
+    var roMenu = c.view(roApp, rightClickCell(0, 1));
     assertTrue(roMenu.contains("role=menuitem label=\"Refresh\""), roMenu);
     for (var write : List.of("Edit", "Copy", "Delete", "Insert")) {
       assertFalse(roMenu.contains("role=menuitem label=\"" + write + " document…\""), roMenu);
@@ -626,11 +607,15 @@ class DocumentEditTest {
     // 2. View on writable connection: edit buttons absent, status shows views cannot be edited.
     var app = c.app(DOCS);
     c.ready(app, DOCS);
-    c.run(
+    var viewTree = c.view(
         app,
-        START + open(DOCS.name()) + SETTLE + open("hoori") + SETTLE + table("active_items") + SETTLE
-            + "snap view\n");
-    var viewTree = c.tree("view");
+        START
+            + open(DOCS.name())
+            + SETTLE
+            + open("hoori")
+            + SETTLE
+            + table("active_items")
+            + SETTLE);
     assertFalse(viewTree.contains("label=\"Insert document\""), viewTree);
     assertFalse(viewTree.contains("label=\"Edit document\""), viewTree);
     assertFalse(viewTree.contains("label=\"Copy document\""), viewTree);
@@ -650,8 +635,7 @@ class DocumentEditTest {
               + "press #document-save\nframe\n" + OPENED
               + "press #document-preview-confirm\nframe\n");
       eventually(() -> c.servers.calls.contains(EDIT_ITEMS));
-      c.run(app, "frame\nsnap writing\n");
-      var writing = c.tree("writing");
+      var writing = c.view(app, "frame\n");
       assertTrue(line(writing, "#document-preview-back").contains("disabled"), writing);
       assertTrue(line(writing, "#document-preview-confirm").contains("busy"), writing);
       assertTrue(app.state().tables(DOCS.id()).getFirst().writingChanges());

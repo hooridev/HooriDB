@@ -74,8 +74,7 @@ class ExportDialogTest {
   @Test
   void aSchemasMenuListsItsObjectsAllCheckedOnASessionOfItsOwn() throws Exception {
     var app = opened();
-    c.run(app, "snap opened\n");
-    var tree = c.tree("opened");
+    var tree = app.tree().dump();
     assertTrue(tree.contains("\"Export shop.public to SQL\""), tree);
     for (var name : List.of("customers", "orders", "order_totals", "total_of(integer)")) {
       assertTrue(line(tree, "role=checkbox label=\"" + name + "\"").contains("checked"), name);
@@ -122,22 +121,18 @@ class ExportDialogTest {
   @Test
   void allAndNoneCheckWhatTheFilterShowsAndExportWaitsForAnObject() throws Exception {
     var app = opened();
-    c.run(
+    var none = c.view(
         app,
-        "press role=button label=\"Check none of public\"\nframe\n" + choose(dir.resolve("x.sql"))
-            + "snap none\n");
-    var none = c.tree("none");
+        "press role=button label=\"Check none of public\"\nframe\n" + choose(dir.resolve("x.sql")));
     assertTrue(line(none, "#export-summary").contains("0 of 5 objects checked"), none);
     assertTrue(line(none, "role=button label=\"Export\"").contains("disabled"), none);
-    c.run(app, """
+    var filtered = c.view(app, """
         press role=textbox label="Filter by name"
         type "ord"
         frame
         press role=button label="Check all of public"
         frame
-        snap filtered
         """);
-    var filtered = c.tree("filtered");
     assertFalse(filtered.contains("role=checkbox label=\"customers\""), filtered);
     assertTrue(line(filtered, "#export-summary").contains("2 of 5 objects checked, 1 table"));
   }
@@ -147,20 +142,19 @@ class ExportDialogTest {
     var app = opened();
     var file = dir.resolve("cancelled.sql");
     var gate = c.servers.hold(EXPORT);
-    c.run(app, choose(file) + EXPORT_IT + "frame\nsnap running\n");
-    var running = c.tree("running");
+    var running = c.view(app, choose(file) + EXPORT_IT + "frame\n");
     assertTrue(line(running, "role=button label=\"Cancel\"").contains("button"), running);
     assertTrue(line(running, "role=button label=\"Export\"").contains("busy"), running);
     // Cancelled where it reached the server, not while it waits for the lane.
     CatalogRig.eventually(() -> c.servers.calls.contains(EXPORT));
-    c.run(app, "press role=button label=\"Cancel\"\nframe\n" + SETTLE + "snap cancelled\n");
+    var cancelledTree = c.view(app, "press role=button label=\"Cancel\"\nframe\n" + SETTLE);
     CatalogRig.eventually(() -> c.servers.interrupted.contains(EXPORT));
     gate.countDown();
-    var cancelled = c.tree("cancelled");
+    var cancelled = cancelledTree;
     assertTrue(line(cancelled, "#export-cancelled").contains("Cancelled"), cancelled);
     assertFalse(Files.exists(file));
-    c.run(app, "press #export-close\nframe\n" + SETTLE + "snap closed\n");
-    assertFalse(c.tree("closed").contains("export-dialog"), c.tree("closed"));
+    var closedTree = c.view(app, "press #export-close\nframe\n" + SETTLE);
+    assertFalse(closedTree.contains("export-dialog"), closedTree);
     CatalogRig.eventually(
         () -> c.servers.closed.stream().filter((PG + "/shop")::equals).count() >= 1);
   }
@@ -178,8 +172,7 @@ class ExportDialogTest {
     CatalogRig.eventually(() -> c.servers.interrupted.contains(EXPORT));
     gate.countDown();
     c.servers.heal(EXPORT);
-    c.run(app, "frame\n" + EXPORT_IT + SETTLE + "snap again\n");
-    var again = c.tree("again");
+    var again = c.view(app, "frame\n" + EXPORT_IT + SETTLE);
     assertTrue(line(again, "#export-done").contains("Exported"), again);
     assertTrue(Files.exists(file));
     // On a session of its own again, the third connection, as the second was given up.
@@ -220,25 +213,20 @@ class ExportDialogTest {
         Listed.of(Item.of(PUBLIC, Item.Kind.VIEW, "plain_totals")),
         new Listed(Item.of(PUBLIC, Item.Kind.VIEW, "kept_totals"), none, none, true, true));
     var app = opened();
-    c.run(
+    var nothing = c.view(
         app,
         choose(dir.resolve("data.sql")) + EXPORT_IT + SETTLE
             + "press role=radio label=\"Data only, of the tables\"\nframe\n"
             + "press role=button label=\"Check none of public\"\nframe\n"
             + "press role=checkbox label=\"total_of(integer)\"\nframe\n"
-            + "press role=checkbox label=\"plain_totals\"\nframe\nadvance 1\nframe\n"
-            + "snap none\n");
-    var nothing = c.tree("none");
+            + "press role=checkbox label=\"plain_totals\"\nframe\nadvance 1\nframe\n");
     assertTrue(line(nothing, "role=button label=\"Export\"").contains("disabled"), nothing);
     assertTrue(nothing.contains("none of them is checked"), nothing);
-    c.run(app, "press role=checkbox label=\"kept_totals\"\nframe\nadvance 1\nframe\nsnap kept\n");
-    var kept = c.tree("kept");
+    var kept = c.view(app, "press role=checkbox label=\"kept_totals\"\nframe\nadvance 1\nframe\n");
     assertFalse(line(kept, "role=button label=\"Export\"").contains("disabled"), kept);
     assertFalse(kept.contains("none of them is checked"), kept);
-    c.run(
-        app,
-        "press role=radio label=\"Structure only\"\nframe\nadvance 1\nframe\nsnap structure\n");
-    var structure = c.tree("structure");
+    var structure =
+        c.view(app, "press role=radio label=\"Structure only\"\nframe\nadvance 1\nframe\n");
     assertFalse(structure.contains("none of them is checked"), structure);
     // The export that ran wrote rows, whatever is chosen since.
     assertTrue(structure.contains(" rows to "), structure);
@@ -275,12 +263,12 @@ class ExportDialogTest {
             + SETTLE
             + open("Indexes")
             + SETTLE);
-    c.run(
+    var indexTree = c.view(
         app,
         "press role=treeitem label=\"orders_pkey\"\nframe\n"
             + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
-            + "press role=menuitem label=\"Export to SQL…\"\nframe\n" + SETTLE + "snap index\n");
-    assertTrue(c.tree("index").contains("\"Export shop.public to SQL\""), c.tree("index"));
+            + "press role=menuitem label=\"Export to SQL…\"\nframe\n" + SETTLE);
+    assertTrue(indexTree.contains("\"Export shop.public to SQL\""), indexTree);
   }
 
   @Test
@@ -292,29 +280,26 @@ class ExportDialogTest {
     c.ready(app, LEGACY);
     // The connection's row, then its database's of the same name below it.
     c.run(app, START + open("legacy") + SETTLE + "key ArrowDown\nkey ArrowRight\nframe\n" + SETTLE);
-    c.run(
+    var tree = c.view(
         app,
         "press role=treeitem label=\"accounts\"\nframe\n"
             + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n"
-            + "press role=menuitem label=\"Export to SQL…\"\nframe\n" + SETTLE + "snap mysql\n");
-    var tree = c.tree("mysql");
+            + "press role=menuitem label=\"Export to SQL…\"\nframe\n" + SETTLE);
     assertTrue(tree.contains("\"Export legacy to SQL\""), tree);
     assertTrue(tree.contains("role=checkbox label=\"Create the database\""), tree);
     // MariaDB and MySQL can check no foreign keys while the rows go.
     assertTrue(tree.contains("FOREIGN_KEY_CHECKS = 0"), tree);
     // Nor can they keep a table's triggers from firing for the data alone, which wait for it to
     // go with its structure, or not at all.
-    c.run(
+    var triggered = c.view(
         app,
         choose(dir.resolve("legacy.sql"))
-            + "press role=radio label=\"Data only, of the tables\"\nframe\nadvance 1\nframe\n"
-            + "snap triggered\n");
-    var triggered = c.tree("triggered");
+            + "press role=radio label=\"Data only, of the tables\"\nframe\nadvance 1\nframe\n");
     assertTrue(triggered.contains("#export-triggered"), triggered);
     assertTrue(triggered.contains("cannot keep the triggers of accounts from firing"), triggered);
     assertTrue(line(triggered, "role=button label=\"Export\"").contains("disabled"), triggered);
-    c.run(app, "press role=checkbox label=\"accounts\"\nframe\nadvance 1\nframe\nsnap unchecked\n");
-    var unchecked = c.tree("unchecked");
+    var unchecked =
+        c.view(app, "press role=checkbox label=\"accounts\"\nframe\nadvance 1\nframe\n");
     assertFalse(unchecked.contains("export-triggered"), unchecked);
     // It was the only table, so that only the trigger is checked now, which has no rows.
     assertTrue(unchecked.contains("#export-no-data"), unchecked);

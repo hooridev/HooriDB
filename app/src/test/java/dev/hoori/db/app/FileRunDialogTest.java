@@ -77,12 +77,10 @@ class FileRunDialogTest {
     var app = c.connectedH2("file_run");
     c.run(app, menu("local", CatalogTree.FILE_RUN));
     choose(app, file("run.sql", "CREATE TABLE t(id INT);\nINSERT INTO t VALUES (1);\nSELEC 1;"));
-    c.run(app, "press label=\"In one transaction\"\n" + OPENS + "snap transaction\n");
-    var transaction = c.tree("transaction");
+    var transaction = c.view(app, "press label=\"In one transaction\"\n" + OPENS);
     assertTrue(transaction.contains("H2 commits most DDL"), transaction);
     assertFalse(transaction.contains("LOCK TABLES"), transaction);
-    c.run(app, "press role=button label=\"Run\"\n" + SETTLE + "snap rolled\n");
-    var rolled = c.tree("rolled");
+    var rolled = c.view(app, "press role=button label=\"Run\"\n" + SETTLE);
     assertTrue(rolled.contains("The statement on line 1 may have committed changes"), rolled);
   }
 
@@ -131,8 +129,8 @@ class FileRunDialogTest {
         head.substring(0, Recorded.SHOWN - 1) + Character.toString(0x1F600) + "(2)".repeat(100_000);
     c.servers.statement(sql, List.of(new Result.Count(1)));
     var app = chosen(file("long.sql", sql + ";\n"));
-    c.run(app, "press role=button label=\"Run\"\n" + SETTLE + "snap ran\n");
-    assertTrue(c.tree("ran").contains("Ran to its end"), c.tree("ran"));
+    var ranTree = c.view(app, "press role=button label=\"Run\"\n" + SETTLE);
+    assertTrue(ranTree.contains("Ran to its end"), ranTree);
     var logged = app.state().statements.entries().stream()
         .filter(e -> e.sent().purpose() == Purpose.FILE)
         .toList();
@@ -146,8 +144,7 @@ class FileRunDialogTest {
   @Test
   void aFailureStopsTheRunUnlessItGoesOn() throws Exception {
     var app = chosen(file("stop.sql", "SELEC 1;\nINSERT INTO t VALUES (1);\n"));
-    c.run(app, "press role=button label=\"Run\"\n" + SETTLE + "snap stopped\n");
-    var stopped = c.tree("stopped");
+    var stopped = c.view(app, "press role=button label=\"Run\"\n" + SETTLE);
     assertTrue(stopped.contains("Stopped at an error"), stopped);
     assertTrue(stopped.contains("It stopped at line 1, after 1 statement."), stopped);
     // The file may have opened a transaction of its own.
@@ -161,11 +158,8 @@ class FileRunDialogTest {
   void aStopBeyondTheListedFailuresNamesNoLine() throws Exception {
     // The command it stops at comes after the failures the report lists.
     var app = chosen(file("many.sql", "SELEC 1;\n".repeat(FileRun.LISTED) + "\\connect x\n"));
-    c.run(
-        app,
-        "press label=\"Go on\"\n" + OPENS + "press role=button label=\"Run\"\n" + SETTLE
-            + "snap stopped\n");
-    var stopped = c.tree("stopped");
+    var stopped = c.view(
+        app, "press label=\"Go on\"\n" + OPENS + "press role=button label=\"Run\"\n" + SETTLE);
     assertTrue(stopped.contains("Stopped at an error"), stopped);
     assertTrue(stopped.contains("After 1001 statements."), stopped);
     assertFalse(stopped.contains("It stopped at line"), stopped);
@@ -178,8 +172,8 @@ class FileRunDialogTest {
     c.run(app, START + open("shop-prod") + SETTLE + menu("shop-prod", "New console") + SETTLE);
     assertTrue(runFile(app).isEnabled());
     // Asked in the main window, which another window's File menu does not see.
-    c.run(app, ConsoleRig.type(ConsoleConfirmationTest.WIPE) + ConsoleRig.RUN + "snap asked\n");
-    assertTrue(c.tree("asked").contains(ConsoleConfirmationTest.EVERY), c.tree("asked"));
+    var askedTree = c.view(app, ConsoleRig.type(ConsoleConfirmationTest.WIPE) + ConsoleRig.RUN);
+    assertTrue(askedTree.contains(ConsoleConfirmationTest.EVERY), askedTree);
     assertFalse(runFile(app).isEnabled());
   }
 
@@ -195,11 +189,10 @@ class FileRunDialogTest {
   @Test
   void oneTransactionRollsBackAFailure() throws Exception {
     var app = chosen(file("tx.sql", "INSERT INTO t VALUES (1);\nSELEC 1;\n"));
-    c.run(app, "press label=\"In one transaction\"\n" + OPENS + "snap transaction\n");
+    var transactionTree = c.view(app, "press label=\"In one transaction\"\n" + OPENS);
     // In a transaction an error always stops the run.
-    assertTrue(c.tree("transaction").contains("In one transaction an error stops the run"));
-    c.run(app, "press role=button label=\"Run\"\n" + SETTLE + "snap rolled\n");
-    var rolled = c.tree("rolled");
+    assertTrue(transactionTree.contains("In one transaction an error stops the run"));
+    var rolled = c.view(app, "press role=button label=\"Run\"\n" + SETTLE);
     assertTrue(rolled.contains("The transaction was rolled back."), rolled);
     assertTrue(c.servers.calls.contains("run " + PG + " ROLLBACK"), c.servers.calls.toString());
     assertTrue(c.servers.calls.contains("autocommit " + PG + " off"), c.servers.calls.toString());
@@ -216,11 +209,9 @@ class FileRunDialogTest {
         file(
             "dump.sql",
             "LOCK TABLES t WRITE;\nINSERT INTO t VALUES (1);\nUNLOCK TABLES;\nSELEC 1;\n"));
-    c.run(app, "press label=\"In one transaction\"\n" + OPENS + "snap transaction\n");
-    var transaction = c.tree("transaction");
+    var transaction = c.view(app, "press label=\"In one transaction\"\n" + OPENS);
     assertTrue(transaction.contains("LOCK TABLES, UNLOCK TABLES and GRANT"), transaction);
-    c.run(app, "press role=button label=\"Run\"\n" + SETTLE + "snap rolled\n");
-    var rolled = c.tree("rolled");
+    var rolled = c.view(app, "press role=button label=\"Run\"\n" + SETTLE);
     assertTrue(rolled.contains("The statement on line 3 may have committed changes"), rolled);
   }
 
@@ -230,8 +221,7 @@ class FileRunDialogTest {
         INVENTORY.withName("stock"),
         file("called.sql", "INSERT INTO t VALUES (1);\nCALL commits();\nSELEC 1;\n"));
     c.run(app, "press label=\"In one transaction\"\n" + OPENS + "snap transaction\n");
-    c.run(app, "press role=button label=\"Run\"\n" + SETTLE + "snap rolled\n");
-    var rolled = c.tree("rolled");
+    var rolled = c.view(app, "press role=button label=\"Run\"\n" + SETTLE);
     // The procedure, which could have committed the insert, was never called, so the rollback
     // undid all that ran.
     assertTrue(rolled.contains("The transaction was rolled back."), rolled);
@@ -247,19 +237,15 @@ class FileRunDialogTest {
   void aRunCanBeHiddenAndCancelled() throws Exception {
     var held = c.servers.hold("run " + PG + " SELECT pg_sleep(60)");
     var app = chosen(file("sleep.sql", "SELECT pg_sleep(60);\nINSERT INTO t VALUES (1);\n"));
-    c.run(app, "press role=button label=\"Run\"\n" + OPENS + "snap running\n");
-    var running = c.tree("running");
+    var running = c.view(app, "press role=button label=\"Run\"\n" + OPENS);
     assertTrue(running.contains("role=progressbar"), running);
     assertTrue(running.contains("Runs on shop-prod, shop."), running);
-    c.run(app, "press role=button label=\"Hide\"\n" + OPENS + "snap hidden\n");
-    var hidden = c.tree("hidden");
+    var hidden = c.view(app, "press role=button label=\"Hide\"\n" + OPENS);
     assertFalse(hidden.contains("role=dialog"), hidden);
     assertTrue(hidden.contains("Running sleep.sql…"), hidden);
-    c.run(
+    var cancelled = c.view(
         app,
-        "press #file-run\n" + OPENS + "press role=button label=\"Cancel run\"\nframe\n" + SETTLE
-            + "snap cancelled\n");
-    var cancelled = c.tree("cancelled");
+        "press #file-run\n" + OPENS + "press role=button label=\"Cancel run\"\nframe\n" + SETTLE);
     assertTrue(cancelled.contains("Cancelled after 1 statement."), cancelled);
     assertTrue(
         c.servers.interrupted.toString().contains("SELECT pg_sleep(60)"),
@@ -343,11 +329,10 @@ class FileRunDialogTest {
   void disconnectingAsksBeforeItCancelsARunInOneTransaction() throws Exception {
     var held = c.servers.hold("run " + PG + " SELECT pg_sleep(60)");
     var app = runningInOne();
-    c.run(app, menu("shop-prod", "Disconnect") + OPENS + "snap asked\n");
-    assertTrue(c.tree("asked").contains("and shop-prod disconnects?"), c.tree("asked"));
+    var askedTree = c.view(app, menu("shop-prod", "Disconnect") + OPENS);
+    assertTrue(askedTree.contains("and shop-prod disconnects?"), askedTree);
     // The press takes effect in the next frame, before the run can end.
-    c.run(app, "press role=button label=\"Cancel the run\"\nframe\n" + SETTLE + "snap cancelled\n");
-    var cancelled = c.tree("cancelled");
+    var cancelled = c.view(app, "press role=button label=\"Cancel the run\"\nframe\n" + SETTLE);
     assertTrue(cancelled.contains("Cancelled as its connection ended"), cancelled);
     assertTrue(cancelled.contains("The transaction was rolled back"), cancelled);
     assertFalse(app.state().catalog.connected(SHOP.id()));
@@ -381,18 +366,14 @@ class FileRunDialogTest {
         "ROLLBACK",
         List.of(FakeServers.serverError(Failure.Kind.CONNECTION_LOST, "the server went away")));
     var app = chosen(file("tx.sql", "INSERT INTO t VALUES (1);\nSELEC 1;\n"));
-    c.run(
+    var doubt = c.view(
         app,
         "press label=\"In one transaction\"\n" + OPENS + "press role=button label=\"Run\"\n"
-            + SETTLE + "snap doubt\n");
-    var doubt = c.tree("doubt");
+            + SETTLE);
     assertTrue(doubt.contains("The transaction's end failed."), doubt);
     // The notices are in a panel of the main window, behind the dialog.
-    c.run(
-        app,
-        "press role=button label=\"Close\"\n" + OPENS + ConsoleNoticeTest.NOTICES
-            + "snap notices\n");
-    var notices = c.tree("notices");
+    var notices =
+        c.view(app, "press role=button label=\"Close\"\n" + OPENS + ConsoleNoticeTest.NOTICES);
     assertTrue(
         ConsoleRig.near(notices, "#notice-1")
             .contains("The end of the file's transaction failed: the server went away"),
@@ -404,11 +385,10 @@ class FileRunDialogTest {
     var app = chosen(file("one.sql", "INSERT INTO t VALUES (1);\n"));
     // The tree's link is open, the run's waits.
     var opening = c.servers.hold("open " + PG + "/shop");
-    c.run(
+    var given = c.view(
         app,
         "press role=button label=\"Run\"\n" + OPENS + "press role=button label=\"Cancel run\"\n"
-            + "frame\n" + SETTLE + "snap given\n");
-    var given = c.tree("given");
+            + "frame\n" + SETTLE);
     assertTrue(given.contains("The run was given up before it began."), given);
     opening.countDown();
     c.run(app, SETTLE);
@@ -426,8 +406,7 @@ class FileRunDialogTest {
             + open("shop-prod")
             + SETTLE
             + menu("shop-prod", "Server tools", CatalogTree.FILE_RUN));
-    c.run(app, "press #connection\n" + OPENS + "snap connections\n");
-    var connections = c.tree("connections");
+    var connections = c.view(app, "press #connection\n" + OPENS);
     // Every connection of SQL, the chosen one first, and one not connected marked so.
     var options = connections.lines().filter(l -> l.contains("role=option")).toList();
     assertEquals(2, options.size(), connections);
@@ -440,9 +419,7 @@ class FileRunDialogTest {
   void aDatabasesMenuRunsOnThatDatabase() throws Exception {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(
-        app, START + open("shop-prod") + SETTLE + menu("shop", CatalogTree.FILE_RUN) + "snap db\n");
-    var tree = c.tree("db");
+    var tree = c.view(app, START + open("shop-prod") + SETTLE + menu("shop", CatalogTree.FILE_RUN));
     assertTrue(tree.contains("role=dialog label=\"" + FileRunDialog.TITLE + "\""), tree);
     assertEquals("shop", app.state().dialogs.fileRun.database);
     // Run waits for a file.

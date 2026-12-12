@@ -196,17 +196,16 @@ class TableFilesTest {
   void aCancelledExportLeavesNoFile() throws Exception {
     var gate = servers.hold("export " + CUSTOMERS);
     var app = exporting("customers");
-    c.run(
+    var running = c.view(
         app,
         "dialog " + quoted(out) + "\n" + press("choose-folder") + "await\nframe\n" + press("export")
-            + SHOWN + "snap running\n");
-    var running = c.tree("running");
+            + SHOWN);
     assertTrue(running.contains("Exporting customers (1 of 1)"), running);
     assertTrue(line(running, "#export-cancel").contains("Cancel"), running);
 
-    c.run(app, press("export-cancel") + SETTLE + "snap cancelled\n");
+    var cancelledTree = c.view(app, press("export-cancel") + SETTLE);
     gate.countDown();
-    var cancelled = c.tree("cancelled");
+    var cancelled = cancelledTree;
     assertTrue(line(cancelled, "#export-outcome").contains("Export cancelled"), cancelled);
     assertTrue(servers.interrupted.contains("export " + CUSTOMERS), servers.interrupted.toString());
     CatalogRig.eventually(() -> {
@@ -242,11 +241,9 @@ class TableFilesTest {
     assertTrue(shown(ready, "map-0").contains("\"ID\""), ready);
     assertTrue(shown(ready, "map-1").contains("\"Name\""), ready);
 
-    c.run(
+    var done = c.view(
         app,
-        "press role=radio label=\"Empty the table first\"\nframe\n" + press("import") + SETTLE
-            + "snap done\n");
-    var done = c.tree("done");
+        "press role=radio label=\"Empty the table first\"\nframe\n" + press("import") + SETTLE);
     assertTrue(line(done, "#import-outcome").contains("Imported"), done);
     assertTrue(done.contains("2 rows written into customers."), done);
     assertEquals(List.of(List.of(7L, "Carol"), List.of(8L, "Dan")), servers.rowsOf(CUSTOMERS));
@@ -262,11 +259,11 @@ class TableFilesTest {
     // Two headers name it in other cases, so neither is taken for it.
     assertTrue(shown(ready, "map-1").contains("Not imported"), ready);
 
-    c.run(
+    var doneTree = c.view(
         app,
         choose("map-1", "Name") + "press role=radio label=\"Empty the table first\"\nframe\n"
-            + press("import") + SETTLE + "snap done\n");
-    assertTrue(line(c.tree("done"), "#import-outcome").contains("Imported"), c.tree("done"));
+            + press("import") + SETTLE);
+    assertTrue(line(doneTree, "#import-outcome").contains("Imported"), doneTree);
     assertEquals(List.of(List.of(3L, "Carol")), servers.rowsOf(CUSTOMERS));
   }
 
@@ -275,8 +272,7 @@ class TableFilesTest {
     servers.refusesImported(CUSTOMERS, "Bob");
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Bob\nx,Eve\n5\n");
     var app = importing(file, "press role=radio label=\"Skip the row and go on\"\nframe\n");
-    c.run(app, press("import") + SETTLE + "snap done\n");
-    var done = c.tree("done");
+    var done = c.view(app, press("import") + SETTLE);
     assertTrue(done.contains("1 row written into customers, 3 rows skipped."), done);
     assertTrue(done.contains("label=\"Rows that failed\""), done);
     assertTrue(done.contains("duplicate key value"), done);
@@ -290,8 +286,7 @@ class TableFilesTest {
     servers.refusesImported(CUSTOMERS, "Bob");
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Bob\n");
     var app = importing(file, "");
-    c.run(app, press("import") + SETTLE + "snap done\n");
-    var done = c.tree("done");
+    var done = c.view(app, press("import") + SETTLE);
     assertTrue(line(done, "#import-outcome").contains("Stopped at line 3"), done);
     assertTrue(done.contains("Nothing was imported."), done);
     assertEquals(2, servers.rowsOf(CUSTOMERS).size());
@@ -303,8 +298,7 @@ class TableFilesTest {
     var before = servers.rowsOf(CUSTOMERS);
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Bob\n");
     var app = importing(file, "press role=radio label=\"Empty the table first\"\nframe\n");
-    c.run(app, press("import") + SETTLE + "snap done\n");
-    var done = c.tree("done");
+    var done = c.view(app, press("import") + SETTLE);
     assertTrue(line(done, "#import-outcome").contains("Stopped at line 3"), done);
     assertTrue(done.contains("Nothing was imported."), done);
     assertEquals(before, servers.rowsOf(CUSTOMERS));
@@ -316,12 +310,10 @@ class TableFilesTest {
     var app = importing(file, "");
     assertFalse(line(c.tree("ready"), "#import ").contains("disabled"), c.tree("ready"));
     // Import, pressed before the file is read again without a header, waits for it.
-    c.run(
-        app,
-        "press role=checkbox label=\"First row names the columns\"\npress #import\n" + SETTLE
-            + "snap again\n");
+    var againTree = c.view(
+        app, "press role=checkbox label=\"First row names the columns\"\npress #import\n" + SETTLE);
     assertFalse(servers.calls.contains("import " + CUSTOMERS), servers.calls.toString());
-    var again = c.tree("again");
+    var again = againTree;
     assertTrue(again.contains("\"Column 1\""), again);
     assertTrue(shown(again, "map-0").contains("\"Column 1\""), again);
     assertFalse(line(again, "#import ").contains("disabled"), again);
@@ -334,8 +326,7 @@ class TableFilesTest {
         out.resolve("people.csv"),
         "id,name\n3," + FakeSecrets.PASSWORD + "\nx,Eve\n4," + FakeSecrets.PASSWORD + "\n");
     var app = importing(file, "press role=radio label=\"Skip the row and go on\"\nframe\n");
-    c.run(app, press("import") + SETTLE + "snap skipped\n");
-    var skipped = c.tree("skipped");
+    var skipped = c.view(app, press("import") + SETTLE);
     assertTrue(skipped.contains("label=\"Rows that failed\""), skipped);
     assertTrue(skipped.contains(ConnectionException.WITHHELD), skipped);
     // The file's own values show in its preview, but no failure says them.
@@ -348,8 +339,7 @@ class TableFilesTest {
     var file = Files.writeString(
         out.resolve("people.csv"), "id,name\n3,Carol\n4," + FakeSecrets.PASSWORD + "\n");
     var app = importing(file, "");
-    c.run(app, press("import") + SETTLE + "snap stopped\n");
-    var stopped = c.tree("stopped");
+    var stopped = c.view(app, press("import") + SETTLE);
     assertTrue(line(stopped, "#import-outcome").contains("Stopped at line 3"), stopped);
     assertTrue(stopped.contains(ConnectionException.WITHHELD), stopped);
     assertFalse(stopped.contains("already exists"), stopped);
@@ -362,14 +352,13 @@ class TableFilesTest {
     var app = importing(file, ONE_ROW_BATCH);
     c.run(app, press("import") + SHOWN);
     CatalogRig.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " 2"));
-    c.run(app, press("import-cancel") + "snap cancelling\n");
-    var cancelling = c.tree("cancelling");
+    var cancelling = c.view(app, press("import-cancel"));
     assertTrue(cancelling.contains("label=\"Cancelling the import\""), cancelling);
     assertTrue(line(cancelling, "#import-cancel").contains("disabled"), cancelling);
 
-    c.run(app, SETTLE + SHOWN + "snap cancelled\n");
+    var cancelledTree = c.view(app, SETTLE + SHOWN);
     gate.countDown();
-    var cancelled = c.tree("cancelled");
+    var cancelled = cancelledTree;
     assertTrue(line(cancelled, "#import-outcome").contains("Import cancelled"), cancelled);
     assertTrue(cancelled.contains("Earlier batches committed 1 row."), cancelled);
     assertTrue(servers.interrupted.contains("import " + CUSTOMERS + " 2"));
@@ -383,9 +372,9 @@ class TableFilesTest {
     var app = importing(file, ONE_ROW_BATCH);
     c.run(app, press("import") + SHOWN);
     CatalogRig.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " 2"));
-    c.run(app, "key Escape\nframe\n" + SETTLE + SHOWN + "snap cancelled\n");
+    var cancelledTree = c.view(app, "key Escape\nframe\n" + SETTLE + SHOWN);
     gate.countDown();
-    var cancelled = c.tree("cancelled");
+    var cancelled = cancelledTree;
     assertTrue(line(cancelled, "#import-outcome").contains("Import cancelled"), cancelled);
     assertTrue(cancelled.contains("Earlier batches committed 1 row."), cancelled);
     assertTrue(servers.interrupted.contains("import " + CUSTOMERS + " 2"));
@@ -401,12 +390,11 @@ class TableFilesTest {
     c.run(app, press("import") + SHOWN);
     CatalogRig.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " commit"));
     var reads = reads();
-    c.run(app, press("import-cancel") + "snap cancelling\n");
-    assertTrue(c.tree("cancelling").contains("label=\"Cancelling the import\""));
+    var cancellingTree = c.view(app, press("import-cancel"));
+    assertTrue(cancellingTree.contains("label=\"Cancelling the import\""));
 
     gate.countDown();
-    c.run(app, SETTLE + SHOWN + SETTLE + "snap done\n");
-    var done = c.tree("done");
+    var done = c.view(app, SETTLE + SHOWN + SETTLE);
     assertTrue(line(done, "#import-outcome").contains("Imported"), done);
     assertTrue(done.contains("2 rows written into customers."), done);
     assertEquals(4, servers.rowsOf(CUSTOMERS).size());
@@ -425,12 +413,17 @@ class TableFilesTest {
     var readOnly = SHOP.withReadOnly(true);
     var app = c.app(readOnly);
     c.ready(app, readOnly);
-    c.run(
+    var refused = c.view(
         app,
-        CatalogRig.START + CatalogRig.open("shop-prod") + SETTLE
-            + CatalogRig.open("shop") + SETTLE + CatalogRig.open("public") + SETTLE
-            + menu("customers", "Data", CatalogTree.IMPORT) + SETTLE + "snap refused\n");
-    var refused = c.tree("refused");
+        CatalogRig.START
+            + CatalogRig.open("shop-prod")
+            + SETTLE
+            + CatalogRig.open("shop")
+            + SETTLE
+            + CatalogRig.open("public")
+            + SETTLE
+            + menu("customers", "Data", CatalogTree.IMPORT)
+            + SETTLE);
     assertTrue(line(refused, "#read-only").contains("The connection is read-only"), refused);
     assertFalse(refused.contains("#import "), refused);
     assertFalse(servers.calls.stream().anyMatch(call -> call.startsWith("import ")));
@@ -461,18 +454,15 @@ class TableFilesTest {
   @Test
   void theFileMenuExportsAndImportsTheTableSelected() throws Exception {
     var app = t.shop();
-    c.run(
+    var menu = c.view(
         app,
         "press role=treeitem label=\"customers\"\nframe\n"
             + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\n"
-            + SHOWN + "snap menu\n");
-    var menu = c.tree("menu");
+            + SHOWN);
     assertFalse(line(menu, "label=\"" + CatalogTree.EXPORT + "\"").contains("disabled"), menu);
     assertFalse(line(menu, "label=\"" + CatalogTree.IMPORT + "\"").contains("disabled"), menu);
-    c.run(
-        app,
-        "press role=menuitem label=\"" + CatalogTree.IMPORT + "\"\n" + SHOWN + SETTLE
-            + "snap import\n");
-    assertTrue(c.tree("import").contains("role=dialog label=\"Import into customers\""));
+    var importTree =
+        c.view(app, "press role=menuitem label=\"" + CatalogTree.IMPORT + "\"\n" + SHOWN + SETTLE);
+    assertTrue(importTree.contains("role=dialog label=\"Import into customers\""));
   }
 }
