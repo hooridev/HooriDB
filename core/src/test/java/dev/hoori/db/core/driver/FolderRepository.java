@@ -27,6 +27,7 @@ public final class FolderRepository implements Repository {
   final Path root;
   final List<String> opened = new CopyOnWriteArrayList<>();
   final List<String> asked = new CopyOnWriteArrayList<>();
+  final Set<String> unknownLengths = new HashSet<>();
   final Set<String> malformed = new HashSet<>();
   final Set<String> breakingOff = new HashSet<>(); // answered, then cut off after half the body
   boolean offline;
@@ -67,7 +68,8 @@ public final class FolderRepository implements Repository {
           },
           bytes.length);
     }
-    return new Response(new ByteArrayInputStream(bytes), bytes.length);
+    return new Response(
+        new ByteArrayInputStream(bytes), unknownLengths.contains(path) ? -1 : bytes.length);
   }
 
   @Override

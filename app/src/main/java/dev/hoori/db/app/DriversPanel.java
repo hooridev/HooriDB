@@ -60,6 +60,117 @@ final class DriversPanel {
     String name() {
       return Fetch.name(provider);
     }
+
+    /** The version Download would download, or null while it is not known. */
+    String target() {
+      return pick != null ? pick : versions.recommended();
+    }
+
+    boolean downloaded(String version) {
+      var read = versions.last;
+      return read != null && read.sizes().containsKey(version);
+    }
+
+    void startDownload(State s) {
+      var version = target();
+      if (version == null || work != null || s.drivers == null) {
+        return;
+      }
+      var store = s.drivers.store;
+      var driver = driver();
+      problem = null;
+      download = new Download(version, 0, -1);
+      work = s.app.background(
+          "download a driver",
+          (Work.Progress<Download> progress) -> {
+            store.download(
+                driver,
+                version,
+                (done, total) -> progress.report(new Download(version, done, total)));
+            return version;
+          },
+          report -> download = report,
+          _ -> {
+            finishDownload();
+            versions.read(s);
+          },
+          error -> {
+            finishDownload();
+            problem = new Problem(
+                name() + " " + version + " could not be downloaded",
+                Fetch.text(error, s.drivers),
+                version);
+          });
+    }
+
+    void cancelDownload() {
+      if (download != null) {
+        work.cancel();
+        finishDownload();
+      }
+    }
+
+    private void finishDownload() {
+      work = null;
+      download = null;
+    }
+
+    /**
+     * Deletes the version, unless a connection began to use it meanwhile; from here until the delete
+     * ends, no connection begins to. A loaded one is closed first, once the connections that still
+     * close with it have ended.
+     */
+    void delete(State s, String version) {
+      if (work != null || !s.claimForDelete(driver(), version)) {
+        return;
+      }
+      var driver = driver();
+      var store = s.drivers.store;
+      var loaded = s.drivers.unload(driver, version);
+      deleting = version;
+      problem = null;
+      work = s.app.background(
+          "delete a driver",
+          () -> {
+            if (loaded != null) {
+              loaded.released(Lane.CLOSES); // past it, what still closes is given up
+              try {
+                loaded.close(); // Windows deletes no file that is open
+              } catch (IOException _) {
+                // The delete says whether the file can go.
+              }
+            }
+            store.delete(driver, version);
+            return version;
+          },
+          _ -> {
+            finishDelete(s);
+            s.drivers.forget(driver, version);
+            versions.read(s);
+            s.tell(name() + " " + version + " deleted");
+          },
+          error -> {
+            finishDelete(s);
+            problem = new Problem(
+                name() + " " + version + " could not be deleted", notDeleted(s, error), null);
+            versions.read(s);
+          });
+    }
+
+    private void finishDelete(State s) {
+      s.drivers.deleting(driver(), deleting, false);
+      deleting = null;
+      work = null;
+    }
+
+    /** Why a delete failed, and what to do. */
+    private static String notDeleted(State s, Exception error) {
+      if (error instanceof DriverException e && e.failure() == DriverException.Failure.STORAGE) {
+        return "The drivers folder could not be changed" + Fetch.why(e)
+            + ". Check that HooriDB may write to it, then try again.";
+      }
+      return Fetch.text(error, s.drivers);
+    }
   }
 
   final List<Kind> kinds = new ArrayList<>();
@@ -106,9 +217,7 @@ final class DriversPanel {
     for (var kind : kinds) {
       kind.box.close();
       kind.versions.close();
-      if (kind.download != null) {
-        cancel(kind);
-      }
+      kind.cancelDownload();
     }
   }
 
@@ -117,114 +226,6 @@ final class DriversPanel {
     for (var kind : kinds) {
       kind.box.close();
     }
-  }
-
-  /** The version Download would download, or null while it is not known. */
-  private static String target(Kind kind) {
-    return kind.pick != null ? kind.pick : kind.versions.recommended();
-  }
-
-  private static boolean downloaded(Kind kind, String version) {
-    var read = kind.versions.last;
-    return read != null && read.sizes().containsKey(version);
-  }
-
-  void download(State s, Kind kind) {
-    var version = target(kind);
-    if (version == null || kind.work != null || s.drivers == null) {
-      return;
-    }
-    var store = s.drivers.store;
-    var driver = kind.driver();
-    kind.problem = null;
-    kind.download = new Download(version, 0, -1);
-    kind.work = s.app.background(
-        "download a driver",
-        (Work.Progress<Download> progress) -> {
-          store.download(
-              driver,
-              version,
-              (done, total) -> progress.report(new Download(version, done, total)));
-          return version;
-        },
-        report -> kind.download = report,
-        done -> {
-          kind.work = null;
-          kind.download = null;
-          kind.versions.read(s);
-        },
-        error -> {
-          kind.work = null;
-          kind.download = null;
-          kind.problem = new Problem(
-              kind.name() + " " + version + " could not be downloaded",
-              Fetch.text(error, s.drivers),
-              version);
-        });
-  }
-
-  /** Cancel download: nothing of it is left. */
-  void cancel(Kind kind) {
-    if (kind.work != null) {
-      kind.work.cancel();
-      kind.work = null;
-    }
-    kind.download = null;
-  }
-
-  /**
-   * Deletes the version, unless a connection began to use it meanwhile; from here until the delete
-   * ends, no connection begins to. A loaded one is closed first, once the connections that still
-   * close with it have ended.
-   */
-  void delete(State s, Kind kind, String version) {
-    if (kind.work != null || !s.claimForDelete(kind.driver(), version)) {
-      return;
-    }
-    var driver = kind.driver();
-    var store = s.drivers.store;
-    var loaded = s.drivers.unload(driver, version);
-    kind.deleting = version;
-    kind.problem = null;
-    kind.work = s.app.background(
-        "delete a driver",
-        () -> {
-          if (loaded != null) {
-            loaded.released(Lane.CLOSES); // past it, what still closes is given up
-            try {
-              loaded.close(); // Windows deletes no file that is open
-            } catch (IOException _) {
-              // The delete says whether the file can go.
-            }
-          }
-          store.delete(driver, version);
-          return version;
-        },
-        done -> {
-          kind.deleting = null;
-          kind.work = null;
-          s.drivers.deleting(driver, version, false);
-          s.drivers.forget(driver, version);
-          kind.versions.read(s);
-          s.tell(kind.name() + " " + version + " deleted");
-        },
-        error -> {
-          kind.deleting = null;
-          kind.work = null;
-          s.drivers.deleting(driver, version, false);
-          kind.problem = new Problem(
-              kind.name() + " " + version + " could not be deleted", notDeleted(s, error), null);
-          kind.versions.read(s);
-        });
-  }
-
-  /** Why a delete failed, and what to do. */
-  private static String notDeleted(State s, Exception error) {
-    if (error instanceof DriverException e && e.failure() == DriverException.Failure.STORAGE) {
-      return "The drivers folder could not be changed" + Fetch.why(e)
-          + ". Check that HooriDB may write to it, then try again.";
-    }
-    return Fetch.text(error, s.drivers);
   }
 
   /** Sections for every provider, or an empty state when drivers are unavailable. */
@@ -270,7 +271,7 @@ final class DriversPanel {
           ? null
           : () -> {
             kind.pick = p.download();
-            download(s, kind);
+            kind.startDownload(s);
           };
       parts.add(
           p.download() == null
@@ -309,7 +310,7 @@ final class DriversPanel {
             Button.Variant.GHOST,
             Symbol.DELETE,
             "Delete " + kind.name() + " " + version,
-            free ? () -> delete(s, kind, version) : null,
+            free ? () -> kind.delete(s, version) : null,
             Button.options()
                 .tone(Button.Tone.DANGER)
                 .state(deletingThis ? Button.State.BUSY : Button.State.READY)
@@ -320,11 +321,11 @@ final class DriversPanel {
   private El downloadRow(State s, Kind kind, boolean locked) {
     Theme t = Theme.CURRENT.get();
     var versions = kind.versions;
-    var target = target(kind);
+    var target = kind.target();
     String note;
     if (versions.last != null && versions.last.error() != null) {
       note = versions.problem(s.drivers);
-    } else if (target != null && downloaded(kind, target)) {
+    } else if (target != null && kind.downloaded(target)) {
       note = target + " is downloaded.";
     } else if (versions.young(target)) {
       var age = versions.age(target);
@@ -346,8 +347,8 @@ final class DriversPanel {
         .key("version-" + kind.provider.name())
         .label(kind.name() + " version")
         .w(t.size().field());
-    boolean can = !locked && target != null && !downloaded(kind, target) && kind.work == null;
-    El download = button(SECONDARY, "Download", can ? () -> download(s, kind) : null)
+    boolean can = !locked && target != null && !kind.downloaded(target) && kind.work == null;
+    El download = button(SECONDARY, "Download", can ? () -> kind.startDownload(s) : null)
         .label("Download " + kind.name());
     El controls = row().gap(t.space().s()).align(Style.Align.CENTER);
     if (versions.readingChoices()) {
@@ -366,6 +367,6 @@ final class DriversPanel {
         "Downloading " + kind.name() + " " + d.version(),
         d.done(),
         d.total(),
-        locked ? null : () -> cancel(kind)));
+        locked ? null : kind::cancelDownload));
   }
 }

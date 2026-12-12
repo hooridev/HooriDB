@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -325,9 +326,11 @@ public class DriverStoreTest {
   }
 
   @Test
-  void aDownloadIsBounded() throws Exception {
+  void aDownloadIsBoundedEvenWithoutAContentLength() throws Exception {
     repository.publish(DRIVER, "1.0.0", new byte[2048], Sum.SHA256, NOW);
+    repository.unknownLengths.add(store.address(DRIVER, "1.0.0"));
     var small = new DriverStore(storage, repository, 1024);
+    assertEquals(-1, small.size(DRIVER, "1.0.0"));
     assertFailure(
         Failure.TOO_LARGE, () -> small.download(DRIVER, "1.0.0", DriverStore.Progress.NONE));
     assertEquals(List.of(), files());
@@ -367,12 +370,15 @@ public class DriverStoreTest {
     store.download(DRIVER, "2.0.0", DriverStore.Progress.NONE);
     try (var one = store.load(DRIVER, "1.0.0");
         var two = store.load(DRIVER, "2.0.0")) {
+      var before = Thread.currentThread().getContextClassLoader();
       assertEquals("1", one.connect("jdbc:fake:a", new Properties()).getCatalog());
       assertEquals("2", two.connect("jdbc:fake:b", new Properties()).getCatalog());
+      assertSame(before, Thread.currentThread().getContextClassLoader());
       assertNotSame(one.driver().getClass(), two.driver().getClass());
       assertThrows(
           java.sql.SQLException.class, () -> one.connect("jdbc:other:a", new Properties()));
 
+      assertSame(before, Thread.currentThread().getContextClassLoader());
       var loader = one.driver().getClass().getClassLoader();
       assertThrows(
           ClassNotFoundException.class,
@@ -385,11 +391,13 @@ public class DriverStoreTest {
   }
 
   @Test
-  void aClassThatIsNoDriverIsRefused() throws Exception {
-    var wrong = new Driver(DRIVER.group(), DRIVER.artifact(), "fake.jdbc.Missing");
+  void refusesBothMissingClassesAndClassesWithoutTheDriverInterface() throws Exception {
     repository.publish(DRIVER, "1.0.0", FakeDriver.jar("1", temp), Sum.SHA256, NOW);
     store.download(DRIVER, "1.0.0", DriverStore.Progress.NONE);
-    assertFailure(Failure.NOT_A_DRIVER, () -> store.load(wrong, "1.0.0"));
+    for (var className : List.of("fake.jdbc.Missing", "java.lang.String")) {
+      var wrong = new Driver(DRIVER.group(), DRIVER.artifact(), className);
+      assertFailure(Failure.NOT_A_DRIVER, () -> store.load(wrong, "1.0.0"));
+    }
   }
 
   @Test
@@ -617,6 +625,20 @@ public class DriverStoreTest {
 
   private static Driver part(String artifact) {
     return new Driver(DRIVER.group(), artifact, DRIVER.driverClass());
+  }
+
+  @Test
+  void anOversizedPartStopsTheDownloadBeforeCopyingEarlierFiles() throws Exception {
+    repository.publish(PARTED, "1.0", BYTES, Sum.SHA256, NOW);
+    repository.publish(part("fake-core"), "1.0", new byte[BYTES.length + 1], Sum.SHA256, NOW);
+    repository.unknownLengths.add(store.address(PARTED, "1.0"));
+    var small = new DriverStore(storage, repository, BYTES.length);
+    assertFailure(Failure.TOO_LARGE, () -> small.size(PARTED, "1.0"));
+    var progress = new ArrayList<Long>();
+    assertFailure(
+        Failure.TOO_LARGE, () -> small.download(PARTED, "1.0", (done, _) -> progress.add(done)));
+    assertTrue(progress.isEmpty(), progress.toString());
+    assertEquals(List.of(), files());
   }
 
   @Test

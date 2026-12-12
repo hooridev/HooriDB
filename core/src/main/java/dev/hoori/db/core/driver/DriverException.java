@@ -1,5 +1,9 @@
 package dev.hoori.db.core.driver;
 
+import static dev.hoori.db.core.driver.DriverException.Failure.CANCELLED;
+import static dev.hoori.db.core.driver.DriverException.Failure.STORAGE;
+
+import java.io.IOException;
 import java.io.Serial;
 
 /** Why a driver could not be listed, downloaded or loaded. */
@@ -55,6 +59,18 @@ public final class DriverException extends Exception {
 
   public DriverException(Failure failure, String message) {
     this(failure, message, null);
+  }
+
+  static void checkCancelled(String path) throws DriverException {
+    if (Thread.currentThread().isInterrupted()) {
+      throw new DriverException(CANCELLED, path);
+    }
+  }
+
+  static DriverException storage(IOException e) {
+    return Thread.currentThread().isInterrupted()
+        ? new DriverException(CANCELLED, "storage", e)
+        : new DriverException(STORAGE, String.valueOf(e.getMessage()), e);
   }
 
   public Failure failure() {

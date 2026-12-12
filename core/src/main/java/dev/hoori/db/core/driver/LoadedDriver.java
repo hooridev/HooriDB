@@ -65,28 +65,30 @@ public final class LoadedDriver implements AutoCloseable {
     if (documents == null) {
       throw new IllegalStateException("Not a driver of documents");
     }
-    var thread = Thread.currentThread();
-    var previous = thread.getContextClassLoader();
-    thread.setContextClassLoader(loader);
-    try {
-      return documents.connect(target, password);
-    } finally {
-      thread.setContextClassLoader(previous);
-    }
+    return withLoader(() -> documents.connect(target, password));
   }
 
   /** Opens a connection; the properties hold the user and the password, if any. */
   public Connection connect(String url, Properties properties) throws SQLException {
+    var connection = withLoader(() -> driver().connect(url, properties));
+    if (connection == null) {
+      throw new SQLException("The driver does not accept this URL");
+    }
+    return connection;
+  }
+
+  @FunctionalInterface
+  private interface Connect<T, E extends Exception> {
+    T open() throws E;
+  }
+
+  // Both JDBC and document drivers can look up their own resources through this thread.
+  private <T, E extends Exception> T withLoader(Connect<T, E> connect) throws E {
     var thread = Thread.currentThread();
     var previous = thread.getContextClassLoader();
-    // Some drivers look up their own parts through the thread's class loader.
     thread.setContextClassLoader(loader);
     try {
-      var connection = driver().connect(url, properties);
-      if (connection == null) {
-        throw new SQLException("The driver does not accept this URL");
-      }
-      return connection;
+      return connect.open();
     } finally {
       thread.setContextClassLoader(previous);
     }
