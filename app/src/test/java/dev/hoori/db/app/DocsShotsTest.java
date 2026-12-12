@@ -927,7 +927,8 @@ class DocsShotsTest {
             + close("shop-staging") + SHOP_TREE + menu("orders", "Data", SyncTab.COMPARE_DATA)
             + SETTLE
             + SyncTabTest.choose("shop-staging · shop.public.orders") + SETTLE
-            + SyncTabTest.COMPARE + "frame\nframe\n",
+            + SyncTabTest.COMPARE
+            + "frame\nframe\npress #cell-2-3\nframe\nmove 4,4\nadvance 1\nframe\n",
         "compare-data",
         look);
   }
