@@ -66,6 +66,8 @@ class ChangesTest {
     var edited = none.edit(read, 1, at.plusHours(1));
     // The same row as another session read it.
     var again = row(written, at);
+    var key = new RowKey(columns);
+    assertEquals(key.values(read), key.values(again));
     assertEquals(List.of(new Change.Delete(again)), edited.delete(again).changes());
   }
 

@@ -13,10 +13,8 @@ import dev.hoori.db.core.query.QueryException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -25,7 +23,6 @@ import java.util.Set;
 import java.util.StringJoiner;
 import java.util.TreeMap;
 import java.util.function.Function;
-import java.util.stream.IntStream;
 
 /**
  * Changes of the rows of a table, collected until they are written: new values of cells, new
@@ -63,17 +60,18 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
     if (columns.isEmpty()) {
       throw new IllegalArgumentException(table.name() + " has no columns");
     }
+    var key = new RowKey(columns);
     for (var change : changes) {
       switch (change) {
         case Change.Update(var row, var values) -> {
-          requireRow(columns, row);
+          key.require(row);
           requireValues(columns, values);
           if (values.isEmpty()) {
             throw new IllegalArgumentException("An update without values");
           }
         }
         case Change.Insert(var values) -> requireValues(columns, values);
-        case Change.Delete(var row) -> requireRow(columns, row);
+        case Change.Delete(var row) -> key.require(row);
       }
     }
   }
@@ -106,20 +104,20 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
    * @throws IllegalStateException if the row is to be deleted
    */
   public Changes edit(List<Object> row, int column, Object value) {
-    requireRow(columns, row);
+    var key = new RowKey(columns);
+    key.require(row);
     requireOriginal(row, column);
-    var key = key(row);
     var changed = new ArrayList<>(changes);
     for (var i = 0; i < changed.size(); i++) {
-      if (changed.get(i) instanceof Change.Delete(var deleted) && key(deleted).equals(key)) {
+      if (changed.get(i) instanceof Change.Delete(var deleted) && key.matches(deleted, row)) {
         throw new IllegalStateException("The row is to be deleted");
       }
       if (changed.get(i) instanceof Change.Update(var updated, var values)
-          && key(updated).equals(key)) {
+          && key.matches(updated, row)) {
         return edit(changed, i, updated, values, column, value);
       }
     }
-    if (Objects.equals(instant(row.get(column)), instant(value))) {
+    if (Objects.equals(RowKey.instant(row.get(column)), RowKey.instant(value))) {
       return this;
     }
     var values = new TreeMap<Integer, Object>();
@@ -138,7 +136,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
       int column,
       Object value) {
     var edited = new TreeMap<>(values);
-    if (Objects.equals(instant(row.get(column)), instant(value))) {
+    if (Objects.equals(RowKey.instant(row.get(column)), RowKey.instant(value))) {
       edited.remove(column);
     } else {
       edited.put(column, value);
@@ -176,16 +174,16 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
 
   /** With the row as it was read to be deleted, in place of its update. */
   public Changes delete(List<Object> row) {
-    requireRow(columns, row);
-    var key = key(row);
+    var key = new RowKey(columns);
+    key.require(row);
     var changed = new ArrayList<Change>();
     for (var change : changes) {
       switch (change) {
-        case Change.Update update when key(update.row()).equals(key) -> {
+        case Change.Update update when key.matches(update.row(), row) -> {
           // The deletion takes its place.
         }
         case Change.Delete delete
-        when key(delete.row()).equals(key) -> {
+        when key.matches(delete.row(), row) -> {
           return this;
         }
         default -> changed.add(change);
@@ -688,12 +686,12 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
   // key, which compare exactly as unchanged() does, NULL as well, or plainly for people to read.
   String where(Provider provider, List<Object> row, boolean exact, Function<Object, String> value) {
     var dialect = provider.dialect().rows();
-    boolean keyed = keyed(columns);
+    var key = new RowKey(columns);
     var where = new StringJoiner(" AND ", " WHERE ", "");
-    for (var i : keyColumns(columns)) {
+    for (int i : key.positions()) {
       var name = name(provider, i);
       var original = row.get(i);
-      if (keyed) {
+      if (key.keyed()) {
         where.add(name + " " + (exact ? dialect.keyEquality() : "=") + " " + value.apply(original));
       } else if (exact) {
         where.add(dialect.unchanged(name, original, value));
@@ -712,43 +710,17 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
     return provider.quote(columns.get(column).name());
   }
 
-  private List<Object> key(List<Object> row) {
-    return keyColumns(columns).stream().map(row::get).map(Changes::instant).toList();
-  }
-
-  // A moment as its instant, whatever offset the server wrote it in; any other value as it is.
-  private static Object instant(Object value) {
-    return value instanceof OffsetDateTime moment ? moment.toInstant() : value;
-  }
-
   /**
    * The indexes of the columns whose values name a row: those of the primary key, in its order, or
    * all of them where none is in one.
    */
   public static List<Integer> keyColumns(List<Column> columns) {
-    if (!keyed(columns)) {
-      return IntStream.range(0, columns.size()).boxed().toList();
-    }
-    return IntStream.range(0, columns.size())
-        .filter(i -> columns.get(i).keyPosition() > 0)
-        .boxed()
-        .sorted(Comparator.comparingInt(i -> columns.get(i).keyPosition()))
-        .toList();
+    return new RowKey(columns).positions();
   }
 
   /** Whether a column is in a primary key, by which a row is named rather than by all its values. */
   public static boolean keyed(List<Column> columns) {
     return columns.stream().anyMatch(column -> column.keyPosition() > 0);
-  }
-
-  static void requireRow(List<Column> columns, List<Object> row) {
-    if (row.size() != columns.size()) {
-      throw new IllegalArgumentException(
-          "A row of " + row.size() + " values for " + columns.size() + " columns");
-    }
-    if (!names(columns, row)) {
-      throw new IllegalArgumentException("A key that cannot name its row");
-    }
   }
 
   /**
@@ -757,14 +729,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
    * by all its values, each read and whole, NULL as well.
    */
   public static boolean names(List<Column> columns, List<Object> row) {
-    var keys = keyColumns(columns);
-    boolean keyed = keyed(columns);
-    return !keys.isEmpty()
-        && keys.stream()
-            .allMatch(i -> i < row.size()
-                && (row.get(i) != null || !keyed)
-                && row.get(i) != Missing.FIELD
-                && whole(row.get(i)));
+    return new RowKey(columns).names(row);
   }
 
   static void requireOriginal(List<Object> row, int column) {
@@ -775,7 +740,7 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
     if (original == Missing.FIELD) {
       throw new IllegalArgumentException("Column " + column + " was not read");
     }
-    if (!whole(original)) {
+    if (!Field.whole(original)) {
       throw new IllegalArgumentException("Column " + column + " was read only in part");
     }
   }
@@ -788,13 +753,9 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
       if (entry.getValue() == Missing.FIELD) {
         throw new IllegalArgumentException("An unread value cannot be written");
       }
-      if (!whole(entry.getValue())) {
+      if (!Field.whole(entry.getValue())) {
         throw new IllegalArgumentException("A value read only in part cannot be written");
       }
     }
-  }
-
-  static boolean whole(Object value) {
-    return !(value instanceof Cut) && !(value instanceof Binary binary && binary.cut());
   }
 }

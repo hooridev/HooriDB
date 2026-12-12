@@ -236,11 +236,6 @@ final class Cells {
     return DATE_TIME_FULL_OFFSET.format(value.atZoneSameInstant(zone));
   }
 
-  /** Whether a value was read whole (neither {@link Cut} nor a {@link Binary#cut} value). */
-  static boolean whole(Object value) {
-    return !(value instanceof Cut) && !(value instanceof Binary b && b.cut());
-  }
-
   /** What {@link #parse} made of a cell's edited text: a core value, or an error message. */
   record Parsed(Object value, String error) {
     boolean valid() {

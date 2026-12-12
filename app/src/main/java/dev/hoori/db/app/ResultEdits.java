@@ -30,10 +30,8 @@ import com.rethinkj.ui.kit.ValueDiff;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.data.Binary;
 import dev.hoori.db.core.data.Change;
 import dev.hoori.db.core.data.Changes;
-import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.data.Editable;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Keys;
@@ -596,7 +594,7 @@ final class ResultEdits {
 
   /** Whether the original value is whole and not shortened by display preview. */
   private static boolean wholeForEdit(Object value) {
-    return Cells.whole(value) && !(value instanceof String str && Cells.shortened(str));
+    return Field.whole(value) && !(value instanceof String str && Cells.shortened(str));
   }
 
   /**
@@ -659,7 +657,7 @@ final class ResultEdits {
       return null;
     }
     var value = values.get(col);
-    if (value instanceof Cut || value instanceof Binary b && b.cut()) {
+    if (!Field.whole(value)) {
       return "Cell read-only: value cut short";
     }
     if (value instanceof String str && Cells.shortened(str)) {
