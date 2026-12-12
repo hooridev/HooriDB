@@ -26,8 +26,16 @@ public record Binary(byte[] bytes, long length) {
 
   @Override
   public boolean equals(Object other) {
-    // The fields, not a record pattern, whose accessor would copy the bytes.
-    return other instanceof Binary b && b.length == length && Arrays.equals(b.bytes, bytes);
+    return other == this || other instanceof Binary binary && sameContent(binary);
+  }
+
+  // Both comparisons can use the private arrays directly. The public accessor copies them.
+  private boolean sameContent(Binary other) {
+    return length == other.length && Arrays.equals(bytes, other.bytes);
+  }
+
+  int compareBytes(Binary other) {
+    return Arrays.compareUnsigned(bytes, other.bytes);
   }
 
   @Override

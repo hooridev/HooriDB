@@ -88,32 +88,74 @@ public record Editable(Table table, List<Column> columns, List<Column> edited) {
       origins.add(list.subqueries().contains(i) ? null : fields.get(i).origin());
     }
     var sample = oneTable(origins);
-    var resolved =
-        sample == null ? null : dialect.resolve(writer, provider, sample).orElse(null);
-    var columns = resolved == null ? null : columns(writer, provider, resolved.table());
-    if (columns == null || columns.stream().noneMatch(c -> c.keyPosition() > 0)) {
+    if (sample == null) {
       return Optional.empty();
     }
-    var kinds = kinds(writer, provider, resolved.table(), columns);
-    if (kinds == null) {
+    var resolved = dialect.resolve(writer, provider, sample);
+    if (resolved.isEmpty()) {
       return Optional.empty();
     }
-    var byName = new HashMap<String, Column>();
-    columns.forEach(column -> byName.put(column.name(), column));
-    var named = new ArrayList<Column>(fields.size());
-    for (var origin : origins) {
-      named.add(origin == null ? null : byName.get(resolved.columnName().apply(origin)));
+    return describe(writer, provider, resolved.get(), fields, origins);
+  }
+
+  private static Optional<Editable> describe(
+      Connection writer,
+      Provider provider,
+      RowsDialect.Resolved resolved,
+      List<Field> fields,
+      List<Origin> origins)
+      throws QueryException {
+    var table = resolved.table();
+    var dialect = provider.dialect().rows();
+    try {
+      var columns = Catalog.columns(writer, provider, table);
+      if (columns.stream().noneMatch(c -> c.keyPosition() > 0)) {
+        return Optional.empty();
+      }
+      var reads = dialect.describe(writer, provider, table, columns, false).reads();
+      return map(dialect, resolved, columns, reads, fields, origins);
+    } catch (CatalogException e) {
+      if (e.failure() == CatalogException.Failure.NOT_FOUND) {
+        return Optional.empty();
+      }
+      throw queryFailure(e);
+    } catch (QueryException e) {
+      if (e.failure() == QueryException.Failure.NOT_FOUND
+          || e.failure() == QueryException.Failure.COLUMNS_CHANGED) {
+        return Optional.empty();
+      }
+      throw e;
     }
-    var edited = new ArrayList<Column>(fields.size());
-    for (var i = 0; i < fields.size(); i++) {
-      var column = named.get(i);
-      boolean editable = column != null
-          && Collections.frequency(named, column) == 1
-          && dialect.edits(fields.get(i), kinds.get(columns.indexOf(column)));
-      edited.add(editable ? column : null);
+  }
+
+  // Match by base column, even when the displayed names are aliases. A repeated origin has
+  // no unique position. Every part of the key must still have one and accept edits.
+  private static Optional<Editable> map(
+      RowsDialect dialect,
+      RowsDialect.Resolved resolved,
+      List<Column> columns,
+      List<Rows.Read> reads,
+      List<Field> fields,
+      List<Origin> origins) {
+    var positions = new HashMap<String, Integer>();
+    for (int i = 0; i < origins.size(); i++) {
+      var origin = origins.get(i);
+      if (origin != null) {
+        positions.merge(resolved.columnName().apply(origin), i, (_, _) -> -1);
+      }
     }
-    boolean keyed = columns.stream().filter(c -> c.keyPosition() > 0).allMatch(edited::contains);
-    return keyed ? Optional.of(new Editable(resolved.table(), columns, edited)) : Optional.empty();
+    var edited = new ArrayList<Column>(Collections.nCopies(fields.size(), null));
+    for (int i = 0; i < columns.size(); i++) {
+      var column = columns.get(i);
+      int position = positions.getOrDefault(column.name(), -1);
+      if (position >= 0
+          && dialect.edits(fields.get(position), reads.get(i).field().kind())) {
+        edited.set(position, column);
+      } else if (column.keyPosition() > 0) {
+        return Optional.empty();
+      }
+    }
+    return Optional.of(new Editable(resolved.table(), columns, edited));
   }
 
   // The origin of a field where those of all fields with one are of one table; null where none
@@ -128,37 +170,6 @@ public record Editable(Table table, List<Column> columns, List<Column> edited) {
       }
     }
     return sample;
-  }
-
-  // The table's columns; null where it is gone.
-  private static List<Column> columns(Connection writer, Provider provider, Table table)
-      throws QueryException {
-    try {
-      return Catalog.columns(writer, provider, table);
-    } catch (CatalogException e) {
-      if (e.failure() == CatalogException.Failure.NOT_FOUND) {
-        return null;
-      }
-      throw queryFailure(e);
-    }
-  }
-
-  // The kinds the table's columns are read as; null where the table or its columns changed.
-  private static List<Kind> kinds(
-      Connection writer, Provider provider, Table table, List<Column> columns)
-      throws QueryException {
-    try {
-      var dialect = provider.dialect().rows();
-      return dialect.describe(writer, provider, table, columns, false).reads().stream()
-          .map(read -> read.field().kind())
-          .toList();
-    } catch (QueryException e) {
-      if (e.failure() == QueryException.Failure.NOT_FOUND
-          || e.failure() == QueryException.Failure.COLUMNS_CHANGED) {
-        return null;
-      }
-      throw e;
-    }
   }
 
   private static QueryException queryFailure(CatalogException e) {

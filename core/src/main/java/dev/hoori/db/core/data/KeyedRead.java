@@ -12,7 +12,6 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.OffsetTime;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.StringJoiner;
@@ -156,11 +155,11 @@ public final class KeyedRead {
       // By the moment alone, whatever offset each server wrote it in.
       case OffsetDateTime x
       when b instanceof OffsetDateTime y -> x.toInstant().compareTo(y.toInstant());
-      case Binary x when b instanceof Binary y -> Arrays.compareUnsigned(x.bytes(), y.bytes());
+      case Binary x when b instanceof Binary y -> x.compareBytes(y);
       case null, default -> {
         var by = String.valueOf(a == null ? null : a.getClass().getName())
             .compareTo(String.valueOf(b == null ? null : b.getClass().getName()));
-        yield by != 0 ? by : codePoints(String.valueOf(a), String.valueOf(b));
+        yield by == 0 ? codePoints(String.valueOf(a), String.valueOf(b)) : by;
       }
     };
   }

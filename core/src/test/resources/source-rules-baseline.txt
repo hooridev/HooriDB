@@ -2,8 +2,6 @@
 S1117 core/src/main/java/dev/hoori/db/core/data/Changes.java#Changes.sql table
 S1168 core/src/main/java/dev/hoori/db/core/connection/JsonFile.java#JsonFile.read
 S1168 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.path
-S1168 core/src/main/java/dev/hoori/db/core/data/Editable.java#Editable.columns
-S1168 core/src/main/java/dev/hoori/db/core/data/Editable.java#Editable.kinds
 S1168 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java#MySqlFamilyRows.witnessed
 S1168 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java#MySqlFamilyRows.witnessed
 S1192 core/src/main/java/dev/hoori/db/core/data/MySqlFamilyRows.java "CAST("
@@ -55,7 +53,6 @@ S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads select/SELECT
 S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier repeated/REPEATED
 S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier shown/SHOWN
 S1845 core/src/main/java/dev/hoori/db/core/types/PostgreSqlTypes.java#PostgreSqlTypes defined/DEFINED
-S3776 core/src/main/java/dev/hoori/db/core/data/Editable.java#Editable.of
 S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.all
 S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.oneByOne
 S3776 core/src/main/java/dev/hoori/db/core/data/PostgreSqlRows.java#PostgreSqlRows.describe

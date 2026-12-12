@@ -165,16 +165,17 @@ class EditableServerTest {
 
   @ParameterizedTest
   @MethodSource("dev.hoori.db.core.TestServer#sql")
-  void aRepeatedColumnIsReadOnlyInBothPlaces(Provider provider) throws Exception {
+  void everyAliasOfARepeatedColumnIsReadOnly(Provider provider) throws Exception {
     try (var console = open(provider);
         var writer = open(provider)) {
-      var sql = "SELECT id, name, NAME AS again, email FROM customer";
+      var sql = "SELECT id, name, NAME AS again, email, name AS third FROM customer";
       var editable = decide(console, writer, provider, sql, false).orElseThrow();
       var columns = editable.columns();
       assertEquals(column(columns, "id"), editable.edited().get(0));
       assertNull(editable.edited().get(1));
       assertNull(editable.edited().get(2));
       assertEquals(column(columns, "email"), editable.edited().get(3));
+      assertNull(editable.edited().get(4));
     }
   }
 
