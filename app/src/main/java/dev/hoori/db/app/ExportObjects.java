@@ -61,6 +61,10 @@ final class ExportObjects {
     }
   }
 
+  private void filterObjects(String value) {
+    filter = value;
+  }
+
   private boolean matches(Listed entry, String part) {
     return (!selectedOnly || checked(entry))
         && (part.isEmpty() || entry.item().name().toLowerCase(Locale.ROOT).contains(part));
@@ -80,7 +84,7 @@ final class ExportObjects {
     }
     // Keep an active type visible even after its last match disappears.
     if (kind != null) counts.putIfAbsent(kind, 0);
-    var search = TextField.searchField(filter, "Filter by name", value -> filter = value)
+    var search = TextField.searchField(filter, "Filter by name", this::filterObjects)
         .key("export-filter")
         .grow(1)
         .minSize(0, 0);
