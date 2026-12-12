@@ -29,8 +29,6 @@ import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.query.QueryException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.OptionalLong;
 import org.junit.jupiter.api.AfterEach;
@@ -464,19 +462,17 @@ class ConsoleEditTest {
     assertFalse(Cells.parse(field, column, "2026-11-01 01:30:00", null, york).valid());
     // A time without an offset is staged with the one it has now, so another zone keeps it.
     var parsed = Cells.parse(field, column, NOON, null, york);
-    var staged =
-        ResultEdits.staged(field, parsed.value(), null, NOON, new Cells.Moments(york, false));
+    var staged = Cells.staged(field, parsed.value(), null, NOON, new Cells.Moments(york, false));
     var again = Cells.parse(field, column, staged, null, java.time.ZoneOffset.UTC);
     assertEquals(parsed.value(), again.value(), staged);
     // With the offset's minutes, which the grid's editor takes back (rethinkj/ui#510).
     assertEquals("2026-01-15 12:00:00-05:00", staged);
-    var utc = ResultEdits.staged(
+    var utc = Cells.staged(
         field, parsed.value(), null, "x", new Cells.Moments(java.time.ZoneOffset.UTC, false));
     assertEquals("2026-01-15 17:00:00+00:00", utc);
     // In database time too, as the server gave no text of it.
     assertEquals(
-        staged,
-        ResultEdits.staged(field, parsed.value(), null, NOON, new Cells.Moments(york, true)));
+        staged, Cells.staged(field, parsed.value(), null, NOON, new Cells.Moments(york, true)));
   }
 
   @Test
@@ -490,13 +486,11 @@ class ConsoleEditTest {
     var parsed = Cells.parse(field, column, NOON, read, york);
     assertSame(read, parsed.value());
     var local = new Cells.Moments(york, false);
-    assertEquals(
-        Cells.cell(read, local), ResultEdits.staged(field, parsed.value(), read, NOON, local));
+    assertEquals(Cells.cell(read, local), Cells.staged(field, parsed.value(), read, NOON, local));
     // In database time, as the cell shows it: the server's text.
     var database = new Cells.Moments(york, true);
     assertEquals(
-        "2026-01-15 22:30:00+05:30",
-        ResultEdits.staged(field, parsed.value(), read, NOON, database));
+        "2026-01-15 22:30:00+05:30", Cells.staged(field, parsed.value(), read, NOON, database));
     // Another moment is one of its own.
     var other = Cells.parse(field, column, "2026-01-15 12:00:01", read, york);
     assertFalse(read.isEqual((java.time.OffsetDateTime) other.value()));
@@ -624,26 +618,39 @@ class ConsoleEditTest {
   }
 
   @Test
-  void pasteAndClearOverUnloadedRowsAreRefused() throws Exception {
-    var fields = List.of(
-        FakeServers.originField("id", "integer", "shop.public", "customers", "id"),
-        FakeServers.originField("name", "text", "shop.public", "customers", "name"),
-        FakeServers.originField(
-            "email", "character varying(255)", "shop.public", "customers", "email"));
+  void pastingKeepsValidCellsAsOneUndoStep() throws Exception {
+    var app = openCustomers();
+    app.clipboard().write("bad\tAlicia\n+2\tRobert");
+    c.run(app, "press #cell-0-0\nkey V control\nframe\n");
+    var pasted = app.tree().dump();
+    assertTrue(line(pasted, "#pending-changes").contains("2 changes"), pasted);
+    assertTrue(cell(pasted, 0, 1).contains("Alicia"), pasted);
+    assertTrue(cell(pasted, 1, 1).contains("Robert"), pasted);
+    assertTrue(cell(pasted, 0, 0).contains("\"1\""), pasted);
+    assertFalse(cell(pasted, 1, 0).contains("changed"), pasted);
+
+    c.run(app, "key Z control\nframe\n");
+    assertEquals(0, k.tab(app).pendingChanges(false));
+    assertEquals(0, servers.writeCount());
+  }
+
+  @Test
+  void aPasteSpanningUnloadedRowsIsRefused() throws Exception {
+    var fields = ((Result.Rows) customersAnswer().results().getFirst()).fields();
     var rows = new ArrayList<List<Object>>();
     for (long i = 1; i <= 250; i++) {
-      rows.add(
-          Collections.unmodifiableList(Arrays.asList(i, "Name " + i, "u" + i + "@example.com")));
+      rows.add(List.of(i, "Name " + i, "u" + i + "@example.com"));
     }
     String many = "SELECT id, name, email FROM customers";
     servers.values(CUSTOMERS_PATH, rows);
     servers.statement(many, List.of(new Result.Rows(fields, 0, rows)));
     var app = k.console(SHOP);
     c.run(app, type(many) + RUN + SETTLE);
-    // Only first 200 rows are loaded; row 200 is the loading row. Ctrl+A -> Delete must be refused.
-    c.run(app, "press #cell-0-1\nkey A control\nframe\nkey Delete\nframe\nsnap refused-clear\n");
-    String refused = c.tree("refused-clear");
-    assertTrue(line(refused, "#edit-status").contains(ResultEdits.UNLOADED_PASTE), refused);
+    // A paste starting at a loaded cell extends into the loading row at 200.
+    app.clipboard().write("new\n".repeat(205));
+    c.run(app, "press #cell-0-1\nkey V control\nframe\n");
+    String refused = app.tree().dump();
+    assertTrue(line(refused, "#edit-status").contains(GridInput.UNLOADED_PASTE), refused);
     assertEquals(0, k.tab(app).pendingChanges(false));
   }
 

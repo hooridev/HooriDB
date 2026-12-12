@@ -31,6 +31,7 @@ import java.time.format.ResolverStyle;
 import java.time.temporal.ChronoField;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.IntFunction;
 
 /**
@@ -234,6 +235,22 @@ final class Cells {
   /** A moment, as an edit of it is staged: in the zone, with an offset the grid's editor takes. */
   static String moment(OffsetDateTime value, ZoneId zone) {
     return DATE_TIME_FULL_OFFSET.format(value.atZoneSameInstant(zone));
+  }
+
+  /**
+   * The text a valid edit is staged as: the original's where it parses to the original value, so
+   * that the grid and core agree that nothing changed; a moment in the zone with its offset, also in
+   * database time, as the server gave no text of it, and so that a later change of the zone does
+   * not move it; else as typed.
+   */
+  static String staged(
+      Field field, Object value, Object original, String text, Cells.Moments moments) {
+    if (Objects.equals(value, original)) {
+      return Cells.cell(value, moments);
+    }
+    return field.kind() == Kind.DATE_TIME_ZONED && value instanceof OffsetDateTime moment
+        ? Cells.moment(moment, moments.zone())
+        : text;
   }
 
   /** What {@link #parse} made of a cell's edited text: a core value, or an error message. */

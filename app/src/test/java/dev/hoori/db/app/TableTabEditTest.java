@@ -941,14 +941,14 @@ class TableTabEditTest {
   }
 
   @Test
-  void pasteAndClearOverUnloadedPagesAreRefused() throws Exception {
+  void clearingAcrossUnloadedPagesIsRefused() throws Exception {
     servers.rows(BIG, 1_000, OptionalLong.of(1_000));
     var app = t.shop();
     c.run(app, table("big") + SETTLE);
     // Page 0 and 1 (400 rows) are loaded; rows 400..999 are unloaded. Ctrl+A -> Delete is refused.
-    c.run(app, "press #cell-0-1\nkey A control\nframe\nkey Delete\nframe\nsnap refused-clear\n");
-    String refused = c.tree("refused-clear");
-    assertTrue(line(refused, "#edit-status").contains(ResultEdits.UNLOADED_PASTE), refused);
+    c.run(app, "press #cell-0-1\nkey A control\nframe\nkey Delete\nframe\n");
+    String refused = app.tree().dump();
+    assertTrue(line(refused, "#edit-status").contains(GridInput.UNLOADED_PASTE), refused);
     assertEquals(0, t.tab(app).pendingChanges());
   }
 
@@ -1095,7 +1095,7 @@ class TableTabEditTest {
     // Page 0 and 1 (400 rows) are loaded; rows 400..999 are unloaded. Ctrl+A -> Ctrl+- is refused.
     c.run(app, "press #cell-0-1\nkey A control\nframe\nkey - control\nframe\nsnap refused-del\n");
     String refused = c.tree("refused-del");
-    assertTrue(line(refused, "#edit-status").contains(ResultEdits.UNLOADED_DELETE), refused);
+    assertTrue(line(refused, "#edit-status").contains(GridInput.UNLOADED_DELETE), refused);
     assertEquals(0, t.tab(app).pendingChanges());
   }
 

@@ -2590,7 +2590,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         changes == null ? 0 : changes.revision(),
         layout.key());
     if (edited) {
-      Predicate<Key> guard = k -> ResultEdits.rejectUnloadedKey(app, this, k);
+      Predicate<Key> guard = k -> rejectUnloadedKey(app, k);
       grid.onKeyFirst(guard);
     }
     return ofDocuments ? grid : related.around(s, grid);
