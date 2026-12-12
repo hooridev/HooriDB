@@ -332,7 +332,7 @@ public final class Inserts {
             if (options.onError() == OnError.STOP) {
               // An earlier row can fail first. Keep both in the transaction we roll back.
               var earlier = flush(pending, false);
-              return stop(earlier != null ? earlier : failure);
+              return stop(Objects.requireNonNullElse(earlier, failure));
             }
             fail(failure);
           }
@@ -390,22 +390,16 @@ public final class Inserts {
       return null;
     }
 
-    // Only row errors allow another attempt. The caller either isolates the offending row
-    // or reports its message when it has already tried the row on its own.
     private Optional<String> attempt(List<Bound> rows) throws QueryException {
-      var savepoint = Transactions.savepoint(connection, provider, Purpose.IMPORT);
-      try {
-        insert(rows);
-        Transactions.release(connection, provider, Purpose.IMPORT, savepoint);
-        written += rows.size();
-        return Optional.empty();
-      } catch (QueryException e) {
-        if (ofTable(e)) {
-          throw e;
+      var result =
+          InsertResult.atSavepoint(connection, provider, Purpose.IMPORT, () -> insert(rows));
+      return switch (result) {
+        case InsertResult.Written _ -> {
+          written += rows.size();
+          yield Optional.empty();
         }
-        Transactions.rollBack(connection, provider, Purpose.IMPORT, savepoint);
-        return Optional.of(e.detail().isEmpty() ? e.getMessage() : e.detail());
-      }
+        case InsertResult.Refused refusal -> Optional.of(refusal.message());
+      };
     }
 
     private Failed oneByOne(List<Bound> rows, Set<OffsetDateTime> shifted) throws QueryException {
@@ -465,7 +459,7 @@ public final class Inserts {
           : provider.dialect().rows().shifted(connection, provider, Purpose.IMPORT, moments);
     }
 
-    private void insert(List<Bound> rows) throws QueryException {
+    private long insert(List<Bound> rows) throws QueryException {
       var dialect = provider.dialect().rows();
       var values = new ArrayList<Object>();
       var parameter = Changes.parameters(dialect, values);
@@ -476,7 +470,7 @@ public final class Inserts {
         sql.append(row);
       }
       var statement = sql.toString();
-      Journal.sql(
+      return Journal.sql(
           provider,
           Purpose.IMPORT,
           statement,
@@ -527,15 +521,6 @@ public final class Inserts {
       case QueryException q -> q.failure() == QueryException.Failure.CANCELLED;
       case ClosedByInterruptException _, InterruptedIOException _ -> true;
       default -> false;
-    };
-  }
-
-  // Whether the failure is of the table or the connection rather than of a row: no other row
-  // would go in either.
-  private static boolean ofTable(QueryException e) {
-    return switch (e.failure()) {
-      case CONNECTION_LOST, ABORTED, CANCELLED, ACCESS_DENIED, NOT_FOUND -> true;
-      case COLUMNS_CHANGED, CLAUSE_REFUSED, OTHER -> false;
     };
   }
 

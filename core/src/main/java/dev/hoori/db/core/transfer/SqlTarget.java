@@ -7,8 +7,8 @@ import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
+import dev.hoori.db.core.data.InsertResult;
 import dev.hoori.db.core.data.Rows;
-import dev.hoori.db.core.data.Transactions;
 import dev.hoori.db.core.dialect.ErrorDialect.Condition;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.log.Journal;
@@ -221,17 +221,17 @@ public record SqlTarget(
   @Override
   public long write(Table table, List<String> columns, List<List<Object>> rows)
       throws QueryException {
+    return insertAll(insertInto(table, columns, rows), columns.size(), rows);
+  }
+
+  // The INSERT into the table's columns up to its VALUES.
+  private String insertInto(Table table, List<String> columns, List<List<Object>> rows) {
     for (var row : rows) {
       if (row.size() != columns.size()) {
         throw new IllegalArgumentException(
             "A row of " + row.size() + " values for " + columns.size() + " columns");
       }
     }
-    return insertAll(insertInto(table, columns), columns.size(), rows);
-  }
-
-  // The INSERT into the table's columns up to its VALUES.
-  private String insertInto(Table table, List<String> columns) {
     return provider
         .dialect()
         .transfer()
@@ -257,87 +257,29 @@ public record SqlTarget(
   public Written writeEach(
       Table table, List<String> columns, List<List<Object>> rows, boolean transactional)
       throws QueryException {
-    for (var row : rows) {
-      if (row.size() != columns.size()) {
-        throw new IllegalArgumentException(
-            "A row of " + row.size() + " values for " + columns.size() + " columns");
+    var into = insertInto(table, columns, rows);
+    if (transactional) {
+      var result = InsertResult.atSavepoint(
+          connection, provider, Purpose.TRANSFER, () -> insertAll(into, columns.size(), rows));
+      if (result instanceof InsertResult.Written(long count)) {
+        return new Written(count, List.of());
       }
-    }
-    var into = insertInto(table, columns);
-    var all = transactional ? wroteAll(into, columns.size(), rows) : -1;
-    if (all >= 0) {
-      return new Written(all, List.of());
     }
     long written = 0;
     var refused = new ArrayList<Refused>();
     for (var i = 0; i < rows.size(); i++) {
-      var failure = transactional
-          ? insertOne(into, columns.size(), rows.get(i))
-          : insertAlone(into, columns.size(), rows.get(i));
-      if (failure == null) {
-        written++;
-      } else {
-        refused.add(new Refused(
-            i,
-            failure.detail().isEmpty() ? failure.getMessage() : failure.detail(),
-            kind(failure)));
+      var row = rows.get(i);
+      Journal.Call<Long, QueryException> one = () -> insert(into, columns.size(), List.of(row));
+      var result = transactional
+          ? InsertResult.atSavepoint(connection, provider, Purpose.TRANSFER, one)
+          : InsertResult.attempt(one);
+      switch (result) {
+        case InsertResult.Written _ -> written++;
+        case InsertResult.Refused refusal ->
+          refused.add(new Refused(i, refusal.message(), kind(refusal.cause())));
       }
     }
     return new Written(written, refused);
-  }
-
-  // Inserts the rows within a savepoint; how many went in, or -1 where the server refused one and
-  // the savepoint undid them. A failure not of a row is thrown.
-  private long wroteAll(String into, int columns, List<List<Object>> rows) throws QueryException {
-    var savepoint = Transactions.savepoint(connection, provider, Purpose.TRANSFER);
-    try {
-      var written = insertAll(into, columns, rows);
-      Transactions.release(connection, provider, Purpose.TRANSFER, savepoint);
-      return written;
-    } catch (QueryException e) {
-      if (!ofRow(e)) {
-        throw e;
-      }
-      Transactions.rollBack(connection, provider, Purpose.TRANSFER, savepoint);
-      return -1;
-    }
-  }
-
-  // Inserts the row within a savepoint of its own; the server's refusal of it, or null.
-  private QueryException insertOne(String into, int columns, List<Object> row)
-      throws QueryException {
-    var savepoint = Transactions.savepoint(connection, provider, Purpose.TRANSFER);
-    var failure = insertAlone(into, columns, row);
-    if (failure == null) {
-      Transactions.release(connection, provider, Purpose.TRANSFER, savepoint);
-    } else {
-      Transactions.rollBack(connection, provider, Purpose.TRANSFER, savepoint);
-    }
-    return failure;
-  }
-
-  // Inserts the row in a statement of its own; the server's refusal of it, or null. A failure not
-  // of a row is thrown.
-  private QueryException insertAlone(String into, int columns, List<Object> row)
-      throws QueryException {
-    try {
-      insert(into, columns, List.of(row));
-      return null;
-    } catch (QueryException e) {
-      if (!ofRow(e)) {
-        throw e;
-      }
-      return e;
-    }
-  }
-
-  // Whether the failure may be the row's, as an import tells them apart: not one of the session
-  // or the table.
-  private static boolean ofRow(QueryException e) {
-    return switch (e.failure()) {
-      case CONNECTION_LOST, ABORTED, CANCELLED, ACCESS_DENIED, NOT_FOUND -> false;
-      case COLUMNS_CHANGED, CLAUSE_REFUSED, OTHER -> true;
-    };
   }
 
   // The kind of a row's refusal by its SQLSTATE and error code, where it may not be the row's
