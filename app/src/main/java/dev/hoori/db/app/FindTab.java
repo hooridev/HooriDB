@@ -633,7 +633,7 @@ final class FindTab extends BrowsingTab {
     var columns = new ArrayList<DataGrid.Column>();
     columns.add(w.column(0, "Search", 4, LEFT, shown, _ -> "")
         .view(i -> Checkbox.checkbox(
-                i < chosen.length && chosen[i], !busy() ? () -> chosen[i] = !chosen[i] : null)
+                i < chosen.length && chosen[i], busy() ? null : () -> chosen[i] = !chosen[i])
             .label("Search " + name(shown.get(i).table()))));
     columns.add(w.column(1, tableTitle(s), 12, LEFT, shown, x -> name(x.table()))
         .cellIcon(i -> DataGrid.CellIcon.before(
@@ -666,13 +666,13 @@ final class FindTab extends BrowsingTab {
             .child(
                 Label.label(Label.Variant.MUTED, sizes()).key("sizes").grow(1).ellipsis())
             .child(
-                button(SECONDARY, "All", !busy() ? () -> chooseAll(true) : null).key("all-tables"))
-            .child(button(SECONDARY, "None", !busy() ? () -> chooseAll(false) : null)
+                button(SECONDARY, "All", busy() ? null : () -> chooseAll(true)).key("all-tables"))
+            .child(button(SECONDARY, "None", busy() ? null : () -> chooseAll(false))
                 .key("no-tables"))
             .child(button(
                     SECONDARY,
                     "Refresh",
-                    !busy() ? this::readTables : null,
+                    busy() ? null : this::readTables,
                     Button.options().icon(Symbol.ARROW_CLOCKWISE))
                 .key("refresh-tables")))
         .child(DataGrid.dataGrid(columns, shown.size(), options)
