@@ -79,6 +79,35 @@ class TableDialogTest {
   }
 
   @Test
+  void sectionCountsFollowTheDraft() throws Exception {
+    var app = opened(false);
+    c.run(app, EDIT);
+    assertCounts(app, 4, 0, 0, 0);
+    c.run(app, ADD);
+    assertCounts(app, 5, 0, 0, 0);
+    c.run(app, "press #reset-column\nframe\npress #drop-column\n" + SHOW);
+    assertCounts(app, 3, 0, 0, 0);
+    c.run(app, "press role=button label=\"Undo drop\"\n" + SHOW + create("Unique keys"));
+    assertCounts(app, 4, 0, 1, 0);
+    c.run(app, "press #remove-key\n" + SHOW);
+    assertCounts(app, 4, 0, 0, 0);
+  }
+
+  private static void assertCounts(
+      App<State> app, int columns, int indexes, int unique, int foreign) {
+    var tree = app.tree().dump();
+    assertCount(tree, "Columns", columns);
+    assertCount(tree, "Indexes", indexes);
+    assertCount(tree, "Unique keys", unique);
+    assertCount(tree, "Foreign keys", foreign);
+  }
+
+  private static void assertCount(String tree, String page, int count) {
+    var choice = TreeText.block(tree, "role=radio label=\"" + page + "\"");
+    assertTrue(choice.contains("label=\"" + count + "\""), choice);
+  }
+
+  @Test
   void aNarrowWindowKeepsTheDraftWhenTheUserGoesBack() throws Exception {
     var app = opened(false);
     c.run(
@@ -176,6 +205,9 @@ class TableDialogTest {
         assertEquals("customers", foreign.referenced().name());
         assertTrue(
             app.state().catalog.foreignKeys(profile.id(), foreign.referenced()).contains(foreign));
+        c.run(app, EDIT);
+        assertCounts(app, 7, 2, 1, 1);
+        app.state().dialogs.table.close(app.state());
         try (var result =
             statement.executeQuery("SELECT reference,notes,status FROM orders WHERE id=1038")) {
           assertEquals(80, result.getMetaData().getPrecision(1));

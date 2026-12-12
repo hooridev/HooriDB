@@ -181,10 +181,6 @@ final class TableDialog {
     }
   }
 
-  private void selectPage(TableKeys.Page next) {
-    page = next;
-  }
-
   private String blocked(State s) {
     if (!profile.equals(s.profile(id))
         || !s.catalog.connected(id)
@@ -296,10 +292,7 @@ final class TableDialog {
     };
     var count = changed();
     if (keys != null) {
-      content.child(Segmented.segmented(
-              List.of(TableKeys.Page.values()), page, p -> p.title, this::selectPage)
-          .alignSelf(Style.Align.START)
-          .key("table-sections"));
+      content.child(sections(t));
       if (page == TableKeys.Page.COLUMNS) {
         var body = row().gap(t.space().xl()).child(columnList(t));
         if (!columns.isEmpty()) body.child(fields(t, columns.get(selected)));
@@ -320,6 +313,22 @@ final class TableDialog {
             cancel,
             options)
         .key("edit-table");
+  }
+
+  private El sections(Theme t) {
+    var pages = List.of(TableKeys.Page.values());
+    var selector = Segmented.segmented(pages, page, p -> p.title, p -> page = p)
+        .alignSelf(Style.Align.START)
+        .key("table-sections");
+    // Keep each badge inside its radio so the whole segment remains one click target.
+    var sections = pages.iterator();
+    for (var choice : selector.children()) {
+      if (!"radio".equals(choice.role())) continue;
+      var section = sections.next();
+      var kind = section == page ? Badge.Kind.ACCENT : Badge.Kind.NEUTRAL;
+      choice.gap(t.space().s()).child(Badge.badge(kind, Long.toString(keys.size(section))));
+    }
+    return selector;
   }
 
   private static String summary(int count) {
