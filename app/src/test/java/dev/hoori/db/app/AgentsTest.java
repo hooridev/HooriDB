@@ -68,11 +68,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
 
-/**
- * App-level tests of MCP agents without opening any socket: session lifecycle, connection exposure,
- * credential hiding in element trees, Settings → Agents, Agents tab, port-taken handling, and
- * idle expiry using an injectable clock.
- */
+/** Desktop agent workflows through direct dispatch and the loopback server. */
 class AgentsTest {
 
   private static final String OPENED = "frame\nadvance 1\nframe\n";
@@ -285,9 +281,8 @@ class AgentsTest {
     Script.run("""
         window main
         press role=button label="Agents"
-        """ + OPENED + """
-        snap agents-tab
-        """, app, out);
+        """ + OPENED, app, out);
+    var tabTree = app.tree().dump();
     var mainTabs = app.state().tabs.main().active();
     assertEquals(1, mainTabs.tabs().size());
     assertTrue(mainTabs.activeTab() instanceof AgentsTab);
@@ -315,7 +310,6 @@ class AgentsTest {
     assertTrue(mainTabs.activeTab() instanceof AgentsTab);
     assertEquals(4, app.state().agents.sessions().size());
 
-    var tabTree = Files.readString(out.resolve("agents-tab.tree.txt"));
     assertTrue(tabTree.contains("Claude Code"), tabTree);
     assertTrue(tabTree.contains("Unverified"), tabTree);
     assertTrue(tabTree.contains("4 agent sessions"), tabTree);
@@ -436,13 +430,13 @@ class AgentsTest {
     };
     var app = appWithStarter(config, starter);
     Script.run("size 800 600\nframe\nawait\nframe\nawait\nframe\n", app, dir.resolve("out"));
-    Script.run(OPENED + "press #agents\n" + OPENED + "snap local\n", app, dir.resolve("out"));
-    var local = Files.readString(dir.resolve("out/local.tree.txt"));
+    Script.run(OPENED + "press #agents\n" + OPENED, app, dir.resolve("out"));
+    var local = app.tree().dump();
     assertTrue(local.contains("127.0.0.1:" + app.state().agents.activePort(app.state())), local);
     app.state().choose(app.state().settings.withMcpAllInterfaces(true));
-    Script.run("frame\nawait\nframe\nawait\nframe\nsnap network\n", app, dir.resolve("out"));
+    Script.run("frame\nawait\nframe\nawait\nframe\n", app, dir.resolve("out"));
     assertEquals(List.of(false, true), binds);
-    var network = Files.readString(dir.resolve("out/network.tree.txt"));
+    var network = app.tree().dump();
     assertTrue(network.contains("All interfaces"), network);
     assertTrue(network.contains(app.state().agents.displayedPort(app.state())), network);
     app.state().choose(app.state().settings.withMcpServer(false));
@@ -574,9 +568,7 @@ class AgentsTest {
         }
       };
     };
-    Rig rig = null;
-    try {
-      rig = rig(dir, starter, Settings.DEFAULT.withMcpServer(true));
+    try (var rig = rig(dir, starter, Settings.DEFAULT.withMcpServer(true))) {
       var s = rig.app.state();
       var token = new TokenStore(rig.config).loadExisting();
       var stopped = URI.create("http://127.0.0.1:" + listeners.getFirst().port() + McpServer.PATH);
@@ -600,9 +592,6 @@ class AgentsTest {
       postSocket(http, running, token, rig.app, McpProtocol.TOOL_OPEN_SESSION, "{}");
       assertEquals(1, s.agents.sessions().size(), "the same call opens one on the running server");
     } finally {
-      if (rig != null) {
-        closeRig(rig);
-      }
       listeners.forEach(McpServer.Handle::close);
     }
   }
@@ -742,7 +731,7 @@ class AgentsTest {
   @Test
   void connectionDialogTurnsYoloOnInRedAndKeepsIt(@TempDir Path dir) throws IOException {
     var config = Files.createDirectories(dir.resolve("config"));
-    var review = Files.createDirectories(dir.resolve("agents-review"));
+    var out = dir.resolve("out");
     var app = app(config);
 
     Script.run("""
@@ -757,30 +746,16 @@ class AgentsTest {
         frame
         press role=tab label="Security & access"
         """ + OPENED + """
-        snap yolo-agents-off
-        press role=radio label="Read only"
-        frame
-        advance 1
-        frame
-        snap yolo-off
-        press #agents-auto-approve
-        frame
-        snap yolo-on-dark
-        """, app, review);
-    var off = Files.readString(review.resolve("yolo-off.tree.txt"));
+        """, app, out);
     assertFalse(
-        Files.readString(review.resolve("yolo-agents-off.tree.txt")).contains("YOLO"),
-        "no YOLO while agents may not use the connection");
+        app.tree().dump().contains("YOLO"), "no YOLO while agents may not use the connection");
+    Script.run("press role=radio label=\"Read only\"\n" + OPENED, app, out);
+    var off = app.tree().dump();
     assertTrue(off.contains("YOLO: approve agents' SELECTs"), off);
     assertFalse(off.contains("runs unasked"), off);
-    var on = Files.readString(review.resolve("yolo-on-dark.tree.txt"));
+    Script.run("press #agents-auto-approve\nframe\n", app, out);
+    var on = app.tree().dump();
     assertTrue(on.contains("An agent's plain SELECT runs unasked"), on);
-
-    app.state().choose(app.state().settings.withLook(Settings.Look.LIGHT));
-    app.invalidate();
-    Script.run(OPENED + "snap yolo-on-light\n", app, review);
-    app.state().choose(app.state().settings.withLook(Settings.Look.DARK));
-    app.invalidate();
     Script.run("""
         frame
         advance 1
@@ -815,8 +790,8 @@ class AgentsTest {
         .withUser("secret_maria_user")
         .withAgentAccess(AgentAccess.READ_ONLY);
 
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41262), pg, maria);
-    try {
+    try (var rig =
+        rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41262), pg, maria)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pg-secret".toCharArray());
       rig.secrets.store(maria.id(), "maria-secret".toCharArray());
@@ -866,7 +841,6 @@ class AgentsTest {
       assertEquals("pending", executed.at(POINTER_STATUS).stringValue());
       assertEquals(1, s.agents.waitingRequests().size(), "YOLO never approves a write");
       int write = executed.at(POINTER_REQUEST).intValue();
-      var review = Files.createDirectories(dir.resolve("agents-review"));
       Script.run("""
           press role=button label="Agents"
           """ + OPENED + """
@@ -874,9 +848,8 @@ class AgentsTest {
           frame
           advance 1
           frame
-          snap yolo-session
-          """.formatted(write), rig.app, review);
-      var tree = Files.readString(review.resolve("yolo-session.tree.txt"));
+          """.formatted(write), rig.app, rig.out);
+      var tree = rig.app.tree().dump();
       assertTrue(tree.contains("YOLO"), "the session and its action say YOLO approved them");
 
       // A query waiting on a connection without YOLO runs once YOLO is turned on.
@@ -889,8 +862,6 @@ class AgentsTest {
       Script.run(SETTLE_CONNECT, rig.app, rig.out);
       var waitedRes = awaitCompleted(s, session, waitingQuery);
       assertFalse(waitedRes.at(POINTER_IS_ERROR).asBoolean(), waitedRes.toString());
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -962,7 +933,29 @@ class AgentsTest {
       ConnectionsTest.Secrets secrets,
       MutableClock clock,
       Path config,
-      Path out) {}
+      Path out)
+      implements AutoCloseable {
+    String openAgents() throws IOException {
+      return tree(OPENED + "press role=button label=\"Agents\"\n" + OPENED);
+    }
+
+    String tree(String steps) throws IOException {
+      Script.run(steps, app, out);
+      return app.tree().dump();
+    }
+
+    @Override
+    public void close() throws Exception {
+      servers.openAll();
+      secrets.release();
+      app.state().agents.stop(app.state());
+      app.await(Duration.ofSeconds(10));
+      app.state().catalog.closeAll(app.state());
+      if (app.state().drivers != null) {
+        app.state().drivers.close();
+      }
+    }
+  }
 
   private static Rig rig(
       Path dir, McpServer.Starter starter, Settings settings, ConnectionProfile... profiles)
@@ -1001,20 +994,8 @@ class AgentsTest {
     return new Rig(app, servers, secrets, clock, config, out);
   }
 
-  private static void closeRig(Rig rig) throws Exception {
-    rig.servers.openAll();
-    rig.secrets.release();
-    rig.app.state().agents.stop(rig.app.state());
-    rig.app.await(Duration.ofSeconds(10));
-    rig.app.state().catalog.closeAll(rig.app.state());
-    if (rig.app.state().drivers != null) {
-      rig.app.state().drivers.close();
-    }
-  }
-
   @Test
-  void approvalsConnectCatalogDescribeAwaitIdempotencyAndReviewSnaps(@TempDir Path dir)
-      throws Exception {
+  void approvalsConnectAndReturnTheSameCatalogResultOnRetry(@TempDir Path dir) throws Exception {
     var pg = ConnectionProfile.of(Provider.POSTGRESQL)
         .withName("shop-pg")
         .withHost(PG_HOST)
@@ -1038,15 +1019,14 @@ class AgentsTest {
         .withHost(PG_HOST)
         .withAgentAccess(AgentAccess.OFF);
 
-    var rig = rig(
+    try (var rig = rig(
         dir,
         null,
         Settings.DEFAULT.withMcpServer(true).withMcpPort(41235),
         pg,
         maria,
         mongo,
-        hidden);
-    try {
+        hidden)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pg-secret".toCharArray());
       // Leave maria without a keyring password to exercise the password dialog path.
@@ -1112,15 +1092,8 @@ class AgentsTest {
       var mainGroup = s.tabs.main().active();
       assertTrue(mainGroup.tabs().isEmpty(), "new request must not open the Agents tab");
 
-      // Open Agents tab and snap light + dark for visual review; verify no secrets in tree.
-      var reviewDir = Files.createDirectories(Path.of("target/agents-review"));
-      Script.run("""
-          press role=button label="Agents"
-          """ + OPENED + """
-          snap waiting-dark
-          """, rig.app, reviewDir);
-      assertTrue(mainGroup.activeTab() instanceof AgentsTab);
-      var waitingTree = Files.readString(reviewDir.resolve("waiting-dark.tree.txt"));
+      var waitingTree = rig.openAgents();
+      assertInstanceOf(AgentsTab.class, mainGroup.activeTab());
       assertTrue(waitingTree.contains("Agents (1)"), waitingTree);
       assertTrue(waitingTree.contains("Use connection"), waitingTree);
       assertTrue(waitingTree.contains("Client unverified"), waitingTree);
@@ -1129,13 +1102,6 @@ class AgentsTest {
       assertFalse(waitingTree.contains(PG_HOST), "host must not appear in Agents tab");
       assertFalse(waitingTree.contains("secret_pg_user"), "user must not appear in Agents tab");
       assertFalse(waitingTree.contains(session1), "session handle must not appear");
-
-      s.choose(s.settings.withLook(Settings.Look.LIGHT));
-      rig.app.invalidate();
-      Script.run("frame\nadvance 1\nframe\nsnap waiting-light\n", rig.app, reviewDir);
-      s.choose(s.settings.withLook(Settings.Look.DARK));
-      rig.app.invalidate();
-      Script.run("frame\nadvance 1\nframe\n", rig.app, rig.out);
 
       // Closing the Agents tab keeps waiting requests and sessions; reopening shows them again.
       Script.run("key W control\n" + OPENED, rig.app, rig.out);
@@ -1262,16 +1228,6 @@ class AgentsTest {
       assertEquals("items", mariaRes.at(POINTER_STRUCTURED + "/objects/0/name").stringValue());
       assertEquals(
           "low_stock", mariaRes.at(POINTER_STRUCTURED + "/objects/1/name").stringValue());
-
-      // End both sessions and snap the empty panel in dark + light for visual review.
-      call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(session1));
-      call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(session2));
-      Script.run(OPENED + "snap empty-dark\n", rig.app, reviewDir);
-      s.choose(s.settings.withLook(Settings.Look.LIGHT));
-      rig.app.invalidate();
-      Script.run(OPENED + "snap empty-light\n", rig.app, reviewDir);
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -1286,8 +1242,7 @@ class AgentsTest {
         .withDatabase("shop")
         .withUser("u")
         .withAgentAccess(AgentAccess.READ_ONLY);
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41236), pg);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41236), pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pw".toCharArray());
       // Connect in the tree first so we also prove nothing is read on an already-connected server.
@@ -1324,15 +1279,15 @@ class AgentsTest {
           key Tab
           key Tab
           frame
-          snap approve-focused
-          key Enter
-          frame
           """.formatted(id2), rig.app, rig.out);
       assertTrue(
-          Files.readString(rig.out.resolve("approve-focused.tree.txt"))
+          rig.app
+              .tree()
+              .dump()
               .lines()
               .anyMatch(line -> line.contains("Approve") && line.contains("focused")),
           "Tab reaches Approve");
+      Script.run("key Enter\nframe\n", rig.app, rig.out);
       assertEquals(1, s.agents.waitingRequests().size(), "Enter must not approve");
       assertEquals(callsBefore, rig.servers.calls.size(), "Enter must send nothing");
       Script.run(OPENED + "press #reject-request-" + id2 + "\nframe\n", rig.app, rig.out);
@@ -1355,8 +1310,6 @@ class AgentsTest {
       assertTrue(out3.at(POINTER_TEXT).stringValue().contains("expired"), out3.toString());
       assertTrue(s.agents.waitingRequests().isEmpty());
       assertEquals(callsBefore, rig.servers.calls.size(), "expiry must send nothing");
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -1369,8 +1322,7 @@ class AgentsTest {
         .withDatabase("shop")
         .withUser("u")
         .withAgentAccess(AgentAccess.READ_ONLY);
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41237), pg);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41237), pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pw".toCharArray());
       s.catalog.connect(s, pg.id());
@@ -1482,8 +1434,6 @@ class AgentsTest {
       var out3 = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, req3)));
       assertTrue(out3.at(POINTER_IS_ERROR).asBoolean());
       assertTrue(out3.at(POINTER_TEXT).stringValue().contains("cancelled"));
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -1495,8 +1445,7 @@ class AgentsTest {
         .withDatabase("shop")
         .withUser("u")
         .withAgentAccess(AgentAccess.READ_WRITE);
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41238), pg);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41238), pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pw".toCharArray());
       s.catalog.connect(s, pg.id());
@@ -1584,8 +1533,6 @@ class AgentsTest {
       var delOut = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(s1, rDel)));
       assertTrue(delOut.at(POINTER_IS_ERROR).asBoolean());
       assertTrue(delOut.at(POINTER_TEXT).stringValue().contains("deleted"));
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -1597,8 +1544,7 @@ class AgentsTest {
         .withDatabase("shop")
         .withUser("u")
         .withAgentAccess(AgentAccess.READ_ONLY);
-    var rig = rig(dir, McpServer::start, Settings.DEFAULT.withMcpServer(true), pg);
-    try {
+    try (var rig = rig(dir, McpServer::start, Settings.DEFAULT.withMcpServer(true), pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pw".toCharArray());
       int port = s.agents.activePort(s);
@@ -1659,14 +1605,11 @@ class AgentsTest {
       var awaited = awaitFuture.get(5, TimeUnit.SECONDS);
       assertFalse(awaited.at(POINTER_IS_ERROR).asBoolean(), awaited.toString());
       assertEquals("databases", awaited.at(POINTER_LEVEL).stringValue());
-    } finally {
-      closeRig(rig);
     }
   }
 
   @Test
-  void sqlQueryReadOnlyLaneGrantRefusalsLimitsLogHistoryAndReviewSnaps(@TempDir Path dir)
-      throws Exception {
+  void queryGrantsReuseTheReadLaneAndKeepMaskedHistory(@TempDir Path dir) throws Exception {
     var pg = ConnectionProfile.of(Provider.POSTGRESQL)
         .withName(SHOP_PG)
         .withHost(PG_HOST)
@@ -1676,8 +1619,7 @@ class AgentsTest {
         .withReadOnly(false) // Read-write profile, yet agent query must open a read-only link!
         .withAgentAccess(AgentAccess.READ_WRITE);
 
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41240), pg);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41240), pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pg-secret".toCharArray());
 
@@ -1759,14 +1701,7 @@ class AgentsTest {
       int req1 = pending1.at(POINTER_REQUEST).intValue();
       assertTrue(rig.servers.calls.isEmpty(), "waiting query must open no lane or connection");
 
-      // Open Agents tab and snap the waiting query card in dark and light for visual review.
-      var reviewDir = Files.createDirectories(Path.of("target/agents-review"));
-      Script.run("""
-          press role=button label="Agents"
-          """ + OPENED + """
-          snap query-waiting-dark
-          """, rig.app, reviewDir);
-      var waitingTree = Files.readString(reviewDir.resolve("query-waiting-dark.tree.txt"));
+      var waitingTree = rig.openAgents();
       assertTrue(waitingTree.contains("Asks for: query"), waitingTree);
       assertTrue(waitingTree.contains("SELECT id, customer, total"), waitingTree);
       assertTrue(
@@ -1774,13 +1709,6 @@ class AgentsTest {
       assertTrue(waitingTree.contains("A function a SELECT calls may still act."), waitingTree);
       assertFalse(waitingTree.contains(PG_HOST), "host must not appear in card");
       assertFalse(waitingTree.contains("secret_pg_user"), "user must not appear in card");
-
-      s.choose(s.settings.withLook(Settings.Look.LIGHT));
-      rig.app.invalidate();
-      Script.run("frame\nadvance 1\nframe\nsnap query-waiting-light\n", rig.app, reviewDir);
-      s.choose(s.settings.withLook(Settings.Look.DARK));
-      rig.app.invalidate();
-      Script.run("frame\nadvance 1\nframe\n", rig.app, rig.out);
 
       // Enter on Approve must NOT approve.
       Script.run("""
@@ -1823,8 +1751,7 @@ class AgentsTest {
       var pending2 =
           json(call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, pg.id(), ordersSql, null)));
       int req2 = pending2.at(POINTER_REQUEST).intValue();
-      Script.run(OPENED + "snap repeat-card\n", rig.app, rig.out);
-      var repeatTree = Files.readString(rig.out.resolve("repeat-card.tree.txt"));
+      var repeatTree = rig.tree(OPENED);
       assertTrue(repeatTree.contains("Repeated statement"), repeatTree);
 
       Script.run("""
@@ -1900,12 +1827,11 @@ class AgentsTest {
           json(call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, pg.id(), secretSql, null)));
       Script.run(AWAIT_FRAME, rig.app, rig.out);
       awaitCompleted(s, session, secCall);
-      Script.run("frame\nsnap masked-history\n", rig.app, rig.out);
-      var maskedTree = Files.readString(rig.out.resolve("masked-history.tree.txt"));
+      var maskedTree = rig.tree("frame\n");
       assertFalse(maskedTree.contains("hunter2secret"), "password must be masked in Agents tab");
 
       // End session 1, then open a clean session with two actions (query + list_objects) and
-      // open the query's rows in its read-only grid for light and dark visual review snaps.
+      // open the query's rows in its read-only grid.
       call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(session));
       Script.run(AWAIT_FRAME, rig.app, rig.out);
 
@@ -1936,22 +1862,12 @@ class AgentsTest {
           frame
           advance 1
           frame
-          snap history-grid-dark
-          """.formatted(activeSession.number, queryActionNum), rig.app, reviewDir);
-      var gridTree = Files.readString(reviewDir.resolve("history-grid-dark.tree.txt"));
+          """.formatted(activeSession.number, queryActionNum), rig.app, rig.out);
+      var gridTree = rig.app.tree().dump();
       assertTrue(gridTree.contains("Reads allowed"), gridTree);
       assertTrue(gridTree.contains("Ada Lovelace"), gridTree);
       assertTrue(gridTree.contains("Grace Hopper"), gridTree);
       assertTrue(gridTree.contains("Margaret Hamilton"), gridTree);
-
-      s.choose(s.settings.withLook(Settings.Look.LIGHT));
-      rig.app.invalidate();
-      Script.run("frame\nadvance 1\nframe\nsnap history-grid-light\n", rig.app, reviewDir);
-      s.choose(s.settings.withLook(Settings.Look.DARK));
-      rig.app.invalidate();
-      Script.run("frame\nadvance 1\nframe\n", rig.app, rig.out);
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -1966,8 +1882,7 @@ class AgentsTest {
         .withColor(Color.BLUE)
         .withAgentAccess(AgentAccess.READ_WRITE);
 
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41241), pg);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41241), pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pg-secret".toCharArray());
 
@@ -2059,8 +1974,6 @@ class AgentsTest {
       assertTrue(
           s.notices.stream().anyMatch(n -> n.what().contains("agent's read session")),
           "read lane close failure must be reported in notices: " + s.notices);
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -2087,9 +2000,8 @@ class AgentsTest {
         .withUser("ro_user")
         .withAgentAccess(AgentAccess.READ_ONLY);
 
-    var rig = rig(
-        dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41242), pg, mysql, readOnly);
-    try {
+    try (var rig = rig(
+        dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41242), pg, mysql, readOnly)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pg-secret".toCharArray());
       rig.secrets.store(mysql.id(), "my-secret".toCharArray());
@@ -2178,8 +2090,7 @@ class AgentsTest {
       assertEquals(1, s.agents.openTransactionCount());
 
       // Status line counts the open agent transaction as uncommitted work.
-      Script.run("frame\nsnap uncommitted-agent\n", rig.app, rig.out);
-      var mainTree = Files.readString(rig.out.resolve("uncommitted-agent.tree.txt"));
+      var mainTree = rig.tree("frame\n");
       assertTrue(mainTree.contains("1 agent transaction may hold uncommitted work"), mainTree);
 
       // 4. Switching databases inside an open transaction is refused unsent.
@@ -2192,8 +2103,7 @@ class AgentsTest {
       var ex2 = json(
           call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, pg.id(), null, updateAllSql)));
       int ex2Req = ex2.at(POINTER_REQUEST).intValue();
-      Script.run(OPENED + "snap pg-execute-warning\n", rig.app, rig.out);
-      var warnTree = Files.readString(rig.out.resolve("pg-execute-warning.tree.txt"));
+      var warnTree = rig.tree(OPENED);
       assertTrue(warnTree.contains("UPDATE without WHERE may affect every row."), warnTree);
 
       Script.run("press #approve-request-" + ex2Req + "\n" + AWAIT_FRAME, rig.app, rig.out);
@@ -2209,8 +2119,7 @@ class AgentsTest {
           rig.servers.calls.contains("run " + PG_HOST + " COMMIT"),
           "COMMIT must not be sent before approval");
 
-      Script.run(OPENED + "snap pg-commit-card\n", rig.app, rig.out);
-      var commitTree = Files.readString(rig.out.resolve("pg-commit-card.tree.txt"));
+      var commitTree = rig.tree(OPENED);
       assertTrue(commitTree.contains("Statements in this transaction (2)"), commitTree);
 
       // If a statement is added meanwhile, approving once asks again instead of committing!
@@ -2243,8 +2152,7 @@ class AgentsTest {
       var myDdl = json(
           call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mysql.id(), "shop", ddlSql)));
       int myDdlReq = myDdl.at(POINTER_REQUEST).intValue();
-      Script.run(OPENED + "snap mysql-ddl-card\n", rig.app, rig.out);
-      var myDdlTree = Files.readString(rig.out.resolve("mysql-ddl-card.tree.txt"));
+      var myDdlTree = rig.tree(OPENED);
       assertTrue(myDdlTree.contains("commits implicitly"), myDdlTree);
       assertTrue(myDdlTree.contains("storage engine keeps no transactions"), myDdlTree);
 
@@ -2270,8 +2178,6 @@ class AgentsTest {
             json(call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mysql.id(), null, ic)));
         assertTrue(refused.at(POINTER_IS_ERROR).asBoolean(), "refused in open tx: " + ic);
       }
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -2286,8 +2192,7 @@ class AgentsTest {
         .withColor(Color.BLUE)
         .withAgentAccess(AgentAccess.READ_WRITE);
 
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41243), pg);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41243), pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pg-secret".toCharArray());
 
@@ -2404,8 +2309,6 @@ class AgentsTest {
       assertTrue(
           s.notices.stream().anyMatch(n -> n.what().contains("uncertain") && n.failure()),
           "uncertain commit must go to notices: " + s.notices);
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -2420,8 +2323,7 @@ class AgentsTest {
         .withColor(Color.BLUE)
         .withAgentAccess(AgentAccess.READ_WRITE);
 
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41244), pg);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41244), pg)) {
       var s = rig.app.state();
       var clock = new MutableClock(Instant.parse("2026-06-01T12:00:00Z"));
       s.agents.clock = clock;
@@ -2517,8 +2419,6 @@ class AgentsTest {
       assertFalse(
           rig.servers.calls.contains("run " + PG_HOST + " " + unsent),
           "the waiting request is rejected unsent: " + rig.servers.calls);
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -2533,8 +2433,7 @@ class AgentsTest {
         .withColor(Color.BLUE)
         .withAgentAccess(AgentAccess.READ_WRITE);
 
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41246), pg);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41246), pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pg-secret".toCharArray());
 
@@ -2735,8 +2634,6 @@ class AgentsTest {
               && rig.servers.calls.contains("run " + PG_HOST + " ROLLBACK"));
       assertFalse(rig.servers.calls.contains("run " + PG_HOST + " COMMIT"));
       assertEquals(0, s.agents.openTransactionCount());
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -2749,8 +2646,7 @@ class AgentsTest {
         .withDatabase("shop")
         .withUser("secret_pg_user")
         .withAgentAccess(AgentAccess.READ_WRITE);
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41247), pg);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41247), pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pg-secret".toCharArray());
       String insert = "INSERT INTO orders VALUES (1)";
@@ -2861,8 +2757,6 @@ class AgentsTest {
       s.agents.revoke(s, pg.id(), "The connection was changed.");
       var afterRevoke = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, keptReq)));
       assertFalse(afterRevoke.at(POINTER_IS_ERROR).asBoolean(), afterRevoke.toString());
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -2875,8 +2769,7 @@ class AgentsTest {
         .withDatabase("shop")
         .withUser("secret_pg_user")
         .withAgentAccess(AgentAccess.READ_WRITE);
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41248), pg);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41248), pg)) {
       var s = rig.app.state();
       s.agents.queryTimeout = Duration.ofSeconds(2);
       rig.secrets.store(pg.id(), "pg-secret".toCharArray());
@@ -2933,8 +2826,6 @@ class AgentsTest {
       Script.run(OPENED + "press #answer-rollback\n" + AWAIT_FRAME, rig.app, rig.out);
       pumpUntil(rig.app, () -> !s.settings.mcpServer() && s.settings.mcpPort() == null);
       assertEquals(Settings.Look.DARK, s.settings.look(), "the answer keeps what changed since");
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -2947,8 +2838,7 @@ class AgentsTest {
         .withDatabase("shop")
         .withUser("secret_pg_user")
         .withAgentAccess(AgentAccess.READ_WRITE);
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41249), pg);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41249), pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pg-secret".toCharArray());
       String insert = "INSERT INTO orders VALUES (1)";
@@ -2992,8 +2882,6 @@ class AgentsTest {
       assertTrue(
           s.notices.stream().noneMatch(n -> n.what().contains("rolled back")),
           s.notices.toString());
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -3051,8 +2939,7 @@ class AgentsTest {
         .withDatabase("shop")
         .withUser("secret_pg_user")
         .withAgentAccess(AgentAccess.READ_WRITE);
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41250), pg);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41250), pg)) {
       var s = rig.app.state();
       rig.secrets.store(pg.id(), "pg-secret".toCharArray());
       String insert = "INSERT INTO orders VALUES (1)";
@@ -3104,8 +2991,6 @@ class AgentsTest {
       assertTrue(text.contains("COMMIT was not sent"), text);
       assertFalse(text.contains("uncertain"), text);
       assertFalse(rig.servers.calls.contains("run " + PG_HOST + " COMMIT"));
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -3117,8 +3002,7 @@ class AgentsTest {
         .withDatabase("inventory")
         .withUser("secret_maria_user")
         .withAgentAccess(AgentAccess.READ_WRITE);
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41251), maria);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41251), maria)) {
       var s = rig.app.state();
       rig.secrets.store(maria.id(), "maria-secret".toCharArray());
       String insert = "INSERT INTO items VALUES (1)";
@@ -3147,8 +3031,6 @@ class AgentsTest {
       assertTrue(
           rig.servers.calls.contains("use " + MARIA_HOST + " inventory"),
           rig.servers.calls.toString());
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -3330,9 +3212,8 @@ class AgentsTest {
         .withDatabase("shop")
         .withAgentAccess(AgentAccess.READ_ONLY);
 
-    var rig =
-        rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41251), mongoRw, mongoRo);
-    try {
+    try (var rig =
+        rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41251), mongoRw, mongoRo)) {
       var s = rig.app.state();
       rig.secrets.store(mongoRw.id(), "mongo-secret".toCharArray());
       rig.secrets.store(mongoRo.id(), "mongo-secret".toCharArray());
@@ -3467,8 +3348,7 @@ class AgentsTest {
       var queryCall =
           json(call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, mongoRw.id(), findStmt, 10)));
       int queryReq = queryCall.at(POINTER_REQUEST).intValue();
-      Script.run(OPENED + "snap mongo-query-card\n", rig.app, rig.out);
-      var queryTree = Files.readString(rig.out.resolve("mongo-query-card.tree.txt"));
+      var queryTree = rig.tree(OPENED);
       assertTrue(queryTree.contains("read-only session"), queryTree);
       assertTrue(queryTree.contains("Allow reads of this connection for this session"), queryTree);
       assertFalse(queryTree.contains("rolled back"), queryTree);
@@ -3505,11 +3385,11 @@ class AgentsTest {
       assertEquals(2, agentSession.history.rows(findAction).rows.size());
       Script.run(
           OPENED
-              + "press #action-rows-%d-%d\nframe\nsnap mongo-grid\n"
+              + "press #action-rows-%d-%d\nframe\n"
                   .formatted(agentSession.number, findAction.number()),
           rig.app,
           rig.out);
-      var gridTree = Files.readString(rig.out.resolve("mongo-grid.tree.txt"));
+      var gridTree = rig.app.tree().dump();
       assertTrue(gridTree.contains("Ada"), gridTree);
 
       // 5. execute with empty filter: card marks Commands.every warning and cannot be rolled back;
@@ -3520,8 +3400,7 @@ class AgentsTest {
       assertFalse(
           rig.servers.calls.stream().anyMatch(c -> c.contains(updateAllStmt)),
           "write must not be sent before approval");
-      Script.run(OPENED + "snap mongo-exec-card\n", rig.app, rig.out);
-      var execTree = Files.readString(rig.out.resolve("mongo-exec-card.tree.txt"));
+      var execTree = rig.tree(OPENED);
       assertTrue(execTree.contains("cannot be rolled back"), execTree);
       assertTrue(execTree.contains("empty filter may affect every document"), execTree);
 
@@ -3540,8 +3419,7 @@ class AgentsTest {
       var secretCall = json(call2026(
           s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongoRw.id(), "shop", secretCmd)));
       int secretReq = secretCall.at(POINTER_REQUEST).intValue();
-      Script.run(OPENED + "snap mongo-secret-card\n", rig.app, rig.out);
-      var secretTree = Files.readString(rig.out.resolve("mongo-secret-card.tree.txt"));
+      var secretTree = rig.tree(OPENED);
       assertFalse(secretTree.contains("top-secret-pw"), "pwd must be masked on approval card");
       assertTrue(secretTree.contains("***"), secretTree);
       Script.run(
@@ -3557,8 +3435,6 @@ class AgentsTest {
               .filter(e -> e.sent().purpose() == Purpose.AGENT)
               .noneMatch(e -> e.sent().text().contains("top-secret-pw")),
           "pwd must be masked in statement log");
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -3573,23 +3449,17 @@ class AgentsTest {
   @Test
   void mongoDbCardShowsTheDatabaseItsStatementNames(@TempDir Path dir) throws Exception {
     var mongo = mongoReadWrite();
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41252), mongo);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41252), mongo)) {
       var s = rig.app.state();
       var session = openSession2026(s, "Claude Code");
       String sibling = "db.getSiblingDB('audit').log.insertOne({ a: 1 })";
       var call = json(
           call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongo.id(), "shop", sibling)));
       assertFalse(call.at(POINTER_IS_ERROR).asBoolean(), call.toString());
-      Script.run(
-          "press role=button label=\"Agents\"\n" + OPENED + "snap sibling-card\n",
-          rig.app,
-          rig.out);
-      var tree = Files.readString(rig.out.resolve("sibling-card.tree.txt"));
+      Script.run("press role=button label=\"Agents\"\n" + OPENED, rig.app, rig.out);
+      var tree = rig.app.tree().dump();
       assertTrue(tree.contains("· audit"), tree);
       assertFalse(tree.contains("· shop"), tree);
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -3597,8 +3467,7 @@ class AgentsTest {
   void mongoDbCommitAndRollbackWithdrawWaitingRequestsBeforeAnswering(@TempDir Path dir)
       throws Exception {
     var mongo = mongoReadWrite();
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41253), mongo);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41253), mongo)) {
       var s = rig.app.state();
       var session = openSession2026(s, "Claude Code");
       for (var tool : List.of(McpProtocol.TOOL_COMMIT, McpProtocol.TOOL_ROLLBACK)) {
@@ -3616,16 +3485,13 @@ class AgentsTest {
             withdrawn.toString());
       }
       assertTrue(rig.servers.calls.isEmpty(), "nothing sent");
-    } finally {
-      closeRig(rig);
     }
   }
 
   @Test
   void aMongoDbWriteSettlesBeforeADisconnectClosesItsLane(@TempDir Path dir) throws Exception {
     var mongo = mongoReadWrite();
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41254), mongo);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41254), mongo)) {
       var s = rig.app.state();
       rig.secrets.store(mongo.id(), "mongo-secret".toCharArray());
       String first = "db.users.insertOne({ _id: 4, name: 'Kay' })";
@@ -3647,8 +3513,6 @@ class AgentsTest {
       var out = awaitDone(rig, session, call);
       assertFalse(out.at(POINTER_IS_ERROR).asBoolean(), out.toString());
       assertEquals(1, out.at(POINTER_STRUCTURED + "/affectedRows").intValue());
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -3656,8 +3520,7 @@ class AgentsTest {
   void aMongoDbWriteWhoseReplyTheConnectionLostMayHaveTakenEffect(@TempDir Path dir)
       throws Exception {
     var mongo = mongoReadWrite();
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41258), mongo);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41258), mongo)) {
       var s = rig.app.state();
       rig.secrets.store(mongo.id(), "mongo-secret".toCharArray());
       String bump = "db.users.updateOne({ _id: 1 }, { $inc: { visits: 1 } })";
@@ -3675,8 +3538,6 @@ class AgentsTest {
       assertTrue(out.at(POINTER_IS_ERROR).asBoolean(), out.toString());
       assertTrue(text.contains("the connection was lost"), text);
       assertTrue(text.contains(AgentWrites.UNCERTAIN_ADVICE), text);
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -3684,8 +3545,7 @@ class AgentsTest {
   void aMongoDbWriteAsItsSessionEndsAnswersItsOwnOutcomeOrThatItIsUnknown(@TempDir Path dir)
       throws Exception {
     var mongo = mongoReadWrite();
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41255), mongo);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41255), mongo)) {
       var s = rig.app.state();
       rig.secrets.store(mongo.id(), "mongo-secret".toCharArray());
       String first = "db.users.insertOne({ _id: 4, name: 'Kay' })";
@@ -3719,8 +3579,6 @@ class AgentsTest {
       assertTrue(givenOut.text().contains("unknown"), givenOut.text());
       assertTrue(givenOut.text().contains("Do not repeat"), givenOut.text());
       rig.servers.openAll();
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -3728,8 +3586,7 @@ class AgentsTest {
   void aMongoDbWriteAfterADisconnectAnswersItsOwnOutcomeAsItsSessionEnds(@TempDir Path dir)
       throws Exception {
     var mongo = mongoReadWrite();
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41258), mongo);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41258), mongo)) {
       var s = rig.app.state();
       rig.secrets.store(mongo.id(), "mongo-secret".toCharArray());
       String first = "db.users.insertOne({ _id: 4, name: 'Kay' })";
@@ -3746,8 +3603,6 @@ class AgentsTest {
       var out = request.outcome.get();
       assertFalse(out.isError(), out.text());
       assertEquals(1, out.structured().get("affectedRows").intValue());
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -3755,8 +3610,7 @@ class AgentsTest {
   void aMongoDbWriteStoppedAtItsDeadlineSaysWhetherItTookEffectIsUnknown(@TempDir Path dir)
       throws Exception {
     var mongo = mongoReadWrite();
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41259), mongo);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41259), mongo)) {
       var s = rig.app.state();
       s.agents.queryTimeout = Duration.ofSeconds(2);
       rig.secrets.store(mongo.id(), "mongo-secret".toCharArray());
@@ -3780,8 +3634,6 @@ class AgentsTest {
       assertTrue(text.contains("unknown"), text);
       assertTrue(text.contains("Do not repeat"), text);
       rig.servers.openAll();
-    } finally {
-      closeRig(rig);
     }
   }
 
@@ -3811,8 +3663,7 @@ class AgentsTest {
   @Test
   void aRepeatNoticeNamesOnlyAStatementOfTheSameDatabase(@TempDir Path dir) throws Exception {
     var mongo = mongoReadWrite();
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41256), mongo);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41256), mongo)) {
       var s = rig.app.state();
       rig.secrets.store(mongo.id(), "mongo-secret".toCharArray());
       String audit =
@@ -3831,21 +3682,17 @@ class AgentsTest {
       var call = json(
           call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, mongo.id(), "shop", other)));
       int req = call.at(POINTER_REQUEST).intValue();
-      Script.run(OPENED + "snap other-card\n", rig.app, rig.out);
-      var tree = Files.readString(rig.out.resolve("other-card.tree.txt"));
+      var tree = rig.tree(OPENED);
       assertTrue(tree.contains("· other"), tree);
       assertFalse(tree.contains("repeat-notice-" + req), tree);
       assertFalse(tree.contains("Same statement ran"), tree);
-    } finally {
-      closeRig(rig);
     }
   }
 
   @Test
   void aPasswordTheCommandDroppedStaysOutOfTheCard(@TempDir Path dir) throws Exception {
     var mongo = mongoReadWrite();
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41257), mongo);
-    try {
+    try (var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41257), mongo)) {
       var s = rig.app.state();
       for (var text : List.of(
           "db.c.insertOne({ x: { pwd: 's3cret' }, x: 1 })",
@@ -3860,8 +3707,6 @@ class AgentsTest {
       }
       String plain = "db.c.insertOne({ password: 1 })";
       assertEquals(plain, new AgentStatement(s, mongo, plain).masked);
-    } finally {
-      closeRig(rig);
     }
   }
 
