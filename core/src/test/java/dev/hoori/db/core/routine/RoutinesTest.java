@@ -22,6 +22,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /** What Save, Drop and Run send, and in which order, without a server. */
 class RoutinesTest {
@@ -107,14 +109,17 @@ class RoutinesTest {
         Optional.empty(), Routines.refused(Provider.MARIADB, P, "CREATE PROCEDURE q() SELECT 2"));
   }
 
-  @Test
-  void aFailedTrialDropsItsRoutineAndLeavesTheRoutineAsItWas() {
+  @ParameterizedTest
+  @EnumSource(
+      value = Role.class,
+      names = {"TRIAL", "TRIAL_DROP"})
+  void aFailureInTheTrialOrItsCleanupLeavesTheOriginalRoutineAlone(Role failing) {
     var change = Routines.save(Provider.MYSQL, P, P_SOURCE, "CREATE PROCEDURE p() SELECT +");
     var sent = new ArrayList<Role>();
-    var trialFails = server(change, sent, Role.TRIAL);
+    var trialFails = server(change, sent, failing);
     var failed =
         assertInstanceOf(Routines.Outcome.Failed.class, Routines.apply(trialFails, change, ok()));
-    assertEquals(Role.TRIAL, failed.step().role());
+    assertEquals(failing, failed.step().role());
     assertEquals(Optional.empty(), failed.put());
     assertEquals(List.of(Role.SESSION, Role.TRIAL, Role.TRIAL_DROP), sent);
   }
