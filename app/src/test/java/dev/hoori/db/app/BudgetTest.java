@@ -14,7 +14,6 @@ import com.rethinkj.ui.window.WindowLoop;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.secret.Keyring;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -140,7 +139,6 @@ class BudgetTest {
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void firstRowsOfAMillion(Provider provider) throws Exception {
     var server = TestServer.of(provider);
-    var c = new CatalogRig(dir);
     boolean postgres = provider == Provider.POSTGRESQL;
     // The table in a schema or database of its own; MariaDB and MySQL need root for that.
     try (var admin = Connector.open(
@@ -149,15 +147,10 @@ class BudgetTest {
             server.driver(),
             Duration.ofSeconds(10))
         .connection()) {
-      try {
+      try (var c = new CatalogRig(dir)) {
         createMillion(admin, provider);
         var profile = server.profile();
-        // The app's tests load made-up drivers; its connections go through the real one.
-        Servers real = (p, password, driver, timeout) ->
-            Servers.SERVER.open(p, password, server.driver(), timeout);
-        var app = c.app(real, () -> new Keyring.Available(c.secrets), profile);
-        c.ready(app, profile);
-        app.state().rememberPassword(profile.id(), TestServer.password());
+        var app = c.app(server, profile);
         c.run(
             app,
             START
@@ -200,7 +193,6 @@ class BudgetTest {
         }
         print("First rows of 1,000,000 on " + provider.displayName(), times, 300, "ms", status);
       } finally {
-        c.close();
         drop(admin, provider);
       }
     }

@@ -59,7 +59,7 @@ class CatalogTreeTest {
 
   @Test
   void openingAConnectionShowsItsDatabases() throws Exception {
-    rig.downloaded();
+    rig.downloaded(SHOP);
     rig.secrets.stored.put(SHOP.id(), PASSWORD);
     var app = rig.app(SHOP);
     var held = rig.servers.hold("open " + PG + "/shop");
@@ -115,7 +115,7 @@ class CatalogTreeTest {
 
   @Test
   void thePasswordKeptForTheSessionComesFirst() throws Exception {
-    rig.downloaded();
+    rig.downloaded(SHOP);
     rig.secrets.stored.put(SHOP.id(), "from-the-keyring");
     var app = rig.app(SHOP);
     app.state().rememberPassword(SHOP.id(), PASSWORD.toCharArray());
@@ -126,7 +126,7 @@ class CatalogTreeTest {
 
   @Test
   void withoutAPasswordTheAppAsksForIt() throws Exception {
-    rig.downloaded();
+    rig.downloaded(SHOP);
     var app = rig.app(SHOP);
     rig.run(app, START + open("shop-prod") + SETTLE + """
         snap asked
@@ -160,7 +160,7 @@ class CatalogTreeTest {
 
   @Test
   void aPasswordNotKeptIsAskedForAgain() throws Exception {
-    rig.downloaded();
+    rig.downloaded(SHOP);
     var app = rig.app(SHOP);
     rig.run(
         app,
@@ -294,7 +294,7 @@ class CatalogTreeTest {
 
   @Test
   void aRefusedLoginLeadsBackToThePassword() throws Exception {
-    rig.downloaded();
+    rig.downloaded(SHOP);
     rig.servers.serve(PG, Provider.POSTGRESQL, "16.4", PG_OUTLINE, "s3cret");
     rig.secrets.stored.put(SHOP.id(), PASSWORD);
     var app = rig.app(SHOP);
@@ -945,7 +945,7 @@ class CatalogTreeTest {
   /** A password from the keyring is wiped also when its delivery is cancelled. */
   @Test
   void aPasswordReadForADisconnectedConnectionIsWiped() throws Exception {
-    rig.downloaded();
+    rig.downloaded(SHOP);
     rig.secrets.stored.put(SHOP.id(), PASSWORD);
     var app = rig.app(SHOP);
     app.state().drivers.recommend(Driver.of(Provider.POSTGRESQL), FakeDrivers.VERSION);

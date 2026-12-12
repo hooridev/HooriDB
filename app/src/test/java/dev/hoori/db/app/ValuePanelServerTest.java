@@ -13,7 +13,6 @@ import com.rethinkj.ui.json.Json;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.secret.Keyring;
 import java.nio.file.Path;
 import java.time.Duration;
 import org.junit.jupiter.api.io.TempDir;
@@ -34,7 +33,6 @@ class ValuePanelServerTest {
   void aLongJsonValueShowsWholeAndFormatted(Provider provider) throws Exception {
     var server = TestServer.of(provider);
     boolean pg = provider == Provider.POSTGRESQL;
-    var c = new CatalogRig(dir);
     try (var connection = Connector.open(
             server.profile(), TestServer.password(), server.driver(), Duration.ofSeconds(10))
         .connection()) {
@@ -43,14 +41,9 @@ class ValuePanelServerTest {
             + (pg ? "jsonb" : "json") + ")" + (pg ? "" : " DEFAULT CHARSET utf8mb4"));
         statement.execute("INSERT INTO value_panel VALUES (1, '" + LONG + "')");
       }
-      try {
+      try (var c = new CatalogRig(dir)) {
         var profile = server.profile();
-        // The app's tests load made-up drivers; its connections go through the real one.
-        Servers real = (p, password, driver, timeout) ->
-            Servers.SERVER.open(p, password, server.driver(), timeout);
-        var app = c.app(real, () -> new Keyring.Available(c.secrets), profile);
-        c.ready(app, profile);
-        app.state().rememberPassword(profile.id(), TestServer.password());
+        var app = c.app(server, profile);
         c.run(
             app,
             START + open(profile.name()) + SETTLE + open(TestServer.DATABASE) + SETTLE
@@ -65,7 +58,6 @@ class ValuePanelServerTest {
                 + formatted.length() + " "),
             editor);
       } finally {
-        c.close();
         try (var statement = connection.createStatement()) {
           statement.execute("DROP TABLE value_panel");
         }

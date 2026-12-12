@@ -5,6 +5,8 @@ import dev.hoori.db.core.connect.Server;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.driver.Driver;
+import dev.hoori.db.core.driver.DriverException;
+import dev.hoori.db.core.driver.DriverStore;
 import dev.hoori.db.core.driver.LoadedDriver;
 import dev.hoori.db.core.driver.MavenRepository;
 import dev.hoori.db.core.driver.Repository;
@@ -25,6 +27,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
@@ -88,6 +91,20 @@ final class FakeDrivers implements Repository {
   Drivers drivers(Path folder) {
     return new Drivers(
         folder, this, "Maven Central", MavenRepository.CENTRAL, Clock.fixed(NOW, ZoneOffset.UTC));
+  }
+
+  /** Install one driver per distinct provider in this session. */
+  List<Driver> install(Path folder, ConnectionProfile... profiles) throws DriverException {
+    var store = new DriverStore(folder, this);
+    var required = Arrays.stream(profiles)
+        .map(ConnectionProfile::provider)
+        .distinct()
+        .map(Driver::of)
+        .toList();
+    for (var driver : required) {
+      store.download(driver, VERSION, DriverStore.Progress.NONE);
+    }
+    return required;
   }
 
   @Override

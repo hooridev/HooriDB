@@ -1156,8 +1156,7 @@ class ServersServerTest {
    * the tree and the console open their connections through {@link Servers#SERVER}, with the
    * server's own driver and password.
    */
-  CatalogRig app(TestServer server, List<App<State>> apps) throws Exception {
-    var c = new CatalogRig(dir);
+  private static App<State> console(CatalogRig c, TestServer server) throws Exception {
     Servers real = (profile, password, driver, timeout) ->
         Servers.SERVER.open(profile, TestServer.password(), server.driver(), timeout);
     var profile = server.profile().withName("real");
@@ -1167,8 +1166,7 @@ class ServersServerTest {
         profile);
     c.ready(app, profile);
     c.run(app, CatalogRig.START + CatalogRig.menu("real", "New console") + CatalogRig.SETTLE);
-    apps.add(app);
-    return c;
+    return app;
   }
 
   /**
@@ -1181,9 +1179,7 @@ class ServersServerTest {
     var server = TestServer.of(Provider.POSTGRESQL);
     var lane = lane(server, TestServer.DATABASE);
     var watcher = open(server);
-    var apps = new ArrayList<App<State>>();
-    CatalogRig c = null;
-    try {
+    try (var c = new CatalogRig(dir)) {
       for (var sql : List.of(
           "DROP TABLE IF EXISTS seam_once, seam_after",
           "CREATE TABLE seam_once (id integer,"
@@ -1193,8 +1189,7 @@ class ServersServerTest {
               + " 'INSERT INTO seam_once VALUES (1) RETURNING id' LANGUAGE sql")) {
         statement(lane, sql, ConsoleTab.Mode.AUTO);
       }
-      c = app(server, apps);
-      var app = apps.getFirst();
+      var app = console(c, server);
       c.run(
           app,
           ConsoleRig.type("SELECT seam_twice(n) FROM generate_series(1, 1000) n;\n"
@@ -1207,9 +1202,6 @@ class ServersServerTest {
           ConsoleTransactions.noticed(app));
       assertTrue(app.state().notices.getFirst().failure());
     } finally {
-      if (c != null) {
-        c.close();
-      }
       statement(lane, "DROP FUNCTION IF EXISTS seam_twice", ConsoleTab.Mode.AUTO);
       statement(lane, "DROP TABLE IF EXISTS seam_once, seam_after", ConsoleTab.Mode.AUTO);
       lane.close();
@@ -1226,17 +1218,14 @@ class ServersServerTest {
     var server = TestServer.of(Provider.MARIADB);
     var lane = lane(server, TestServer.DATABASE);
     var watcher = open(server);
-    var apps = new ArrayList<App<State>>();
-    CatalogRig c = null;
-    try {
+    try (var c = new CatalogRig(dir)) {
       for (var sql : List.of(
           "DROP TABLE IF EXISTS seam_plain, seam_kept",
           "CREATE TABLE seam_plain (id integer) ENGINE=MyISAM",
           "CREATE TABLE seam_kept (id integer) ENGINE=InnoDB")) {
         statement(lane, sql, ConsoleTab.Mode.AUTO);
       }
-      c = app(server, apps);
-      var app = apps.getFirst();
+      var app = console(c, server);
       c.run(
           app,
           ConsoleTransactions.MANUAL
@@ -1252,9 +1241,6 @@ class ServersServerTest {
       assertEquals(0L, count(watcher, "seam_kept"));
       assertEquals(1L, count(watcher, "seam_plain"), "MyISAM keeps it");
     } finally {
-      if (c != null) {
-        c.close();
-      }
       statement(lane, "DROP TABLE IF EXISTS seam_plain, seam_kept", ConsoleTab.Mode.AUTO);
       lane.close();
       watcher.close();
@@ -1312,9 +1298,7 @@ class ServersServerTest {
     var server = TestServer.of(Provider.POSTGRESQL);
     var lane = lane(server, TestServer.DATABASE);
     var watcher = open(server);
-    var apps = new ArrayList<App<State>>();
-    CatalogRig c = null;
-    try {
+    try (var c = new CatalogRig(dir)) {
       for (var sql : List.of(
           "DROP TABLE IF EXISTS seam_once",
           "CREATE TABLE seam_once (id integer,"
@@ -1323,8 +1307,7 @@ class ServersServerTest {
               + " 'INSERT INTO seam_once VALUES (1) RETURNING id' LANGUAGE sql")) {
         statement(lane, sql, ConsoleTab.Mode.AUTO);
       }
-      c = app(server, apps);
-      var app = apps.getFirst();
+      var app = console(c, server);
       var tab = app.state().consoles(null).getFirst();
       c.run(
           app,
@@ -1339,9 +1322,6 @@ class ServersServerTest {
           ConsoleTransactions.noticed(app));
       assertEquals(0L, count(watcher, "seam_once"), "rolled back");
     } finally {
-      if (c != null) {
-        c.close();
-      }
       statement(lane, "DROP FUNCTION IF EXISTS seam_twice", ConsoleTab.Mode.AUTO);
       statement(lane, "DROP TABLE IF EXISTS seam_once", ConsoleTab.Mode.AUTO);
       lane.close();
@@ -1358,17 +1338,14 @@ class ServersServerTest {
     var server = TestServer.of(Provider.MARIADB);
     var lane = lane(server, TestServer.DATABASE);
     var watcher = open(server);
-    var apps = new ArrayList<App<State>>();
-    CatalogRig c = null;
-    try {
+    try (var c = new CatalogRig(dir)) {
       for (var sql : List.of(
           "DROP TABLE IF EXISTS seam_plain, seam_kept",
           "CREATE TABLE seam_plain (id integer) ENGINE=MyISAM",
           "CREATE TABLE seam_kept (id integer) ENGINE=InnoDB")) {
         statement(lane, sql, ConsoleTab.Mode.AUTO);
       }
-      c = app(server, apps);
-      var app = apps.getFirst();
+      var app = console(c, server);
       var tab = app.state().consoles(null).getFirst();
       c.run(
           app,
@@ -1388,9 +1365,6 @@ class ServersServerTest {
           ConsoleTransactions.noticed(app));
       assertEquals(1L, count(watcher, "seam_plain"), "MyISAM keeps it");
     } finally {
-      if (c != null) {
-        c.close();
-      }
       statement(lane, "DROP TABLE IF EXISTS seam_plain, seam_kept", ConsoleTab.Mode.AUTO);
       lane.close();
       watcher.close();

@@ -18,8 +18,6 @@ import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.SettingsStore;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
-import dev.hoori.db.core.driver.Driver;
-import dev.hoori.db.core.driver.DriverStore;
 import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.mcp.McpServer;
 import dev.hoori.db.core.secret.Keyring;
@@ -31,7 +29,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
@@ -144,11 +141,7 @@ final class AgentRig implements AutoCloseable {
     out = dir.resolve("out");
     var repo = new FakeDrivers(Files.createDirectories(dir.resolve("repository"))).publishAll();
     var driverDir = dir.resolve("drivers");
-    var store = new DriverStore(driverDir, repo);
-    for (var provider :
-        Arrays.stream(profiles).map(ConnectionProfile::provider).distinct().toList()) {
-      store.download(Driver.of(provider), FakeDrivers.VERSION, DriverStore.Progress.NONE);
-    }
+    repo.install(driverDir, profiles);
     secrets = new FakeSecrets();
     servers = new FakeServers()
         .serve(PG_HOST, Provider.POSTGRESQL, "16.4", PG_CATALOG)

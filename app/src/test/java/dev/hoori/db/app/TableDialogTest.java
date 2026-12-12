@@ -14,7 +14,6 @@ import com.rethinkj.ui.App;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.secret.Keyring;
 import java.nio.file.Path;
 import java.time.Duration;
 import org.junit.jupiter.api.AutoClose;
@@ -130,11 +129,7 @@ class TableDialogTest {
               (1039, 36, '2026-03-05 11:24:00', 48.00, 'paid', 'WEB-1039'),
               (1040, 81, '2026-03-05 12:45:00', 79.50, 'pending', 'WEB-1040')
             """);
-        Servers real =
-            (p, password, _, timeout) -> Servers.SERVER.open(p, password, server.driver(), timeout);
-        var app = c.app(real, () -> new Keyring.Available(c.secrets), profile);
-        c.ready(app, profile);
-        app.state().rememberPassword(profile.id(), TestServer.password());
+        var app = c.app(server, profile);
         c.run(
             app,
             START + open(profile.name()) + SETTLE + open(TestServer.DATABASE) + SETTLE

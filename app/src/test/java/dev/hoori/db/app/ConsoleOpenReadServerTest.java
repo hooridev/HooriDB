@@ -15,7 +15,6 @@ import com.rethinkj.ui.App;
 import dev.hoori.db.core.Await;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.secret.Keyring;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.time.Duration;
@@ -44,11 +43,7 @@ class ConsoleOpenReadServerTest {
 
   private App<State> console(TestServer server) throws Exception {
     var profile = server.profile();
-    Servers real = (p, password, driver, timeout) ->
-        Servers.SERVER.open(p, password, server.driver(), timeout);
-    var app = c.app(real, () -> new Keyring.Available(c.secrets), profile);
-    c.ready(app, profile);
-    app.state().rememberPassword(profile.id(), TestServer.password());
+    var app = c.app(server, profile);
     c.run(app, START + menu(profile.name(), "New console") + SETTLE);
     return app;
   }

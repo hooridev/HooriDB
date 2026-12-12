@@ -14,8 +14,7 @@ import dev.hoori.db.core.connection.HistoryStore;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
-import dev.hoori.db.core.driver.Driver;
-import dev.hoori.db.core.driver.DriverStore;
+import dev.hoori.db.core.driver.DriverException;
 import dev.hoori.db.core.secret.Keyring;
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -210,12 +209,9 @@ final class CatalogRig implements AutoCloseable {
     }
   }
 
-  /** The drivers in the folder, as an earlier session would have left them. */
-  void downloaded() throws Exception {
-    var store = new DriverStore(dir.resolve("drivers"), repository);
-    for (var provider : Provider.values()) {
-      store.download(Driver.of(provider), FakeDrivers.VERSION, DriverStore.Progress.NONE);
-    }
+  /** Install the selected drivers without preloading them into an app. */
+  void downloaded(ConnectionProfile... profiles) throws DriverException {
+    repository.install(dir.resolve("drivers"), profiles);
   }
 
   /** The app with these connections, the made-up servers and the keyring in memory. */
@@ -349,15 +345,29 @@ final class CatalogRig implements AutoCloseable {
         Boolean.TRUE::equals);
   }
 
-  /** The drivers loaded and the passwords kept for this session, so that opening connects. */
-  void ready(App<State> app, ConnectionProfile... profiles) throws Exception {
-    downloaded();
-    var s = app.state();
-    for (var p : profiles) {
-      // As after the lookup of a connection opened earlier in this session.
-      s.drivers.recommend(Driver.of(p.provider()), FakeDrivers.VERSION);
-      s.drivers.load(app, Driver.of(p.provider()), FakeDrivers.VERSION, _ -> {}, _ -> {});
-      s.rememberPassword(p.id(), PASSWORD.toCharArray());
+  /** Load the drivers and remember the passwords used by the fake servers. */
+  void ready(App<State> app, ConnectionProfile... profiles) throws DriverException {
+    load(app, profiles);
+    for (var profile : profiles) {
+      app.state().rememberPassword(profile.id(), PASSWORD.toCharArray());
+    }
+  }
+
+  /** Show the test repository in the UI and connect with the real server's driver. */
+  App<State> app(TestServer server, ConnectionProfile profile) throws DriverException, IOException {
+    Servers real =
+        (p, password, _, timeout) -> Servers.SERVER.open(p, password, server.driver(), timeout);
+    var app = app(real, () -> new Keyring.Available(secrets), profile);
+    load(app, profile);
+    app.state().rememberPassword(profile.id(), TestServer.password());
+    return app;
+  }
+
+  private void load(App<State> app, ConnectionProfile... profiles) throws DriverException {
+    var drivers = app.state().drivers;
+    for (var driver : repository.install(dir.resolve("drivers"), profiles)) {
+      drivers.recommend(driver, FakeDrivers.VERSION);
+      drivers.load(app, driver, FakeDrivers.VERSION, _ -> {}, _ -> {});
     }
   }
 

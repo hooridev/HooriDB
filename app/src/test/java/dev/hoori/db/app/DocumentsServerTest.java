@@ -18,7 +18,6 @@ import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentSession;
-import dev.hoori.db.core.secret.Keyring;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -49,12 +48,7 @@ class DocumentsServerTest {
     var server = TestServer.of(Provider.MONGODB);
     c = new CatalogRig(dir);
     profile = server.profile().withName("docs");
-    // The app's tests load made-up drivers; its connections go through the real one.
-    Servers real = (p, password, driver, timeout) ->
-        Servers.SERVER.open(p, password, server.driver(), timeout);
-    app = c.app(real, () -> new Keyring.Available(c.secrets), profile);
-    c.ready(app, profile);
-    app.state().rememberPassword(profile.id(), TestServer.password());
+    app = c.app(server, profile);
   }
 
   private static final Pattern ROW_LEVEL = Pattern.compile(" role=row .* level=(\\d+)");

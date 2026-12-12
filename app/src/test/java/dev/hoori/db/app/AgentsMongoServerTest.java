@@ -30,8 +30,6 @@ import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentSession;
-import dev.hoori.db.core.driver.Driver;
-import dev.hoori.db.core.driver.DriverStore;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.secret.Keyring;
@@ -55,8 +53,7 @@ class AgentsMongoServerTest {
     var out = dir.resolve("out");
     var repo = new FakeDrivers(Files.createDirectories(dir.resolve("repository"))).publishAll();
     var driverDir = dir.resolve("drivers");
-    new DriverStore(driverDir, repo)
-        .download(Driver.of(Provider.MONGODB), FakeDrivers.VERSION, DriverStore.Progress.NONE);
+    repo.install(driverDir, profile);
     var secrets = new FakeSecrets();
     secrets.store(profile.id(), TestServer.password());
 
