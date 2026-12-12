@@ -16,20 +16,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Cursor;
 import com.rethinkj.ui.El;
-import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Routine;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
-import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
@@ -45,8 +41,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /** A console's editor: where an error is, and what it suggests at the caret. */
 class ConsoleEditorTest {
@@ -2207,40 +2201,5 @@ class ConsoleEditorTest {
     console.c.run(app, "frame\nkey B control\nframe\n" + SETTLE + "snap routine-opened\n");
     assertEquals(1, app.state().routines(null).size(), console.c.tree("routine-opened"));
     assertEquals("calc_tax", app.state().routines(null).getFirst().routine.name());
-  }
-
-  /**
-   * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
-   * names; skipped without it.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"dark", "light"})
-  void pictures(String look) throws Exception {
-    var review = System.getProperty("review");
-    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
-    var out = Files.createDirectories(Path.of(review));
-    var theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
-    var app = console.console(SHOP.withColor(Color.TEAL));
-    app.state().theme = theme;
-    Script.run(
-        type(COUNT + ";\n" + WRONG + ";") + RUN_ALL + "snap editor-error-" + look + "\n", app, out);
-    var maria = console.console(INVENTORY);
-    maria.state().theme = theme;
-    Script.run(
-        type(ITEMS + ";\n" + MARIA_WRONG + ";") + RUN_ALL + "snap editor-error-mariadb-" + look
-            + "\n",
-        maria,
-        out);
-    var shots = List.of(
-        type("SELECT  FROM orders o") + "key Home\n" + "key ArrowRight\n".repeat(7)
-            + "type \"o.\"\n" + COMPLETE + "snap editor-columns-",
-        type("SELECT * FROM public.") + COMPLETE + "snap editor-tables-",
-        type("SELECT o") + "type \"r\"\ntype \"d\"\nframe\nadvance 1\nframe\nsnap editor-mixed-");
-    for (var shot : shots) {
-      var completing = console.console(SHOP.withColor(Color.TEAL));
-      completing.state().theme = theme;
-      console.c.run(completing, TREE);
-      Script.run(shot + look + "\n", completing, out);
-    }
   }
 }

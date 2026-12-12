@@ -10,10 +10,8 @@ import static dev.hoori.db.app.TableTabTest.table;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
-import com.rethinkj.ui.Script;
 import com.rethinkj.ui.json.Json;
 import com.rethinkj.ui.kit.DataGrid;
 import dev.hoori.db.core.connection.Provider;
@@ -27,7 +25,6 @@ import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.ExtendedJson;
 import dev.hoori.db.core.document.Values;
 import dev.hoori.db.core.execution.Result;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -41,8 +38,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /** The value of the current cell beside the grid: whole, and JSON formatted. */
 class ValuePanelTest {
@@ -426,28 +421,5 @@ class ValuePanelTest {
     String gone = t.c.tree("gone");
     assertFalse(gone.contains("Reading the value"), gone);
     assertTrue(gone.contains("\"No cell\""), gone);
-  }
-
-  /**
-   * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
-   * names; skipped without it.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"dark", "light"})
-  void pictures(String look) throws Exception {
-    var review = System.getProperty("review");
-    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
-    var out = Files.createDirectories(Path.of(review));
-    t.servers.whole(KINDS, "doc", "2", LONG);
-    var app = kinds(List.of(
-        kinds(1, "{\"a\": }"), kinds(2, new Cut(LONG.substring(0, 1024), OptionalLong.empty()))));
-    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
-    Script.run(
-        "size 1600 760\nframe\npress #cell-1-0\nkey Enter shift\nadvance 1\nframe\nkey End\nframe\n"
-            + SETTLE + "snap value-panel-" + look + "\nkey ArrowUp\nframe\nadvance 1\nframe\n"
-            + "snap value-panel-invalid-" + look + "\n",
-        app,
-        out);
-    assertTrue(Files.exists(out.resolve("value-panel-" + look + ".png")));
   }
 }

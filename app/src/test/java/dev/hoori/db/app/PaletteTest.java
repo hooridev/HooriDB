@@ -14,21 +14,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Key;
-import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.window.Windows;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
-import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Workspace;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -940,46 +936,6 @@ class PaletteTest {
 
   static String focused(String tree) {
     return tree.lines().filter(l -> l.contains(" focused")).findFirst().orElse("");
-  }
-
-  /**
-   * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
-   * names; skipped without it.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"dark", "light"})
-  void pictures(String look) throws Exception {
-    var review = System.getProperty("review");
-    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
-    var out = Files.createDirectories(Path.of(review));
-    var app = connected(SHOP.withColor(Color.TEAL), INVENTORY.withColor(Color.ORANGE));
-    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
-    var held = c.servers.hold("schemas " + PG + "/analytics");
-    var close = "key Escape\n" + SHOWN;
-    Script.run(
-        "frame\n" + PALETTE + "snap palette-commands-" + look + "\n" + close
-            + GO_TO + "type \"st\"\nframe\nframe\nsnap palette-tables-" + look + "\n" + close
-            + GO_TO + "type \"ev\"\nframe\npress role=option label=\"analytics\"\n" + SHOWN
-            + "snap palette-unread-" + look + "\n",
-        app,
-        out);
-    held.countDown();
-    Script.run(
-        SETTLE + "snap palette-read-" + look + "\n" + close + GO_TO
-            + "type \"orders\"\nframe\nkey Enter\n" + SHOWN + SETTLE
-            + GO_TO + "type \"stock\"\nframe\nkey Enter\n" + SHOWN + SETTLE
-            + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Go\"\n"
-            + SHOWN + "snap menu-go-" + look + "\n"
-            + close + "press role=treeitem label=\"shop-prod\"\nframe\ntype \"ord\"\nframe\n"
-            + "snap tree-find-" + look + "\n",
-        app,
-        out);
-    // A table's tab that never had the focus, after Control+1.
-    Script.run(
-        "key Escape\npress role=treeitem label=\"customers\"\nkey Enter\nframe\n" + SETTLE
-            + "key 1 control\nframe\nadvance 1\nframe\nsnap table-focus-" + look + "\n",
-        app,
-        out);
   }
 
   @Test

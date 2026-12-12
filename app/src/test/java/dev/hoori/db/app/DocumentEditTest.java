@@ -13,11 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
-import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.document.Bson;
@@ -33,8 +30,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Editing, inserting, copying, and deleting MongoDB documents in a collection tab against
@@ -386,33 +381,6 @@ class DocumentEditTest {
     assertEquals(
         "Ada",
         Files.readString(dir.resolve("out").resolve("tree-open.clipboard.txt")).strip());
-  }
-
-  /** Images of the tree with a document, its nested field and its array open, for a review. */
-  @ParameterizedTest
-  @ValueSource(strings = {"dark", "light"})
-  void pictures(String look) throws Exception {
-    var review = System.getProperty("review");
-    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
-    var out = Files.createDirectories(Path.of(review));
-    var app = openItems(DOCS);
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
-    // meta, then tags, open; then past the toast of the connection
-    var steps = """
-        press #cell-6-0
-        key ArrowRight
-        frame
-        press #cell-9-0
-        key ArrowRight
-        frame
-        press #cell-2-1
-        frame
-        advance 10
-        frame
-        advance 1
-        frame
-        """;
-    Script.run(TREE + OPEN_FIRST + steps + "snap document-tree-" + look + "\n", app, out);
   }
 
   /** A row's cells of the tree, as they read. */

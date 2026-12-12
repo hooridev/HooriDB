@@ -9,22 +9,17 @@ import static dev.hoori.db.app.ConsoleHistoryTest.SAVED;
 import static dev.hoori.db.app.ConsoleTest.type;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import com.rethinkj.ui.Script;
 import dev.hoori.db.core.connection.ConsoleStore;
 import dev.hoori.db.core.connection.StoredConsole;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /** Groups of tabs side by side: kept from one start to the next, a console added, revealed. */
 class TabGroupsTest {
@@ -151,23 +146,5 @@ class TabGroupsTest {
     var saved = new WorkspaceStore(config()).load();
     assertTrue(saved.folder(outer.id()).open());
     assertTrue(saved.folder(inner.id()).open());
-  }
-
-  /**
-   * The pictures of two groups of tabs side by side as they come back at a start, light and dark,
-   * written where {@code -Dreview=<folder>} names; skipped without it.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"dark", "light"})
-  void groupPictures(String look) throws Exception {
-    var review = System.getProperty("review");
-    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
-    new ConsoleStore(config())
-        .save(List.of(
-            new StoredConsole(SHOP.id(), "shop", "SELECT * FROM orders\nWHERE total > 100;"),
-            new StoredConsole(SHOP.id(), "inventory", "SELECT count(*)\nFROM stock;").inGroup(1)));
-    var app = c.again(SHOP);
-    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
-    Script.run(START + "snap groups-" + look + "\n", app, Files.createDirectories(Path.of(review)));
   }
 }

@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
@@ -34,8 +33,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /** Test connection in the connection dialog, with the driver it needs. */
 class TestConnectionTest {
@@ -773,30 +770,5 @@ class TestConnectionTest {
         "db.example.com did not answer on port 5432 within 1 second. Check the host and the port;"
             + " a firewall may be in the way.");
     assertEquals(List.of(Duration.ofSeconds(1)), server.timeouts);
-  }
-
-  /**
-   * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
-   * names; skipped without it.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"dark", "light"})
-  void pictures(String look) throws Exception {
-    var review = System.getProperty("review");
-    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
-    var out = Files.createDirectories(Path.of(review));
-    downloaded();
-    server.refuse(Failure.UNREACHABLE, "FATAL: the driver's words");
-    var app = app();
-    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
-    Script.run(
-        START + "press role=button label=\"New connection\"\nframe\nadvance 1\nframe\n" + SETTLE
-            + SETTLE + "snap connection-new-" + look + "\nkey Escape\nframe\nadvance 1\nframe\n"
-            + NEW_SHOP + TEST + SETTLE + SETTLE + "snap connection-port-" + look + "\n"
-            + ConnectionsTest.provider("MySQL") + "snap types-closed-" + look + "\n"
-            + "press role=combobox label=\"Type\"\nframe\nadvance 1\nframe\n"
-            + "snap types-open-" + look + "\n",
-        app,
-        out);
   }
 }

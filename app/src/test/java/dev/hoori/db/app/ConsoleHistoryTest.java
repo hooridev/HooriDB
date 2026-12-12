@@ -19,10 +19,8 @@ import static dev.hoori.db.app.TableTabTest.tabs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
-import com.rethinkj.ui.Script;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.ConsoleStore;
 import dev.hoori.db.core.connection.HistoryEntry;
@@ -575,26 +573,5 @@ class ConsoleHistoryTest {
             + SAVED);
     assertEquals(before, Files.readString(file));
     assertEquals(List.of(existing), app.state().keeping.history);
-  }
-
-  /**
-   * The pictures for a review: the History dialog with an entry of each outcome, with a search,
-   * and the console's toolbar with its History button, written where {@code -Dreview=<folder>}
-   * names; skipped without it.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"dark", "light"})
-  void pictures(String look) throws Exception {
-    var review = System.getProperty("review");
-    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
-    var out = Files.createDirectories(Path.of(review));
-    var app = ran();
-    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
-    app.invalidate(); // built again in it, without an input
-    Script.run(
-        "frame\nadvance 1\nframe\nsnap console-toolbar-" + look + "\n" + HISTORY + "snap history-"
-            + look + "\n" + "type \"orders\"\nframe\nframe\nsnap history-search-" + look + "\n",
-        app,
-        out);
   }
 }
