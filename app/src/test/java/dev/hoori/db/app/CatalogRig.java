@@ -325,6 +325,12 @@ final class CatalogRig implements AutoCloseable {
     Script.run(script, app, dir.resolve("out"));
   }
 
+  /** Inspect the last frame in the main window without rendering or writing an image. */
+  String view(App<State> app, String script) throws IOException {
+    run(app, script);
+    return app.tree().dump();
+  }
+
   String tree(String snap) throws IOException {
     return Files.readString(dir.resolve("out").resolve(snap + ".tree.txt"));
   }

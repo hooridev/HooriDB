@@ -91,11 +91,10 @@ class WorkspaceQueriesTest {
     var shell = query("Carts", "db.carts.find()", Workspace.Language.SHELL);
     var app = c.app(new Workspace(List.of(SHOP, folder("Reports", true, sql, shell))));
     c.ready(app, SHOP);
-    c.run(
+    var icons = c.view(
         app,
         START + open("shop-prod") + SETTLE + open("shop") + SETTLE
-            + "press role=treeitem label=\"Orders\"\nkey Enter\nframe\nframe\nsnap icons\n");
-    var icons = c.tree("icons");
+            + "press role=treeitem label=\"Orders\"\nkey Enter\nframe\nframe\n");
     assertTrue(
         TreeText.row(icons, "Orders").contains("label=\"" + Symbol.DOCUMENT_TABLE.label() + "\""),
         icons);
@@ -130,10 +129,9 @@ class WorkspaceQueriesTest {
     assertEquals(COUNT, saved().query(created.id()).text());
 
     // Rename updates both the tree and the open tab's title.
-    c.run(
-        app,
-        menu("Daily orders", "Rename…") + nameQuery("Order count") + SETTLE + "snap renamed\n");
-    assertEquals("Order count", tabs(c.tree("renamed")));
+    var renamedTree =
+        c.view(app, menu("Daily orders", "Rename…") + nameQuery("Order count") + SETTLE);
+    assertEquals("Order count", tabs(renamedTree));
     assertEquals("Order count", saved().query(created.id()).name());
 
     // Duplicate goes right after original, Move to moves to top level, Delete closes its tab.
@@ -169,12 +167,11 @@ class WorkspaceQueriesTest {
     var app = c.app(new Workspace(List.of(prod, staging, mongo, q)));
     c.ready(app, shop, inv);
     // Connect only shop first.
-    c.run(
+    var first = c.view(
         app,
         START + open("shop-prod") + SETTLE
             + "press role=treeitem label=\"Orders\"\nkey Enter\nframe\n" + "key Enter control\n"
-            + SHOWN + "snap first\n");
-    var first = c.tree("first");
+            + SHOWN);
     assertTrue(first.contains("role=menu label=\"Run on\""), first);
     // SQL connections only (no MongoDB); connected first, color mark, folder path, read-only badge.
     assertEquals(List.of("shop-prod", "inventory"), items(first), first);
@@ -183,16 +180,13 @@ class WorkspaceQueriesTest {
     assertTrue(item(first, "inventory").contains("\"Staging · Read-only · Not connected\""), first);
 
     // Escape closes the chooser and runs nothing.
-    c.run(app, "key Escape\n" + SHOWN + "snap escaped\n");
-    assertFalse(c.tree("escaped").contains("role=menu label=\"Run on\""), c.tree("escaped"));
+    var escapedTree = c.view(app, "key Escape\n" + SHOWN);
+    assertFalse(escapedTree.contains("role=menu label=\"Run on\""), escapedTree);
     assertFalse(k.servers.calls.contains("run " + PG + " " + COUNT), k.servers.calls.toString());
 
     // Open chooser again and press Enter to run on shop-prod (first item).
-    c.run(
-        app,
-        "press #sql\nframe\nkey Enter control\n" + SHOWN + "key Enter\n" + SHOWN + SETTLE
-            + "snap ran1\n");
-    var ran1 = c.tree("ran1");
+    var ran1 = c.view(
+        app, "press #sql\nframe\nkey Enter control\n" + SHOWN + "key Enter\n" + SHOWN + SETTLE);
     assertFalse(ran1.contains("role=menu label=\"Run on\""), ran1);
     assertTrue(line(ran1, "role=tab label=\"Orders\"").contains("value=\"red\""), ran1);
     assertEquals(
@@ -202,8 +196,8 @@ class WorkspaceQueriesTest {
             .count());
 
     // Second run with only shop-prod connected: runs silently without opening chooser!
-    c.run(app, "press #sql\nframe\nkey Enter control\nframe\n" + SETTLE + "snap silent\n");
-    assertFalse(c.tree("silent").contains("role=menu label=\"Run on\""), c.tree("silent"));
+    var silentTree = c.view(app, "press #sql\nframe\nkey Enter control\nframe\n" + SETTLE);
+    assertFalse(silentTree.contains("role=menu label=\"Run on\""), silentTree);
     assertEquals(
         2,
         k.servers.calls.stream()
@@ -211,21 +205,17 @@ class WorkspaceQueriesTest {
             .count());
 
     // Connect a second SQL connection: chooser opens again with last target (shop-prod) selected.
-    c.run(
-        app,
-        open("inventory") + SETTLE + "press #sql\nframe\nkey Enter control\n" + SHOWN
-            + "snap two\n");
-    var two = c.tree("two");
+    var two =
+        c.view(app, open("inventory") + SETTLE + "press #sql\nframe\nkey Enter control\n" + SHOWN);
     assertTrue(two.contains("role=menu label=\"Run on\""), two);
     assertEquals(List.of("shop-prod", "inventory"), items(two), two);
     assertTrue(line(two, "role=menuitem label=\"shop-prod\"").contains("checked"), two);
 
     // The last target disconnects: it stays first, so Enter does not move the query to inventory.
-    c.run(
+    var gone = c.view(
         app,
         "key Escape\n" + SHOWN + menu("shop-prod", "Disconnect") + SHOWN + SETTLE
-            + "press #sql\nframe\nkey Enter control\n" + SHOWN + "snap gone\n");
-    var gone = c.tree("gone");
+            + "press #sql\nframe\nkey Enter control\n" + SHOWN);
     assertEquals(List.of("shop-prod", "inventory"), items(gone), gone);
     assertTrue(item(gone, "shop-prod").contains("Not connected"), gone);
   }
@@ -253,12 +243,11 @@ class WorkspaceQueriesTest {
     // On MariaDB the WHERE is in a comment; PostgreSQL's layout would move it out of it.
     var q = query("Notes", "SELECT 1 FROM t # WHERE 1=0", Workspace.Language.SQL);
     var app = c.app(new Workspace(List.of(SHOP, q)));
-    c.run(
+    var keptTree = c.view(
         app,
         START + "press role=treeitem label=\"Notes\"\nkey Enter\nframe\nframe\n"
-            + "press #sql\nkey L control alt\nframe\nsnap kept\n");
-    assertTrue(
-        line(c.tree("kept"), "#sql").contains("SELECT 1 FROM t # WHERE 1=0"), c.tree("kept"));
+            + "press #sql\nkey L control alt\nframe\n");
+    assertTrue(line(keptTree, "#sql").contains("SELECT 1 FROM t # WHERE 1=0"), keptTree);
   }
 
   @Test
@@ -307,11 +296,10 @@ class WorkspaceQueriesTest {
     assertTrue(tab.outputs.getFirst().pinned);
 
     // Move caret back to COUNT, trigger Run, pick inventory (ArrowDown + Enter) -> Guard asks!
-    c.run(
+    var guard = c.view(
         app,
         "press #sql\nkey Home control\nkey Enter control\n" + SHOWN
-            + "key ArrowDown\nframe\nkey Enter\n" + SHOWN + OPENED + "snap guard\n");
-    var guard = c.tree("guard");
+            + "key ArrowDown\nframe\nkey Enter\n" + SHOWN + OPENED);
     assertTrue(guard.contains("Commit the transaction?"), guard);
     assertTrue(guard.contains("before it switches to inventory"), guard);
 
@@ -323,17 +311,17 @@ class WorkspaceQueriesTest {
 
     // Now switch again and Rollback -> old session ends, ALL results (pinned too) cleared,
     // database resets to inventory's default, and COUNT runs on inventory!
-    c.run(
+    var switchedTree = c.view(
         app,
         "press #sql\nkey Home control\nkey Enter control\n" + SHOWN
             + "key ArrowDown\nframe\nkey Enter\n" + SHOWN + OPENED
-            + "press #answer-rollback\n" + SHOWN + SETTLE + "snap switched\n");
+            + "press #answer-rollback\n" + SHOWN + SETTLE);
     assertEquals(inv.id(), tab.id);
     assertEquals("inventory", tab.database);
     assertEquals(1, tab.outputs.size(), "pinned result from shop-prod was cleared");
     assertFalse(tab.outputs.getFirst().pinned);
     assertTrue(k.servers.calls.contains("run " + MARIA + " " + COUNT), k.servers.calls.toString());
-    var switched = c.tree("switched");
+    var switched = switchedTree;
     assertTrue(line(switched, "role=tab label=\"Work\"").contains("value=\"green\""), switched);
     // History entries stayed tied to the connection each statement ran on.
     assertTrue(app.state().keeping.history.stream()
@@ -440,8 +428,7 @@ class WorkspaceQueriesTest {
     // Restart: both query tabs reopen unconnected, Orders remembers shop-prod for Run on.
     var callsBefore = k.servers.calls.size();
     var again = c.restarted();
-    c.run(again, START + "snap reopened\n");
-    var reopened = c.tree("reopened");
+    var reopened = c.view(again, START);
     assertEquals("Draft,Orders", tabs(reopened));
     assertTrue(line(reopened, "role=tab label=\"Orders\"").contains("value=\"red\""), reopened);
     assertEquals(callsBefore, k.servers.calls.size(), "nothing connects at start");
@@ -454,8 +441,7 @@ class WorkspaceQueriesTest {
     assertEquals("SELECT 1;", draftTab.text);
     assertEquals(shop.id(), ordersTab.id);
     assertEquals(COUNT, ordersTab.text);
-    c.run(again, "press #sql\nframe\nkey Enter control\n" + SHOWN + "snap runOn\n");
-    var runOn = c.tree("runOn");
+    var runOn = c.view(again, "press #sql\nframe\nkey Enter control\n" + SHOWN);
     assertTrue(runOn.contains("role=menu label=\"Run on\""), runOn);
     assertEquals(List.of("shop-prod", "inventory"), items(runOn), runOn);
     assertTrue(line(runOn, "role=menuitem label=\"shop-prod\"").contains("checked"), runOn);
@@ -469,8 +455,8 @@ class WorkspaceQueriesTest {
         StoredConsole.ofQuery(UUID.randomUUID(), shop.id()),
         StoredConsole.ofQuery(orders.id(), UUID.randomUUID())));
     var third = c.restarted();
-    c.run(third, START + "snap third\n");
-    assertEquals("Orders", tabs(c.tree("third")));
+    var thirdTree = c.view(third, START);
+    assertEquals("Orders", tabs(thirdTree));
     var untargeted = third.state().queryTab(orders.id());
     assertNotNull(untargeted);
     assertNull(untargeted.id);
@@ -496,11 +482,12 @@ class WorkspaceQueriesTest {
     assertEquals(
         3, sqlTab.statements(sqlTab.language(app.state()), null).statements().size());
     // Before a target, completion offers the key words all servers share.
-    c.run(app, "press #sql\nkey Home control\ntype \"sel\"\nframe\nadvance 1\nframe\nsnap typed\n");
-    assertEquals(List.of("SELECT"), ConsoleEditorTest.options(c.tree("typed")), c.tree("typed"));
+    var typedTree =
+        c.view(app, "press #sql\nkey Home control\ntype \"sel\"\nframe\nadvance 1\nframe\n");
+    assertEquals(List.of("SELECT"), ConsoleEditorTest.options(typedTree), typedTree);
     // Not in a comment, where Enter goes on to the next line.
-    c.run(app, "key Escape\nframe\ntype \" -- sel\"\nframe\nadvance 1\nframe\nsnap comment\n");
-    assertEquals(List.of(), ConsoleEditorTest.options(c.tree("comment")), c.tree("comment"));
+    var commentTree = c.view(app, "key Escape\nframe\ntype \" -- sel\"\nframe\nadvance 1\nframe\n");
+    assertEquals(List.of(), ConsoleEditorTest.options(commentTree), commentTree);
     c.run(app, "key Escape\nframe\n" + "key Backspace\n".repeat(10) + "frame\n");
     // Once run on PostgreSQL, it rescans with PostgreSQL's rules (2 statements).
     c.run(
@@ -515,19 +502,14 @@ class WorkspaceQueriesTest {
             .size());
 
     // An untargeted MongoDB shell query splits and marks statements without naming a provider.
-    c.run(app, "press role=treeitem label=\"Docs\"\nkey Enter\nframe\nframe\nsnap shell\n");
+    var shellTree = c.view(app, "press role=treeitem label=\"Docs\"\nkey Enter\nframe\nframe\n");
     var shellTab = app.state().queryTab(shell.id());
     assertNotNull(shellTab);
     assertEquals(
         2,
         shellTab.statements(shellTab.language(app.state()), null).statements().size());
     assertEquals(
-        2,
-        c.tree("shell")
-            .lines()
-            .filter(l -> l.contains("label=\"Run statement\""))
-            .count(),
-        c.tree("shell"));
+        2, shellTree.lines().filter(l -> l.contains("label=\"Run statement\"")).count(), shellTree);
   }
 
   private static final Pattern MENU_ITEM = Pattern.compile("role=menuitem label=\"([^\"]*)\"");

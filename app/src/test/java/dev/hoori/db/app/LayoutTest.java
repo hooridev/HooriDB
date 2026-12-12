@@ -93,7 +93,7 @@ class LayoutTest {
   void sidebarAndStatementLogOutlastARestart() throws Exception {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(
+    var before = c.view(
         app,
         START
             + open("shop-prod")
@@ -102,10 +102,7 @@ class LayoutTest {
             + TOGGLE
             + resize("Resize", "ArrowUp", 3)
             + resize("Resize Statements sent", "ArrowLeft", 3)
-            + SAVED
-            + "snap before\n");
-
-    var before = c.tree("before");
+            + SAVED);
     var sidebarValue = valueOf(before, "label=\"Resize Catalog\"");
     var logHeightValue = valueOf(before, "label=\"Resize\"");
     var logDetailValue = valueOf(before, "label=\"Resize Statements sent\"");
@@ -122,8 +119,7 @@ class LayoutTest {
 
     // A new app on the same folder opens with the same sidebar width and statement log layout.
     var again = c.restarted();
-    c.run(again, START + "snap again\n");
-    var restored = c.tree("again");
+    var restored = c.view(again, START);
     assertTrue(line(restored, "#statement-log-toggle").contains("expanded"), restored);
     assertEquals(sidebarValue, valueOf(restored, "label=\"Resize Catalog\""));
     assertEquals(logHeightValue, valueOf(restored, "label=\"Resize\""));
@@ -134,8 +130,7 @@ class LayoutTest {
     c.run(again, "press #statement-log-close\nframe\nadvance 1\nframe\n" + SAVED);
     assertEquals(Boolean.FALSE, stored().logOpen());
     var closed = c.restarted();
-    c.run(closed, START + "snap closed\n");
-    var closedTree = c.tree("closed");
+    var closedTree = c.view(closed, START);
     assertFalse(closedTree.contains("#statement-log "), closedTree);
     assertEquals(sidebarValue, valueOf(closedTree, "label=\"Resize Catalog\""));
   }
@@ -143,8 +138,8 @@ class LayoutTest {
   @Test
   void aCollapsedStatementLogKeepsItsHeightAcrossARestart() throws Exception {
     var app = c.app(SHOP);
-    c.run(app, START + TOGGLE + resize("Resize", "ArrowUp", 3) + SAVED + "snap open\n");
-    var heightValue = valueOf(c.tree("open"), "label=\"Resize\"");
+    var openTree = c.view(app, START + TOGGLE + resize("Resize", "ArrowUp", 3) + SAVED);
+    var heightValue = valueOf(openTree, "label=\"Resize\"");
     var height = stored().logHeight();
     assertNotEquals(LogPanel.SPLIT.value(), height);
 
@@ -153,13 +148,11 @@ class LayoutTest {
     assertEquals(Boolean.FALSE, stored().logOpen());
     assertEquals(height, stored().logHeight());
     var closed = c.restarted();
-    c.run(closed, START + "snap closed\n");
-    var closedTree = c.tree("closed");
+    var closedTree = c.view(closed, START);
     assertFalse(closedTree.contains("#statement-log "), closedTree);
     assertEquals(heightValue + " collapsed second", valueOf(closedTree, "label=\"Resize\""));
 
-    c.run(closed, enter("Resize") + SAVED + "snap reopened\n");
-    var reopened = c.tree("reopened");
+    var reopened = c.view(closed, enter("Resize") + SAVED);
     assertTrue(reopened.contains("#statement-log "), reopened);
     assertEquals(heightValue, valueOf(reopened, "label=\"Resize\""));
     assertEquals(Boolean.TRUE, stored().logOpen());
@@ -169,26 +162,22 @@ class LayoutTest {
   @Test
   void theSidebarsDividerCollapsesItAndBringsBackItsPanelAtItsWidth() throws Exception {
     var app = c.app(SHOP);
-    c.run(
+    var open = c.view(
         app,
         START
             + resize("Resize Catalog", "ArrowRight", 3)
             + "press role=button label=\"Notices\"\nframe\nadvance 1\nframe\n"
-            + SAVED
-            + "snap open\n");
-    var open = c.tree("open");
+            + SAVED);
     var sidebarValue = valueOf(open, "label=\"Resize Notices\"");
     var width = stored().sidebar();
 
-    c.run(app, enter("Resize Notices") + SAVED + "snap collapsed\n");
-    var collapsed = c.tree("collapsed");
+    var collapsed = c.view(app, enter("Resize Notices") + SAVED);
     assertEquals(-1, app.state().panel);
     assertFalse(collapsed.contains("#notices-panel "), collapsed);
     assertEquals(sidebarValue + " collapsed first", valueOf(collapsed, "label=\"Resize Sidebar\""));
     assertEquals(width, stored().sidebar());
 
-    c.run(app, enter("Resize Sidebar") + "snap back\n");
-    var back = c.tree("back");
+    var back = c.view(app, enter("Resize Sidebar"));
     assertEquals(Frame.NOTICES_PANEL, app.state().panel);
     assertTrue(back.contains("#notices-panel "), back);
     assertEquals(sidebarValue, valueOf(back, "label=\"Resize Notices\""));
@@ -197,22 +186,19 @@ class LayoutTest {
   @Test
   void shrinkingAndGrowingTheWindowKeepsTheSidebarsWidth() throws Exception {
     var app = c.app(SHOP);
-    c.run(app, START + resize("Resize Catalog", "ArrowRight", 9) + SAVED + "snap wide\n");
-    var wide = c.tree("wide");
+    var wide = c.view(app, START + resize("Resize Catalog", "ArrowRight", 9) + SAVED);
     var sidebarValue = valueOf(wide, "label=\"Resize Catalog\"");
     float wideCatalog = widthOf(wide, "#catalog ");
     var savedWidth = stored().sidebar();
     assertTrue(wideCatalog > 380, "moved wider than fits in a 640px window: " + wideCatalog);
 
-    c.run(app, "size 640 400\n" + SAVED + "snap small\n");
-    var small = c.tree("small");
+    var small = c.view(app, "size 640 400\n" + SAVED);
     float smallCatalog = widthOf(small, "#catalog ");
     assertTrue(smallCatalog < wideCatalog, "shrunk to keep tabs' minimum: " + smallCatalog);
     assertEquals(sidebarValue, valueOf(small, "label=\"Resize Catalog\""));
     assertEquals(savedWidth, stored().sidebar());
 
-    c.run(app, "size 1200 760\nframe\nadvance 1\nframe\nsnap back\n");
-    var back = c.tree("back");
+    var back = c.view(app, "size 1200 760\nframe\nadvance 1\nframe\n");
     assertEquals(wideCatalog, widthOf(back, "#catalog "));
     assertEquals(sidebarValue, valueOf(back, "label=\"Resize Catalog\""));
     assertEquals(savedWidth, stored().sidebar());
