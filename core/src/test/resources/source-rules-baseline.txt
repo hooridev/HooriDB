@@ -4,7 +4,6 @@ S1192 core/src/main/java/dev/hoori/db/core/dialect/PostgreSql.java "postgresql"
 S1192 core/src/main/java/dev/hoori/db/core/mcp/McpProtocol.java "Argument '"
 S1192 core/src/main/java/dev/hoori/db/core/types/CollectionSample.java " documents"
 S135 core/src/main/java/dev/hoori/db/core/routine/Routines.java#Routines.apply
-S135 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPassword
 S1845 core/src/main/java/dev/hoori/db/core/catalog/Table.java#Table.Kind view/VIEW
 S1845 core/src/main/java/dev/hoori/db/core/definition/ViewDialect.java#ViewDialect bare/BARE
 S1845 core/src/main/java/dev/hoori/db/core/dialect/ErrorDialect.java#ErrorDialect.Condition.States any/ANY
@@ -14,13 +13,7 @@ S1845 core/src/main/java/dev/hoori/db/core/dialect/PostgreSql.java#PostgreSql.Co
 S1845 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore uncached/UNCACHED
 S1845 core/src/main/java/dev/hoori/db/core/mcp/McpServer.java#McpServer credential/CREDENTIAL
 S1845 core/src/main/java/dev/hoori/db/core/nullability/MySqlFamilyNullability.java#MySqlFamilyNullability mariadb/mariaDb
-S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads locks/LOCKS
-S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads query/QUERY
-S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads select/SELECT
 S1845 core/src/main/java/dev/hoori/db/core/types/PostgreSqlTypes.java#PostgreSqlTypes defined/DEFINED
-S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPassword
-S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.masked
-S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.namesPassword
 S7467 core/src/main/java/dev/hoori/db/core/catalog/Catalog.java#Catalog.requireExists
 S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.Created.of
 S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.exists

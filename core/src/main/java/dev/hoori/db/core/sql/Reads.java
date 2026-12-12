@@ -19,16 +19,16 @@ public final class Reads {
   // SHOW reads settings and the catalog, on PostgreSQL, MariaDB and MySQL alike. VALUES and TABLE
   // are a SELECT's own forms. EXPLAIN is not on it: its options, ANALYZE however spelled, run what
   // it explains; nor DESCRIBE and DESC, the same statement on MariaDB and MySQL.
-  private static final String SELECT = "SELECT";
+  private static final String SELECT_WORD = "SELECT";
 
-  private static final Set<String> TOP = Set.of(SELECT, "SHOW", "VALUES", "TABLE");
+  private static final Set<String> TOP = Set.of(SELECT_WORD, "SHOW", "VALUES", "TABLE");
 
   // Queries that may stand in a WITH's body, after a WITH, or in parentheses.
-  private static final Set<String> QUERY = Set.of(SELECT, "VALUES", "TABLE");
+  private static final Set<String> QUERY_STARTS = Set.of(SELECT_WORD, "VALUES", "TABLE");
 
   // Words after FOR that make a SELECT lock what it reads: FOR UPDATE, FOR SHARE, FOR NO KEY UPDATE
   // and FOR KEY SHARE on PostgreSQL, FOR UPDATE and FOR SHARE on MariaDB and MySQL.
-  private static final Set<String> LOCKS = Set.of("UPDATE", "SHARE", "NO", "KEY");
+  private static final Set<String> LOCK_WORDS = Set.of("UPDATE", "SHARE", "NO", "KEY");
 
   private Reads() {}
 
@@ -66,7 +66,7 @@ public final class Reads {
   }
 
   private static boolean select(List<Tokens.Token> tokens) {
-    if (tokens.isEmpty() || !tokens.getFirst().is(SELECT)) {
+    if (tokens.isEmpty() || !tokens.getFirst().is(SELECT_WORD)) {
       return false;
     }
     for (int k = 0; k + 1 < tokens.size(); k++) {
@@ -82,7 +82,8 @@ public final class Reads {
   private static boolean locks(Tokens.Token token, Tokens.Token next) {
     var word = Tokens.keyword(token.text());
     var after = Tokens.keyword(next.text());
-    return word.equals("FOR") && LOCKS.contains(after) || word.equals("LOCK") && after.equals("IN");
+    return word.equals("FOR") && LOCK_WORDS.contains(after)
+        || word.equals("LOCK") && after.equals("IN");
   }
 
   /**
@@ -210,7 +211,7 @@ public final class Reads {
       return false;
     }
     var word = Tokens.keyword(first.text());
-    return top ? TOP.contains(word) : QUERY.contains(word);
+    return top ? TOP.contains(word) : QUERY_STARTS.contains(word);
   }
 
   // Whether a WITH at from has only plain-read CTE bodies and leads into a plain read.
