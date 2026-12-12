@@ -298,55 +298,61 @@ class AgentExecuteServerTest {
             AgentExecute.run(writable, "hoori", "db.agent_exec_test.deleteOne({ _id: 2 })"));
         assertEquals(1L, deleted.affectedRows());
 
-        // Passwords in MongoDB commands are masked in the statement log via secretFields.
-        var secretLog = new ArrayList<Sent>();
-        Journal.recording(
-            secretLog::add,
-            () -> AgentExecute.run(
-                writable,
-                "hoori",
-                "db.runCommand({ updateUser: 'no_such_user', pwd: 'mongo-secret-value' })"));
-        assertFalse(secretLog.isEmpty());
-        assertEquals(Purpose.AGENT, secretLog.getFirst().purpose());
-        assertFalse(
-            secretLog.getFirst().text().contains("mongo-secret-value"),
-            secretLog.getFirst().text());
-        assertTrue(secretLog.getFirst().text().contains("***"));
-
-        // What was read once, its generated _id included, is what is sent.
-        var parsed = Script.Parsed.of("db.agent_exec_test.insertOne({ n: 30 })");
-        var generated =
-            (Document) ((List<?>) parsed.request().command().get("documents")).getFirst();
-        assertInstanceOf(
-            AgentExecute.Outcome.Count.class, AgentExecute.run(writable, "hoori", parsed));
-        var stored = assertInstanceOf(
-            AgentQuery.Outcome.Rows.class,
-            AgentQuery.run(reader, "hoori", "db.agent_exec_test.find({ n: 30 })", 10));
-        assertEquals(
-            ((Bson.ObjectId) generated.get("_id")).hex(),
-            stored.json().at("/documents/0/_id/$oid").stringValue());
-
-        // An ordered insertMany that fails at a duplicate key tells what it inserted before.
-        var partly = assertInstanceOf(
-            AgentExecute.Outcome.Failed.class,
-            AgentExecute.run(
-                writable,
-                "hoori",
-                "db.agent_exec_test.insertMany([{ _id: 7 }, { _id: 8 }, { _id: 7 }, { _id: 9 }])"));
-        assertEquals(2L, partly.affectedRows());
-
-        // So does the same write sent as a raw command.
-        var raw = assertInstanceOf(
-            AgentExecute.Outcome.Failed.class,
-            AgentExecute.run(
-                writable,
-                "hoori",
-                "db.runCommand({ insert: 'agent_exec_test', documents: [{ _id: 21 }, { _id: 21 }] })"));
-        assertEquals(1L, raw.affectedRows());
+        assertMaskedCommand(writable);
+        assertGeneratedId(writable, reader);
+        assertPartialWrites(writable);
       } finally {
         AgentExecute.run(writable, "hoori", "db.agent_exec_test.drop()");
       }
     }
+  }
+
+  private static void assertMaskedCommand(DocumentSession writable) {
+    var secretLog = new ArrayList<Sent>();
+    Journal.recording(
+        secretLog::add,
+        () -> AgentExecute.run(
+            writable,
+            "hoori",
+            "db.runCommand({ updateUser: 'no_such_user', pwd: 'mongo-secret-value' })"));
+    assertFalse(secretLog.isEmpty());
+    assertEquals(Purpose.AGENT, secretLog.getFirst().purpose());
+    assertFalse(
+        secretLog.getFirst().text().contains("mongo-secret-value"),
+        secretLog.getFirst().text());
+    assertTrue(secretLog.getFirst().text().contains("***"));
+  }
+
+  private static void assertGeneratedId(DocumentSession writable, DocumentSession reader) {
+    var parsed = Script.Parsed.of("db.agent_exec_test.insertOne({ n: 30 })");
+    var generated = (Document) ((List<?>) parsed.request().command().get("documents")).getFirst();
+    assertInstanceOf(AgentExecute.Outcome.Count.class, AgentExecute.run(writable, "hoori", parsed));
+    var stored = assertInstanceOf(
+        AgentQuery.Outcome.Rows.class,
+        AgentQuery.run(reader, "hoori", "db.agent_exec_test.find({ n: 30 })", 10));
+    assertEquals(
+        ((Bson.ObjectId) generated.get("_id")).hex(),
+        stored.json().at("/documents/0/_id/$oid").stringValue());
+  }
+
+  private static void assertPartialWrites(DocumentSession writable) {
+    // An ordered insertMany that fails at a duplicate key tells what it inserted before.
+    var partly = assertInstanceOf(
+        AgentExecute.Outcome.Failed.class,
+        AgentExecute.run(
+            writable,
+            "hoori",
+            "db.agent_exec_test.insertMany([{ _id: 7 }, { _id: 8 }, { _id: 7 }, { _id: 9 }])"));
+    assertEquals(2L, partly.affectedRows());
+
+    // So does the same write sent as a raw command.
+    var raw = assertInstanceOf(
+        AgentExecute.Outcome.Failed.class,
+        AgentExecute.run(
+            writable,
+            "hoori",
+            "db.runCommand({ insert: 'agent_exec_test', documents: [{ _id: 21 }, { _id: 21 }] })"));
+    assertEquals(1L, raw.affectedRows());
   }
 
   private static List<Integer> ids(Connection conn, String table) throws SQLException {
