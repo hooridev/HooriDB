@@ -1,12 +1,13 @@
 package dev.hoori.db.app;
 
-import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Work;
+import com.rethinkj.ui.kit.AppShell;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.TabGroups;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.ThemePreset;
 import com.rethinkj.ui.kit.Toasts;
 import com.rethinkj.ui.window.SystemAppearance;
 import com.rethinkj.ui.window.Window;
@@ -165,132 +166,15 @@ final class Keeping {
     }
   }
 
-  /**
-   * HooriDB's curated dark and light themes: warm, calm surfaces paired with dense, precise data
-   * grids, subtle zebra striping, a taller title bar and an atmospheric connection-color glow.
-   */
-  static final Theme DARK = warmDark();
+  static final Theme DARK = ThemePreset.DEFAULT.dark();
+  static final Theme LIGHT = ThemePreset.DEFAULT.light();
 
-  static final Theme LIGHT = warmLight();
-
-  private static Theme warmDark() {
-    Theme base = Theme.DARK;
-    int window = 0xFF101113;
-    int panel = 0xFF17181A;
-    int raised = 0xFF202124;
-    int band = 0xFF1B1C1F;
-    int popup = 0xFF25262A;
-    int hover = Colors.alpha(0xFF4A4B50, 0.26f);
-    int pressed = Colors.alpha(0xFF4A4B50, 0.46f);
-    int scrim = Colors.alpha(Colors.BLACK, 0.62f);
-    int highlight = Theme.over(popup, Colors.alpha(0xFF4A4B50, 0.36f));
-    var g = base.grid();
-    var c = base.caption();
-    var ty = base.type();
-    return base.withSurface(new Theme.Surfaces(
-            window, panel, raised, band, hover, pressed, scrim, popup, highlight))
-        .withText(new Theme.TextColors(0xFFEAE8E4, 0xFFA2A09B, 0xFF666563, Colors.WHITE))
-        .withBorder(new Theme.Borders(
-            0xFF25262B, 0xFF77777C, 0xFF34353A, Colors.alpha(0xFF72737A, 0.35f), 0xFF2E3035))
-        .withType(new Theme.Type(
-            ty.body(),
-            new Theme.TextStyle(ty.mono().font(), 12.5f),
-            ty.heading(),
-            ty.title(),
-            ty.strong(),
-            ty.dialog(),
-            ty.small(),
-            ty.section(),
-            ty.stat(),
-            ty.icons(),
-            ty.count()))
-        .withGrid(new Theme.Grid(
-            g.rowHeight(),
-            g.minColumn(),
-            g.maxColumn(),
-            g.handle(),
-            g.mark(),
-            band,
-            panel,
-            0xFF1A1B1E,
-            g.selected(),
-            g.selectedInactive(),
-            g.cursor(),
-            g.cursorWidth(),
-            g.changed(),
-            g.added(),
-            g.deleted(),
-            g.error()))
-        .withCaption(new Theme.Caption(
-            c.closeHover(),
-            c.onClose(),
-            c.closePressed(),
-            c.tall(),
-            c.tall(),
-            c.button(),
-            c.glyph(),
-            c.glow(),
-            c.glowRadius()));
+  static ThemePreset preset(Settings settings) {
+    return ThemePreset.valueOf(settings.preset().name());
   }
 
-  private static Theme warmLight() {
-    Theme base = Theme.LIGHT;
-    int window = 0xFFECEAE5;
-    int panel = 0xFFFAF9F6;
-    int raised = Colors.WHITE;
-    int band = 0xFFF3F1EC;
-    int popup = Colors.WHITE;
-    int hover = Colors.alpha(0xFFBEB9B0, 0.30f);
-    int pressed = Colors.alpha(0xFFBEB9B0, 0.52f);
-    int scrim = Colors.alpha(Colors.BLACK, 0.32f);
-    int highlight = Theme.over(popup, Colors.alpha(0xFFC2BFB9, 0.45f));
-    var g = base.grid();
-    var c = base.caption();
-    var ty = base.type();
-    return base.withSurface(new Theme.Surfaces(
-            window, panel, raised, band, hover, pressed, scrim, popup, highlight))
-        .withText(new Theme.TextColors(0xFF1C1B19, 0xFF5D5A54, 0xFF938F88, Colors.WHITE))
-        .withBorder(new Theme.Borders(
-            0xFFE4E1DA, 0xFF84817A, 0xFFD4D0C8, Colors.alpha(0xFF84817A, 0.37f), 0xFFDCD8D0))
-        .withType(new Theme.Type(
-            ty.body(),
-            new Theme.TextStyle(ty.mono().font(), 12.5f),
-            ty.heading(),
-            ty.title(),
-            ty.strong(),
-            ty.dialog(),
-            ty.small(),
-            ty.section(),
-            ty.stat(),
-            ty.icons(),
-            ty.count()))
-        .withGrid(new Theme.Grid(
-            g.rowHeight(),
-            g.minColumn(),
-            g.maxColumn(),
-            g.handle(),
-            g.mark(),
-            band,
-            panel,
-            0xFFF5F3EE,
-            g.selected(),
-            g.selectedInactive(),
-            g.cursor(),
-            g.cursorWidth(),
-            g.changed(),
-            g.added(),
-            g.deleted(),
-            g.error()))
-        .withCaption(new Theme.Caption(
-            c.closeHover(),
-            c.onClose(),
-            c.closePressed(),
-            c.tall(),
-            c.tall(),
-            c.button(),
-            c.glyph(),
-            c.glow(),
-            c.glowRadius()));
+  static AppShell.Decoration decoration(Settings settings) {
+    return AppShell.Decoration.valueOf(settings.decoration().name());
   }
 
   /** Resolves the theme from the settings and the operating system's appearance. */
@@ -300,8 +184,9 @@ final class Keeping {
       case DARK -> false;
       case SYSTEM -> appearance != null && appearance.scheme() == SystemAppearance.Scheme.LIGHT;
     };
-    Theme resolved = light ? LIGHT : DARK;
-    if (settings.accent() != Settings.DEFAULT.accent()) {
+    ThemePreset preset = preset(settings);
+    Theme resolved = light ? preset.light() : preset.dark();
+    if (settings.accent() != null) {
       resolved = resolved.withAccent(ConnectionColors.hue(settings.accent()));
     }
     var g = resolved.grid();

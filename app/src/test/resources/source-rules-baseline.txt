@@ -76,7 +76,6 @@ S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.switchMode
 S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.want
 S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.asks
 S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.menus
-S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.tabs
 S3776 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.footer
 S3776 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.send
 S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.buildPreview

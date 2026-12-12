@@ -39,6 +39,8 @@ public final class SettingsStore {
 
   // The names of the file's fields, spelled out so that renaming a component cannot change it.
   private static final String THEME = "theme";
+  private static final String PRESET = "colorPreset";
+  private static final String DECORATION = "windowDecoration";
   private static final String ACCENT = "accent";
   private static final String DENSITY = "density";
   private static final String HIGHLIGHT_OCCURRENCES = "highlightOccurrences";
@@ -121,6 +123,14 @@ public final class SettingsStore {
     var d = Settings.DEFAULT;
     var settings = new Settings(
         choice(root, THEME, Settings.Look.values(), SettingsStore::stored, d.look(), fellBack),
+        choice(root, PRESET, Settings.Preset.values(), SettingsStore::stored, d.preset(), fellBack),
+        choice(
+            root,
+            DECORATION,
+            Settings.Decoration.values(),
+            SettingsStore::stored,
+            d.decoration(),
+            fellBack),
         choice(root, ACCENT, Color.values(), WorkspaceStore::stored, d.accent(), fellBack),
         choice(
             root, DENSITY, Settings.Density.values(), SettingsStore::stored, d.density(), fellBack),
@@ -427,7 +437,13 @@ public final class SettingsStore {
     if (settings.look() != d.look()) {
       root.put(THEME, stored(settings.look()));
     }
-    if (settings.accent() != d.accent()) {
+    if (settings.preset() != d.preset()) {
+      root.put(PRESET, stored(settings.preset()));
+    }
+    if (settings.decoration() != d.decoration()) {
+      root.put(DECORATION, stored(settings.decoration()));
+    }
+    if (settings.accent() != null) {
       root.put(ACCENT, WorkspaceStore.stored(settings.accent()));
     }
     if (settings.density() != d.density()) {
@@ -584,6 +600,25 @@ public final class SettingsStore {
       case SYSTEM -> "system";
       case LIGHT -> "light";
       case DARK -> "dark";
+    };
+  }
+
+  private static String stored(Settings.Preset preset) {
+    return switch (preset) {
+      case GRAPHITE -> "graphite";
+      case COBALT -> "cobalt";
+      case MIDNIGHT_GOLD -> "midnightGold";
+      case IRIS -> "iris";
+      case COPPER -> "copper";
+      case CHERRY -> "cherry";
+    };
+  }
+
+  private static String stored(Settings.Decoration decoration) {
+    return switch (decoration) {
+      case PLAIN -> "plain";
+      case WAVE -> "wave";
+      case ORBIT -> "orbit";
     };
   }
 

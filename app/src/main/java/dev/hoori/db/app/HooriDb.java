@@ -2,6 +2,7 @@ package dev.hoori.db.app;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Colors;
+import com.rethinkj.ui.El;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.diagram.er.ErStyle;
 import com.rethinkj.ui.kit.AppIcon;
@@ -38,8 +39,12 @@ public final class HooriDb {
   static final int COLOR = Colors.rgb(0x0F766E);
 
   /** The icon of the app's windows. */
-  static final WindowIcon ICON = WindowIcon.of(
-      size -> Theme.CURRENT.with(Theme.DARK, () -> AppIcon.appIcon(size, COLOR, Symbol.DATABASE)));
+  static final WindowIcon ICON = WindowIcon.of(size -> appIcon(size, Symbol.DATABASE));
+
+  /** Keep a white glyph on HooriDB's teal even when the preset uses dark text on its buttons. */
+  static El appIcon(int size, Symbol symbol) {
+    return Theme.CURRENT.with(Theme.DARK, () -> AppIcon.appIcon(size, COLOR, symbol));
+  }
 
   private HooriDb() {}
 

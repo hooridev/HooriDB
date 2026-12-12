@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.ThemePreset;
 import com.rethinkj.ui.window.SystemAppearance;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.Provider;
@@ -72,6 +73,10 @@ class SettingsTest {
         """, first, out);
     var loading = Files.readString(out.resolve("settings-loading.tree.txt"));
     assertTrue(line(loading, "role=radiogroup label=\"Theme\"").contains("disabled"), loading);
+    assertTrue(
+        line(loading, "role=radiogroup label=\"Color preset\"").contains("disabled"), loading);
+    assertTrue(
+        line(loading, "role=radiogroup label=\"Window decoration\"").contains("disabled"), loading);
     Script.run("""
         await
         frame
@@ -241,6 +246,19 @@ class SettingsTest {
     assertEquals(ZoneId.systemDefault(), s.zone);
   }
 
+  @Test
+  void everyPresetFollowsTheSystemAndAllowsAnExplicitBlueAccent() {
+    var light = new SystemAppearance(SystemAppearance.Scheme.LIGHT, 0, false);
+    for (var preset : ThemePreset.values()) {
+      var settings = Settings.DEFAULT.withPreset(Settings.Preset.valueOf(preset.name()));
+      assertSame(preset.dark(), Keeping.theme(settings, null));
+      assertSame(preset.light(), Keeping.theme(settings, light));
+      assertEquals(
+          preset.light().withAccent(Theme.Hue.BLUE),
+          Keeping.theme(settings.withAccent(Color.BLUE), light));
+    }
+  }
+
   /** Exit waits for a pending settings save instead of losing it. */
   @Test
   void exitSavesPendingSettingsChange(@TempDir Path dir) throws IOException {
@@ -344,7 +362,7 @@ class SettingsTest {
         String suffix = look == Settings.Look.DARK ? "dark" : "light";
         Theme base = look == Settings.Look.DARK ? Keeping.DARK : Keeping.LIGHT;
 
-        // Default accent (blue) and default density (24 px).
+        // Preset accent and default density (24 px).
         s.choose(Settings.DEFAULT.withLook(look));
         app.invalidate(); // as the handler of a choice would
         c.run(app, "frame\nadvance 1\nframe\nsnap density-default-" + suffix + "\n");

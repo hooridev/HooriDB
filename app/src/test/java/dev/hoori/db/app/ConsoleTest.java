@@ -17,6 +17,7 @@ import static dev.hoori.db.app.TableTabTest.tabs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -106,10 +107,31 @@ class ConsoleTest {
   }
 
   @Test
+  void movingTheTabStripKeepsConnectionColorAndKeyboardFocus() throws Exception {
+    var app = console(RED);
+    c.run(app, menu(SHOP.name(), "New console") + SETTLE);
+    var group = app.state().tabs.main().active();
+    int red =
+        app.state().theme.withAccent(ConnectionColors.hue(Color.RED)).accent().edge();
+    assertEquals(red, Frame.find(app.tree(), "hue-1").fill());
+    app.focus(Frame.find(app.tree(), "tablist"));
+    c.run(app, "frame\nsize 760 640\nframe\nkey ArrowLeft\nframe\n");
+    assertEquals(0, group.active());
+    assertEquals(red, Frame.find(Frame.find(app.tree(), "tab-0"), "indicator").fill());
+    // Selecting a console focuses its editor. Return to the strip before resizing back.
+    app.focus(Frame.find(app.tree(), "tablist"));
+    c.run(app, "frame\nsize 1200 760\nframe\nkey ArrowRight\nframe\n");
+    assertEquals(1, group.active());
+    assertEquals(red, Frame.find(app.tree(), "hue-1").fill());
+  }
+
+  @Test
   void aNarrowWindowMovesWhatDoesNotFitIntoMoreButKeepsRun() throws Exception {
     var app = console(SHOP);
     c.run(app, "snap wide\n");
     var wide = c.tree("wide");
+    assertTrue(Frame.find(app.tree(), "tablist").width() > 0, wide);
+    assertNull(Frame.find(Frame.find(app.tree(), "tabs"), "tablist"), wide);
     assertTrue(wide.contains("role=button label=\"History\""), wide);
     assertFalse(wide.contains("label=\"More\""), wide);
     c.run(app, """
@@ -125,6 +147,7 @@ class ConsoleTest {
         snap narrow
         """);
     var narrow = c.tree("narrow");
+    assertTrue(Frame.find(Frame.find(app.tree(), "tabs"), "tablist").width() > 0, narrow);
     assertTrue(narrow.contains("role=menuitem label=\"History\""), narrow);
     assertFalse(narrow.contains("role=button label=\"History\""), narrow);
     assertTrue(narrow.contains("role=button label=\"Run\""), narrow);

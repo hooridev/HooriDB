@@ -25,12 +25,21 @@ Tables, views, and SQL consoles open as tabs that you can rearrange, move betwee
 - The tab menu only offers **Close others** and **Close to the right** when they have tabs to close. Split commands appear when the group has at least two tabs.
 - Right-click a tab and choose **Move to new window** to open it in a separate window, or **Move back to main window** in a separate window to return it. Use these menu items where dragging a tab out does not work, such as on Linux Wayland.
 
-A torn-off window displays its active tab's title in its title bar and has no menu bar, while keeping keyboard shortcuts and the command palette (`Ctrl+Shift+P`, `F1`, and `Ctrl+P`). Closing a separate window moves its open tabs back to the main window; closing or moving the last tab out of a separate window closes that window.
+A single group of tabs shares the title bar when there is room. In narrow windows or a split workspace, each group has its own tab bar above its content.
+
+A torn-off window keeps keyboard shortcuts and the command palette (`Ctrl+Shift+P`, `F1`, and `Ctrl+P`). Closing a separate window moves its open tabs back to the main window; closing or moving the last tab out of a separate window closes that window.
 
 ## Connection colors on tabs
 
 When a connection has a [color](/docs/features/workspace#mark-connections-with-a-color), every table tab and console tab for that connection carries that color on its tab and as a thin colored bar across the top of the tab's content, both in the main window and in torn-off windows.
 
-## Dark and light themes
+## Appearance
 
-Switch appearance in **File > Settings…** (`Ctrl+,`) under **Appearance > Theme**, choosing **System**, **Light**, or **Dark**. **System** is the default and follows the operating system's appearance (falling back to dark when unknown); your choice is saved in `settings.json` between restarts.
+Click **Appearance** in the main title bar or open **File > Settings…** (`Ctrl+,`) and select **Appearance**. Changes apply to all open windows and are saved in `settings.json`.
+
+- **Theme** switches between **Light**, **Dark** and **System**. The default, **System**, follows the operating system and uses dark mode when the system setting is unknown.
+- **Color preset** previews Graphite, Cobalt, Midnight Gold, Iris, Copper and Cherry in the current mode. The preset stays the same when the mode changes.
+- **Accent** overrides the preset color for buttons and switches. Choose **Use preset accent** to return to the preset color.
+- **Window decoration** changes the frame independently of the colors. **Orbit** shows crossing ribbons and a tinted frame, **Wave** shows a single ribbon and **Plain** leaves the frame undecorated. The same ribbons appear behind the HooriDB logo when no tabs are open.
+
+New installations start with Graphite and Orbit.

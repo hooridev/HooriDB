@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
+import com.rethinkj.ui.kit.ThemePreset;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.SettingsStore;
@@ -217,6 +218,10 @@ class SettingsWindowTest {
         window "Settings"
         press role=option label="Appearance"
         frame
+        wheel #page-APPEARANCE 0 600
+        frame
+        advance 1
+        frame
         press role=radio label="Teal"
         frame
         press role=radio label="Compact"
@@ -367,6 +372,73 @@ class SettingsWindowTest {
     assertNotEquals(darkFill, app.tree().fill());
   }
 
+  @Test
+  void appearanceAppliesToAllWindowsAndSurvivesRestart(@TempDir Path dir) throws IOException {
+    var config = Files.createDirectories(dir.resolve("config"));
+    var out = dir.resolve("out");
+    var app = app(config);
+    Script.run("""
+        size 1200 760
+        frame
+        await
+        frame
+        press role=button label="Appearance"
+        frame
+        window "Settings"
+        press role=radio label="Midnight Gold"
+        frame
+        """, app, out);
+    assertSame(ThemePreset.MIDNIGHT_GOLD.dark(), app.state().theme);
+    var orbit = Frame.find(app.tree(), "welcome-ribbons").vector();
+    for (var window : app.windows().all()) {
+      assertEquals(
+          ThemePreset.MIDNIGHT_GOLD.dark().surface().window(),
+          window.app().tree().fill());
+    }
+    Script.run("""
+        window "Settings"
+        press role=radio label="Light"
+        frame
+        wheel #page-APPEARANCE 0 600
+        frame
+        advance 1
+        frame
+        await
+        frame
+        press role=radio label="Plain"
+        frame
+        """, app, out);
+    assertNull(Frame.find(app.tree(), "welcome-ribbons"));
+    Script.run("""
+        window "Settings"
+        press role=radio label="Wave"
+        """ + SAVE, app, out);
+    assertSame(ThemePreset.MIDNIGHT_GOLD.light(), app.state().theme);
+    assertNotEquals(orbit, Frame.find(app.tree(), "welcome-ribbons").vector());
+    for (var window : app.windows().all()) {
+      assertNull(window.app().tree().background(), "Wave omits the Orbit frame tint");
+    }
+
+    var next = app(config);
+    Script.run(CatalogTreeTest.START, next, out);
+    assertSame(ThemePreset.MIDNIGHT_GOLD.light(), next.state().theme);
+    assertEquals(Settings.Decoration.WAVE, next.state().settings.decoration());
+    Script.run("""
+        press role=button label="Appearance"
+        frame
+        window "Settings"
+        press role=button label="Reset Color preset"
+        frame
+        """, next, out);
+    assertSame(Keeping.LIGHT, next.state().theme);
+    assertEquals(Settings.Decoration.WAVE, next.state().settings.decoration());
+    Script.run("""
+        window "Settings"
+        press role=button label="Restore defaults"
+        """ + SAVE, next, out);
+    assertEquals(Settings.DEFAULT, new SettingsStore(config).load().settings());
+  }
+
   /** Out-of-range connect timeout is shown as invalid and does not crash or save invalid values. */
   @Test
   void outOfRangeConnectTimeoutShowsInvalidWithoutSaving(@TempDir Path dir) throws IOException {
@@ -422,6 +494,10 @@ class SettingsWindowTest {
         window "Settings"
         press role=option label="Appearance"
         """ + OPENED + """
+        wheel #page-APPEARANCE 0 600
+        frame
+        advance 1
+        frame
         press role=radio label="Teal"
         frame
         press role=radio label="Compact"
