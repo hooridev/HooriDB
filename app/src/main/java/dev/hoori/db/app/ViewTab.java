@@ -1060,6 +1060,16 @@ final class ViewTab implements Tab.Guarded {
   // Edits at stake
 
   @Override
+  public String tabTitle(State s) {
+    var label = title();
+    if (creating()) {
+      return label;
+    }
+    var other = s.findTab(ViewTab.class, tab -> tab != this && tab.title().equals(label));
+    return other == null ? label : container.name() + "." + label;
+  }
+
+  @Override
   public UUID connectionId() {
     return id;
   }
@@ -1084,7 +1094,7 @@ final class ViewTab implements Tab.Guarded {
     El content = col()
         .w(ConnectionDialog.width())
         .gap(t.space().m())
-        .child(Label.label(s.title(this) + " has edits of its definition that are not saved."
+        .child(Label.label(tabTitle(s) + " has edits of its definition that are not saved."
                 + " Discard them before " + question.what() + "?")
             .wrapText());
     Runnable cancel = () -> s.guard.dismiss(question);

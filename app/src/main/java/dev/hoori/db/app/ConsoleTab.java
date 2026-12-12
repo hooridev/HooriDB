@@ -3000,6 +3000,35 @@ final class ConsoleTab implements ResultEdits.Host {
   }
 
   @Override
+  public String tabTitle(State s) {
+    if (queryId != null) {
+      var query = s.query(queryId);
+      return query == null ? "" : query.name();
+    }
+    var profile = s.profile(id);
+    var label =
+        (profile == null ? "" : State.name(profile)) + (database.isEmpty() ? "" : ": " + database);
+    int count = 0;
+    int position = 0;
+    for (var other : s.consoles(null)) {
+      if (other.queryId == null
+          && Objects.equals(id, other.id)
+          && database.equals(other.database)) {
+        count++;
+        if (other == this) {
+          position = count;
+        }
+      }
+    }
+    // A window being opened joins the end of the list once its title has been chosen.
+    if (position == 0) {
+      count++;
+      position = count;
+    }
+    return count < 2 ? label : label + " (" + position + ")";
+  }
+
+  @Override
   public UUID connectionId() {
     return id;
   }

@@ -204,9 +204,9 @@ final class NullabilityTab extends BrowsingTab {
     return id.equals(otherId) && container.equals(otherContainer) && table.equals(otherTable);
   }
 
-  String tabTitle(State s) {
-    var profile = s.profile(id);
-    return (profile == null ? "" : State.name(profile) + ": ") + TITLE + " – " + place();
+  @Override
+  public String tabTitle(State s) {
+    return withConnection(s, TITLE + " – " + place());
   }
 
   String place() {

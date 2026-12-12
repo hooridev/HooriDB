@@ -135,7 +135,8 @@ final class AgentsTab implements Tab {
   }
 
   /** The tab's title: "Agents", or "Agents (n)" while n approval requests wait. */
-  String tabTitle(State s) {
+  @Override
+  public String tabTitle(State s) {
     int count = s.agents.waitingRequests().size();
     return count == 0 ? Agents.TITLE : Agents.TITLE + " (" + count + ")";
   }

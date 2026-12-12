@@ -2335,6 +2335,21 @@ final class TableTab implements ResultEdits.Host, ResultEdits.Target {
     return documentDialog != null && documentDialog.draft();
   }
 
+  /** Use only as much of the path and connection as distinguishes tables with the same name. */
+  @Override
+  public String tabTitle(State s) {
+    boolean sameName = false;
+    for (var other : s.tables(null)) {
+      if (other != this && table.name().equals(other.table.name())) {
+        sameName = true;
+        if (path().equals(other.path())) {
+          return withConnection(s, path());
+        }
+      }
+    }
+    return sameName ? path() : table.name();
+  }
+
   @Override
   public UUID connectionId() {
     return id;
@@ -2355,7 +2370,7 @@ final class TableTab implements ResultEdits.Host, ResultEdits.Target {
       return null;
     }
     return ResultEdits.discardDialog(
-        s.title(this),
+        tabTitle(s),
         asked.what(),
         writingChanges(),
         pendingChanges() + (documentDraft() ? 1 : 0),

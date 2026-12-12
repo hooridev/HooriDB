@@ -630,6 +630,11 @@ final class MonitorTab implements Tab {
   }
 
   @Override
+  public String tabTitle(State s) {
+    return withConnection(s, "Server monitor");
+  }
+
+  @Override
   public UUID connectionId() {
     return id;
   }

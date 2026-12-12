@@ -787,6 +787,11 @@ final class SyncTab implements Tab {
   }
 
   @Override
+  public String tabTitle(State s) {
+    return "Compare " + table.name();
+  }
+
+  @Override
   public UUID connectionId() {
     return id;
   }

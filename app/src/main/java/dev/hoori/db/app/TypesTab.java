@@ -95,6 +95,11 @@ final class TypesTab extends BrowsingTab {
     return this.id.equals(id) && this.container.equals(container) && this.table.equals(table);
   }
 
+  @Override
+  public String tabTitle(State s) {
+    return withConnection(s, "Types of " + place());
+  }
+
   /** What it declares as its name tells it: the schema with its database, or the table. */
   String place() {
     return table.map(Table::name).orElseGet(() -> switch (container) {

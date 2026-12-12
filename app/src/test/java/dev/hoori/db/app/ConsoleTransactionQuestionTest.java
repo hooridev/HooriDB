@@ -83,7 +83,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     // In a frame, as a drag's release, so that the windows it changes are built again.
     app.post(
         () -> s.tabs.dock(main, main.tabs().indexOf(shop), window, window.tabs().size()));
-    String title = "window \"" + s.title(inventory) + "\"\n";
+    String title = "window \"" + inventory.tabTitle(s) + "\"\n";
     c.run(
         app,
         "await\nframe\n" + title + "frame\nadvance 1\nframe\n"

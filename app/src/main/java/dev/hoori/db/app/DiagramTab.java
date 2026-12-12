@@ -313,15 +313,15 @@ final class DiagramTab extends BrowsingTab {
   }
 
   /** The tab's title: the saved diagram's name, or the connection and target while unsaved. */
-  String tabTitle(State s) {
+  @Override
+  public String tabTitle(State s) {
     if (diagramId != null) {
       var saved = s.diagram(diagramId);
       if (saved != null) {
         return saved.name();
       }
     }
-    var profile = s.profile(id);
-    return (profile == null ? "" : State.name(profile) + ": ") + "ER diagram of " + targetName();
+    return withConnection(s, "ER diagram of " + targetName());
   }
 
   /** The qualified target name for messages and file names. */

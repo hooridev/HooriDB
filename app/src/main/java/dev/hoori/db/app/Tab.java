@@ -33,6 +33,14 @@ sealed interface Tab extends ConnectionTarget
     return tab == null ? null : tab.connectionId();
   }
 
+  /** Used both in the strip and as the title when this tab opens a separate window. */
+  String tabTitle(State s);
+
+  default String withConnection(State s, String title) {
+    var profile = s.profile(connectionId());
+    return profile == null ? title : State.name(profile) + ": " + title;
+  }
+
   /** A tab can report a modal dialog before its window is ready to build it. */
   @FunctionalInterface
   interface Overlay {

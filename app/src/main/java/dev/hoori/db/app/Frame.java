@@ -265,7 +265,7 @@ final class Frame {
     return switch (tab) {
       case TableTab x ->
         new Tabs.Tab(
-                s.title(x),
+                x.tabTitle(s),
                 true,
                 x.atStake(),
                 CatalogModel.tableIcon(s, x.id, x.table),
@@ -275,7 +275,7 @@ final class Frame {
       // What may be open is changes not yet committed: the tab's dot.
       case ConsoleTab x ->
         new Tabs.Tab(
-                s.title(x),
+                x.tabTitle(s),
                 true,
                 x.atStake(),
                 x.isQuery() ? Glyphs.query(x.queryLanguage) : Symbol.CODE,
@@ -283,7 +283,7 @@ final class Frame {
                 x.busy())
             .tooltip(tip(s, x.id, x.database));
       case MonitorTab x ->
-        new Tabs.Tab(s.title(x))
+        new Tabs.Tab(x.tabTitle(s))
             .icon(Symbol.SERVER)
             .hue(ConnectionColors.hue(s.color(x.id)))
             .busy(x.busy())
@@ -291,7 +291,7 @@ final class Frame {
       // What is at stake is the edited definition: the tab's dot.
       case ViewTab x ->
         new Tabs.Tab(
-                s.title(x),
+                x.tabTitle(s),
                 true,
                 x.edited(),
                 x.view == null ? Glyphs.VIEW : Glyphs.table(x.view.kind()),
@@ -303,13 +303,13 @@ final class Frame {
                 FindTab.place(x.container),
                 x.view == null ? x.name.strip() : x.view.name()));
       case TransferTab x ->
-        new Tabs.Tab(s.title(x))
+        new Tabs.Tab(x.tabTitle(s))
             .icon(Symbol.COPY)
             .hue(ConnectionColors.hue(s.color(x.connectionId())))
             .busy(x.busy())
             .tooltip(tip(s, x.connectionId(), x.source.database, x.source.schema));
       case SyncTab x ->
-        new Tabs.Tab(s.title(x))
+        new Tabs.Tab(x.tabTitle(s))
             .icon(Symbol.ARROW_SYNC)
             .hue(ConnectionColors.hue(s.color(x.id)))
             .busy(x.busy())
@@ -317,7 +317,7 @@ final class Frame {
       // What is edited and not saved: the tab's dot.
       case RoutineTab x ->
         new Tabs.Tab(
-                s.title(x),
+                x.tabTitle(s),
                 true,
                 x.atStake(Guard.Scope.BOTH),
                 x.routine != null && x.routine.kind() == Routine.Kind.PROCEDURE
@@ -327,13 +327,13 @@ final class Frame {
                 x.busy())
             .tooltip(tip(s, x.id, x.path(), x.routine == null ? "" : x.name()));
       case FindTab x ->
-        new Tabs.Tab(s.title(x))
+        new Tabs.Tab(x.tabTitle(s))
             .icon(Symbol.SEARCH)
             .hue(ConnectionColors.hue(s.color(x.id)))
             .busy(x.busy())
             .tooltip(tip(s, x.id, x.place()));
       case TypesTab x ->
-        new Tabs.Tab(s.title(x))
+        new Tabs.Tab(x.tabTitle(s))
             .icon(Symbol.BRACES)
             .hue(ConnectionColors.hue(s.color(x.id)))
             .busy(x.busy())
@@ -582,21 +582,7 @@ final class Frame {
 
   /** What a window of tabs is called: its active tab's title. */
   static String title(State s, Tab tab) {
-    return switch (tab) {
-      case null -> HooriDb.NAME;
-      case TableTab x -> s.title(x);
-      case ConsoleTab x -> s.title(x);
-      case MonitorTab x -> s.title(x);
-      case ViewTab x -> s.title(x);
-      case TransferTab x -> s.title(x);
-      case SyncTab x -> s.title(x);
-      case RoutineTab x -> s.title(x);
-      case FindTab x -> s.title(x);
-      case TypesTab x -> s.title(x);
-      case DiagramTab x -> x.tabTitle(s);
-      case NullabilityTab x -> x.tabTitle(s);
-      case AgentsTab x -> x.tabTitle(s);
-    };
+    return tab == null ? HooriDb.NAME : tab.tabTitle(s);
   }
 
   /**

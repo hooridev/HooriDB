@@ -134,6 +134,11 @@ final class FindTab extends BrowsingTab {
     return profile != null && profile.provider().keepsDocuments();
   }
 
+  @Override
+  public String tabTitle(State s) {
+    return withConnection(s, "Find in " + place());
+  }
+
   /** The schema or database as its name tells it, with the database before a schema. */
   String place() {
     return place(scope);
