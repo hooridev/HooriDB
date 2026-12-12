@@ -1,6 +1,6 @@
 package dev.hoori.db.app;
 
-import dev.hoori.db.app.AgentHistory.Rows;
+import dev.hoori.db.app.AgentHistory.Grid;
 import dev.hoori.db.app.AgentHistory.Summary;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.mcp.McpTools.ToolResult;
@@ -9,7 +9,7 @@ import java.util.List;
 import tools.jackson.databind.node.ObjectNode;
 
 /** A query or execute reply and the part kept in the user's action history. */
-record AgentRun(ToolResult result, Summary summary, Rows rows, String loss) {
+record AgentRun(ToolResult result, Summary summary, Grid rows, String loss) {
   static AgentRun notConnected() {
     return failed("The connection is not connected.", AgentHistory.FAILED, Duration.ZERO);
   }
@@ -27,7 +27,7 @@ record AgentRun(ToolResult result, Summary summary, Rows rows, String loss) {
       List<String> warnings) {
     var summary = summary(rows.size(), -1, truncated, took, warnings);
     return new AgentRun(
-        ToolResult.ok(json), summary, fields.isEmpty() ? null : new Rows(fields, rows), null);
+        ToolResult.ok(json), summary, fields.isEmpty() ? null : new Grid(fields, rows), null);
   }
 
   static AgentRun changed(ObjectNode json, long affected, Duration took, List<String> warnings) {

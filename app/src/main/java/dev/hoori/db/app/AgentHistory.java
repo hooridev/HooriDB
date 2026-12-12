@@ -40,7 +40,7 @@ final class AgentHistory {
 
   record Action(int number, Target target, Summary summary, Instant at, boolean autoApproved) {}
 
-  static final class Rows {
+  static final class Grid {
     final List<Field> fields;
     final List<List<Object>> rows;
     final float[] widths;
@@ -49,7 +49,7 @@ final class AgentHistory {
     final DataGrid.Find find = new DataGrid.Find();
     Cells.Moments momentsShown;
 
-    Rows(List<Field> fields, List<List<Object>> rows) {
+    Grid(List<Field> fields, List<List<Object>> rows) {
       this.fields = List.copyOf(fields);
       this.rows = List.copyOf(rows);
       widths = new float[this.fields.size()];
@@ -58,7 +58,7 @@ final class AgentHistory {
   }
 
   private final List<Action> actions = new ArrayList<>();
-  private final LinkedHashMap<Integer, Rows> grids = new LinkedHashMap<>();
+  private final LinkedHashMap<Integer, Grid> grids = new LinkedHashMap<>();
   private int sequence;
   private int opened;
 
@@ -66,7 +66,7 @@ final class AgentHistory {
     return Collections.unmodifiableList(actions);
   }
 
-  void add(Target target, Summary summary, Instant at, boolean autoApproved, Rows rows) {
+  void add(Target target, Summary summary, Instant at, boolean autoApproved, Grid rows) {
     var action = new Action(++sequence, target, summary, at, autoApproved);
     actions.add(action);
     if (rows != null) {
@@ -87,7 +87,7 @@ final class AgentHistory {
     }
   }
 
-  Rows rows(Action action) {
+  Grid rows(Action action) {
     return grids.get(action.number());
   }
 

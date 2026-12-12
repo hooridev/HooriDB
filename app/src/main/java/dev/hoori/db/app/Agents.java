@@ -2414,7 +2414,7 @@ final class Agents implements Guard.Guarded {
   }
 
   private void recordAction(
-      State s, AgentRequest req, AgentHistory.Summary summary, AgentHistory.Rows rows) {
+      State s, AgentRequest req, AgentHistory.Summary summary, AgentHistory.Grid rows) {
     if (!sessions.contains(req.session)) {
       return;
     }

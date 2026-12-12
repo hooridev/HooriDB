@@ -27,7 +27,7 @@ class AgentHistoryTest {
           summary,
           Instant.EPOCH,
           false,
-          new AgentHistory.Rows(fields, List.of(List.of(1L))));
+          new AgentHistory.Grid(fields, List.of(List.of(1L))));
     }
     var first = history.actions().getFirst();
     history.toggle(first);
@@ -41,7 +41,7 @@ class AgentHistoryTest {
     assertEquals(20, history.previous(target).number());
 
     history.add(
-        target, summary, Instant.EPOCH, false, new AgentHistory.Rows(fields, List.of(List.of(1L))));
+        target, summary, Instant.EPOCH, false, new AgentHistory.Grid(fields, List.of(List.of(1L))));
     assertFalse(history.opened(first));
     assertNull(history.rows(first));
     var second = history.actions().get(1);
