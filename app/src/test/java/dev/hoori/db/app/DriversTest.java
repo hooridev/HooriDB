@@ -364,22 +364,89 @@ class DriversTest {
   }
 
   @Test
+  void eachDriverKeepsItsVersionChoiceAcrossNavigationAndRefresh() throws Exception {
+    var app = app();
+    run(app, START + OPEN_DRIVERS + """
+        press #version-POSTGRESQL
+        frame
+        advance 1
+        frame
+        press role=option label="42.7.10"
+        frame
+        advance 1
+        frame
+        press role=option label="MariaDB"
+        frame
+        advance 1
+        frame
+        snap maria
+        key End
+        frame
+        advance 1
+        frame
+        size 820 440
+        frame
+        advance 1
+        frame
+        snap last
+        key Home
+        frame
+        advance 1
+        frame
+        snap back
+        """);
+    String maria = settingsTree("maria");
+    assertTrue(block(maria, "#version-MARIADB").contains("Recommended"), maria);
+    assertFalse(maria.contains("#version-POSTGRESQL"), maria);
+    String last = settingsTree("last");
+    assertTrue(last.contains("#version-" + List.of(Provider.values()).getLast()), last);
+    assertTrue(
+        line(last, "#driver-providers").contains("scroll "), "selection after resize: " + last);
+    String back = settingsTree("back");
+    assertTrue(block(back, "#version-POSTGRESQL").contains(OLD), back);
+    assertEquals(1, repository.listings(Provider.POSTGRESQL), "switching reuses the loaded list");
+
+    downloaded(OLD);
+    run(app, """
+        window "Settings"
+        press role=button label="Refresh"
+        frame
+        """ + SETTLE + "snap refreshed\n");
+    String refreshed = settingsTree("refreshed");
+    assertTrue(refreshed.contains(OLD + " is installed"), refreshed);
+    assertTrue(
+        line(refreshed, "label=\"Download PostgreSQL JDBC\"").endsWith("disabled"), refreshed);
+  }
+
+  @Test
   void theDriversDialogListsWhatIsDownloaded() throws Exception {
     var app = app();
     run(app, START + OPEN_DRIVERS + "snap empty\nclose\nframe\n");
     String empty = settingsTree("empty");
     assertTrue(line(empty, "role=heading").contains("\"Drivers\""), empty);
     int kinds = Provider.values().length;
-    assertEquals(kinds, empty.split("\"None downloaded\"").length - 1, empty);
+    assertTrue(empty.contains("0 of " + kinds + " drivers installed"), empty);
+    assertTrue(empty.contains("Download a version below"), empty);
     downloaded(FakeDrivers.VERSION, OLD);
     run(app, OPEN_DRIVERS + "snap listed\n");
     String listed = settingsTree("listed");
-    assertTrue(
-        block(listed, "\"42.7.14\"").contains("\"" + FakeDrivers.SIZE + ", recommended\""), listed);
-    assertTrue(block(listed, "\"" + OLD + "\"").contains("\"" + FakeDrivers.SIZE + "\""), listed);
-    assertEquals(kinds - 1, listed.split("\"None downloaded\"").length - 1, listed);
+    assertRecommended(listed);
+    assertInstalled(listed, OLD);
+    assertTrue(listed.contains("1 of " + kinds + " drivers installed"), listed);
+    assertTrue(listed.contains("2 versions"), listed);
     assertTrue(line(listed, "label=\"Download PostgreSQL JDBC\"").endsWith("disabled"), listed);
-    assertTrue(listed.contains("\"42.7.14 is downloaded.\""), listed);
+    assertTrue(listed.contains("\"42.7.14 is installed\""), listed);
+  }
+
+  private static void assertRecommended(String tree) {
+    String version = assertInstalled(tree, FakeDrivers.VERSION);
+    assertTrue(version.contains("label=\"Recommended\""), version);
+  }
+
+  private static String assertInstalled(String tree, String version) {
+    String row = block(tree, "role=group label=\"" + version + "\"");
+    assertTrue(row.contains("\"" + FakeDrivers.SIZE + "\""), row);
+    return row;
   }
 
   @Test
@@ -404,16 +471,15 @@ class DriversTest {
     run(app, "window \"Settings\"\nframe\nadvance 1\nframe\nsnap held\n");
     assertEquals(1, repository.opening.getCount(), "the repository read is still held");
     String held = settingsTree("held");
-    assertTrue(block(held, "\"42.7.14\"").contains("\"" + FakeDrivers.SIZE + "\""), held);
-    assertTrue(block(held, "\"" + OLD + "\"").contains("\"" + FakeDrivers.SIZE + "\""), held);
+    assertInstalled(held, FakeDrivers.VERSION);
+    assertInstalled(held, OLD);
     assertTrue(
         held.contains("role=status label=\"Reading the versions of PostgreSQL JDBC\""), held);
     assertFalse(held.contains("Reading the downloaded versions of"), held);
     repository.opening.countDown();
     run(app, "window \"Settings\"\n" + SETTLE + "snap loaded\n");
     String loaded = settingsTree("loaded");
-    assertTrue(
-        block(loaded, "\"42.7.14\"").contains("\"" + FakeDrivers.SIZE + ", recommended\""), loaded);
+    assertRecommended(loaded);
     assertFalse(loaded.contains("Reading the versions of"), loaded);
   }
 
@@ -426,7 +492,23 @@ class DriversTest {
         frame
         """);
     assertTrue(repository.halfway.await(10, TimeUnit.SECONDS), "the transfer began");
-    run(app, "window \"Settings\"\nframe\nadvance 1\nframe\nsnap downloading\n");
+    run(app, """
+        window "Settings"
+        frame
+        press role=option label="MariaDB"
+        frame
+        advance 1
+        frame
+        snap other
+        key Home
+        frame
+        advance 1
+        frame
+        snap downloading
+        """);
+    String other = settingsTree("other");
+    assertTrue(other.contains("Downloading…"), other);
+    assertFalse(other.contains("Cancel download"), other);
     String downloading = settingsTree("downloading");
     assertTrue(
         downloading.contains("role=progressbar label=\"Downloading PostgreSQL JDBC 42.7.14\""),
@@ -445,8 +527,7 @@ class DriversTest {
         frame
         """ + SETTLE + SETTLE + "snap done\n");
     String done = settingsTree("done");
-    assertTrue(
-        block(done, "\"42.7.14\"").contains("\"" + FakeDrivers.SIZE + ", recommended\""), done);
+    assertRecommended(done);
     assertEquals(List.of(FakeDrivers.VERSION), store().downloaded(FakeDrivers.DRIVER));
   }
 
@@ -631,11 +712,8 @@ class DriversTest {
     app.state().rememberPassword(shop.id(), FakeSecrets.PASSWORD.toCharArray());
     run(app, CatalogRig.open("shop-prod") + SETTLE + SETTLE + OPEN_DRIVERS + "snap used\n");
     String used = settingsTree("used");
-    assertTrue(
-        block(used, "\"" + OLD + "\"")
-            .contains(
-                "\"" + FakeDrivers.SIZE + ", in use by shop-prod. Disconnect to delete it.\""),
-        used);
+    var version = assertInstalled(used, OLD);
+    assertTrue(version.contains("In use by shop-prod. Disconnect to delete it."), version);
     assertTrue(line(used, "label=\"Delete PostgreSQL JDBC 42.7.10\"").endsWith("disabled"), used);
     assertFalse(line(used, "label=\"Delete PostgreSQL JDBC 42.7.14\"").endsWith("disabled"));
     // The connection connected with the version it chose.
@@ -663,11 +741,8 @@ class DriversTest {
     assertTrue(s.catalog.users(s, FakeDrivers.DRIVER, OLD).isEmpty());
     run(app, OPEN_DRIVERS + "snap used\n");
     String used = settingsTree("used");
-    assertTrue(
-        block(used, "\"" + OLD + "\"")
-            .contains(
-                "\"" + FakeDrivers.SIZE + ", in use by shop-prod. Disconnect to delete it.\""),
-        used);
+    var version = assertInstalled(used, OLD);
+    assertTrue(version.contains("In use by shop-prod. Disconnect to delete it."), version);
     assertTrue(line(used, "label=\"Delete PostgreSQL JDBC 42.7.10\"").endsWith("disabled"), used);
     assertFalse(s.claimForDelete(FakeDrivers.DRIVER, OLD), "the delete is refused");
     // Another version for the connection ends the console's connection, as another host does.
@@ -719,8 +794,7 @@ class DriversTest {
         failed);
     assertFalse(failed.contains(dir.toString()), "no absolute path in\n" + failed);
     assertEquals(List.of(FakeDrivers.VERSION, OLD), store().downloaded(FakeDrivers.DRIVER));
-    assertTrue(
-        block(failed, "\"42.7.14\"").contains("\"" + FakeDrivers.SIZE + ", recommended\""), failed);
+    assertRecommended(failed);
     store().load(FakeDrivers.DRIVER, FakeDrivers.VERSION).close(); // still whole
     assertNull(s.drivers.loaded(FakeDrivers.DRIVER, FakeDrivers.VERSION));
     var again = new AtomicReference<LoadedDriver>();

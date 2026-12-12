@@ -22,14 +22,14 @@ If Maven Central is unavailable, **Recommended** can use the newest compatible s
 
 ## List, download, and delete drivers
 
-Open **Settings > Drivers** or run **Settings: Drivers** from the command palette.
+Open **Settings > Drivers** or run **Settings: Drivers** from the command palette. Select a database type on the left to see its installed versions, file sizes and connections on the right. **Refresh** checks the drivers folder and Maven Central again.
 
 <Shot
   name="drivers"
-  alt="The Drivers page lists downloaded versions and file sizes with Download and Delete controls"
+  alt="PostgreSQL selected in Drivers, with the version in use by shop-prod and an older version available to delete"
 />
 
-- **Prepare for offline work.** Choose the version in the **Download** row for your database type and press **Download**. Check that the version appears in the list before going offline. A remote database still needs a network connection.
+- **Prepare for offline work.** Under **Download version**, choose a release and press **Download**. You can switch database types while the download runs. Check that the version appears in the list before going offline. A remote database still needs a network connection.
 - **Remove a version.** Press its trash icon and confirm. If the version is in use, disconnect the connections shown beside it first. Deleting a driver leaves saved profiles in place. Connecting with a missing version prompts you to download it again.
 
 ## Drivers HooriDB downloads

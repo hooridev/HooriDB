@@ -314,9 +314,13 @@ class DocsShotsTest {
   /** Runs the script, snaps and keeps its image as {@code <name>-<look>.png}. */
   void shot(App<State> app, String script, String name, String look) throws Exception {
     c.run(app, script + "snap " + name + "\n");
+    keepShot(name, name, look);
+  }
+
+  private void keepShot(String snap, String name, String look) throws Exception {
     var shots = Files.createDirectories(DOCS.resolve("shots"));
     Files.copy(
-        dir.resolve("out").resolve(name + ".png"),
+        dir.resolve("out").resolve(snap + ".png"),
         shots.resolve(name + "-" + look + ".png"),
         StandardCopyOption.REPLACE_EXISTING);
   }
@@ -608,7 +612,8 @@ class DocsShotsTest {
     s.drivers.recommend(Driver.of(Provider.POSTGRESQL), FakeDrivers.VERSION);
     s.drivers.load(app, Driver.of(Provider.POSTGRESQL), FakeDrivers.VERSION, d -> {}, e -> {});
     s.rememberPassword(SHOP.id(), PASSWORD.toCharArray());
-    shot(app, START + SHOP_TREE + table("orders") + SETTLE + OPEN_DRIVERS, "drivers", look);
+    c.run(app, START + SHOP_TREE + table("orders") + SETTLE + OPEN_DRIVERS + "snap drivers\n");
+    keepShot("settings-drivers", "drivers", look);
   }
 
   /**

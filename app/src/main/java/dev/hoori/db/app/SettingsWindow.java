@@ -635,17 +635,16 @@ final class SettingsWindow {
 
   private El pageBody(State s, boolean locked, Hits hits) {
     Theme t = Theme.CURRENT.get();
+    if (page == Page.DRIVERS && drivers != null) {
+      return drivers.view(s, locked, handle == null ? Float.POSITIVE_INFINITY : handle.height());
+    }
     var parts = new ArrayList<El>();
     parts.add(col()
         .gap(t.space().xs())
         .child(label(Label.Variant.TITLE, page.title).role("heading").level(1))
         .child(label(Label.Variant.MUTED, page.subtitle).wrapText()));
     if (page == Page.DRIVERS) {
-      if (drivers != null) {
-        parts.addAll(drivers.sections(s, locked));
-      } else {
-        parts.add(Group.box(Skeletons.rowPlaceholder("Drivers")));
-      }
+      parts.add(Group.box(Skeletons.rowPlaceholder("Drivers")));
     } else {
       addPageContent(s, locked, hits, parts);
     }
