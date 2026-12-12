@@ -39,7 +39,6 @@ S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.switchMode
 S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.want
 S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.asks
 S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.menus
-S3776 app/src/main/java/dev/hoori/db/app/ResultsArea.java#ResultsArea.grid
 S3776 app/src/main/java/dev/hoori/db/app/State.java#State.findScope
 S3776 app/src/main/java/dev/hoori/db/app/State.java#State.persist
 S3776 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.arrived
@@ -178,16 +177,11 @@ S7467 app/src/main/java/dev/hoori/db/app/Keeping.java#Keeping.saveUiState
 S7467 app/src/main/java/dev/hoori/db/app/Keeping.java#Keeping.saveUiState
 S7467 app/src/main/java/dev/hoori/db/app/KeyringWorker.java#KeyringWorker.gaveUp
 S7467 app/src/main/java/dev/hoori/db/app/Removal.java#Removal.next
-S7467 app/src/main/java/dev/hoori/db/app/ResultsArea.java#ResultsArea.tabs
 S7467 app/src/main/java/dev/hoori/db/app/State.java#State.palette
 S7467 app/src/main/java/dev/hoori/db/app/State.java#State.readForPalette
 S7467 app/src/main/java/dev/hoori/db/app/SyncTab.java#SyncTab.condition
 S7467 app/src/main/java/dev/hoori/db/app/SyncTab.java#SyncTab.pair
 S7467 app/src/main/java/dev/hoori/db/app/SyncTab.java#SyncTab.script
-S7467 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.grid
-S7467 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.grid
-S7467 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.grid
-S7467 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.stop
 S7467 app/src/main/java/dev/hoori/db/app/Teller.java#Teller.close
 S7467 app/src/main/java/dev/hoori/db/app/Teller.java#Teller.close
 S7467 app/src/main/java/dev/hoori/db/app/Updates.java#Updates.check

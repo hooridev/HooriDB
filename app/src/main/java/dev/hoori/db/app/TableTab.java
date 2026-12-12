@@ -62,7 +62,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
-import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.LongPredicate;
 import java.util.function.Predicate;
@@ -854,7 +853,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    * connection it was read on ends, whose work ends with it.
    */
   void stop() {
-    var gone = asked(page -> true);
+    var gone = asked(_ -> true);
     related.stop(gone);
     if (whole != null && whole.asked() != null) {
       gone.add(whole.asked());
@@ -2051,38 +2050,24 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   private El grid(State s, App<State> app, boolean ofDocuments) {
     var moments = Cells.Moments.of(s);
     momentsShown = Cells.refreshed(find, momentsShown, moments);
-    var editable = edits.editable;
-    var changes = edits.changes;
-    BooleanSupplier free = () ->
-        edits.writing == null && s.guard.locked(this) == null && ResultEdits.current(s, this, this);
-    boolean edited = editable != null && changes != null;
-    int count = edited ? changes.rowCount() : gridRows();
+    var free = freeToEdit(s, this);
+    boolean edited = edits.changes != null;
+    int count = gridRowCount();
     var shown = new ArrayList<DataGrid.Column>();
     for (int c = 0; c < columns.size(); c++) {
       var col = column(c, ofDocuments, moments);
-      if (edited) {
-        col = ResultEdits.editedColumn(this, col, c, free, false, moments);
-      }
+      col = ResultEdits.editedColumn(this, col, c, free, false, moments);
       shown.add(related.column(s, col, c));
     }
     keysFailed &= menu.isOpen();
-    var options = DataGrid.options()
-        .select(selection)
-        .rowNumbers()
-        .adaptiveHeaders()
-        .highlightCrosshair()
-        .nullBadge(true)
-        .copy(app.clipboard())
-        .nullText(Cells.nullText(s.settings.copyNull()))
+    var options = gridOptions(app, find, Cells.nullText(s.settings.copyNull()))
         .copyLimit(
-            100_000, copy -> say(s, "Only rows that were read can be copied; select fewer rows."))
-        .compactMenus(true)
+            100_000, _ -> say(s, "Only rows that were read can be copied; select fewer rows."))
         // The user's newer selection, even when nothing scrolls: no jump to the end at the count.
         .onSelect(() -> toLast = false)
-        .find(app, find)
         .loading(this::gridRowLoaded, (from, to) -> wantGrid(s, from, to))
         // Nothing to do: the build it causes brings the footer's rows in view along.
-        .onRowsInView((from, to) -> {});
+        .onRowsInView((_, _) -> {});
     if (ofDocuments) {
       options.contextMenu(menu, (row, _) -> documentMenu(s, documentAt(row)));
     } else {
@@ -2107,15 +2092,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         // Any user scroll of the grid's rows or columns cancels a pending jump to the end.
         .onUserScroll(() -> toLast = false);
     // After the grid has moved the selection with its rows.
-    summed.build(
-        layout.shown(shown),
-        selection,
-        count,
-        this::gridRowLoaded,
-        selectedPages(count, layout.shownCount()),
-        changes,
-        changes == null ? 0 : changes.revision(),
-        layout.key());
+    summed.build(this, shown, count, 0, selectedPages(count, layout.shownCount()));
     if (edited) {
       Predicate<Key> guard = k -> rejectUnloadedKey(app, k);
       grid.onKeyFirst(guard);
@@ -2222,21 +2199,9 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     return (int) Math.min(n, DocumentPresentation.GRID_ROWS);
   }
 
-  /** Total rows shown in the grid, including staged new rows. */
-  int gridRowCount() {
-    var changes = edits.changes;
-    return changes == null || changes.isEmpty() ? gridRows() : changes.rowCount();
-  }
-
   /** Table position for a grid row, or -1 if it is a staged new row or out of range. */
   int positionOf(int gridRow) {
     return ResultEdits.position(edits.changes, gridRow);
-  }
-
-  private boolean gridRowLoaded(int gridRow) {
-    var changes = edits.changes;
-    long key = changes == null ? gridRow : changes.key(gridRow); // a staged new row's is below 0
-    return key < 0 || loaded((int) key);
   }
 
   private void wantGrid(State s, int gridFrom, int gridTo) {

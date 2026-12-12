@@ -9,6 +9,7 @@ import com.rethinkj.ui.Style;
 import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.DataGrid;
+import com.rethinkj.ui.kit.GridChanges;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Segmented;
@@ -19,12 +20,10 @@ import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.ExtendedJson;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 
 /**
@@ -98,7 +97,15 @@ final class DocumentPresentation {
    * scrolling does not sum anew.
    */
   static final class Summed {
-    private List<Object> key;
+    private record Selection(
+        List<DataGrid.Range> ranges,
+        int rowCount,
+        int loadedRows,
+        List<Integer> columns,
+        GridChanges changes,
+        int revision) {}
+
+    private Selection key;
     private List<?> read = List.of();
     private DataGrid.Summary summary;
 
@@ -107,33 +114,31 @@ final class DocumentPresentation {
       return summary;
     }
 
-    /**
-     * Sums the selection anew where it, the rows or what its cells read changed since the last
-     * build: {@code same}, by identity, as the pages that hold the selected rows, and {@code
-     * equal}, by value, as revisions of the rows held and edited.
-     */
+    /** A page may be replaced even when neither its row count nor the selection changes. */
     void build(
-        List<DataGrid.Column> shown,
-        DataGrid.Selection selection,
+        ResultEdits.Target target,
+        List<DataGrid.Column> columns,
         int rows,
-        IntPredicate loaded,
-        List<?> same,
-        Object... equal) {
-      var ranges = selection.ranges();
-      var now = new ArrayList<Object>(List.of(ranges, rows, shown.size()));
-      now.addAll(Arrays.asList(equal));
-      if (now.equals(key) && same(same, read)) {
+        int loadedRows,
+        List<?> pages) {
+      var ranges = target.selection().ranges();
+      var changes = target.edits().changes;
+      var layout = target.layout();
+      var now = new Selection(
+          ranges,
+          rows,
+          loadedRows,
+          layout.key(),
+          changes,
+          changes == null ? 0 : changes.revision());
+      if (now.equals(key) && same(pages, read)) {
         return;
       }
-      // shortcut: the kit's summary reads the cells of rows its grid's loading says are not read
-      // (rethinkj/ui#966); drop this once it leaves them out.
-      var columns = shown.stream()
-          .map(c -> c.cell(row -> loaded.test(row) ? c.cell().apply(row) : null))
-          .toList();
-      var made = DataGrid.summary(columns, ranges, rows, SUMMARY_CELLS);
+      var made = DataGrid.summary(
+          layout.shown(columns), ranges, rows, SUMMARY_CELLS, target::gridRowLoaded);
       summary = made != null && made.count() > 1 ? made : null;
       key = now;
-      read = same;
+      read = pages;
     }
 
     private static boolean same(List<?> a, List<?> b) {

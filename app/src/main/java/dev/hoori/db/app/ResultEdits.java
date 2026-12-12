@@ -83,7 +83,7 @@ final class ResultEdits {
   /**
    * One editable grid's rows, fields, selection, and hooks for keeping edited rows.
    *
-   * <p>All row parameters and counts on this interface are base table or result positions ({@code
+   * <p>Unless marked as grid rows, positions here are base table or result positions ({@code
    * 0 .. rowCount() - 1}), excluding staged new rows. Grid row indices from {@link #selection()}
    * and {@link DataGrid} callbacks translate to positions via {@link GridChanges#key(int)}
    * (negative for staged new rows) and back via {@link GridChanges#rowOf(long)}.
@@ -103,6 +103,39 @@ final class ResultEdits {
 
     /** Whether the base row at {@code position} is loaded (or kept) and available. */
     boolean rowLoaded(int position);
+
+    /** The number of grid rows, including staged inserts. */
+    default int gridRowCount() {
+      var changes = edits().changes;
+      return changes == null || changes.isEmpty() ? rowCount() : changes.rowCount();
+    }
+
+    /** Staged inserts are available immediately. Other grid rows may need a page or a portion. */
+    default boolean gridRowLoaded(int row) {
+      var changes = edits().changes;
+      long key = changes == null || changes.isEmpty() ? row : changes.key(row);
+      return key < 0 || rowLoaded((int) key);
+    }
+
+    default DataGrid.Options gridOptions(App<State> app, DataGrid.Find find, String nullText) {
+      return DataGrid.options()
+          .select(selection())
+          .compactMenus(true)
+          .rowNumbers()
+          .adaptiveHeaders()
+          .highlightCrosshair()
+          .nullBadge(true)
+          .copy(app.clipboard())
+          .find(app, find)
+          .nullText(nullText);
+    }
+
+    /** Recheck at input time since writes, guards and reconnections can invalidate the grid. */
+    default BooleanSupplier freeToEdit(State s, Host host) {
+      return () -> edits().writing == null
+          && s.guard.locked(host.guarded()) == null
+          && current(s, host, this);
+    }
 
     /** The original row as read (or kept) at {@code position}, in field order; null if unloaded. */
     List<Object> rowAt(int position);
@@ -1016,9 +1049,12 @@ final class ResultEdits {
       BooleanSupplier free,
       boolean markKey,
       Cells.Moments moments) {
-    var field = target.fields().get(at);
     var edits = target.edits();
     var changes = edits.changes;
+    if (changes == null) {
+      return col;
+    }
+    var field = target.fields().get(at);
     var column = edits.editable.column(at);
     col = col.cell(changes.cell(at));
     if (markKey && column != null && column.keyPosition() > 0) {
