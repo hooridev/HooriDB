@@ -129,6 +129,8 @@ final class Sidebar {
                 .size(Rail.Size.REGULAR)
                 .surface(Rail.Surface.TRANSPARENT)
                 .indicator(true))
+        // Keep the icon inset, but let the adjacent cards draw their own edges.
+        .borderColors(0, 0, 0, 0)
         .key("rail");
   }
 
