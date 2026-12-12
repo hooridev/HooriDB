@@ -27,8 +27,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -51,16 +49,7 @@ public final class AgentQuery {
 
   private static final int PORTION_SIZE = 100;
   static final int MAX_GRID_FIELDS = 50;
-  private static final JsonMapper COMPACT = JsonMapper.builder().build();
-
   private static final String EMPTY_STATEMENT = "Statement must not be empty.";
-  private static final String FIELD_COLUMNS = "columns";
-  private static final String FIELD_DOCUMENTS = "documents";
-  private static final String FIELD_ROWS = "rows";
-  private static final String FIELD_ROW_COUNT = "rowCount";
-  private static final String FIELD_TRUNCATED = "truncated";
-  private static final String FIELD_TRUNCATED_REASON = "truncatedReason";
-  private static final String FIELD_CELLS_TRUNCATED = "cellsTruncated";
 
   private AgentQuery() {}
 
@@ -451,248 +440,91 @@ public final class AgentQuery {
     return Duration.ofNanos(Math.max(0L, System.nanoTime() - startedNanos));
   }
 
-  /**
-   * Builds a bounded JSON query result row by row, enforcing {@code maxRows}, {@link
-   * #MAX_CELL_CHARS}, and {@link #MAX_RESPONSE_BYTES} while building.
-   */
-  public static final class Builder {
-
-    private final int maxRows;
-    private final int maxResponseBytes;
+  /** Builds a bounded SQL result with the original field order and duplicate column names. */
+  public static final class Builder extends AgentRows {
     private List<Field> fields = List.of();
     private boolean fieldsSet;
-    private final ArrayNode columnsNode = COMPACT.createArrayNode();
-    private final ArrayNode rowsNode = COMPACT.createArrayNode();
     private final List<List<Object>> rawRows = new ArrayList<>();
-    private int usedBytes;
-    private boolean truncated;
-    private String truncatedReason;
-    private boolean cellsTruncated;
-    private boolean tooWide; // its columns alone exceed the budget: none are sent
 
     public Builder(int maxRows) {
-      // A tool's result goes out twice, as JSON and as its text, where escaping can double it.
-      this(maxRows, MAX_RESPONSE_BYTES / 3);
+      this(maxRows, CONTENT_BYTES);
     }
 
     Builder(int maxRows, int maxResponseBytes) {
-      this.maxRows = Math.clamp(maxRows, 1, MAX_ROWS_LIMIT);
-      this.maxResponseBytes = maxResponseBytes;
-      this.usedBytes = skeletonBytes();
+      super("rows", maxRows, maxResponseBytes);
     }
 
     public boolean hasFields() {
       return fieldsSet;
     }
 
-    public int rowCount() {
-      return rawRows.size();
-    }
-
-    public boolean truncated() {
-      return truncated;
-    }
-
-    public void fields(List<Field> fields) {
+    public void fields(List<Field> names) {
       if (!rawRows.isEmpty()) {
         throw new IllegalStateException("The columns come before the rows.");
       }
-      this.fields = List.copyOf(fields);
-      this.fieldsSet = true;
-      columnsNode.removeAll();
-      for (var field : this.fields) {
-        columnsNode.addObject().put("name", field.name()).put("type", field.type());
+      fieldsSet = true;
+      var columns = COMPACT.createArrayNode();
+      for (var field : names) {
+        columns.addObject().put("name", field.name()).put("type", field.type());
       }
-      this.usedBytes = skeletonBytes();
-      if (usedBytes > maxResponseBytes) {
-        tooWide = true;
-        columnsNode.removeAll();
-        usedBytes = skeletonBytes();
-        markTruncated(REASON_TOO_WIDE);
-      }
+      fields = keepColumns(columns) ? List.copyOf(names) : List.of();
     }
 
-    /**
-     * Converts and adds one row if it fits within {@code maxRows} and {@code maxResponseBytes}.
-     * Returns {@code false} when the limit was reached and reading should stop.
-     */
+    /** Adds one row, returning false if the response or row limit has been reached. */
     public boolean addRow(List<Object> row) {
-      if (tooWide) {
+      if (!hasRoom()) {
         return false;
       }
-      if (rawRows.size() >= maxRows) {
-        markTruncated(REASON_MAX_ROWS);
-        return false;
-      }
-      var rowNode = COMPACT.createArrayNode();
+      var node = COMPACT.createArrayNode();
       var values = new AgentValues();
       var cells = values.row(row);
-      values.write(rowNode, cells);
-      byte[] encoded = COMPACT.writeValueAsBytes(rowNode);
-      int delta = (rowsNode.isEmpty() ? 0 : 1) + encoded.length;
-      if (usedBytes + delta > maxResponseBytes) {
-        markTruncated(REASON_RESPONSE_SIZE);
+      values.write(node, cells);
+      if (!keep(node, values.truncated())) {
         return false;
       }
-      usedBytes += delta;
-      rowsNode.add(rowNode);
       rawRows.add(cells);
-      cellsTruncated |= values.truncated();
       return true;
     }
 
-    public void markMoreRows() {
-      markTruncated(REASON_MAX_ROWS);
-    }
-
-    private void markTruncated(String reason) {
-      if (!truncated) {
-        truncated = true;
-        truncatedReason = reason;
-      }
-    }
-
     public Outcome.Rows finish(Duration took, boolean connectionLost) {
-      var root = COMPACT.createObjectNode();
-      root.set(FIELD_COLUMNS, columnsNode);
-      root.set(FIELD_ROWS, rowsNode);
-      root.put(FIELD_ROW_COUNT, rawRows.size());
-      root.put(FIELD_TRUNCATED, truncated);
-      if (truncated && truncatedReason != null) {
-        root.put(FIELD_TRUNCATED_REASON, truncatedReason);
-      }
-      if (cellsTruncated) {
-        root.put(FIELD_CELLS_TRUNCATED, true);
-      }
-      return new Outcome.Rows(
-          tooWide ? List.of() : fields, // nothing of a too wide result is kept beside it
-          List.copyOf(rawRows),
-          root,
-          truncated,
-          truncatedReason,
-          cellsTruncated,
-          took,
-          connectionLost);
-    }
-
-    // Measures the worst-case envelope overhead (columns + all optional flags + max rowCount).
-    private int skeletonBytes() {
-      var skeleton = COMPACT.createObjectNode();
-      skeleton.set(FIELD_COLUMNS, columnsNode);
-      skeleton.putArray(FIELD_ROWS);
-      skeleton.put(FIELD_ROW_COUNT, maxRows);
-      skeleton.put(FIELD_TRUNCATED, true);
-      skeleton.put(FIELD_TRUNCATED_REASON, REASON_RESPONSE_SIZE);
-      skeleton.put(FIELD_CELLS_TRUNCATED, true);
-      return COMPACT.writeValueAsBytes(skeleton).length;
+      return result(fields, rawRows, took, connectionLost);
     }
   }
 
-  /**
-   * Builds a bounded Relaxed Extended JSON result document by document, enforcing {@code maxRows},
-   * {@link #MAX_CELL_CHARS}, and {@link #MAX_RESPONSE_BYTES} while building.
-   */
-  public static final class DocumentBuilder {
-
-    private final int maxRows;
-    private final int maxResponseBytes;
-    private final ArrayNode documentsNode = COMPACT.createArrayNode();
+  /** Builds a bounded Relaxed Extended JSON result and the corresponding document grid. */
+  public static final class DocumentBuilder extends AgentRows {
     private final List<Document> kept = new ArrayList<>();
-    private int usedBytes;
-    private boolean truncated;
-    private String truncatedReason;
-    private boolean cellsTruncated;
 
     public DocumentBuilder(int maxRows) {
-      this(maxRows, MAX_RESPONSE_BYTES / 3);
+      this(maxRows, CONTENT_BYTES);
     }
 
     DocumentBuilder(int maxRows, int maxResponseBytes) {
-      this.maxRows = Math.clamp(maxRows, 1, MAX_ROWS_LIMIT);
-      this.maxResponseBytes = maxResponseBytes;
-      this.usedBytes = skeletonBytes();
+      super("documents", maxRows, maxResponseBytes);
     }
 
-    public int rowCount() {
-      return kept.size();
-    }
-
-    public boolean truncated() {
-      return truncated;
-    }
-
-    /**
-     * Converts and adds one document as Relaxed Extended JSON if it fits within {@code maxRows} and
-     * {@code maxResponseBytes}. Returns {@code false} when a limit was reached and reading should
-     * stop.
-     */
+    /** Adds one document, returning false if the response or row limit has been reached. */
     public boolean addDocument(Document document) {
-      if (kept.size() >= maxRows) {
-        markTruncated(REASON_MAX_ROWS);
+      if (!hasRoom()) {
         return false;
       }
       var values = new AgentValues();
-      var boundedDoc = values.document(document);
-      var node = COMPACT.readTree(ExtendedJson.of(boundedDoc));
-      byte[] encoded = COMPACT.writeValueAsBytes(node);
-      int delta = (documentsNode.isEmpty() ? 0 : 1) + encoded.length;
-      if (usedBytes + delta > maxResponseBytes) {
-        markTruncated(REASON_RESPONSE_SIZE);
+      var bounded = values.document(document);
+      var node = COMPACT.readTree(ExtendedJson.of(bounded));
+      if (!keep(node, values.truncated())) {
         return false;
       }
-      usedBytes += delta;
-      documentsNode.add(node);
-      kept.add(boundedDoc);
-      cellsTruncated |= values.truncated();
+      kept.add(bounded);
       return true;
     }
 
-    public void markMoreRows() {
-      markTruncated(REASON_MAX_ROWS);
-    }
-
-    private void markTruncated(String reason) {
-      if (!truncated) {
-        truncated = true;
-        truncatedReason = reason;
-      }
-    }
-
     public Outcome.Rows finish(Duration took, boolean connectionLost) {
-      var root = COMPACT.createObjectNode();
-      root.set(FIELD_DOCUMENTS, documentsNode);
-      root.put(FIELD_ROW_COUNT, kept.size());
-      root.put(FIELD_TRUNCATED, truncated);
-      if (truncated && truncatedReason != null) {
-        root.put(FIELD_TRUNCATED_REASON, truncatedReason);
-      }
-      if (cellsTruncated) {
-        root.put(FIELD_CELLS_TRUNCATED, true);
-      }
-      var gridFields = gridFields(kept);
-      var gridRows = new ArrayList<List<Object>>(kept.size());
+      var fields = gridFields(kept);
+      var rows = new ArrayList<List<Object>>(kept.size());
       for (var doc : kept) {
-        gridRows.add(new AgentValues().row(Values.row(gridFields, doc)));
+        rows.add(new AgentValues().row(Values.row(fields, doc)));
       }
-      return new Outcome.Rows(
-          gridFields,
-          List.copyOf(gridRows),
-          root,
-          truncated,
-          truncatedReason,
-          cellsTruncated,
-          took,
-          connectionLost);
-    }
-
-    private int skeletonBytes() {
-      var skeleton = COMPACT.createObjectNode();
-      skeleton.putArray(FIELD_DOCUMENTS);
-      skeleton.put(FIELD_ROW_COUNT, maxRows);
-      skeleton.put(FIELD_TRUNCATED, true);
-      skeleton.put(FIELD_TRUNCATED_REASON, REASON_RESPONSE_SIZE);
-      skeleton.put(FIELD_CELLS_TRUNCATED, true);
-      return COMPACT.writeValueAsBytes(skeleton).length;
+      return result(fields, rows, took, connectionLost);
     }
   }
 
