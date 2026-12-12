@@ -3211,45 +3211,52 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     return stoppable && (working() || explaining()) && !firm();
   }
 
-  /**
-   * The question's answer. Commit or Rollback run, and the act goes on once nothing is at stake any
-   * more, only where they succeeded; a Rollback while a plain read runs cancels it first, and none
-   * is offered while anything else runs. Go on ends the session at once, as the question said,
-   * and goes on. Continue goes on past an outcome in doubt, which the user has read. Cancel, null,
-   * gives the act up.
-   */
-  void answer(State s, String choice) {
-    var asked = asked(s);
-    if (asked == null) {
+  void answerEdits(State s, Guard.Pending.Question asked, ResultEdits.EditAction action) {
+    if (asked(s) != asked) {
       return;
     }
-    if (choice == null) {
-      s.guard.dismiss(asked);
+    boolean unpinnedOnly = asked.scope() == Guard.Scope.CHANGES;
+    switch (action) {
+      case CANCEL -> {
+        s.guard.dismiss(asked);
+        return;
+      }
+      case DISCARD -> discardChanges(unpinnedOnly);
+      case STOP_WRITES -> {
+        for (var output : outputs) {
+          if ((!unpinnedOnly || !output.pinned) && output.edits.writing != null) {
+            ResultEdits.cancelWrite(s, this, output);
+          }
+        }
+      }
+    }
+    settle(s);
+  }
+
+  enum TransactionAction {
+    CANCEL,
+    CONTINUE,
+    END_CONNECTION,
+    COMMIT,
+    ROLLBACK
+  }
+
+  /** Commit and rollback settle the question after the server replies. */
+  void answerTransaction(State s, Guard.Pending.Question asked, TransactionAction action) {
+    if (asked(s) != asked) {
       return;
     }
-    switch (choice) {
-      case DISCARD -> discardChanges(asked.scope() == Guard.Scope.CHANGES);
+    switch (action) {
+      case CANCEL -> {
+        s.guard.dismiss(asked);
+        return;
+      }
       case CONTINUE -> {
         s.guard.proceed(asked, () -> doubt = null);
         return;
       }
-      case STOP_WRITES -> {
-        // The changes stay, and the question goes on to them and to the transaction.
-        boolean unpinnedOnly = asked.scope() == Guard.Scope.CHANGES;
-        for (var o : outputs) {
-          if ((!unpinnedOnly || !o.pinned) && o.edits.writing != null) {
-            ResultEdits.cancelWrite(s, this, o);
-          }
-        }
-      }
-      case GO_ON -> {
-        s.guard.dismiss(asked);
-        var cut = help.template(running);
-        if (teller != null) {
-          teller.tell(cut, WENT_ON, true); // the app keeps it, whatever becomes of the console
-        }
-        end();
-        asked.then().run();
+      case END_CONNECTION -> {
+        s.guard.proceed(asked, this::endBeforeReply);
         return;
       }
       case COMMIT -> commitTransaction(s);
@@ -3268,9 +3275,16 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           end(s, ROLLBACK);
         }
       }
-      default -> throw new IllegalArgumentException(choice);
     }
     settle(s);
+  }
+
+  private void endBeforeReply() {
+    var cut = help.template(running);
+    if (teller != null) {
+      teller.tell(cut, WENT_ON, true);
+    }
+    end();
   }
 
   private void discardChanges(boolean unpinnedOnly) {
@@ -3287,11 +3301,6 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   static final String WENT_ON =
       "The connection was ended before this was done, as asked: the server rolls back what was"
           + " not committed, and what this statement did is not known.";
-
-  static final String CONTINUE = "CONTINUE";
-  static final String GO_ON = "GO_ON";
-  static final String DISCARD = "DISCARD";
-  static final String STOP_WRITES = "STOP_WRITES";
 
   /** Acknowledge: the user has read that an outcome is not known. */
   void acknowledge(State s) {

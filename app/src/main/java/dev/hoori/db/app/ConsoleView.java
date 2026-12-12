@@ -14,7 +14,6 @@ import com.rethinkj.ui.Style;
 import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
-import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Find;
@@ -29,6 +28,7 @@ import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Toolbar;
 import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.text.Font;
+import dev.hoori.db.app.ConsoleTab.TransactionAction;
 import dev.hoori.db.core.execution.Transaction;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -504,92 +504,67 @@ final class ConsoleView {
   }
 
   /** What the question about what may be open says, and the buttons it adds to Cancel. */
-  private record Wording(String title, String text, List<El> buttons) {}
-
-  /**
-   * The question about what may be open, while it is asked; in the console's window. What it
-   * offers follows what is known: Commit only where the server said a transaction is open,
-   * Rollback where anything may be, and while Commit or Rollback runs nothing but waiting.
-   */
+  /** Ask about grid edits first, except when the pending action protects the transaction alone. */
   El question(State s) {
-    Theme t = Theme.CURRENT.get();
     var asked = tab.asked(s);
     if (asked == null) {
       return null;
     }
-    var buttons = new ArrayList<El>();
-    buttons.add(button(SECONDARY, ConsoleTab.CANCEL_BUTTON, () -> tab.answer(s, null))
-        .key("answer-cancel"));
-    boolean unpinnedOnly = asked.scope() == Guard.Scope.CHANGES;
-    boolean discarding = asked.scope() != Guard.Scope.TRANSACTION
-        && (tab.writingChanges(unpinnedOnly) || tab.pendingChanges(unpinnedOnly) > 0);
-    boolean waits = !discarding && tab.waits() || discarding && tab.writingChanges(unpinnedOnly);
-    var wording = wording(s, s.title(tab), asked, waits, discarding);
-    buttons.addAll(wording.buttons());
-    var body = wording.text();
-    if (!discarding && tab.endFailed && !tab.firm() && tab.work() == null && tab.doubt == null) {
-      body += " Or end the connection: it is closed, and the server rolls back what was not"
-          + " committed.";
-      buttons.add(1, endIt(s));
+    var name = s.title(tab);
+    if (asked.scope() != Guard.Scope.TRANSACTION) {
+      boolean unpinnedOnly = asked.scope() == Guard.Scope.CHANGES;
+      boolean writing = tab.writingChanges(unpinnedOnly);
+      int count = tab.pendingChanges(unpinnedOnly);
+      if (writing || count > 0) {
+        boolean unsure =
+            tab.outputs.stream().anyMatch(o -> (!unpinnedOnly || !o.pinned) && o.edits.unknown);
+        return ResultEdits.discardDialog(
+            name,
+            asked.what(),
+            writing,
+            count,
+            unsure,
+            action -> tab.answerEdits(s, asked, action));
+      }
     }
-    El content = col()
-        .w(ConnectionDialog.width())
-        .gap(t.space().m())
-        .child(Label.label(body).wrapText())
-        .child(
-            waits && (discarding || tab.doubt == null)
-                ? row()
-                    .gap(t.space().s())
-                    .align(Style.Align.CENTER)
-                    .child(Progress.spinner().label("Waiting"))
-                    .child(Label.label(Label.Variant.MUTED, "Waiting for the server…"))
-                : null)
-        // Why the last Commit or Rollback did not end it, where it did not.
-        .child(
-            discarding || tab.problem == null || waits || tab.doubt != null
-                ? null
-                : Callout.callout(Callout.Kind.DANGER, tab.problem.title(), tab.problem.text())
-                    .key("question-problem"));
-    return Dialog.dialog(wording.title(), content, buttons, () -> tab.answer(s, null))
-        .key("transaction-question");
+    return transactionQuestion(
+        name, asked.what(), action -> tab.answerTransaction(s, asked, action));
   }
 
-  /** What the question says before pending changes of a result are lost, or while one commits. */
-  private Wording discarding(State s, String name, Guard.Pending.Question asked) {
-    boolean unpinnedOnly = asked.scope() == Guard.Scope.CHANGES;
-    boolean unsure =
-        tab.outputs.stream().anyMatch(o -> (!unpinnedOnly || !o.pinned) && o.edits.unknown);
-    var d = ResultEdits.discardWording(
-        name,
-        asked.what(),
-        tab.writingChanges(unpinnedOnly),
-        tab.pendingChanges(unpinnedOnly),
-        unsure,
-        () -> tab.answer(s, ConsoleTab.STOP_WRITES),
-        () -> tab.answer(s, ConsoleTab.DISCARD));
-    return new Wording(d.title(), d.text(), d.buttons());
+  private El transactionQuestion(String name, String before, Consumer<TransactionAction> answer) {
+    boolean waits = tab.waits();
+    var question = wording(name, before, waits, answer);
+    if (tab.endFailed && !tab.firm() && tab.work() == null && tab.doubt == null) {
+      var actions = new ArrayList<>(question.actions());
+      actions.addFirst(endIt(answer));
+      question = new CommitQuestion(
+          question.title(),
+          question.text()
+              + " Or end the connection: it is closed, and the server rolls back what was not committed.",
+          actions);
+    }
+    return question.dialog(
+        () -> answer.accept(TransactionAction.CANCEL),
+        waits && tab.doubt == null,
+        tab.doubt == null ? tab.problem : null);
   }
 
-  /** What the question says on the console {@code name} before the act {@code asked}. */
-  private Wording wording(
-      State s, String name, Guard.Pending.Question asked, boolean waits, boolean discarding) {
-    String before = asked.what();
-    if (discarding) {
-      return discarding(s, name, asked);
-    }
+  /** Offer Commit only when the server confirmed a transaction is open. */
+  private CommitQuestion wording(
+      String name, String before, boolean waits, Consumer<TransactionAction> answer) {
     if (tab.doubt != null) {
-      return new Wording(
+      return new CommitQuestion(
           ConsoleTab.UNSURE,
           "On " + name + ", " + tab.doubt + " Go on, and " + before + "?",
-          List.of(button(PRIMARY, "Continue", () -> tab.answer(s, ConsoleTab.CONTINUE))
+          List.of(button(PRIMARY, "Continue", () -> answer.accept(TransactionAction.CONTINUE))
               .key("answer-continue")));
     }
     if (tab.firm()) {
-      return waitingForEnd(s, name, before, tab.firm.overdue());
+      return waitingForEnd(answer, name, before, tab.firm.overdue());
     }
     if (waits) {
       // What it promises nothing of: no Rollback, which could not say what it undid.
-      return new Wording(
+      return new CommitQuestion(
           "Waiting for " + tab.briefOf(tab.running),
           tab.briefOf(tab.running) + " still runs on " + name
               + ". Wait: once it has ended with nothing"
@@ -599,44 +574,48 @@ final class ConsoleView {
           List.of(button(
                   SECONDARY,
                   "Go on now",
-                  () -> tab.answer(s, ConsoleTab.GO_ON),
+                  () -> answer.accept(TransactionAction.END_CONNECTION),
                   Button.options().tone(Button.Tone.DANGER))
               .key("answer-go-on")));
     }
     if (tab.work() != null) {
       return rollBackFirst(
-          s,
+          answer,
           "A statement still runs on " + name + ", and a transaction may be open. Roll back,"
               + " which cancels the statement, or wait: once it has ended with nothing open, "
               + before + ".");
     }
     if (tab.transaction == Transaction.FAILED) {
       return rollBackFirst(
-          s,
+          answer,
           "The transaction of " + name + " failed: the server takes nothing more in it but a"
               + " rollback. Roll it back before " + before + ".");
     }
     if (!tab.canCommit()) {
       return rollBackFirst(
-          s,
+          answer,
           "A transaction may be open on " + name + ": the server has not said. Roll it back"
               + " before " + before + ".");
     }
     // A transaction is open, which is not to say that anything in it changed.
-    return new Wording(
+    return new CommitQuestion(
         "Commit the transaction?",
         name + " has a transaction open"
             + (tab.inTransaction > 0 ? ", after " + ConsoleTab.counted(tab.inTransaction) : "")
             + ". Commit it or roll it back before " + before + ".",
         List.of(
-            button(SECONDARY, ConsoleTab.ROLLBACK_BUTTON, () -> tab.answer(s, ConsoleTab.ROLLBACK))
+            button(
+                    SECONDARY,
+                    ConsoleTab.ROLLBACK_BUTTON,
+                    () -> answer.accept(TransactionAction.ROLLBACK))
                 .key("answer-rollback"),
-            button(PRIMARY, COMMIT_LABEL, () -> tab.answer(s, ConsoleTab.COMMIT))
+            button(PRIMARY, COMMIT_LABEL, () -> answer.accept(TransactionAction.COMMIT))
                 .key("answer-commit")));
   }
 
   /** Commit, Rollback or a switch of auto-commit runs: the question waits for it. */
-  private Wording waitingForEnd(State s, String name, String before, boolean overdue) {
+  private CommitQuestion waitingForEnd(
+      Consumer<TransactionAction> answer, String name, String before, boolean overdue) {
     String title;
     if (ConsoleTab.COMMIT.equals(tab.running)) {
       title = "Waiting for the commit";
@@ -647,23 +626,25 @@ final class ConsoleView {
     }
     var body = name + " waits for the server's answer. Once nothing is left open, " + before + ".";
     if (!overdue) {
-      return new Wording(title, body, List.of());
+      return new CommitQuestion(title, body, List.of());
     }
-    return new Wording(
+    return new CommitQuestion(
         title,
         body + " It has not answered for a while. Or end the connection now: it is closed, the"
             + " server rolls back what was not committed, and what this did is not known.",
-        List.of(endIt(s)));
+        List.of(endIt(answer)));
   }
 
   /** The question that offers Rollback alone, with Cancel. */
-  private Wording rollBackFirst(State s, String text) {
-    return new Wording(
+  private static CommitQuestion rollBackFirst(Consumer<TransactionAction> answer, String text) {
+    return new CommitQuestion(
         ConsoleTab.ROLL_BACK_FIRST,
         text,
-        List.of(
-            button(PRIMARY, ConsoleTab.ROLLBACK_BUTTON, () -> tab.answer(s, ConsoleTab.ROLLBACK))
-                .key("answer-rollback")));
+        List.of(button(
+                PRIMARY,
+                ConsoleTab.ROLLBACK_BUTTON,
+                () -> answer.accept(TransactionAction.ROLLBACK))
+            .key("answer-rollback")));
   }
 
   /** What is asked before a statement is sent, while it is; in the console's window. */
@@ -692,11 +673,11 @@ final class ConsoleView {
   }
 
   /** The way out where the server does not answer, or its answer keeps failing. */
-  private El endIt(State s) {
+  private static El endIt(Consumer<TransactionAction> answer) {
     return button(
             SECONDARY,
             "End the connection",
-            () -> tab.answer(s, ConsoleTab.GO_ON),
+            () -> answer.accept(TransactionAction.END_CONNECTION),
             Button.options().tone(Button.Tone.DANGER))
         .key("answer-go-on");
   }

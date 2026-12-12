@@ -3033,33 +3033,29 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         writingChanges(),
         pendingChanges() + (documentDraft() ? 1 : 0),
         edits.unknown,
-        () -> answer(s, null),
-        () -> answer(s, ConsoleTab.STOP_WRITES),
-        () -> answer(s, ConsoleTab.DISCARD));
+        action -> answer(s, asked, action));
   }
 
-  void answer(State s, String choice) {
-    var asked = asked(s);
-    if (asked == null) {
+  private void answer(State s, Guard.Pending.Question asked, ResultEdits.EditAction action) {
+    if (asked(s) != asked) {
       return;
     }
-    if (choice == null) {
-      s.guard.dismiss(asked);
-      return;
-    }
-    switch (choice) {
-      case ConsoleTab.DISCARD -> {
+    switch (action) {
+      case CANCEL -> {
+        s.guard.dismiss(asked);
+        return;
+      }
+      case DISCARD -> {
         edits.discard(this);
         preview = null;
         closeDocumentDialog();
       }
-      case ConsoleTab.STOP_WRITES -> {
+      case STOP_WRITES -> {
         ResultEdits.cancelWrite(s, this, this);
         if (documentDialog != null) {
           documentDialog.cancelWrite(s);
         }
       }
-      default -> throw new IllegalArgumentException(choice);
     }
     settle(s);
   }
