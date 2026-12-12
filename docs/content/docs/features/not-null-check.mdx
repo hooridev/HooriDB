@@ -7,7 +7,7 @@ Older schemas often leave columns nullable that never hold a NULL. **Check NOT N
 
 ## Open the check
 
-- Right-click a table, a schema (PostgreSQL), or a database (MySQL, MariaDB) in Workspace and choose **Check NOT NULL**.
+- Right-click a table, a schema (PostgreSQL), or a database (MySQL, MariaDB) in Workspace and choose **Structure > Check NOT NULL**.
 - Select one of them, or have a table's rows tab in front, and choose **File > Check NOT NULL**, or run **Check NOT NULL** from the [command palette](/docs/features/command-palette).
 
 The tab first lists the tables with their nullable columns and the server's estimate of their rows and size. This reads only the catalog, never a row. Views, foreign tables, generated columns, and on PostgreSQL columns whose domain is `NOT NULL` already are left out.

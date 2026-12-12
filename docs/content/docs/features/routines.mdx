@@ -14,7 +14,7 @@ The functions and procedures of a database, its **routines**, are in Workspace u
 
 Each row shows a routine's name with the types of its arguments, such as `add(integer, integer)`, and what it returns. A procedure shows `procedure` instead, and its OUT arguments show as `OUT integer`. Routines with the same name and different arguments (overloads, on PostgreSQL) each get a row of their own, and every action below applies to the one you chose. On PostgreSQL, aggregate functions and window functions are listed too, marked `aggregate` and `window`. The functions that an extension installed, such as PostGIS's, belong to the extension and are not listed.
 
-Right-click **Routines** to create a function or a procedure. Right-click a routine for **Open**, **Run…**, **Drop…**, **Refresh**, and **Copy name**.
+Right-click **Routines** to create a function or a procedure. Right-click a routine to open it, run it if supported, refresh the list, copy its name or drop it.
 
 ## Read the source
 
@@ -61,7 +61,7 @@ Choose **Drop…** in a routine's menu or tab. A dialog shows the `DROP` stateme
 
 Choose **Run…** in a routine's menu or tab. The form has a field for each argument, with its type, and a **NULL** box. Type the values as text; the server converts each one to its argument's type. An empty field is an empty string only for a text type; for any other type, the form asks for a value or **NULL**. An argument with a default value still needs a value.
 
-On PostgreSQL, **Run…** is turned off, with the reason in its tooltip, for aggregate and window functions, which run over the rows of a query, for trigger functions, for functions whose arguments are of a polymorphic type such as `anyelement` or `anyarray`, and for functions that return `record` or `SETOF record` without OUT arguments, whose columns the query has to name. Call these in a console.
+On PostgreSQL, the menu omits **Run…** for unsupported routines. The tab disables the button and explains why in a tooltip. This applies to aggregate and window functions, trigger functions, functions with a polymorphic argument type such as `anyelement` or `anyarray`, and functions that return `record` or `SETOF record` without OUT arguments, whose columns the query has to name. Call these in a console.
 
 **Run** opens a [console](/docs/features/console) on the routine's connection and database and runs the call there. The values are sent as bound parameters, never written into the statement:
 
@@ -74,4 +74,4 @@ Because the call runs in a console, the console's **Auto** and **Manual** modes,
 
 ## Read-only connections
 
-On a [read-only connection](/docs/features/console#read-only-connections), HooriDB creates, changes, and drops no routines: **Edit**, **New function…**, **New procedure…**, and **Drop…** are not offered, and nothing is sent. **Run…** works, and the call runs in a read-only session, so the server refuses what the routine writes as far as its read-only transactions cover it.
+On a [read-only connection](/docs/features/console#read-only-connections), you cannot edit, create, or drop routines. **Run…** works for supported routines, and the call runs in a read-only session, so the server refuses what the routine writes as far as its read-only transactions cover it.

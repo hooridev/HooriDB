@@ -963,7 +963,8 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     app.state().theme = theme;
     Script.run(
         type(COUNT + ";") + RUN + tearOff("shop-prod: shop") + in("main")
-            + menu("shop-prod", "Edit…") + "press role=button label=\"Disconnect\"\nframe\n"
+            + menu("shop-prod", "Profile", "Edit…")
+            + "press role=button label=\"Disconnect\"\nframe\n"
             + OPENED + SETTLE + in("shop-prod: shop") + "press #sql\n" + RUN,
         app,
         out);
@@ -1175,7 +1176,8 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
     app.state().theme = theme;
-    Script.run(CatalogTreeTest.START + menu("shop-prod", "Edit…") + OPENED + SETTLE, app, out);
+    Script.run(
+        CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE, app, out);
     c.secrets.gate = new CountDownLatch(1);
     Script.run(
         "press role=textbox label=\"User\"\ntype \"2\"\n"
@@ -1221,7 +1223,10 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     c.ready(keyring, SHOP);
     keyring.state().theme = theme;
     var late = new CountDownLatch(1);
-    Script.run(CatalogTreeTest.START + menu("shop-prod", "Edit…") + OPENED + SETTLE, keyring, out);
+    Script.run(
+        CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE,
+        keyring,
+        out);
     c.secrets.late = late;
     Script.run(
         "press role=textbox label=\"User\"\ntype \"2\"\n"

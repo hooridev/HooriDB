@@ -65,7 +65,7 @@ class FileRunDialogTest {
     var app = c.app(profile);
     c.ready(app, profile);
     var name = profile.name();
-    c.run(app, START + open(name) + SETTLE + menu(name, CatalogTree.FILE_RUN));
+    c.run(app, START + open(name) + SETTLE + menu(name, "Server tools", CatalogTree.FILE_RUN));
     c.run(
         app,
         "dialog \"" + file.toString().replace("\\", "\\\\") + "\"\n"
@@ -412,7 +412,12 @@ class FileRunDialogTest {
     var stock = INVENTORY.withName("stock");
     var app = c.app(SHOP, stock);
     c.ready(app, SHOP, stock);
-    c.run(app, START + open("shop-prod") + SETTLE + menu("shop-prod", CatalogTree.FILE_RUN));
+    c.run(
+        app,
+        START
+            + open("shop-prod")
+            + SETTLE
+            + menu("shop-prod", "Server tools", CatalogTree.FILE_RUN));
     c.run(app, "press #connection\n" + OPENS + "snap connections\n");
     var connections = c.tree("connections");
     // Every connection of SQL, the chosen one first, and one not connected marked so.

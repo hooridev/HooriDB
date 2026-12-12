@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
+import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -113,7 +114,7 @@ class TableFilesTest {
 
   private App<State> exporting(String row) throws Exception {
     var app = t.shop();
-    c.run(app, menu(row, CatalogTree.EXPORT) + SETTLE + "snap opened\n");
+    c.run(app, menu(row, "Data", CatalogTree.EXPORT) + SETTLE + "snap opened\n");
     return app;
   }
 
@@ -228,7 +229,7 @@ class TableFilesTest {
   private App<State> importing(App<State> app, Path file, String steps) throws Exception {
     c.run(
         app,
-        menu("customers", CatalogTree.IMPORT) + SETTLE + "dialog " + quoted(file) + "\n"
+        menu("customers", "Data", CatalogTree.IMPORT) + SETTLE + "dialog " + quoted(file) + "\n"
             + press("choose-file") + SETTLE + steps + "snap ready\n");
     return app;
   }
@@ -432,11 +433,33 @@ class TableFilesTest {
         app,
         CatalogTreeTest.START + CatalogTreeTest.open("shop-prod") + SETTLE
             + CatalogTreeTest.open("shop") + SETTLE + CatalogTreeTest.open("public") + SETTLE
-            + menu("customers", CatalogTree.IMPORT) + SETTLE + "snap refused\n");
+            + menu("customers", "Data", CatalogTree.IMPORT) + SETTLE + "snap refused\n");
     var refused = c.tree("refused");
     assertTrue(line(refused, "#read-only").contains("The connection is read-only"), refused);
     assertFalse(refused.contains("#import "), refused);
     assertFalse(servers.calls.stream().anyMatch(call -> call.startsWith("import ")));
+  }
+
+  @Test
+  void theKeyboardOpensDataForTheSelectedTableEvenWithAnotherTabActive() throws Exception {
+    var app = t.shop();
+    c.run(app, TableTabTest.table("orders") + SETTLE + """
+        press role=treeitem label="customers"
+        frame
+        key F10 shift
+        frame
+        key Home
+        key ArrowDown
+        key ArrowDown
+        frame
+        key ArrowRight
+        frame
+        key Enter
+        frame
+        """ + SETTLE);
+    var export = app.state().dialogs.dataExport;
+    assertEquals(List.of("customers"), export.checked.stream().map(Table::name).toList());
+    c.run(app, press("export-close") + SHOWN);
   }
 
   @Test

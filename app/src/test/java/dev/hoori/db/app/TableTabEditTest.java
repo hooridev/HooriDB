@@ -208,7 +208,7 @@ class TableTabEditTest {
   void aHiddenColumnLeavesEditsAndRevertsOnTheColumnsShown() throws Exception {
     var app = openCustomers();
     // With id hidden, name shows first.
-    c.run(app, TableTabTest.header(0, "Hide column") + """
+    c.run(app, TableTabTest.header(0, "Column layout", "Hide column") + """
         press #cell-0-0
         type "Alicia"
         key Enter
@@ -860,8 +860,8 @@ class TableTabEditTest {
     // 3. Edit connection asks; Cancel keeps dialog closed.
     c.run(
         app,
-        menu("shop-prod", "Edit…") + "press role=button label=\"Disconnect\"\nframe\n" + OPENED
-            + "snap edit-asked\n");
+        menu("shop-prod", "Profile", "Edit…") + "press role=button label=\"Disconnect\"\nframe\n"
+            + OPENED + "snap edit-asked\n");
     assertTrue(c.tree("edit-asked").contains("Discard 1 change?"), c.tree("edit-asked"));
     c.run(app, "press #answer-cancel\nframe\n" + OPENED);
     assertEquals(null, app.state().dialogs.dialog);

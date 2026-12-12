@@ -156,42 +156,30 @@ final class ForeignKeys {
   }
 
   /**
-   * Context menu items for a table tab's grid: outgoing and incoming foreign key navigation for
-   * the cell or row the menu opened on, followed by Refresh. On a row number ({@code col == -1})
-   * offers all outgoing keys of the table and all incoming keys for the row; without a row
-   * ({@code gridRow < 0}) offers Refresh alone. Reads missing keys on the lane only while the menu
-   * is open.
+   * Navigation for the pressed cell or row. A row number offers every outgoing key.
+   * The grid asks only while the menu is open, so missing keys are read on demand.
    */
-  static List<Menu.Item> gridMenu(
-      State s, TableTab tab, boolean ofDocuments, int gridRow, int col) {
-    if (ofDocuments) {
-      return tab.menu.isOpen()
-          ? tab.documentMenu(s, tab.documentAt(gridRow))
-          : List.of(Menu.item("Refresh", () -> tab.refresh(s)).icon(Symbol.ARROW_CLOCKWISE));
-    }
-    var refresh = Menu.item("Refresh", () -> tab.refresh(s)).icon(Symbol.ARROW_CLOCKWISE);
-    var profile = s.profile(tab.id);
-    if (!tab.menu.isOpen()
-        || profile == null
+  static List<Menu.Item> gridMenu(State s, TableTab tab, int gridRow, int col) {
+    if (s.profile(tab.id) == null
         || tab.table.kind() != Table.Kind.TABLE
         || !inGrid(tab, gridRow, col)) {
-      return List.of(refresh);
+      return List.of();
     }
     var keys = s.catalog.foreignKeys(tab.id, tab.table);
     if (keys == null) {
       if (s.catalog.connected(tab.id)) {
         tab.readForeignKeys(s);
       }
-      return List.of(refresh);
+      return List.of();
     }
     var outgoing = col < 0
         ? outgoing(tab.table, keys)
         : outgoing(tab.table, tab.columns.get(col).name(), keys);
     var incoming = incoming(tab.table, keys);
     if (outgoing.isEmpty() && incoming.isEmpty()) {
-      return List.of(refresh);
+      return List.of();
     }
-    return navigation(s, tab, gridRow, col, outgoing, incoming, refresh);
+    return navigation(s, tab, gridRow, col, outgoing, incoming);
   }
 
   private static List<Menu.Item> navigation(
@@ -200,8 +188,7 @@ final class ForeignKeys {
       int gridRow,
       int col,
       List<ForeignKey> outgoing,
-      List<ForeignKey> incoming,
-      Menu.Item refresh) {
+      List<ForeignKey> incoming) {
     var items = new ArrayList<Menu.Item>();
     if (outgoing.size() == 1) {
       var fk = outgoing.getFirst();
@@ -227,8 +214,6 @@ final class ForeignKeys {
           .toList();
       items.add(Menu.submenu("Referenced by", children).icon(Symbol.ARROW_LEFT));
     }
-    items.add(Menu.separator());
-    items.add(refresh);
     return items;
   }
 

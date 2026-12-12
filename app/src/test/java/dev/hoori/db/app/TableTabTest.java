@@ -784,9 +784,9 @@ class TableTabTest {
   }
 
   /** Chooses an item of the context menu of the header cell of the grid's column shown at. */
-  static String header(int shown, String item) {
-    return "press #column-" + shown + " right\nframe\nadvance 1\nframe\npress label=\"" + item
-        + "\"\nframe\nadvance 1\nframe\n";
+  static String header(int shown, String... path) {
+    return "press #column-" + shown + " right\nframe\nadvance 1\nframe\n"
+        + CatalogTreeTest.menuPath(path);
   }
 
   @Test
@@ -850,7 +850,8 @@ class TableTabTest {
         frame
         advance 1
         frame
-        """ + header(1, "Hide column") + header(0, "Freeze up to here") + "advance 3\nframe\n"
+        """ + header(1, "Column layout", "Hide column")
+            + header(0, "Column layout", "Freeze up to here") + "advance 3\nframe\n"
             + SETTLE);
     var widths = tab(app).widths.clone();
     assertTrue(widths[0] != fitted);
@@ -877,8 +878,8 @@ class TableTabTest {
     // Fit while wide, then narrow the tab so the remaining columns scroll sideways.
     c.run(
         app,
-        table("orders") + SETTLE + header(1, "Hide column") + header(0, "Freeze up to here")
-            + "size 640 760\nframe\n" + SETTLE);
+        table("orders") + SETTLE + header(1, "Column layout", "Hide column")
+            + header(0, "Column layout", "Freeze up to here") + "size 640 760\nframe\n" + SETTLE);
     var tab = tab(app);
     assertTrue(tab.layout.isHidden(1), "customer_id");
     assertEquals(1, tab.layout.frozen());
@@ -897,6 +898,10 @@ class TableTabTest {
     // Also in the frame that hides a column before it, built before the grid moves the selection.
     c.run(app, """
         press #column-0 right
+        frame
+        advance 1
+        frame
+        press role=menuitem label="Column layout"
         frame
         advance 1
         frame
@@ -1217,7 +1222,7 @@ class TableTabTest {
   void anEditThatReachesAnotherServerClosesTheTabsAfterSayingSo() throws Exception {
     var app = shop();
     var s = app.state();
-    c.run(app, table("orders") + SETTLE + menu("shop-prod", "Edit…") + "snap asked\n");
+    c.run(app, table("orders") + SETTLE + menu("shop-prod", "Profile", "Edit…") + "snap asked\n");
     assertTrue(
         c.tree("asked").contains("If its server or database changes, the tabs of its tables"),
         c.tree("asked"));

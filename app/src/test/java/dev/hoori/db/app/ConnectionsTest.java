@@ -1,5 +1,6 @@
 package dev.hoori.db.app;
 
+import static dev.hoori.db.app.CatalogTreeTest.menu;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -752,18 +753,7 @@ class ConnectionsTest {
     var shop = shop();
     store(shop);
     secrets.stored.put(shop.id(), PASSWORD);
-    run(app(), """
-        snap start
-        press role=treeitem label="shop-prod" right
-        frame
-        advance 1
-        frame
-        press role=menuitem label="Edit…"
-        frame
-        advance 1
-        frame
-        await
-        frame
+    run(app(), "snap start\n" + EDIT_SHOP + """
         snap edit
         """ + SECURITY_TAB + """
         snap edit-tls
@@ -795,20 +785,7 @@ class ConnectionsTest {
     assertEquals(PASSWORD, secrets.stored.get(shop.id()), "an empty field keeps the password");
   }
 
-  static final String TWO_DUPLICATES = """
-      press role=treeitem label="shop-prod" right
-      frame
-      advance 1
-      frame
-      press role=menuitem label="Duplicate"
-      frame
-      press role=treeitem label="shop-prod" right
-      frame
-      advance 1
-      frame
-      press role=menuitem label="Duplicate"
-      frame
-      """;
+  static final String TWO_DUPLICATES = menu("shop-prod", "Profile", "Duplicate").repeat(2);
 
   /** The second change comes while the first one's save still runs. */
   @Test
@@ -840,15 +817,7 @@ class ConnectionsTest {
     var config = new WorkspaceStore(dir.resolve("config"));
     config.save(new Workspace(List.of(shop, outer, empty)));
     App<State> app = app();
-    run(app, """
-        snap start
-        press role=treeitem label="crm" right
-        frame
-        advance 1
-        frame
-        press role=menuitem label="Duplicate"
-        frame
-        """ + SETTLE);
+    run(app, "snap start\n" + menu("crm", "Profile", "Duplicate") + SETTLE);
     assertEquals(
         List.of("shop-prod", "outer", "inner", "crm", "reports", "analytics", "empty"),
         roots(tree("start")));
@@ -892,13 +861,7 @@ class ConnectionsTest {
     var shop = shop().withColor(Color.RED);
     store(shop);
     secrets.stored.put(shop.id(), PASSWORD);
-    run(app(), """
-        press role=treeitem label="shop-prod" right
-        frame
-        advance 1
-        frame
-        press role=menuitem label="Duplicate"
-        frame
+    run(app(), menu("shop-prod", "Profile", "Duplicate") + """
         await
         frame
         snap duplicated
@@ -1100,18 +1063,7 @@ class ConnectionsTest {
       frame
       """;
 
-  static final String EDIT_SHOP = """
-      press role=treeitem label="shop-prod" right
-      frame
-      advance 1
-      frame
-      press role=menuitem label="Edit…"
-      frame
-      advance 1
-      frame
-      await
-      frame
-      """;
+  static final String EDIT_SHOP = menu("shop-prod", "Profile", "Edit…") + "await\nframe\n";
 
   static final String SETTLE = """
       await
@@ -1485,13 +1437,7 @@ class ConnectionsTest {
         frame
         advance 1
         frame
-        press role=treeitem label="shop-prod" right
-        frame
-        advance 1
-        frame
-        press role=menuitem label="Duplicate"
-        frame
-        """ + SETTLE);
+        """ + menu("shop-prod", "Profile", "Duplicate") + SETTLE);
     String created = tree("created");
     assertFalse(
         line(created, "role=switch label=\"Read-only\"").contains("checked=false"), created);

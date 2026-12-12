@@ -464,7 +464,8 @@ class StatementLogTest {
     c.ready(app, SHOP);
     c.run(
         app,
-        START + open("shop-prod") + SETTLE + menu("shop-prod", "Server monitor") + SETTLE
+        START + open("shop-prod") + SETTLE + menu("shop-prod", "Server tools", "Server monitor")
+            + SETTLE
             + "press role=radio label=\"Variables\"\n" + MonitorTabTest.SHOWN + SETTLE
             + "press role=radio label=\"Status\"\n" + MonitorTabTest.SHOWN + SETTLE
             + "press role=radio label=\"Locks\"\n" + MonitorTabTest.SHOWN + SETTLE

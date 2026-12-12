@@ -490,21 +490,21 @@ class FindTabTest {
   void theTabsThatKnowADatabaseFindInIt() throws Exception {
     var app = both();
     var main = app.state().tabs.main();
-    c.run(app, menu("shop-prod", "Server monitor") + SETTLE + INVENTORY_ROW);
+    c.run(app, menu("shop-prod", "Server tools", "Server monitor") + SETTLE + INVENTORY_ROW);
     assertTrue(main.active().activeTab() instanceof MonitorTab);
     assertEquals(new State.FindScope(SHOP.id(), new Database("shop", false)), scope(app));
     c.run(app, menu("order_totals", "Definition") + SETTLE + INVENTORY_ROW);
     assertTrue(main.active().activeTab() instanceof ViewTab);
     assertEquals(new State.FindScope(SHOP.id(), PUBLIC), scope(app));
-    c.run(app, menu("customers", SyncTab.COMPARE_DATA) + SETTLE + INVENTORY_ROW);
+    c.run(app, menu("customers", "Data", SyncTab.COMPARE_DATA) + SETTLE + INVENTORY_ROW);
     assertTrue(main.active().activeTab() instanceof SyncTab);
     assertEquals(new State.FindScope(SHOP.id(), PUBLIC), scope(app));
-    c.run(app, menu("shop", "Copy tables…") + SETTLE + INVENTORY_ROW);
+    c.run(app, menu("shop", "Data", "Copy tables…") + SETTLE + INVENTORY_ROW);
     var copy = (TransferTab) main.active().activeTab();
     // The source's database, and the schema it took.
     var schema = new Schema(new Database("shop", false), copy.source.schema, false);
     assertEquals(new State.FindScope(SHOP.id(), schema), scope(app));
-    c.run(app, menu("public", TypesTabTest.TYPES) + SETTLE + INVENTORY_ROW);
+    c.run(app, menu("public", "Structure", TypesTabTest.TYPES) + SETTLE + INVENTORY_ROW);
     assertTrue(main.active().activeTab() instanceof TypesTab);
     assertEquals(new State.FindScope(SHOP.id(), PUBLIC), scope(app));
     // A connection that is not connected has none.

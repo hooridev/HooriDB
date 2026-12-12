@@ -2132,60 +2132,14 @@ final class CatalogTree {
                 .icon(Symbol.DELETE)
                 .danger());
       }
-      case Node.Connection n -> {
-        var p = s.profile(n.id());
-        yield List.of(
-            Menu.item("New console", () -> s.openConsole(n.id())).icon(Symbol.CODE),
-            Menu.item(
-                    "Server monitor",
-                    s.canMonitor(n.id())
-                        ? () -> s.openMonitor(n.id(), s.tabs.main().active())
-                        : null)
-                .icon(Symbol.SERVER),
-            copyTables(s, n.id(), null),
-            Menu.item(FILE_RUN, s.canRunFile(n.id()) ? () -> s.openFileRun(n.id(), "") : null)
-                .icon(Symbol.DOCUMENT),
-            Menu.separator(),
-            Menu.item("Disconnect", active(n.id()) ? () -> disconnect(s, n.id()) : null)
-                .icon(Symbol.PLUG_DISCONNECTED),
-            refresh,
-            copy,
-            Menu.separator(),
-            Menu.item("Edit…", () -> change(s, p, Then.EDIT)).icon(Symbol.EDIT),
-            Menu.submenu("Color", colors(s, p)),
-            Menu.item("Duplicate", () -> s.duplicate(p)).icon(Symbol.COPY),
-            moveTo(s, n),
-            Menu.separator(),
-            Menu.item(DELETE, () -> change(s, p, Then.DELETE))
-                .icon(Symbol.DELETE)
-                .danger());
-      }
+      case Node.Connection n -> connectionItems(s, n, refresh, copy);
       case Node.Problem n ->
         List.of(Menu.item(TRY_AGAIN, () -> retry(s, n.of())).icon(Symbol.ARROW_CLOCKWISE));
       case Node.OfTable n -> tableItems(s, n, connected, refresh, copy);
       case Node.OfDatabase(var id, var database) ->
-        exportable(
-            s,
-            id,
-            database,
-            connected,
-            find(s, id, database),
-            Menu.item(FILE_RUN, s.canRunFile(id) ? () -> s.openFileRun(id, database.name()) : null)
-                .icon(Symbol.DOCUMENT),
-            files(s, id) && !schemas(id) ? exportItem(s, connected, id, database, null) : null,
-            refresh,
-            copy);
+        containerItems(s, id, database, connected, refresh, copy);
       case Node.OfSchema(var id, var schema) ->
-        exportable(
-            s,
-            id,
-            schema,
-            connected,
-            find(s, id, schema),
-            null,
-            files(s, id) ? exportItem(s, connected, id, schema, null) : null,
-            refresh,
-            copy);
+        containerItems(s, id, schema, connected, refresh, copy);
       case Node.ForeignKeys(var id, var table) ->
         List.of(Menu.item(
                 "Refresh", connected ? () -> refresh(s, new Node.OfTable(id, table)) : null)
@@ -2226,121 +2180,164 @@ final class CatalogTree {
                 "Refresh",
                 connected ? () -> refresh(s, new Node.OfRoutines(id, routine.container())) : null)
             .icon(Symbol.ARROW_CLOCKWISE);
-        yield List.of(
-            Menu.item("Open", () -> s.openRoutine(id, routine)).icon(Symbol.CODE),
-            Menu.item("Run…", called && connected ? () -> s.runRoutine(id, routine) : null)
-                .icon(Symbol.PLAY),
-            Menu.separator(),
+        var items = new ArrayList<Menu.Item>();
+        items.add(Menu.item("Open", () -> s.openRoutine(id, routine)).icon(Symbol.CODE));
+        if (called) {
+          items.add(Menu.item("Run…", connected ? () -> s.runRoutine(id, routine) : null)
+              .icon(Symbol.PLAY));
+        }
+        items.add(Menu.separator());
+        items.add(again);
+        items.add(copy);
+        items.add(Menu.separator());
+        items.add(
             Menu.item("Drop…", changesRoutines(s, id) ? () -> s.dropRoutine(id, routine) : null)
                 .icon(Symbol.DELETE)
-                .danger(),
-            Menu.separator(),
-            again,
-            copy);
+                .danger());
+        yield items;
       }
       default -> List.of(refresh, copy);
     };
   }
 
-  /**
-   * The menu of a table or view: Open its rows and Compare data, and where its server speaks SQL,
-   * of a view its definition, its drop and a materialized view's refresh, which its tab asks about,
-   * and Export data… and Import data…; a read-only connection's change nothing.
-   */
-  private static List<Menu.Item> tableItems(
-      State s, Node.OfTable n, boolean connected, Menu.Item refresh, Menu.Item copy) {
-    var table = n.table();
-    var open = Menu.item("Open", () -> s.openTable(n.id(), table)).icon(Symbol.TABLE);
-    var compare = Menu.item(
-            SyncTab.COMPARE_DATA,
-            SyncTab.comparable(s, n.id(), table)
-                ? () -> s.openSync(n.id(), table, s.tabs.main().active())
-                : null)
-        .icon(Symbol.ARROW_SYNC);
-    var profile = s.profile(n.id());
+  /** Shared by the tree and the active connection's menu in the title bar. */
+  private List<Menu.Item> connectionItems(
+      State s, Node.Connection node, Menu.Item refresh, Menu.Item copy) {
+    var id = node.id();
+    var profile = s.profile(id);
     if (profile == null) {
-      return List.of(open, compare, refresh, copy);
+      return List.of();
     }
-    if (!files(s, n.id())) {
-      // A collection: its types from a sample of its documents.
-      return List.of(
-          open,
-          compare,
-          refresh,
-          copy,
-          Menu.separator(),
-          typesItem(s, connected, n.id(), table.container(), Optional.of(table)));
+    var provider = profile.provider();
+    var tools = new ArrayList<Menu.Item>();
+    if (s.canMonitor(id)) {
+      tools.add(
+          Menu.item("Server monitor", () -> s.openMonitor(id, s.tabs.main().active()))
+              .icon(Symbol.SERVER));
+    }
+    if (!provider.keepsDocuments()) {
+      tools.add(runFile(s, id, ""));
+    }
+    if (provider.sqlServer()) {
+      tools.add(copyTables(s, id, null));
     }
     var items = new ArrayList<Menu.Item>();
-    items.add(open);
-    if (table.kind() == Table.Kind.TABLE) {
-      items.add(Menu.item(
-              "Edit table…",
-              connected && !profile.readOnly() ? () -> s.dialogs.editTable(s, n.id(), table) : null)
-          .icon(Symbol.EDIT));
-    }
-    items.add(compare);
-    if (table.kind().view() && profile.provider().sqlServer()) {
-      viewItems(s, n, connected && !profile.readOnly(), connected, items);
-    }
-    items.add(refresh);
-    items.add(copy);
+    items.add(Menu.item("New console", () -> s.openConsole(id)).icon(Symbol.CODE));
+    items.add(group("Server tools", Symbol.SERVER, tools));
     items.add(Menu.separator());
-    items.add(exportItem(s, connected, n.id(), table.container(), table));
-    items.add(typesItem(s, connected, n.id(), table.container(), Optional.of(table)));
-    if (table.kind() == Table.Kind.TABLE) {
-      items.add(Menu.item(
-              DiagramTab.TITLE,
-              connected ? () -> DiagramTab.open(s, n.id(), table, s.tabs.main().active()) : null)
-          .icon(Symbol.SHAPES));
-      nullabilityItem(s, n.id(), table.container(), Optional.of(table), connected, items);
+    if (active(id)) {
+      items.add(refresh);
+      items.add(Menu.item("Disconnect", () -> disconnect(s, id)).icon(Symbol.PLUG_DISCONNECTED));
+    } else {
+      items.add(Menu.item("Connect", () -> activate(s, node)).icon(Symbol.PLUG_CONNECTED));
     }
-    items.add(Menu.item(
-            IMPORT,
-            connected && table.kind() == Table.Kind.TABLE
-                ? () -> s.openImport(n.id(), table)
-                : null)
-        .icon(Symbol.ARROW_IMPORT));
+    items.add(Menu.separator());
+    items.add(Menu.submenu(
+            "Profile",
+            List.of(
+                Menu.item("Edit…", () -> change(s, profile, Then.EDIT)).icon(Symbol.EDIT),
+                Menu.item("Duplicate", () -> s.duplicate(profile)).icon(Symbol.COPY),
+                copy))
+        .icon(Symbol.SETTINGS));
+    items.add(Menu.submenu("Color", colors(s, profile)));
+    items.add(moveTo(s, node));
+    items.add(Menu.separator());
+    items.add(Menu.item(DELETE, () -> change(s, profile, Then.DELETE))
+        .icon(Symbol.DELETE)
+        .danger());
     return items;
   }
 
-  private static void nullabilityItem(
-      State s,
-      UUID id,
-      Container container,
-      Optional<Table> table,
-      boolean connected,
-      List<Menu.Item> items) {
-    if (s.profile(id).provider().sqlServer()) {
+  /** A provider with just one action in a group offers it directly. */
+  private static Menu.Item group(String label, Symbol icon, List<Menu.Item> actions) {
+    return actions.size() == 1
+        ? actions.getFirst()
+        : Menu.submenu(label, actions).icon(icon);
+  }
+
+  private static Menu.Item runFile(State s, UUID id, String database) {
+    return Menu.item(FILE_RUN, s.canRunFile(id) ? () -> s.openFileRun(id, database) : null)
+        .icon(Symbol.DOCUMENT);
+  }
+
+  private static List<Menu.Item> tableItems(
+      State s, Node.OfTable n, boolean connected, Menu.Item refresh, Menu.Item copy) {
+    var id = n.id();
+    var table = n.table();
+    var open = Menu.item("Open", () -> s.openTable(id, table)).icon(Symbol.TABLE);
+    var profile = s.profile(id);
+    if (profile == null) {
+      return List.of(open, refresh, copy);
+    }
+    var container = table.container();
+    var scope = Optional.of(table);
+    if (profile.provider().keepsDocuments()) {
+      return List.of(
+          open, typesItem(s, connected, id, container, scope), Menu.separator(), refresh, copy);
+    }
+    boolean changes = connected && !profile.readOnly();
+    boolean view = table.kind().view() && profile.provider().sqlServer();
+    var items = new ArrayList<Menu.Item>();
+    items.add(open);
+    if (table.kind() == Table.Kind.TABLE) {
+      items.add(Menu.item("Edit table…", changes ? () -> s.dialogs.editTable(s, id, table) : null)
+          .icon(Symbol.EDIT));
+      items.add(Menu.separator());
+      items.add(tableData(s, id, table, connected, profile.provider().sqlServer()));
+      items.add(structure(s, id, container, scope, connected));
+    } else {
+      if (view) {
+        addViewActions(items, s, id, table, connected, changes);
+      }
+      items.add(Menu.separator());
+      items.add(exportItem(s, connected, id, container, table));
+      items.add(typesItem(s, connected, id, container, scope));
+    }
+    items.add(Menu.separator());
+    items.add(refresh);
+    items.add(copy);
+    if (view) {
+      items.add(Menu.separator());
       items.add(Menu.item(
-              NullabilityTab.TITLE,
-              connected
-                  ? () ->
-                      NullabilityTab.open(s, id, container, table, s.tabs.main().active())
+              "Drop view…",
+              changes
+                  ? () -> s.openView(id, table, s.tabs.main().active(), ViewTab.Then.DROP)
                   : null)
-          .icon(Symbol.CHECKMARK_CIRCLE));
+          .icon(Symbol.DELETE)
+          .danger());
+    }
+    return items;
+  }
+
+  private static void addViewActions(
+      List<Menu.Item> items, State s, UUID id, Table table, boolean connected, boolean changes) {
+    items.add(
+        Menu.item("Definition", connected ? () -> s.openView(id, table) : null).icon(Symbol.CODE));
+    if (table.kind() == Table.Kind.MATERIALIZED) {
+      items.add(Menu.item(
+              "Refresh rows…",
+              changes
+                  ? () -> s.openView(id, table, s.tabs.main().active(), ViewTab.Then.REFRESH)
+                  : null)
+          .icon(Symbol.ARROW_SYNC));
     }
   }
 
-  // A view's items: its definition, a materialized view's refresh and its drop, between separators.
-  private static void viewItems(
-      State s, Node.OfTable n, boolean changes, boolean connected, List<Menu.Item> items) {
-    var view = n.table();
-    var main = s.tabs.main().active();
-    items.add(Menu.item("Definition", connected ? () -> s.openView(n.id(), view) : null)
-        .icon(Symbol.CODE));
-    items.add(Menu.separator());
-    if (view.kind() == Table.Kind.MATERIALIZED) {
-      items.add(Menu.item(
-              "Refresh rows…",
-              changes ? () -> s.openView(n.id(), view, main, ViewTab.Then.REFRESH) : null)
+  private static Menu.Item tableData(
+      State s, UUID id, Table table, boolean connected, boolean server) {
+    var data = new ArrayList<Menu.Item>();
+    data.add(exportItem(s, connected, id, table.container(), table));
+    data.add(Menu.item(IMPORT, connected ? () -> s.openImport(id, table) : null)
+        .icon(Symbol.ARROW_IMPORT));
+    if (server) {
+      data.add(Menu.item(
+              SyncTab.COMPARE_DATA,
+              SyncTab.comparable(s, id, table)
+                  ? () -> s.openSync(id, table, s.tabs.main().active())
+                  : null)
           .icon(Symbol.ARROW_SYNC));
     }
-    items.add(Menu.item(
-            "Drop view…", changes ? () -> s.openView(n.id(), view, main, ViewTab.Then.DROP) : null)
-        .icon(Symbol.DELETE)
-        .danger());
-    items.add(Menu.separator());
+    return Menu.submenu("Data", data).icon(Symbol.DATABASE);
   }
 
   /** What exports the data of tables, and imports a file into a table. */
@@ -2516,20 +2513,9 @@ final class CatalogTree {
     }
   }
 
-  /**
-   * The menu of a database or schema: Find…, and where its server speaks SQL Run SQL file and
-   * Export data…, where given, Export to SQL, Copy tables and New view; then the rest.
-   */
-  private static List<Menu.Item> exportable(
-      State s,
-      UUID id,
-      Container container,
-      boolean connected,
-      Menu.Item find,
-      Menu.Item run,
-      Menu.Item data,
-      Menu.Item refresh,
-      Menu.Item copy) {
+  private List<Menu.Item> containerItems(
+      State s, UUID id, Container container, boolean connected, Menu.Item refresh, Menu.Item copy) {
+    var find = find(s, id, container);
     var profile = s.profile(id);
     if (profile == null) {
       return List.of(find, refresh, copy);
@@ -2544,53 +2530,65 @@ final class CatalogTree {
     }
     var items = new ArrayList<Menu.Item>();
     items.add(find);
-    if (run != null) {
-      items.add(run);
+    if (container instanceof Database database) {
+      items.add(runFile(s, id, database.name()));
     }
-    if (profile.provider().sqlServer())
-      items.add(Menu.item(
-              "Export to SQL…",
-              connected && !s.dialogs.anyOpen() ? () -> s.openExport(id, container) : null)
-          .icon(Symbol.ARROW_EXPORT_LTR));
-    if (data != null) {
-      items.add(data);
-    }
-    if (profile.provider().sqlServer()) items.add(copyTables(s, id, container));
-    schemaItems(s, id, container, connected, items);
-    if (profile.provider().sqlServer())
+    boolean server = profile.provider().sqlServer();
+    if (server) {
       items.add(Menu.item(
               "New view…", connected && !profile.readOnly() ? () -> s.newView(id, container) : null)
           .icon(Symbol.EYE));
+    }
+    var data = new ArrayList<Menu.Item>();
+    boolean hasTables = container instanceof Schema || !schemas(id);
+    if (hasTables) {
+      data.add(exportItem(s, connected, id, container, null));
+    }
+    if (server) {
+      data.add(Menu.item(
+              "Export to SQL…",
+              connected && !s.dialogs.anyOpen() ? () -> s.openExport(id, container) : null)
+          .icon(Symbol.ARROW_EXPORT_LTR));
+      data.add(copyTables(s, id, container));
+    }
+    if (!data.isEmpty()) {
+      items.add(Menu.separator());
+      items.add(group("Data", Symbol.DATABASE, data));
+    }
+    if (hasTables) {
+      items.add(structure(s, id, container, Optional.empty(), connected));
+    }
     items.add(Menu.separator());
     items.add(refresh);
     items.add(copy);
-    return List.copyOf(items);
+    return items;
   }
 
-  private static void schemaItems(
-      State s, UUID id, Container container, boolean connected, List<Menu.Item> items) {
-    // Of a schema, or of a database where the server has no schemas.
-    if (container instanceof Schema || !s.catalog.schemas(id)) {
-      items.add(typesItem(s, connected, id, container, Optional.empty()));
+  /** Tools for one regular table, or for all tables in the container. */
+  private static Menu.Item structure(
+      State s, UUID id, Container container, Optional<Table> table, boolean connected) {
+    var items = new ArrayList<Menu.Item>();
+    var target = new DiagramTab.Target(id, container, table.orElse(null));
+    items.add(Menu.item(
+            DiagramTab.TITLE,
+            connected ? () -> DiagramTab.open(s, target, s.tabs.main().active()) : null)
+        .icon(Symbol.SHAPES));
+    if (s.profile(id).provider().sqlServer()) {
       items.add(Menu.item(
-              DiagramTab.TITLE,
-              connected ? () -> DiagramTab.open(s, id, container, s.tabs.main().active()) : null)
-          .icon(Symbol.SHAPES));
-      nullabilityItem(s, id, container, Optional.empty(), connected, items);
+              NullabilityTab.TITLE,
+              connected
+                  ? () ->
+                      NullabilityTab.open(s, id, container, table, s.tabs.main().active())
+                  : null)
+          .icon(Symbol.CHECKMARK_CIRCLE));
     }
+    items.add(typesItem(s, connected, id, container, table));
+    return Menu.submenu("Structure", items).icon(Symbol.SHAPES);
   }
 
-  /**
-   * Copy tables of the connection's database or schema, or of the connection where null: not of a
-   * server of documents, whose collections are not copied yet.
-   */
   private static Menu.Item copyTables(State s, UUID id, Container container) {
-    var profile = s.profile(id);
     return Menu.item(
-            "Copy tables…",
-            profile == null || !profile.provider().sqlServer()
-                ? null
-                : () -> s.openTransfer(id, container, s.tabs.main().active()))
+            "Copy tables…", () -> s.openTransfer(id, container, s.tabs.main().active()))
         .icon(Symbol.COPY);
   }
 

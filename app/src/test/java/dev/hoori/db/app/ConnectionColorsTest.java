@@ -83,7 +83,8 @@ class ConnectionColorsTest {
     var app = c.app(SHOP);
     c.run(
         app,
-        START + "snap none\n" + menu("shop-prod", "Edit…") + SETTLE + "snap closed\n" + COLOR
+        START + "snap none\n" + menu("shop-prod", "Profile", "Edit…") + SETTLE + "snap closed\n"
+            + COLOR
             + "snap open\n" + swatch("Red") + "snap red\n" + COLOR + """
         key ArrowRight
         frame
@@ -147,7 +148,7 @@ class ConnectionColorsTest {
     var app = c.app(SHOP.withColor(Color.RED));
     c.run(
         app,
-        START + menu("shop-prod", "Edit…") + SETTLE + COLOR + swatch("Blue") + """
+        START + menu("shop-prod", "Profile", "Edit…") + SETTLE + COLOR + swatch("Blue") + """
         key Escape
         frame
         advance 1
@@ -157,8 +158,9 @@ class ConnectionColorsTest {
         frame
         advance 1
         frame
-        """ + SETTLE
-            + "snap discarded\n" + menu("shop-prod", "Edit…") + SETTLE + COLOR
+        """
+            + SETTLE
+            + "snap discarded\n" + menu("shop-prod", "Profile", "Edit…") + SETTLE + COLOR
             + swatch("None") + "snap none\n" + """
         press role=button label="Save"
         frame

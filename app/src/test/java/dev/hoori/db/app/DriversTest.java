@@ -833,6 +833,10 @@ class DriversTest {
       frame
       advance 1
       frame
+      press role=menuitem label="Profile"
+      frame
+      advance 1
+      frame
       press role=menuitem label="Edit…"
       frame
       advance 1
@@ -1032,6 +1036,10 @@ class DriversTest {
   static String edit(String connection) {
     return """
         press role=treeitem label="%s" right
+        frame
+        advance 1
+        frame
+        press role=menuitem label="Profile"
         frame
         advance 1
         frame

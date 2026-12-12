@@ -75,6 +75,7 @@ final class State {
       .hueIndicator(true)
       .hideEmptyBar(true)
       .splits(true)
+      .compactMenus(true)
       .onAdd(this::addConsole)
       .tabMenu((_, tab) -> Frame.tabMenu(this, tab))
       .onCloseTab(this::closeTab)
