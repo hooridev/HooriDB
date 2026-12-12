@@ -184,14 +184,23 @@ final class AgentRig implements AutoCloseable {
   }
 
   @Override
-  public void close() throws IOException, InterruptedException {
+  public void close() throws IOException {
     servers.openAll();
     secrets.release();
-    app.state().agents.stop(app.state());
-    app.await(Duration.ofSeconds(10));
-    app.state().catalog.closeAll(app.state());
-    if (app.state().drivers != null) {
-      app.state().drivers.close();
+    shutdown(app);
+  }
+
+  static void shutdown(App<State> app) throws IOException {
+    var s = app.state();
+    try {
+      s.agents.stop(s);
+      app.await(Duration.ofSeconds(10));
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new IOException("Interrupted waiting for the agent server to stop", interrupted);
+    } finally {
+      s.catalog.closeAll(s);
+      if (s.drivers != null) s.drivers.close();
     }
   }
 
@@ -221,6 +230,11 @@ final class AgentRig implements AutoCloseable {
   }
 
   JsonNode awaitDone(String session, JsonNode initial) throws InterruptedException {
+    return awaitDone(app, session, initial);
+  }
+
+  static JsonNode awaitDone(App<State> app, String session, JsonNode initial)
+      throws InterruptedException {
     var s = app.state();
     var initStatus = initial.at(POINTER_STATUS);
     if (!initStatus.isString() || !"pending".equals(initStatus.stringValue())) {

@@ -51,15 +51,25 @@ final class AgentCalls {
   }
 
   static String executeArgs(String session, UUID connection, String database, String sql) {
+    return statement(session, connection, database, sql).toString();
+  }
+
+  private static ObjectNode statement(
+      String session, UUID connection, String database, String sql) {
     var obj = target(session, connection).put("statement", sql);
     if (database != null) {
       obj.put("database", database);
     }
-    return obj.toString();
+    return obj;
   }
 
   static String queryArgs(String session, UUID connection, String sql, Integer maxRows) {
-    var obj = target(session, connection).put("statement", sql);
+    return queryArgs(session, connection, null, sql, maxRows);
+  }
+
+  static String queryArgs(
+      String session, UUID connection, String database, String sql, Integer maxRows) {
+    var obj = statement(session, connection, database, sql);
     if (maxRows != null) {
       obj.put("max_rows", maxRows);
     }
