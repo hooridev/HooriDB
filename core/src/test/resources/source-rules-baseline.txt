@@ -1,10 +1,8 @@
 # Findings of SourceRules that the code held when the rules came; this list only shrinks.
-S1168 core/src/main/java/dev/hoori/db/core/connection/JsonFile.java#JsonFile.read
 S1168 core/src/main/java/dev/hoori/db/core/connection/Workspace.java#Workspace.path
 S1192 core/src/main/java/dev/hoori/db/core/dialect/MySqlFamily.java "No schemas"
 S1192 core/src/main/java/dev/hoori/db/core/dialect/PostgreSql.java "postgresql"
 S1192 core/src/main/java/dev/hoori/db/core/mcp/McpProtocol.java "Argument '"
-S1192 core/src/main/java/dev/hoori/db/core/mcp/TokenStore.java "The MCP token file "
 S1192 core/src/main/java/dev/hoori/db/core/types/CollectionSample.java " documents"
 S135 core/src/main/java/dev/hoori/db/core/routine/Routines.java#Routines.apply
 S135 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPassword

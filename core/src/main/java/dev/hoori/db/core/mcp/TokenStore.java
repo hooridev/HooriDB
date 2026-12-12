@@ -1,25 +1,18 @@
 package dev.hoori.db.core.mcp;
 
+import dev.hoori.db.core.PrivateFiles;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.FileAttribute;
-import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
-import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * The MCP server's 256-bit bearer token, kept in {@value #FILE_NAME} beside the workspace with
@@ -30,11 +23,10 @@ public final class TokenStore {
 
   public static final String FILE_NAME = "mcp-token";
 
+  private static final String TOKEN_FILE = "The MCP token file ";
   private static final int TOKEN_BYTES = 32; // 256 bits
   private static final int MIN_TOKEN_CHARS = 32;
   private static final int MAX_FILE_BYTES = 1024;
-  private static final Set<PosixFilePermission> OWNER_ONLY =
-      EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final HexFormat HEX = HexFormat.of();
 
@@ -107,20 +99,18 @@ public final class TokenStore {
 
   private void checkFile() throws IOException {
     if (Files.isSymbolicLink(file)) {
-      throw new IOException("The MCP token file " + file + " must not be a symbolic link.");
+      throw new IOException(TOKEN_FILE + file + " must not be a symbolic link.");
     }
     if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
       throw new IOException("The MCP token path " + file + " is not a regular file.");
     }
     if (folder.getFileSystem().supportedFileAttributeViews().contains("posix")) {
       var perms = Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS);
-      for (var perm : perms) {
-        if (!OWNER_ONLY.contains(perm)) {
-          throw new IOException("The MCP token file "
-              + file
-              + " is accessible to other users; restrict it to owner-only permissions or regenerate"
-              + " the token.");
-        }
+      if (!PrivateFiles.OWNER_ONLY.containsAll(perms)) {
+        throw new IOException(TOKEN_FILE
+            + file
+            + " is accessible to other users; restrict it to owner-only permissions or regenerate"
+            + " the token.");
       }
     }
   }
@@ -133,12 +123,12 @@ public final class TokenStore {
       return null;
     }
     if (size > MAX_FILE_BYTES) {
-      throw new IOException("The MCP token file " + file + " is unreadable; regenerate the token.");
+      throw new IOException(TOKEN_FILE + file + " is unreadable; regenerate the token.");
     }
     var raw = Files.readString(file, StandardCharsets.UTF_8).strip();
     if (!isValidToken(raw)) {
       throw new IOException(
-          "The MCP token file " + file + " does not hold a valid token; regenerate the token.");
+          TOKEN_FILE + file + " does not hold a valid token; regenerate the token.");
     }
     return raw;
   }
@@ -160,25 +150,6 @@ public final class TokenStore {
 
   private void writeAtomically(String token) throws IOException {
     Files.createDirectories(folder);
-    var temporary = Files.createTempFile(folder, FILE_NAME + ".", ".tmp", ownerOnly(folder));
-    try {
-      try (var channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
-        var data = ByteBuffer.wrap((token + "\n").getBytes(StandardCharsets.UTF_8));
-        while (data.hasRemaining()) {
-          channel.write(data);
-        }
-        channel.force(true);
-      }
-      Files.move(
-          temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-    } finally {
-      Files.deleteIfExists(temporary);
-    }
-  }
-
-  private static FileAttribute<?>[] ownerOnly(Path folder) {
-    return folder.getFileSystem().supportedFileAttributeViews().contains("posix")
-        ? new FileAttribute<?>[] {PosixFilePermissions.asFileAttribute(OWNER_ONLY)}
-        : new FileAttribute<?>[0];
+    PrivateFiles.write(file, ByteBuffer.wrap((token + "\n").getBytes(StandardCharsets.UTF_8)));
   }
 }

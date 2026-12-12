@@ -1,5 +1,6 @@
 package dev.hoori.db.core.connection;
 
+import dev.hoori.db.core.PrivateFiles;
 import dev.hoori.db.core.log.Logged;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -11,12 +12,10 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
 
 /**
  * The statement log, of every connection, in {@value #FILE} in a folder beside the profiles: what
@@ -90,8 +89,11 @@ public final class StatementLogStore {
   // A partial last line needs a separator. Account for it before deciding whether to rotate.
   private Space spaceFor(int length) throws IOException {
     var path = logFile.file;
-    ownerOnly(path);
-    long size = Files.exists(path) ? Files.size(path) : 0;
+    long size = 0;
+    if (Files.exists(path)) {
+      PrivateFiles.restrict(path);
+      size = Files.size(path);
+    }
     boolean cut = size > 0 && cutShort(path);
     long available = LIMIT - size - (cut ? 1 : 0);
     if (size > 0 && length > available) {
@@ -122,28 +124,12 @@ public final class StatementLogStore {
   /** What an entry's text becomes where it alone would take a file past the limit. */
   public static final String TOO_LONG = "/* Not kept: longer than the statement log keeps. */";
 
-  // Makes the file, where it is there, its owner's alone: the permissions of a new one are given as
-  // it is made, and one restored from elsewhere may be wider.
-  private void ownerOnly(Path path) throws IOException {
-    if (Files.exists(path)
-        && folder.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-      Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"));
-    }
-  }
-
-  // Appends the bytes to the file, owner-only, after a line break where a line was cut short.
-  private void write(Path path, byte[] bytes, boolean cut) throws IOException {
-    try (var channel = FileChannel.open(
-        path,
-        Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND),
-        JsonFile.ownerOnly(folder))) {
-      if (cut) {
-        channel.write(ByteBuffer.wrap(new byte[] {'\n'}));
-      }
-      var buffer = ByteBuffer.wrap(bytes);
-      while (buffer.hasRemaining()) {
-        channel.write(buffer);
-      }
+  private static void write(Path path, byte[] bytes, boolean cut) throws IOException {
+    var block = ByteBuffer.wrap(bytes);
+    if (cut) {
+      PrivateFiles.append(path, ByteBuffer.wrap(new byte[] {'\n'}), block);
+    } else {
+      PrivateFiles.append(path, block);
     }
   }
 
@@ -226,9 +212,10 @@ public final class StatementLogStore {
    */
   public synchronized boolean enabled() throws IOException {
     try {
-      var on = settingsFile.load(
-          bytes -> settingsFile.bool(settingsFile.root(bytes, VERSION), "the file", "enabled"));
-      return on == null || on;
+      return settingsFile
+          .load(
+              bytes -> settingsFile.bool(settingsFile.root(bytes, VERSION), "the file", "enabled"))
+          .orElse(true);
     } catch (WorkspaceStore.UnreadableException _) {
       return true;
     }
