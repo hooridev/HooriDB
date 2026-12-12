@@ -1,12 +1,12 @@
 package dev.hoori.db.core.execution;
 
+import static dev.hoori.db.core.TestServer.open;
 import static dev.hoori.db.core.execution.ExecutionServerTest.awaitRunning;
 import static dev.hoori.db.core.execution.ExecutionServerTest.execute;
 import static dev.hoori.db.core.execution.ExecutionServerTest.failure;
 import static dev.hoori.db.core.execution.ExecutionServerTest.interrupted;
 import static dev.hoori.db.core.execution.ExecutionServerTest.million;
 import static dev.hoori.db.core.execution.ExecutionServerTest.only;
-import static dev.hoori.db.core.execution.ExecutionServerTest.open;
 import static dev.hoori.db.core.execution.ExecutionServerTest.rows;
 import static dev.hoori.db.core.execution.ExecutionServerTest.run;
 import static dev.hoori.db.core.execution.ExecutionServerTest.selectLong;
@@ -15,11 +15,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.hoori.db.core.Await;
 import dev.hoori.db.core.connection.Provider;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -327,11 +329,17 @@ class AbandonedServerTest {
   @Test
   void aSessionTheServerEndedHasNoKnownTransaction() throws Exception {
     var provider = Provider.POSTGRESQL;
-    try (var connection = open(provider)) {
+    try (var connection = open(provider);
+        var observer = open(provider)) {
+      var pid = selectLong(connection, "SELECT pg_backend_pid()");
       execute(connection, "SET idle_in_transaction_session_timeout = 100");
       connection.setAutoCommit(false);
       run(connection, provider, "SELECT 1");
-      Thread.sleep(400);
+      Await.until(
+          Duration.ofSeconds(10),
+          "the idle transaction to time out",
+          () -> selectLong(observer, "SELECT count(*) FROM pg_stat_activity WHERE pid = " + pid),
+          count -> count == 0);
       var portion = new Execution(connection, provider, "SELECT 1").next(1);
       assertEquals(Failure.Kind.CONNECTION_LOST, failure(portion.results()).kind());
       assertEquals(Transaction.UNKNOWN, portion.transaction());
@@ -395,11 +403,18 @@ class AbandonedServerTest {
   @Test
   void aStreamTheServerGaveUpIsALostConnection() throws Exception {
     var provider = Provider.MYSQL;
-    try (var connection = open(provider)) {
+    try (var connection = open(provider);
+        var observer = open(provider)) {
+      var id = selectLong(connection, "SELECT CONNECTION_ID()");
       execute(connection, "SET SESSION net_write_timeout = 1");
       var execution = new Execution(connection, provider, million(provider));
       assertTrue(execution.next(1).more());
-      Thread.sleep(2500);
+      Await.until(
+          Duration.ofSeconds(10),
+          "MySQL to abandon the stream",
+          () -> selectLong(
+              observer, "SELECT count(*) FROM information_schema.processlist WHERE id = " + id),
+          count -> count == 0);
       Portion portion;
       do {
         portion = execution.next(100_000);

@@ -13,8 +13,10 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -38,39 +40,39 @@ class QueryTest {
   /** A socket of the made-up driver, and what it is to answer. */
   private static final class Socket {
 
-    private final CountDownLatch closed = new CountDownLatch(1);
-    private final CountDownLatch answer = new CountDownLatch(1);
+    private final CompletableFuture<Void> ready = new CompletableFuture<>();
+    private volatile boolean closed;
 
-    // Waits as a read of a socket does, until there is an answer or the socket is closed.
+    // An interrupted socket read closes a virtual thread's socket. A platform read waits on.
     void read() throws SQLException {
       if (Thread.currentThread().isVirtual()) {
         try {
-          while (closed.getCount() > 0 && !answer.await(10, TimeUnit.MILLISECONDS)) {
-            // Waits on, until there is an answer or the socket is closed.
-          }
+          ready.get();
         } catch (InterruptedException _) {
           close();
+          Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException e) {
+          throw new AssertionError(e);
         }
       } else {
-        while (closed.getCount() > 0 && answer.getCount() > 0) {
-          Thread.onSpinWait();
-        }
+        ready.join();
       }
-      if (closed.getCount() == 0) {
+      if (closed) {
         throw new SQLException("Socket closed", "08006");
       }
     }
 
     void answer() {
-      answer.countDown();
+      ready.complete(null);
     }
 
     void close() {
-      closed.countDown();
+      closed = true;
+      answer();
     }
 
     boolean isClosed() {
-      return closed.getCount() == 0;
+      return closed;
     }
   }
 
@@ -206,11 +208,18 @@ class QueryTest {
   private static class Late extends Driver {
     @Override
     void cancel() throws SQLException {
-      new Thread(() -> {
-            sleep(100);
-            socket.answer();
-          })
-          .start();
+      // The server does not report the cancellation.
+    }
+
+    @Override
+    Object execute() throws SQLException {
+      try {
+        assertTrue(cancellerEnded.await(GIVING_UP.toMillis(), TimeUnit.MILLISECONDS));
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new SQLException(e);
+      }
+      return null;
     }
   }
 
@@ -285,10 +294,11 @@ class QueryTest {
     var failure = interrupted(
         () -> Query.run(connection, Provider.MARIADB, () -> {
           started.countDown();
-          sleep(200); // as a switch of the database that the server answers soon after
+          driver.socket.read(); // a switch of the database answered after the interrupt
           return null;
         }),
-        started);
+        started,
+        driver.socket::answer);
     assertEquals(Failure.CANCELLED, failure.failure());
     assertFalse(connection.isClosed());
     assertFalse(driver.aborted.get());
@@ -421,17 +431,24 @@ class QueryTest {
 
   @Test
   void theResultComesOnceTheStatementIsClosedAndAFailedCloseCounts() throws Exception {
-    var closed = new AtomicBoolean();
+    var closing = new CountDownLatch(1);
     var driver = new Driver() {
       @Override
-      void closeStatement() {
-        sleep(100);
-        closed.set(true);
+      void closeStatement() throws SQLException {
+        closing.countDown();
+        socket.read();
       }
     };
-    assertEquals(
-        "value", Query.run(driver.connection(), Provider.MYSQL, "SELECT 1", statement -> "value"));
-    assertTrue(closed.get());
+    var result = new FutureTask<>(
+        () -> Query.run(driver.connection(), Provider.MYSQL, "SELECT 1", statement -> "value"));
+    Thread.ofPlatform().start(result);
+    try {
+      assertTrue(closing.await(GIVING_UP.toMillis(), TimeUnit.MILLISECONDS));
+      assertFalse(result.isDone(), "the result must wait for close");
+    } finally {
+      driver.socket.answer();
+    }
+    assertEquals("value", result.get(GIVING_UP.toMillis(), TimeUnit.MILLISECONDS));
 
     var failing = new Driver() {
       @Override
@@ -460,11 +477,8 @@ class QueryTest {
     var failure = interrupted(
         () -> run(connection, Provider.MYSQL),
         preparing,
-        () -> new Thread(() -> {
-              sleep(100);
-              driver.socket.answer();
-            })
-            .start());
+        () -> CompletableFuture.delayedExecutor(100, TimeUnit.MILLISECONDS)
+            .execute(driver.socket::answer));
     assertEquals(Failure.CANCELLED, failure.failure());
     assertEquals(0, driver.executions.get());
     assertFalse(connection.isClosed());
@@ -501,7 +515,8 @@ class QueryTest {
       failure[0] = assertThrows(QueryException.class, call::call);
       interrupted[0] = Thread.currentThread().isInterrupted();
     });
-    started.await();
+    assertTrue(
+        started.await(GIVING_UP.toMillis(), TimeUnit.MILLISECONDS), "the step did not start");
     caller.interrupt();
     after.run();
     caller.join(GIVING_UP);
@@ -509,14 +524,6 @@ class QueryTest {
     assertNotNull(failure[0]);
     assertTrue(interrupted[0]);
     return failure[0];
-  }
-
-  private static void sleep(long millis) {
-    try {
-      Thread.sleep(millis);
-    } catch (InterruptedException _) {
-      Thread.currentThread().interrupt();
-    }
   }
 
   private interface Answer {

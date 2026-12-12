@@ -4,10 +4,10 @@ import static dev.hoori.db.core.connect.ConnectorTest.WRONG_PASSWORD;
 import static dev.hoori.db.core.connect.ConnectorTest.assertFailure;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.hoori.db.core.Await;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.ConnectionException.Failure;
 import dev.hoori.db.core.connection.Provider;
@@ -176,7 +176,7 @@ class ConnectorServerTest {
             TestServer.driver(provider),
             TIMEOUT));
     assertEquals(said, opened.detail());
-    assertEquals(0, otherSessions(server, false));
+    awaitSessions(server, false);
   }
 
   @ParameterizedTest
@@ -211,7 +211,7 @@ class ConnectorServerTest {
       var goodbye = GOODBYES.get(provider);
       assertArrayEquals(
           goodbye, Arrays.copyOfRange(sent, sent.length - goodbye.length, sent.length));
-      assertEquals(0, otherSessions(server, false));
+      awaitSessions(server, false);
     }
   }
 
@@ -247,15 +247,15 @@ class ConnectorServerTest {
         var attempt = Attempt.start(profile, TIMEOUT);
         assertTrue(gate.awaitClient());
         if (phase.in()) {
-          assertTrue(otherSessions(phase.server(), true) > 0, phase.name());
+          awaitSessions(phase.server(), true);
         } else {
-          Thread.sleep(300);
+          assertTrue(gate.awaitWithheld(), phase.name());
         }
         var released = attempt.cancel();
         assertEquals(Failure.CANCELLED, attempt.failure().failure(), phase.name());
         assertTrue(released.toMillis() < 500, phase.name());
         assertEnded(provider, gate, phase.name());
-        assertEquals(0, otherSessions(phase.server(), false), phase.name());
+        awaitSessions(phase.server(), false);
       }
     }
   }
@@ -272,16 +272,14 @@ class ConnectorServerTest {
       assertEquals(Failure.TIMED_OUT, attempt.failure().failure());
       assertTrue(released.toMillis() < 2500, released::toString);
       assertEnded(provider, gate, "trickle");
-      assertEquals(0, otherSessions(server, false));
+      awaitSessions(server, false);
     }
   }
 
   // The worker of the attempt has ended, and its socket is closed.
   private static void assertEnded(Provider provider, Gate gate, String phase) throws Exception {
-    var worker = Attempt.workersEnd(provider, Duration.ofSeconds(2));
-    var socket = gate.awaitEnd(Duration.ofSeconds(2));
-    assertNotNull(worker, phase);
-    assertTrue(socket, phase);
+    Attempt.awaitEnd(provider);
+    assertTrue(gate.awaitEnd(Duration.ofSeconds(2)), phase);
   }
 
   private static TestServer plain(Provider provider) {
@@ -322,30 +320,25 @@ class ConnectorServerTest {
 
   // The sessions of the test user other than the one that asks, once there are some, or once the
   // server has seen the others end.
-  private static int otherSessions(TestServer server, boolean some) throws Exception {
+  private static void awaitSessions(TestServer server, boolean some) throws Exception {
     var query = server.provider() == Provider.POSTGRESQL
         ? "SELECT count(*) FROM pg_stat_activity"
             + " WHERE usename = current_user AND backend_type = 'client backend'"
             + " AND pid <> pg_backend_pid()"
         : "SELECT count(*) FROM information_schema.processlist" + " WHERE user = '"
             + TestServer.USER + "' AND id <> CONNECTION_ID()";
-    var connection = Connector.open(
-            server.profile(), TestServer.password(), server.driver(), TIMEOUT)
-        .connection();
-    try (var statement = connection.createStatement()) {
-      var deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
-      while (true) {
-        try (var rows = statement.executeQuery(query)) {
-          rows.next();
-          var count = rows.getInt(1);
-          if ((count > 0) == some || System.nanoTime() > deadline) {
-            return count;
-          }
-        }
-        Thread.sleep(50);
-      }
-    } finally {
-      Connector.close(connection);
+    try (var connection = server.open();
+        var statement = connection.createStatement()) {
+      Await.until(
+          Duration.ofSeconds(5),
+          some ? "a connected session" : "all other sessions to end",
+          () -> {
+            try (var rows = statement.executeQuery(query)) {
+              rows.next();
+              return rows.getInt(1);
+            }
+          },
+          count -> (count > 0) == some);
     }
   }
 }

@@ -1,11 +1,13 @@
 package dev.hoori.db.core.execution;
 
+import static dev.hoori.db.core.TestServer.open;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.hoori.db.core.Await;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
@@ -619,10 +621,11 @@ class ExecutionServerTest {
       stillInterrupted[0] = Thread.currentThread().isInterrupted();
     });
     // Once the call waits for its step: an interrupt before would stop the call before it begins.
-    var deadline = System.nanoTime() + TIMEOUT.toNanos();
-    while (caller.getState() == Thread.State.RUNNABLE && System.nanoTime() < deadline) {
-      Thread.sleep(1);
-    }
+    Await.until(
+        TIMEOUT,
+        "the caller to wait for its step",
+        caller::getState,
+        state -> state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING);
     wait.await();
     var started = System.nanoTime();
     caller.interrupt();
@@ -635,26 +638,7 @@ class ExecutionServerTest {
   }
 
   static void awaitRunning(Provider provider, String marker) throws Exception {
-    var query = provider == Provider.POSTGRESQL
-        ? "SELECT count(*) FROM pg_stat_activity"
-            + " WHERE query LIKE ? AND state = 'active' AND pid <> pg_backend_pid()"
-        : "SELECT count(*) FROM information_schema.processlist"
-            + " WHERE info LIKE ? AND id <> CONNECTION_ID()";
-    try (var connection = open(provider);
-        var statement = connection.prepareStatement(query)) {
-      statement.setString(1, "%AS " + marker + "%");
-      var deadline = System.nanoTime() + TIMEOUT.toNanos();
-      while (System.nanoTime() < deadline) {
-        try (var rows = statement.executeQuery()) {
-          rows.next();
-          if (rows.getInt(1) > 0) {
-            return;
-          }
-        }
-        Thread.sleep(20);
-      }
-    }
-    throw new AssertionError("Nothing runs " + marker);
+    TestServer.of(provider).awaitRunning("AS " + marker);
   }
 
   // All results of the statement, read to the end.
@@ -699,12 +683,6 @@ class ExecutionServerTest {
     var runtime = Runtime.getRuntime();
     System.gc();
     return runtime.totalMemory() - runtime.freeMemory();
-  }
-
-  static Connection open(Provider provider) throws Exception {
-    var server = TestServer.of(provider);
-    return Connector.open(server.profile(), TestServer.password(), server.driver(), TIMEOUT)
-        .connection();
   }
 
   static long selectLong(Connection connection, String sql) throws SQLException {

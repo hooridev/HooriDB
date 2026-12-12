@@ -1,13 +1,14 @@
 package dev.hoori.db.core.execution;
 
+import static dev.hoori.db.core.TestServer.open;
 import static dev.hoori.db.core.execution.ExecutionServerTest.execute;
-import static dev.hoori.db.core.execution.ExecutionServerTest.open;
 import static dev.hoori.db.core.execution.ExecutionServerTest.selectLong;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.hoori.db.core.Await;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
@@ -316,10 +317,11 @@ class PlanServerTest {
         });
         var waiting =
             "SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = 'locked'::regclass";
-        for (int i = 0; i < 50 && selectLong(locker, waiting) == 0; i++) {
-          Thread.sleep(20);
-        }
-        assertEquals(1, selectLong(locker, waiting), "the EXPLAIN waits for the lock");
+        Await.until(
+            Duration.ofSeconds(1),
+            "the EXPLAIN to wait for the lock",
+            () -> selectLong(locker, waiting),
+            count -> count == 1);
         explaining.interrupt();
         explaining.join();
         var cancelled = assertInstanceOf(QueryException.class, failure.get());

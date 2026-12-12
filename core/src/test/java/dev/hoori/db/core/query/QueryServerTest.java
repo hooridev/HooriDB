@@ -12,6 +12,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.query.QueryException.Failure;
 import java.sql.Connection;
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -29,7 +30,7 @@ class QueryServerTest {
         var connection = open(server, relay)) {
       // The cancel's own connection arrives half a second late, after the statement has ended well.
       relay.delay(Duration.ofMillis(500));
-      var failure = interrupted(() -> sleep(connection, provider, 0.3), 100);
+      var failure = interrupted(relay, () -> sleep(connection, provider, 0.3));
       if (provider == Provider.POSTGRESQL) {
         // pgjdbc does not say whether its cancel arrived, and the statement did not report it.
         assertEquals(Failure.ABORTED, failure.failure());
@@ -51,15 +52,13 @@ class QueryServerTest {
         var connection = open(server, relay)) {
       relay.freeze();
       var ended = new AtomicBoolean();
-      var failure = interrupted(
-          () -> {
-            try {
-              return sleep(connection, provider, 0);
-            } finally {
-              ended.set(true);
-            }
-          },
-          100);
+      var failure = interrupted(relay, () -> {
+        try {
+          return sleep(connection, provider, 0);
+        } finally {
+          ended.set(true);
+        }
+      });
       assertEquals(Failure.ABORTED, failure.failure());
       assertTrue(connection.isClosed());
       // The worker is done with the connection by the time the call returned.
@@ -91,16 +90,19 @@ class QueryServerTest {
     Object call() throws Exception;
   }
 
-  // The failure of the call on a platform thread of its own, interrupted after the given time;
+  // The failure of the call on a platform thread of its own, interrupted when the relay sees its
+  // request;
   // it leaves the thread interrupted, and ends within the time a connection takes to be given up.
-  private static QueryException interrupted(Call call, long millis) throws Exception {
+  private static QueryException interrupted(Relay relay, Call call) throws Exception {
+    var request = relay.nextRequest();
     var failure = new QueryException[1];
     var interrupted = new boolean[1];
     var caller = Thread.ofPlatform().start(() -> {
       failure[0] = assertThrows(QueryException.class, call::call);
       interrupted[0] = Thread.currentThread().isInterrupted();
     });
-    Thread.sleep(millis);
+    assertTrue(
+        request.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS), "no request reached the relay");
     var started = System.nanoTime();
     caller.interrupt();
     caller.join(Query.GRACE.multipliedBy(2).plusSeconds(1));

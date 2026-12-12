@@ -1,10 +1,10 @@
 package dev.hoori.db.core.data;
 
+import static dev.hoori.db.core.TestServer.open;
 import static dev.hoori.db.core.data.RowsServerTest.assertFailure;
 import static dev.hoori.db.core.data.RowsServerTest.columns;
 import static dev.hoori.db.core.data.RowsServerTest.execute;
 import static dev.hoori.db.core.data.RowsServerTest.ids;
-import static dev.hoori.db.core.data.RowsServerTest.open;
 import static dev.hoori.db.core.data.RowsServerTest.table;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

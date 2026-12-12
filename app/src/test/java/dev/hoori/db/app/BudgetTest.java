@@ -3,6 +3,7 @@ package dev.hoori.db.app;
 import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
 import static dev.hoori.db.app.CatalogTreeTest.START;
 import static dev.hoori.db.app.CatalogTreeTest.open;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -85,12 +87,11 @@ class BudgetTest {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         Matcher shown;
         while (!(shown = firstFrame.matcher(Files.readString(out))).find()) {
-          if (!child.isAlive() || System.nanoTime() > deadline) {
+          if (System.nanoTime() > deadline || child.waitFor(20, TimeUnit.MILLISECONDS)) {
             fail("No first frame within 20 s; the app wrote:\n" + Files.readString(out));
           }
-          Thread.sleep(20);
         }
-        Thread.sleep(10_000);
+        assertFalse(child.waitFor(10, TimeUnit.SECONDS), "app exited during the idle measurement");
         double rss = resident(child.pid(), windows) / 1024.0 / 1024.0;
         System.out.printf(
             Locale.ROOT,
@@ -282,7 +283,13 @@ class BudgetTest {
         app.frame();
         times.add((System.nanoTime() - start) / 1e6);
         next += frame;
-        TimeUnit.NANOSECONDS.sleep(next - System.nanoTime());
+        // Pace wheel input at 60 Hz, accounting for the time spent drawing each frame.
+        while (System.nanoTime() < next) {
+          LockSupport.parkNanos(next - System.nanoTime());
+          if (Thread.interrupted()) {
+            throw new InterruptedException();
+          }
+        }
       }
       String tree = app.tree().dump();
       var view = Pattern.compile("#rows .* rows (\\d+)-(\\d+)/1000000").matcher(tree);

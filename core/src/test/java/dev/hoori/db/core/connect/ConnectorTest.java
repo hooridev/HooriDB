@@ -2,7 +2,6 @@ package dev.hoori.db.core.connect;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -112,7 +111,7 @@ class ConnectorTest {
       assertTrue(attempt.cancel().toMillis() < 500);
       assertEquals(Failure.CANCELLED, attempt.failure().failure());
       assertTrue(attempt.interrupted());
-      assertNotNull(Attempt.workersEnd(provider, Duration.ofSeconds(2)));
+      Attempt.awaitEnd(provider);
     }
   }
 
@@ -130,10 +129,10 @@ class ConnectorTest {
           SocketTimeoutException.class, () -> fill(queued, address), "The queue does not fill");
       var attempt =
           Attempt.start(local(provider).withPort(listener.getLocalPort()), Duration.ofSeconds(30));
-      Thread.sleep(300);
+      Attempt.awaitSocket(provider);
       assertTrue(attempt.cancel().toMillis() < 500);
       assertEquals(Failure.CANCELLED, attempt.failure().failure());
-      assertNotNull(Attempt.workersEnd(provider, Duration.ofSeconds(2)));
+      Attempt.awaitEnd(provider);
     } finally {
       for (var socket : queued) {
         socket.close();

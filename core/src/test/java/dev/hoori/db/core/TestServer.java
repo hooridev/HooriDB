@@ -2,6 +2,8 @@ package dev.hoori.db.core;
 
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import dev.hoori.db.core.connect.ConnectionException;
+import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connect.DocumentConnector;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
@@ -12,6 +14,7 @@ import dev.hoori.db.core.driver.FolderRepository;
 import dev.hoori.db.core.driver.LoadedDriver;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -58,6 +61,8 @@ public final class TestServer {
   private static final Map<Provider, TestServer> OTHER = new EnumMap<>(Provider.class);
   private static final Map<Provider, LoadedDriver> DRIVERS = new EnumMap<>(Provider.class);
 
+  private static final Duration TIMEOUT = Duration.ofSeconds(10);
+
   private final Provider provider;
   private final boolean tls;
   private final GenericContainer<?> container;
@@ -99,6 +104,38 @@ public final class TestServer {
     return servers.get(provider);
   }
 
+  public static Connection open(Provider provider) throws ConnectionException {
+    return of(provider).open();
+  }
+
+  /** A fresh JDBC session for the default test database, closed by the caller. */
+  public Connection open() throws ConnectionException {
+    return Connector.open(profile(), password(), driver(), TIMEOUT).connection();
+  }
+
+  /** Waits until a different session runs SQL containing the given text, before cancelling it. */
+  public void awaitRunning(String text) throws Exception {
+    var query = provider == Provider.POSTGRESQL
+        ? "SELECT count(*) FROM pg_stat_activity WHERE position(? in query) > 0"
+            + " AND state = 'active' AND pid <> pg_backend_pid()"
+        : "SELECT count(*) FROM information_schema.processlist"
+            + " WHERE position(? in info) > 0 AND id <> CONNECTION_ID()";
+    try (var connection = open();
+        var statement = connection.prepareStatement(query)) {
+      statement.setString(1, text);
+      Await.until(
+          TIMEOUT,
+          "a statement containing " + text,
+          () -> {
+            try (var rows = statement.executeQuery()) {
+              rows.next();
+              return rows.getInt(1);
+            }
+          },
+          count -> count > 0);
+    }
+  }
+
   public Provider provider() {
     return provider;
   }
@@ -132,7 +169,7 @@ public final class TestServer {
    * on; 4.4 refuses such a document.
    */
   public boolean storesDollarNames() throws Exception {
-    var found = DocumentConnector.test(profile(), password(), driver(), Duration.ofSeconds(10));
+    var found = DocumentConnector.test(profile(), password(), driver(), TIMEOUT);
     return found.parsed().major() >= 5;
   }
 

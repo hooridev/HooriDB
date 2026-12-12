@@ -31,26 +31,24 @@ final class Gate implements AutoCloseable {
 
   /** What of the server's answers reaches the client. */
   interface Relay {
-    void copy(InputStream server, OutputStream client) throws IOException, InterruptedException;
+    void copy(InputStream server, OutputStream client, CountDownLatch ended)
+        throws IOException, InterruptedException;
   }
 
   /** All of it. */
-  static final Relay ALL = (server, client) -> server.transferTo(client);
+  static final Relay ALL = (server, client, _) -> server.transferTo(client);
 
   /** None of it: the client waits for its first answer. */
-  static final Relay NONE = (server, client) -> server.transferTo(OutputStream.nullOutputStream());
+  static final Relay NONE = (_, _, _) -> {};
 
   /** The first bytes, and nothing after them. */
   static Relay bytes(int count) {
-    return (server, client) -> {
-      client.write(server.readNBytes(count));
-      server.transferTo(OutputStream.nullOutputStream());
-    };
+    return (server, client, _) -> client.write(server.readNBytes(count));
   }
 
   /** The first messages of a connection without TLS, and nothing after them. */
   static Relay messages(Provider provider, int count) {
-    return (server, client) -> {
+    return (server, client, _) -> {
       var in = new DataInputStream(server);
       for (int i = 0; i < count; i++) {
         byte[] message;
@@ -70,15 +68,16 @@ final class Gate implements AutoCloseable {
         }
         client.write(message);
       }
-      server.transferTo(OutputStream.nullOutputStream());
     };
   }
 
   /** All of it, a byte at a time with a pause before each. */
   static Relay trickle(Duration pause) {
-    return (server, client) -> {
+    return (server, client, ended) -> {
       for (int b; (b = server.read()) >= 0; ) {
-        Thread.sleep(pause);
+        if (ended.await(pause.toNanos(), TimeUnit.NANOSECONDS)) {
+          return;
+        }
         client.write(b);
       }
     };
@@ -90,6 +89,7 @@ final class Gate implements AutoCloseable {
   private final Relay relay;
   private final CountDownLatch opened = new CountDownLatch(1);
   private final CountDownLatch accepted = new CountDownLatch(1);
+  private final CountDownLatch withheld = new CountDownLatch(1);
   private final CountDownLatch ended = new CountDownLatch(1);
   private final List<Socket> sockets = new CopyOnWriteArrayList<>();
   private final ByteArrayOutputStream sent = new ByteArrayOutputStream();
@@ -127,6 +127,11 @@ final class Gate implements AutoCloseable {
    */
   boolean awaitEnd(Duration timeout) throws InterruptedException {
     return ended.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+  }
+
+  /** Whether the server has sent an answer beyond the allowed prefix. */
+  boolean awaitWithheld() throws InterruptedException {
+    return withheld.await(WAIT.toMillis(), TimeUnit.MILLISECONDS);
   }
 
   /** What the clients sent to the server. */
@@ -167,16 +172,7 @@ final class Gate implements AutoCloseable {
         upstream = new Socket(host, port);
         sockets.add(upstream);
       }
-      Thread.ofVirtual().start(() -> {
-        try {
-          relay.copy(upstream.getInputStream(), client.getOutputStream());
-        } catch (IOException | InterruptedException _) {
-          // One side went away.
-        } finally {
-          close(client);
-          close(upstream);
-        }
-      });
+      Thread.ofVirtual().start(() -> reply(upstream, client));
       try (var in = client.getInputStream();
           var out = upstream.getOutputStream()) {
         var buffer = new byte[8192];
@@ -195,6 +191,22 @@ final class Gate implements AutoCloseable {
       }
     } catch (IOException | InterruptedException _) {
       close(client);
+    }
+  }
+
+  private void reply(Socket upstream, Socket client) {
+    try (upstream;
+        client) {
+      var answers = upstream.getInputStream();
+      relay.copy(answers, client.getOutputStream(), ended);
+      if (answers.read() >= 0) {
+        withheld.countDown();
+        answers.transferTo(OutputStream.nullOutputStream());
+      }
+    } catch (IOException _) {
+      // One side went away.
+    } catch (InterruptedException _) {
+      Thread.currentThread().interrupt();
     }
   }
 
