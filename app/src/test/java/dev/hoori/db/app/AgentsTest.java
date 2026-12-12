@@ -34,6 +34,7 @@ import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.mcp.McpResponse;
 import dev.hoori.db.core.mcp.McpServer;
+import dev.hoori.db.core.mcp.McpTools.ToolResult;
 import dev.hoori.db.core.mcp.TokenStore;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.secret.Keyring;
@@ -2997,31 +2998,44 @@ class AgentsTest {
 
   @Test
   void doneRequestsAreLetGoPastAnUnfinishedOneThatStaysAddressable() {
-    var session = new Agents.AgentSession(1, "handle", "client", null, Instant.EPOCH);
-    session.requests.put(1, request(session, 1, Agents.RequestState.WAITING));
-    for (int n = 2; n <= Agents.KEPT_REQUESTS * 2; n++) {
+    var session = new AgentSession(1, "handle", "client", null, Instant.EPOCH);
+    var waiting = request(session, 1, Agents.RequestState.WAITING);
+    session.remember(waiting);
+    int end = AgentSession.KEPT_REQUESTS * 2;
+    var result = ToolResult.error("ended");
+    for (int n = 2; n <= end; n++) {
       var req = request(session, n, Agents.RequestState.RUNNING);
-      session.requests.put(n, req);
-      req.state = Agents.RequestState.DONE;
+      session.remember(req);
+      session.finish(req, result);
     }
-    assertTrue(session.requests.size() <= Agents.KEPT_REQUESTS + 1, "done ones are trimmed");
-    assertTrue(session.requests.containsKey(1), "the waiting one stays addressable");
-    assertTrue(session.requests.containsKey(Agents.KEPT_REQUESTS * 2), "the newest stays");
+    assertEquals(waiting, session.request(1));
+    int firstKept = end - AgentSession.KEPT_REQUESTS + 2;
+    assertNull(session.request(firstKept - 1));
+    assertEquals(result, session.request(firstKept).outcome.join());
+    assertEquals(result, session.request(end).outcome.join());
+  }
 
-    // Many that waited, as rollbacks behind a write, end together: their ends trim too.
-    var waited = new Agents.AgentSession(2, "handle2", "client", null, Instant.EPOCH);
-    for (int n = 1; n <= Agents.KEPT_REQUESTS * 2; n++) {
-      waited.requests.put(n, request(waited, n, Agents.RequestState.RUNNING));
+  @Test
+  void aBurstOfPendingRollbacksStaysAddressableUntilItFinishes() {
+    var session = new AgentSession(1, "handle", "client", null, Instant.EPOCH);
+    int end = AgentSession.KEPT_REQUESTS * 2;
+    for (int n = 1; n <= end; n++) {
+      session.remember(request(session, n, Agents.RequestState.RUNNING));
     }
-    assertEquals(Agents.KEPT_REQUESTS * 2, waited.requests.size(), "unfinished ones all stay");
-    waited.requests.values().forEach(r -> r.state = Agents.RequestState.DONE);
-    waited.trimRequests();
-    assertEquals(Agents.KEPT_REQUESTS, waited.requests.size());
-    assertTrue(waited.requests.containsKey(Agents.KEPT_REQUESTS * 2), "the newest stays");
+    var result = ToolResult.error("ended");
+    for (int n = 1; n <= end; n++) {
+      var pending = session.request(n);
+      assertFalse(pending.outcome.isDone());
+      session.finish(pending, result);
+    }
+    int firstKept = end - AgentSession.KEPT_REQUESTS + 1;
+    assertNull(session.request(firstKept - 1));
+    assertEquals(result, session.request(firstKept).outcome.join());
+    assertEquals(result, session.request(end).outcome.join());
   }
 
   private static Agents.AgentRequest request(
-      Agents.AgentSession session, int number, Agents.RequestState state) {
+      AgentSession session, int number, Agents.RequestState state) {
     return new Agents.AgentRequest(
         number,
         session,
@@ -3067,8 +3081,7 @@ class AgentsTest {
       approveWaiting(s, slowCall.at(POINTER_REQUEST).intValue());
       assertTrue(rig.servers.awaitCall(slowKey, Duration.ofSeconds(5)));
       var rb = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, pg.id())));
-      var rbReq =
-          s.agents.sessions().getFirst().requests.get(rb.at(POINTER_REQUEST).intValue());
+      var rbReq = s.agents.sessions().getFirst().request(rb.at(POINTER_REQUEST).intValue());
       // The teardown's rollback says some changes stay, which the waiting rollback hears too.
       String stays = "Some non-transactional changed tables couldn't be rolled back";
       rig.servers.statement(

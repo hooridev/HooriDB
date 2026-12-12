@@ -29,8 +29,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -77,7 +75,6 @@ final class Agents implements Guard.Guarded {
   private static final String PAUSED_ERROR =
       "HooriDB is pausing agent requests while a confirmation is pending. Try again.";
   private static final String UNKNOWN_SESSION = "Unknown or expired session.";
-  static final int KEPT_REQUESTS = 50; // per agent session, for await_approval
   private static final String UNKNOWN_CONNECTION = "Unknown or unexposed connection.";
   private static final String READ_ONLY_CONNECTION =
       "This connection does not allow agent writes (set Agents to Read and write).";
@@ -105,87 +102,6 @@ final class Agents implements Guard.Guarded {
     QUERY,
     EXECUTE,
     COMMIT
-  }
-
-  /** One open agent session, independent of the MCP transport revision. */
-  static final class AgentSession {
-    final int number;
-    final String handle;
-    final String client;
-    // The 2025-11-25 transport that last used its handle, whose end ends it.
-    String transportSessionId;
-    final Instant openedAt;
-    Instant lastActivity;
-    int activity;
-    final Set<UUID> approvedConnections = new LinkedHashSet<>();
-    // Connections whose YOLO ran a query of the session unasked: shown with it, but no consent to
-    // its catalog, whose first list_objects or describe still asks.
-    final Set<UUID> yoloConnections = new LinkedHashSet<>();
-    final Set<UUID> readGrants = new LinkedHashSet<>();
-    final Map<AgentQueries.LaneKey, CatalogTree.Session> readLanes = new LinkedHashMap<>();
-    final Map<UUID, AgentWrites.WriteSession> writes = new LinkedHashMap<>();
-    final AgentHistory history = new AgentHistory();
-    AgentRequest activeRequest;
-    // Its last requests, for await_approval; older outcomes are let go, so memory stays bounded.
-    // Unfinished ones stay addressable, and one waiting at the head does not stop the trimming.
-    final Map<Integer, AgentRequest> requests = new LinkedHashMap<>() {
-      @Override
-      protected boolean removeEldestEntry(Map.Entry<Integer, AgentRequest> eldest) {
-        trimRequests();
-        return false;
-      }
-    };
-
-    void trimRequests() {
-      var it = requests.values().iterator();
-      while (requests.size() > KEPT_REQUESTS && it.hasNext()) {
-        if (it.next().state == RequestState.DONE) {
-          it.remove();
-        }
-      }
-    }
-
-    AgentSession(int number, String handle, String client, String transportSessionId, Instant now) {
-      this.number = number;
-      this.handle = handle;
-      this.client = client;
-      this.transportSessionId = transportSessionId;
-      this.openedAt = now;
-      this.lastActivity = now;
-    }
-
-    AgentWrites.WriteSession writeSession(UUID connectionId) {
-      return writes.get(connectionId);
-    }
-
-    AgentWrites.WriteSession writeSessionOrCreate(UUID connectionId, boolean documents) {
-      return writes.computeIfAbsent(
-          connectionId, id -> new AgentWrites.WriteSession(id, documents));
-    }
-
-    boolean hasTransactionAtStake() {
-      for (var ws : writes.values()) {
-        if (ws.atStake()) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    boolean hasTransactionAtStake(UUID connectionId) {
-      var ws = writes.get(connectionId);
-      return ws != null && ws.atStake();
-    }
-
-    int openTransactionCount() {
-      int n = 0;
-      for (var ws : writes.values()) {
-        if (ws.atStake()) {
-          n++;
-        }
-      }
-      return n;
-    }
   }
 
   /** One request made by an agent session: waiting for approval, connecting, running, or done. */
@@ -241,6 +157,10 @@ final class Agents implements Guard.Guarded {
       this.createdAt = now;
       this.expiresAt = expiresAt;
       this.state = state;
+    }
+
+    boolean reads() {
+      return kind != RequestKind.EXECUTE && kind != RequestKind.COMMIT;
     }
 
     // The database the statement runs on as far as it names it: getSiblingDB's, else the tool's.
@@ -852,29 +772,12 @@ final class Agents implements Guard.Guarded {
     expireRequests();
     var cutoff = clock.instant().minus(IDLE_TIMEOUT);
     for (var session : List.copyOf(sessions)) {
-      if (!hasActiveRequest(session)
+      if (findActiveRequest(session) == null
           && !session.hasTransactionAtStake()
           && !session.lastActivity.isAfter(cutoff)) {
         removeSession(s, session, "Session expired after 10 minutes idle.");
       }
     }
-  }
-
-  private boolean hasActiveRequest(AgentSession session) {
-    if (session.activeRequest != null) {
-      return true;
-    }
-    for (var req : waiting) {
-      if (req.session == session) {
-        return true;
-      }
-    }
-    for (var req : connecting) {
-      if (req.session == session) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private AgentRequest findActiveRequest(AgentSession session) {
@@ -983,26 +886,14 @@ final class Agents implements Guard.Guarded {
       }
     }
     var active = session.activeRequest;
-    if (active != null
-        && connectionId.equals(active.connectionId)
-        && active.kind != RequestKind.EXECUTE
-        && active.kind != RequestKind.COMMIT) {
+    if (active != null && connectionId.equals(active.connectionId) && active.reads()) {
       if (active.state == RequestState.RUNNING) { // it was sent: the tab keeps its end
         recordAction(s, active, OUTCOME_REVOKED, elapsed(active));
       }
       cancelRunningRead(active);
       finishRequest(s, active, McpTools.ToolResult.error(reason));
     }
-    // What it read and the agent has not fetched yet is no more to be had; why it failed still
-    // is, and so is what a write, commit or rollback came to, which the agent must learn.
-    session
-        .requests
-        .values()
-        .removeIf(r -> connectionId.equals(r.connectionId)
-            && r.kind != RequestKind.EXECUTE
-            && r.kind != RequestKind.COMMIT
-            && r.outcome.isDone()
-            && !r.outcome.join().isError());
+    session.forgetReads(connectionId);
   }
 
   /** The connection's Live was replaced, as by Try again: its agents' sessions roll back and close. */
@@ -1051,8 +942,7 @@ final class Agents implements Guard.Guarded {
           || profile == null
           || profile.agentAccess() == AgentAccess.OFF) {
         finishRequest(s, req, McpTools.ToolResult.error(UNKNOWN_CONNECTION));
-      } else if ((req.kind == RequestKind.EXECUTE || req.kind == RequestKind.COMMIT)
-          && !allowsWrites(profile)) {
+      } else if (!req.reads() && !allowsWrites(profile)) {
         finishRequest(s, req, McpTools.ToolResult.error(READ_ONLY_CONNECTION));
       } else if (isPaused(s, connectionId)) {
         // The connection is being changed or ended: nothing is read; the agent asks again later.
@@ -1594,7 +1484,7 @@ final class Agents implements Guard.Guarded {
     if (session.activeRequest == null) {
       session.activeRequest = req;
     }
-    session.requests.put(req.number, req);
+    session.remember(req);
     waiting.add(req);
     scheduleRequestExpiry(s, req);
     notifyIfBackground(s, req);
@@ -1662,7 +1552,7 @@ final class Agents implements Guard.Guarded {
         now,
         now.plus(REQUEST_EXPIRY),
         RequestState.RUNNING);
-    session.requests.put(req.number, req);
+    session.remember(req);
     if (ws != null && ws.runningExecute != null) {
       ws.afterExecute.add(deferredRollback(s, session, ws, req));
     } else {
@@ -1918,7 +1808,7 @@ final class Agents implements Guard.Guarded {
   private Submitted registerRequest(
       State s, AgentSession session, AgentRequest req, boolean runNow) {
     session.activeRequest = req;
-    session.requests.put(req.number, req);
+    session.remember(req);
     if (runNow) {
       startRequest(s, req);
     } else {
@@ -1964,7 +1854,7 @@ final class Agents implements Guard.Guarded {
     }
     attach(session, transport.sessionId());
     touch(s, session);
-    var req = session.requests.get(requestNumber);
+    var req = session.request(requestNumber);
     if (req == null) {
       return Submitted.of(McpTools.ToolResult.error("Unknown request: " + requestNumber));
     }
@@ -2205,7 +2095,7 @@ final class Agents implements Guard.Guarded {
     var session = req.session; // by number, so that the timer keeps no result alive
     int number = req.number;
     s.app.after(seconds, () -> {
-      var stillRunning = session.requests.get(number);
+      var stillRunning = session.request(number);
       if (stillRunning != null && stillRunning.state == RequestState.RUNNING) {
         stopRunning(s, stillRunning);
         recordAction(s, stillRunning, "Timed out", queryTimeout);
@@ -2274,14 +2164,7 @@ final class Agents implements Guard.Guarded {
     if (req.state == RequestState.DONE) {
       return;
     }
-    req.state = RequestState.DONE;
-    req.runningRead = null;
-    req.runningWrite = null;
-    if (req.session.activeRequest == req) {
-      req.session.activeRequest = null;
-    }
-    req.outcome.complete(result);
-    req.session.trimRequests(); // many that waited may end at once
+    req.session.finish(req, result);
     if (sessions.contains(req.session)) {
       if (s != null) {
         touch(s, req.session);
@@ -2337,8 +2220,7 @@ final class Agents implements Guard.Guarded {
       var active = session.activeRequest;
       if (active != null && transport.equals(active.transport)) {
         // A write or commit that already runs keeps its outcome for await_approval.
-        if (active.state == RequestState.RUNNING
-            && (active.kind == RequestKind.EXECUTE || active.kind == RequestKind.COMMIT)) {
+        if (active.state == RequestState.RUNNING && !active.reads()) {
           return;
         }
         stopRunning(s, active);
@@ -2396,8 +2278,7 @@ final class Agents implements Guard.Guarded {
     for (var ws : writeSessions) {
       AgentWrites.rollBackAndClose(s, ws, null);
     }
-    session.history.clear();
-    session.requests.clear(); // its timers still hold the session for a while, not its outcomes
+    session.clearResults();
   }
 
   // By the request itself: a Disconnect takes the write session away while its write settles.
@@ -2453,7 +2334,7 @@ final class Agents implements Guard.Guarded {
       }
       var idleUntil = session.lastActivity.plus(IDLE_TIMEOUT);
       var now = clock.instant();
-      if (!hasActiveRequest(session)
+      if (findActiveRequest(session) == null
           && !session.hasTransactionAtStake()
           && !now.isBefore(idleUntil)) {
         removeSession(s, session, "Session expired after 10 minutes idle.");
@@ -2472,7 +2353,7 @@ final class Agents implements Guard.Guarded {
     var session = req.session;
     int number = req.number;
     s.app.after(REQUEST_EXPIRY.toSeconds(), () -> {
-      var live = session.requests.get(number);
+      var live = session.request(number);
       if (live != null && live.state == RequestState.WAITING && waiting.remove(live)) {
         recordAction(s, live, AgentHistory.EXPIRED, Duration.ZERO);
         finishRequest(s, live, McpTools.ToolResult.error(REQUEST_EXPIRED));

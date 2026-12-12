@@ -598,7 +598,7 @@ final class AgentsTab implements Tab {
             .key("approve-request-" + req.number));
   }
 
-  private static El sessionCard(State s, Agents.AgentSession session, Theme t, boolean modal) {
+  private static El sessionCard(State s, AgentSession session, Theme t, boolean modal) {
     El header = row()
         .wFull()
         .gap(t.space().s())
@@ -626,8 +626,7 @@ final class AgentsTab implements Tab {
     return Card.card(Card.Variant.OUTLINED, body).wFull().key("agent-session-" + session.number);
   }
 
-  private static El sessionTransactions(
-      State s, Agents.AgentSession session, Theme t, boolean modal) {
+  private static El sessionTransactions(State s, AgentSession session, Theme t, boolean modal) {
     var active = new ArrayList<AgentWrites.WriteSession>();
     for (var ws : session.writes.values()) {
       if (ws.atStake()) {
@@ -650,7 +649,7 @@ final class AgentsTab implements Tab {
   }
 
   private static El transactionRow(
-      State s, Agents.AgentSession session, AgentWrites.WriteSession ws, Theme t, boolean modal) {
+      State s, AgentSession session, AgentWrites.WriteSession ws, Theme t, boolean modal) {
     var profile = s.profile(ws.connectionId);
     String connName = profile == null ? CONNECTION_FALLBACK : Agents.safeConnectionName(profile);
     String db =
@@ -708,7 +707,7 @@ final class AgentsTab implements Tab {
     return statementCount(ws.statements.size());
   }
 
-  private static El sessionConnections(State s, Agents.AgentSession session, Theme t) {
+  private static El sessionConnections(State s, AgentSession session, Theme t) {
     var profiles = new ArrayList<ConnectionProfile>();
     var ids = new LinkedHashSet<>(session.approvedConnections);
     ids.addAll(session.yoloConnections);
@@ -743,7 +742,7 @@ final class AgentsTab implements Tab {
     return line;
   }
 
-  private static El sessionActions(State s, Agents.AgentSession session, Theme t, boolean modal) {
+  private static El sessionActions(State s, AgentSession session, Theme t, boolean modal) {
     var list = col().wFull().gap(t.space().xs());
     var actions = session.history.actions();
     list.child(label(Label.Variant.SMALL, "Actions (" + actions.size() + ")"));
@@ -764,7 +763,7 @@ final class AgentsTab implements Tab {
 
   private static El actionRow(
       State s,
-      Agents.AgentSession session,
+      AgentSession session,
       AgentHistory.Action action,
       boolean opened,
       Theme t,
@@ -806,8 +805,7 @@ final class AgentsTab implements Tab {
         .child(toggle);
   }
 
-  private static El actionGrid(
-      State s, Agents.AgentSession session, AgentHistory.Action action, Theme t) {
+  private static El actionGrid(State s, AgentSession session, AgentHistory.Action action, Theme t) {
     var data = session.history.rows(action);
     String title = "Rows sent to agent · "
         + ConsoleTab.rows(data.rows.size())
