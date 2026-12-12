@@ -1,80 +1,88 @@
 ---
 title: Copy tables
-description: Copy tables, their structure and rows, from one connection, database or schema into another of the same server type.
+description: Copy tables between PostgreSQL, MySQL or MariaDB databases, choose how to handle existing rows and check what was committed.
 ---
 
-**Copy tables** copies the rows of tables from one PostgreSQL, MySQL or MariaDB connection into tables of the same name, or of a name you give each, in another connection, database or schema of the same server type, or beside themselves under other names. A table the target lacks is created from the source's definition first, and the target's tables can be dropped and created anew. It runs in a tab of its own, on two sessions of its own (one for the source, one for the target), so the workspace tree and other tabs stay usable while it runs.
+Use **Copy tables** to copy tables to another database, schema or connection of the same server type. You can also duplicate a table in its own schema by giving the copy a new name. The source tables stay in place.
 
-It does not copy views, routines or sequences of their own, between server types, or MongoDB collections.
+HooriDB supports PostgreSQL to PostgreSQL, MySQL to MySQL and MariaDB to MariaDB. This tool copies tables and their rows. It excludes views, routines and standalone sequences. For SQLite, H2 or a transfer between different SQL products, use [CSV or TSV files](/docs/features/import-export) with a compatible table at the destination.
 
 <Shot
   name="copy-tables"
-  alt="A Copy tables tab copying customers, orders and products from shop-prod to shop-local, with the rows copied beside each table"
+  alt="The Copy tables tab shows the progress of copying customers, orders and products from shop-prod to shop-local"
 />
 
-## Open Copy tables
+## Set up a copy
 
-- Right-click a connection and choose **Server tools > Copy tables…**, or right-click a database or schema and choose **Data > Copy tables…**.
-- Or select one in the tree and choose **File > Copy tables…**, or run **Copy tables…** from the command palette (`Ctrl+Shift+P`).
+1. In **Workspace**, right-click a connection and choose **Server tools > Copy tables…**. On a database or schema, choose **Data > Copy tables…**. You can also select the source and use **File > Copy tables…** or the command palette (`Ctrl+Shift+P`).
+2. Check **Source** and **Target**. Both initially use the selected connection. Choose a database on each side and a schema for PostgreSQL. Use **Connect** if a connection is offline. The target must allow writes.
+3. Choose the source tables. All are checked initially. Use **None** to clear the list before choosing a few.
+4. Review **Name in the target**. Leave it empty to keep a table's name. Give each table a distinct destination. In the same database and schema, avoid names of any selected source table.
+5. Check the existing tables and rows, then choose the options below and press **Copy**.
 
-The tab opens with that connection, database and schema as the source, and the same as the target. Both connections must be connected in the tree; a **Connect** button appears where one is not.
+For example, to try a change on a copy of `orders`, keep the same target, select only `orders` and enter `orders_trial` under **Name in the target**. Check that the row says **Not in the target: created first**.
 
-## Choose the source and the target
+## Decide what to keep
 
-- **Source**: its **Connection**, **Database** and, on PostgreSQL, **Schema**. Its tables are listed below, all checked. Use **All** and **None**, or the checkboxes, to choose which to copy.
-- **Target**: its **Connection** (of the same server type as the source), **Database** and **Schema**. Beside each table the list says whether the target has a table of its name there (`In the target`, or `Not in the target: created first`).
-- **Name in the target**: each table goes into the target's table of its own name unless you type another in its field. Its foreign keys to other tables of the copy then refer to those tables under the names they take in the target.
+**Target tables** controls the structure of the destination.
 
-**Copy** stays disabled, with the reason beside it, while the source and the target are the same database and schema (of one connection, or of two connections to the same host and port) and a table would go into itself or into another table the copy reads (give it another name to copy it beside itself), two tables would go into one, the target database has no schema to write into, no table is checked, or the target connection is read-only. Where two connections reach the same server by other names, the copy itself finds it: a table that would be copied into itself, or into a table the copy reads, fails before anything is written.
+- **Create the missing** creates tables the target lacks and keeps the structure of existing tables. This is the default.
+- **Drop and create** replaces each selected target table with a new one built from the source definition. HooriDB asks for confirmation before dropping any table. **Cancel** at this prompt leaves the target unchanged.
 
-## Tables the target lacks
+**Dropping a table removes all of its rows.** On MySQL and MariaDB, the drop commits immediately. If creation then fails, the old table is gone. PostgreSQL rolls back the drop if creation fails in that table's transaction. Cancelling a copy after a successful replacement leaves the new table in place.
 
-**Target tables** chooses what happens to the target's tables before their rows are copied:
+When keeping existing tables, use **Where the target has rows** for one table or the whole list.
 
-- **Create the missing**: a table the target lacks is created; the others take the rows as they are.
-- **Drop and create**: every table is dropped in the target where it exists and created anew, so it has the source's columns and no rows. What happens where the target has rows does not apply. Before it runs, **Copy** asks first, naming the tables of the target it drops (the first five, and how many more); on MySQL and MariaDB the question says that a table dropped stays dropped where it cannot be created. **Cancel** leaves everything as it was.
+| Choice             | Effect                                                            |
+| ------------------ | ----------------------------------------------------------------- |
+| **Stop** (default) | Treat a nonempty target as a failed table.                        |
+| **Append**         | Add rows. Existing keys and constraints still apply.              |
+| **Empty it first** | Delete existing rows in the transaction that starts copying data. |
 
-A table is created from the source's definition as the server gives it, as **Export to SQL…** writes it: its columns with their types, defaults, collations, generated expressions and comments, its identity, its primary key, unique, check and exclusion constraints, and its table options. On PostgreSQL its row security is turned on before its first row, so that no other role reads the rows before its policies are there. Its indexes and foreign keys, and on PostgreSQL its policies and constraints that are not valid, are added once the rows of all tables are copied, the indexes of all tables before the first foreign key: a row may then refer to a row of any table of the copy, also to a later row of its own table, and tables may refer to each other in a circle.
+When emptying a table, HooriDB may also empty selected child tables first to satisfy foreign keys. A child can therefore remain empty if its own copy later fails. HooriDB refuses to empty a parent when `ON DELETE CASCADE`, `SET NULL` or `SET DEFAULT` would change a child outside that set.
 
-- On PostgreSQL a `serial` column, whose sequence belongs to the column, gets a sequence of its own in the target, and an identity column an identity of its own with the source's options; either is moved past the rows copied. A partitioned table, a partition and a table that inherits from another are not created; create them in the target first.
-- On MySQL and MariaDB a table's `AUTO_INCREMENT` and engine come with it.
-- A foreign key to a table of the same schema (or database) refers to the target's table in the target's schema, under the name the copy gives it; a foreign key to a table of another schema or database refers to that table as it is.
-- A table created under another name than its own gets its constraints and indexes without their names, so that the server names them anew: in the same schema the source's names are taken. Under its own name, only a name that another table of the target holds goes: on PostgreSQL that of an index, or of a constraint that makes one; on MySQL and MariaDB that of a foreign key or check. On MySQL and MariaDB index names belong to their table and stay.
-- On PostgreSQL a `serial` column is created as `serial` again, with its own sequence, which keeps the source's increment, bounds and cache, and stays nullable where the source's column is.
-- Types, collations, functions and sequences that a definition names in another schema must exist in the target too.
+## Choose how much to commit
 
-Tables are dropped and created before any rows are copied, those that refer to others first, each in a transaction of its own. A table that cannot be created fails, and on PostgreSQL a table dropped for it is back as it was; MySQL and MariaDB commit each statement of DDL by itself, so there a table dropped stays dropped. With **At an error** set to **Stop**, a table that cannot be created stops the copy before any rows are written; the tables created before it still get their indexes and foreign keys. Adding the indexes and foreign keys of every table created is tried also where the copy stopped at a failure; where it fails (for example because the rows copied break a foreign key) the table fails with the server's reason and keeps its rows.
+**Per table** commits after the table's last row. **Per batch** keeps each completed batch even if a later batch fails or you cancel. Earlier commits remain in place in both modes. Structure changes run in separate steps.
 
-## What happens where the target has rows
+Change **Settings > Import & export > Rows per batch** to adjust the maximum batch size. The default is 1,000 rows. HooriDB also limits batches to about 8 MB, or half of `max_allowed_packet` on MySQL and MariaDB if smaller. A single larger row travels on its own.
 
-For each table, choose what happens where the target's table already has rows (or set all of them with **Where the target has rows**):
+**At an error** sets the recovery policy.
 
-- **Stop**: the table is not copied and counts as failed.
-- **Empty it first**: its rows are deleted (`DELETE`) before its rows are copied, in the same transaction.
-- **Append**: the rows are added to those already there.
+- **Stop** ends the run at the first failed table. If a preflight check fails, the run stops before any writes.
+- **Skip the table** continues with the next table. A failed rollback stops the run because its outcome is uncertain.
+- **Skip the row** keeps valid rows when a value or constraint fails. HooriDB rolls back the rejected batch to a savepoint and tries individual rows. A failed savepoint, lost connection or other table error fails the table. Ten consecutive refusals for the same potential server problem, such as a lock timeout, also fail the table.
 
-A table to be emptied is emptied as its turn comes, in the transaction its rows are written in, so that a table whose copy fails before its first commit keeps the rows it had. The tables to be emptied that refer to it by a foreign key are emptied with it, before it, as their rows would keep its rows from being deleted; such a table stays empty where its own copy fails later. On MySQL and MariaDB, tables to be emptied of which one refers to another of the copy in a circle, or to itself, are emptied with the session's checks of foreign keys off, as their rows would keep each other from being deleted otherwise; HooriDB then checks that no row of a table not emptied refers to a row deleted, and fails the table where one does, as the server would, with all rows kept.
+**Nontransactional tables** such as MyISAM cannot undo writes. With **Skip the row**, HooriDB writes to these tables one row at a time from the start. Cancelling or stopping can leave changes in place.
 
-A table to be emptied is not copied, and fails before anything is written, where a foreign key of another table that is not emptied in the same copy would delete its rows with it (`ON DELETE CASCADE`) or change them (`SET NULL`, `SET DEFAULT`). Empty that table in the copy too, or delete its rows first.
+## Track progress and cancel
 
-## Columns
+HooriDB uses separate sessions for the source and target. You can keep working in other tabs. Each table is read in a single streamed query, ordered by primary key when available. Tables can reflect different points in time if the source changes during the copy.
 
-Columns are matched by name (if no name matches exactly, a name that differs only in case is used). A column of the source that the target's table lacks fails that table, and so do two columns of the source that would go into the same column of the target (such as `v` and `V` where the target has only `v`). A column the target generates itself (such as a generated column) is left out, and a column of the target that the source lacks gets its default. Values are copied as the server writes them, so numbers, dates, times with zones, JSON, arrays and binary data arrive unchanged. Floating-point values keep every bit, and PostgreSQL's `money` is written and read in the C locale on both sides, whatever `lc_monetary` each server has. On MySQL and MariaDB a zero copied into an `AUTO_INCREMENT` column stays zero. On PostgreSQL, identity and serial columns take the copied values, and their sequences are moved to the highest value the table holds (the lowest, for a sequence that counts down) where they are behind it, never back, also where the table failed after batches were committed.
+**Cancel** stops the run and rolls back uncommitted changes where the target supports transactions. A commit already in progress can finish. Tables already created stay in the target and may still lack indexes or foreign keys. Closing the tab, disconnecting, changing the connection or quitting asks you to **Stop the copy** first.
 
-## Options
+Review the result for each table. The summary counts every skipped row. The list shows up to 1,000 across all tables, with the position in the source read, the key and the reason. A failure while adding indexes or constraints can leave the data in place. Check the target before repeating an append.
 
-- **Commit**: **Per table** commits a table once all its rows are written, so a table that fails keeps none of its new rows. **Per batch** commits after each batch, so a table that fails keeps the batches written before the failure.
-- **At an error**: **Stop** ends the run at the first table that fails; **Skip the table** goes on with the next, unless rolling back the table that failed failed too: then the run stops, as the session may still hold what that table wrote. **Skip the row** leaves out each row that the target refuses (for example for a duplicate key or a value too long) and goes on with the table's other rows, as an [import](/docs/features/import-export) does: each batch is written within a savepoint and, where it fails, again row by row, each within a savepoint of its own. Into a table without transactions, as one of MyISAM, whose rows a failed statement may leave in part, the rows go in one at a time from the first. A table that fails otherwise, as where its connection is lost, is skipped as with **Skip the table**, and so is a table of which 10 rows one after another are refused for the same reason that is not theirs, as a lock that is not given in time or a full disk, rather than a value or a constraint.
-- **Batch size**: configured globally in **Settings > Import & export > Rows per batch** (1,000 by default). A batch also ends once its values pass about 8 MB, from the first batch on, or half of what one statement may carry on MySQL and MariaDB (`max_allowed_packet`) where that is less; a single larger row goes in a batch of its own.
+Open **View > Statement log** and look under **Copy** for the SQL sent. Large inserts show a single row of placeholders and a row count. The log omits failed write messages because they may contain row values.
 
-## Run a copy
+## How columns and dependencies are handled
 
-Press **Copy**. HooriDB first reads what every table needs: its columns on both sides, how many rows it has, whether the target has rows where it must not, the target's foreign keys, and the source's definition of each table it creates. If a table cannot be copied (for example because the target's table lacks one of its columns) and **At an error** is **Stop**, nothing is written at all. Then the tables to create are created.
+### Existing tables
 
-Tables are then copied in the order of their foreign keys, a table after the tables it refers to. Each table's rows are read in one statement, in the order of its primary key where it has one, as they were when the statement began, and written in batches of multi-row `INSERT`s as they come, so a table is never held whole in memory. Tables are read one after another, each at its own moment. Tables that were in the target before and refer to each other in a circle, which no order serves, and a table whose rows refer to rows of the same table are written on MySQL and MariaDB with the session's checks of foreign keys off (`foreign_key_checks = 0`) for that table alone, as `mysqldump`'s files do, so that a row may refer to one written later. The server does not check those rows afterwards, so HooriDB does: before the table is committed, which then happens once at its end also with **Per batch**, a row that refers to no row of a table written before it, outside the circle or of its own fails the table; the keys to a table of the circle written after it are checked once all tables are written, and the run's outcome names the rows that refer to no row, which stay committed. PostgreSQL has no such switch: there such a table is written in the order listed, or of its key, so that a row that refers to a later one fails, and the failure says so: **Drop and create** adds the keys of a table that refers to itself after all rows, while for tables in a circle the keys that close it have to be removed from the target first. Last, the indexes and foreign keys of the tables created are added.
+Columns match by exact name first, then by a unique case-insensitive match. A missing source column in the target or two source columns mapped to one target fails that table. HooriDB skips generated target columns and leaves extra target columns to their defaults.
 
-While it runs, each table shows how many of its rows were written, and a bar shows the rows of all tables. Press **Cancel** to stop at any point: what was written and not committed is rolled back, and the tables created already stay, without the indexes and foreign keys not added yet. Closing the tab, disconnecting, editing or deleting either connection, and closing HooriDB ask first while a copy runs: **Stop the copy** cancels it, and what was asked for goes on once it has stopped.
+HooriDB preserves binary data and floating-point precision. It transfers PostgreSQL `money` in the C locale and keeps explicit zeros in MySQL and MariaDB `AUTO_INCREMENT` columns. After a copy, PostgreSQL identity and serial sequences advance when needed to cover committed values, including earlier batches of a failed table.
 
-When the run ends, each table shows how many rows were copied and skipped and whether it was created, or that it failed, was skipped or cancelled, and a summary lists every table that failed with the server's reason. Rows skipped are listed below it, at most the first 1,000 of all tables, each with its table, its place among the rows read, its primary key's values and the server's reason (with any password masked, as in the statement log); the summary counts them all. The workspace tree reads the target's database or schema again where tables were created.
+### New tables
 
-Everything the copy sends appears in the statement log (**View > Statement log**) as part **Copy**, its `CREATE TABLE`, `DROP TABLE` and the statements that add indexes and foreign keys among them (a multi-row `INSERT` is logged with its first row of parameters and how many rows it holds). Messages of failed writes are not logged, as they may quote a row.
+The source definition supplies column types, defaults, collations, generated expressions, identity settings, comments, primary keys, constraints and table options. On MySQL and MariaDB it includes the storage engine and `AUTO_INCREMENT` setting. Make sure referenced types, functions, collations and external sequences exist at the destination.
+
+- PostgreSQL serial columns get their own sequences with the source increment, bounds and cache. Row security is enabled before copying rows when the source uses it. Create partitions, partitioned tables and inherited tables yourself before copying into them.
+- Foreign keys within the source schema or database use the destination names. References to other schemas or databases keep their original targets. HooriDB lets the server assign fresh names to indexes and constraints when a table is renamed, or when an existing object would conflict.
+- HooriDB adds indexes before foreign keys after copying the data. This also applies to PostgreSQL policies and constraints marked `NOT VALID`. If a table fails and the run stops, HooriDB still attempts to finish the tables it created.
+
+### Foreign key cycles
+
+HooriDB copies referenced tables before their children when possible. For existing MySQL and MariaDB tables with circular or self-references, it may temporarily disable foreign key checks in the copy session. Those tables commit once per table even under **Per batch**. HooriDB checks references to earlier tables and the current table before committing. References to later tables in the cycle are checked after all copies finish. The report lists any violations found then, and those rows remain committed.
+
+PostgreSQL enforces existing foreign keys during the copy. A row that refers to a later row can fail. A new copy with a different name can avoid conflicts with existing constraints because HooriDB adds the new table's foreign keys after loading the rows.
