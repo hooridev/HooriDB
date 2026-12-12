@@ -3,6 +3,7 @@ package dev.hoori.db.core.data;
 import dev.hoori.db.core.query.QueryException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -14,12 +15,14 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
+import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
-/** Parse filter input independently of SQL rendering. Document filters share booleans and instants. */
-final class FilterValues {
-  private FilterValues() {}
+/** Converts text to typed values. Filters require a match and imports allow server conversions. */
+final class InputValues {
+  private InputValues() {}
 
   private static final DateTimeFormatter ANY_OFFSET_TIME = new DateTimeFormatterBuilder()
       .append(DateTimeFormatter.ISO_LOCAL_TIME)
@@ -37,7 +40,25 @@ final class FilterValues {
   private static final Pattern FILTER_DECIMAL =
       Pattern.compile("[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?");
 
-  static Object parse(Field field, String raw, ZoneId zone) throws QueryException {
+  private static final DateTimeFormatter LOCAL = new DateTimeFormatterBuilder()
+      .append(DateTimeFormatter.ISO_LOCAL_DATE)
+      .optionalStart()
+      .appendLiteral('T')
+      .optionalEnd()
+      .optionalStart()
+      .appendLiteral(' ')
+      .optionalEnd()
+      .append(DateTimeFormatter.ISO_LOCAL_TIME)
+      .toFormatter(Locale.ROOT)
+      .withResolverStyle(ResolverStyle.STRICT);
+  private static final DateTimeFormatter MOMENT = new DateTimeFormatterBuilder()
+      .append(LOCAL)
+      .parseLenient()
+      .appendOffset("+HH:MM:ss", "Z")
+      .toFormatter(Locale.ROOT)
+      .withResolverStyle(ResolverStyle.STRICT);
+
+  static Object forFilter(Field field, String raw, ZoneId zone) throws QueryException {
     var name = field.name();
     return switch (field.kind()) {
       case TEXT -> raw;
@@ -106,12 +127,16 @@ final class FilterValues {
     }
   }
 
-  static Boolean parseBoolean(String name, String raw) throws QueryException {
+  private static Optional<Boolean> booleanValue(String raw) {
     return switch (raw.strip().toLowerCase(Locale.ROOT)) {
-      case "true", "t", "1", "yes", "y", "on" -> Boolean.TRUE;
-      case "false", "f", "0", "no", "n", "off" -> Boolean.FALSE;
-      default -> throw refused(name, "expects true or false: " + raw);
+      case "true", "t", "1", "yes", "y", "on" -> Optional.of(true);
+      case "false", "f", "0", "no", "n", "off" -> Optional.of(false);
+      default -> Optional.empty();
     };
+  }
+
+  static Boolean parseBoolean(String name, String raw) throws QueryException {
+    return booleanValue(raw).orElseThrow(() -> refused(name, "expects true or false: " + raw));
   }
 
   static OffsetDateTime parseMoment(String name, String raw, ZoneId zone) throws QueryException {
@@ -148,5 +173,34 @@ final class FilterValues {
 
   static QueryException refused(String column, String detail) {
     return refused("Column " + column + " " + detail);
+  }
+  /** Keep unfamiliar file values as text for the server to convert or reject. */
+  static Object fromFile(Kind kind, String text) {
+    if (text == null) {
+      return null;
+    }
+    try {
+      return switch (kind) {
+        case DATE_TIME_ZONED ->
+          OffsetDateTime.parse(text.strip(), MOMENT).withOffsetSameInstant(ZoneOffset.UTC);
+        case DATE_TIME -> LocalDateTime.parse(text.strip(), LOCAL);
+        case BOOLEAN -> {
+          var truth = booleanValue(text);
+          yield truth.isPresent() ? truth.get() : text.strip();
+        }
+        case BINARY -> bytes(text.strip());
+        case TEXT, INTEGER, DECIMAL, DATE, TIME, JSON, OTHER -> text;
+      };
+    } catch (DateTimeException | IllegalArgumentException _) {
+      return text;
+    }
+  }
+
+  private static Binary bytes(String text) {
+    var hex = text.startsWith("\\x") || text.startsWith("0x") || text.startsWith("0X")
+        ? text.substring(2)
+        : text;
+    var bytes = HexFormat.of().parseHex(hex);
+    return new Binary(bytes, bytes.length);
   }
 }

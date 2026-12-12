@@ -626,17 +626,18 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
   // The change's statement: its row named exactly, as it runs, or plainly, for people to read.
   private String sql(
       Provider provider, Change change, boolean exact, Function<Object, String> value) {
-    var table = Rows.qualified(provider, this.table);
+    var qualified = Rows.qualified(provider, table);
     return switch (change) {
       case Change.Update(var row, var values) -> {
         var set = new StringJoiner(", ");
         values.forEach((column, v) ->
             set.add(name(provider, column) + " = " + value.apply(into(provider, column, v))));
-        yield "UPDATE " + table + " SET " + set + where(provider, row, exact, value);
+        yield "UPDATE " + qualified + " SET " + set + where(provider, row, exact, value);
       }
-      case Change.Delete(var row) -> "DELETE FROM " + table + where(provider, row, exact, value);
+      case Change.Delete(var row) ->
+        "DELETE FROM " + qualified + where(provider, row, exact, value);
       case Change.Insert(var inserted)
-      when inserted.isEmpty() -> provider.dialect().rows().defaults(table, name(provider, 0));
+      when inserted.isEmpty() -> provider.dialect().rows().defaults(qualified, name(provider, 0));
       case Change.Insert(var inserted) -> {
         var names = new StringJoiner(", ");
         var values = new StringJoiner(", ");
@@ -645,7 +646,8 @@ public record Changes(Table table, List<Column> columns, List<Change> changes, b
           values.add(value.apply(into(provider, column, v)));
         });
         var overrides = overriding ? provider.dialect().rows().overriding() : "";
-        yield "INSERT INTO " + table + " (" + names + ")" + overrides + " VALUES (" + values + ")";
+        yield "INSERT INTO " + qualified + " (" + names + ")" + overrides + " VALUES (" + values
+            + ")";
       }
     };
   }

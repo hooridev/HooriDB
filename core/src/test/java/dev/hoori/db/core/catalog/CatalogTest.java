@@ -1,5 +1,6 @@
 package dev.hoori.db.core.catalog;
 
+import static dev.hoori.db.core.TestJdbc.fake;
 import static dev.hoori.db.core.catalog.CatalogServerTest.assertFailure;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -9,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.catalog.CatalogException.Failure;
 import dev.hoori.db.core.connection.Provider;
-import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -18,7 +18,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
-import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
 
 /** What needs no server: wrong arguments, and a driver that cannot stop its query. */
@@ -116,7 +115,7 @@ class CatalogTest {
     // As a driver whose server no longer answers: the cancel goes nowhere, and the query waits on
     // its socket until an interrupt of its virtual thread closes it, or an abort does on the
     // executor it is given, as pgjdbc and MySQL Connector/J do.
-    var statement = fake(PreparedStatement.class, (name, arguments) -> switch (name) {
+    var statement = fake(PreparedStatement.class, (name, _) -> switch (name) {
       case "executeQuery" -> {
         executing.countDown();
         try {
@@ -125,7 +124,7 @@ class CatalogTest {
           closed.countDown();
         }
         ended.countDown();
-        yield new SQLException("Socket closed", "08006");
+        throw new SQLException("Socket closed", "08006");
       }
       default -> null;
     });
@@ -154,18 +153,5 @@ class CatalogTest {
     // Closed, and the query over, by the time the call returned.
     assertTrue(connection.isClosed());
     assertEquals(0, ended.getCount());
-  }
-
-  // Answers each call by its method's name and arguments, with a thrown SQLException where the
-  // answer is one, and false for a boolean that it has no answer for.
-  private static <T> T fake(Class<T> type, BiFunction<String, Object[], Object> answer) {
-    return type.cast(Proxy.newProxyInstance(
-        type.getClassLoader(), new Class<?>[] {type}, (proxy, method, arguments) -> {
-          var result = answer.apply(method.getName(), arguments);
-          if (result instanceof SQLException e) {
-            throw e;
-          }
-          return result == null && method.getReturnType() == boolean.class ? false : result;
-        }));
   }
 }

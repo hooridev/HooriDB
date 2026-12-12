@@ -9,19 +9,16 @@ import dev.hoori.db.core.definition.Definition;
 import dev.hoori.db.core.definition.Item;
 import dev.hoori.db.core.definition.Placement;
 import dev.hoori.db.core.query.QueryException;
-import dev.hoori.db.core.sql.Secrets;
 import dev.hoori.db.core.transfer.Report.Entry;
 import dev.hoori.db.core.transfer.Report.Stage;
 import dev.hoori.db.core.transfer.Report.State;
 import java.io.Serial;
-import java.math.BigDecimal;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -63,7 +60,7 @@ import java.util.stream.IntStream;
  * its own, committed as the transfer says. Where a row fails and the transfer skips rows, each
  * batch is written within a savepoint, and where it fails, row by row, so that only the rows the
  * target refuses are left out, which the report lists, at most {@link Inserts#LISTED} of them, with
- * what the server said, masked as the statement log masks it; {@link #REPEATED} rows refused one
+ * what the server said, masked as the statement log masks it; {@link RowRefusals#LIMIT} rows refused one
  * after another for the same reason that may not be theirs, as a timeout of a lock, fail the table
  * instead. A table to be emptied is emptied
  * first in that transaction, after the tables to be emptied that refer to it, which are emptied
@@ -89,9 +86,6 @@ public final class Copier {
   /** About how many bytes a batch holds at most, of which fewer rows are read where they are large. */
   static final long BUDGET = 8L * 1024 * 1024;
 
-  // The most characters of a key's value that a row skipped shows.
-  private static final int SHOWN = 100;
-
   // Why a table that refers to others in a circle may fail as its rows are written.
   static final String CIRCLE = "Its table and others of the copy refer to each other in a circle,"
       + " which no order of the tables serves, so that a row that refers to one written later"
@@ -103,12 +97,6 @@ public final class Copier {
       + " order of its key, so that a row that refers to a later one fails.";
 
   private static final String ROLLBACK_FAILED = " Rolling it back failed: ";
-
-  /**
-   * How many rows refused one after another, for the same reason that may not be theirs, as a
-   * timeout of a lock or a full disk, fail their table, as the reason is then the target's.
-   */
-  static final int REPEATED = 10;
 
   private final Transfer transfer;
   private final Source source;
@@ -513,7 +501,7 @@ public final class Copier {
         if (key.table().equals(key.referenced())) {
           selfReferring.add(key.table());
         } else {
-          refers.computeIfAbsent(key.table(), t -> new HashSet<>()).add(key.referenced());
+          refers.computeIfAbsent(key.table(), _ -> new HashSet<>()).add(key.referenced());
         }
       }
     }
@@ -748,13 +736,8 @@ public final class Copier {
     private Entry table;
     private long written;
     private long kept;
-    private long read; // the rows read so far
-    private long skipped; // the rows the target refused
     private boolean writing; // whether a write runs, whose failure may be a row's
     private boolean unchecked; // whether the session's checks of keys are off for it
-    private String repeating; // the kind of the last row's refusal that may not be the row's
-    private long repeats; // how many rows one after another were refused so
-    private long refusedAt = -1; // the place of the last row refused among those read
     private Boolean transactional; // whether its rows are undone with a rollback, once asked
 
     Copying(Entry table) {
@@ -876,6 +859,8 @@ public final class Copier {
   private void copyRows(int index, Plan plan, Source.Reading reading, Copying copying)
       throws QueryException, CatalogException, InterruptedException {
     var into = copying.table.copy().to();
+    var refusals =
+        new RowRefusals(copying.table.copy(), plan.selection(), target.provider(), skipped);
     Batch batch;
     do {
       batch = reading.next(transfer.batch(), batchBytes);
@@ -887,89 +872,20 @@ public final class Copier {
           }
           var written = target.writeEach(into, plan.columns(), batch.rows(), copying.transactional);
           copying.written += written.count();
-          skip(copying, plan, batch.rows(), written.refused());
+          copying.table = copying.table.skipped(refusals.addBatch(batch.rows(), written.refused()));
         } else {
           copying.written += target.write(into, plan.columns(), batch.rows());
         }
         copying.writing = false;
-        copying.read += batch.rows().size();
         // Rows written with the checks off are committed once they are checked, at the end.
         if (transfer.commit() == Transfer.Commit.BATCH && !copying.unchecked) {
           commit();
           copying.kept = copying.written;
         }
-        copying.table = copying.table.skipped(copying.skipped);
         tables.set(index, copying.table.rows(copying.written, copying.kept));
         tell();
       }
     } while (batch.more());
-  }
-
-  // Counts the rows of the batch that the target refused, and lists them while the list has
-  // room, by their place among the rows read and their key.
-  private void skip(
-      Copying copying, Plan plan, List<List<Object>> rows, List<Target.Refused> refused)
-      throws QueryException {
-    for (var row : refused) {
-      repeated(copying, copying.read + row.index(), row);
-    }
-    copying.skipped += refused.size();
-    for (var row : refused) {
-      if (skipped.size() >= Inserts.LISTED) {
-        return;
-      }
-      skipped.add(new Report.Skipped(
-          copying.table.copy(),
-          copying.read + row.index() + 1,
-          key(plan.selection(), rows.get(row.index())),
-          Secrets.masked(row.message(), target.provider())));
-    }
-  }
-
-  // Counts the rows refused one after another for the same reason that may not be theirs, the
-  // row's place among those read; at REPEATED of them, that reason fails the table.
-  private static void repeated(Copying copying, long at, Target.Refused row) throws QueryException {
-    if (row.kind() != null && row.kind().equals(copying.repeating) && at == copying.refusedAt + 1) {
-      copying.repeats++;
-    } else {
-      copying.repeating = row.kind();
-      copying.repeats = 1;
-    }
-    copying.refusedAt = at;
-    if (copying.repeating != null && copying.repeats >= REPEATED) {
-      throw QueryException.of(
-          QueryException.Failure.OTHER,
-          String.format(
-              Locale.ROOT,
-              "The target refused %,d rows one after another for the same reason, which is not"
-                  + " theirs: %s",
-              copying.repeats,
-              row.message()));
-    }
-  }
-
-  // The values of the row's key, as name = value, joined by commas; empty without a key.
-  private static String key(Selection selection, List<Object> row) {
-    var parts = new ArrayList<String>();
-    for (var column : selection.key()) {
-      for (var i = 0; i < selection.columns().size(); i++) {
-        if (selection.columns().get(i).name().equals(column.name())) {
-          parts.add(column.name() + " = " + shown(row.get(i)));
-        }
-      }
-    }
-    return String.join(", ", parts);
-  }
-
-  // A value of a key as a person reads it, a long one cut short.
-  private static String shown(Object value) {
-    var text = switch (value) {
-      case null -> "NULL";
-      case byte[] bytes -> "0x" + HexFormat.of().formatHex(bytes);
-      case BigDecimal number -> number.toPlainString();
-      default -> value.toString();
-    };
-    return text.length() > SHOWN ? text.substring(0, SHOWN) + "…" : text;
   }
 
   // Rolls back the table's copy that failed and tells why; false, or it throws where the run was
@@ -986,7 +902,7 @@ public final class Copier {
         target.commit();
       });
     }
-    var left = copying.table.skipped(copying.skipped).rows(copying.written, copying.kept);
+    var left = copying.table.rows(copying.written, copying.kept);
     if (cancelled(e)) {
       if (unended == null) {
         tables.set(index, left.with(State.CANCELLED));

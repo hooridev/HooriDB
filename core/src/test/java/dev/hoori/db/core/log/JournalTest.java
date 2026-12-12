@@ -1,5 +1,6 @@
 package dev.hoori.db.core.log;
 
+import static dev.hoori.db.core.TestJdbc.fake;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -17,7 +18,6 @@ import dev.hoori.db.core.monitor.ServerSession;
 import dev.hoori.db.core.monitor.SqlMonitor;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.Secrets;
-import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -283,48 +283,33 @@ class JournalTest {
 
   @Test
   void sqlMonitorRecordsCancelAndEndUnderMonitorAndNotReads() throws Exception {
-    var empty = (ResultSet) Proxy.newProxyInstance(
-        ResultSet.class.getClassLoader(),
-        new Class<?>[] {ResultSet.class},
-        (_, method, _) -> switch (method.getName()) {
-          case "next" -> false;
-          case "close" -> null;
-          default -> throw new UnsupportedOperationException(method.getName());
-        });
-    var found = (ResultSet) Proxy.newProxyInstance(
-        ResultSet.class.getClassLoader(),
-        new Class<?>[] {ResultSet.class},
-        (_, method, _) -> switch (method.getName()) {
-          case "next", "getBoolean" -> true;
-          case "close" -> null;
-          default -> throw new UnsupportedOperationException(method.getName());
-        });
-    var plain = (Statement) Proxy.newProxyInstance(
-        Statement.class.getClassLoader(),
-        new Class<?>[] {Statement.class},
-        (_, method, _) -> switch (method.getName()) {
-          case "setEscapeProcessing", "close" -> null;
-          case "executeQuery" -> empty;
-          default -> throw new UnsupportedOperationException(method.getName());
-        });
-    var prepared = (PreparedStatement) Proxy.newProxyInstance(
-        PreparedStatement.class.getClassLoader(),
-        new Class<?>[] {PreparedStatement.class},
-        (_, method, _) -> switch (method.getName()) {
-          case "setString", "close" -> null;
-          case "execute" -> true;
-          case "getResultSet" -> found;
-          default -> throw new UnsupportedOperationException(method.getName());
-        });
-    var connection = (Connection) Proxy.newProxyInstance(
-        Connection.class.getClassLoader(),
-        new Class<?>[] {Connection.class},
-        (_, method, _) -> switch (method.getName()) {
-          case "createStatement" -> plain;
-          case "prepareStatement" -> prepared;
-          case "isClosed" -> false;
-          default -> throw new UnsupportedOperationException(method.getName());
-        });
+    var empty = fake(ResultSet.class, (method, _) -> switch (method) {
+      case "next" -> false;
+      case "close" -> null;
+      default -> throw new UnsupportedOperationException(method);
+    });
+    var found = fake(ResultSet.class, (method, _) -> switch (method) {
+      case "next", "getBoolean" -> true;
+      case "close" -> null;
+      default -> throw new UnsupportedOperationException(method);
+    });
+    var plain = fake(Statement.class, (method, _) -> switch (method) {
+      case "setEscapeProcessing", "close" -> null;
+      case "executeQuery" -> empty;
+      default -> throw new UnsupportedOperationException(method);
+    });
+    var prepared = fake(PreparedStatement.class, (method, _) -> switch (method) {
+      case "setString", "close" -> null;
+      case "execute" -> true;
+      case "getResultSet" -> found;
+      default -> throw new UnsupportedOperationException(method);
+    });
+    var connection = fake(Connection.class, (method, _) -> switch (method) {
+      case "createStatement" -> plain;
+      case "prepareStatement" -> prepared;
+      case "isClosed" -> false;
+      default -> throw new UnsupportedOperationException(method);
+    });
     var monitor = new SqlMonitor(connection, Provider.POSTGRESQL);
     var session = new ServerSession(
         "101",

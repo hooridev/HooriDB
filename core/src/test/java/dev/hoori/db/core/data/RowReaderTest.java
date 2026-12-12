@@ -1,10 +1,10 @@
 package dev.hoori.db.core.data;
 
+import static dev.hoori.db.core.TestJdbc.fake;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import dev.hoori.db.core.connection.Provider;
-import java.lang.reflect.Proxy;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.Types;
@@ -92,28 +92,22 @@ class RowReaderTest {
   }
 
   private static ResultSetMetaData metadata(List<ColumnMeta> columns) {
-    return (ResultSetMetaData) Proxy.newProxyInstance(
-        ResultSetMetaData.class.getClassLoader(),
-        new Class<?>[] {ResultSetMetaData.class},
-        (proxy, method, args) -> switch (method.getName()) {
-          case "getColumnCount" -> columns.size();
-          case "getColumnLabel" -> columns.get((int) args[0] - 1).label();
-          case "getColumnTypeName" -> columns.get((int) args[0] - 1).typeName();
-          case "getColumnType" -> columns.get((int) args[0] - 1).jdbcType();
-          case "getPrecision" -> columns.get((int) args[0] - 1).precision();
-          case "getCatalogName", "getTableName", "getColumnName" -> "";
-          default -> throw new UnsupportedOperationException(method.getName());
-        });
+    return fake(ResultSetMetaData.class, (method, args) -> switch (method) {
+      case "getColumnCount" -> columns.size();
+      case "getColumnLabel" -> columns.get((int) args[0] - 1).label();
+      case "getColumnTypeName" -> columns.get((int) args[0] - 1).typeName();
+      case "getColumnType" -> columns.get((int) args[0] - 1).jdbcType();
+      case "getPrecision" -> columns.get((int) args[0] - 1).precision();
+      case "getCatalogName", "getTableName", "getColumnName" -> "";
+      default -> throw new UnsupportedOperationException(method);
+    });
   }
 
   private static ResultSet row(Object... values) {
-    return (ResultSet) Proxy.newProxyInstance(
-        ResultSet.class.getClassLoader(),
-        new Class<?>[] {ResultSet.class},
-        (proxy, method, args) -> switch (method.getName()) {
-          case "getString" -> (String) values[(int) args[0] - 1];
-          case "getBytes" -> (byte[]) values[(int) args[0] - 1];
-          default -> throw new UnsupportedOperationException(method.getName());
-        });
+    return fake(ResultSet.class, (method, args) -> switch (method) {
+      case "getString" -> (String) values[(int) args[0] - 1];
+      case "getBytes" -> (byte[]) values[(int) args[0] - 1];
+      default -> throw new UnsupportedOperationException(method);
+    });
   }
 }

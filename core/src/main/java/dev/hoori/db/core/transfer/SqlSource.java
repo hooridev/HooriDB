@@ -48,7 +48,7 @@ public record SqlSource(Connection connection, Provider provider) implements Sou
           provider,
           Purpose.SESSION,
           sql,
-          done -> Outcome.DONE,
+          _ -> Outcome.DONE,
           () -> Query.run(connection, provider, sql, statement -> statement.execute()));
     }
   }
@@ -65,7 +65,7 @@ public record SqlSource(Connection connection, Provider provider) implements Sou
         provider,
         Purpose.TRANSFER,
         sql,
-        named -> Outcome.rows(1),
+        _ -> Outcome.rows(1),
         () -> Query.query(connection, provider, sql, rows -> {
           var named = new StringJoiner("\n");
           if (rows.next()) {
@@ -112,7 +112,7 @@ public record SqlSource(Connection connection, Provider provider) implements Sou
         provider,
         Purpose.TRANSFER,
         sql,
-        n -> Outcome.rows(1),
+        _ -> Outcome.rows(1),
         () -> Query.query(connection, provider, sql, rows -> {
           rows.next();
           return rows.getLong(1);
@@ -211,7 +211,7 @@ public record SqlSource(Connection connection, Provider provider) implements Sou
             }
             return batch(count, budget);
           },
-          batch -> false);
+          _ -> false);
     }
 
     private void execute() throws SQLException {

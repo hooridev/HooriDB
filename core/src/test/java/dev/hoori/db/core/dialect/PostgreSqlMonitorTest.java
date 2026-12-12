@@ -1,12 +1,12 @@
 package dev.hoori.db.core.dialect;
 
+import static dev.hoori.db.core.TestJdbc.fake;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.monitor.ServerSession;
-import java.lang.reflect.Proxy;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import org.junit.jupiter.api.Test;
@@ -37,21 +37,20 @@ class PostgreSqlMonitorTest {
       "2026-11-21 10:00:00+00"
     };
     boolean[] none = {false};
-    var row = (ResultSet) Proxy.newProxyInstance(
-        ResultSet.class.getClassLoader(), new Class<?>[] {ResultSet.class}, (proxy, m, args) -> {
-          if (m.getName().equals("wasNull")) {
-            return none[0];
-          }
-          var value = values[(Integer) args[0]];
-          none[0] = value == null;
-          return switch (m.getName()) {
-            case "getString" -> value == null ? null : value.toString();
-            case "getBoolean" -> value != null && (Boolean) value;
-            case "getInt" -> value == null ? 0 : (Integer) value;
-            case "getDouble" -> value == null ? 0.0 : (Double) value;
-            default -> throw new UnsupportedOperationException(m.getName());
-          };
-        });
+    var row = fake(ResultSet.class, (m, args) -> {
+      if (m.equals("wasNull")) {
+        return none[0];
+      }
+      var value = values[(Integer) args[0]];
+      none[0] = value == null;
+      return switch (m) {
+        case "getString" -> value == null ? null : value.toString();
+        case "getBoolean" -> value != null && (Boolean) value;
+        case "getInt" -> value == null ? 0 : (Integer) value;
+        case "getDouble" -> value == null ? 0.0 : (Double) value;
+        default -> throw new UnsupportedOperationException(m);
+      };
+    });
     return MONITOR.session(row);
   }
 

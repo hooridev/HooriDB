@@ -12,22 +12,15 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.channels.ClosedByInterruptException;
 import java.sql.Connection;
-import java.time.DateTimeException;
-import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeFormatterBuilder;
-import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.StringJoiner;
 
@@ -150,7 +143,7 @@ public final class Inserts {
   @FunctionalInterface
   public interface Progress {
 
-    Progress NONE = count -> {};
+    Progress NONE = _ -> {};
 
     void at(Count count);
   }
@@ -320,9 +313,8 @@ public final class Inserts {
           () -> Query.run(connection, provider, sql, statement -> statement.executeLargeUpdate()));
     }
 
-    // Writes every row of the source, a batch at a time, up to the row it stops at.
     Report all(Source source, int rows) throws QueryException, IOException {
-      var batch = new ArrayList<Row.Values>();
+      var pending = new ArrayList<Row.Values>();
       long characters = 0;
       for (var row = source.next(); row != null; row = source.next()) {
         read++;
@@ -330,49 +322,57 @@ public final class Inserts {
           case Row.Unreadable(var line, var reason) -> {
             var failure = new Failed(line, reason);
             if (options.onError() == OnError.STOP) {
-              // A row before it may fail first; what went in is taken back all the same.
-              var earlier = batch.isEmpty() ? null : batch(batch, false);
-              return stop(earlier != null ? earlier : failure);
+              // An earlier row can fail first. Keep both in the transaction we roll back.
+              var earlier = flush(pending, false);
+              return stop(Objects.requireNonNullElse(earlier, failure));
             }
             fail(failure);
           }
           case Row.Values values -> {
-            if (values.values().size() != kinds.size()) {
-              throw new IllegalArgumentException(
-                  values.values().size() + " values for " + kinds.size() + " columns");
-            }
-            batch.add(values);
-            characters += values.values().stream()
-                .mapToLong(v -> v == null ? 0 : v.length())
-                .sum();
+            characters += size(values);
+            pending.add(values);
           }
         }
-        if (batch.size() >= rows || characters >= CHARACTERS) {
-          var stopped = batch(batch, true);
+        if (pending.size() >= rows || characters >= CHARACTERS) {
+          var stopped = flush(pending, true);
           if (stopped != null) {
             return stop(stopped);
           }
-          batch.clear();
+          pending.clear();
           characters = 0;
         }
       }
-      // A cancel as the last rows were read, of which none went: the commit has not begun.
+      // Cancellation while reading the tail must still prevent its commit.
       if (Thread.currentThread().isInterrupted()) {
         throw QueryException.of(QueryException.Failure.CANCELLED, "");
       }
-      var stopped = batch.isEmpty() ? null : batch(batch, true);
+      var stopped = flush(pending, true);
       return stopped != null ? stop(stopped) : new Report(count(), failed, null, false);
     }
 
-    // Writes the batch, and in a transaction of each batch commits it where asked: the row it
-    // stopped at, or null. Rows with a moment that the server would store as another go one by
-    // one, which fails them.
-    private Failed batch(List<Row.Values> batch, boolean commit) throws QueryException {
-      var bound = batch.stream().map(row -> new Bound(row.line(), values(row))).toList();
+    private long size(Row.Values row) {
+      var values = row.values();
+      if (values.size() != kinds.size()) {
+        throw new IllegalArgumentException(
+            values.size() + " values for " + kinds.size() + " columns");
+      }
+      return values.stream().filter(Objects::nonNull).mapToLong(String::length).sum();
+    }
+
+    private Failed flush(List<Row.Values> pending, boolean commit) throws QueryException {
+      if (pending.isEmpty()) {
+        return null;
+      }
+      var bound =
+          pending.stream().map(row -> new Bound(row.line(), values(row))).toList();
       var shifted = shifted(bound);
-      var stopped = shifted.isEmpty() ? whole(bound) : oneByOne(bound, shifted);
-      if (stopped != null) {
-        return stopped;
+      // A batch containing an ambiguous moment needs the same per-row diagnosis as a
+      // statement the server rejected. Never send the ambiguous values to the server.
+      if (!shifted.isEmpty() || attempt(bound).isPresent()) {
+        var stopped = oneByOne(bound, shifted);
+        if (stopped != null) {
+          return stopped;
+        }
       }
       if (commit && options.commit() == Commit.EACH_BATCH) {
         Transactions.commit(connection, provider);
@@ -382,58 +382,42 @@ public final class Inserts {
       return null;
     }
 
-    // Writes the rows in one statement, or one at a time where it fails: the row it stopped at, or
-    // null.
-    private Failed whole(List<Bound> rows) throws QueryException {
-      var savepoint = Transactions.savepoint(connection, provider, Purpose.IMPORT);
-      try {
-        insert(rows);
-        Transactions.release(connection, provider, Purpose.IMPORT, savepoint);
-        written += rows.size();
-        return null;
-      } catch (QueryException e) {
-        if (ofTable(e)) {
-          throw e;
+    private Optional<String> attempt(List<Bound> rows) throws QueryException {
+      var result =
+          InsertResult.atSavepoint(connection, provider, Purpose.IMPORT, () -> insert(rows));
+      return switch (result) {
+        case InsertResult.Written _ -> {
+          written += rows.size();
+          yield Optional.empty();
         }
-        Transactions.rollBack(connection, provider, Purpose.IMPORT, savepoint);
-        return oneByOne(rows, Set.of());
-      }
+        case InsertResult.Refused refusal -> Optional.of(refusal.message());
+      };
     }
 
-    // Writes the rows one at a time, each within a savepoint, but those with a shifted moment: the
-    // row it stopped at, or null.
     private Failed oneByOne(List<Bound> rows, Set<OffsetDateTime> shifted) throws QueryException {
       for (var row : rows) {
-        var moment = row.values().stream()
-            .filter(v -> v instanceof OffsetDateTime && shifted.contains(v))
-            .findFirst();
-        Failed failure;
-        if (moment.isPresent()) {
-          failure = new Failed(
-              row.line(),
-              "The server would store another moment than " + moment.get()
-                  + ": the session's time zone shows its time twice, or it is out of range");
-        } else {
-          var savepoint = Transactions.savepoint(connection, provider, Purpose.IMPORT);
-          try {
-            insert(List.of(row));
-            Transactions.release(connection, provider, Purpose.IMPORT, savepoint);
-            written++;
-            continue;
-          } catch (QueryException e) {
-            if (ofTable(e)) {
-              throw e;
-            }
-            Transactions.rollBack(connection, provider, Purpose.IMPORT, savepoint);
-            failure = new Failed(row.line(), e.detail().isEmpty() ? e.getMessage() : e.detail());
-          }
+        var problem = writeOne(row, shifted);
+        if (problem.isEmpty()) {
+          continue;
         }
+        var failure = new Failed(row.line(), problem.get());
         if (options.onError() == OnError.STOP) {
           return failure;
         }
         fail(failure);
       }
       return null;
+    }
+
+    private Optional<String> writeOne(Bound row, Set<OffsetDateTime> shifted)
+        throws QueryException {
+      for (var value : row.values()) {
+        if (value instanceof OffsetDateTime moment && shifted.contains(moment)) {
+          return Optional.of("The server would store another moment than " + moment
+              + ": the session's time zone shows its time twice, or it is out of range");
+        }
+      }
+      return attempt(List.of(row));
     }
 
     // The values of the row as they are bound, as its columns' kinds read them and as each column
@@ -443,7 +427,7 @@ public final class Inserts {
       var values = new Object[texts.size()];
       var dialect = provider.dialect().rows();
       for (var i = 0; i < values.length; i++) {
-        values[i] = dialect.into(columns.get(i), value(kinds.get(i), texts.get(i)));
+        values[i] = dialect.into(columns.get(i), InputValues.fromFile(kinds.get(i), texts.get(i)));
       }
       return Arrays.asList(values);
     }
@@ -467,7 +451,7 @@ public final class Inserts {
           : provider.dialect().rows().shifted(connection, provider, Purpose.IMPORT, moments);
     }
 
-    private void insert(List<Bound> rows) throws QueryException {
+    private long insert(List<Bound> rows) throws QueryException {
       var dialect = provider.dialect().rows();
       var values = new ArrayList<Object>();
       var parameter = Changes.parameters(dialect, values);
@@ -478,7 +462,7 @@ public final class Inserts {
         sql.append(row);
       }
       var statement = sql.toString();
-      Journal.sql(
+      return Journal.sql(
           provider,
           Purpose.IMPORT,
           statement,
@@ -530,71 +514,5 @@ public final class Inserts {
       case ClosedByInterruptException _, InterruptedIOException _ -> true;
       default -> false;
     };
-  }
-
-  // Whether the failure is of the table or the connection rather than of a row: no other row
-  // would go in either.
-  private static boolean ofTable(QueryException e) {
-    return switch (e.failure()) {
-      case CONNECTION_LOST, ABORTED, CANCELLED, ACCESS_DENIED, NOT_FOUND -> true;
-      case COLUMNS_CHANGED, CLAUSE_REFUSED, OTHER -> false;
-    };
-  }
-
-  private static final DateTimeFormatter LOCAL = new DateTimeFormatterBuilder()
-      .append(DateTimeFormatter.ISO_LOCAL_DATE)
-      .optionalStart()
-      .appendLiteral('T')
-      .optionalEnd()
-      .optionalStart()
-      .appendLiteral(' ')
-      .optionalEnd()
-      .append(DateTimeFormatter.ISO_LOCAL_TIME)
-      .toFormatter(Locale.ROOT)
-      .withResolverStyle(ResolverStyle.STRICT);
-  private static final DateTimeFormatter MOMENT = new DateTimeFormatterBuilder()
-      .append(LOCAL)
-      .parseLenient()
-      .appendOffset("+HH:MM:ss", "Z")
-      .toFormatter(Locale.ROOT)
-      .withResolverStyle(ResolverStyle.STRICT);
-
-  /**
-   * The text as the value it is bound as for a column of the kind: the text itself, but where the
-   * kind reads a file's text otherwise, as the class says; null stays NULL, and a text that is no
-   * such value stays text, which the server reads or refuses.
-   */
-  static Object value(Kind kind, String text) {
-    if (text == null) {
-      return null;
-    }
-    try {
-      return switch (kind) {
-        case DATE_TIME_ZONED ->
-          OffsetDateTime.parse(text.strip(), MOMENT).withOffsetSameInstant(ZoneOffset.UTC);
-        case DATE_TIME -> LocalDateTime.parse(text.strip(), LOCAL);
-        case BOOLEAN -> truth(text.strip());
-        case BINARY -> bytes(text.strip());
-        case TEXT, INTEGER, DECIMAL, DATE, TIME, JSON, OTHER -> text;
-      };
-    } catch (DateTimeException | IllegalArgumentException _) {
-      return text;
-    }
-  }
-
-  private static Object truth(String text) {
-    return switch (text.toLowerCase(Locale.ROOT)) {
-      case "true", "t", "1", "yes", "y", "on" -> Boolean.TRUE;
-      case "false", "f", "0", "no", "n", "off" -> Boolean.FALSE;
-      default -> text;
-    };
-  }
-
-  private static Binary bytes(String text) {
-    var hex = text.startsWith("\\x") || text.startsWith("0x") || text.startsWith("0X")
-        ? text.substring(2)
-        : text;
-    var bytes = HexFormat.of().parseHex(hex);
-    return new Binary(bytes, bytes.length);
   }
 }

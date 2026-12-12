@@ -1,5 +1,6 @@
 package dev.hoori.db.core.query;
 
+import static dev.hoori.db.core.TestJdbc.fake;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -9,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.query.QueryException.Failure;
-import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -115,7 +115,7 @@ class QueryTest {
     }
 
     Connection connection() {
-      var statement = fake(PreparedStatement.class, name -> switch (name) {
+      var statement = fake(PreparedStatement.class, (name, _) -> switch (name) {
         case "executeQuery" -> {
           executions.incrementAndGet();
           executing.countDown();
@@ -527,27 +527,6 @@ class QueryTest {
     assertNotNull(failure[0]);
     assertTrue(interrupted[0]);
     return failure[0];
-  }
-
-  private interface Answer {
-    Object answer(String method, Object[] arguments) throws SQLException;
-  }
-
-  private interface NamedAnswer {
-    Object answer(String method) throws SQLException;
-  }
-
-  private static <T> T fake(Class<T> type, NamedAnswer answer) {
-    return fake(type, (method, arguments) -> answer.answer(method));
-  }
-
-  // Answers each call by its method's name, and false for a boolean that it has no answer for.
-  private static <T> T fake(Class<T> type, Answer answer) {
-    return type.cast(Proxy.newProxyInstance(
-        type.getClassLoader(), new Class<?>[] {type}, (proxy, method, arguments) -> {
-          var result = answer.answer(method.getName(), arguments);
-          return result == null && method.getReturnType() == boolean.class ? false : result;
-        }));
   }
 
   @Test

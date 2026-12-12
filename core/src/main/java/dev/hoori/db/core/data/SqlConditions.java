@@ -1,6 +1,6 @@
 package dev.hoori.db.core.data;
 
-import static dev.hoori.db.core.data.FilterValues.refused;
+import static dev.hoori.db.core.data.InputValues.refused;
 
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.query.QueryException;
@@ -170,7 +170,7 @@ final class SqlConditions {
               ? dialect.equalsExactly(quoted, field, value)
               : dialect.equalsIgnoringCase(quoted, field, value);
         }
-        yield dialect.compare(quoted, field, "=", FilterValues.parse(field, value, zone));
+        yield dialect.compare(quoted, field, "=", InputValues.forFilter(field, value, zone));
       }
     };
   }
@@ -188,10 +188,10 @@ final class SqlConditions {
     }
     var parts = new StringJoiner(AND);
     if (!lo.isEmpty()) {
-      parts.add(dialect.compare(quoted, field, ">=", FilterValues.parse(field, lo, zone)));
+      parts.add(dialect.compare(quoted, field, ">=", InputValues.forFilter(field, lo, zone)));
     }
     if (!hi.isEmpty()) {
-      parts.add(dialect.compare(quoted, field, "<=", FilterValues.parse(field, hi, zone)));
+      parts.add(dialect.compare(quoted, field, "<=", InputValues.forFilter(field, hi, zone)));
     }
     return parts.toString();
   }
@@ -203,7 +203,7 @@ final class SqlConditions {
     }
     var items = new StringJoiner(", ");
     for (var value : values) {
-      items.add(dialect.literal(FilterValues.parse(field, value, zone)));
+      items.add(dialect.literal(InputValues.forFilter(field, value, zone)));
     }
     return quoted + " IN (" + items + ")";
   }

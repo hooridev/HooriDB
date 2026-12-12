@@ -1,5 +1,6 @@
 package dev.hoori.db.core.nullability;
 
+import static dev.hoori.db.core.TestJdbc.fake;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -8,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.connection.Provider;
-import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.time.Duration;
 import java.time.Instant;
@@ -20,13 +20,6 @@ class NullabilityTest {
 
   private static ColumnInfo col(String name) {
     return new ColumnInfo(name, "text", Optional.empty(), false, false, Optional.empty());
-  }
-
-  private static Connection unusedConnection() {
-    return (Connection) Proxy.newProxyInstance(
-        Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (_, _, _) -> {
-          throw new AssertionError("Should not touch connection");
-        });
   }
 
   @Test
@@ -83,7 +76,9 @@ class NullabilityTest {
 
   @Test
   void listRejectsMongoDbAndMismatchedContainers() {
-    var conn = unusedConnection();
+    var conn = fake(Connection.class, (method, _) -> {
+      throw new AssertionError("Unexpected call to " + method);
+    });
     var db = new Database("app", false);
     var schema = new Schema(db, "public", false);
     assertThrows(
