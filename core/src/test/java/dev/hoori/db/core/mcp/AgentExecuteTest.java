@@ -20,9 +20,13 @@ import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.execution.Result;
+import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
+import dev.hoori.db.core.log.Purpose;
+import dev.hoori.db.core.query.QueryException;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -188,17 +192,47 @@ class AgentExecuteTest {
   }
 
   @Test
-  void collectorKeepsTheServersWarnings() {
-    var collector = new AgentExecute.Collector();
+  void aCountWithWarningsSucceedsOnlyIfTheWriteSessionSurvives() throws QueryException {
     var warning = new Message("Data truncated for column 'name' at row 1", "01000", 1265);
-    assertNull(collector.apply(new Portion(
+    var portion = new Portion(
         List.of(new Result.Count(1)),
         List.of(warning),
         false,
-        Duration.ofMillis(3),
+        Duration.ZERO,
         Transaction.OPEN,
-        false)));
-    assertEquals(List.of(warning), collector.messages());
+        false);
+    String sql = "UPDATE t SET name = 'long'";
+    var success = AgentSql.execute(new Write(portion, Abandoned.NOTHING), sql, System.nanoTime());
+    assertInstanceOf(AgentExecute.Outcome.Count.class, success.outcome());
+    assertEquals(List.of(warning), success.messages());
+
+    var lost = new Abandoned(Optional.of(Failure.connectionLost()), List.of());
+    var result = AgentSql.execute(new Write(portion, lost), sql, System.nanoTime());
+    var failed = assertInstanceOf(AgentExecute.Outcome.Failed.class, result.outcome());
+    assertEquals(Failure.Kind.CONNECTION_LOST, failed.failure().kind());
+    assertTrue(failed.connectionLost());
+  }
+
+  private record Write(Portion reply, Abandoned close) implements AgentSql.Session, AgentSql.Run {
+    @Override
+    public Status status() {
+      return new Status(Transaction.OPEN, false);
+    }
+
+    @Override
+    public void manual(boolean manual) {
+      throw new AssertionError("Session already in manual mode");
+    }
+
+    @Override
+    public AgentSql.Run run(String sql, Purpose purpose) {
+      return this;
+    }
+
+    @Override
+    public Portion next(int count) {
+      return reply;
+    }
   }
 
   @Test

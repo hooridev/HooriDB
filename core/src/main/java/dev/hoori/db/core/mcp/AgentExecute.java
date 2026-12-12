@@ -1,5 +1,7 @@
 package dev.hoori.db.core.mcp;
 
+import static dev.hoori.db.core.mcp.AgentSql.elapsed;
+
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.dialect.ClientDialect;
@@ -14,9 +16,7 @@ import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
-import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
-import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.Reads;
 import dev.hoori.db.core.sql.TransactionControl;
@@ -244,83 +244,12 @@ public final class AgentExecute {
       return new Outcome.Refused(invalid);
     }
     long started = System.nanoTime();
-    var ready = ensureManual(connection, provider, started);
-    if (ready != null) {
-      return ready;
-    }
-    return runStatement(connection, provider, sql, started);
-  }
-
-  private static Outcome ensureManual(Connection connection, Provider provider, long started) {
     try {
-      var status = Status.of(connection, provider);
-      if (status.autoCommit() == null) {
-        return new Outcome.Failed(
-            Failure.of(Failure.Kind.OTHER, UNVERIFIABLE_AUTOCOMMIT),
-            Transaction.UNKNOWN,
-            elapsed(started),
-            false);
-      }
-      if (Boolean.TRUE.equals(status.autoCommit())) {
-        if (status.transaction() != Transaction.NONE) {
-          return new Outcome.Failed(
-              Failure.of(
-                  Failure.Kind.OTHER,
-                  "Auto-commit is on while a transaction is open; refusing to execute."),
-              status.transaction(),
-              elapsed(started),
-              false);
-        }
-        Query.within(
-            connection,
-            provider,
-            Execution.ENDING,
-            () -> Journal.call(Purpose.TRANSACTION, Journal.autoCommit(false), () -> {
-              connection.setAutoCommit(false);
-              return null;
-            }));
-        var after = Status.of(connection, provider);
-        if (!Boolean.FALSE.equals(after.autoCommit())) {
-          return new Outcome.Failed(
-              Failure.of(Failure.Kind.OTHER, UNVERIFIABLE_AUTOCOMMIT),
-              after.transaction(),
-              elapsed(started),
-              false);
-        }
-      }
-      return null;
+      return AgentSql.execute(new AgentSql.Jdbc(connection, provider), sql, started)
+          .outcome();
     } catch (QueryException e) {
       return failedFromQuery(connection, provider, e, started);
     }
-  }
-
-  private static Outcome runStatement(
-      Connection connection, Provider provider, String sql, long started) {
-    var collector = new Collector();
-    Failure failure = null;
-    boolean connectionLost = false;
-    Transaction tx = Transaction.UNKNOWN;
-    var execution = new Execution(connection, provider, sql, false, Purpose.AGENT);
-    try {
-      var step = readAll(execution::next, collector);
-      failure = step.failure();
-      connectionLost = step.connectionLost();
-      tx = step.transaction();
-    } finally {
-      var abandoned = execution.abandon();
-      if (abandoned.connectionLost()) {
-        connectionLost = true;
-      }
-    }
-    if (!connectionLost && tx == Transaction.UNKNOWN) {
-      tx = readTransaction(connection, provider);
-    }
-    var took = elapsed(started);
-    if (failure != null) {
-      return new Outcome.Failed(
-          failure, tx, took, connectionLost || failure.kind() == Failure.Kind.CONNECTION_LOST);
-    }
-    return collector.finish(tx, took, connectionLost);
   }
 
   /** What reading a statement to its end came to: its first failure, if any. */
@@ -446,10 +375,6 @@ public final class AgentExecute {
         Transaction.UNKNOWN,
         elapsed(started),
         e.connectionLost());
-  }
-
-  private static Duration elapsed(long startedNanos) {
-    return Duration.ofNanos(Math.max(0L, System.nanoTime() - startedNanos));
   }
 
   /**

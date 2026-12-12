@@ -10,6 +10,7 @@ import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.mcp.AgentExecute;
+import dev.hoori.db.core.mcp.AgentSql;
 import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.mcp.McpTools;
 import dev.hoori.db.core.query.QueryException;
@@ -261,8 +262,22 @@ final class AgentWrites {
   }
 
   private record Executed(AgentExecute.Outcome outcome, String usedDb, List<Message> messages) {
-    Executed(AgentExecute.Outcome outcome, String usedDb) {
-      this(outcome, usedDb, List.of());
+    static Executed run(
+        Servers.Link link,
+        String database,
+        boolean switchDatabase,
+        String statement,
+        Script.Parsed parsed)
+        throws QueryException {
+      long started = System.nanoTime();
+      if (switchDatabase) {
+        link.use(database);
+      }
+      if (parsed != null) {
+        return new Executed(link.agentExecute(parsed), database, List.of());
+      }
+      var result = AgentSql.execute(link, statement, started);
+      return new Executed(result.outcome(), database, result.messages());
     }
   }
 
@@ -299,19 +314,15 @@ final class AgentWrites {
     if (!ws.documents && ws.pinnedDatabase == null) {
       ws.pinnedDatabase = targetDb;
     }
-    String prevUsed = ws.laneUsedDb;
-    boolean switches = useDb != null && !useDb.equals(prevUsed);
+    boolean switches = useDb != null && !useDb.equals(ws.laneUsedDb);
     var laneSession = ws.laneSession;
-    Lane.Call<Executed, ?> call = ws.documents
-        ? link -> runDocumentExecuteOnLink(link, useDb, prevUsed, parsed)
-        : link -> runExecuteOnLink(link, useDb, prevUsed, statement);
     var stoppable = laneSession
         .lane()
         .askStoppable(
             s.app,
             "agent execute",
             Lane.Priority.VIEW,
-            call,
+            link -> Executed.run(link, useDb, switches, statement, parsed),
             executed -> onExecuteDone(s, ws, laneSession, live, maskedStatement, executed, onDone),
             error -> {
               if (switches && ws.laneSession == laneSession) {
@@ -344,94 +355,6 @@ final class AgentWrites {
     ws.laneOpenDb = openDb;
     ws.laneUsedDb = null;
     return true;
-  }
-
-  private static Executed runDocumentExecuteOnLink(
-      Servers.Link link, String useDb, String prevUsed, Script.Parsed parsed)
-      throws QueryException {
-    String currentUsed = prevUsed;
-    if (useDb != null && !useDb.equals(prevUsed)) {
-      link.use(useDb);
-      currentUsed = useDb;
-    }
-    return new Executed(link.agentExecute(parsed), currentUsed);
-  }
-
-  private static Executed runExecuteOnLink(
-      Servers.Link link, String useDb, String prevUsed, String sql) throws QueryException {
-    long started = System.nanoTime();
-    String currentUsed = prevUsed;
-    if (useDb != null && !useDb.equals(prevUsed)) {
-      link.use(useDb);
-      currentUsed = useDb;
-    }
-    var notReady = ensureManualOnLink(link, started);
-    if (notReady != null) {
-      return new Executed(notReady, currentUsed);
-    }
-    var collector = new AgentExecute.Collector();
-    Failure failure = null;
-    boolean connectionLost = false;
-    Transaction tx = Transaction.UNKNOWN;
-    var run = link.run(sql, Purpose.AGENT);
-    try {
-      var step = AgentExecute.readAll(run::next, collector);
-      failure = step.failure();
-      connectionLost = step.connectionLost();
-      tx = step.transaction();
-    } finally {
-      var lost = run.close().failure().filter(f -> f.kind() == Failure.Kind.CONNECTION_LOST);
-      if (lost.isPresent()) {
-        connectionLost = true;
-        // The rows read succeeded, but the transaction they ran in is gone with the connection.
-        failure = failure == null ? lost.get() : failure;
-      }
-    }
-    if (!connectionLost && tx == Transaction.UNKNOWN) {
-      tx = readStatusSafe(link);
-    }
-    var took = elapsed(started);
-    if (failure != null) {
-      return new Executed(
-          new AgentExecute.Outcome.Failed(
-              failure, tx, took, connectionLost || failure.kind() == Failure.Kind.CONNECTION_LOST),
-          currentUsed);
-    }
-    return new Executed(
-        collector.finish(tx, took, connectionLost), currentUsed, collector.messages());
-  }
-
-  private static AgentExecute.Outcome ensureManualOnLink(Servers.Link link, long started)
-      throws QueryException {
-    var status = link.status();
-    if (status.autoCommit() == null) {
-      return new AgentExecute.Outcome.Failed(
-          Failure.of(Failure.Kind.OTHER, AgentExecute.UNVERIFIABLE_AUTOCOMMIT),
-          Transaction.UNKNOWN,
-          elapsed(started),
-          false);
-    }
-    if (Boolean.TRUE.equals(status.autoCommit())) {
-      if (status.transaction() != Transaction.NONE) {
-        return new AgentExecute.Outcome.Failed(
-            Failure.of(
-                Failure.Kind.OTHER,
-                "Auto-commit is on while a transaction is open; refusing to execute."),
-            status.transaction(),
-            elapsed(started),
-            false);
-      }
-      link.manual(true);
-      var after = link.status();
-      if (!Boolean.FALSE.equals(after.autoCommit())) {
-        return new AgentExecute.Outcome.Failed(
-            Failure.of(Failure.Kind.OTHER, AgentExecute.UNVERIFIABLE_AUTOCOMMIT),
-            after.transaction(),
-            elapsed(started),
-            false);
-      }
-    }
-    return null;
   }
 
   private static void onExecuteDone(

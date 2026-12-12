@@ -1,5 +1,7 @@
 package dev.hoori.db.core.mcp;
 
+import static dev.hoori.db.core.mcp.AgentSql.elapsed;
+
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Field;
@@ -175,7 +177,7 @@ public final class AgentQuery {
     }
     long started = System.nanoTime();
     try {
-      begin(connection, provider);
+      new AgentSql.Jdbc(connection, provider).manual(true);
     } catch (QueryException e) {
       var lost = e.connectionLost();
       return new Outcome.Failed(Failure.fromQuery(connection, provider, e), elapsed(started), lost);
@@ -207,17 +209,6 @@ public final class AgentQuery {
     return builder.apply(portion);
   }
 
-  private static void begin(Connection connection, Provider provider) throws QueryException {
-    Query.within(
-        connection,
-        provider,
-        Execution.ENDING,
-        () -> Journal.call(Purpose.TRANSACTION, Journal.autoCommit(false), () -> {
-          connection.setAutoCommit(false);
-          return null;
-        }));
-  }
-
   private static boolean rollBack(Connection connection, Provider provider) {
     try {
       Query.within(connection, provider, Execution.ENDING, () -> {
@@ -244,10 +235,6 @@ public final class AgentQuery {
     } catch (SQLException | RuntimeException _) {
       Connector.close(connection);
     }
-  }
-
-  private static Duration elapsed(long startedNanos) {
-    return Duration.ofNanos(Math.max(0L, System.nanoTime() - startedNanos));
   }
 
   /** Builds a bounded SQL result with the original field order and duplicate column names. */
