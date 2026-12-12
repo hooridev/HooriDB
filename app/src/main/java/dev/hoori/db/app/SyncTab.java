@@ -430,7 +430,7 @@ final class SyncTab implements Tab {
       case InterruptedException _ ->
         "The changes to " + table(to) + " were not committed, as their session closed first.";
       case QueryException e
-      when gone(e) ->
+      when e.connectionLost() ->
         "The session that wrote the changes to " + table(to) + " was lost as they were"
             + " committed, so whether they were is not known: compare the tables again.";
       default ->
@@ -612,7 +612,7 @@ final class SyncTab implements Tab {
       }
       return; // its session ended under it
     }
-    if (error instanceof QueryException e && gone(e)) {
+    if (error instanceof QueryException e && e.connectionLost()) {
       closeSessions(s); // opened anew by the next run
     }
     problem = switch (error) {
@@ -637,7 +637,7 @@ final class SyncTab implements Tab {
       when e.failure() == QueryException.Failure.CANCELLED ->
         new Problem("Cancelled", "The server cancelled it. Nothing was written.");
       case QueryException e
-      when gone(e) ->
+      when e.connectionLost() ->
         new Problem(
             "Connection lost",
             "A session of the comparison was lost. Nothing was written that was not committed.");
@@ -655,11 +655,6 @@ final class SyncTab implements Tab {
     return to == null || to.id().equals(id)
         ? withheld
         : CatalogTree.words(s.catalog.live(to.id()), withheld);
-  }
-
-  private static boolean gone(QueryException e) {
-    return e.failure() == QueryException.Failure.CONNECTION_LOST
-        || e.failure() == QueryException.Failure.ABORTED;
   }
 
   /**

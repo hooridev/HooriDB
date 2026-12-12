@@ -156,7 +156,7 @@ final class Delivery {
 
   private static List<Matter> matters(Portion portion, boolean plain) {
     var all = new ArrayList<Matter>();
-    var failure = Session.failure(portion);
+    var failure = portion.failure();
     if (failure != null && failure.kind() != Failure.Kind.CANCELLED) {
       all.add(new Matter("It failed: " + said(failure), true));
     }

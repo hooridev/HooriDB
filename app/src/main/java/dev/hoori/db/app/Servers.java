@@ -89,6 +89,8 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntFunction;
+import java.util.function.Supplier;
 
 /**
  * Opens connections to servers, reads their catalog and the rows of their tables, and runs
@@ -554,6 +556,33 @@ interface Servers {
   /** A statement run on a link, as {@link Execution}: it has the link until it is over. */
   interface Run {
 
+    // A loss while reading or releasing a cursor leaves the link unusable for the next call.
+    private static Run track(
+        AtomicBoolean gone, IntFunction<Portion> read, Supplier<Abandoned> release) {
+      return new Run() {
+        @Override
+        public Portion next(int count) {
+          var portion = read.apply(count);
+          if (portion.connectionLoss() != null) {
+            gone.set(true);
+          }
+          return portion;
+        }
+
+        @Override
+        public Abandoned close() {
+          return ended(gone, release.get());
+        }
+      };
+    }
+
+    private static Abandoned ended(AtomicBoolean gone, Abandoned abandoned) {
+      if (abandoned.connectionLost()) {
+        gone.set(true);
+      }
+      return abandoned;
+    }
+
     /** Its results up to the given number of rows, then as many more, as {@link Execution#next}. */
     Portion next(int count);
 
@@ -885,24 +914,10 @@ interface Servers {
       usable();
       var running = new DocumentRun(session, current.get(), statement, current::set, purpose);
       open.set(running);
-      return new Run() {
-        @Override
-        public Portion next(int count) {
-          var portion = running.next(count);
-          for (var result : portion.results()) {
-            if (result instanceof Failure f && f.kind() == Failure.Kind.CONNECTION_LOST) {
-              gone.set(true);
-            }
-          }
-          return portion;
-        }
-
-        @Override
-        public Abandoned close() {
-          open.compareAndSet(running, null);
-          return ended(running.close());
-        }
-      };
+      return Run.track(gone, running::next, () -> {
+        open.compareAndSet(running, null);
+        return running.close();
+      });
     }
 
     @Override
@@ -924,15 +939,6 @@ interface Servers {
         gone.set(true);
       }
       return outcome;
-    }
-
-    // Freeing a cursor that found the connection lost leaves the link gone, as a call does.
-    private Abandoned ended(Abandoned abandoned) {
-      if (abandoned.failure().isPresent()
-          && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
-        gone.set(true);
-      }
-      return abandoned;
     }
 
     @Override
@@ -1087,7 +1093,7 @@ interface Servers {
     @Override
     public Abandoned giveUp() {
       var left = open.getAndSet(null);
-      return left == null ? Abandoned.NOTHING : ended(left.close());
+      return left == null ? Abandoned.NOTHING : Run.ended(gone, left.close());
     }
 
     /** Each within {@link DocumentSession#GRACE}, after which it is given up. */
@@ -1147,18 +1153,6 @@ interface Servers {
       if (gone.get()) {
         throw CatalogException.of(CatalogException.Failure.CONNECTION_LOST, GONE);
       }
-    }
-
-    /** What core said: a failure that leaves the connection lost makes the link gone. */
-    private <T> T saw(T said, Failure failure) {
-      if (failure != null && failure.kind() == Failure.Kind.CONNECTION_LOST) {
-        gone.set(true);
-      }
-      return said;
-    }
-
-    private Abandoned saw(Abandoned ended) {
-      return saw(ended, ended.failure().orElse(null));
     }
 
     @Override
@@ -1410,25 +1404,10 @@ interface Servers {
     // The execution as the statement open on the link until it is over.
     private Run running(Execution execution) {
       open.set(execution);
-      return new Run() {
-        @Override
-        public Portion next(int count) {
-          var portion = execution.next(count);
-          Failure lost = null;
-          for (var result : portion.results()) {
-            if (result instanceof Failure f && f.kind() == Failure.Kind.CONNECTION_LOST) {
-              lost = f;
-            }
-          }
-          return saw(portion, lost);
-        }
-
-        @Override
-        public Abandoned close() {
-          open.compareAndSet(execution, null);
-          return saw(execution.abandon());
-        }
-      };
+      return Run.track(gone, execution::next, () -> {
+        open.compareAndSet(execution, null);
+        return execution.abandon();
+      });
     }
 
     @Override
@@ -1561,7 +1540,7 @@ interface Servers {
     public Abandoned giveUp() {
       // A statement that ran well keeps what it changed, though its rows were not all read.
       var left = open.getAndSet(null);
-      return left == null ? Abandoned.NOTHING : saw(left.abandon());
+      return left == null ? Abandoned.NOTHING : Run.ended(gone, left.abandon());
     }
 
     @Override

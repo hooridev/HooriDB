@@ -377,17 +377,9 @@ final class MonitorTab implements Tab {
     return null;
   }
 
-  /** Whether the failure says that the monitor's connection is gone. */
-  private static boolean lost(Exception error) {
-    return error instanceof ConnectionException
-        || error instanceof QueryException q
-            && (q.failure() == QueryException.Failure.CONNECTION_LOST
-                || q.failure() == QueryException.Failure.ABORTED);
-  }
-
   private void failed(State s, Exception error, Live live, MonitorPage<?> of) {
     var detail = CatalogTree.words(live, detail(error));
-    if (lost(error)) {
+    if (Lane.disconnected(error)) {
       closeSession(s);
       disconnected = new Problem(
           "Disconnected",
@@ -576,7 +568,7 @@ final class MonitorTab implements Tab {
           if (error instanceof InterruptedException) {
             return;
           }
-          if (lost(error)) {
+          if (Lane.disconnected(error)) {
             failed(s, error, live, page);
             return;
           }

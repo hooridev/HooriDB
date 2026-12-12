@@ -257,8 +257,7 @@ public final class AgentQuery {
       connectionLost = step.connectionLost();
     } finally {
       var abandoned = run.close();
-      if (abandoned.failure().isPresent()
-          && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+      if (abandoned.connectionLost()) {
         connectionLost = true;
       }
     }
@@ -334,9 +333,8 @@ public final class AgentQuery {
     try {
       begin(connection, provider);
     } catch (QueryException e) {
-      var lost = e.failure() == QueryException.Failure.CONNECTION_LOST
-          || e.failure() == QueryException.Failure.ABORTED;
-      return new Outcome.Failed(toFailure(connection, provider, e), elapsed(started), lost);
+      var lost = e.connectionLost();
+      return new Outcome.Failed(Failure.fromQuery(connection, provider, e), elapsed(started), lost);
     }
     return executeInTransaction(connection, provider, sql, limit, started);
   }
@@ -353,8 +351,7 @@ public final class AgentQuery {
       connectionLost = step.connectionLost();
     } finally {
       var abandoned = execution.abandon();
-      if (abandoned.failure().isPresent()
-          && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+      if (abandoned.connectionLost()) {
         connectionLost = true;
       }
       if (!rollBack(connection, provider)) {
@@ -466,17 +463,6 @@ public final class AgentQuery {
     } catch (SQLException | RuntimeException _) {
       Connector.close(connection);
     }
-  }
-
-  private static Failure toFailure(Connection connection, Provider provider, QueryException e) {
-    return switch (e.failure()) {
-      case CONNECTION_LOST, ABORTED -> Failure.connectionLost();
-      case CANCELLED -> Failure.cancelled();
-      default ->
-        e.getCause() != null
-            ? Failure.of(connection, provider, e.getCause())
-            : Failure.of(Failure.Kind.OTHER, e.getMessage());
-    };
   }
 
   private static Duration elapsed(long startedNanos) {

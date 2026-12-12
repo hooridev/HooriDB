@@ -218,8 +218,7 @@ public final class AgentExecute {
       connectionLost = step.connectionLost();
     } finally {
       var abandoned = run.close();
-      if (abandoned.failure().isPresent()
-          && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+      if (abandoned.connectionLost()) {
         connectionLost = true;
       }
     }
@@ -346,8 +345,7 @@ public final class AgentExecute {
       tx = step.transaction();
     } finally {
       var abandoned = execution.abandon();
-      if (abandoned.failure().isPresent()
-          && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+      if (abandoned.connectionLost()) {
         connectionLost = true;
       }
     }
@@ -388,8 +386,7 @@ public final class AgentExecute {
 
   /** Whether any failure of the portion lost the connection, also one behind another failure. */
   public static boolean lost(Portion portion) {
-    return portion.results().stream()
-        .anyMatch(r -> r instanceof Failure f && f.kind() == Failure.Kind.CONNECTION_LOST);
+    return portion.connectionLoss() != null;
   }
 
   /**
@@ -402,9 +399,9 @@ public final class AgentExecute {
     try {
       before = Status.of(connection, provider).transaction();
     } catch (QueryException e) {
-      var lost = isLost(e);
+      var lost = e.connectionLost();
       return new EndOutcome.Failed(
-          toFailure(connection, provider, e),
+          Failure.fromQuery(connection, provider, e),
           Transaction.UNKNOWN,
           List.of(),
           false,
@@ -441,8 +438,7 @@ public final class AgentExecute {
       portion = execution.next(1);
     } finally {
       var abandoned = execution.abandon();
-      if (abandoned.failure().isPresent()
-          && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+      if (abandoned.connectionLost()) {
         connectionLost = true;
       }
     }
@@ -469,18 +465,7 @@ public final class AgentExecute {
 
   /** Returns the first non-cancel failure in a portion, or the first cancel failure, or null. */
   public static Failure firstFailure(Portion portion) {
-    Failure cancel = null;
-    for (var result : portion.results()) {
-      if (result instanceof Failure f) {
-        if (f.kind() != Failure.Kind.CANCELLED) {
-          return f;
-        }
-        if (cancel == null) {
-          cancel = f;
-        }
-      }
-    }
-    return cancel;
+    return portion.failure();
   }
 
   private static Transaction readTransaction(Connection connection, Provider provider) {
@@ -494,23 +479,10 @@ public final class AgentExecute {
   private static Outcome.Failed failedFromQuery(
       Connection connection, Provider provider, QueryException e, long started) {
     return new Outcome.Failed(
-        toFailure(connection, provider, e), Transaction.UNKNOWN, elapsed(started), isLost(e));
-  }
-
-  private static boolean isLost(QueryException e) {
-    return e.failure() == QueryException.Failure.CONNECTION_LOST
-        || e.failure() == QueryException.Failure.ABORTED;
-  }
-
-  private static Failure toFailure(Connection connection, Provider provider, QueryException e) {
-    return switch (e.failure()) {
-      case CONNECTION_LOST, ABORTED -> Failure.connectionLost();
-      case CANCELLED -> Failure.cancelled();
-      default ->
-        e.getCause() != null
-            ? Failure.of(connection, provider, e.getCause())
-            : Failure.of(Failure.Kind.OTHER, e.getMessage());
-    };
+        Failure.fromQuery(connection, provider, e),
+        Transaction.UNKNOWN,
+        elapsed(started),
+        e.connectionLost());
   }
 
   private static Duration elapsed(long startedNanos) {

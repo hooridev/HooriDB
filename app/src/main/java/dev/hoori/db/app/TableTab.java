@@ -2330,10 +2330,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
           if (error instanceof InterruptedException) {
             return; // the lane closed under it: asked again as the panel shows it
           }
-          if (error instanceof ConnectionException
-              || error instanceof QueryException e
-                  && (e.failure() == QueryException.Failure.CONNECTION_LOST
-                      || e.failure() == QueryException.Failure.ABORTED)) {
+          if (Lane.disconnected(error)) {
             failed(s, error, false, live, lane);
             return;
           }

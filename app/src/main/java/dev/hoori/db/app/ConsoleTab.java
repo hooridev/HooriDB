@@ -2,7 +2,6 @@ package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.El.row;
-import static dev.hoori.db.app.Session.failure;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
@@ -638,7 +637,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** How the first part of a statement's outcome ended, its failure first. */
   private Outcome outcomeOf(Portion portion) {
-    var failure = failure(portion);
+    var failure = portion.failure();
     if (failure != null) {
       return failure.kind() == Failure.Kind.CANCELLED
           ? new Outcome.Cancelled()
@@ -1721,7 +1720,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     var profile = s.profile(id);
     if (profile == null
         || !(Language.of(profile.provider()) instanceof Language.Shell)
-        || failure(portion) != null
+        || portion.failure() != null
         || parsed == null
         || !parsed.statement().equals(sql)) {
       return null;
@@ -1896,7 +1895,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         s.keeping.edited();
       }
     }
-    var failure = failure(portion);
+    var failure = portion.failure();
     remember(s, outcomeOf(portion), portion.elapsed());
     applied = true; // it was sent, after the session's mode was made sure of
     statements++;
@@ -2009,7 +2008,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       notCommitted(s, sql, ended.before());
       return;
     }
-    var failure = failure(portion);
+    var failure = portion.failure();
     boolean partly = incomplete(portion);
     var done = endedAs(sql, portion, partly);
     heard(
@@ -2018,7 +2017,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
         portion.elapsed(),
         failure == null ? done : outcome(portion));
     // Its warnings came as notices, which Messages shows too ({@link #noticed}).
-    endFailed = failure != null && Session.lost(portion) == null;
+    endFailed = failure != null && portion.connectionLoss() == null;
     if (failure == null) {
       learn(portion, false);
       follow(portion.autoCommit());
@@ -2154,7 +2153,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * is gone.
    */
   private void learn(Portion portion, boolean read) {
-    if (Session.lost(portion) != null || read && portion.transaction() == Transaction.UNKNOWN) {
+    if (portion.connectionLoss() != null || read && portion.transaction() == Transaction.UNKNOWN) {
       return;
     }
     knew(new Status(portion.transaction(), null));
@@ -2290,7 +2289,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           outputs.add(changed);
         }
         case Failure _ -> {
-          // no tab: the failure is said where the portion is taken, through failure(portion)
+          // no tab: the failure is said where the portion is taken, through portion.failure()
         }
       }
     }
@@ -2371,8 +2370,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * seen, and a lost session is opened anew next.
    */
   private void fail(State s, Portion portion) {
-    var f = failure(portion);
-    var lost = Session.lost(portion);
+    var f = portion.failure();
+    var lost = portion.connectionLoss();
     var message = new StringBuilder(f.message());
     if (!f.detail().isEmpty()) {
       message.append('\n').append(f.detail());
@@ -2432,11 +2431,8 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** Whether the failure of a call means the session is gone. */
   private static boolean lost(Exception error) {
-    return error instanceof ConnectionException
-        || error instanceof IllegalStateException // a lane without a connection
-        || error instanceof QueryException e
-            && (e.failure() == QueryException.Failure.CONNECTION_LOST
-                || e.failure() == QueryException.Failure.ABORTED);
+    return Lane.disconnected(error)
+        || error instanceof IllegalStateException; // a lane without a connection
   }
 
   /**
@@ -2569,7 +2565,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
           learn(portion, true);
           follow(portion.autoCommit());
           messages(portion);
-          var failure = failure(portion);
+          var failure = portion.failure();
           if (failure != null) {
             if (before == outputs.size()) {
               output.cut = true;

@@ -495,7 +495,7 @@ final class CatalogTree {
     try {
       keys = link.foreignKeys(table);
     } catch (CatalogException e) {
-      if (!readAlone(e) || Thread.currentThread().isInterrupted()) {
+      if (e.connectionLost() || Thread.currentThread().isInterrupted()) {
         throw e;
       }
     }
@@ -503,7 +503,7 @@ final class CatalogTree {
     try {
       indexes = link.indexes(table);
     } catch (CatalogException e) {
-      if (!readAlone(e) || Thread.currentThread().isInterrupted()) {
+      if (e.connectionLost() || Thread.currentThread().isInterrupted()) {
         throw e;
       }
     }
@@ -622,16 +622,10 @@ final class CatalogTree {
         live.levels.put(node, new NotOpened(e.failure(), e.detail(), timeout));
       }
       case CatalogException e
-      when readAlone(e) -> live.levels.put(node, new NotRead(e.failure(), e.detail()));
+      when !e.connectionLost() -> live.levels.put(node, new NotRead(e.failure(), e.detail()));
       case Exception e -> lose(s, live, detail(e), discarded(e));
     }
     databasesRead(s, node);
-  }
-
-  /** Whether the failure is the read's alone, and leaves the connection as it was. */
-  private static boolean readAlone(CatalogException e) {
-    return e.failure() != CatalogException.Failure.CONNECTION_LOST
-        && e.failure() != CatalogException.Failure.ABORTED;
   }
 
   /** A read in the background: under way while it has work, else why it failed. */
@@ -897,7 +891,7 @@ final class CatalogTree {
               }
               scan.failed = "The database could not be opened";
             }
-            case CatalogException e when readAlone(e) -> scan.failed = title(e.failure());
+            case CatalogException e when !e.connectionLost() -> scan.failed = title(e.failure());
             case Exception e -> {
               live.scans.remove(node);
               lose(s, live, detail(e), discarded(e));

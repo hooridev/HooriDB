@@ -2762,8 +2762,7 @@ final class FakeServers implements Servers {
         connectionLost = failure != null && failure.kind() == Failure.Kind.CONNECTION_LOST;
       } finally {
         var abandoned = running.close();
-        if (abandoned.failure().isPresent()
-            && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+        if (abandoned.connectionLost()) {
           connectionLost = true;
         }
         if (rollbackFailures.contains(number)) {
@@ -2800,8 +2799,7 @@ final class FakeServers implements Servers {
         connectionLost = failure != null && failure.kind() == Failure.Kind.CONNECTION_LOST;
       } finally {
         var abandoned = running.close();
-        if (abandoned.failure().isPresent()
-            && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+        if (abandoned.connectionLost()) {
           connectionLost = true;
         }
       }
@@ -2863,8 +2861,7 @@ final class FakeServers implements Servers {
         connectionLost = step.connectionLost();
       } finally {
         var abandoned = running.close();
-        if (abandoned.failure().isPresent()
-            && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+        if (abandoned.connectionLost()) {
           connectionLost = true;
         }
       }

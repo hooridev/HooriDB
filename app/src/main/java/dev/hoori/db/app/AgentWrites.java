@@ -611,7 +611,7 @@ final class AgentWrites {
       Consumer<ExecuteRun> onDone) {
     ws.runningExecute = null;
     boolean sameLane = ws.laneSession == ranSession;
-    boolean lost = isConnectionLost(error);
+    boolean lost = Lane.disconnected(error);
     if (unanswered(ws, sameLane, noAnswer(error)) || ws.documents && lost) {
       lostWrite(s, ws, sameLane, lost);
       onDone.accept(ExecuteRun.failed(writeUncertain(lost), OUTCOME_UNCERTAIN, Duration.ZERO));
@@ -652,8 +652,7 @@ final class AgentWrites {
 
   private static void markExecuteQueryError(
       State s, WriteSession ws, String maskedStatement, QueryException qe) {
-    if (qe.failure() == QueryException.Failure.CONNECTION_LOST
-        || qe.failure() == QueryException.Failure.ABORTED) {
+    if (qe.connectionLost()) {
       dropWriteLane(s, ws);
     } else if (!ws.documents) {
       ws.serverTx = Transaction.UNKNOWN;
@@ -775,12 +774,11 @@ final class AgentWrites {
       portion = run.next(1);
     } finally {
       var abandoned = run.close();
-      if (abandoned.failure().isPresent()
-          && abandoned.failure().get().kind() == Failure.Kind.CONNECTION_LOST) {
+      if (abandoned.connectionLost()) {
         lost = true;
       }
     }
-    if (AgentExecute.lost(portion)) {
+    if (portion.connectionLoss() != null) {
       lost = true;
     }
     var after = portion.transaction();
@@ -807,7 +805,7 @@ final class AgentWrites {
     }
     var portion = finished.portion();
     postWarnings(s, connName, AgentExecute.COMMIT_SQL, live, portion.messages());
-    var failure = AgentExecute.firstFailure(portion);
+    var failure = portion.failure();
     if (failure != null) {
       onCommitFailed(s, ws, sameLane, connName, live, failure, finished, onDone);
       return;
@@ -930,7 +928,7 @@ final class AgentWrites {
     ws.runningCommit = false;
     boolean sameLane = ws.laneSession == ranSession;
     String connName = connectionName(s, ws.connectionId);
-    boolean lost = isConnectionLost(error);
+    boolean lost = Lane.disconnected(error);
     if (lost && sent) {
       commitLost(s, ws, sameLane, connName, Duration.ZERO, onDone);
       return;
@@ -990,7 +988,7 @@ final class AgentWrites {
     String connName = connectionName(s, ws.connectionId);
     var portion = finished.portion();
     postWarnings(s, connName, AgentExecute.ROLLBACK_SQL, live, portion.messages());
-    var failure = AgentExecute.firstFailure(portion);
+    var failure = portion.failure();
     if (failure != null) {
       if (finished.connectionLost()) {
         if (sameLane) {
@@ -1043,7 +1041,7 @@ final class AgentWrites {
     ws.runningRollbacks = Math.max(0, ws.runningRollbacks - 1); // a teardown may have reset it
     boolean sameLane = ws.laneSession == ranSession;
     String connName = connectionName(s, ws.connectionId);
-    boolean lost = isConnectionLost(error);
+    boolean lost = Lane.disconnected(error);
     if (sameLane) {
       if (lost) {
         dropWriteLane(s, ws);
@@ -1119,7 +1117,7 @@ final class AgentWrites {
             },
             error -> {
               if (settled.compareAndSet(false, true)) {
-                boolean lost = isConnectionLost(error);
+                boolean lost = Lane.disconnected(error);
                 String detail = formatException(live, error, "Rollback failed.");
                 s.notice(
                     connName,
@@ -1219,7 +1217,7 @@ final class AgentWrites {
   private static boolean closeRolledBack(
       State s, String connName, Finished finished, int statements) {
     var portion = finished.portion();
-    if (portion == null || AgentExecute.firstFailure(portion) != null) {
+    if (portion == null || portion.failure() != null) {
       return false;
     }
     if (statements > 0) {
@@ -1297,7 +1295,7 @@ final class AgentWrites {
     }
     postWarnings(
         s, connName, AgentExecute.ROLLBACK_SQL, live, finished.portion().messages());
-    var failure = AgentExecute.firstFailure(finished.portion());
+    var failure = finished.portion().failure();
     if (failure == null) {
       return true;
     }
@@ -1390,15 +1388,6 @@ final class AgentWrites {
   private static String connectionName(State s, UUID connectionId) {
     var profile = s.profile(connectionId);
     return profile == null ? "Connection" : Agents.safeConnectionName(profile);
-  }
-
-  private static boolean isConnectionLost(Exception error) {
-    if (error instanceof ConnectionException) {
-      return true;
-    }
-    return error instanceof QueryException qe
-        && (qe.failure() == QueryException.Failure.CONNECTION_LOST
-            || qe.failure() == QueryException.Failure.ABORTED);
   }
 
   private static String formatException(Live live, Exception error, String fallback) {
