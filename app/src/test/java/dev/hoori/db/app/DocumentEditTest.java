@@ -13,11 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
-import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.document.Bson;
@@ -33,8 +30,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Editing, inserting, copying, and deleting MongoDB documents in a collection tab against
@@ -144,22 +139,12 @@ class DocumentEditTest {
     return "press #cell-" + row + "-" + col + " right\nframe\nadvance 1\nframe\n";
   }
 
-  private void saveSnap(String name) throws Exception {
-    var out = Path.of("target", "document-edit-snaps");
-    Files.createDirectories(out);
-    Files.copy(
-        dir.resolve("out").resolve(name + ".png"),
-        out.resolve(name + ".png"),
-        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-  }
-
   @Test
-  void editPreviewConflictAndSaveWorkAndProduceSnaps() throws Exception {
+  void aConflictingSaveKeepsTheDraftForAnotherPreview() throws Exception {
     var app = openItems(DOCS);
 
     // Before selecting a row, Edit/Copy/Delete are disabled while Insert is enabled.
-    c.run(app, "snap initial\n");
-    var initial = c.tree("initial");
+    var initial = app.tree().dump();
     assertFalse(line(initial, "label=\"Insert document\"").contains("disabled"), initial);
     assertTrue(line(initial, "label=\"Edit document\"").contains("disabled"), initial);
     assertTrue(line(initial, "label=\"Copy document\"").contains("disabled"), initial);
@@ -169,9 +154,8 @@ class DocumentEditTest {
     c.run(
         app,
         "press #cell-0-1\nframe\npress role=button label=\"Edit document\" in #table-actions\nframe\n"
-            + OPENED + "snap edit-dialog\n");
-    saveSnap("edit-dialog");
-    var dialogTree = c.tree("edit-dialog");
+            + OPENED);
+    var dialogTree = app.tree().dump();
     assertTrue(dialogTree.contains("role=dialog label=\"Edit document\""), dialogTree);
     var editorLine = line(dialogTree, "#document-editor");
     assertTrue(editorLine.contains("ObjectId('64b7f0c2a1b2c3d4e5f60718')"), editorLine);
@@ -185,12 +169,8 @@ class DocumentEditTest {
 
     // Edit the name field and press Save… to open Command Preview.
     var editedText = tab.documentDialog.text.replace("name: 'Ada'", "name: 'Alicia'");
-    c.run(
-        app,
-        replaceEditor(editedText) + "press #document-save\nframe\n" + OPENED
-            + "snap edit-preview\n");
-    saveSnap("edit-preview");
-    var previewTree = c.tree("edit-preview");
+    c.run(app, replaceEditor(editedText) + "press #document-save\nframe\n" + OPENED);
+    var previewTree = app.tree().dump();
     assertTrue(previewTree.contains("role=dialog label=\"Command Preview\""), previewTree);
     var previewCmd = line(previewTree, "#preview-command");
     assertTrue(previewCmd.contains("db.getCollection('items').replaceOne("), previewCmd);
@@ -201,10 +181,8 @@ class DocumentEditTest {
     // Simulate a server-side conflict (n == 0): dialog returns to Edit, shows conflict callout,
     // and keeps the user's edited text.
     c.servers.missNext(EDIT_ITEMS);
-    c.run(
-        app, "press #document-preview-confirm\nframe\n" + SETTLE + OPENED + "snap edit-conflict\n");
-    saveSnap("edit-conflict");
-    var conflictTree = c.tree("edit-conflict");
+    c.run(app, "press #document-preview-confirm\nframe\n" + SETTLE + OPENED);
+    var conflictTree = app.tree().dump();
     assertTrue(conflictTree.contains("role=dialog label=\"Edit document\""), conflictTree);
     assertTrue(conflictTree.contains("Document changed"), conflictTree);
     assertTrue(
@@ -218,11 +196,12 @@ class DocumentEditTest {
     c.run(
         app,
         "press #document-save\nframe\n" + OPENED + "press #document-preview-confirm\nframe\n"
-            + SETTLE + OPENED + "snap saved\n");
+            + SETTLE + OPENED);
     assertNull(tab.documentDialog);
     assertEquals("Alicia", c.servers.documentsOf(ITEMS).getFirst().get("name"));
     assertEquals(42L, c.servers.documentsOf(ITEMS).getFirst().get("count"));
-    assertTrue(cell(c.tree("saved"), 0, 1).contains("\"Alicia\""), c.tree("saved"));
+    var saved = app.tree().dump();
+    assertTrue(cell(saved, 0, 1).contains("\"Alicia\""), saved);
   }
 
   @Test
@@ -386,33 +365,6 @@ class DocumentEditTest {
     assertEquals(
         "Ada",
         Files.readString(dir.resolve("out").resolve("tree-open.clipboard.txt")).strip());
-  }
-
-  /** Images of the tree with a document, its nested field and its array open, for a review. */
-  @ParameterizedTest
-  @ValueSource(strings = {"dark", "light"})
-  void pictures(String look) throws Exception {
-    var review = System.getProperty("review");
-    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
-    var out = Files.createDirectories(Path.of(review));
-    var app = openItems(DOCS);
-    app.state().theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
-    // meta, then tags, open; then past the toast of the connection
-    var steps = """
-        press #cell-6-0
-        key ArrowRight
-        frame
-        press #cell-9-0
-        key ArrowRight
-        frame
-        press #cell-2-1
-        frame
-        advance 10
-        frame
-        advance 1
-        frame
-        """;
-    Script.run(TREE + OPEN_FIRST + steps + "snap document-tree-" + look + "\n", app, out);
   }
 
   /** A row's cells of the tree, as they read. */

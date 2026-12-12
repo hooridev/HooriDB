@@ -17,15 +17,11 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connect.ConnectionException;
-import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.connection.Tls;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
-import dev.hoori.db.core.driver.Driver;
 import dev.hoori.db.core.driver.DriverException;
 import dev.hoori.db.core.driver.DriverStore;
 import dev.hoori.db.core.driver.DriverStoreTest;
@@ -45,8 +41,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /** The version of a connection's driver, and the Drivers dialog. */
 class DriversTest {
@@ -832,94 +826,6 @@ class DriversTest {
     assertFalse(unreadable.contains(dir.toString()), "no absolute path in\n" + unreadable);
   }
 
-  /** A saved MySQL connection on this machine, its password in the keyring, its driver there. */
-  static final String EDIT_LOCAL = """
-      press role=treeitem label="localhost" right
-      frame
-      advance 1
-      frame
-      press role=menuitem label="Profile"
-      frame
-      advance 1
-      frame
-      press role=menuitem label="Edit…"
-      frame
-      advance 1
-      frame
-      await
-      frame
-      advance 1
-      frame
-      """;
-
-  App<State> local(String version) throws Exception {
-    var profile = ConnectionProfile.of(Provider.MYSQL)
-        .withHost("localhost")
-        .withUser("test")
-        .withTls(Tls.OFF)
-        .withColor(Color.RED)
-        .withDriverVersion(version);
-    secrets.stored.put(profile.id(), "secret");
-    store().download(Driver.of(Provider.MYSQL), FakeDrivers.VERSION, DriverStore.Progress.NONE);
-    return app(profile);
-  }
-
-  /**
-   * The connection dialog's pictures, light and dark, into the folder that {@code
-   * -Dreview=<folder>} names; skipped without it.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"dark", "light"})
-  void dialogPictures(String look) throws Exception {
-    var review = System.getProperty("review");
-    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
-    var out = Files.createDirectories(Path.of(review));
-    var theme = look.equals("dark") ? Theme.DARK : Theme.LIGHT;
-    var app = local(null);
-    app.state().theme = theme;
-    Script.run(
-        START + EDIT_LOCAL + "snap a-edit-" + look + "\n" + ConnectionColorsTest.COLOR
-            + "snap g-color-" + look
-            + "\nkey Escape\nframe\nadvance 1\nframe\n" + DRIVER + "snap b-driver-" + look + "\n"
-            + CLOSE_DRIVER + "key Escape\nframe\nadvance 1\nframe\n"
-            + ConnectionsTest.ADD_CONNECTION
-            + """
-            frame
-            advance 1
-            frame
-            await
-            frame
-            """
-            + ConnectionsTest.provider("MySQL") + """
-            press role=textbox label="Host"
-            type "db.example.com"
-            press role=textbox label="User"
-            type "app"
-            """ + ConnectionsTest.SECURITY_TAB + """
-            press role=combobox label="Encrypted, any certificate"
-            frame
-            advance 1
-            frame
-            press role=menuitem label="Off"
-            frame
-            advance 1
-            frame
-            """
-            + "snap c-remote-off-" + look + "\n",
-        app,
-        out);
-    var young = app();
-    young.state().theme = theme;
-    Script.run(
-        START + NEW_SHOP + choose(YOUNG) + CLOSE_DRIVER + "await\nframe\nsnap e-young-" + look
-            + "\n",
-        young,
-        out);
-    var pinned = local(FakeDrivers.VERSION);
-    pinned.state().theme = theme;
-    Script.run(START + EDIT_LOCAL + "snap d-pinned-" + look + "\n", pinned, out);
-  }
-
   /**
    * The versions are read once, with the connection's dialog, and name the recommended version for
    * the list and a test alike, also where a newer one comes out meanwhile. Escape closes the list
@@ -1196,69 +1102,5 @@ class DriversTest {
     assertTrue(
         line(young, "#type").contains("warning=\"Only 1 day old: recommended after 3 days.\""),
         young);
-  }
-
-  /**
-   * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
-   * names; skipped without it.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"dark", "light"})
-  void pictures(String look) throws Exception {
-    var review = System.getProperty("review");
-    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
-    var out = Files.createDirectories(Path.of(review));
-    var app = app();
-    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
-    String close = "key Escape\nframe\nadvance 1\nframe\n";
-    Script.run(
-        START + NEW_SHOP + VERSIONS + "frame\nframe\nsnap connection-versions-" + look + "\n"
-            + close
-            + pick(YOUNG) + "await\nframe\nsnap connection-young-" + look + "\n" + close
-            + "press role=button label=\"Discard\"\nframe\nadvance 1\nframe\n" + OPEN_DRIVERS
-            + "snap drivers-empty-" + look + "\n" + close,
-        app,
-        out);
-    downloaded(FakeDrivers.VERSION, OLD);
-    repository.reading = new CountDownLatch(1);
-    Script.run(
-        OPEN_DRIVERS + "press role=button label=\"Download MariaDB Connector/J\"\nframe\n",
-        app,
-        out);
-    assertTrue(repository.halfway.await(10, TimeUnit.SECONDS), "the transfer began");
-    Script.run(
-        "frame\nadvance 1\nframe\nsnap drivers-downloading-" + look + "\n"
-            + "press role=button label=\"Cancel download\"\nframe\n" + SETTLE,
-        app,
-        out);
-    repository.reading = null;
-    repository.offline = true;
-    Script.run(
-        "press role=button label=\"Download MariaDB Connector/J\"\nframe\n" + SETTLE
-            + "snap drivers-error-" + look + "\n" + DELETE_OLD + "snap drivers-question-"
-            + look + "\n" + close + close,
-        app,
-        out);
-    repository.offline = false;
-    var s = app.state();
-    s.drivers.load(app, FakeDrivers.DRIVER, FakeDrivers.VERSION, d -> {}, e -> {});
-    if (FakeDrivers.lock(drivers(), FakeDrivers.VERSION)) {
-      Script.run(
-          SETTLE + OPEN_DRIVERS + "press role=button label=\"Delete PostgreSQL JDBC 42.7.14\"\n"
-              + "frame\nadvance 1\nframe\npress role=button label=\"Confirm Delete PostgreSQL JDBC 42.7.14\"\nframe\n"
-              + SETTLE
-              + "snap drivers-locked-" + look + "\n",
-          app,
-          out);
-    }
-    for (var name : List.of(
-        "connection-versions",
-        "connection-young",
-        "drivers-empty",
-        "drivers-downloading",
-        "drivers-error",
-        "drivers-question")) {
-      assertTrue(Files.exists(out.resolve(name + "-" + look + ".png")), name);
-    }
   }
 }

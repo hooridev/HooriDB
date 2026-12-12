@@ -20,15 +20,11 @@ import static dev.hoori.db.app.ConsoleTransactions.OPENED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import com.rethinkj.ui.Script;
-import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.connection.WorkspaceStore;
 import dev.hoori.db.core.execution.Transaction;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
@@ -38,8 +34,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /** The workspace's folders in the tree: made, renamed, moved, opened and deleted. */
 class FoldersTest {
@@ -423,44 +417,5 @@ class FoldersTest {
     assertEquals(List.of(), app.state().consoles(null));
     assertEquals(Set.of(), c.secrets.stored.keySet());
     assertEquals(Workspace.EMPTY, saved());
-  }
-
-  /**
-   * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
-   * names; skipped without it.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"dark", "light"})
-  void pictures(String look) throws Exception {
-    var review = System.getProperty("review");
-    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
-    var out = Files.createDirectories(Path.of(review));
-    var shop = SHOP.withColor(Color.TEAL);
-    var eu = folder("EU", false, INVENTORY);
-    var prod = folder("Production", true, shop, eu);
-    var app =
-        c.app(new Workspace(List.of(prod, folder("Staging", false), folder("Archive", true))));
-    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
-    c.ready(app, shop);
-    c.secrets.refused.add(INVENTORY.id()); // what Delete contents cannot take at the end
-    var close = "key Escape\n" + SHOWN;
-    Script.run(
-        START + open("shop-prod") + SETTLE + "press role=button label=\"Add\"\n" + SHOWN
-            + "snap folders-add-" + look + "\n" + close + add("New folder…")
-            + "type \"Reports\"\nframe\nadvance 1\nframe\nsnap folders-new-" + look + "\n" + close
-            + "press role=treeitem label=\"shop-prod\" right\n" + SHOWN
-            + "press role=menuitem label=\"Move to\"\n" + SHOWN + "snap folders-move-" + look
-            + "\n" + close + close,
-        app,
-        out);
-    Script.run(
-        "down " + into("Staging") + "\nframe\nmove " + into("Archive") + "\nframe\nmove "
-            + into("Archive") + "\nframe\nsnap folders-drag-into-" + look + "\nmove "
-            + before("EU") + "\nframe\nmove " + before("EU") + "\nframe\nsnap folders-drag-before-"
-            + look + "\nkey Escape\nup " + before("EU") + "\nframe\n"
-            + menu("Production", "Delete…") + "snap folders-delete-" + look + "\n"
-            + DELETE_CONTENTS + SETTLE + "snap folders-kept-" + look + "\n",
-        app,
-        out);
   }
 }

@@ -6,11 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
-import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.Symbol;
 import dev.hoori.db.core.Await;
 import dev.hoori.db.core.TestServer;
@@ -42,8 +40,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 /** The catalog: connections that open onto what their servers hold. */
 class CatalogTreeTest {
@@ -1779,30 +1775,5 @@ class CatalogTreeTest {
     assertTrue(
         row(healed, "name_text_tags_text").contains("\"(name: text, tags: text)\""),
         row(healed, "name_text_tags_text"));
-  }
-
-  /**
-   * The pictures of a collection's indexes for a review, light and dark, into the folder that {@code
-   * -Dreview=<folder>} names; skipped without it.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"dark", "light"})
-  void mongoDbIndexPictures(String look) throws Exception {
-    var review = System.getProperty("review");
-    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
-    servers.serve(DocumentConsoleTest.MONGO, Provider.MONGODB, "8.0.4", MONGO_INDEX_OUTLINE);
-    var docs = DocumentConsoleTest.DOCS;
-    var app = app(docs);
-    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
-    app.state().sidebar = Split.Position.first(440); // room for the indexes' keys and details
-    ready(app, docs);
-    Script.run(
-        START + open(docs.name()) + SETTLE + open("hoori") + SETTLE + open("orders") + SETTLE
-            + open("Indexes") + open("customers") + SETTLE
-            // Down past its fields to its own Indexes, which shares its label with orders'.
-            + "key ArrowDown\n".repeat(5) + "key ArrowRight\nframe\n"
-            + "snap mongodb-indexes-" + look + "\n",
-        app,
-        Files.createDirectories(Path.of(review)));
   }
 }

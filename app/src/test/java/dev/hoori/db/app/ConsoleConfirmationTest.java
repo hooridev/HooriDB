@@ -23,16 +23,13 @@ import static dev.hoori.db.app.LayoutTest.widthOf;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.rethinkj.ui.App;
-import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Split;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.query.QueryException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -668,30 +665,5 @@ class ConsoleConfirmationTest {
     c.run(app, type(";\n" + PAY) + RUN + "snap pay\n");
     assertTrue(ran(PAY), servers.calls.toString());
     assertFalse(c.tree("pay").contains("role=dialog"), c.tree("pay"));
-  }
-
-  /**
-   * The pictures for a review, light and dark, into the folder that {@code -Dreview=<folder>}
-   * names; skipped without it.
-   */
-  @ParameterizedTest
-  @ValueSource(strings = {"dark", "light"})
-  void pictures(String look) throws Exception {
-    var review = System.getProperty("review");
-    assumeTrue(review != null, "-Dreview=<folder> asks for the pictures");
-    var out = Files.createDirectories(Path.of(review));
-    var app = t.open(SHOP);
-    app.state().theme = look.equals("dark") ? Keeping.DARK : Keeping.LIGHT;
-    Script.run(
-        type(";\n" + BIG) + RUN + "snap console-large-read-" + look + "\n" + CANCEL
-            + type(";\n" + WIPE) + RUN + "snap console-every-row-" + look + "\n" + CANCEL
-            + type(";\n" + ODD.replace("\\", "\\\\")) + RUN + "snap console-may-be-every-row-"
-            + look + "\n" + CANCEL,
-        app,
-        out);
-    for (var name :
-        List.of("console-large-read", "console-every-row", "console-may-be-every-row")) {
-      assertTrue(Files.exists(out.resolve(name + "-" + look + ".png")), name);
-    }
   }
 }

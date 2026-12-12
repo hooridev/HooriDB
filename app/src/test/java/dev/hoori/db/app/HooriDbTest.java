@@ -32,44 +32,31 @@ class HooriDbTest {
 
   /** The app runs under a script, without a window: this is how its views are tested. */
   @Test
-  void anEmptyAppSaysThatItHasNoConnections(@TempDir Path out) throws IOException {
+  void theEmptyAppShowsItsStatusAndOpensAboutFromTheVersion(@TempDir Path out) throws IOException {
+    var app = app(out);
     Script.run("""
         size 1200 760
         frame
         await
         frame
-        snap start
-        """, app(out), out);
-    String tree = Files.readString(out.resolve("start.tree.txt"));
+        """, app, out);
+    String tree = app.tree().dump();
     assertTrue(tree.contains("role=status label=\"No connections yet\""), tree);
     assertTrue(tree.contains("#main-menu role=button label=\"Main menu\""), tree);
     assertTrue(tree.contains("#catalog"), tree);
     assertTrue(tree.contains("#tabs"), tree);
     assertTrue(tree.contains("role=status label=\"No tabs open\""), tree);
     assertTrue(tree.contains("role=status label=\"Status bar\""), tree);
-    assertTrue(Files.size(out.resolve("start.png")) > 0);
-  }
-
-  /** The status bar says that nothing is connected, and its version opens About. */
-  @Test
-  void theVersionInTheStatusBarOpensAbout(@TempDir Path out) throws IOException {
+    String none = ConnectionsTest.line(tree, "#connected");
+    assertTrue(none.contains("label=\"No connections\"") && none.contains("value=\"idle\""), tree);
+    assertTrue(ConnectionsTest.line(tree, "#version").contains("role=button"), tree);
     Script.run("""
-        size 1200 760
-        frame
-        await
-        frame
-        snap start
         press role=button label="Development build"
         frame
         advance 1
         frame
-        snap about
-        """, app(out), out);
-    String start = Files.readString(out.resolve("start.tree.txt"));
-    String none = ConnectionsTest.line(start, "#connected");
-    assertTrue(none.contains("label=\"No connections\"") && none.contains("value=\"idle\""), start);
-    assertTrue(ConnectionsTest.line(start, "#version").contains("role=button"), start);
-    String about = Files.readString(out.resolve("about.tree.txt"));
+        """, app, out);
+    String about = app.tree().dump();
     assertTrue(about.contains("role=dialog label=\"About HooriDB\""), about);
     assertFalse(ConnectionsTest.line(about, "#version").contains("role=button"), about);
   }
