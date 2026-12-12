@@ -13,7 +13,6 @@ import static dev.hoori.db.app.ConsoleRig.ORDERS;
 import static dev.hoori.db.app.ConsoleRig.PAY;
 import static dev.hoori.db.app.ConsoleRig.RUN;
 import static dev.hoori.db.app.ConsoleRig.type;
-import static dev.hoori.db.app.TableRig.cell;
 import static dev.hoori.db.app.TableRig.tabs;
 import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -40,6 +39,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -250,23 +250,28 @@ class ConsoleHistoryTest {
     var historyTree = c.view(app, type("-- before\n\n-- after") + "key ArrowUp\n" + HISTORY);
     String history = dialog(historyTree);
     assertTrue(line(history, "role=dialog").contains("label=\"History of shop-prod\""), history);
-    assertTrue(line(history, "role=textbox label=\"Search\"").contains("focused"), history);
-    assertTrue(cell(history, 0, 0).contains("\"" + ORDERS + "\""), history);
-    assertTrue(cell(history, 3, 2).contains("\"4.0 ms\""), history);
-    assertTrue(cell(history, 0, 3).contains("\"Cancelled\""), history);
-    assertTrue(cell(history, 1, 3).contains("relation \\\"missing\\\" does not exist"), history);
-    assertTrue(cell(history, 2, 3).contains("\"3 rows changed\""), history);
-    assertTrue(cell(history, 3, 3).contains("\"Rows\""), history);
-    assertTrue(line(history, "#row-0").contains("selected"), "the newest is chosen: " + history);
+    assertTrue(
+        line(history, "role=textbox label=\"Search statements\"").contains("focused"), history);
+    assertTrue(line(history, "#run-0 ").contains(ORDERS), history);
+    assertTrue(line(history, "#run-0 ").contains("selected"), history);
+    assertTrue(line(history, "#run-1 ").contains(MISSING), history);
+    assertTrue(line(history, "#run-2 ").contains(PAY), history);
+    assertTrue(line(history, "#run-3 ").contains(COUNT), history);
+    assertTrue(history.contains("4.0 ms"), history);
+    assertTrue(history.contains("Cancelled"), history);
+    assertTrue(history.contains("Failed"), history);
+    assertTrue(history.contains("3 rows changed"), history);
+    assertTrue(history.contains("Rows returned"), history);
     assertTrue(line(history, "#history-preview").contains(ORDERS), history);
     // Any case, any part.
     var foundTree = c.view(app, "type \"FROM o\"\nframe\nframe\n");
     String found = dialog(foundTree);
-    assertTrue(cell(found, 0, 0).contains("\"" + ORDERS + "\""), found);
-    assertTrue(cell(found, 1, 0).contains("\"" + COUNT + "\""), found);
-    assertFalse(found.contains("#cell-2-0"), found);
+    assertTrue(line(found, "#run-0 ").contains(ORDERS), found);
+    assertTrue(line(found, "#run-1 ").contains(COUNT), found);
+    assertFalse(found.contains("#run-2"), found);
+    assertTrue(found.contains("2 of 4 statements"), found);
     // The second, by the keyboard: Enter puts it in at the caret, on the empty line, closed.
-    var selectedEntry = c.view(app, "press #cell-1-0\nframe\n");
+    var selectedEntry = c.view(app, "press #run-0\nframe\nkey ArrowDown\nframe\n");
     String selected = dialog(selectedEntry);
     assertTrue(line(selected, "#history-preview").contains(COUNT), selected);
     assertTrue(line(selected, "#history-preview").contains("readonly"), selected);
@@ -281,7 +286,7 @@ class ConsoleHistoryTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"key Enter", "press #cell-0-0 clicks 2", "press #history-insert"})
+  @ValueSource(strings = {"key Enter", "press #run-0 clicks 2", "press #history-insert"})
   void enterFromTheSearchADoublePressAndInsertEachInsertTheChosenOne(String how) throws Exception {
     var app = ran();
     var insertedTree = c.view(
@@ -378,11 +383,69 @@ class ConsoleHistoryTest {
   }
 
   @Test
+  void thePreviewCopiesTheWholeStatementAndTheListCopiesSelectedRows() throws Exception {
+    var app = k.console(SHOP);
+    var first = "SELECT id\nFROM orders";
+    var today = Instant.parse("2026-12-12T10:00:00Z");
+    app.state().zone = ZoneId.of("UTC");
+    app.state().keeping.history = List.of(
+        new HistoryEntry(
+            SHOP.id(), COUNT, today.minusSeconds(86400), Duration.ofMillis(4), new Outcome.Rows()),
+        new HistoryEntry(SHOP.id(), first, today, Duration.ofMillis(6), new Outcome.Rows()));
+    String copied = dialog(c.view(app, HISTORY + "press #history-copy\nframe\n"));
+    assertTrue(copied.contains("Saturday, 12 December 2026"), copied);
+    assertTrue(copied.contains("Friday, 11 December 2026"), copied);
+    assertEquals(first, app.clipboard().read());
+    assertEquals("", k.tab(app).text);
+    c.run(app, "press #run-0\nframe\nkey ArrowDown shift\nframe\nkey C control\nframe\n");
+    assertEquals(
+        "SELECT id\t2026-12-12 10:00:00\t6.0 ms\tRows\n" + COUNT
+            + "\t2026-12-11 10:00:00\t4.0 ms\tRows",
+        app.clipboard().read());
+  }
+
+  @Test
+  void searchingAfterScrollingRevealsTheMatchEvenAtTheSameIndex() throws Exception {
+    var app = k.console(SHOP);
+    app.state().keeping.history = IntStream.rangeClosed(1, 1000)
+        .mapToObj(i -> new HistoryEntry(
+            SHOP.id(),
+            "SELECT " + i,
+            Instant.ofEpochSecond(i * 5400L),
+            Duration.ofMillis(i),
+            new Outcome.Rows()))
+        .toList();
+    String scrolled = dialog(c.view(app, HISTORY + "scroll #history row 500\nframe\n" + SETTLE));
+    assertFalse(scrolled.contains("#run-0 "), scrolled);
+    String found =
+        dialog(c.view(app, "press #history-search\ntype \"select 1\"\nframe\n" + SETTLE));
+    assertTrue(line(found, "#run-0 ").contains("selected"), found);
+    assertTrue(line(found, "#history-preview").contains("SELECT 1000"), found);
+    String last = dialog(c.view(app, "press #run-0\nframe\nkey End\nframe\n" + SETTLE));
+    assertTrue(line(last, "#run-111 ").contains("selected"), last);
+    assertTrue(line(last, "#history-preview").contains("\"SELECT 1\""), last);
+  }
+
+  @Test
+  void theChosenFailureAndSearchStayInPlaceAcrossAResize() throws Exception {
+    var app = ran();
+    var small =
+        dialog(c.view(app, HISTORY + "type \"missing\"\nframe\nsize 640 640\nframe\n" + SETTLE));
+    assertTrue(line(small, "#history-preview").contains(MISSING), small);
+    assertTrue(small.contains("relation \\\"missing\\\" does not exist"), small);
+    assertTrue(line(small, "role=textbox label=\"Search statements\"").contains("focused"), small);
+    var wide = dialog(c.view(app, "size 1050 740\nframe\n" + SETTLE));
+    assertTrue(line(wide, "#history-preview").contains(MISSING), wide);
+    assertTrue(wide.contains("1 of 4 statements"), wide);
+    assertTrue(line(wide, "role=textbox label=\"Search statements\"").contains("focused"), wide);
+  }
+
+  @Test
   void aSearchThatFindsNothingSaysSoAndInsertWaits() throws Exception {
     var app = ran();
     String none = c.view(app, HISTORY + "type \"nothing like it\"\nframe\nframe\n");
-    assertTrue(none.contains("No statement holds"), none);
-    assertTrue(line(none, "label=\"Insert\"").contains("disabled"), none);
+    assertTrue(none.contains("No matching statements"), none);
+    assertTrue(line(none, "#history-insert").contains("disabled"), none);
   }
 
   @Test
@@ -524,11 +587,11 @@ class ConsoleHistoryTest {
     c.ready(app, SHOP);
     app.state().zone = ZoneId.of("Asia/Tokyo");
     var tokyoTree = c.view(app, START + menu(SHOP.name(), "New console") + SETTLE + HISTORY);
-    assertTrue(cell(dialog(tokyoTree), 0, 1).contains("2026-01-15 19:30:00"), dialog(tokyoTree));
+    assertTrue(dialog(tokyoTree).contains("15 Jan 2026, 19:30:00"), dialog(tokyoTree));
     app.state().zone = ZoneId.of("America/New_York");
     app.invalidate();
     var nyTree = c.view(app, "frame\n");
-    assertTrue(cell(dialog(nyTree), 0, 1).contains("2026-01-15 05:30:00"), dialog(nyTree));
+    assertTrue(dialog(nyTree).contains("15 Jan 2026, 05:30:00"), dialog(nyTree));
   }
 
   /** With keepHistory off, running statements leaves history.json unchanged and keeps what was there. */
