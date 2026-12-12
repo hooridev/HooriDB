@@ -79,6 +79,53 @@ class TableDialogTest {
   }
 
   @Test
+  void inlineSqlIsOptInForEachDialogAndNeverExecutes() throws Exception {
+    var app = opened(false);
+    var initial = c.view(app, EDIT + ADD);
+    assertTrue(line(initial, "#show-sql").contains("checked=false"));
+    assertFalse(initial.contains("#draft-ddl"));
+    var shown = c.view(app, "press #show-sql\n" + SHOW + "press #copy-ddl\nframe\n");
+    assertTrue(shown.contains("#draft-ddl"));
+    assertFalse(shown.contains("#execute-ddl"));
+    assertTrue(app.clipboard().read().contains("ADD COLUMN \"notes\" text"));
+    var invalid = c.view(app, "press #column-name\nkey A control\ntype \"total\"\n" + SHOW);
+    assertTrue(invalid.contains("already in use"));
+    assertFalse(invalid.contains("#copy-ddl"));
+    var reopened =
+        c.view(app, "press #reset-column\n" + SHOW + "press #table-cancel\n" + SETTLE + EDIT);
+    assertTrue(line(reopened, "#show-sql").contains("checked=false"));
+    assertFalse(c.servers.calls.stream().anyMatch(x -> x.startsWith("ddl ")));
+  }
+
+  @Test
+  void filteredRowsKeepTheirEditsWhenCollapsedAndClearingTheFilter() throws Exception {
+    var app = opened(false);
+    var filtered = c.view(app, menu("customers", "Edit table…") + SETTLE + """
+        press #column-filter
+        type "MAIL"
+        frame
+        press role=button label="email"
+        frame
+        press role=spinbutton label="Length"
+        key A control
+        type "320"
+        frame
+        press #column-name
+        key A control
+        type "contact"
+        frame
+        """);
+    assertFalse(filtered.contains("role=button label=\"id\""));
+    assertTrue(line(filtered, "role=button label=\"contact\"").contains("expanded"));
+    var collapsed = c.view(app, "press role=button label=\"contact\"\n" + SHOW);
+    assertFalse(collapsed.contains("#column-name"));
+    c.run(app, "press #column-filter\nkey Escape\n" + SHOW + PREVIEW + "press #copy-ddl\nframe\n");
+    var sql = app.clipboard().read();
+    assertTrue(sql.contains("ALTER COLUMN \"email\" TYPE character varying(320)"), sql);
+    assertTrue(sql.contains("RENAME COLUMN \"email\" TO \"contact\""), sql);
+  }
+
+  @Test
   void sectionCountsFollowTheDraft() throws Exception {
     var app = opened(false);
     c.run(app, EDIT);
@@ -103,7 +150,7 @@ class TableDialogTest {
   }
 
   private static void assertCount(String tree, String page, int count) {
-    var choice = TreeText.block(tree, "role=radio label=\"" + page + "\"");
+    var choice = TreeText.block(tree, "role=option label=\"" + page + "\"");
     assertTrue(choice.contains("label=\"" + count + "\""), choice);
   }
 
@@ -119,7 +166,7 @@ class TableDialogTest {
   }
 
   private static String create(String page) {
-    return "press role=radio label=\"" + page + "\"\n" + SHOW + "press #add-key\n" + SETTLE;
+    return "press role=option label=\"" + page + "\"\n" + SHOW + "press #add-key\n" + SETTLE;
   }
 
   private static String choose(String field, String name) {
@@ -164,7 +211,7 @@ class TableDialogTest {
             START + open(profile.name()) + SETTLE + open(TestServer.DATABASE) + SETTLE
                 + open("public") + SETTLE + open("customers") + SETTLE
                 + table("orders") + SETTLE + EDIT + ADD + """
-            press role=option label="reference"
+            press role=button label="reference"
             frame
             press #column-type
             key A control
@@ -181,7 +228,7 @@ class TableDialogTest {
         assertEquals(6, app.state().tables(profile.id()).getFirst().columns.size());
         c.run(
             app,
-            BACK + "press role=option label=\"status\"\nframe\npress #drop-column\n" + SHOW
+            BACK + "press role=button label=\"status\"\nframe\npress #drop-column\n" + SHOW
                 + PREVIEW);
         assertTrue(line(app.tree().dump(), "#execute-ddl").contains("disabled"));
         c.run(app, "press #confirm-drop\nframe\n");

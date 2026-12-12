@@ -2,7 +2,6 @@ package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
 import static com.rethinkj.ui.El.row;
-import static com.rethinkj.ui.kit.Button.Variant.GHOST;
 import static com.rethinkj.ui.kit.Button.Variant.PRIMARY;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
@@ -15,42 +14,42 @@ import com.rethinkj.ui.editor.CodeEditor;
 import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
-import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.Checkbox;
 import com.rethinkj.ui.kit.Dialog;
-import com.rethinkj.ui.kit.Form;
+import com.rethinkj.ui.kit.Group;
+import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.NavList;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Symbol;
-import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Toggle;
 import com.rethinkj.ui.kit.Tooltip;
+import dev.hoori.db.app.TableColumns.Draft;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.definition.TableChange;
 import dev.hoori.db.core.definition.TableChange.Edit;
 import dev.hoori.db.core.definition.TableDefinition;
-import dev.hoori.db.core.definition.TableDefinition.Field;
 import dev.hoori.db.core.query.QueryException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
 /** A table's column drafts and the read-only preview of what will run on its own session. */
 final class TableDialog {
-  private static final String PREVIEW_TITLE = "Preview DDL";
+  private static final String PREVIEW_TITLE = "Review DDL";
+  private static final String SHOW_SQL = "Show SQL";
   private static final String CANCEL = "Cancel";
   final UUID id;
   private final ConnectionProfile profile;
   private final Table table;
   private final Live.Session session;
-  private final List<Draft> columns = new ArrayList<>();
   private TableDefinition definition;
-  private int selected;
+  private TableColumns columnPage;
+  private CodeEditor.State inlineSql;
   private TableKeys keys;
   private TableKeys.Page page = TableKeys.Page.COLUMNS;
   private String problem;
@@ -90,82 +89,27 @@ final class TableDialog {
 
   private void loaded(State s, TableDefinition read) {
     definition = read;
+    columnPage = new TableColumns(read, () -> problem = null);
     keys = new TableKeys(
         read,
-        columns,
+        columnPage.drafts,
         session.lane(),
         text -> problem = text == null ? null : CatalogTree.words(s.catalog.live(id), text));
-    for (var field : read.fields()) columns.add(new Draft(field));
-  }
-
-  /** Edits stay with their original column regardless of its new name or the selection. */
-  static final class Draft {
-    final Field original;
-    String name;
-    String type;
-    String value;
-    boolean nullable;
-    boolean dropped;
-
-    Draft(Field original) {
-      this.original = original;
-      restore();
-    }
-
-    void restore() {
-      dropped = false;
-      var edit = original == null ? new Edit(null, "", "text", true, "", false) : Edit.of(original);
-      name = edit.name();
-      type = edit.type();
-      value = edit.defaultSql();
-      nullable = edit.nullable();
-    }
-
-    Edit edit() {
-      var editedType =
-          original == null || !type.equals(original.column().type()) ? type.strip() : type;
-      var editedValue =
-          original == null || !value.equals(original.defaultSql()) ? value.strip() : value;
-      return new Edit(original, name, editedType, nullable, editedValue, dropped);
-    }
-
-    boolean key() {
-      return original != null && original.column().keyPosition() > 0;
-    }
-
-    El badge() {
-      if (dropped) return Badge.badge(Badge.Kind.DANGER, "Drop");
-      if (original == null) return Badge.badge(Badge.Kind.SUCCESS, "New");
-      if (edit().changed()) return Badge.badge(Badge.Kind.ACCENT, "Edited");
-      return key() ? Badge.badge(Badge.Kind.WARNING, "PK") : null;
-    }
-  }
-
-  private void add() {
-    columns.add(new Draft(null));
-    selected = columns.size() - 1;
-    problem = null;
-  }
-
-  private void reset(Draft draft) {
-    if (draft.original == null) {
-      columns.remove(selected);
-      selected = Math.max(0, selected - 1);
-    } else {
-      draft.restore();
-    }
-    problem = null;
   }
 
   private int changed() {
-    return (int) columns.stream().filter(d -> d.edit().changed()).count()
-        + (keys == null ? 0 : keys.count());
+    if (columnPage == null) return 0;
+    return (int) columnPage.drafts.stream().filter(d -> d.edit().changed()).count() + keys.count();
+  }
+
+  private TableChange change() {
+    return new TableChange(
+        definition, columnPage.drafts.stream().map(Draft::edit).toList(), keys.edits());
   }
 
   private void preview() {
     try {
-      preview =
-          new TableChange(definition, columns.stream().map(Draft::edit).toList(), keys.edits());
+      preview = change();
       editor = new CodeEditor.State().readOnly(true);
       confirmed = false;
       problem = null;
@@ -272,47 +216,119 @@ final class TableDialog {
     var t = Theme.CURRENT.get();
     var database = table.container().database().name();
     var schema = table.container() instanceof Schema owner ? owner.name() + "." : "";
-    var target = State.name(profile) + "  ·  " + profile.provider().displayName() + "  ·  "
-        + database + " / " + schema + table.name();
-    var content = col()
-        .w(t.size().control() * 25)
-        .gap(t.space().l())
-        .child(label(Label.Variant.MUTED, target).wrapText().key("table-target"));
+    var target =
+        State.name(profile) + "  ·  " + profile.provider().displayName() + "  ·  " + database;
+    var name = schema + table.name();
+    var content = col().w(t.size().control() * 28).gap(t.space().l());
     content.style().maxWidth = Len.percent(1);
+    if (preview != null) {
+      content.child(
+          label(Label.Variant.MUTED, target + " / " + name).wrapText().key("table-target"));
+    }
     if (problem != null) {
       content.child(Callout.callout(Callout.Kind.DANGER, problem).key("table-problem"));
     }
     if (preview != null) return review(s, content, t);
-    return edit(s, content, t);
+    return edit(s, content, t, name, target);
   }
 
-  private El edit(State s, El content, Theme t) {
+  private El edit(State s, El content, Theme t, String name, String target) {
     Runnable cancel = () -> {
       if (!askDiscard(s, null)) close(s);
     };
-    var count = changed();
-    if (keys != null) {
-      content.child(sections(t));
-      if (page == TableKeys.Page.COLUMNS) {
-        var body = row().gap(t.space().xl()).child(columnList(t));
-        if (!columns.isEmpty()) body.child(fields(t, columns.get(selected)));
-        content.child(body);
-      } else {
-        content.child(keys.view(s, page, t));
-      }
-    } else if (problem == null) {
-      content.child(
-          row().gap(t.space().m()).child(Progress.spinner()).child(label("Reading columns…")));
-    }
-    var go = button(PRIMARY, PREVIEW_TITLE, count == 0 ? null : this::preview).key("table-preview");
-    var options = Dialog.options().start(label(Label.Variant.MUTED, summary(count)));
+    var window = s.app.windows().of(s.app);
+    boolean narrow = window != null && window.width() < 28 * t.size().control();
+    int count = changed();
+    editContent(s, content, t, narrow, count);
+    var go = button(PRIMARY, Symbol.ARROW_RIGHT, PREVIEW_TITLE, count == 0 ? null : this::preview)
+        .key("table-preview");
+    var info = Tooltip.whenShortened(
+        label(Label.Variant.SMALL, target)
+            .key("table-target")
+            .ellipsis()
+            .maxSize(t.size().control() * (narrow ? 6 : 12), t.size().control()),
+        target);
+    var mark =
+        Icon.icon(Symbol.TABLE, Icon.Variant.ACCENT, t.size().icon() + t.space().s());
+    var options = Dialog.options()
+        .leading(row()
+            .center()
+            .size(t.size().control(), t.size().control())
+            .radius(t.radius().medium())
+            .fill(t.surface().navigation())
+            .child(mark))
+        .trailing(info, Button.close(cancel))
+        .start(
+            label(Label.Variant.MUTED, summary(count)),
+            narrow && keys != null
+                ? Toggle.toggle(inlineSql != null, SHOW_SQL, this::toggleSql).key("show-sql")
+                : null);
     return Dialog.dialog(
-            "Edit table",
+            "Edit table  /  " + name,
             content,
             List.of(button(SECONDARY, CANCEL, cancel).key("table-cancel"), go),
             cancel,
             options)
         .key("edit-table");
+  }
+
+  private void editContent(State s, El content, Theme t, boolean narrow, int count) {
+    if (keys != null) {
+      float sqlHeight = t.size().control() * (narrow ? 2 : 3);
+      var body = page == TableKeys.Page.COLUMNS
+          ? columnPage.view(t, listHeight(s, t, narrow, sqlHeight))
+          : keys.view(s, page, t);
+      if (narrow) {
+        content.children(sections(t), body);
+      } else {
+        content.child(row()
+            .gap(t.space().xl())
+            .children(sidebar(t), body.grow(1).minSize(0, 0).basis(0)));
+      }
+      if (inlineSql != null) content.child(draftSql(s, t, count).h(sqlHeight));
+    } else if (problem == null) {
+      content.child(
+          row().gap(t.space().m()).child(Progress.spinner()).child(label("Reading columns…")));
+    }
+  }
+
+  // Reserve the fixed head, buttons and toolbars so that the columns scroll inside the dialog.
+  private float listHeight(State s, Theme t, boolean narrow, float sqlHeight) {
+    var unit = t.size().control();
+    var normal = 11 * unit + t.space().l();
+    var window = s.app.windows().of(s.app);
+    if (window == null) return normal;
+    var toolbar = unit + t.space().l();
+    var reserved = 4 * t.space().xl() + 2 * t.size().stroke() + (narrow ? 4 : 3) * toolbar;
+    if (inlineSql != null) reserved += sqlHeight + t.space().l();
+    return Math.clamp(window.height() - reserved, unit * 3, normal);
+  }
+
+  private void toggleSql() {
+    inlineSql = inlineSql == null ? new CodeEditor.State().readOnly(true) : null;
+  }
+
+  private El sidebar(Theme t) {
+    var pages = List.of(TableKeys.Page.values());
+    var items = pages.stream()
+        .map(p -> NavList.item(p.icon, p.title).trailing(countBadge(p)))
+        .toList();
+    var list = NavList.navList(items, page.ordinal(), i -> page = pages.get(i))
+        .key("table-sections")
+        .grow(1);
+    var toggle = Group.switchRow(Symbol.CODE, SHOW_SQL, null, inlineSql != null, this::toggleSql)
+        .key("show-sql");
+    return col()
+        .w(t.size().control() * 6.5f)
+        .padding(t.space().s())
+        .fill(t.surface().panel())
+        .radius(t.radius().medium())
+        .children(list, toggle);
+  }
+
+  private El countBadge(TableKeys.Page section) {
+    var kind = section == page ? Badge.Kind.ACCENT : Badge.Kind.NEUTRAL;
+    return Badge.badge(kind, Long.toString(keys.size(section)));
   }
 
   private El sections(Theme t) {
@@ -324,9 +340,7 @@ final class TableDialog {
     var sections = pages.iterator();
     for (var choice : selector.children()) {
       if (!"radio".equals(choice.role())) continue;
-      var section = sections.next();
-      var kind = section == page ? Badge.Kind.ACCENT : Badge.Kind.NEUTRAL;
-      choice.gap(t.space().s()).child(Badge.badge(kind, Long.toString(keys.size(section))));
+      choice.gap(t.space().s()).child(countBadge(sections.next()));
     }
     return selector;
   }
@@ -342,143 +356,40 @@ final class TableDialog {
         .child(action);
   }
 
-  private El columnList(Theme t) {
-    var unit = t.size().control();
-    var list = NavList.navList(
-            columns.size(),
-            i -> {
-              var draft = columns.get(i);
-              String name = draft.name.isBlank() ? "New column" : draft.name;
-              if (draft.dropped) name = draft.original.column().name();
-              var type = label(
-                      Label.Variant.SMALL,
-                      profile.provider().dialect().catalog().shortType(draft.type))
-                  .maxSize(5 * unit, unit)
-                  .ellipsis();
-              return NavList.item(name)
-                  .key("column-" + i)
-                  .meta(draft.badge())
-                  .trailing(Tooltip.whenShortened(type, draft.type));
-            },
-            columns.isEmpty() ? -1 : selected,
-            i -> selected = i)
-        .key("table-columns")
-        .grow(1);
-    var side = col()
-        .w(12 * unit)
-        .gap(t.space().m())
-        .child(heading(
-            "Columns", button(SECONDARY, Symbol.ADD, "Add column", this::add).key("add-column")))
-        .child(Card.flush(list).h(unit * 10));
-    side.style().maxWidth = Len.percent(0.48f);
-    return side;
+  private El copySql(State s, String sql) {
+    return button(SECONDARY, Symbol.COPY, "Copy SQL", () -> s.app.clipboard().write(sql))
+        .key("copy-ddl");
   }
 
-  private El fields(Theme t, Draft draft) {
-    boolean added = draft.original == null;
-    boolean fixed = !added && draft.original.fixed();
-    boolean types =
-        added || !fixed && profile.provider().dialect().tables().changesTypeAndDefault();
-    var panel = col().grow(1).minSize(0, 0).gap(t.space().m()).key("fields-" + selected);
-    var reset = button(
-            GHOST,
-            Symbol.ARROW_UNDO,
-            added ? "Remove" : "Reset",
-            draft.edit().changed() ? () -> reset(draft) : null)
-        .key("reset-column");
-    panel.child(heading(added ? "New column" : "Edit column", reset));
-    if (draft.dropped) {
-      return panel
-          .child(Callout.callout(
-              Callout.Kind.WARNING,
-              "Marked for removal",
-              draft.original.column().name() + " and its values will be removed."))
-          .child(button(SECONDARY, "Undo drop", () -> draft.dropped = false)
-              .alignSelf(Style.Align.START));
-    }
-    panel.child(inputs(draft, types));
-    panel.child(Checkbox.checkbox(
-            draft.nullable,
-            "Allow NULL",
-            fixed || draft.key()
-                ? null
-                : () -> {
-                  draft.nullable = !draft.nullable;
-                  problem = null;
-                })
-        .key("column-null"));
-    if (!types) {
-      panel.child(label(
-              Label.Variant.SMALL,
-              fixed
-                  ? "This column has a server-defined or special definition."
-                  : "This database cannot change an existing type or default in place.")
-          .wrapText());
-    }
-    if (!added && !draft.key()) {
-      panel.child(button(
-              SECONDARY,
-              "Drop column",
-              () -> {
-                draft.dropped = true;
-                problem = null;
-              },
-              Button.options().tone(Button.Tone.DANGER).icon(Symbol.DELETE))
-          .alignSelf(Style.Align.START)
-          .key("drop-column"));
-    }
-    return panel;
+  private El sqlView(State s, String sql, CodeEditor.State state, String key) {
+    return CodeEditor.embedded(
+        CodeEditor.codeEditor(s.app, sql, state, Syntax.of(profile.provider()), null)
+            .key(key)
+            .label("DDL preview"));
   }
 
-  private El inputs(Draft draft, boolean types) {
-    return Form.form(
-        Form.Labels.ABOVE,
-        Form.field(
-            "Name",
-            TextField.textField(draft.name, v -> {
-                  draft.name = v;
-                  problem = null;
-                })
-                .key("column-name")
-                .autofocus(draft.original == null ? draft : null)
-                .wFull()),
-        Form.field(
-            "Data type",
-            TextField.textField(
-                    draft.type,
-                    types
-                        ? v -> {
-                          draft.type = v;
-                          problem = null;
-                        }
-                        : null)
-                .key("column-type")
-                .wFull()),
-        Form.field(
-            "Default (SQL)",
-            TextField.textField(
-                    draft.value,
-                    "No default",
-                    types
-                        ? v -> {
-                          draft.value = v;
-                          problem = null;
-                        }
-                        : null)
-                .key("column-default")
-                .wFull()));
+  private El draftSql(State s, Theme t, int count) {
+    if (count == 0) return sqlHint("Make a change to see its SQL.");
+    try {
+      var sql = change().sql();
+      return row()
+          .align(Style.Align.CENTER)
+          .gap(t.space().m())
+          .children(sqlView(s, sql, inlineSql, "draft-ddl").hFull().w(0).grow(1), copySql(s, sql));
+    } catch (IllegalArgumentException e) {
+      return sqlHint(e.getMessage());
+    }
+  }
+
+  private static El sqlHint(String message) {
+    return col().scroll().child(label(Label.Variant.MUTED, message).wrapText());
   }
 
   private El review(State s, El content, Theme t) {
     var sql = preview.sql();
-    var copy = button(
-            SECONDARY, Symbol.COPY, "Copy SQL", () -> s.app.clipboard().write(sql))
-        .key("copy-ddl");
-    content.child(heading(summary(preview.changes().size() + preview.keys().size()), copy));
-    content.child(CodeEditor.embedded(
-            CodeEditor.codeEditor(s.app, sql, editor, Syntax.of(profile.provider()), null)
-                .key("table-ddl")
-                .label("DDL preview"))
+    content.child(
+        heading(summary(preview.changes().size() + preview.keys().size()), copySql(s, sql)));
+    content.child(sqlView(s, sql, editor, "table-ddl")
         .h(t.size().control() * (preview.keys().isEmpty() ? 6 : 10))
         .wFull());
     boolean danger = drops();

@@ -23,7 +23,7 @@ import com.rethinkj.ui.kit.Select;
 import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
-import dev.hoori.db.app.TableDialog.Draft;
+import dev.hoori.db.app.TableColumns.Draft;
 import dev.hoori.db.core.catalog.ForeignKey.Rule;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
@@ -42,17 +42,19 @@ import java.util.stream.Collectors;
 /** The index and constraint pages share an ordered list of column choices. */
 final class TableKeys {
   enum Page {
-    COLUMNS("Columns", "column", null, ""),
-    INDEXES("Indexes", "index", Kind.INDEX, "ix"),
-    UNIQUE("Unique keys", "unique key", Kind.UNIQUE, "uq"),
-    FOREIGN("Foreign keys", "foreign key", Kind.FOREIGN, "fk");
+    COLUMNS(Symbol.COLUMN_SINGLE, "Columns", "column", null, ""),
+    INDEXES(Symbol.TEXT_BULLET_LIST_LTR, "Indexes", "index", Kind.INDEX, "ix"),
+    UNIQUE(Symbol.KEY, "Unique keys", "unique key", Kind.UNIQUE, "uq"),
+    FOREIGN(Symbol.LINK, "Foreign keys", "foreign key", Kind.FOREIGN, "fk");
 
+    final Symbol icon;
     final String title;
     final String singular;
     final Kind kind;
     final String prefix;
 
-    Page(String title, String singular, Kind kind, String prefix) {
+    Page(Symbol icon, String title, String singular, Kind kind, String prefix) {
+      this.icon = icon;
       this.title = title;
       this.singular = singular;
       this.kind = kind;
