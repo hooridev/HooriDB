@@ -55,7 +55,7 @@ class TypesTabTest {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
     c.run(app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE);
-    c.run(app, menu("public", TYPES) + SETTLE);
+    c.run(app, menu("public", "Structure", TYPES) + SETTLE);
     return app;
   }
 
@@ -128,7 +128,7 @@ class TypesTabTest {
                 && e.sent().purpose() == Purpose.CATALOG),
         app.state().statements.entries().toString());
     // Opened again, it goes to the tab it has.
-    c.run(app, menu("public", TYPES) + SETTLE);
+    c.run(app, menu("public", "Structure", TYPES) + SETTLE);
     assertEquals(1, app.state().types(null).size());
   }
 
@@ -183,7 +183,9 @@ class TypesTabTest {
     assertEquals(
         options, new SettingsStore(dir.resolve("config")).load().settings().typeScript());
     // A table's types are written with the same Settings too.
-    c.run(app, open("public") + SETTLE + menu("customers", TYPES) + SETTLE + "snap table\n");
+    c.run(
+        app,
+        open("public") + SETTLE + menu("customers", "Structure", TYPES) + SETTLE + "snap table\n");
     var tree = c.tree("table");
     assertTrue(tree.contains("label=\"shop-prod: Types of customers\""), tree);
     var table = app.state().types(null).stream()
@@ -249,7 +251,7 @@ class TypesTabTest {
         app,
         START + open("legacy") + SETTLE
             + "press role=treeitem label=\"legacy\" level=2 right\nframe\nadvance 1\nframe\n"
-            + "press role=menuitem label=\"" + TYPES + "\"\nframe\nadvance 1\nframe\n" + SETTLE
+            + CatalogTreeTest.menuPath("Structure", TYPES) + SETTLE
             + "snap mysql\n");
     var types = app.state().types(null);
     assertEquals(1, types.size(), c.tree("mysql"));
@@ -265,7 +267,7 @@ class TypesTabTest {
         app,
         open("shop-prod") + SETTLE + "press role=treeitem label=\"shop\" right\nframe\nadvance 1\n"
             + "frame\nsnap shop\nkey Escape\nframe\n");
-    assertFalse(c.tree("shop").contains("role=menuitem label=\"" + TYPES + "\""), c.tree("shop"));
+    assertFalse(c.tree("shop").contains("role=menuitem label=\"Structure\""), c.tree("shop"));
   }
 
   @Test

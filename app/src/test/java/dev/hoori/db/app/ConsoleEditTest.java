@@ -294,8 +294,8 @@ class ConsoleEditTest {
 
     c.run(
         app,
-        menu("shop-prod", "Edit…") + "press role=button label=\"Disconnect\"\nframe\n" + OPENED
-            + "snap edit-asked\n");
+        menu("shop-prod", "Profile", "Edit…") + "press role=button label=\"Disconnect\"\nframe\n"
+            + OPENED + "snap edit-asked\n");
     assertTrue(c.tree("edit-asked").contains("Discard 1 change?"), c.tree("edit-asked"));
     c.run(app, "press #answer-cancel\nframe\n" + OPENED);
     assertEquals(null, app.state().dialogs.dialog);

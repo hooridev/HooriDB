@@ -66,7 +66,13 @@ class MonitorTabTest {
   App<State> monitor() throws Exception {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(app, START + open("shop-prod") + SETTLE + menu("shop-prod", "Server monitor") + SETTLE);
+    c.run(
+        app,
+        START
+            + open("shop-prod")
+            + SETTLE
+            + menu("shop-prod", "Server tools", "Server monitor")
+            + SETTLE);
     return app;
   }
 
@@ -841,7 +847,7 @@ class MonitorTabTest {
         app,
         START + open("legacy") + SETTLE
             + "press role=treeitem label=\"legacy\" level=1 right\nframe\nadvance 1\nframe\n"
-            + "press role=menuitem label=\"Server monitor\"\nframe\nadvance 1\nframe\n" + SETTLE);
+            + CatalogTreeTest.menuPath("Server tools", "Server monitor") + SETTLE);
     c.run(app, pick(1) + "snap masked\n");
     // Masked as core masks it, the statement does not show its value.
     assertTrue(c.tree("masked").contains(Credentials.MASK), c.tree("masked"));
@@ -1075,7 +1081,10 @@ class MonitorTabTest {
     c.ready(app, SHOP);
     c.run(app, START + open("shop-prod") + SETTLE);
     app.post(() -> app.state().choose(Settings.DEFAULT.withMonitorInterval(10)));
-    c.run(app, "await\nframe\n" + menu("shop-prod", "Server monitor") + SETTLE + "snap ten\n");
+    c.run(
+        app,
+        "await\nframe\n" + menu("shop-prod", "Server tools", "Server monitor") + SETTLE
+            + "snap ten\n");
     assertTrue(c.tree("ten").contains("\"Every 10 s\""), c.tree("ten"));
     long first = reads();
     c.run(app, after(5));

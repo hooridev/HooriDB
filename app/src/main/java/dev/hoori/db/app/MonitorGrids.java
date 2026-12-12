@@ -275,6 +275,7 @@ final class MonitorGrids {
       Function<T, String> key) {
     long[] keys = shown.stream().mapToLong(x -> hash(key.apply(x))).toArray();
     return DataGrid.options()
+        .compactMenus(true)
         .select(selection)
         .columnLines(true)
         .rowKey(row -> keys[row])

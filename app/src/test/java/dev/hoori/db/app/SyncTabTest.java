@@ -105,7 +105,7 @@ class SyncTabTest {
     var app = c.app(profiles);
     c.ready(app, profiles);
     c.run(app, START + open("store") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE);
-    c.run(app, menu("orders", SyncTab.COMPARE_DATA) + SETTLE);
+    c.run(app, menu("orders", "Data", SyncTab.COMPARE_DATA) + SETTLE);
     c.run(app, choose("store · shop.public.orders_copy") + SETTLE);
     return app;
   }
@@ -497,7 +497,7 @@ class SyncTabTest {
     app.state().rememberPassword(backup.id(), "an0ther-secret".toCharArray());
     c.run(app, START + open("store") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE);
     c.run(app, open("backup") + SETTLE + open("vault") + SETTLE + open("archive") + SETTLE);
-    c.run(app, menu("orders", SyncTab.COMPARE_DATA) + SETTLE);
+    c.run(app, menu("orders", "Data", SyncTab.COMPARE_DATA) + SETTLE);
     c.run(app, choose("backup · vault.archive.orders_copy") + SETTLE);
     c.servers.fail(
         "scan " + ORDERS,

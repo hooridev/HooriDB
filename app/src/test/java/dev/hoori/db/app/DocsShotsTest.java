@@ -352,7 +352,7 @@ class DocsShotsTest {
     var app = app(look);
     shot(
         app,
-        START + menu("shop-prod", "Edit…") + "await\nframe\nadvance 1\nframe\n",
+        START + menu("shop-prod", "Profile", "Edit…") + "await\nframe\nadvance 1\nframe\n",
         "connection-dialog",
         look);
   }
@@ -815,7 +815,8 @@ class DocsShotsTest {
     var app = app(look);
     shot(
         app,
-        START + open("shop-prod") + SETTLE + menu("shop-prod", "Server monitor") + SETTLE
+        START + open("shop-prod") + SETTLE + menu("shop-prod", "Server tools", "Server monitor")
+            + SETTLE
             // The session that waits for a lock, which Cancel statement and End session act on.
             + "press #cell-1-1\nframe\n",
         "server-monitor",
@@ -873,7 +874,7 @@ class DocsShotsTest {
     var app = app(look);
     shot(
         app,
-        START + open("shop-prod") + SETTLE + menu("shop", "Copy tables…") + SETTLE
+        START + open("shop-prod") + SETTLE + menu("shop", "Data", "Copy tables…") + SETTLE
             + TransferTabTest.choose("Target connection", "shop-local") + SETTLE
             + "press role=button label=\"Connect shop-local\"\nframe\n" + SETTLE
             + TransferTabTest.choose("Target database", "shop") + SETTLE
@@ -920,7 +921,8 @@ class DocsShotsTest {
     shot(
         app,
         START + open("shop-staging") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE
-            + close("shop-staging") + SHOP_TREE + menu("orders", SyncTab.COMPARE_DATA) + SETTLE
+            + close("shop-staging") + SHOP_TREE + menu("orders", "Data", SyncTab.COMPARE_DATA)
+            + SETTLE
             + SyncTabTest.choose("shop-staging · shop.public.orders") + SETTLE
             + SyncTabTest.COMPARE + "frame\nframe\n",
         "compare-data",
@@ -992,7 +994,7 @@ class DocsShotsTest {
       var app = app(look);
       shot(
           app,
-          START + SHOP_TREE + menu("public", CatalogTree.EXPORT) + SETTLE
+          START + SHOP_TREE + menu("public", "Data", CatalogTree.EXPORT) + SETTLE
               + "press #tables-none\nframe\n"
               + "press role=checkbox label=\"customers\"\nframe\n"
               + "press role=checkbox label=\"orders\"\nframe\n"
@@ -1027,8 +1029,8 @@ class DocsShotsTest {
       var app = app(look);
       shot(
           app,
-          START + SHOP_TREE + menu("customers", CatalogTree.IMPORT) + SETTLE + "dialog \"" + file
-              + "\"\npress #choose-file\nframe\n" + SETTLE,
+          START + SHOP_TREE + menu("customers", "Data", CatalogTree.IMPORT) + SETTLE + "dialog \""
+              + file + "\"\npress #choose-file\nframe\n" + SETTLE,
           "import-data",
           look);
     } finally {
@@ -1056,7 +1058,7 @@ class DocsShotsTest {
         app,
         START
             + SHOP_TREE
-            + menu("public", "Export to SQL…")
+            + menu("public", "Data", "Export to SQL…")
             + SETTLE
             + ExportDialogTest.choose(local("exports").resolve("shop-public.sql"))
             + SETTLE,
@@ -1128,7 +1130,8 @@ class DocsShotsTest {
       var app = app(look);
       shot(
           app,
-          START + open("shop-staging") + SETTLE + menu("shop-staging", CatalogTree.FILE_RUN)
+          START + open("shop-staging") + SETTLE
+              + menu("shop-staging", "Server tools", CatalogTree.FILE_RUN)
               + "dialog \"" + file
               + "\"\npress role=button label=\"Choose…\"\nframe\nawait\nframe\n"
               + "press label=\"Go on\"\nframe\nadvance 1\nframe\n"
@@ -1370,7 +1373,10 @@ class DocsShotsTest {
         .comment(PROD + "/shop.public.orders.total", "In the order's currency, with tax.");
     var app = app(look);
     shot(
-        app, START + SHOP_TREE + menu("public", TypesTab.TITLE) + SETTLE, "typescript-types", look);
+        app,
+        START + SHOP_TREE + menu("public", "Structure", TypesTab.TITLE) + SETTLE,
+        "typescript-types",
+        look);
   }
 
   @ParameterizedTest
@@ -1389,7 +1395,7 @@ class DocsShotsTest {
                 dev.hoori.db.core.types.TypeScript.Moments.DATE)));
     shot(
         app,
-        START + SHOP_TREE + menu("public", TypesTab.TITLE) + SETTLE,
+        START + SHOP_TREE + menu("public", "Structure", TypesTab.TITLE) + SETTLE,
         "typescript-types-options",
         look);
   }
@@ -1473,7 +1479,8 @@ class DocsShotsTest {
     var app = app(look);
     shot(
         app,
-        START + SHOP_TREE + menu("orders", DiagramTab.TITLE) + SETTLE + "advance 1\nframe\n",
+        START + SHOP_TREE + menu("orders", "Structure", DiagramTab.TITLE) + SETTLE
+            + "advance 1\nframe\n",
         "er-diagram",
         look);
   }
@@ -1485,7 +1492,8 @@ class DocsShotsTest {
     var app = app(look);
     shot(
         app,
-        START + SHOP_TREE + menu("public", DiagramTab.TITLE) + SETTLE + "advance 1\nframe\n",
+        START + SHOP_TREE + menu("public", "Structure", DiagramTab.TITLE) + SETTLE
+            + "advance 1\nframe\n",
         "er-diagram-schema",
         look);
   }

@@ -13,7 +13,7 @@ You can export the rows of tables and views on PostgreSQL, MySQL, MariaDB, SQLit
 />
 
 1. Open **Export data…** in either of two ways:
-   - Right-click a table, a view, a schema, or (on MySQL and MariaDB) a database in Workspace.
+   - In Workspace, right-click a table, a PostgreSQL schema, or a MySQL or MariaDB database and choose **Data > Export data…**. On views, foreign tables, H2 schemas and SQLite databases, choose **Export data…** directly.
    - Select one in Workspace, or open a table's tab, and choose **File > Export data…**. The command palette (`Ctrl+Shift+P`) has the same command.
 2. Check the tables and views to export. When you open the dialog from a table, only that table is checked. **All** and **None** check or clear the whole list.
 3. Choose a **Format**:
@@ -71,7 +71,7 @@ Each table is read with one statement whose rows are streamed from the server an
   alt="The Import into customers dialog with a CSV file of newsletter sign-ups, its preview, and its columns mapped to the columns of customers by name"
 />
 
-1. Right-click a table in Workspace and choose **Import data…**. You can also select a table, or open its tab, and choose **File > Import data…**.
+1. Right-click a table in Workspace and choose **Data > Import data…**. You can also select a table, or open its tab, and choose **File > Import data…**.
 2. Press **Choose…** beside **File** and pick a CSV, TSV or text file. A `.tsv` file sets the delimiter to Tab.
 3. Set **Delimiter**, **Header**, **Quote**, **Encoding** and **NULL as** to match the file. The preview below shows its first 20 rows as these options read them, and updates as you change them.
 4. Under **Columns of** the table, choose which column of the file goes into each table column. When the file has a header, columns are matched by name: a header of the column's exact name first, and else one that differs only in case, where it is the only such header and names no other column. Otherwise they are matched by position. **Not imported** leaves a column to its default.

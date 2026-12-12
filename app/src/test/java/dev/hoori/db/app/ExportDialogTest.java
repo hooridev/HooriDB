@@ -65,7 +65,7 @@ class ExportDialogTest {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
     c.run(app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE);
-    c.run(app, menu("public", "Export to SQL…") + SETTLE);
+    c.run(app, menu("public", "Data", "Export to SQL…") + SETTLE);
     return app;
   }
 
@@ -164,7 +164,7 @@ class ExportDialogTest {
     var cancelled = c.tree("cancelled");
     assertTrue(line(cancelled, "#export-cancelled").contains("Cancelled"), cancelled);
     assertFalse(Files.exists(file));
-    c.run(app, "press role=button label=\"Close\"\nframe\n" + SETTLE + "snap closed\n");
+    c.run(app, "press #export-close\nframe\n" + SETTLE + "snap closed\n");
     assertFalse(c.tree("closed").contains("export-dialog"), c.tree("closed"));
     CatalogTreeTest.eventually(
         () -> c.servers.closed.stream().filter((PG + "/shop")::equals).count() >= 1);
@@ -254,7 +254,7 @@ class ExportDialogTest {
     var app = opened();
     c.servers.failsAtClose(
         PG + "/shop", FakeServers.serverError(Failure.Kind.CONNECTION_LOST, "it did not end"));
-    c.run(app, "press role=button label=\"Close\"\nframe\n" + SETTLE + "snap closed\n");
+    c.run(app, "press #export-close\nframe\n" + SETTLE + "snap closed\n");
     CatalogTreeTest.eventually(() -> !app.state().notices.isEmpty());
     var notice = app.state().notices.getFirst();
     assertEquals("shop-prod", notice.connection());

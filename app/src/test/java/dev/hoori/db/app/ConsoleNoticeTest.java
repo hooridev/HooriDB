@@ -198,7 +198,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
   void aKeyringThatDoesNotAnswerCanBeGivenUp() throws Exception {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(app, CatalogTreeTest.START + menu("shop-prod", "Edit…") + OPENED + SETTLE);
+    c.run(app, CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
     c.secrets.gate = new CountDownLatch(1);
     c.run(app, """
             press role=textbox label="User"
@@ -291,7 +291,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
   void aKeyringChangeGivenUpRunsBeforeTheNextOne() throws Exception {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(app, CatalogTreeTest.START + menu("shop-prod", "Edit…") + OPENED + SETTLE);
+    c.run(app, CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
     var late = new CountDownLatch(1);
     c.secrets.late = late;
     c.run(
@@ -579,7 +579,9 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
     c.run(
-        app, CatalogTreeTest.START + menu("shop-prod", "Edit…") + OPENED + SETTLE + "snap kept\n");
+        app,
+        CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE
+            + "snap kept\n");
     assertTrue(line(c.tree("kept"), "role=checkbox").contains("checked"), "it says it holds one");
     var late = new CountDownLatch(1);
     c.secrets.late = late;
@@ -637,7 +639,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.ready(app, SHOP);
     c.run(
         app,
-        CatalogTreeTest.START + menu("shop-prod", "Edit…") + OPENED
+        CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED
             + "press role=textbox label=\"User\"\ntype \"2\"\nframe\nadvance "
             + State.KEYRING_SECONDS + "\nframe\nadvance 1\nframe\nsnap ready\n");
     String ready = c.tree("ready");
@@ -799,7 +801,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.secrets.stored.put(SHOP.id(), "old");
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(app, CatalogTreeTest.START + menu("shop-prod", "Edit…") + OPENED + SETTLE);
+    c.run(app, CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
     var late = new CountDownLatch(1);
     c.secrets.late = late;
     c.run(app, """

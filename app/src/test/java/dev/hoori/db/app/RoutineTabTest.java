@@ -454,7 +454,7 @@ class RoutineTabTest {
           "press role=treeitem label=\"" + label + "\" right\n" + OPENS + "snap menu\nkey Escape\n"
               + OPENS);
       var menu = c.tree("menu");
-      assertTrue(line(menu, "label=\"Run…\"").contains("disabled"), label + "\n" + menu);
+      assertFalse(menu.contains("role=menuitem label=\"Run…\""), label + "\n" + menu);
     }
     c.run(
         app,

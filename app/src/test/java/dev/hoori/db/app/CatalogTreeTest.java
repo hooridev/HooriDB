@@ -261,9 +261,20 @@ class CatalogTreeTest {
     return "press role=treeitem label=\"" + label + "\"\nkey ArrowRight\nframe\n";
   }
 
-  static String menu(String row, String item) {
+  static String menu(String row, String... path) {
     return "press role=treeitem label=\"" + row + "\" right\nframe\nadvance 1\nframe\n"
-        + "press role=menuitem label=\"" + item + "\"\nframe\nadvance 1\nframe\n";
+        + menuPath(path);
+  }
+
+  static String menuPath(String... path) {
+    var script = new StringBuilder();
+    for (String item : path) {
+      script
+          .append("press role=menuitem label=\"")
+          .append(item)
+          .append("\"\nframe\nadvance 1\nframe\n");
+    }
+    return script.toString();
   }
 
   void run(App<State> app, String script) throws IOException {
@@ -371,6 +382,19 @@ class CatalogTreeTest {
             + ConsoleEditorTest.COMPLETE + SETTLE + "snap columns\n");
     var options = ConsoleEditorTest.options(tree("columns"));
     assertTrue(options.contains("ITEM_ID"), options.toString());
+
+    run(
+        app,
+        "key Escape\nframe\n" + menu("ORDERS") + "snap database\nkey Escape\nframe\n"
+            + menu("PUBLIC") + "snap schema\n");
+    var database = tree("database");
+    assertTrue(database.contains("role=menuitem label=\"Run SQL file…\""), database);
+    assertFalse(database.contains("role=menuitem label=\"Data\""), database);
+    assertFalse(database.contains("role=menuitem label=\"Structure\""), database);
+    var schema = tree("schema");
+    assertTrue(schema.contains("role=menuitem label=\"Export data…\""), schema);
+    assertTrue(schema.contains("role=menuitem label=\"Structure\""), schema);
+    assertFalse(schema.contains("role=menuitem label=\"Data\""), schema);
   }
 
   @Test
@@ -938,6 +962,45 @@ class CatalogTreeTest {
   }
 
   @Test
+  void aConnectionWithOneToolShowsItDirectly() throws Exception {
+    var local = ConnectionProfile.of(Provider.SQLITE)
+        .withName("local")
+        .withHost(dir.resolve("local.sqlite").toString())
+        .withDatabase("main");
+    var app = app(local, DocumentConsoleTest.DOCS);
+    run(
+        app,
+        START + menu("local") + "snap file\nkey Escape\nframe\n" + menu("docs") + "snap docs\n");
+    var file = tree("file");
+    var docs = tree("docs");
+    assertTrue(file.contains("role=menuitem label=\"Run SQL file…\""), file);
+    assertFalse(file.contains("role=menuitem label=\"Server monitor\""), file);
+    assertTrue(docs.contains("role=menuitem label=\"Server monitor\""), docs);
+    assertFalse(docs.contains("role=menuitem label=\"Run SQL file…\""), docs);
+    for (var menu : List.of(file, docs)) {
+      assertFalse(menu.contains("role=menuitem label=\"Server tools\""), menu);
+      assertFalse(menu.contains("role=menuitem label=\"Copy tables…\""), menu);
+    }
+  }
+
+  @Test
+  void aClosedConnectionCanConnectFromItsMenuAndTheSwitcherUsesTheSameProfile() throws Exception {
+    var app = app(SHOP);
+    ready(app, SHOP);
+    run(
+        app,
+        START + menu("shop-prod", "Connect") + SETTLE
+            + menu("shop-prod", "New console") + SETTLE
+            + "press #connection-switcher\nframe\nadvance 1\nframe\nsnap connected\n"
+            + menuPath("Profile", "Copy name") + "snap copied\n");
+    String connected = tree("connected");
+    assertTrue(connected.contains("role=menuitem label=\"Disconnect\""), connected);
+    assertFalse(connected.contains("role=menuitem label=\"Connect\""), connected);
+    assertEquals(
+        "shop-prod", Files.readString(dir.resolve("out/copied.clipboard.txt")).strip());
+  }
+
+  @Test
   void copyNameCopiesTheNameAlone() throws Exception {
     var app = app(SHOP);
     ready(app, SHOP);
@@ -945,7 +1008,7 @@ class CatalogTreeTest {
         app,
         START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE
             + open("orders") + SETTLE + menu("placed_at", "Copy name")
-            + "snap column\n" + menu("shop-prod", "Copy name") + "snap connection\n");
+            + "snap column\n" + menu("shop-prod", "Profile", "Copy name") + "snap connection\n");
     assertEquals(
         "placed_at",
         Files.readString(dir.resolve("out").resolve("column.clipboard.txt")).strip());
@@ -992,7 +1055,7 @@ class CatalogTreeTest {
     ready(app, SHOP);
     run(
         app,
-        START + open("shop-prod") + SETTLE + menu("shop-prod", "Edit…") + "snap asked\n"
+        START + open("shop-prod") + SETTLE + menu("shop-prod", "Profile", "Edit…") + "snap asked\n"
             + "press role=button label=\"Disconnect\"\nframe\nadvance 1\nframe\nawait\nframe\n"
             + "snap editing\nkey Escape\nframe\nadvance 1\nframe\n" + open("shop-prod") + SETTLE
             + menu("shop-prod", "Delete…") + "snap delete\n"

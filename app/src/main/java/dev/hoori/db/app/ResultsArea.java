@@ -802,6 +802,7 @@ final class ResultsArea {
     }
     var options = DataGrid.options()
         .select(o.selection)
+        .compactMenus(true)
         .onResize((c, w) -> o.widths[c] = w)
         .fitColumns(o.fit)
         .rowNumbers()

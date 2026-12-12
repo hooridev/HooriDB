@@ -106,7 +106,7 @@ class DiagramTabTest {
         c.tree("viewmenu").contains("role=menuitem label=\"" + DiagramTab.TITLE + "\""),
         c.tree("viewmenu"));
 
-    c.run(app, menu("orders", DiagramTab.TITLE) + SETTLE + "snap er\n");
+    c.run(app, menu("orders", "Structure", DiagramTab.TITLE) + SETTLE + "snap er\n");
     var tab = diagramTab(app);
     assertNotNull(tab.found);
     // Default depth 2: orders (0), customers & order_items (1), products (2); not
@@ -232,7 +232,7 @@ class DiagramTabTest {
     assertNull(DiagramTab.targetFor(app.state(), main));
 
     // Open the ER diagram of schema public from its context menu: regular tables only, no Depth.
-    c.run(app, menu("public", DiagramTab.TITLE) + SETTLE + "snap schema-er\n");
+    c.run(app, menu("public", "Structure", DiagramTab.TITLE) + SETTLE + "snap schema-er\n");
     var schemaTab = diagramTab(app);
     assertTrue(schemaTab.wholeContainer());
     assertEquals("shop-prod: ER diagram of public", schemaTab.tabTitle(app.state()));
@@ -271,7 +271,10 @@ class DiagramTabTest {
     // Hold a new diagram read and cancel it -> empty state with Try again; cancel a refresh ->
     // keeps previous diagram.
     var gate = c.servers.hold("columns " + PG + "/shop.public.customers");
-    c.run(app, menu("customers", DiagramTab.TITLE) + "frame\nadvance 1\nframe\nsnap reading\n");
+    c.run(
+        app,
+        menu("customers", "Structure", DiagramTab.TITLE)
+            + "frame\nadvance 1\nframe\nsnap reading\n");
     assertTrue(c.tree("reading").contains("role=button label=\"Cancel\""), c.tree("reading"));
     c.run(app, "press role=button label=\"Cancel\"\nframe\nadvance 1\nframe\nsnap cancelled\n");
     gate.countDown();

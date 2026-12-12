@@ -523,8 +523,8 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   @Test
   void editingTheConnectionAsksItsConsolesFirst() throws Exception {
     var app = open(SHOP);
-    var edit =
-        menu("shop-prod", "Edit…") + "press role=button label=\"Disconnect\"\nframe\n" + OPENED;
+    var edit = menu("shop-prod", "Profile", "Edit…")
+        + "press role=button label=\"Disconnect\"\nframe\n" + OPENED;
     c.run(app, edit + "snap asked\n");
     assertTrue(c.tree("asked").contains("before shop-prod disconnects."), c.tree("asked"));
     c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE + "snap stayed\n");
@@ -567,7 +567,8 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     var window = "shop-prod: shop";
     c.run(
         app,
-        type(COUNT + ";") + RUN + tearOff(window) + in("main") + menu("shop-prod", "Edit…")
+        type(COUNT + ";") + RUN + tearOff(window) + in("main")
+            + menu("shop-prod", "Profile", "Edit…")
             + "press role=button label=\"Disconnect\"\nframe\n" + OPENED + SETTLE);
     // The edit is open; the console has a Manual session again, with nothing at stake.
     c.run(app, in(window) + MANUAL + "press #sql\n" + RUN + COMMIT_BUTTON);
@@ -680,7 +681,8 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     var window = "shop-prod: shop";
     c.run(
         app,
-        type(COUNT + ";") + RUN + tearOff(window) + in("main") + menu("shop-prod", "Edit…")
+        type(COUNT + ";") + RUN + tearOff(window) + in("main")
+            + menu("shop-prod", "Profile", "Edit…")
             + "press role=button label=\"Disconnect\"\nframe\n" + OPENED + SETTLE);
     c.run(app, in(window) + MANUAL + type("\n" + PAY) + RUN);
     c.run(
@@ -705,7 +707,8 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     var window = "shop-prod: shop";
     c.run(
         app,
-        type(COUNT + ";") + RUN + tearOff(window) + in("main") + menu("shop-prod", "Edit…")
+        type(COUNT + ";") + RUN + tearOff(window) + in("main")
+            + menu("shop-prod", "Profile", "Edit…")
             + "press role=button label=\"Disconnect\"\nframe\n" + OPENED + SETTLE);
     c.run(app, in(window) + MANUAL + type("\n" + PAY) + RUN);
     c.run(
@@ -841,7 +844,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   @Test
   void aStatementThatWaitedForItsConnectionIsRefusedUnderALock() throws Exception {
     var app = k.console(SHOP);
-    c.run(app, menu("shop-prod", "Disconnect") + OPENED + SETTLE + MANUAL);
+    c.run(app, MANUAL);
     var opening = servers.hold("open " + PG + "/shop");
     c.run(app, type(PAY) + "key Enter control\nframe\nframe\n");
     assertTrue(k.tab(app).activity instanceof ConsoleTab.Waiting);
@@ -903,8 +906,8 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     c.run(app, MANUAL + type(PAY) + RUN + tearOff(window));
     c.run(
         app,
-        in("main") + menu("shop-prod", "Edit…") + "press role=button label=\"Disconnect\"\nframe\n"
-            + OPENED);
+        in("main") + menu("shop-prod", "Profile", "Edit…")
+            + "press role=button label=\"Disconnect\"\nframe\n" + OPENED);
     assertTrue(app.state().guard.pending != null, "the console asks");
     c.run(
         app,
@@ -930,8 +933,8 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     c.run(app, MANUAL + type(PAY) + RUN + tearOff(window));
     c.run(
         app,
-        in("main") + menu("shop-prod", "Edit…") + "press role=button label=\"Disconnect\"\nframe\n"
-            + OPENED);
+        in("main") + menu("shop-prod", "Profile", "Edit…")
+            + "press role=button label=\"Disconnect\"\nframe\n" + OPENED);
     var edit = app.state().guard.pending;
     c.run(
         app,

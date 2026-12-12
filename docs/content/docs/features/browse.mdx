@@ -54,10 +54,15 @@ The editor uses its own session. It checks the current columns, indexes and outg
 
 Existing keys and indexes are shown for reference. You cannot drop a primary key column here. Generated columns and special definitions have limited editing. On SQLite, the type and default of an existing column stay read-only. Adding a `NOT NULL` column there requires a non-NULL default. SQLite uses unique indexes for unique keys. A foreign key can be added to one new nullable column with no default or a NULL default.
 
-## Refresh, copy names, and disconnect
+## Workspace menus
+
+Right-click an item or select it and press `Shift+F10`. On a table, **Data** groups import, export, and comparison. **Structure** groups diagrams, column checks, and TypeScript types. The commands depend on the kind of object and the database engine.
+
+### Refresh, copy names, and disconnect
 
 - Reload a level: right-click a connection, database, schema, or table and choose **Refresh**. HooriDB reloads its children and clears previously loaded items below it.
-- Copy an object name: right-click any item in the tree and choose **Copy name** to copy its name to the clipboard.
+- To copy an object name, right-click the object and choose **Copy name**. For a connection, choose **Profile > Copy name**.
+- To connect, right-click a disconnected connection and choose **Connect**, or select it and press `Enter`.
 - Disconnect: right-click an open connection and choose **Disconnect**. If a console on that connection may hold uncommitted work, HooriDB asks before disconnecting. Disconnecting leaves the connection's table and console tabs open; a table tab shows **Connect** so you can reconnect from there.
 
 ## When a connection or level fails

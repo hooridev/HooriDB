@@ -1103,19 +1103,24 @@ final class MonitorTab implements Tab {
   /** The sessions' context menu, of the one session chosen. */
   private List<Menu.Item> menuItems(State s) {
     var session = doing != null ? null : chosen();
-    return List.of(
-        Menu.item(
-                Action.CANCEL.title + "…",
-                session != null && session.cancellable() ? () -> ask(Action.CANCEL, session) : null)
-            .icon(Symbol.DISMISS_CIRCLE)
-            .danger(),
-        Menu.item(
-                Action.END.title + "…",
-                session != null && session.ends() ? () -> ask(Action.END, session) : null)
-            .icon(Symbol.PROHIBITED)
-            .danger(),
-        Menu.separator(),
+    var items = new ArrayList<Menu.Item>();
+    items.add(
         Menu.item("Refresh", lane == null ? null : () -> read(s)).icon(Symbol.ARROW_CLOCKWISE));
+    items.add(Menu.separator());
+    items.add(Menu.item(
+            Action.CANCEL.title + "…",
+            session != null && session.cancellable() ? () -> ask(Action.CANCEL, session) : null)
+        .icon(Symbol.DISMISS_CIRCLE)
+        .danger());
+    var profile = s.profile(id);
+    if (profile != null && !profile.provider().keepsDocuments()) {
+      items.add(Menu.item(
+              Action.END.title + "…",
+              session != null && session.ends() ? () -> ask(Action.END, session) : null)
+          .icon(Symbol.PROHIBITED)
+          .danger());
+    }
+    return items;
   }
 
   /** The locks' context menu, of the one wait selected. */

@@ -2554,13 +2554,21 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         .nullText(Cells.nullText(s.settings.copyNull()))
         .copyLimit(
             100_000, copy -> say(s, "Only rows that were read can be copied; select fewer rows."))
-        .contextMenu(menu, (row, column) -> ForeignKeys.gridMenu(s, this, ofDocuments, row, column))
+        .compactMenus(true)
         // The user's newer selection, even when nothing scrolls: no jump to the end at the count.
         .onSelect(() -> toLast = false)
         .find(app, find)
         .loading(this::gridRowLoaded, (from, to) -> wantGrid(s, from, to))
         // Nothing to do: the build it causes brings the footer's rows in view along.
         .onRowsInView((from, to) -> {});
+    if (ofDocuments) {
+      options.contextMenu(menu, (row, _) -> documentMenu(s, documentAt(row)));
+    } else {
+      options.contextMenu(
+          menu,
+          (row, column) -> ForeignKeys.gridMenu(s, this, row, column),
+          (_, _) -> List.of(refreshItem(s)));
+    }
     sorting(s, options);
     filtering(s, options, ofDocuments);
     layout.apply(options, s, this);
@@ -2862,9 +2870,13 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     return presentation.isGrid() ? documentAt(selection.row()) : presentation.currentDocument();
   }
 
+  private Menu.Item refreshItem(State s) {
+    return Menu.item("Refresh", () -> refresh(s)).icon(Symbol.ARROW_CLOCKWISE);
+  }
+
   /** Context menu items for a collection's Grid or Tree view. */
   List<Menu.Item> documentMenu(State s, Document doc) {
-    var refresh = Menu.item("Refresh", () -> refresh(s)).icon(Symbol.ARROW_CLOCKWISE);
+    var refresh = refreshItem(s);
     if (!canEditDocuments(s)) {
       return List.of(refresh);
     }
@@ -2875,13 +2887,13 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
             .icon(Symbol.EDIT),
         Menu.item("Copy document…", free && doc != null ? () -> openCopyDocument(s, doc) : null)
             .icon(Symbol.COPY),
-        Menu.item("Delete document…", free && doc != null ? () -> openDeleteDocument(s, doc) : null)
-            .icon(Symbol.DELETE)
-            .danger(),
-        Menu.separator(),
         Menu.item("Insert document…", free ? () -> openInsertDocument(s) : null).icon(Symbol.ADD),
         Menu.separator(),
-        refresh);
+        refresh,
+        Menu.separator(),
+        Menu.item("Delete document…", free && doc != null ? () -> openDeleteDocument(s, doc) : null)
+            .icon(Symbol.DELETE)
+            .danger());
   }
 
   void openInsertDocument(State s) {

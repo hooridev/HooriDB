@@ -185,8 +185,8 @@ class TableTabForeignKeyTest {
     var app = openOrders();
     c.run(
         app,
-        TableTabTest.header(1, "Hide column") + "press #cell-0-1\nkey ArrowUp alt\n" + SHOWN
-            + "snap header-info\n");
+        TableTabTest.header(1, "Column layout", "Hide column")
+            + "press #cell-0-1\nkey ArrowUp alt\n" + SHOWN + "snap header-info\n");
     String header = c.tree("header-info");
     assertTrue(header.contains("role=dialog label=\"customer_id integer\""), header);
     c.run(

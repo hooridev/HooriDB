@@ -75,7 +75,7 @@ class TransferTabTest {
   App<State> opened(ConnectionProfile profile) throws Exception {
     var app = c.app(profile);
     c.ready(app, profile);
-    c.run(app, START + open("maria") + SETTLE + menu("shop", "Copy tables…") + SETTLE);
+    c.run(app, START + open("maria") + SETTLE + menu("shop", "Data", "Copy tables…") + SETTLE);
     return app;
   }
 
@@ -433,7 +433,7 @@ class TransferTabTest {
         START
             + open("maria")
             + SETTLE
-            + menu("shop", "Copy tables…")
+            + menu("shop", "Data", "Copy tables…")
             + SETTLE
             + open("maria 2")
             + SETTLE
@@ -485,7 +485,7 @@ class TransferTabTest {
         START
             + open("pg")
             + SETTLE
-            + menu("shop", "Copy tables…")
+            + menu("shop", "Data", "Copy tables…")
             + SETTLE
             + choose("Target database", "bare")
             + SETTLE
@@ -527,7 +527,7 @@ class TransferTabTest {
         START
             + open("pg")
             + SETTLE
-            + menu("shop", "Copy tables…")
+            + menu("shop", "Data", "Copy tables…")
             + SETTLE
             + choose("Target database", "archive")
             + SETTLE

@@ -52,7 +52,7 @@ class NullabilityTabTest {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
     c.run(app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE);
-    c.run(app, menu("public", CHECK_TITLE) + SETTLE);
+    c.run(app, menu("public", "Structure", CHECK_TITLE) + SETTLE);
     return app;
   }
 
@@ -183,7 +183,7 @@ class NullabilityTabTest {
             + SETTLE
             + open("public")
             + SETTLE
-            + menu("customers", CHECK_TITLE)
+            + menu("customers", "Structure", CHECK_TITLE)
             + SETTLE);
 
     var view = tab(app);

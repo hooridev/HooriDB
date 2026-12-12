@@ -12,7 +12,7 @@ An ER diagram shows either a table with the tables around it, or the regular tab
 
 ## Open a diagram
 
-- Right-click a table, a schema (PostgreSQL or H2), or a database (MySQL, MariaDB) in Workspace and choose **ER diagram**.
+- Right-click a table, a schema (PostgreSQL or H2), or a database (MySQL, MariaDB or SQLite) in Workspace and choose **Structure > ER diagram**.
 - Select a table, schema or schemaless database, or have a table's rows tab in front, and choose **File > ER diagram**, or run **ER diagram** from the [command palette](/docs/features/command-palette).
 
 Views, PostgreSQL's foreign tables and MongoDB collections have no foreign keys of their own, so they have no diagram. Choosing the same table, schema or database again goes to the tab that is already open.
@@ -26,7 +26,7 @@ For a **table**, HooriDB follows its foreign keys:
 
 Choose the depth above the diagram; it starts at 2. A table diagram holds at most 50 tables. Tables of other schemas (PostgreSQL or H2) or other databases (MySQL, MariaDB) come along where a key leads to them, each in a frame of its own.
 
-For a **schema** (PostgreSQL or H2) or a **database** (MySQL, MariaDB), HooriDB shows its regular tables in name order, up to 100 tables, with the foreign keys among them and no depth control.
+For a **schema** (PostgreSQL or H2) or a **database** (MySQL, MariaDB or SQLite), HooriDB shows its regular tables in name order, up to 100 tables, with the foreign keys among them and no depth control.
 
 <Shot
   name="er-diagram-schema"

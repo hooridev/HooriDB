@@ -281,6 +281,8 @@ class ViewTabTest {
             + "key Escape\nframe\nadvance 1\nframe\n" + menu("order_totals", "Definition")
             + SETTLE + "snap tab\n");
     var menu = c.tree("menu");
+    assertFalse(menu.contains("role=menuitem label=\"Compare data…\""), menu);
+    assertFalse(menu.contains("role=menuitem label=\"Import data…\""), menu);
     assertTrue(line(menu, "role=menuitem label=\"Drop view…\"").contains("disabled"), menu);
     var tab = c.tree("tab");
     assertTrue(line(tab, "role=button label=\"Edit\"").contains("disabled"), tab);
