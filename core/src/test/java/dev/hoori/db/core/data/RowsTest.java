@@ -107,7 +107,8 @@ class RowsTest {
           QueryException.Failure.CLAUSE_REFUSED,
           assertThrows(
                   QueryException.class,
-                  () -> Rows.read(null, provider, table, List.of(), 0, 10, bad, false))
+                  () -> Rows.read(
+                      null, provider, table, List.of(), new Rows.Range(0, 10), bad, false))
               .failure());
       assertEquals(
           QueryException.Failure.CLAUSE_REFUSED,

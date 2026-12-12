@@ -259,6 +259,19 @@ public final class Rows {
         }));
   }
 
+  /** A zero-based page interval. The end is exclusive and an empty interval reads metadata only. */
+  public record Range(long from, long to) {
+    public Range {
+      if (from < 0 || to < from) {
+        throw new IllegalArgumentException("Rows from " + from + " to " + to);
+      }
+    }
+
+    long size() {
+      return to - from;
+    }
+  }
+
   /**
    * The rows from the position {@code from} up to, not including, {@code to}, fewer where the
    * table ends before, with the given columns.
@@ -292,7 +305,7 @@ public final class Rows {
       long from,
       long to)
       throws QueryException {
-    return read(connection, provider, table, columns, from, to, Filter.NONE, false);
+    return read(connection, provider, table, columns, new Range(from, to), Filter.NONE, false);
   }
 
   /**
@@ -310,21 +323,18 @@ public final class Rows {
       Provider provider,
       Table table,
       List<Column> columns,
-      long from,
-      long to,
+      Range range,
       Filter filter,
       boolean readOnly)
       throws QueryException {
-    if (from < 0 || to < from) {
-      throw new IllegalArgumentException("Rows from " + from + " to " + to);
-    }
+    Objects.requireNonNull(range, "range");
     requireColumnsOf(table, columns);
     check(provider, filter, readOnly);
     requireConnectedTo(connection, provider, table);
     var dialect = provider.dialect().rows();
     var described = dialect.describe(connection, provider, table, columns, false);
     var projection = new RowProjection(provider, table, columns, described);
-    var sql = projection.pageSql(connection, filter, from, to);
+    var sql = projection.pageSql(connection, filter, range);
     Optional<Page> page;
     try {
       page = Journal.sql(
@@ -340,7 +350,7 @@ public final class Rows {
         }
         // An unknown column may be the user's clause's or one the table lost, also since describe()
         // compared them: no rows read without the filter fail as changed in the latter case.
-        read(connection, provider, table, columns, from, from, Filter.NONE, false);
+        read(connection, provider, table, columns, range.from(), range.from());
       }
       throw e;
     }

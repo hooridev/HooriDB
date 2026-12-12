@@ -76,10 +76,10 @@ final class RowProjection {
   }
 
   /** User clauses run inside the derived table so unqualified names never resolve to the witness. */
-  String pageSql(Connection connection, Filter filter, long from, long to) throws QueryException {
+  String pageSql(Connection connection, Filter filter, Rows.Range range) throws QueryException {
     var source = Rows.qualified(provider, table) + " AS " + ALIAS + Rows.where(filter);
     var named = orderColumn();
-    var limit = " LIMIT " + (to - from) + " OFFSET " + from;
+    var limit = " LIMIT " + range.size() + " OFFSET " + range.from();
     List<String> order = new ArrayList<>();
     if (filter.hasOrder()) {
       // Not in parentheses, as "(a DESC, b)" is no order; on lines of its own, bounded by Clauses.
