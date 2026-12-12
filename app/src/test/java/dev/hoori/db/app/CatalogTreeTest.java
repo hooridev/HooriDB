@@ -87,14 +87,14 @@ class CatalogTreeTest {
     rig.run(
         app,
         menu("local", "New console") + SETTLE
-            + ConsoleTest.type(
+            + ConsoleRig.type(
                 "CREATE TABLE items(item_id BIGINT PRIMARY KEY); INSERT INTO items VALUES (42);")
-            + ConsoleTest.RUN_ALL + "snap created\n");
+            + ConsoleRig.RUN_ALL + "snap created\n");
     assertTrue(rows(rig.tree("created")).contains("  ORDERS"), rig.tree("created"));
     rig.run(
         app,
         open("ORDERS") + SETTLE + open("PUBLIC") + SETTLE + open("ITEMS") + SETTLE
-            + "press #sql\nkey A control\n" + ConsoleTest.type("SELECT * FROM items i WHERE i.")
+            + "press #sql\nkey A control\n" + ConsoleRig.type("SELECT * FROM items i WHERE i.")
             + ConsoleEditorTest.COMPLETE + SETTLE + "snap columns\n");
     var options = ConsoleEditorTest.options(rig.tree("columns"));
     assertTrue(options.contains("ITEM_ID"), options.toString());

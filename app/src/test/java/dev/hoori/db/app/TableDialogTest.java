@@ -7,7 +7,7 @@ import static dev.hoori.db.app.CatalogRig.START;
 import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.MonitorTabTest.line;
-import static dev.hoori.db.app.TableTabTest.table;
+import static dev.hoori.db.app.TableRig.table;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.rethinkj.ui.App;

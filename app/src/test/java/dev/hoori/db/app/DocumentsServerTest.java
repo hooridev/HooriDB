@@ -3,8 +3,8 @@ package dev.hoori.db.app;
 import static dev.hoori.db.app.CatalogRig.SETTLE;
 import static dev.hoori.db.app.CatalogRig.START;
 import static dev.hoori.db.app.CatalogRig.open;
-import static dev.hoori.db.app.TableTabTest.cell;
-import static dev.hoori.db.app.TableTabTest.table;
+import static dev.hoori.db.app.TableRig.cell;
+import static dev.hoori.db.app.TableRig.table;
 import static dev.hoori.db.app.TreeText.line;
 import static dev.hoori.db.app.TreeText.row;
 import static dev.hoori.db.app.TreeText.rows;
@@ -171,7 +171,7 @@ class DocumentsServerTest {
     assertTrue(line(tree, "#column-2").contains("label=\"total decimal\""), tree);
     assertTrue(cell(tree, 0, 0).contains("\"1\""), tree);
     assertTrue(cell(tree, 0, 2).contains("\"1.5\""), tree);
-    assertTrue(TableTabTest.status(tree).contains("\"250 documents\""), tree);
+    assertTrue(TableRig.status(tree).contains("\"250 documents\""), tree);
     c.run(app, table("customers") + SETTLE + "snap customers\n");
     var customers = c.tree("customers");
     // Relaxed Extended JSON, as the element tree writes a text with quotes.
@@ -323,7 +323,7 @@ class DocumentsServerTest {
             snap filtered-tree
             """);
     var grid = c.tree("filtered-grid");
-    assertTrue(TableTabTest.status(grid).contains("\"125 documents\""), grid);
+    assertTrue(TableRig.status(grid).contains("\"125 documents\""), grid);
     assertTrue(cell(grid, 0, 0).contains("\"250\""), grid);
     assertTrue(cell(grid, 1, 0).contains("\"248\""), grid);
     var json = c.tree("filtered-json");
@@ -374,7 +374,7 @@ class DocumentsServerTest {
         c.tree("page-two"));
     var reset = c.tree("reset-page");
     assertTrue(line(reset, "#rows-in-view").contains("\"Documents 1–5\""), reset);
-    assertTrue(TableTabTest.status(reset).contains("\"5 documents\""), reset);
+    assertTrue(TableRig.status(reset).contains("\"5 documents\""), reset);
 
     // Header sort in Grid writes { total: 1 } and { total: -1 } and orders on the server.
     c.run(app, """
@@ -430,7 +430,7 @@ class DocumentsServerTest {
                 + SETTLE
                 + ConsoleTransactions.OPENED
                 + "snap inserted\n");
-        assertTrue(TableTabTest.status(c.tree("inserted")).contains("\"2 documents\""));
+        assertTrue(TableRig.status(c.tree("inserted")).contains("\"2 documents\""));
 
         // Edit row 0, but change it behind the tab first: conflict keeps text and writes nothing.
         c.run(
@@ -494,7 +494,7 @@ class DocumentsServerTest {
                 + SETTLE
                 + ConsoleTransactions.OPENED
                 + "snap deleted\n");
-        assertTrue(TableTabTest.status(c.tree("deleted")).contains("\"1 document\""));
+        assertTrue(TableRig.status(c.tree("deleted")).contains("\"1 document\""));
       } finally {
         try {
           session.command(TestServer.DATABASE, Document.of("drop", name));

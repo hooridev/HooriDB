@@ -7,14 +7,14 @@ import static dev.hoori.db.app.CatalogRig.SETTLE;
 import static dev.hoori.db.app.CatalogRig.SHOP;
 import static dev.hoori.db.app.CatalogRig.eventually;
 import static dev.hoori.db.app.CatalogRig.menu;
-import static dev.hoori.db.app.ConsoleTest.COUNT;
-import static dev.hoori.db.app.ConsoleTest.MISSING;
-import static dev.hoori.db.app.ConsoleTest.ORDERS;
-import static dev.hoori.db.app.ConsoleTest.PAY;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.RUN_ALL;
-import static dev.hoori.db.app.ConsoleTest.near;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.ConsoleRig.COUNT;
+import static dev.hoori.db.app.ConsoleRig.MISSING;
+import static dev.hoori.db.app.ConsoleRig.ORDERS;
+import static dev.hoori.db.app.ConsoleRig.PAY;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.RUN_ALL;
+import static dev.hoori.db.app.ConsoleRig.near;
+import static dev.hoori.db.app.ConsoleRig.type;
 import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -874,7 +874,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       assertTrue(k.tab(app).outputs.getFirst().cut);
       c.run(app, "press #sql\nkey A control\nkey Delete\n" + type(COUNT) + RUN + "snap next\n");
       assertTrue(
-          ConsoleTest.status(c.tree("next")).contains("\"Ran in 4.0 ms · 1 row\""), c.tree("next"));
+          ConsoleRig.status(c.tree("next")).contains("\"Ran in 4.0 ms · 1 row\""), c.tree("next"));
       servers.calls.clear();
     }
     // A give-up that lost the connection closes the session so the next Run opens a new one.
@@ -888,7 +888,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
         app, "press #sql\nkey A control\nkey Delete\n" + type(COUNT) + RUN + "snap reconnected\n");
     assertTrue(k.tab(app).connected());
     assertTrue(
-        ConsoleTest.status(c.tree("reconnected")).contains("\"Ran in 4.0 ms · 1 row\""),
+        ConsoleRig.status(c.tree("reconnected")).contains("\"Ran in 4.0 ms · 1 row\""),
         c.tree("reconnected"));
   }
 }

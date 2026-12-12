@@ -7,14 +7,14 @@ import static dev.hoori.db.app.CatalogRig.SHOP;
 import static dev.hoori.db.app.CatalogRig.START;
 import static dev.hoori.db.app.CatalogRig.eventually;
 import static dev.hoori.db.app.CatalogRig.menu;
-import static dev.hoori.db.app.ConsoleTest.COUNT;
-import static dev.hoori.db.app.ConsoleTest.MISSING;
-import static dev.hoori.db.app.ConsoleTest.ORDERS;
-import static dev.hoori.db.app.ConsoleTest.PAY;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.type;
-import static dev.hoori.db.app.TableTabTest.cell;
-import static dev.hoori.db.app.TableTabTest.tabs;
+import static dev.hoori.db.app.ConsoleRig.COUNT;
+import static dev.hoori.db.app.ConsoleRig.MISSING;
+import static dev.hoori.db.app.ConsoleRig.ORDERS;
+import static dev.hoori.db.app.ConsoleRig.PAY;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.type;
+import static dev.hoori.db.app.TableRig.cell;
+import static dev.hoori.db.app.TableRig.tabs;
 import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -40,7 +40,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -71,21 +71,17 @@ class ConsoleHistoryTest {
   @TempDir
   Path dir;
 
-  final ConsoleTest k = new ConsoleTest();
+  @AutoClose
+  private ConsoleRig k;
+
   CatalogRig c;
   FakeServers servers;
 
   @BeforeEach
   void setUp() throws Exception {
-    k.dir = dir;
-    k.setUp();
+    k = new ConsoleRig(dir);
     c = k.c;
     servers = k.servers;
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    k.tearDown();
   }
 
   Path config() {
@@ -181,7 +177,7 @@ class ConsoleHistoryTest {
             + SETTLE
             + CatalogRig.open("public")
             + SETTLE
-            + TableTabTest.table("orders")
+            + TableRig.table("orders")
             + SETTLE
             + "press role=button label=\"Open in console\"\nframe\nadvance 1\nframe\n"
             + SAVED);

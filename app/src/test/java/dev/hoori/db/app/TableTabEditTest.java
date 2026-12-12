@@ -8,11 +8,11 @@ import static dev.hoori.db.app.CatalogRig.eventually;
 import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.ConsoleTransactions.OPENED;
-import static dev.hoori.db.app.TableTabTest.BIG;
-import static dev.hoori.db.app.TableTabTest.KINDS;
-import static dev.hoori.db.app.TableTabTest.cell;
-import static dev.hoori.db.app.TableTabTest.scroll;
-import static dev.hoori.db.app.TableTabTest.table;
+import static dev.hoori.db.app.TableRig.BIG;
+import static dev.hoori.db.app.TableRig.KINDS;
+import static dev.hoori.db.app.TableRig.cell;
+import static dev.hoori.db.app.TableRig.scroll;
+import static dev.hoori.db.app.TableRig.table;
 import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,7 +30,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.OptionalLong;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -49,17 +49,18 @@ class TableTabEditTest {
   @TempDir
   Path dir;
 
-  private final TableTabTest t = new TableTabTest();
+  @AutoClose
+  private TableRig t;
+
   private CatalogRig c;
   private FakeServers servers;
 
   @BeforeEach
   void setUp() throws Exception {
-    t.dir = dir;
-    t.setUp();
+    t = new TableRig(dir);
     c = t.c;
     servers = t.servers;
-    String outline = TableTabTest.OUTLINE.replace("    logs\n      name: text\n", """
+    String outline = TableRig.OUTLINE.replace("    logs\n      name: text\n", """
             logs
               name: text
             secret
@@ -81,11 +82,6 @@ class TableTabEditTest {
         ITEMS,
         List.of(
             List.of(1L, "Alice", "vip"), List.of(2L, "Bob", "trial"), List.of(3L, "Carol", "std")));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    t.tearDown();
   }
 
   private App<State> openCustomers() throws Exception {
@@ -209,7 +205,7 @@ class TableTabEditTest {
     // The change to id belongs to the same row, but stays outside the visible selection.
     c.run(app, "press #cell-0-0\ntype \"42\"\nkey Enter\nframe\n");
     // With id hidden, name shows first.
-    c.run(app, TableTabTest.header(0, "Column layout", "Hide column") + """
+    c.run(app, TableRig.header(0, "Column layout", "Hide column") + """
         press #cell-0-0
         type "Alicia"
         key Enter
@@ -465,7 +461,7 @@ class TableTabEditTest {
     String both = c.tree("both");
     assertTrue(line(both, "#edit-status ").contains("\"Committing…\""), both);
     assertTrue(line(both, "#read-status ").contains("\"Reading rows…\""), both);
-    assertTrue(TableTabTest.end(both, "#value-toggle ") <= TableTabTest.end(both, "#grid "), both);
+    assertTrue(TableRig.end(both, "#value-toggle ") <= TableRig.end(both, "#grid "), both);
     write.countDown();
     read.countDown();
     c.run(app, SETTLE);

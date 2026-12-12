@@ -16,7 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,24 +51,20 @@ class TableFilesTest {
   @TempDir
   Path dir;
 
-  private final TableTabTest t = new TableTabTest();
+  @AutoClose
+  private TableRig t;
+
   private CatalogRig c;
   private FakeServers servers;
   private Path out;
 
   @BeforeEach
   void setUp() throws Exception {
-    t.dir = dir;
-    t.setUp();
+    t = new TableRig(dir);
     c = t.c;
     servers = t.servers;
     servers.values(CUSTOMERS, List.of(List.of(1L, "Alice"), List.of(2L, "Bob, \"B\"")));
     out = Files.createDirectories(dir.resolve("files"));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    t.tearDown();
   }
 
   // A path as a script takes it in quotes.
@@ -399,7 +395,7 @@ class TableFilesTest {
   void aCancelAsTheImportCommitsSaysAllWentInAndTheTableIsReadAgain() throws Exception {
     var gate = servers.hold("import " + CUSTOMERS + " commit");
     var app = t.shop();
-    c.run(app, TableTabTest.table("customers") + SETTLE);
+    c.run(app, TableRig.table("customers") + SETTLE);
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Dan\n");
     importing(app, file, "");
     c.run(app, press("import") + SHOWN);
@@ -443,7 +439,7 @@ class TableFilesTest {
   @Test
   void theKeyboardOpensDataForTheSelectedTableEvenWithAnotherTabActive() throws Exception {
     var app = t.shop();
-    c.run(app, TableTabTest.table("orders") + SETTLE + """
+    c.run(app, TableRig.table("orders") + SETTLE + """
         press role=treeitem label="customers"
         frame
         key F10 shift

@@ -9,8 +9,8 @@ import static dev.hoori.db.app.CatalogRig.eventually;
 import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.ConsoleTransactions.OPENED;
-import static dev.hoori.db.app.TableTabTest.cell;
-import static dev.hoori.db.app.TableTabTest.table;
+import static dev.hoori.db.app.TableRig.cell;
+import static dev.hoori.db.app.TableRig.table;
 import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -28,7 +28,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.OptionalLong;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -88,14 +88,15 @@ class TableTabForeignKeyTest {
   @TempDir
   Path dir;
 
-  private final TableTabTest t = new TableTabTest();
+  @AutoClose
+  private TableRig t;
+
   private CatalogRig c;
   private FakeServers servers;
 
   @BeforeEach
   void setUp() throws Exception {
-    t.dir = dir;
-    t.setUp();
+    t = new TableRig(dir);
     c = t.c;
     servers = t.servers;
     servers.serve(PG, Provider.POSTGRESQL, "16.4", FK_OUTLINE);
@@ -133,11 +134,6 @@ class TableTabForeignKeyTest {
                 new Cut("x".repeat(1024), OptionalLong.of(2000)),
                 new Binary(new byte[] {0x01}, 2000))));
     servers.values(TAGS + " WHERE \"code\" = 'vip'", List.of(List.of("vip", "VIP")));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    t.tearDown();
   }
 
   private App<State> openOrders() throws Exception {
@@ -185,8 +181,8 @@ class TableTabForeignKeyTest {
     var app = openOrders();
     c.run(
         app,
-        TableTabTest.header(1, "Column layout", "Hide column")
-            + "press #cell-0-1\nkey ArrowUp alt\n" + SHOWN + "snap header-info\n");
+        TableRig.header(1, "Column layout", "Hide column") + "press #cell-0-1\nkey ArrowUp alt\n"
+            + SHOWN + "snap header-info\n");
     String header = c.tree("header-info");
     assertTrue(header.contains("role=dialog label=\"customer_id integer\""), header);
     c.run(

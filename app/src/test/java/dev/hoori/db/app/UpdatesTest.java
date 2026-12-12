@@ -165,16 +165,12 @@ class UpdatesTest {
    */
   @Test
   void restartNowAsksAConsoleAtStakeAndAnExitAfterItsCancelJustExits() throws Exception {
-    var k = new ConsoleTest();
-    k.dir = dir;
-    k.setUp();
-    try {
+    try (var k = new ConsoleRig(dir)) {
       var updater = updater().publish("0.3.0");
       k.c.updater = updater;
       k.c.version = "0.2.0";
       var app = k.console(SHOP);
-      k.c.run(
-          app, ConsoleTransactions.MANUAL + ConsoleTest.type(ConsoleTest.PAY) + ConsoleTest.RUN);
+      k.c.run(app, ConsoleTransactions.MANUAL + ConsoleRig.type(ConsoleRig.PAY) + ConsoleRig.RUN);
       assertEquals(Transaction.OPEN, k.tab(app).transaction);
       assertTrue(app.state().updates.ready != null, "the update was downloaded meanwhile");
       k.c.run(app, "press #update-act\nframe\n" + OPENED + "snap asked\n");
@@ -190,8 +186,6 @@ class UpdatesTest {
       assertTrue(app.windows().all().isEmpty());
       assertEquals(List.of(), updater.restarts, "a plain Exit does not restart");
       assertEquals(null, stored().attempt());
-    } finally {
-      k.tearDown();
     }
   }
 
@@ -320,10 +314,7 @@ class UpdatesTest {
     var expected = tip.substring(tip.indexOf("role=tooltip"));
     assertTrue(expected.contains("\"Edit cells.\""), expected);
 
-    var k = new ConsoleTest();
-    k.dir = dir;
-    k.setUp();
-    try {
+    try (var k = new ConsoleRig(dir)) {
       var again = updater().publish("0.3.0", published, notes);
       again.result = new Installation.Result(
           Installation.Result.Status.REJECTED, "locked", "A file stayed locked");
@@ -331,8 +322,7 @@ class UpdatesTest {
       k.c.version = "0.2.0";
       var tried = k.console(SHOP);
       tried.state().zone = ZoneId.of("UTC");
-      k.c.run(
-          tried, ConsoleTransactions.MANUAL + ConsoleTest.type(ConsoleTest.PAY) + ConsoleTest.RUN);
+      k.c.run(tried, ConsoleTransactions.MANUAL + ConsoleRig.type(ConsoleRig.PAY) + ConsoleRig.RUN);
       assertEquals(Transaction.OPEN, k.tab(tried).transaction);
       k.c.run(
           tried,
@@ -343,8 +333,6 @@ class UpdatesTest {
       var againTip = k.c.tree("again-tip");
       assertTrue(againTip.contains("role=tooltip"), againTip);
       assertEquals(expected, againTip.substring(againTip.indexOf("role=tooltip")));
-    } finally {
-      k.tearDown();
     }
   }
 

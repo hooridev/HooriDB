@@ -7,7 +7,7 @@ import static dev.hoori.db.app.CatalogRig.SHOP;
 import static dev.hoori.db.app.CatalogRig.START;
 import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.FoldersTest.folder;
-import static dev.hoori.db.app.TableTabTest.tabs;
+import static dev.hoori.db.app.TableRig.tabs;
 import static dev.hoori.db.app.TreeText.line;
 import static dev.hoori.db.app.WorkspaceQueriesTest.query;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -201,7 +201,7 @@ class PaletteTest {
   @Test
   void movingThroughPreviewsUsesOnlyColumnsAlreadyReadAndKeepsTheSearchFocused() throws Exception {
     var app = connected();
-    c.run(app, TableTabTest.table("orders") + SETTLE);
+    c.run(app, TableRig.table("orders") + SETTLE);
     var before = List.copyOf(c.servers.calls);
     c.run(app, GO_TO + """
         type "ord"
@@ -654,7 +654,7 @@ class PaletteTest {
         CatalogRig.menu("shop-prod", "New console") + SETTLE
             + (asking.equals("History")
                 ? ConsoleHistoryTest.HISTORY
-                : ConsoleTest.type(ConsoleConfirmationTest.WIPE) + ConsoleTest.RUN + SHOWN)
+                : ConsoleRig.type(ConsoleConfirmationTest.WIPE) + ConsoleRig.RUN + SHOWN)
             + "window \"customers\"\n" + PALETTE + "snap palette\n"
             // About comes after the rows that fit: found by its name.
             + "type \"About\"\nframe\nsnap about\nwindow main\nframe\nsnap main\n");

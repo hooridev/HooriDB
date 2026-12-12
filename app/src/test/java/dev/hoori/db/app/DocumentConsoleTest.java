@@ -7,10 +7,10 @@ import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.ConsoleEditorTest.COMPLETE;
 import static dev.hoori.db.app.ConsoleEditorTest.options;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.type;
 import static dev.hoori.db.app.LayoutTest.widthOf;
-import static dev.hoori.db.app.TableTabTest.table;
+import static dev.hoori.db.app.TableRig.table;
 import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -414,7 +414,7 @@ class DocumentConsoleTest {
     assertTrue(
         line(resultJson, "#result-shown ").contains("role=combobox label=\"Show documents as\""),
         resultJson);
-    assertTrue(ConsoleTest.near(resultJson, "#result-shown").contains("\"JSON\""), resultJson);
+    assertTrue(ConsoleRig.near(resultJson, "#result-shown").contains("\"JSON\""), resultJson);
     assertTrue(line(resultJson, "#json").contains("\\\"customer\\\": \\\"Ada\\\""), resultJson);
   }
 
@@ -443,27 +443,27 @@ class DocumentConsoleTest {
     assertTrue(
         line(emptyJson, "#result-shown ").contains("role=combobox label=\"Show documents as\""),
         emptyJson);
-    assertTrue(ConsoleTest.near(emptyJson, "#result-shown").contains("\"JSON\""), emptyJson);
+    assertTrue(ConsoleRig.near(emptyJson, "#result-shown").contains("\"JSON\""), emptyJson);
     assertTrue(emptyJson.contains("#no-documents"), emptyJson);
     assertTrue(line(emptyJson, "#rows-in-view").contains("\"No documents\""), emptyJson);
-    assertTrue(ConsoleTest.near(emptyJson, "#result-status").contains("0 documents"), emptyJson);
+    assertTrue(ConsoleRig.near(emptyJson, "#result-status").contains("0 documents"), emptyJson);
     assertTrue(line(emptyJson, "role=button label=\"Next page\"").contains("disabled"), emptyJson);
 
     c.run(app, show("Tree") + "snap empty-tree\n" + show("Grid") + "snap empty-grid\n");
     var emptyTree = c.tree("empty-tree");
-    assertTrue(ConsoleTest.near(emptyTree, "#result-shown").contains("\"Tree\""), emptyTree);
+    assertTrue(ConsoleRig.near(emptyTree, "#result-shown").contains("\"Tree\""), emptyTree);
     assertTrue(emptyTree.contains("#no-documents"), emptyTree);
     var emptyGrid = c.tree("empty-grid");
-    assertTrue(ConsoleTest.near(emptyGrid, "#result-shown").contains("\"Grid\""), emptyGrid);
+    assertTrue(ConsoleRig.near(emptyGrid, "#result-shown").contains("\"Grid\""), emptyGrid);
     assertTrue(emptyGrid.contains("#grid"), emptyGrid);
-    assertTrue(ConsoleTest.near(emptyGrid, "#result-status").contains("0 documents"), emptyGrid);
+    assertTrue(ConsoleRig.near(emptyGrid, "#result-status").contains("0 documents"), emptyGrid);
 
     app.post(() ->
         app.state().choose(app.state().settings.withDocumentView(Settings.DocumentView.TREE)));
     c.run(app, "await\nframe\npress #sql\n" + RUN + "snap empty-default-tree\n");
     var emptyDefaultTree = c.tree("empty-default-tree");
     assertTrue(
-        ConsoleTest.near(emptyDefaultTree, "#result-shown").contains("\"Tree\""), emptyDefaultTree);
+        ConsoleRig.near(emptyDefaultTree, "#result-shown").contains("\"Tree\""), emptyDefaultTree);
     assertTrue(emptyDefaultTree.contains("#no-documents"), emptyDefaultTree);
 
     // An empty SQL result opens in Grid without a view switcher even when documentView is TREE.
@@ -475,7 +475,7 @@ class DocumentConsoleTest {
     assertTrue(emptySql.contains("#grid"), emptySql);
     assertFalse(emptySql.contains("#result-shown"), emptySql);
     assertFalse(emptySql.contains("#no-documents"), emptySql);
-    assertTrue(ConsoleTest.near(emptySql, "#result-status").contains("0 rows"), emptySql);
+    assertTrue(ConsoleRig.near(emptySql, "#result-status").contains("0 rows"), emptySql);
   }
 
   @Test
@@ -514,7 +514,7 @@ class DocumentConsoleTest {
         before);
 
     // Run all: line 0 succeeds with 1 document, line 1 fails with persistent error & inline text.
-    c.run(app, ConsoleTest.RUN_ALL + "snap ran\n");
+    c.run(app, ConsoleRig.RUN_ALL + "snap ran\n");
     String ran = c.tree("ran");
     assertTrue(
         ConsoleEditorTest.gutterLine(ran, 0)
@@ -554,7 +554,7 @@ class DocumentConsoleTest {
     c.run(app, type(query) + RUN + "snap open\n");
     String open = c.tree("open");
     assertTrue(
-        ConsoleTest.near(open, "#result-status").contains("200 documents so far · cursor open"),
+        ConsoleRig.near(open, "#result-status").contains("200 documents so far · cursor open"),
         open);
     assertTrue(open.contains("role=button label=\"Stop reading\""), open);
 
@@ -566,7 +566,7 @@ class DocumentConsoleTest {
     assertTrue(output.cut);
     assertEquals(200, output.documents.size());
     assertTrue(
-        ConsoleTest.near(c.tree("stopped"), "#result-status")
+        ConsoleRig.near(c.tree("stopped"), "#result-status")
             .contains("the first 200 documents; reading stopped"),
         c.tree("stopped"));
     assertFalse(
@@ -585,7 +585,7 @@ class DocumentConsoleTest {
     assertTrue(
         c.servers.calls.contains("close " + MONGO + " " + query), c.servers.calls.toString());
     assertTrue(
-        ConsoleTest.near(c.tree("idle"), "#result-status")
+        ConsoleRig.near(c.tree("idle"), "#result-status")
             .contains("the first 200 documents; reading stopped after being idle"),
         c.tree("idle"));
   }
@@ -609,7 +609,7 @@ class DocumentConsoleTest {
         first, FakeServers.serverError(Failure.Kind.OTHER, "killCursors rejected"));
 
     var app = console();
-    c.run(app, type(first + ";\n" + second) + ConsoleTest.RUN_ALL + "snap failed\n");
+    c.run(app, type(first + ";\n" + second) + ConsoleRig.RUN_ALL + "snap failed\n");
     assertTrue(
         c.servers.calls.contains("close " + MONGO + " " + first), c.servers.calls.toString());
     assertFalse(
@@ -663,8 +663,7 @@ class DocumentConsoleTest {
         "grid status=" + widthOf(grid, "#result-status ") + "\n" + grid);
     for (String control : List.of("#stop-reading ", "#result-shown ", "#pin ")) {
       assertTrue(
-          TableTabTest.end(grid, control) <= TableTabTest.end(grid, "#grid "),
-          control + "\n" + grid);
+          TableRig.end(grid, control) <= TableRig.end(grid, "#grid "), control + "\n" + grid);
     }
 
     for (String view : List.of("json", "tree")) {
@@ -675,9 +674,9 @@ class DocumentConsoleTest {
       assertEquals(0, widthOf(tree, "#rows-in-view "), tree);
       float statusWidth = widthOf(tree, "#result-status ");
       assertTrue(statusWidth >= (sidebar > 0 ? 50 : 70), "status=" + statusWidth + "\n" + tree);
-      float edge = TableTabTest.end(tree, view.equals("json") ? "#json " : "#documents ");
+      float edge = TableRig.end(tree, view.equals("json") ? "#json " : "#documents ");
       for (String control : List.of("#stop-reading ", "#result-shown ", "#paging ", "#pin ")) {
-        assertTrue(TableTabTest.end(tree, control) <= edge, control + "\n" + tree);
+        assertTrue(TableRig.end(tree, control) <= edge, control + "\n" + tree);
       }
     }
   }

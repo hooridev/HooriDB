@@ -20,7 +20,7 @@ import dev.hoori.db.core.connection.UiStateStore;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.regex.Pattern;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -35,19 +35,15 @@ class LayoutTest {
   @TempDir
   Path dir;
 
-  final ConsoleTest k = new ConsoleTest();
+  @AutoClose
+  private ConsoleRig k;
+
   CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {
-    k.dir = dir;
-    k.setUp();
+    k = new ConsoleRig(dir);
     c = k.c;
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    k.tearDown();
   }
 
   private Path config() {

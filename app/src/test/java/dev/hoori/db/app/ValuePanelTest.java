@@ -5,8 +5,8 @@ import static dev.hoori.db.app.CatalogRig.SHOP;
 import static dev.hoori.db.app.CatalogRig.START;
 import static dev.hoori.db.app.CatalogRig.eventually;
 import static dev.hoori.db.app.CatalogRig.menu;
-import static dev.hoori.db.app.TableTabTest.KINDS;
-import static dev.hoori.db.app.TableTabTest.table;
+import static dev.hoori.db.app.TableRig.KINDS;
+import static dev.hoori.db.app.TableRig.table;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -34,7 +34,7 @@ import java.util.List;
 import java.util.OptionalLong;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -56,17 +56,12 @@ class ValuePanelTest {
   @TempDir
   Path dir;
 
-  final TableTabTest t = new TableTabTest();
+  @AutoClose
+  private TableRig t;
 
   @BeforeEach
   void setUp() throws Exception {
-    t.dir = dir;
-    t.setUp();
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    t.tearDown();
+    t = new TableRig(dir);
   }
 
   /** A row of kinds with only its key and its doc. */
@@ -216,7 +211,7 @@ class ValuePanelTest {
     t.c.ready(app, SHOP);
     t.c.run(
         app,
-        START + menu(SHOP.name(), "New console") + SETTLE + ConsoleTest.type(sql) + ConsoleTest.RUN
+        START + menu(SHOP.name(), "New console") + SETTLE + ConsoleRig.type(sql) + ConsoleRig.RUN
             + "press #cell-0-0\nframe\nkey C control\nframe\n"
             + "key Enter shift\nadvance 1\nframe\nsnap whole\n"
             + "key ArrowDown\nframe\nsnap cut\n"
@@ -224,7 +219,7 @@ class ValuePanelTest {
     // Copying a cell gives the whole value, even though the grid cell draws only the start.
     assertEquals(LONG, DataGrid.parseText(app.clipboard().read()).getFirst().getFirst());
     String whole = t.c.tree("whole");
-    var gridCell = TableTabTest.cell(whole, 0, 0);
+    var gridCell = TableRig.cell(whole, 0, 0);
     assertTrue(gridCell.contains(dumped(LONG.substring(0, 60))), gridCell);
     assertFalse(gridCell.contains("item 59"), gridCell);
     assertFalse(gridCell.contains("more_horizontal"), gridCell);
@@ -287,7 +282,7 @@ class ValuePanelTest {
     t.c.run(
         app,
         START + menu(DocumentConsoleTest.DOCS.name(), "New console") + SETTLE
-            + ConsoleTest.type(query) + ConsoleTest.RUN
+            + ConsoleRig.type(query) + ConsoleRig.RUN
             + "press #cell-0-0\nframe\nkey C control\nframe\n"
             + "key Enter shift\nadvance 1\nframe\nsnap payload\n"
             + "key ArrowRight\nframe\nsnap note\n"
@@ -297,7 +292,7 @@ class ValuePanelTest {
     assertEquals(
         wholeJson, DataGrid.parseText(app.clipboard().read()).getFirst().getFirst());
     var payloadTree = t.c.tree("payload");
-    var gridCell = TableTabTest.cell(payloadTree, 0, 0);
+    var gridCell = TableRig.cell(payloadTree, 0, 0);
     assertTrue(gridCell.contains("more_horizontal"), gridCell);
     assertFalse(gridCell.contains("item 59"), gridCell);
     var formatted = Json.format(wholeJson).text();
@@ -328,15 +323,15 @@ class ValuePanelTest {
     t.c.ready(app, SHOP);
     t.c.run(
         app,
-        START + menu(SHOP.name(), "New console") + SETTLE + ConsoleTest.type(sql) + ConsoleTest.RUN
+        START + menu(SHOP.name(), "New console") + SETTLE + ConsoleRig.type(sql) + ConsoleRig.RUN
             + "clipboard \"x\"\npress #cell-0-0\nframe\nkey C control\nframe\n"
             + "key Enter shift\nadvance 1\nframe\nsnap missing\n"
             + "key ArrowRight\nframe\nsnap null\n");
     // The kit's empty field, quoted where it is alone on its line, as an empty text copies.
     assertEquals("\"\"", app.clipboard().read());
     String missing = t.c.tree("missing");
-    assertFalse(TableTabTest.cell(missing, 0, 0).contains("NULL"), missing);
-    assertTrue(TableTabTest.cell(missing, 0, 1).contains("\"NULL\""), missing);
+    assertFalse(TableRig.cell(missing, 0, 0).contains("NULL"), missing);
+    assertTrue(TableRig.cell(missing, 0, 1).contains("\"NULL\""), missing);
     assertTrue(missing.contains("\"No such field\""), missing);
     String nulled = t.c.tree("null");
     assertFalse(nulled.contains("No such field"), nulled);
@@ -372,7 +367,7 @@ class ValuePanelTest {
     t.c.ready(app, SHOP);
     t.c.run(
         app,
-        START + menu(SHOP.name(), "New console") + SETTLE + ConsoleTest.type(sql) + ConsoleTest.RUN
+        START + menu(SHOP.name(), "New console") + SETTLE + ConsoleRig.type(sql) + ConsoleRig.RUN
             + "press #cell-0-1\nframe\nkey C control\nframe\n");
     assertEquals("\"\"", app.clipboard().read(), "default copies NULL as empty");
 
@@ -392,31 +387,31 @@ class ValuePanelTest {
 
   @Test
   void theCellsPageStaysWhileThePanelShowsItAndARowGoneShowsNone() throws Exception {
-    t.servers.rows(TableTabTest.BIG, 10_000, OptionalLong.of(10_000));
+    t.servers.rows(TableRig.BIG, 10_000, OptionalLong.of(10_000));
     var app = t.shop();
     t.c.run(
         app,
         table("big") + SETTLE + "press #cell-2-1\nkey Enter shift\nadvance 1\nframe\n"
             + IntStream.rangeClosed(1, 12)
-                .mapToObj(i -> TableTabTest.scroll(i * 400L) + SETTLE)
+                .mapToObj(i -> TableRig.scroll(i * 400L) + SETTLE)
                 .collect(Collectors.joining())
             + "snap far\n");
     // More pages than are kept were read on the way; the one of the cell stays.
-    assertTrue(t.servers.calls.contains("read " + TableTabTest.BIG + " 4800-5000"));
-    var first = "read " + TableTabTest.BIG + " 0-200";
+    assertTrue(t.servers.calls.contains("read " + TableRig.BIG + " 4800-5000"));
+    var first = "read " + TableRig.BIG + " 0-200";
     assertEquals(1L, t.servers.calls.stream().filter(first::equals).count());
     // After a refresh far from the cell its page is read for the panel, also while it scrolls.
     var held = t.servers.hold(first);
     // The opening reads the rows in view; the frame after it asks for the cell's page.
     t.c.run(app, "press role=button label=\"Refresh\"\nframe\nawait\nframe\n");
     eventually(() -> t.servers.calls.stream().filter(first::equals).count() == 2);
-    t.c.run(app, TableTabTest.scroll(5200));
+    t.c.run(app, TableRig.scroll(5200));
     held.countDown();
     t.c.run(app, SETTLE + "snap refreshed\n");
     assertFalse(t.servers.interrupted.contains(first), t.servers.interrupted.toString());
     assertTrue(editor(t.c.tree("refreshed")).contains("\"name 3\""), t.c.tree("refreshed"));
     assertTrue(editor(t.c.tree("far")).contains("\"name 3\""), editor(t.c.tree("far")));
-    t.servers.rows(TableTabTest.BIG, 2, OptionalLong.of(2));
+    t.servers.rows(TableRig.BIG, 2, OptionalLong.of(2));
     t.c.run(app, "press role=button label=\"Refresh\"\n" + SETTLE + "snap gone\n");
     String gone = t.c.tree("gone");
     assertFalse(gone.contains("Reading the value"), gone);

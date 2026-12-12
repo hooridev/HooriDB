@@ -5,10 +5,10 @@ import static dev.hoori.db.app.CatalogRig.PG;
 import static dev.hoori.db.app.CatalogRig.SETTLE;
 import static dev.hoori.db.app.CatalogRig.SHOP;
 import static dev.hoori.db.app.CatalogRig.open;
-import static dev.hoori.db.app.ConsoleTest.COUNT;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.RUN_ALL;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.ConsoleRig.COUNT;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.RUN_ALL;
+import static dev.hoori.db.app.ConsoleRig.type;
 import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -37,7 +37,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -55,13 +55,14 @@ class ConsoleEditorTest {
   @TempDir
   Path dir;
 
-  final ConsoleTest console = new ConsoleTest();
+  @AutoClose
+  private ConsoleRig console;
+
   FakeServers servers;
 
   @BeforeEach
   void setUp() throws Exception {
-    console.dir = dir;
-    console.setUp();
+    console = new ConsoleRig(dir);
     servers = console
         .servers
         .statement(ITEMS, List.of(FakeServers.made(1, "count: bigint")))
@@ -96,11 +97,6 @@ class ConsoleEditorTest {
                 "",
                 "",
                 "")));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    console.tearDown();
   }
 
   /** What the console's editor underlines in the last frame, or null for nothing. */
@@ -1444,9 +1440,9 @@ class ConsoleEditorTest {
 
   @Test
   void gutterMarkersRunEachStatementShowLastOutcomeAndMoveWithEdits() throws Exception {
-    servers.statement(ConsoleTest.PAY, List.of(new Result.Count(3)));
+    servers.statement(ConsoleRig.PAY, List.of(new Result.Count(3)));
     var app = console.console(SHOP);
-    var text = COUNT + ";\n" + WRONG + ";\n" + ConsoleTest.PAY + ";";
+    var text = COUNT + ";\n" + WRONG + ";\n" + ConsoleRig.PAY + ";";
     console.c.run(app, type(text) + "frame\nsnap before\n");
     String before = console.c.tree("before");
     assertTrue(gutterLine(before, 0).contains("role=button label=\"Run statement\""), before);

@@ -7,12 +7,12 @@ import static dev.hoori.db.app.CatalogRig.SETTLE;
 import static dev.hoori.db.app.CatalogRig.SHOP;
 import static dev.hoori.db.app.CatalogRig.eventually;
 import static dev.hoori.db.app.CatalogRig.menu;
-import static dev.hoori.db.app.ConsoleTest.COUNT;
-import static dev.hoori.db.app.ConsoleTest.ORDERS;
-import static dev.hoori.db.app.ConsoleTest.PAY;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.type;
-import static dev.hoori.db.app.TableTabTest.tabs;
+import static dev.hoori.db.app.ConsoleRig.COUNT;
+import static dev.hoori.db.app.ConsoleRig.ORDERS;
+import static dev.hoori.db.app.ConsoleRig.PAY;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.type;
+import static dev.hoori.db.app.TableRig.tabs;
 import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -455,7 +455,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   /** 9: the switch the question asked about goes on to its own database once nothing is open. */
   @Test
   void aSwitchAskedWhileTheServerWasAskedGoesToItsDatabase() throws Exception {
-    ConsoleTest.twoDatabases(servers);
+    ConsoleRig.twoDatabases(servers);
     var app = open(INVENTORY);
     var probe = servers.hold("transaction " + MARIA, 1); // past the statement's own
     long asked = probes(MARIA);

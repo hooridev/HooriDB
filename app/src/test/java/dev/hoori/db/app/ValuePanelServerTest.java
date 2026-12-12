@@ -3,7 +3,7 @@ package dev.hoori.db.app;
 import static dev.hoori.db.app.CatalogRig.SETTLE;
 import static dev.hoori.db.app.CatalogRig.START;
 import static dev.hoori.db.app.CatalogRig.open;
-import static dev.hoori.db.app.TableTabTest.table;
+import static dev.hoori.db.app.TableRig.table;
 import static dev.hoori.db.app.ValuePanelTest.LONG;
 import static dev.hoori.db.app.ValuePanelTest.dumped;
 import static dev.hoori.db.app.ValuePanelTest.editor;

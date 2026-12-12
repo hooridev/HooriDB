@@ -8,16 +8,12 @@ import static dev.hoori.db.app.CatalogRig.SETTLE;
 import static dev.hoori.db.app.CatalogRig.SHOP;
 import static dev.hoori.db.app.CatalogRig.eventually;
 import static dev.hoori.db.app.CatalogRig.menu;
-import static dev.hoori.db.app.ConsoleTest.COUNT;
-import static dev.hoori.db.app.ConsoleTest.ORDERS;
-import static dev.hoori.db.app.ConsoleTest.PAY;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.RUN_ALL;
-import static dev.hoori.db.app.ConsoleTest.type;
-import static dev.hoori.db.app.ConsoleTransactions.CHAIN;
-import static dev.hoori.db.app.ConsoleTransactions.MANUAL;
-import static dev.hoori.db.app.ConsoleTransactions.OPENED;
-import static dev.hoori.db.app.ConsoleTransactions.badge;
+import static dev.hoori.db.app.ConsoleRig.COUNT;
+import static dev.hoori.db.app.ConsoleRig.ORDERS;
+import static dev.hoori.db.app.ConsoleRig.PAY;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.RUN_ALL;
+import static dev.hoori.db.app.ConsoleRig.type;
 import static dev.hoori.db.app.LayoutTest.widthOf;
 import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -30,18 +26,15 @@ import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.query.QueryException;
-import java.nio.file.Path;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** What a console asks before a statement: a large read it reads whole, a change of every row. */
-class ConsoleConfirmationTest {
+class ConsoleConfirmationTest extends ConsoleTransactions {
 
   static final String BIG = "SELECT * FROM events";
   static final String WIPE = "UPDATE orders SET paid = false";
@@ -53,27 +46,12 @@ class ConsoleConfirmationTest {
   static final String ANYWAY = "press role=button label=\"Run anyway\"\nframe\n" + SETTLE;
   static final String MESSAGES = "press role=tab label=\"Messages\"\nframe\n";
 
-  @TempDir
-  Path dir;
-
-  final ConsoleTransactions t = new ConsoleTransactions() {};
-  CatalogRig c;
-  FakeServers servers;
-
   @BeforeEach
-  void setUp() throws Exception {
-    t.dir = dir;
-    t.setUp();
-    c = t.c;
-    servers = t.servers
+  void confirmationStatements() {
+    servers
         .statement(BIG, List.of(FakeServers.made(300, "id: bigint")))
         .plans(BIG, 5_000_000)
         .statement(WIPE, List.of(new Result.Count(1000)));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    t.tearDown();
   }
 
   /**
@@ -82,7 +60,7 @@ class ConsoleConfirmationTest {
    */
   @Test
   void theStatusBarLeavesAWindowAskingBeforeAChangeAsItIs() throws Exception {
-    var app = t.open(SHOP);
+    var app = open(SHOP);
     c.run(
         app,
         "press role=tab label=\"shop-prod: shop\" right\nframe\nadvance 1\nframe\n"
@@ -116,12 +94,12 @@ class ConsoleConfirmationTest {
   }
 
   private ConsoleTab tab(App<State> app) {
-    return t.k.tab(app);
+    return k.tab(app);
   }
 
   @Test
   void aLargeReadInATransactionAsksAndCancelLeavesTheTransaction() throws Exception {
-    var app = t.open(SHOP);
+    var app = open(SHOP);
     int statements = tab(app).inTransaction;
     c.run(app, type(";\n" + BIG) + RUN + "snap asked\n");
     String asked = c.tree("asked");
@@ -148,7 +126,7 @@ class ConsoleConfirmationTest {
 
   @Test
   void aRunOfSeveralAsksWhenItComesToTheStatementAndCancelStopsTheRest() throws Exception {
-    var app = t.k.console(SHOP);
+    var app = k.console(SHOP);
     c.run(app, MANUAL + type(String.join(";\n", COUNT, BIG, ORDERS)) + RUN_ALL + "snap asked\n");
     assertTrue(c.tree("asked").contains(LARGE), c.tree("asked"));
     assertTrue(ran(COUNT), servers.calls.toString());
@@ -165,7 +143,7 @@ class ConsoleConfirmationTest {
   /** A question after an open read waits until that read is given up, which it may wait long. */
   @Test
   void aQuestionAfterAnOpenReadAsksOnceTheReadIsGivenUp() throws Exception {
-    var app = t.k.console(SHOP);
+    var app = k.console(SHOP);
     var close = "close " + PG + " " + BIG;
     var gate = servers.hold(close);
     try {
@@ -195,7 +173,7 @@ class ConsoleConfirmationTest {
   @Test
   void aFailedGiveUpBeforeAQuestionSaysTheStatementDidNotRun() throws Exception {
     servers.failsAtGiveUp(BIG, FakeServers.serverError(Failure.Kind.CONSTRAINT, "no end"));
-    var app = t.k.console(SHOP);
+    var app = k.console(SHOP);
     c.run(app, type(String.join(";\n", BIG, WIPE)) + RUN_ALL + "snap failed\n");
     assertFalse(c.tree("failed").contains(EVERY), c.tree("failed"));
     assertFalse(ran(WIPE), servers.calls.toString());
@@ -211,7 +189,7 @@ class ConsoleConfirmationTest {
   @Test
   void aCancelledReadLeavesTheChainedTransactionEmpty() throws Exception {
     // Its database named, as the estimates' connection is too.
-    var app = t.k.console(INVENTORY.withDatabase("inventory"));
+    var app = k.console(INVENTORY.withDatabase("inventory"));
     c.run(
         app,
         type(CHAIN) + RUN + MANUAL + type(";\n" + PAY) + RUN
@@ -230,7 +208,7 @@ class ConsoleConfirmationTest {
 
   /** The console in Manual, with nothing open, its estimate of the read held. */
   private App<State> estimating() throws Exception {
-    var app = t.k.console(SHOP);
+    var app = k.console(SHOP);
     c.run(app, type(COUNT) + RUN + MANUAL); // connected, then Manual with nothing open
     servers.hold(EXPLAIN);
     c.run(app, type(";\n" + BIG) + "key Enter control\nframe\nframe\n");
@@ -303,7 +281,7 @@ class ConsoleConfirmationTest {
   /** With the question open, the window's close button ends HooriDB, and nothing of it runs. */
   @Test
   void closingTheWindowDropsTheQuestion() throws Exception {
-    var app = t.k.console(SHOP);
+    var app = k.console(SHOP);
     c.run(app, MANUAL + type(BIG) + RUN + "snap asked\n");
     assertTrue(c.tree("asked").contains(LARGE), c.tree("asked"));
     c.run(app, "close\nframe\n" + OPENED + SETTLE);
@@ -321,7 +299,7 @@ class ConsoleConfirmationTest {
   void onMariaDbAndMySqlTheEstimateIsOnTheConsolesDatabase(String database) throws Exception {
     var profile = database.equals("inventory") ? INVENTORY : LEGACY;
     assertTrue(profile.database().isBlank());
-    var app = t.k.console(profile);
+    var app = k.console(profile);
     c.run(app, MANUAL + type(BIG) + RUN + "snap asked\n");
     assertEquals(database, tab(app).database);
     assertTrue(c.tree("asked").contains(LARGE), c.tree("asked"));
@@ -344,7 +322,7 @@ class ConsoleConfirmationTest {
    */
   @Test
   void onPostgreSqlEachDatabaseHasTheEstimatesConnection() throws Exception {
-    var pg = t.k.console(SHOP);
+    var pg = k.console(SHOP);
     c.run(
         pg,
         type(COUNT) + RUN + "press #database\nframe\n" + OPENED
@@ -359,7 +337,7 @@ class ConsoleConfirmationTest {
     assertEquals(
         3,
         servers.calls.stream()
-            .filter(k -> k.equals("open " + PG + "/analytics"))
+            .filter(call -> call.equals("open " + PG + "/analytics"))
             .count());
   }
 
@@ -370,7 +348,7 @@ class ConsoleConfirmationTest {
    */
   @Test
   void theSessionGetsNothingButItsStatusUntilTheAnswer() throws Exception {
-    var app = t.k.console(SHOP);
+    var app = k.console(SHOP);
     c.run(app, type(COUNT) + RUN + MANUAL);
     var session = number("run " + PG + " " + COUNT);
     var tree = number("databases " + PG);
@@ -380,24 +358,24 @@ class ConsoleConfirmationTest {
     var since = servers.linked.stream().skip(from).toList();
     assertEquals(
         List.of(session + " transaction " + PG),
-        since.stream().filter(k -> k.startsWith(session + " ")).toList(),
+        since.stream().filter(call -> call.startsWith(session + " ")).toList(),
         since.toString());
     var planner = number("explain " + PG + " " + BIG);
     assertFalse(planner.equals(session) || planner.equals(tree), servers.linked.toString());
     assertTrue(
         servers.linked.stream()
-            .filter(k -> k.startsWith(planner + " "))
-            .allMatch(k -> k.startsWith(planner + " explain ")),
+            .filter(call -> call.startsWith(planner + " "))
+            .allMatch(call -> call.startsWith(planner + " explain ")),
         servers.linked.toString());
     assertTrue(
-        servers.linked.stream().noneMatch(k -> k.startsWith(tree + " explain ")),
+        servers.linked.stream().noneMatch(call -> call.startsWith(tree + " explain ")),
         servers.linked.toString());
   }
 
   // The number of the link the first call of the key ran on.
   private String number(String key) {
     return servers.linked.stream()
-        .filter(k -> k.endsWith(" " + key))
+        .filter(call -> call.endsWith(" " + key))
         .findFirst()
         .orElseThrow()
         .split(" ", 2)[0];
@@ -406,7 +384,7 @@ class ConsoleConfirmationTest {
   @Test
   void aSmallEstimateRunsWithoutAQuestion() throws Exception {
     servers.plans(BIG, 100_000);
-    var app = t.open(SHOP);
+    var app = open(SHOP);
     c.run(app, type(";\n" + BIG) + RUN + "snap ran\n");
     assertTrue(servers.calls.contains("explain " + PG + " " + BIG), servers.calls.toString());
     assertTrue(ran(BIG), servers.calls.toString());
@@ -415,7 +393,7 @@ class ConsoleConfirmationTest {
 
   @Test
   void autoReadsInPortionsAndAsksNothing() throws Exception {
-    var app = t.k.console(SHOP);
+    var app = k.console(SHOP);
     c.run(app, type(BIG + ";\n" + ORDERS) + RUN_ALL + "snap ran\n");
     assertTrue(ran(BIG) && ran(ORDERS), servers.calls.toString());
     assertFalse(c.tree("ran").contains("role=dialog"), c.tree("ran"));
@@ -429,12 +407,12 @@ class ConsoleConfirmationTest {
   @Test
   void aLazyReadShowsThePlannersEstimateOnItsOwnConnection() throws Exception {
     servers.plans(BIG, 2_400_000).plans(COUNT, 10);
-    var app = t.k.console(SHOP);
+    var app = k.console(SHOP);
     c.run(app, type(BIG) + RUN + "snap open\n");
     String open = c.tree("open");
     assertFalse(open.contains("role=dialog"), open);
     assertTrue(
-        ConsoleTest.near(open, "#result-status")
+        ConsoleRig.near(open, "#result-status")
             .contains("200 of about 2,400,000 rows so far · cursor open, more as it scrolls"),
         open);
     int ranBig = servers.calls.indexOf("run " + PG + " " + BIG);
@@ -447,27 +425,27 @@ class ConsoleConfirmationTest {
     assertFalse(planner.equals(session) || planner.equals(tree), servers.linked.toString());
     assertTrue(
         servers.linked.stream()
-            .filter(k -> k.startsWith(planner + " "))
-            .allMatch(k -> k.startsWith(planner + " explain ")),
+            .filter(call -> call.startsWith(planner + " "))
+            .allMatch(call -> call.startsWith(planner + " explain ")),
         servers.linked.toString());
     assertTrue(
-        servers.linked.stream().noneMatch(k -> k.startsWith(session + " explain ")),
+        servers.linked.stream().noneMatch(call -> call.startsWith(session + " explain ")),
         servers.linked.toString());
     assertTrue(
-        servers.linked.stream().noneMatch(k -> k.startsWith(tree + " explain ")),
+        servers.linked.stream().noneMatch(call -> call.startsWith(tree + " explain ")),
         servers.linked.toString());
 
     // Stopped early, the partial result keeps the estimate.
     c.run(app, "press role=button label=\"Stop reading\"\nframe\n" + SETTLE + "snap stopped\n");
     String stopped = c.tree("stopped");
     assertTrue(
-        ConsoleTest.near(stopped, "#result-status")
+        ConsoleRig.near(stopped, "#result-status")
             .contains("the first 200 of about 2,400,000 rows; reading stopped"),
         stopped);
 
     // Scrolled to its end, the exact count stands and no estimate shows.
     c.run(app, RUN + "scroll #grid row 180\nframe\nframe\n" + SETTLE + "snap ended\n");
-    String endedStatus = ConsoleTest.near(c.tree("ended"), "#result-status");
+    String endedStatus = ConsoleRig.near(c.tree("ended"), "#result-status");
     assertTrue(endedStatus.contains("\"300 rows · "), endedStatus);
     assertFalse(endedStatus.contains(" of about "), endedStatus);
 
@@ -484,7 +462,7 @@ class ConsoleConfirmationTest {
   @CsvSource({"800, 0", "800, 400", "1173, 0"})
   void aNarrowResultFooterKeepsRoomForTheStatusLine(int width, int sidebar) throws Exception {
     servers.plans(BIG, 2_400_000);
-    var app = t.k.console(SHOP);
+    var app = k.console(SHOP);
     if (sidebar > 0) {
       app.state().sidebar = Split.Position.first(sidebar);
     }
@@ -493,7 +471,7 @@ class ConsoleConfirmationTest {
         "size " + width + " 760\nframe\n" + type(BIG) + RUN + "advance 1\nframe\nsnap narrow\n");
     String narrow = c.tree("narrow");
     assertTrue(
-        ConsoleTest.near(narrow, "#result-status")
+        ConsoleRig.near(narrow, "#result-status")
             .contains("200 of about 2,400,000 rows so far · cursor open, more as it scrolls"),
         narrow);
     assertTrue(narrow.contains("#stop-reading "), narrow);
@@ -501,7 +479,7 @@ class ConsoleConfirmationTest {
     // Half the footer: the grid's width less the footer's padding.
     assertTrue(status >= (widthOf(narrow, "#grid ") - 32) / 2 - 1, narrow);
     assertTrue(widthOf(narrow, "#edit-status ") > 0, narrow);
-    assertTrue(TableTabTest.end(narrow, "#pin ") <= TableTabTest.end(narrow, "#grid "), narrow);
+    assertTrue(TableRig.end(narrow, "#pin ") <= TableRig.end(narrow, "#grid "), narrow);
     c.run(app, "move #result-status\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
     String tip = c.tree("tip");
     assertTrue(TreeText.line(tip, "role=tooltip").contains(ResultEdits.NOT_EDITABLE_RESULT), tip);
@@ -509,7 +487,7 @@ class ConsoleConfirmationTest {
 
   @Test
   void aHeldEstimateDoesNotHoldTheFirstRowsAndCancelsWhenLeft() throws Exception {
-    var app = t.k.console(SHOP);
+    var app = k.console(SHOP);
     c.run(app, type(COUNT) + RUN); // session open on shop
     var gate = servers.hold(EXPLAIN);
     try {
@@ -519,7 +497,7 @@ class ConsoleConfirmationTest {
       String held = c.tree("held");
       assertEquals(200, tab(app).outputs.getFirst().rows.size());
       assertFalse(tab(app).busy());
-      String heldStatus = ConsoleTest.near(held, "#result-status");
+      String heldStatus = ConsoleRig.near(held, "#result-status");
       assertTrue(heldStatus.contains("200 rows so far · cursor open, more as it scrolls"), held);
       assertFalse(heldStatus.contains(" of about "), held);
     } finally {
@@ -528,7 +506,7 @@ class ConsoleConfirmationTest {
     c.run(app, SETTLE + "snap estimated\n");
     String estimated = c.tree("estimated");
     assertTrue(
-        ConsoleTest.near(estimated, "#result-status")
+        ConsoleRig.near(estimated, "#result-status")
             .contains("200 of about 5,000,000 rows so far · cursor open, more as it scrolls"),
         estimated);
 
@@ -544,18 +522,18 @@ class ConsoleConfirmationTest {
       second.countDown();
     }
     c.run(app, SETTLE + "snap stopped\n");
-    String stopped = ConsoleTest.near(c.tree("stopped"), "#result-status");
+    String stopped = ConsoleRig.near(c.tree("stopped"), "#result-status");
     assertTrue(stopped.contains("the first 200 rows; reading stopped"), stopped);
     assertFalse(stopped.contains(" of about "), stopped);
   }
 
   @Test
   void aMissingOrFailedEstimateLeavesTodaysStatusLine() throws Exception {
-    var app = t.k.console(SHOP);
+    var app = k.console(SHOP);
     // Missing plan (same OptionalLong.empty() as Plan.callsOut): today's text stays.
     c.run(app, type(ORDERS) + RUN + "snap missing\n");
     assertTrue(servers.done.contains("explain " + PG + " " + ORDERS), servers.done.toString());
-    String missing = ConsoleTest.near(c.tree("missing"), "#result-status");
+    String missing = ConsoleRig.near(c.tree("missing"), "#result-status");
     assertTrue(missing.contains("200 rows so far · cursor open, more as it scrolls"), missing);
     assertFalse(missing.contains(" of about "), missing);
 
@@ -563,7 +541,7 @@ class ConsoleConfirmationTest {
     servers.fail(EXPLAIN, FakeServers.queryFailure(QueryException.Failure.OTHER));
     c.run(app, "press #sql\nkey A control\nkey Delete\n" + type(BIG) + RUN + "snap failed\n");
     assertTrue(servers.failed.contains(EXPLAIN), servers.failed.toString());
-    String failed = ConsoleTest.near(c.tree("failed"), "#result-status");
+    String failed = ConsoleRig.near(c.tree("failed"), "#result-status");
     assertTrue(failed.contains("200 rows so far · cursor open, more as it scrolls"), failed);
     assertFalse(failed.contains(" of about "), failed);
     assertEquals(null, tab(app).problem);
@@ -578,7 +556,7 @@ class ConsoleConfirmationTest {
   @Test
   void aReadForcedWholeByUnknownAutoCommitAsksBeforeRunning() throws Exception {
     servers.cannotReport(MARIA);
-    var app = t.k.console(INVENTORY);
+    var app = k.console(INVENTORY);
     c.run(app, type(BIG) + RUN + "snap asked\n");
     String asked = c.tree("asked");
     assertTrue(asked.contains(LARGE), asked);
@@ -589,7 +567,7 @@ class ConsoleConfirmationTest {
     assertFalse(ran.contains("role=dialog"), ran);
     assertTrue(
         servers.calls.contains("next " + MARIA + " " + BIG + " 200"), servers.calls.toString());
-    assertTrue(ConsoleTest.near(ran, "#result-status").contains("\"300 rows · "), ran);
+    assertTrue(ConsoleRig.near(ran, "#result-status").contains("\"300 rows · "), ran);
   }
 
   /**
@@ -599,7 +577,7 @@ class ConsoleConfirmationTest {
   @Test
   void disconnectingWhileAReadForcedWholeRunsAsks() throws Exception {
     servers.cannotReport(MARIA);
-    var app = t.k.console(INVENTORY);
+    var app = k.console(INVENTORY);
     c.run(app, CatalogRig.open(INVENTORY.name()) + SETTLE);
     var key = "run " + MARIA + " " + ORDERS;
     var gate = servers.hold(key);
@@ -624,7 +602,7 @@ class ConsoleConfirmationTest {
   void aFailedEstimateRunsTheReadAndLeavesTheTransaction() throws Exception {
     servers.fail(
         "explain " + PG + " " + BIG, FakeServers.queryFailure(QueryException.Failure.OTHER));
-    var app = t.open(SHOP);
+    var app = open(SHOP);
     c.run(app, type(";\n" + BIG) + RUN + "snap ran\n");
     String ran = c.tree("ran");
     assertTrue(servers.failed.contains("explain " + PG + " " + BIG), servers.failed.toString());
@@ -638,7 +616,7 @@ class ConsoleConfirmationTest {
 
   @Test
   void anUpdateWithoutWhereAsksInAuto() throws Exception {
-    var app = t.k.console(SHOP);
+    var app = k.console(SHOP);
     c.run(app, type(WIPE) + RUN + "snap asked\n");
     String asked = c.tree("asked");
     assertTrue(asked.contains(EVERY), asked);

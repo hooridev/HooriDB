@@ -243,7 +243,7 @@ class RoutineTabTest {
     assertEquals(MY_MODE, shown.getFirst());
     assertTrue(shown.get(1).contains("hooridb_check_"), shown.toString());
     assertEquals("DROP FUNCTION IF EXISTS legacy.`add`", shown.get(3));
-    assertTrue(ConsoleTest.near(preview, "#preview-grants").contains("Privileges"), preview);
+    assertTrue(ConsoleRig.near(preview, "#preview-grants").contains("Privileges"), preview);
     c.run(app, "press role=button label=\"Save\"\n" + OPENS + SETTLE + "snap saved\n");
     var defined = c.servers.calls.stream()
         .filter(k -> k.startsWith("define "))

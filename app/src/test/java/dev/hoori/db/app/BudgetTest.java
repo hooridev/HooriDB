@@ -188,7 +188,7 @@ class BudgetTest {
             }
           }
           c.run(app, SETTLE);
-          status = TableTabTest.status(app.tree().dump()).replaceAll(".*?\"(.*)\".*", "$1");
+          status = TableRig.status(app.tree().dump()).replaceAll(".*?\"(.*)\".*", "$1");
           System.out.printf(
               Locale.ROOT,
               "BUDGET %s first rows run %d: %.0f ms%n",
@@ -207,7 +207,7 @@ class BudgetTest {
   }
 
   private static boolean firstRow(String tree) {
-    return tree.contains("#cell-0-0 ") && TableTabTest.cell(tree, 0, 0).contains("\"1\"");
+    return tree.contains("#cell-0-0 ") && TableRig.cell(tree, 0, 0).contains("\"1\"");
   }
 
   private static void createMillion(Connection admin, Provider provider) throws Exception {
@@ -259,13 +259,10 @@ class BudgetTest {
    */
   @Test
   void scrollingTheGrid() throws Exception {
-    var t = new TableTabTest();
-    t.dir = dir;
-    t.setUp();
-    try {
-      t.servers.rows(TableTabTest.BIG, 1_000_000, OptionalLong.of(1_000_000));
+    try (var t = new TableRig(dir)) {
+      t.servers.rows(TableRig.BIG, 1_000_000, OptionalLong.of(1_000_000));
       var app = t.shop();
-      t.c.run(app, TableTabTest.table("big") + SETTLE);
+      t.c.run(app, TableRig.table("big") + SETTLE);
       var grid = center(app.tree(), 0, 0);
       assertNotNull(grid, "no #rows");
       // In a window the pointer rests over what the wheel scrolls, so rows pass under it.
@@ -295,7 +292,7 @@ class BudgetTest {
       long middle = (Long.parseLong(view.group(1)) + Long.parseLong(view.group(2))) / 2;
       assertTrue(middle > 1000, "the wheel scrolled the grid past a few pages: " + view.group());
       assertTrue(
-          TableTabTest.cell(tree, middle, 0).contains("\"" + (middle + 1) + "\""),
+          TableRig.cell(tree, middle, 0).contains("\"" + (middle + 1) + "\""),
           "the rows in view arrived while it scrolled");
       long reads = t.servers.calls.stream().filter(x -> x.startsWith("read ")).count();
       var sorted = times.stream().sorted().toList();
@@ -314,8 +311,6 @@ class BudgetTest {
           sorted.get((int) Math.ceil(sorted.size() * 0.99) - 1),
           sorted.getLast(),
           sorted.getLast() < 16 ? "within" : "OVER");
-    } finally {
-      t.tearDown();
     }
   }
 

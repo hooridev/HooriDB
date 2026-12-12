@@ -178,7 +178,7 @@ class FileRunDialogTest {
     c.run(app, START + open("shop-prod") + SETTLE + menu("shop-prod", "New console") + SETTLE);
     assertTrue(runFile(app).isEnabled());
     // Asked in the main window, which another window's File menu does not see.
-    c.run(app, ConsoleTest.type(ConsoleConfirmationTest.WIPE) + ConsoleTest.RUN + "snap asked\n");
+    c.run(app, ConsoleRig.type(ConsoleConfirmationTest.WIPE) + ConsoleRig.RUN + "snap asked\n");
     assertTrue(c.tree("asked").contains(ConsoleConfirmationTest.EVERY), c.tree("asked"));
     assertFalse(runFile(app).isEnabled());
   }
@@ -368,7 +368,7 @@ class FileRunDialogTest {
     var stayed = c.tree("stayed");
     assertFalse(app.windows().all().isEmpty(), "stayed open");
     assertTrue(
-        ConsoleTest.near(stayed, "#notice-1")
+        ConsoleRig.near(stayed, "#notice-1")
             .contains("Closing the file's session failed: the socket broke"),
         stayed);
     assertTrue(stayed.contains("HooriDB stayed open"), stayed);
@@ -394,7 +394,7 @@ class FileRunDialogTest {
             + "snap notices\n");
     var notices = c.tree("notices");
     assertTrue(
-        ConsoleTest.near(notices, "#notice-1")
+        ConsoleRig.near(notices, "#notice-1")
             .contains("The end of the file's transaction failed: the server went away"),
         notices);
   }

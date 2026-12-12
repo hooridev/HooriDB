@@ -12,7 +12,7 @@ import static dev.hoori.db.app.ConsoleEditorTest.QUOTED;
 import static dev.hoori.db.app.ConsoleEditorTest.READ;
 import static dev.hoori.db.app.ConsoleEditorTest.TREE;
 import static dev.hoori.db.app.ConsoleEditorTest.options;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.ConsoleRig.type;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -21,7 +21,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
 import java.nio.file.Path;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -61,20 +61,16 @@ class JoinCompletionTest {
   @TempDir
   Path dir;
 
-  final ConsoleTest console = new ConsoleTest();
+  @AutoClose
+  private ConsoleRig console;
+
   FakeServers servers;
 
   @BeforeEach
   void setUp() throws Exception {
-    console.dir = dir;
-    console.setUp();
+    console = new ConsoleRig(dir);
     servers = console.servers;
     servers.serve(PG, Provider.POSTGRESQL, "16.4", OUTLINE);
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    console.tearDown();
   }
 
   @Test

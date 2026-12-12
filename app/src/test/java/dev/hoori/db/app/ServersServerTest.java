@@ -1197,9 +1197,9 @@ class ServersServerTest {
       var app = apps.getFirst();
       c.run(
           app,
-          ConsoleTest.type("SELECT seam_twice(n) FROM generate_series(1, 1000) n;\n"
+          ConsoleRig.type("SELECT seam_twice(n) FROM generate_series(1, 1000) n;\n"
                   + "INSERT INTO seam_after VALUES (1);")
-              + ConsoleTest.RUN_ALL);
+              + ConsoleRig.RUN_ALL);
       assertEquals(0L, count(watcher, "seam_after"), "not sent after the failed commit");
       assertEquals(0L, count(watcher, "seam_once"), "rolled back");
       assertTrue(
@@ -1240,9 +1240,9 @@ class ServersServerTest {
       c.run(
           app,
           ConsoleTransactions.MANUAL
-              + ConsoleTest.type(
+              + ConsoleRig.type(
                   "INSERT INTO seam_kept VALUES (1);\nINSERT INTO seam_plain VALUES (1);")
-              + ConsoleTest.RUN_ALL + "press #close-0\nframe\n" + ConsoleTransactions.OPENED
+              + ConsoleRig.RUN_ALL + "press #close-0\nframe\n" + ConsoleTransactions.OPENED
               + "press #answer-rollback\nframe\n" + ConsoleTransactions.OPENED
               + CatalogRig.SETTLE);
       assertEquals(1, app.state().consoles(null).size(), "the close stopped");
@@ -1328,8 +1328,8 @@ class ServersServerTest {
       var tab = app.state().consoles(null).getFirst();
       c.run(
           app,
-          ConsoleTest.type("SELECT seam_twice(n) FROM generate_series(1, 250) n")
-              + ConsoleTest.RUN
+          ConsoleRig.type("SELECT seam_twice(n) FROM generate_series(1, 250) n")
+              + ConsoleRig.RUN
               + "scroll #grid row 180\nframe\nframe\n");
       eventually(tab::outcomeWaiting);
       c.run(app, "press #close-0\nframe\n" + ConsoleTransactions.OPENED + CatalogRig.SETTLE);
@@ -1373,10 +1373,10 @@ class ServersServerTest {
       c.run(
           app,
           ConsoleTransactions.MANUAL
-              + ConsoleTest.type(
+              + ConsoleRig.type(
                   "INSERT INTO seam_kept VALUES (1);\nINSERT INTO seam_plain VALUES (1);")
-              + ConsoleTest.RUN_ALL
-              + ConsoleTest.type("\nROLLBACK")
+              + ConsoleRig.RUN_ALL
+              + ConsoleRig.type("\nROLLBACK")
               + "key Enter control\nframe\nframe\n");
       eventually(tab::outcomeWaiting);
       c.run(
