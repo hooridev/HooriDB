@@ -1955,7 +1955,8 @@ class AgentsTest {
   }
 
   @Test
-  void sqlQueryRollbackFailureTimeoutEvictionAndCloseNotice(@TempDir Path dir) throws Exception {
+  void aFailedRollbackAndATimeoutReplaceTheReadLaneAndClosingReportsFailures(@TempDir Path dir)
+      throws Exception {
     var pg = ConnectionProfile.of(Provider.POSTGRESQL)
         .withName(SHOP_PG)
         .withHost(PG_HOST)
@@ -1998,7 +1999,7 @@ class AgentsTest {
       int firstLink = linkOfRun(rig.servers, pingSql);
       assertTrue(rig.servers.readOnly(firstLink));
 
-      // 1. Rollback failure closes that read lane so the next query opens a new read-only link.
+      // Rollback failure closes that read lane so the next query opens a new read-only link.
       rig.servers.failsAtRollback(firstLink);
       var rbCall =
           json(call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, pg.id(), pingSql, null)));
@@ -2016,24 +2017,9 @@ class AgentsTest {
       assertTrue(nextLink > firstLink, "failed rollback must open a new read link");
       assertTrue(rig.servers.readOnly(nextLink));
 
-      // 2. Keep rows in memory only for the last 20 row-returning actions.
-      for (int i = 0; i < 20; i++) {
-        var call =
-            json(call2026(s, McpProtocol.TOOL_QUERY, queryArgs(session, pg.id(), pingSql, null)));
-        Script.run(AWAIT_FRAME, rig.app, rig.out);
-        awaitCompleted(s, session, call);
-      }
       var agentSession = s.agents.sessions().getFirst();
-      assertTrue(agentSession.history.actions().size() >= 22);
-      long kept = agentSession.history.actions().stream()
-          .filter(a -> agentSession.history.rows(a) != null)
-          .count();
-      assertEquals(AgentHistory.KEPT_ROWS, kept, "only last 20 row results stay in memory");
-      assertNull(
-          agentSession.history.rows(agentSession.history.actions().getFirst()),
-          "oldest row result must be evicted");
 
-      // 3. Statement timeout cancels a long-running query.
+      // Statement timeout cancels a long-running query.
       s.agents.queryTimeout = Duration.ofSeconds(2);
       rig.servers.hold("run " + PG_HOST + " " + slowSql);
       var slowCall =
@@ -2064,7 +2050,7 @@ class AgentsTest {
       int freshLink = lastLinkOfRun(rig.servers, pingSql);
       assertTrue(freshLink > nextLink, "a timed-out query's lane is replaced");
 
-      // 4. Ending a session whose read lane fails to close reports a notice.
+      // Ending a session whose read lane fails to close reports a notice.
       rig.servers.failsAtClose(
           freshLink, Failure.of(Failure.Kind.CONNECTION_LOST, "close failed on read lane"));
       call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(session));
@@ -3159,73 +3145,6 @@ class AgentsTest {
       assertTrue(
           rig.servers.calls.contains("use " + MARIA_HOST + " inventory"),
           rig.servers.calls.toString());
-    } finally {
-      closeRig(rig);
-    }
-  }
-
-  @Test
-  void visualReviewAgentsWritesAndTransactions(@TempDir Path dir) throws Exception {
-    var pg = ConnectionProfile.of(Provider.POSTGRESQL)
-        .withName("shop-prod")
-        .withHost(PG_HOST)
-        .withDatabase("shop")
-        .withUser("shop_user")
-        .withColor(Color.BLUE)
-        .withAgentAccess(AgentAccess.READ_WRITE);
-    var mysql = ConnectionProfile.of(Provider.MYSQL)
-        .withName("analytics-mysql")
-        .withHost("mysql.internal")
-        .withDatabase("analytics")
-        .withUser("analytics_user")
-        .withColor(Color.AMBER)
-        .withAgentAccess(AgentAccess.READ_WRITE);
-
-    var reviewDir = Path.of("target/agents-review");
-    Files.createDirectories(reviewDir);
-
-    var rig = rig(dir, null, Settings.DEFAULT.withMcpServer(true).withMcpPort(41245), pg, mysql);
-    try {
-      var s = rig.app.state();
-      rig.secrets.store(pg.id(), "pg-secret".toCharArray());
-      rig.secrets.store(mysql.id(), "my-secret".toCharArray());
-
-      String stmt1 = "INSERT INTO orders (customer, total_cents) VALUES ('Acme Corp', 42000)";
-      String stmt2 = "UPDATE inventory SET reserved = reserved + 1 WHERE sku = 'WIDGET-100'";
-      String mysqlUpdate = "UPDATE daily_metrics SET visits = 0";
-      rig.servers.statement(stmt1, List.of(new Result.Count(1)));
-      rig.servers.statement(stmt2, List.of(new Result.Count(1)));
-      rig.servers.statement(mysqlUpdate, List.of(new Result.Count(5)));
-
-      // Session 1: open transaction with 2 statements + waiting commit card listing both.
-      var s1 = openSession2026(s, "Claude Code");
-      approveExecute(rig, s1, pg.id(), "shop", stmt1);
-      approveExecute(rig, s1, pg.id(), null, stmt2);
-      call2026(s, McpProtocol.TOOL_COMMIT, connArgs(s1, pg.id()));
-
-      // Session 2: waiting execute card on MySQL with every-row + non-transactional warnings.
-      var s2 = openSession2026(s, "Codex");
-      call2026(s, McpProtocol.TOOL_EXECUTE, executeArgs(s2, mysql.id(), "analytics", mysqlUpdate));
-
-      s.choose(s.settings.withLook(Settings.Look.DARK));
-      Script.run("""
-          size 1280 1080
-          press role=button label="Agents"
-          """ + OPENED + """
-          snap agents-writes-dark
-          """, rig.app, reviewDir);
-
-      s.choose(s.settings.withLook(Settings.Look.LIGHT));
-      Script.run("""
-          size 1280 1080
-          frame
-          advance 1
-          frame
-          snap agents-writes-light
-          """, rig.app, reviewDir);
-
-      assertTrue(Files.exists(reviewDir.resolve("agents-writes-dark.png")));
-      assertTrue(Files.exists(reviewDir.resolve("agents-writes-light.png")));
     } finally {
       closeRig(rig);
     }

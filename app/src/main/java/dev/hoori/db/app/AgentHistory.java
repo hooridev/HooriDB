@@ -14,7 +14,7 @@ import java.util.UUID;
 
 /** Completed actions for one session. Grid rows expire independently of their summaries. */
 final class AgentHistory {
-  static final int KEPT_ROWS = 20;
+  private static final int KEPT_ROWS = 20;
   private static final int KEPT_ACTIONS = 200;
   static final String REJECTED = "Rejected";
   static final String EXPIRED = "Expired";
