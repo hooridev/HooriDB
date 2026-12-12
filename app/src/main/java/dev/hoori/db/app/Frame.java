@@ -966,7 +966,10 @@ final class Frame {
                         ? s.folderOpen(f.id())
                         : c.open.contains(node),
                     (node, open) -> c.toggle(s, node, open))
-                .select(s.selected, node -> s.selected = node)
+                .select(s.selected, node -> {
+                  c.clearSearch();
+                  s.selected = node;
+                })
                 .onActivate(node -> c.activate(s, node))
                 // A table opens its tab: reading its columns and keys would hold its first rows.
                 .toggleOnDoublePress(node -> !(node instanceof Node.OfTable))
@@ -977,8 +980,14 @@ final class Frame {
                     move -> CatalogTree.dropped(s, move)))
         .key("connections")
         .label(WORKSPACE);
+    // Keep text input active while the tree has focus. On X11, turning it on at the first key
+    // can lose that character.
+    tree.onText(input -> c.type(s, input, tree.onTypeAhead())).onFocusIn(c::clearSearch);
     // Shift+Enter on a view opens its definition, as Enter opens its rows.
     tree.onKeyFirst(k -> {
+      if (k.name().equals("Escape")) {
+        c.clearSearch();
+      }
       if (k.name().equals("Enter")
           && k.modifiers() == Key.SHIFT
           && s.selected instanceof Node.OfTable(var id, var table)
