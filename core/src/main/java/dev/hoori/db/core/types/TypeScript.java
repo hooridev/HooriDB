@@ -104,7 +104,12 @@ public record TypeScript(TypeScript.Options options) implements Generator {
     /** {@code interface Customer { … }} */
     INTERFACE,
     /** {@code type Customer = { … };} */
-    TYPE
+    TYPE;
+
+    /** The TypeScript syntax for this choice. */
+    public String syntax() {
+      return this == TYPE ? "type" : "interface";
+    }
   }
 
   /** How a column that may be NULL is written. */
@@ -112,7 +117,12 @@ public record TypeScript(TypeScript.Options options) implements Generator {
     /** {@code name: string | null} */
     UNION,
     /** {@code name?: string} */
-    OPTIONAL
+    OPTIONAL;
+
+    /** The TypeScript syntax for this choice. */
+    public String syntax() {
+      return this == OPTIONAL ? "?" : "| null";
+    }
   }
 
   /** How an integer of 64 bits is written. */
@@ -121,20 +131,39 @@ public record TypeScript(TypeScript.Options options) implements Generator {
     NUMBER,
     STRING,
     /** {@code bigint} */
-    BIGINT
+    BIGINT;
+
+    /** The TypeScript syntax for this choice. */
+    public String syntax() {
+      return switch (this) {
+        case NUMBER -> NUMBER_TYPE;
+        case STRING -> STRING_TYPE;
+        case BIGINT -> "bigint";
+      };
+    }
   }
 
   /** How an exact decimal is written. */
   public enum Decimals {
     /** {@code number}, which holds it only as close as a double comes. */
     NUMBER,
-    STRING
+    STRING;
+
+    /** The TypeScript syntax for this choice. */
+    public String syntax() {
+      return this == NUMBER ? NUMBER_TYPE : STRING_TYPE;
+    }
   }
 
   /** How a date or a moment is written. */
   public enum Moments {
     STRING,
-    DATE
+    DATE;
+
+    /** The TypeScript syntax for this choice. */
+    public String syntax() {
+      return this == DATE ? "Date" : STRING_TYPE;
+    }
   }
 
   /** How the id of a document, as MongoDB makes it, is written. */
@@ -142,7 +171,12 @@ public record TypeScript(TypeScript.Options options) implements Generator {
     /** {@code string}, its 24 hex digits, as JSON gives it. */
     STRING,
     /** {@code ObjectId}, the class of MongoDB's driver, which the file imports as a type. */
-    OBJECT_ID
+    OBJECT_ID;
+
+    /** The TypeScript syntax for this choice. */
+    public String syntax() {
+      return this == STRING ? STRING_TYPE : TypeScript.OBJECT_ID;
+    }
   }
 
   // Types of TypeScript's own and its library's that a declaration of the same name would hide.
@@ -317,7 +351,7 @@ public record TypeScript(TypeScript.Options options) implements Generator {
     doc(out, "", table.comment());
     var export = options.export() ? "export " : "";
     boolean type = options.form() == Form.TYPE;
-    out.append(export).append(type ? "type " : "interface ").append(name);
+    out.append(export).append(options.form().syntax()).append(' ').append(name);
     if (table.columns().isEmpty()) {
       out.append(type ? " = {};\n" : " {}\n");
       return;
@@ -346,10 +380,11 @@ public record TypeScript(TypeScript.Options options) implements Generator {
     boolean optional = member.optional() || nullable && options.nullable() == Nullable.OPTIONAL;
     out.append(indent)
         .append(property(member.name()))
-        .append(optional ? "?: " : ": ")
+        .append(optional ? Nullable.OPTIONAL.syntax() : "")
+        .append(": ")
         .append(written(member.type(), enumerations, indent));
     if (nullable && options.nullable() == Nullable.UNION) {
-      out.append(" | null");
+      out.append(' ').append(Nullable.UNION.syntax());
     }
     out.append(";\n");
   }
@@ -456,16 +491,11 @@ public record TypeScript(TypeScript.Options options) implements Generator {
   private String basic(ValueType.Basic basic) {
     return switch (basic) {
       case INTEGER, FLOAT -> NUMBER_TYPE;
-      case BIG_INTEGER ->
-        switch (options.bigIntegers()) {
-          case NUMBER -> NUMBER_TYPE;
-          case STRING -> STRING_TYPE;
-          case BIGINT -> "bigint";
-        };
-      case DECIMAL -> options.decimals() == Decimals.NUMBER ? NUMBER_TYPE : STRING_TYPE;
+      case BIG_INTEGER -> options.bigIntegers().syntax();
+      case DECIMAL -> options.decimals().syntax();
       case TEXT, TIME -> STRING_TYPE;
       case BOOLEAN -> "boolean";
-      case DATE, TIMESTAMP -> options.moments() == Moments.DATE ? "Date" : STRING_TYPE;
+      case DATE, TIMESTAMP -> options.moments().syntax();
       case JSON -> "unknown";
       case BINARY -> "Uint8Array";
       case OBJECT_ID -> objectId();
@@ -475,10 +505,10 @@ public record TypeScript(TypeScript.Options options) implements Generator {
 
   // The id of a document: text, or the driver's class, imported or named by its module in place.
   private String objectId() {
-    if (options.objectIds() == ObjectIds.STRING) {
-      return STRING_TYPE;
-    }
-    return options.export() ? OBJECT_ID : "import(\"mongodb\")." + OBJECT_ID;
+    var type = options.objectIds().syntax();
+    return options.export() || options.objectIds() == ObjectIds.STRING
+        ? type
+        : "import(\"mongodb\")." + type;
   }
 
   // The values as a union of their literals, never where there are none.

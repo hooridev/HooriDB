@@ -1,9 +1,9 @@
 ---
 title: TypeScript types
-description: Generate TypeScript declarations from the tables and views of a schema, a database, or one table, and from the documents of MongoDB collections.
+description: Copy or save TypeScript declarations for SQL tables, views and sampled MongoDB collections.
 ---
 
-HooriDB writes a TypeScript declaration for each table and view, with a property for each column, typed from the column's type, and `| null` where the column may be NULL. You can copy the declarations or save them as a `.ts` file. HooriDB reads column types from PostgreSQL, MySQL, MariaDB, SQLite and H2. For MongoDB collections it infers types from a [sample of their documents](#mongodb).
+Generate read-only TypeScript declarations from your database, then copy them or save a `.ts` file. HooriDB uses column metadata for PostgreSQL, MySQL, MariaDB, H2 and SQLite. For [MongoDB](#mongodb), it infers field types from the documents it reads.
 
 <Shot
   name="typescript-types"
@@ -21,24 +21,21 @@ export interface Customers {
 
 ## Generate types
 
-Open the types in any of these ways:
+1. In Workspace, select a table, view or collection. To include several at once, select a schema on PostgreSQL or H2, or a database on MySQL, MariaDB, SQLite or MongoDB.
+2. Choose **File > TypeScript types** or run **TypeScript types** from the [command palette](/docs/features/command-palette). You can also use this command with a table’s rows tab active.
+3. Check the declarations, then choose **Copy** or **Save as…**. If you omit the extension, HooriDB adds `.ts` and asks before replacing an existing file of that name.
 
-- Right-click a schema (PostgreSQL or H2), a database (MySQL, MariaDB or SQLite), or a table in Workspace and choose **Structure > TypeScript types**. On a view or foreign table, choose **TypeScript types** directly.
-- Select one of them, or have a table's rows tab in front, and choose **File > TypeScript types**, or run **TypeScript types** from the [command palette](/docs/features/command-palette).
+You can also right-click an entry. For SQL schemas, databases without schemas and regular tables, choose **Structure > TypeScript types**. For views, foreign tables and MongoDB entries, choose **TypeScript types** directly.
 
-A schema or database gives every table and view in it, ordered by name; on PostgreSQL a partitioned table is declared once, without its partitions, which have its columns. A table or view gives that one alone. Choosing the same entry again goes to the tab that is already open.
-
-The tab reads the columns on a connection of its own, which only reads, as Workspace's does. The declarations show in TypeScript's colors and cannot be edited. Press **Refresh** to read the columns again, for example after a table changed.
-
-- Press **Copy** to put the declarations on the clipboard. Where there is nothing to declare, **Copy** and **Save as…** are disabled.
-- Press **Save as…** to save them as a file. If the name you type has no extension, HooriDB adds `.ts`. If a file of that name exists already, HooriDB asks before replacing it.
+Each tab uses a separate read-only session. Running the command again for the same entry returns to the open tab. Choose **Refresh** after changing the database. If there are no declarations, **Copy** and **Save as…** are disabled.
 
 ## Names
 
-- Each table or view becomes one declaration, named from it in PascalCase: `order_items` becomes `OrderItems`. A name that starts with a digit gets an underscore first, such as `_2024Sales`.
-- If two tables come to the same name (`customer_orders` and `Customer-Orders`), or a name would hide one of TypeScript's own types (such as `Date`), the later one gets a number: `CustomerOrders2`, `Date2`. Without **export** the declarations are global, so a name of the browser's or the standard library's types, such as `Event`, `Node` or `ReadonlyArray`, gets a number too.
-- Each property keeps its column's name. A name that is not a valid identifier, such as `first name` or `1st`, is quoted: `"first name": string`.
-- Comments on tables, views and columns become JSDoc comments (`/** … */`) above them.
+- Table and view names become PascalCase. For example, `order_items` becomes `OrderItems`. A leading digit gets an underscore, as in `_2024Sales`.
+- If a name is taken, HooriDB adds a number, as in `CustomerOrders2` or `Date2`. Global declarations also avoid names such as `Event` and `Node`.
+- Properties keep their database names. Names with spaces or leading digits are quoted, as in `"first name": string`.
+- Table, view and column comments become JSDoc comments.
+- When you select a PostgreSQL schema, a partitioned table appears once. Its partitions share its columns.
 
 ## Column types
 
@@ -59,7 +56,7 @@ The tab reads the columns on a connection of its own, which only reads, as Works
 | PostgreSQL domains                                                           | the type of the domain's base type                 |
 | Any other type, such as `point` or `geometry`                                | `unknown`                                          |
 
-A PostgreSQL enum is declared once, before the tables that use it, and the columns refer to it by name:
+HooriDB declares each PostgreSQL enum once, before the tables that reference it.
 
 {/* prettier-ignore */}
 ```ts
@@ -71,28 +68,27 @@ export interface People {
 }
 ```
 
-A column of a domain that is `NOT NULL` is not nullable in a table. MariaDB keeps a `json` column as `longtext`, so its type is `string`. A column of a view may be NULL unless the server says otherwise; PostgreSQL never says so of a view's column.
+HooriDB respects PostgreSQL domains declared `NOT NULL` on table columns. View columns are nullable unless the server says otherwise. PostgreSQL reports view columns as nullable. MariaDB stores `json` as `longtext`, so it generates `string`.
 
 ## MongoDB
 
-A collection has no fixed columns, so HooriDB infers its types from its documents. Right-click a database or a collection (or view) in Workspace and choose **TypeScript types**, or use the File menu or the command palette as above. A database gives each of its collections and views in turn.
+Choose **TypeScript types** on a collection or view for one declaration, or on the database to process each collection and view in turn. A sample can miss rare fields or values. Increase the sample size before relying on the result.
 
 <Shot
   name="typescript-types-mongodb"
   alt="A tab with the TypeScript interface of a MongoDB collection of products, with a nested stock object, an array of variants and an optional discontinued field"
 />
 
-- **Documents** chooses how many documents of each collection are read: 100, 1,000 (the default), 10,000, 100,000 or **All**. A number smaller than the collection is chosen at random with `$sample`; where it covers the collection, or the server cannot sample, the documents are read in their natural order.
-- The documents are read in batches of 500. After each batch the declarations show what was read so far, and the status line shows how far the read is. **Stop** ends it and keeps the types read so far. Changing **Documents** reads again.
-- HooriDB keeps only the types, never the documents, so even **All** of a large collection takes little memory. It takes as long as reading the whole collection, though.
-- The declaration's JSDoc says how many documents its types come from, of the server's estimate.
+Use **Documents** to choose 100, 1,000 (the default), 10,000, 100,000 or **All** per collection. A smaller sample uses MongoDB’s `$sample` stage when available. If the limit covers the estimated collection size, or the server refuses sampling, HooriDB reads documents in their natural order. **All** reads the entire collection and can take time.
 
-How the types are inferred:
+The tab updates after each batch of up to 500 documents and releases the documents once it has inferred their types. **Stop** keeps the declarations shown so far. Changing **Documents** starts a fresh read. The JSDoc comment records the number read and, when available for a partial sample, the estimated collection size.
 
-- A field that some documents lack is optional (`note?: string`). A field that holds `null` is nullable, as **NULL as** says.
-- A field with values of several types is a union of them: `price: string | number`. An `int` and a `double` are both `number`.
-- A subdocument is an object type in its place, with the fields of all subdocuments of that field. An array is an array of its elements' types: `tags: string[]`, `variants: { size: string }[]`. An array that was always empty is `unknown[]`.
-- A subdocument with more than 100 different field names, such as a map keyed by ids, is `Record<string, T>`. Subdocuments nested deeper than 12 levels are `unknown`. A collection is declared with at most 1,000 fields of its own and 10,000 names in all, at any depth; its JSDoc says where fields were left out.
+### Reading the result
+
+- A missing field becomes optional (`note?: string`). Explicit `null` values follow **NULL as**.
+- A field with several types becomes a union such as `string | number`. Both `int` and `double` map to `number`.
+- Nested documents combine the fields seen across the sample. Arrays reflect their elements’ types. An array that was always empty becomes `unknown[]`.
+- A nested document with more than 100 names becomes `Record<string, T>`. Values beyond 12 levels of nesting become `unknown`. Each collection declaration includes at most 1,000 top-level fields and 10,000 names in total. The comment flags omitted fields.
 
 | BSON type                                                       | TypeScript                         |
 | --------------------------------------------------------------- | ---------------------------------- |
@@ -107,35 +103,31 @@ How the types are inferred:
 | `null` alone                                                    | `null`                             |
 | Others, such as `regex`, `timestamp`, `minKey` and `javascript` | `unknown`                          |
 
-With **ObjectId as** set to `ObjectId`, the file begins with `import type { ObjectId } from "mongodb";`, the type of MongoDB's Node.js driver. Without **export**, the declarations stay global, so the file imports nothing and writes `import("mongodb").ObjectId` in place.
-
-The sample is read on a connection of the tab's own, with `aggregate` (`$sample`) or `find`, which a read-only connection lets through.
+If you choose **ObjectId** in settings, the generated declarations reference the `mongodb` package. Exported declarations start with `import type { ObjectId } from "mongodb";`. Global declarations use `import("mongodb").ObjectId` inline.
 
 ## Options
 
-Formatting options live in **Settings > TypeScript types** (reachable directly from the settings icon in the tab's toolbar) and apply immediately to all open TypeScript tabs:
+Open **Settings > TypeScript types** or choose the settings icon in the tab. Formatting changes apply immediately to all open TypeScript tabs. **Documents sample** sets the default for new tabs.
 
 <Shot
   name="typescript-types-options"
   alt="The same tab with the options set to type, NULL as a question mark, bigint as bigint, decimals as number and dates as Date, and the declarations written so"
 />
 
-- **Declare as**: `interface Customers { … }` or `type Customers = { … };`.
-- **export**: whether each declaration is exported.
-- **NULL as**: `name: string | null` or `name?: string`.
-- **bigint as**: `string` (the default, which holds every value exactly), `number` (exact only up to 2^53) or `bigint`.
-- **Decimals as**: `string` (the default, exact) or `number`.
-- **Dates as**: `string` (the default) or `Date`, for dates and timestamps.
-- **ObjectId as** (MongoDB): `string` (the default, the id's 24 hex digits) or `ObjectId`.
-
-The options are kept in `settings.json` beside the workspace. On MongoDB, the tab's toolbar keeps a **Documents** picker to resample the current collection on demand; the default sample size is also set in **Settings > TypeScript types**.
+| Option                  | Effect                                                                                                                      |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| **Declare as**          | Generate an `interface` or a `type` alias.                                                                                  |
+| **Export declarations** | Add `export` to each declaration. Turn this off for global declarations.                                                    |
+| **NULL as**             | Use `name: string \| null` or `name?: string`.                                                                              |
+| **bigint as**           | Choose `string` (default), `number` or `bigint`. JavaScript numbers can lose precision for integers outside the safe range. |
+| **Decimals as**         | Choose `string` (default) for exact values or `number` for floating-point values.                                           |
+| **Dates as**            | Choose `string` (default) or `Date` for dates and timestamps.                                                               |
+| **ObjectId as**         | Choose a hexadecimal `string` (default) or MongoDB’s `ObjectId` type.                                                       |
 
 ## Not yet
 
-- Types for inserts and updates, which would leave out generated and defaulted columns.
-- Other languages, such as Kotlin, Java records, Python dataclasses, Go structs or Zod schemas.
-- MongoDB: types from a collection's `$jsonSchema` validator, unions of literals inferred from a field's values, and keeping inferred types between reads.
+The generator describes rows and documents. It does not generate distinct insert or update types. MongoDB declarations use samples and do not read `$jsonSchema` validators or infer literal unions. Refresh the sample when you need up-to-date declarations.
 
 ## Statement log
 
-The statement log (**View > Statement log**) lists the reads of the columns under the part **Tree**, as it does the reads of Workspace.
+Open **View > Statement log** and filter by **Tree** to see column metadata reads and MongoDB sampling commands.

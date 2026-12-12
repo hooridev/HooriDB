@@ -11,7 +11,6 @@ import com.rethinkj.ui.FileDialog;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.Work;
 import com.rethinkj.ui.editor.CodeEditor;
-import com.rethinkj.ui.javascript.TypeScript;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
@@ -25,20 +24,15 @@ import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Toasts;
 import com.rethinkj.ui.kit.Tooltip;
+import dev.hoori.db.core.AtomicFile;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.query.QueryException;
-import dev.hoori.db.core.types.CollectionSample;
 import dev.hoori.db.core.types.TableType;
-import dev.hoori.db.core.types.TypeScript.BigIntegers;
-import dev.hoori.db.core.types.TypeScript.Decimals;
-import dev.hoori.db.core.types.TypeScript.Form;
-import dev.hoori.db.core.types.TypeScript.Moments;
-import dev.hoori.db.core.types.TypeScript.Nullable;
-import dev.hoori.db.core.types.TypeScript.ObjectIds;
+import dev.hoori.db.core.types.TypeScript;
 import dev.hoori.db.core.types.TypeScript.Options;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -50,7 +44,6 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The TypeScript declarations of a schema's tables and views, or of a database's where the server
@@ -66,36 +59,6 @@ import java.util.concurrent.atomic.AtomicReference;
 final class TypesTab implements Tab {
 
   static final String TITLE = "TypeScript types";
-
-  // The names of TypeScript's types that the options offer.
-  private static final String NUMBER_TYPE = "number";
-  private static final String STRING_TYPE = "string";
-
-  static final List<Form> FORMS = List.of(Form.values());
-  static final List<Nullable> NULLABLES = List.of(Nullable.values());
-  static final List<BigIntegers> BIG_INTEGERS = List.of(BigIntegers.values());
-  static final List<Decimals> DECIMALS = List.of(Decimals.values());
-  static final List<Moments> MOMENTS = List.of(Moments.values());
-  static final List<ObjectIds> OBJECT_IDS = List.of(ObjectIds.values());
-
-  /** How many documents of each collection its types are inferred from. */
-  record Sample(int documents) {
-
-    /** The number of documents, or none for all of them. */
-    OptionalLong size() {
-      return documents == 0 ? OptionalLong.empty() : OptionalLong.of(documents);
-    }
-
-    static Sample of(int documents) {
-      if (!Settings.DOCUMENT_SAMPLES.contains(documents)) {
-        throw new IllegalArgumentException("Unsupported sample size: " + documents);
-      }
-      return new Sample(documents);
-    }
-  }
-
-  static final List<Sample> SAMPLES =
-      Settings.DOCUMENT_SAMPLES.stream().map(Sample::new).toList();
 
   private static final String READ_FAILED = "The types could not be read";
 
@@ -114,18 +77,9 @@ final class TypesTab implements Tab {
   final CodeEditor.State editor = new CodeEditor.State().readOnly(true);
   private final Menu.State sampleMenu = new Menu.State();
 
-  // On a server of documents: how many documents of each collection are read, the collections
-  // to read in turn and the one read now, the sample of it under way, the types read so far, and
-  // how far its sample is.
-  Sample sample = Sample.of(Settings.DEFAULT.documentSample());
-  private List<Table> queue; // null while none are read
-  private int sampled;
-  private Servers.Sampling sampling; // null while no sample is open
-  // The sample of this read whose cursor may be open on the server, set on the lane as it opens,
-  // so that Stop frees it also where the tab has not taken it yet; a new one for each read.
-  private AtomicReference<Servers.Sampling> opened = new AtomicReference<>();
-  private final List<TableType> declared = new ArrayList<>();
-  CollectionSample.Step step; // of the collection read now, or last; null before one
+  private int sample;
+  private TypeSamples samples;
+  private TypeSamples.Batch batch;
   boolean stopped; // whether Stop ended the last read before its end
 
   Path file; // where it was last saved, or null
@@ -144,7 +98,7 @@ final class TypesTab implements Tab {
     this.id = id;
     this.container = container;
     this.table = table;
-    this.sample = Sample.of(state.settings.documentSample());
+    this.sample = state.settings.documentSample();
   }
 
   /** Whether it shows the declarations of this container, or of this table or view of it. */
@@ -212,8 +166,7 @@ final class TypesTab implements Tab {
           link -> link.types(of, named),
           got -> {
             asked = null;
-            found = got;
-            written = null;
+            setTypes(got);
           },
           error -> failed(s, error, READ_FAILED));
     });
@@ -222,10 +175,7 @@ final class TypesTab implements Tab {
   // Reads the collection, or each of the database's in turn, from a sample of its documents.
   private void sampleAll(State s, Lane session) {
     stopped = false;
-    step = null;
-    sampling = null;
-    opened = new AtomicReference<>();
-    declared.clear();
+    batch = null;
     if (table.isPresent()) {
       begin(s, session, List.of(table.get()));
       return;
@@ -244,118 +194,73 @@ final class TypesTab implements Tab {
   }
 
   private void begin(State s, Lane session, List<Table> collections) {
-    sampled = 0;
-    if (collections.isEmpty()) {
-      queue = null;
-      found = List.of();
-      written = null;
+    samples =
+        new TypeSamples(collections, sample == 0 ? OptionalLong.empty() : OptionalLong.of(sample));
+    batch = samples.start();
+    if (batch.next().isEmpty()) {
+      setTypes(List.of());
+      samples = null;
       return;
     }
-    queue = List.copyOf(collections);
-    open(s, session);
+    more(s, session);
   }
 
-  // Opens the sample of the collection read now.
-  private void open(State s, Lane session) {
-    var collection = queue.get(sampled);
-    var size = sample.size();
-    var holder = opened;
-    asked = session.ask(
-        s.app,
-        "sample the documents of " + collection.name(),
-        Lane.Priority.VIEW,
-        link -> {
-          var got = link.sample(collection, size);
-          holder.set(got);
-          return got;
-        },
-        got -> {
-          asked = null;
-          sampling = got;
-          more(s, session);
-        },
-        error -> failed(s, error, READ_FAILED));
-  }
-
-  // Reads the next batch of the sample.
-  private void more(State s, Lane session) {
-    var open = sampling;
-    asked = session.ask(
-        s.app,
-        "sample the documents of " + queue.get(sampled).name(),
-        Lane.Priority.VIEW,
-        link -> open.next(CollectionSample.BATCH),
-        got -> {
-          asked = null;
-          took(s, session, got);
-        },
-        error -> failed(s, error, READ_FAILED));
-  }
-
-  // The types grow by what a batch held; then the next batch, or the next collection.
-  private void took(State s, Lane session, CollectionSample.Step got) {
-    step = got;
-    if (declared.size() > sampled) {
-      declared.set(sampled, got.type());
-    } else {
-      declared.add(got.type());
-    }
-    found = List.copyOf(declared);
+  private void setTypes(List<TableType> declarations) {
+    found = declarations;
     written = null;
-    if (!got.done()) {
-      more(s, session);
-      return;
-    }
-    sampling = null;
-    opened.set(null); // read to its end, which freed its cursor
-    if (++sampled < queue.size()) {
-      open(s, session);
-    } else {
-      queue = null;
-    }
   }
 
-  /** Stop: ends the read under way, keeping the types read so far, and frees its cursor. */
+  private void more(State s, Lane session) {
+    var next = batch.next().orElseThrow();
+    asked = session.ask(
+        s.app,
+        "sample the documents of " + next.collection(),
+        Lane.Priority.VIEW,
+        samples,
+        got -> {
+          asked = null;
+          batch = got;
+          setTypes(got.types());
+          if (got.next().isPresent()) {
+            more(s, session);
+          } else {
+            samples = null;
+          }
+        },
+        error -> failed(s, error, READ_FAILED));
+  }
+
+  /** Keep completed batches, and free the cursor before another run can start on this session. */
   void stop(State s) {
     if (asked == null) {
       return;
     }
     asked.cancel();
     asked = null;
-    sampling = null;
-    queue = null;
     stopped = true;
-    // Nothing read yet is not a database without collections: nothing to show, then.
-    found = declared.isEmpty() ? null : List.copyOf(declared);
-    written = null;
-    // On the lane, after the call that was cancelled, whose sample it may have opened all the
-    // same, and before what is asked next at the same priority, as a read anew.
-    var holder = opened;
-    opened = new AtomicReference<>();
-    if (lane != null) {
+    // Stopping before the first result says nothing about whether the collection is empty.
+    setTypes(batch == null || batch.types().isEmpty() ? null : batch.types());
+    var cancelled = samples;
+    samples = null;
+    if (cancelled != null && lane != null) {
       lane.ask(
           s.app,
           "free the sample's cursor",
           Lane.Priority.VIEW,
-          link -> {
-            var left = holder.getAndSet(null);
-            if (left != null) {
-              left.close();
-            }
+          _ -> {
+            cancelled.close();
             return true;
           },
-          done -> {
-            // Freed; what was read stays.
-          },
-          error -> {
+          _ -> {},
+          _ -> {
             // The server frees it as the session ends, or after its own timeout.
           });
     }
   }
 
   /** Samples anew, of the number of documents chosen. */
-  void resample(State s, Sample chosen) {
-    if (chosen == sample) {
+  private void resample(State s, int chosen) {
+    if (sample == chosen) {
       return;
     }
     sample = chosen;
@@ -367,8 +272,7 @@ final class TypesTab implements Tab {
 
   private void failed(State s, Exception error, String title) {
     asked = null;
-    queue = null;
-    sampling = null;
+    samples = null;
     if (error instanceof InterruptedException) {
       return; // cancelled, or its session ended under it
     }
@@ -393,7 +297,7 @@ final class TypesTab implements Tab {
   String text(State s) {
     var options = s.settings.typeScript();
     if (found != null && !options.equals(written)) {
-      text = new dev.hoori.db.core.types.TypeScript(options).declare(found);
+      text = new TypeScript(options).declare(found);
       written = options;
     }
     return found == null ? "" : text;
@@ -413,9 +317,12 @@ final class TypesTab implements Tab {
     if (found == null || found.isEmpty() || saving != null) {
       return;
     }
-    var suggested = (table.isPresent() ? place() : place().replace('.', '-')) + ".ts";
-    var dialog =
-        FileDialog.save("Save TypeScript types").fileName(suggested).filter("TypeScript", "ts");
+    var generator = new TypeScript(s.settings.typeScript());
+    var extension = generator.extension();
+    var suggested = (table.isPresent() ? place() : place().replace('.', '-')) + "." + extension;
+    var dialog = FileDialog.save("Save " + TITLE)
+        .fileName(suggested)
+        .filter(generator.language(), extension);
     if (file != null && file.getParent() != null) {
       dialog = dialog.in(file.getParent());
     }
@@ -423,7 +330,7 @@ final class TypesTab implements Tab {
         dialog,
         choice -> {
           if (!choice.cancelled()) {
-            chosen(s, choice.path());
+            chosen(s, choice.path(), extension);
           }
         },
         error -> s.tell(
@@ -432,14 +339,14 @@ final class TypesTab implements Tab {
 
   // The file chosen, with .ts where its name has none: where that file exists, which the system's
   // dialog did not ask about, the save waits until it is let replace it.
-  private void chosen(State s, Path path) {
+  private void chosen(State s, Path path, String extension) {
     replacing = null;
     var name = path.getFileName().toString();
     if (name.contains(".")) {
       write(s, path);
       return;
     }
-    var named = path.resolveSibling(name + ".ts");
+    var named = path.resolveSibling(name + "." + extension);
     saving = s.app.background(
         "look for the file to save the types to",
         () -> Files.exists(named),
@@ -451,7 +358,7 @@ final class TypesTab implements Tab {
             write(s, named);
           }
         },
-        e -> {
+        _ -> {
           saving = null;
           replacing = named; // asked, as it may exist
         });
@@ -473,7 +380,13 @@ final class TypesTab implements Tab {
     saving = s.app.background(
         "save the types",
         () -> {
-          Files.writeString(path, content, StandardCharsets.UTF_8);
+          try (var pending = AtomicFile.withDefaultPermissions(path)) {
+            Files.writeString(pending.path(), content, StandardCharsets.UTF_8);
+            if (Thread.currentThread().isInterrupted()) {
+              throw new InterruptedException("The tab closed before the types were saved");
+            }
+            pending.replace();
+          }
           return path;
         },
         done -> {
@@ -503,11 +416,9 @@ final class TypesTab implements Tab {
     if (asked != null) {
       asked.cancel();
       asked = null;
-      stopped = queue != null;
+      stopped = samples != null;
     }
-    queue = null;
-    sampling = null; // its cursor goes with the session
-    opened = new AtomicReference<>();
+    samples = null; // its cursor goes with the session
     closeSession(s);
   }
 
@@ -561,7 +472,12 @@ final class TypesTab implements Tab {
           .gap(t.space().s())
           .align(Style.Align.CENTER)
           .child(Label.label(Label.Variant.MUTED, "Documents"))
-          .child(Select.select(SAMPLES, sample, TypesTab::shown, sampleMenu, x -> resample(s, x))
+          .child(Select.select(
+                  Settings.DOCUMENT_SAMPLES,
+                  sample,
+                  SettingsRows::documentSampleLabel,
+                  sampleMenu,
+                  x -> resample(s, x))
               .key("types-sample")
               .label("Documents")
               .w(4 * t.size().control())));
@@ -597,53 +513,6 @@ final class TypesTab implements Tab {
     Runnable reads = asked == null && s.catalog.connected(id) ? () -> read(s) : null;
     return button(SECONDARY, "Refresh", reads, Button.options().icon(Symbol.ARROW_CLOCKWISE))
         .key("types-refresh");
-  }
-
-  static String shown(Form form) {
-    return switch (form) {
-      case INTERFACE -> "interface";
-      case TYPE -> "type";
-    };
-  }
-
-  static String shown(Nullable nullable) {
-    return switch (nullable) {
-      case UNION -> "| null";
-      case OPTIONAL -> "?";
-    };
-  }
-
-  static String shown(BigIntegers big) {
-    return switch (big) {
-      case NUMBER -> NUMBER_TYPE;
-      case STRING -> STRING_TYPE;
-      case BIGINT -> "bigint";
-    };
-  }
-
-  static String shown(Decimals decimals) {
-    return switch (decimals) {
-      case NUMBER -> NUMBER_TYPE;
-      case STRING -> STRING_TYPE;
-    };
-  }
-
-  static String shown(Moments moments) {
-    return switch (moments) {
-      case STRING -> STRING_TYPE;
-      case DATE -> "Date";
-    };
-  }
-
-  static String shown(ObjectIds ids) {
-    return switch (ids) {
-      case STRING -> STRING_TYPE;
-      case OBJECT_ID -> "ObjectId";
-    };
-  }
-
-  static String shown(Sample sample) {
-    return sample.documents() == 0 ? "All" : String.format(Locale.US, "%,d", sample.documents());
   }
 
   /** Why it cannot read, or what failed, with what the user can do; null where nothing did. */
@@ -700,7 +569,8 @@ final class TypesTab implements Tab {
       return EmptyState.emptyState(Symbol.BRACES, "Nothing to declare", place() + none, null)
           .key("types-empty");
     }
-    return CodeEditor.embedded(CodeEditor.codeEditor(app, text(s), editor, TypeScript.of(), null)
+    return CodeEditor.embedded(CodeEditor.codeEditor(
+                app, text(s), editor, com.rethinkj.ui.javascript.TypeScript.of(), null)
             .key("types-code")
             .label(TITLE))
         .grow(1)
@@ -709,16 +579,16 @@ final class TypesTab implements Tab {
 
   // How far the sample is: of which collection, and how many of its documents are read.
   private El progress(Theme t) {
-    if (asked == null || queue == null) {
+    if (samples == null) {
       return null;
     }
-    var collection = queue.get(sampled).name();
-    var what = queue.size() == 1
-        ? "Sampling " + collection
-        : "Sampling " + collection + " (" + (sampled + 1) + " of " + queue.size() + ")";
-    var now = step != null && declared.size() > sampled ? step : null;
-    long read = now == null ? 0 : now.read();
-    var of = now == null ? sample.size() : now.of();
+    var current = batch.next().orElseThrow();
+    var what = "Sampling " + current.collection();
+    if (current.total() > 1) {
+      what += " (" + current.position() + " of " + current.total() + ")";
+    }
+    long read = current.read();
+    var of = current.of();
     double fraction =
         of.isPresent() && of.getAsLong() > 0 ? Math.min(1, (double) read / of.getAsLong()) : 0;
     var detail = of.isPresent()

@@ -23,6 +23,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /**
  * The types of real servers' columns, with their comments and enumerations, in a container of the
@@ -165,17 +167,11 @@ class TypesServerTest {
     assertTrue(written.contains("/** People who order. */\nexport interface People {"), written);
   }
 
-  @Test
-  void mariaDbReadsEnumsAndComments() throws Exception {
-    mySqlFamily(Provider.MARIADB);
-  }
-
-  @Test
-  void mySqlReadsEnumsAndComments() throws Exception {
-    mySqlFamily(Provider.MYSQL);
-  }
-
-  private static void mySqlFamily(Provider provider) throws Exception {
+  @ParameterizedTest
+  @EnumSource(
+      value = Provider.class,
+      names = {"MARIADB", "MYSQL"})
+  void mysqlFamilyReadsEnumsAndComments(Provider provider) throws Exception {
     var server = TestServer.of(provider);
     var name = "types " + suffix();
     Container database = new Database(name, false);
