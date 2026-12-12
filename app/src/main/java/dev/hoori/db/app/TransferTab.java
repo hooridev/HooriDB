@@ -165,9 +165,9 @@ final class TransferTab implements Tab.Guarded {
   final End source;
   final End target;
   final Set<String> unchecked = new HashSet<>(); // the source's tables not to copy
-  final Map<String, Existing> existing = new HashMap<>(); // by table, where not STOP
+  final Map<String, Existing> rowActions = new HashMap<>(); // by source table, default STOP
   final Map<String, Menu.State> existingMenus = new HashMap<>();
-  final Map<String, String> names = new HashMap<>(); // in the target, as typed, by table
+  final Map<String, String> targetNames = new HashMap<>(); // as typed, by source table
   final DataGrid.Selection skippedSelection = new DataGrid.Selection(DataGrid.Mode.ROWS);
   Tables targetTables = Tables.CREATE_MISSING;
   Commit commit = Commit.TABLE;
@@ -475,8 +475,8 @@ final class TransferTab implements Tab.Guarded {
     existingMenus.clear();
     if (end == source) {
       unchecked.clear();
-      existing.clear();
-      names.clear();
+      rowActions.clear();
+      targetNames.clear();
     }
   }
 
@@ -486,12 +486,12 @@ final class TransferTab implements Tab.Guarded {
   }
 
   Existing existing(String table) {
-    return existing.getOrDefault(table, Existing.STOP);
+    return rowActions.getOrDefault(table, Existing.STOP);
   }
 
   /** The name the source's table takes in the target: the one typed, else its own. */
   String targetName(String table) {
-    var typed = names.get(table);
+    var typed = targetNames.get(table);
     return typed == null || typed.isBlank() ? table : typed.strip();
   }
 
@@ -853,6 +853,7 @@ final class TransferTab implements Tab.Guarded {
       pathLine.children(mutedIcon(Symbol.CHEVRON_RIGHT), shortText(note(path), path));
     }
     var title = compact && !path.isEmpty() ? end.role + " · " + path : end.role;
+    var logo = profile == null ? Symbol.DATABASE : Logos.plain(profile.provider());
     return line()
         .gap(compact ? 4 : 12)
         .grow(1)
@@ -866,10 +867,7 @@ final class TransferTab implements Tab.Guarded {
                     .radius(9)
                     .fill(t.surface().band())
                     .center()
-                    .child(icon(
-                        profile == null ? Symbol.DATABASE : Logos.plain(profile.provider()),
-                        Icon.Variant.MUTED,
-                        23)),
+                    .child(icon(logo, Icon.Variant.MUTED, 23)),
             col()
                 .grow(1)
                 .minSize(0, 0)
@@ -1018,11 +1016,7 @@ final class TransferTab implements Tab.Guarded {
         && report.skippedRows() == 0
         && report.in(Report.State.FAILED).isEmpty();
     var pane = resultList(complete);
-    var action = running != null
-        ? button(SECONDARY, cancelling ? "Cancelling" : "Cancel", cancelling ? null : this::cancel)
-            .key("transfer-cancel")
-            .label("Cancel the copy")
-        : button(SECONDARY, Symbol.ARROW_LEFT, "Back to setup", this::back).key("transfer-back");
+    var action = resultAction();
     if (!sidebar()) {
       return grow(col())
           .children(
@@ -1037,6 +1031,15 @@ final class TransferTab implements Tab.Guarded {
         pane,
         summary(complete),
         col().padding(0, 20, 20, 20).shrink(0).child(action.wFull().h(34)));
+  }
+
+  private El resultAction() {
+    if (running == null) {
+      return button(SECONDARY, Symbol.ARROW_LEFT, "Back to setup", this::back).key("transfer-back");
+    }
+    return button(SECONDARY, cancelling ? "Cancelling" : "Cancel", cancelling ? null : this::cancel)
+        .key("transfer-cancel")
+        .label("Cancel the copy");
   }
 
   // Keep the action in reach even when the options or the summary need to scroll.
@@ -1148,14 +1151,14 @@ final class TransferTab implements Tab.Guarded {
 
   private El summary(boolean complete) {
     var details = col().padding(20).gap(18).shrink(0);
-    details.child(
-        complete
-            ? line()
-                .gap(10)
-                .children(
-                    icon(Symbol.CHECKMARK_CIRCLE, Icon.Variant.SUCCESS, 18),
-                    heading("Copy complete"))
-            : heading(running == null ? "Summary" : "Copying"));
+    if (complete) {
+      details.child(line()
+          .gap(10)
+          .children(
+              icon(Symbol.CHECKMARK_CIRCLE, Icon.Variant.SUCCESS, 18), heading("Copy complete")));
+    } else {
+      details.child(heading(running == null ? "Summary" : "Copying"));
+    }
     if (report != null) {
       long created = report.tables().stream().filter(Report.Entry::created).count();
       details.children(

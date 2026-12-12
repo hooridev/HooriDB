@@ -55,7 +55,7 @@ final class TransferPlan {
   private final Menu.State tablesMenu = new Menu.State();
   private final Menu.State commitMenu = new Menu.State();
   private final Menu.State errorMenu = new Menu.State();
-  private final Popover.State options = new Popover.State();
+  private final Popover.State optionsPopover = new Popover.State();
   private Group group = Group.ALL;
   private String filter = "";
 
@@ -221,9 +221,9 @@ final class TransferPlan {
         .children(
             Checkbox.checkbox(on, () -> check(name, !on)).label(name),
             shortText(on ? strong(name) : note(name), name));
-    String into = tab.names.getOrDefault(name, name);
+    String into = tab.targetNames.getOrDefault(name, name);
     var target = on
-        ? TextField.textField(into, name, v -> tab.names.put(name, v))
+        ? TextField.textField(into, name, v -> tab.targetNames.put(name, v))
             .key(aliasKey(name))
             .label(name + " in the target")
         : shortText(note(tab.targetName(name)), tab.targetName(name)).padding(0, 9);
@@ -262,7 +262,7 @@ final class TransferPlan {
             tab.existing(name),
             e -> e == Existing.STOP ? "Stop if not empty" : TransferTab.title(e),
             tab.existingMenus.computeIfAbsent(name, _ -> new Menu.State()),
-            v -> tab.existing.put(name, v))
+            v -> tab.rowActions.put(name, v))
         .label("Where " + name + " has rows");
   }
 
@@ -338,7 +338,7 @@ final class TransferPlan {
             choices.size() > 1 ? null : value,
             TransferTab::title,
             allMenu,
-            all.isEmpty() ? null : v -> all.forEach(t -> tab.existing.put(t.name(), v)))
+            all.isEmpty() ? null : v -> all.forEach(t -> tab.rowActions.put(t.name(), v)))
         .label("Where any target has rows");
     return option(
         "If target has rows",
@@ -373,16 +373,16 @@ final class TransferPlan {
         .label(TransferTab.COPY_LABEL);
     El message = blocked(why);
     if (compact) {
-      var edit =
-          button(SECONDARY, Symbol.SETTINGS, "Options", options::toggle).key("transfer-settings");
-      if (options.isOpen()) {
+      var edit = button(SECONDARY, Symbol.SETTINGS, "Options", optionsPopover::toggle)
+          .key("transfer-settings");
+      if (optionsPopover.isOpen()) {
         var all = tab.source.tables == null ? List.<Table>of() : tab.source.tables;
         Popover.form(
             edit,
-            options,
+            optionsPopover,
             OPTIONS,
             settings(all).w(285),
-            List.of(button(PRIMARY, "Done", options::close)));
+            List.of(button(PRIMARY, "Done", optionsPopover::close)));
       }
       return col()
           .gap(tab.low ? 4 : 8)
