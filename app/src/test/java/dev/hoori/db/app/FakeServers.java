@@ -342,7 +342,7 @@ final class FakeServers implements Servers {
   /** As {@link #routine(String, Routine, String)}, with the settings it was created under. */
   FakeServers routine(String host, Routine routine, Routine.Source source) {
     routines
-        .computeIfAbsent(host + "/" + path(routine.container()), k -> new CopyOnWriteArrayList<>())
+        .computeIfAbsent(host + "/" + path(routine.container()), _ -> new CopyOnWriteArrayList<>())
         .add(routine);
     sources.put(routine, source);
     return this;
@@ -471,7 +471,7 @@ final class FakeServers implements Servers {
    * copy's write of rows one by one, which leaves the row out.
    */
   FakeServers refusesImported(String path, String value) {
-    refusedValues.computeIfAbsent(path, k -> ConcurrentHashMap.newKeySet()).add(value);
+    refusedValues.computeIfAbsent(path, _ -> ConcurrentHashMap.newKeySet()).add(value);
     return this;
   }
 
@@ -880,34 +880,38 @@ final class FakeServers implements Servers {
     call(key, cancelled, null);
   }
 
-  // A call began: noted, and told to a test that waits for it.
-  private void began(String key) {
-    synchronized (calls) {
-      calls.add(key);
-      calls.notifyAll();
+  private static void signal(List<String> events, String key) {
+    synchronized (events) {
+      events.add(key);
+      events.notifyAll();
     }
   }
 
-  /**
-   * Waits until a call of the key began, as a held one that then waits at its gate; whether one
-   * did within the time given.
-   */
   boolean awaitCall(String key, Duration within) throws InterruptedException {
+    return await(calls, key, within);
+  }
+
+  boolean awaitInterruption(String key, Duration within) throws InterruptedException {
+    return await(interrupted, key, within);
+  }
+
+  private static boolean await(List<String> events, String key, Duration within)
+      throws InterruptedException {
     var deadline = System.nanoTime() + within.toNanos();
-    synchronized (calls) {
-      while (!calls.contains(key)) {
+    synchronized (events) {
+      while (!events.contains(key)) {
         var left = deadline - System.nanoTime();
         if (left <= 0) {
           return false;
         }
-        TimeUnit.NANOSECONDS.timedWait(calls, left);
+        TimeUnit.NANOSECONDS.timedWait(events, left);
       }
       return true;
     }
   }
 
   private void call(String key, Exception cancelled, Duration timeout) throws Exception {
-    began(key);
+    signal(calls, key);
     var gate = gates.get(key);
     var passing = passes.get(key);
     if (gate != null && passing != null && passing.getAndDecrement() > 0) {
@@ -942,7 +946,7 @@ final class FakeServers implements Servers {
           // A failure the test set is how the cancel ended, as a connection given up: taken
           // before the test learns of the interrupt, which may then heal it.
           var ended = failures.getOrDefault(key, cancelled);
-          interrupted.add(key);
+          signal(interrupted, key);
           Thread.currentThread().interrupt();
           throw ended;
         }
@@ -958,7 +962,7 @@ final class FakeServers implements Servers {
   // A call that ends whatever interrupts it, as a commit within its bound: held at its gate until
   // it opens, and the interrupt kept for what follows.
   private void ending(String key) {
-    calls.add(key);
+    signal(calls, key);
     var gate = gates.get(key);
     if (gate == null) {
       return;
@@ -969,7 +973,7 @@ final class FakeServers implements Servers {
         gate.await();
         break;
       } catch (InterruptedException _) {
-        interrupted.add(key);
+        signal(interrupted, key);
         interrupt = true;
       }
     }
@@ -1022,7 +1026,7 @@ final class FakeServers implements Servers {
     }
 
     private void noted(String key) {
-      began(key);
+      signal(calls, key);
       note(key);
     }
 
@@ -1495,7 +1499,7 @@ final class FakeServers implements Servers {
       return rows(
           "estimate " + key,
           t,
-          table -> filteredDocs
+          _ -> filteredDocs
               ? OptionalLong.empty()
               : estimates.containsKey(key)
                   ? estimates.get(key)
@@ -1518,7 +1522,7 @@ final class FakeServers implements Servers {
     @Override
     public String plan(String on, String sql) throws QueryException {
       return Journal.sql(
-          made.provider(), Purpose.ESTIMATE, "EXPLAIN " + sql, plan -> Outcome.rows(1), () -> {
+          made.provider(), Purpose.ESTIMATE, "EXPLAIN " + sql, _ -> Outcome.rows(1), () -> {
             explain("explain ", on, sql);
             return explains.getOrDefault(sql, "");
           });
@@ -1527,11 +1531,7 @@ final class FakeServers implements Servers {
     @Override
     public String analyze(String on, String sql, boolean readOnly) throws QueryException {
       return Journal.sql(
-          made.provider(),
-          Purpose.ESTIMATE,
-          "EXPLAIN ANALYZE " + sql,
-          plan -> Outcome.rows(1),
-          () -> {
+          made.provider(), Purpose.ESTIMATE, "EXPLAIN ANALYZE " + sql, _ -> Outcome.rows(1), () -> {
             explain("analyze ", on, sql);
             return analyzes.getOrDefault(sql, explains.getOrDefault(sql, ""));
           });
@@ -1584,7 +1584,7 @@ final class FakeServers implements Servers {
           "count " + key,
           t,
           isWrite(filter),
-          table -> counts.containsKey(key) ? counts.get(key) : counts.getOrDefault(path, 3L));
+          _ -> counts.containsKey(key) ? counts.get(key) : counts.getOrDefault(path, 3L));
     }
 
     @Override
@@ -1660,7 +1660,7 @@ final class FakeServers implements Servers {
         }
       }
       var at = path(t) + " " + columns.get(column).name() + " " + key;
-      return rows("whole " + at, t, table -> Optional.ofNullable(wholes.get(at)))
+      return rows("whole " + at, t, _ -> Optional.ofNullable(wholes.get(at)))
           .orElseThrow(() -> queryFailure(QueryException.Failure.NOT_FOUND));
     }
 
@@ -2047,7 +2047,7 @@ final class FakeServers implements Servers {
           .toList();
       try {
         return Journal.sql(made.provider(), Purpose.EXPORT, key, Outcome::rows, () -> {
-          var rows = table(key, t, false, table -> materializeRows(path, columns));
+          var rows = table(key, t, false, _ -> materializeRows(path, columns));
           each.fields(chosen.stream().map(fields::get).toList());
           for (var row : rows) {
             each.row(chosen.stream().map(row::get).toList());
@@ -2151,7 +2151,7 @@ final class FakeServers implements Servers {
           batches = batch(key, ++batches, batch, importing, options, progress, read, failing);
         }
         if (stopped == null) {
-          enduring(key + " commit");
+          ending(key + " commit");
           importing.commit();
         }
       } catch (QueryException e) {
@@ -2193,29 +2193,6 @@ final class FakeServers implements Servers {
       void commit() {
         committed = List.copyOf(open);
         imported = written();
-      }
-    }
-
-    // A call that an interrupt does not end, as a commit within core's bound: it waits for its
-    // gate, and leaves the thread interrupted.
-    private void enduring(String key) {
-      calls.add(key);
-      var gate = gates.get(key);
-      if (gate == null) {
-        return;
-      }
-      var stopped = false;
-      while (true) {
-        try {
-          gate.await();
-          break;
-        } catch (InterruptedException _) {
-          stopped = true;
-          FakeServers.this.interrupted.add(key);
-        }
-      }
-      if (stopped) {
-        Thread.currentThread().interrupt();
       }
     }
 
@@ -2309,7 +2286,7 @@ final class FakeServers implements Servers {
       return rows(
           "generated " + path,
           t,
-          table -> FakeServers.this.generated.getOrDefault(path, Generated.NONE));
+          _ -> FakeServers.this.generated.getOrDefault(path, Generated.NONE));
     }
 
     @Override
@@ -2642,15 +2619,18 @@ final class FakeServers implements Servers {
         throws QueryException {
       var stored = new ArrayList<>(documents.getOrDefault(path, List.of()));
       switch (edit) {
-        case DocumentEdit.Replace(var _, var original, var replacement) -> {
-          int index = stored.indexOf(original);
+        case DocumentEdit.Replace replace -> {
+          int index = stored.indexOf(replace.original());
           if (index < 0) {
             return new DocumentEdit.Outcome.Changed();
           }
-          var next = replacement.has("_id") ? replacement : prependId(original, replacement);
+          var replacement = replace.replacement();
+          var next =
+              replacement.has("_id") ? replacement : prependId(replace.original(), replacement);
           stored.set(index, next);
         }
-        case DocumentEdit.Insert(var _, var doc) -> {
+        case DocumentEdit.Insert insert -> {
+          var doc = insert.document();
           var next =
               doc.has("_id") ? doc : prependId(Document.of("_id", Bson.ObjectId.next()), doc);
           var id = next.get("_id");
@@ -2660,12 +2640,10 @@ final class FakeServers implements Servers {
           }
           stored.add(next);
         }
-        case DocumentEdit.Delete(var _, var original) -> {
-          int index = stored.indexOf(original);
-          if (index < 0) {
+        case DocumentEdit.Delete delete -> {
+          if (!stored.remove(delete.original())) {
             return new DocumentEdit.Outcome.Changed();
           }
-          stored.remove(index);
         }
       }
       documents.put(path, List.copyOf(stored));
@@ -3181,7 +3159,7 @@ final class FakeServers implements Servers {
     @Override
     public Status status() throws QueryException {
       return Journal.sql(
-          made.provider(), Purpose.TRANSACTION, "DO 0", status -> Outcome.DONE, this::asked);
+          made.provider(), Purpose.TRANSACTION, "DO 0", _ -> Outcome.DONE, this::asked);
     }
 
     @Override
@@ -3494,7 +3472,7 @@ final class FakeServers implements Servers {
         public void execute(Table t, List<String> statements) throws QueryException {
           for (var sql : statements) {
             var key = "copy ddl " + host + " " + sql;
-            Journal.sql(made.provider(), Purpose.TRANSFER, sql, d -> Outcome.DONE, () -> {
+            Journal.sql(made.provider(), Purpose.TRANSFER, sql, _ -> Outcome.DONE, () -> {
               try {
                 note(key);
                 call(key, queryFailure(QueryException.Failure.CANCELLED));
@@ -3570,7 +3548,7 @@ final class FakeServers implements Servers {
     private <T> T reading(
         String key, Database of, Purpose purpose, java.util.function.Supplier<T> read)
         throws QueryException {
-      return Journal.sql(made.provider(), purpose, key, x -> Outcome.DONE, () -> {
+      return Journal.sql(made.provider(), purpose, key, _ -> Outcome.DONE, () -> {
         if (busy.incrementAndGet() > 1) {
           overlapped = true;
         }
@@ -4061,7 +4039,7 @@ final class FakeServers implements Servers {
         public Dump.Written write(Dump.Choice choice, Path file, Dump.Progress progress)
             throws QueryException, IOException {
           var key = "export " + host + "/" + choice.database().name();
-          var rows = Journal.sql(made.provider(), Purpose.EXPORT, key, n -> Outcome.DONE, () -> {
+          var rows = Journal.sql(made.provider(), Purpose.EXPORT, key, _ -> Outcome.DONE, () -> {
             long n = 0;
             for (var item : choice.items()) {
               progress.at(item, 0);
@@ -4138,7 +4116,7 @@ final class FakeServers implements Servers {
         @Override
         public ViewDefinition read(Table view) throws QueryException {
           var key = "view " + path(view);
-          return Journal.sql(provider, Purpose.DEFINITION, key, v -> Outcome.rows(1), () -> {
+          return Journal.sql(provider, Purpose.DEFINITION, key, _ -> Outcome.rows(1), () -> {
             step(key);
             var line = find(container(view.container()), view.name());
             if (line == null || !view(line)) {
@@ -4176,7 +4154,7 @@ final class FakeServers implements Servers {
                 provider,
                 Purpose.DEFINITION,
                 change.statements().getFirst(),
-                d -> Outcome.DONE,
+                _ -> Outcome.DONE,
                 () -> {
                   step(key);
                   return null;
@@ -4190,7 +4168,7 @@ final class FakeServers implements Servers {
               && given != null
               && !given.references().usedBy().isEmpty()) {
             var sql = change.statements().getFirst();
-            Journal.sql(provider, Purpose.DEFINITION, sql, d -> Outcome.DONE, () -> {
+            Journal.sql(provider, Purpose.DEFINITION, sql, _ -> Outcome.DONE, () -> {
               step("ddl " + host + " " + sql);
               return null;
             });
@@ -4201,7 +4179,7 @@ final class FakeServers implements Servers {
           }
           for (var sql : change.statements()) {
             var key = "ddl " + host + " " + sql;
-            Journal.sql(provider, Purpose.DEFINITION, sql, d -> Outcome.DONE, () -> {
+            Journal.sql(provider, Purpose.DEFINITION, sql, _ -> Outcome.DONE, () -> {
               step(key);
               return null;
             });
@@ -4262,7 +4240,7 @@ final class FakeServers implements Servers {
                   call(key, queryFailure(QueryException.Failure.CANCELLED));
                 } catch (QueryException e) {
                   throw e;
-                } catch (Exception e) {
+                } catch (Exception _) {
                   throw queryFailure(QueryException.Failure.OTHER);
                 }
                 done.add(key);
@@ -4315,7 +4293,7 @@ final class FakeServers implements Servers {
               call(key, queryFailure(QueryException.Failure.CANCELLED));
             } catch (QueryException e) {
               throw e;
-            } catch (Exception e) {
+            } catch (Exception _) {
               throw queryFailure(QueryException.Failure.OTHER);
             }
             done.add(key);
@@ -4335,13 +4313,13 @@ final class FakeServers implements Servers {
 
         private boolean stop(String key, ServerSession session, boolean idle)
             throws QueryException {
-          return Journal.sql(made.provider(), Purpose.MONITOR, key, found -> Outcome.DONE, () -> {
+          return Journal.sql(made.provider(), Purpose.MONITOR, key, _ -> Outcome.DONE, () -> {
             try {
               note(key);
               call(key, queryFailure(QueryException.Failure.CANCELLED));
             } catch (QueryException e) {
               throw e;
-            } catch (Exception e) {
+            } catch (Exception _) {
               throw queryFailure(QueryException.Failure.OTHER);
             }
             done.add(key);

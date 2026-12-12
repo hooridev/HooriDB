@@ -555,11 +555,9 @@ class AgentApprovalTest {
           }""".getBytes(StandardCharsets.UTF_8));
       assertEquals(202, cancelRunning.status());
       // The read ends while its gate is still closed: cancelling stops it, not only its outcome.
-      long until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
-      while (!rig.servers.interrupted.contains(schemasKey) && System.nanoTime() < until) {
-        Thread.onSpinWait();
-      }
-      assertTrue(rig.servers.interrupted.contains(schemasKey), "cancel interrupts the read");
+      assertTrue(
+          rig.servers.awaitInterruption(schemasKey, Duration.ofSeconds(5)),
+          "cancel interrupts the read");
       rig.servers.openAll();
       Script.run(AWAIT_FRAME, rig.app, rig.out);
       var out3 = call(s, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(session, req3));

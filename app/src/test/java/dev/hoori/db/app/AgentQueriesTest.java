@@ -370,11 +370,9 @@ class AgentQueriesTest {
       assertTrue(rig.servers.awaitCall(slowKey, Duration.ofSeconds(5)), "the query started");
       Script.run("frame\nadvance 3\nframe\n", rig.app, rig.out);
       // The query ends while its gate is still closed: the timeout stops it, not only its outcome.
-      long until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
-      while (!rig.servers.interrupted.contains(slowKey) && System.nanoTime() < until) {
-        Thread.onSpinWait();
-      }
-      assertTrue(rig.servers.interrupted.contains(slowKey), "the timeout interrupts the query");
+      assertTrue(
+          rig.servers.awaitInterruption(slowKey, Duration.ofSeconds(5)),
+          "the timeout interrupts the query");
       rig.servers.openAll();
       Script.run(AWAIT_FRAME, rig.app, rig.out);
       var slowOut = call(s, McpProtocol.TOOL_AWAIT_APPROVAL, awaitArgs(session, slowReq));
