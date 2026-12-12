@@ -246,104 +246,7 @@ final class Frame {
     s.tabs.hueIndicator(!inTitle);
     El tabs = s.tabs.tabs(
         group.frame(),
-        tab -> switch (tab) {
-          case TableTab x ->
-            new Tabs.Tab(
-                    s.title(x),
-                    true,
-                    x.atStake(),
-                    CatalogModel.tableIcon(s, x.id, x.table),
-                    ConnectionColors.hue(s.color(x.id)),
-                    x.opening != null || x.counting != null || x.writingChanges())
-                .tooltip(tip(s, x.id, x.path()));
-          // What may be open is changes not yet committed: the tab's dot.
-          case ConsoleTab x ->
-            new Tabs.Tab(
-                    s.title(x),
-                    true,
-                    x.atStake(),
-                    x.isQuery() ? Glyphs.query(x.queryLanguage) : Symbol.CODE,
-                    ConnectionColors.hue(s.color(x.id)),
-                    x.busy())
-                .tooltip(tip(s, x.id, x.database));
-          case MonitorTab x ->
-            new Tabs.Tab(s.title(x))
-                .icon(Symbol.SERVER)
-                .hue(ConnectionColors.hue(s.color(x.id)))
-                .busy(x.busy())
-                .tooltip(tip(s, x.id));
-          // What is at stake is the edited definition: the tab's dot.
-          case ViewTab x ->
-            new Tabs.Tab(
-                    s.title(x),
-                    true,
-                    x.edited(),
-                    x.view == null ? Glyphs.VIEW : Glyphs.table(x.view.kind()),
-                    ConnectionColors.hue(s.color(x.id)),
-                    x.busy())
-                .tooltip(tip(
-                    s,
-                    x.id,
-                    FindTab.place(x.container),
-                    x.view == null ? x.name.strip() : x.view.name()));
-          case TransferTab x ->
-            new Tabs.Tab(s.title(x))
-                .icon(Symbol.COPY)
-                .hue(ConnectionColors.hue(s.color(x.id())))
-                .busy(x.busy())
-                .tooltip(tip(s, x.id(), x.source.database, x.source.schema));
-          case SyncTab x ->
-            new Tabs.Tab(s.title(x))
-                .icon(Symbol.ARROW_SYNC)
-                .hue(ConnectionColors.hue(s.color(x.id)))
-                .busy(x.busy())
-                .tooltip(tip(s, x.id, FindTab.place(x.table.container()), x.table.name()));
-          // What is edited and not saved: the tab's dot.
-          case RoutineTab x ->
-            new Tabs.Tab(
-                    s.title(x),
-                    true,
-                    x.atStake(Guard.Scope.BOTH),
-                    x.routine != null && x.routine.kind() == Routine.Kind.PROCEDURE
-                        ? Symbol.CODE
-                        : Symbol.MATH_FORMULA,
-                    ConnectionColors.hue(s.color(x.id)),
-                    x.busy())
-                .tooltip(tip(s, x.id, x.path(), x.routine == null ? "" : x.name()));
-          case FindTab x ->
-            new Tabs.Tab(s.title(x))
-                .icon(Symbol.SEARCH)
-                .hue(ConnectionColors.hue(s.color(x.id)))
-                .busy(x.busy())
-                .tooltip(tip(s, x.id, x.place()));
-          case TypesTab x ->
-            new Tabs.Tab(s.title(x))
-                .icon(Symbol.BRACES)
-                .hue(ConnectionColors.hue(s.color(x.id)))
-                .busy(x.busy())
-                .tooltip(tip(
-                    s,
-                    x.id,
-                    FindTab.place(x.container),
-                    x.table.map(Table::name).orElse("")));
-          case DiagramTab x ->
-            new Tabs.Tab(x.tabTitle(s))
-                .icon(Symbol.SHAPES)
-                .hue(ConnectionColors.hue(s.color(x.id)))
-                .busy(x.busy())
-                .tooltip(tip(s, x.id, x.database, x.schema, x.tableName));
-          case NullabilityTab x ->
-            new Tabs.Tab(x.tabTitle(s))
-                .icon(Symbol.CHECKMARK_CIRCLE)
-                .hue(ConnectionColors.hue(s.color(x.id)))
-                .busy(x.busy())
-                .tooltip(tip(
-                    s,
-                    x.id,
-                    FindTab.place(x.container),
-                    x.table.map(Table::name).orElse("")));
-          case AgentsTab x -> new Tabs.Tab(x.tabTitle(s)).icon(Symbol.PLUG_CONNECTED);
-        },
+        tab -> tabHeader(s, tab),
         tab -> switch (tab) {
           case null -> s.inMain(group) ? welcome(s, group) : null;
           case TableTab x -> x.view(s, app);
@@ -364,6 +267,101 @@ final class Frame {
       followTabFocus(app, inTitle, inTitle ? start.getLast() : tabs);
     }
     return tabs;
+  }
+
+  private static Tabs.Tab tabHeader(State s, Tab tab) {
+    return switch (tab) {
+      case TableTab x ->
+        new Tabs.Tab(
+                s.title(x),
+                true,
+                x.atStake(),
+                CatalogModel.tableIcon(s, x.id, x.table),
+                ConnectionColors.hue(s.color(x.id)),
+                x.opening != null || x.counting != null || x.writingChanges())
+            .tooltip(tip(s, x.id, x.path()));
+      // What may be open is changes not yet committed: the tab's dot.
+      case ConsoleTab x ->
+        new Tabs.Tab(
+                s.title(x),
+                true,
+                x.atStake(),
+                x.isQuery() ? Glyphs.query(x.queryLanguage) : Symbol.CODE,
+                ConnectionColors.hue(s.color(x.id)),
+                x.busy())
+            .tooltip(tip(s, x.id, x.database));
+      case MonitorTab x ->
+        new Tabs.Tab(s.title(x))
+            .icon(Symbol.SERVER)
+            .hue(ConnectionColors.hue(s.color(x.id)))
+            .busy(x.busy())
+            .tooltip(tip(s, x.id));
+      // What is at stake is the edited definition: the tab's dot.
+      case ViewTab x ->
+        new Tabs.Tab(
+                s.title(x),
+                true,
+                x.edited(),
+                x.view == null ? Glyphs.VIEW : Glyphs.table(x.view.kind()),
+                ConnectionColors.hue(s.color(x.id)),
+                x.busy())
+            .tooltip(tip(
+                s,
+                x.id,
+                FindTab.place(x.container),
+                x.view == null ? x.name.strip() : x.view.name()));
+      case TransferTab x ->
+        new Tabs.Tab(s.title(x))
+            .icon(Symbol.COPY)
+            .hue(ConnectionColors.hue(s.color(x.id())))
+            .busy(x.busy())
+            .tooltip(tip(s, x.id(), x.source.database, x.source.schema));
+      case SyncTab x ->
+        new Tabs.Tab(s.title(x))
+            .icon(Symbol.ARROW_SYNC)
+            .hue(ConnectionColors.hue(s.color(x.id)))
+            .busy(x.busy())
+            .tooltip(tip(s, x.id, FindTab.place(x.table.container()), x.table.name()));
+      // What is edited and not saved: the tab's dot.
+      case RoutineTab x ->
+        new Tabs.Tab(
+                s.title(x),
+                true,
+                x.atStake(Guard.Scope.BOTH),
+                x.routine != null && x.routine.kind() == Routine.Kind.PROCEDURE
+                    ? Symbol.CODE
+                    : Symbol.MATH_FORMULA,
+                ConnectionColors.hue(s.color(x.id)),
+                x.busy())
+            .tooltip(tip(s, x.id, x.path(), x.routine == null ? "" : x.name()));
+      case FindTab x ->
+        new Tabs.Tab(s.title(x))
+            .icon(Symbol.SEARCH)
+            .hue(ConnectionColors.hue(s.color(x.id)))
+            .busy(x.busy())
+            .tooltip(tip(s, x.id, x.place()));
+      case TypesTab x ->
+        new Tabs.Tab(s.title(x))
+            .icon(Symbol.BRACES)
+            .hue(ConnectionColors.hue(s.color(x.id)))
+            .busy(x.busy())
+            .tooltip(tip(
+                s, x.id, FindTab.place(x.container), x.table.map(Table::name).orElse("")));
+      case DiagramTab x ->
+        new Tabs.Tab(x.tabTitle(s))
+            .icon(Symbol.SHAPES)
+            .hue(ConnectionColors.hue(s.color(x.id)))
+            .busy(x.busy())
+            .tooltip(tip(s, x.id, x.database, x.schema, x.tableName));
+      case NullabilityTab x ->
+        new Tabs.Tab(x.tabTitle(s))
+            .icon(Symbol.CHECKMARK_CIRCLE)
+            .hue(ConnectionColors.hue(s.color(x.id)))
+            .busy(x.busy())
+            .tooltip(tip(
+                s, x.id, FindTab.place(x.container), x.table.map(Table::name).orElse("")));
+      case AgentsTab x -> new Tabs.Tab(x.tabTitle(s)).icon(Symbol.PLUG_CONNECTED);
+    };
   }
 
   /** Moving the strip between parents loses its focus path. Leave nested result tabs alone. */
@@ -494,8 +492,15 @@ final class Frame {
     private static Svg lines(boolean orbit) {
       var curves = new StringBuilder();
       for (int i = -6; i <= 6; i++) {
-        curves.append("M0 " + (20 + 2 * i) + " C210 " + (156 + 5 * i) + " 590 " + (-60 + 5 * i)
-            + " 800 " + (76 + 2 * i));
+        curves
+            .append("M0 ")
+            .append(20 + 2 * i)
+            .append(" C210 ")
+            .append(156 + 5 * i)
+            .append(" 590 ")
+            .append(-60 + 5 * i)
+            .append(" 800 ")
+            .append(76 + 2 * i);
       }
       return Svg.parse("""
           <svg viewBox="0 0 800 96">

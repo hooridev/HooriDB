@@ -325,8 +325,9 @@ final class ResultsArea {
   private El emptyResults(Theme t) {
     String title = "Nothing run yet";
     float unit = t.size().control();
+    El hints = emptyHeight >= 3 * unit ? shortcutHints(t) : null;
     El empty = emptyHeight >= 7 * unit
-        ? EmptyState.emptyState(Symbol.PLAY, title, null, shortcutHints(t))
+        ? EmptyState.emptyState(Symbol.PLAY, title, null, hints)
         : col()
             .role("status")
             .label(title)
@@ -335,7 +336,7 @@ final class ResultsArea {
             .padding(0, t.space().xxl(), 0, t.space().xxl())
             .gap(t.space().s())
             .child(Label.label(Label.Variant.STRONG, title))
-            .child(emptyHeight >= 3 * unit ? shortcutHints(t) : null);
+            .child(hints);
     return empty.minSize(0, 0).onResize((_, h) -> emptyHeight = h);
   }
 
