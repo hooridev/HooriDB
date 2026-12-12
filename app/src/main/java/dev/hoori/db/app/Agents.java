@@ -728,7 +728,8 @@ final class Agents implements Guard.Guarded {
     if (owner == Guard.EXIT || SERVER_OFF_ACT.equals(owner) || REGENERATE_ACT.equals(owner)) {
       return Optional.empty();
     }
-    if (owner instanceof Guard.Act(var _, var target)) {
+    if (owner instanceof Guard.Act act) {
+      var target = act.target();
       if (target instanceof UUID id) {
         var folder = s.folder(id);
         if (folder != null) {
@@ -1150,288 +1151,181 @@ final class Agents implements Guard.Guarded {
   }
 
   private McpTools directTools(State s) {
-    return new McpTools() {
+    return new Tools(s) {
       @Override
-      public ToolResult openSession(String client, String transportSessionId) {
-        return handleOpenSession(s, client, transportSessionId);
+      <T> T dispatch(Supplier<T> command) {
+        return command.get();
       }
 
       @Override
-      public ToolResult endSession(String session) {
-        return handleEndSession(s, session);
-      }
-
-      @Override
-      public ToolResult listConnections() {
-        return handleListConnections(s);
-      }
-
-      @Override
-      public ToolResult listObjects(
-          String session,
-          String connection,
-          String database,
-          String schema,
-          String transportSessionId,
-          String transportRequestId) {
-        return runDirect(() -> submitCatalogRequest(
-            s,
-            session,
-            connection,
-            new AgentCatalog.Operation.ListObjects(database, schema),
-            transportSessionId,
-            transportRequestId));
-      }
-
-      @Override
-      public ToolResult describe(
-          String session,
-          String connection,
-          String database,
-          String schema,
-          String table,
-          String transportSessionId,
-          String transportRequestId) {
-        return runDirect(() -> submitCatalogRequest(
-            s,
-            session,
-            connection,
-            new AgentCatalog.Operation.Describe(database, schema, table),
-            transportSessionId,
-            transportRequestId));
-      }
-
-      @Override
-      public ToolResult query(
-          String session,
-          String connection,
-          String database,
-          String statement,
-          int maxRows,
-          String transportSessionId,
-          String transportRequestId) {
-        return runDirect(() -> submitQueryRequest(
-            s,
-            session,
-            connection,
-            database,
-            statement,
-            maxRows,
-            transportSessionId,
-            transportRequestId));
-      }
-
-      @Override
-      public ToolResult execute(
-          String session,
-          String connection,
-          String database,
-          String statement,
-          String transportSessionId,
-          String transportRequestId) {
-        return runDirect(() -> submitExecuteRequest(
-            s, session, connection, database, statement, transportSessionId, transportRequestId));
-      }
-
-      @Override
-      public ToolResult commit(
-          String session, String connection, String transportSessionId, String transportRequestId) {
-        return runDirect(() ->
-            submitCommitRequest(s, session, connection, transportSessionId, transportRequestId));
-      }
-
-      @Override
-      public ToolResult rollback(
-          String session, String connection, String transportSessionId, String transportRequestId) {
-        return runDirect(() ->
-            submitRollbackRequest(s, session, connection, transportSessionId, transportRequestId));
-      }
-
-      @Override
-      public ToolResult awaitApproval(
-          String session, int request, String transportSessionId, String transportRequestId) {
-        return runDirect(
-            () -> submitAwaitApproval(s, session, request, transportSessionId, transportRequestId));
-      }
-
-      @Override
-      public void transportSessionEnded(String transportSessionId) {
-        handleTransportSessionEnded(s, transportSessionId);
-      }
-
-      @Override
-      public void requestCancelled(String transportSessionId, String requestId) {
-        handleRequestCancelled(s, transportSessionId, requestId);
+      ToolResult result(Submitted pending) {
+        if (pending.waitFuture().isDone()) {
+          return pending.waitFuture().join();
+        }
+        return pendingResult(pending.requestNumber());
       }
     };
   }
 
   private McpTools postedTools(State s) {
-    return new McpTools() {
+    return new Tools(s) {
       @Override
-      public ToolResult openSession(String client, String transportSessionId) {
-        return onAppThread(s, this, () -> handleOpenSession(s, client, transportSessionId));
+      <T> T dispatch(Supplier<T> command) {
+        return onAppThread(s, this, command);
       }
 
       @Override
-      public ToolResult endSession(String session) {
-        return onAppThread(s, this, () -> handleEndSession(s, session));
-      }
-
-      @Override
-      public ToolResult listConnections() {
-        return onAppThread(s, this, () -> handleListConnections(s));
-      }
-
-      @Override
-      public ToolResult listObjects(
-          String session,
-          String connection,
-          String database,
-          String schema,
-          String transportSessionId,
-          String transportRequestId) {
-        return runWaitable(
-            s,
-            this,
-            () -> submitCatalogRequest(
-                s,
-                session,
-                connection,
-                new AgentCatalog.Operation.ListObjects(database, schema),
-                transportSessionId,
-                transportRequestId));
-      }
-
-      @Override
-      public ToolResult describe(
-          String session,
-          String connection,
-          String database,
-          String schema,
-          String table,
-          String transportSessionId,
-          String transportRequestId) {
-        return runWaitable(
-            s,
-            this,
-            () -> submitCatalogRequest(
-                s,
-                session,
-                connection,
-                new AgentCatalog.Operation.Describe(database, schema, table),
-                transportSessionId,
-                transportRequestId));
-      }
-
-      @Override
-      public ToolResult query(
-          String session,
-          String connection,
-          String database,
-          String statement,
-          int maxRows,
-          String transportSessionId,
-          String transportRequestId) {
-        return runWaitable(
-            s,
-            this,
-            () -> submitQueryRequest(
-                s,
-                session,
-                connection,
-                database,
-                statement,
-                maxRows,
-                transportSessionId,
-                transportRequestId));
-      }
-
-      @Override
-      public ToolResult execute(
-          String session,
-          String connection,
-          String database,
-          String statement,
-          String transportSessionId,
-          String transportRequestId) {
-        return runWaitable(
-            s,
-            this,
-            () -> submitExecuteRequest(
-                s,
-                session,
-                connection,
-                database,
-                statement,
-                transportSessionId,
-                transportRequestId));
-      }
-
-      @Override
-      public ToolResult commit(
-          String session, String connection, String transportSessionId, String transportRequestId) {
-        return runWaitable(
-            s,
-            this,
-            () -> submitCommitRequest(
-                s, session, connection, transportSessionId, transportRequestId));
-      }
-
-      @Override
-      public ToolResult rollback(
-          String session, String connection, String transportSessionId, String transportRequestId) {
-        return runWaitable(
-            s,
-            this,
-            () -> submitRollbackRequest(
-                s, session, connection, transportSessionId, transportRequestId));
-      }
-
-      @Override
-      public ToolResult awaitApproval(
-          String session, int request, String transportSessionId, String transportRequestId) {
-        return runWaitable(
-            s,
-            this,
-            () -> submitAwaitApproval(s, session, request, transportSessionId, transportRequestId));
-      }
-
-      @Override
-      public void transportSessionEnded(String transportSessionId) {
-        onAppThread(s, this, () -> {
-          handleTransportSessionEnded(s, transportSessionId);
-          return Boolean.TRUE;
-        });
-      }
-
-      @Override
-      public void requestCancelled(String transportSessionId, String requestId) {
-        onAppThread(s, this, () -> {
-          handleRequestCancelled(s, transportSessionId, requestId);
-          return Boolean.TRUE;
-        });
+      ToolResult result(Submitted pending) {
+        return awaitResult(pending);
       }
     };
   }
 
-  private static McpTools.ToolResult runDirect(Supplier<Submitted> submit) {
-    var sub = submit.get();
-    if (sub.immediate() != null) {
-      return sub.immediate();
-    }
-    if (sub.waitFuture().isDone()) {
-      return sub.waitFuture().join();
-    }
-    return pendingResult(sub.requestNumber());
-  }
+  /** Dispatch every tool on the app thread. Only the server thread may wait for an approval. */
+  private abstract class Tools implements McpTools {
+    private final State state;
 
-  private McpTools.ToolResult runWaitable(State s, McpTools from, Supplier<Submitted> submit) {
-    var sub = onAppThread(s, from, submit);
-    if (sub.immediate() != null) {
-      return sub.immediate();
+    Tools(State state) {
+      this.state = state;
     }
-    return awaitResult(sub);
+
+    abstract <T> T dispatch(Supplier<T> command);
+
+    abstract ToolResult result(Submitted pending);
+
+    private void dispatch(Runnable command) {
+      dispatch(() -> {
+        command.run();
+        return null;
+      });
+    }
+
+    private ToolResult submit(Supplier<Submitted> command) {
+      var submitted = dispatch(command);
+      if (submitted.immediate() != null) {
+        return submitted.immediate();
+      }
+      try {
+        return result(submitted);
+      } finally {
+        if (submitted.awaitKey() != null) {
+          awaitWaiters.remove(submitted.awaitKey(), submitted.waitFuture());
+        }
+      }
+    }
+
+    @Override
+    public ToolResult openSession(String client, String transportSessionId) {
+      return dispatch(() -> handleOpenSession(state, client, transportSessionId));
+    }
+
+    @Override
+    public ToolResult endSession(String session) {
+      return dispatch(() -> handleEndSession(state, session));
+    }
+
+    @Override
+    public ToolResult listConnections() {
+      return dispatch(() -> handleListConnections(state));
+    }
+
+    @Override
+    public ToolResult listObjects(
+        String session,
+        String connection,
+        String database,
+        String schema,
+        String transportSessionId,
+        String transportRequestId) {
+      return submit(() -> submitCatalogRequest(
+          state,
+          session,
+          connection,
+          new AgentCatalog.Operation.ListObjects(database, schema),
+          transportSessionId,
+          transportRequestId));
+    }
+
+    @Override
+    public ToolResult describe(
+        String session,
+        String connection,
+        String database,
+        String schema,
+        String table,
+        String transportSessionId,
+        String transportRequestId) {
+      return submit(() -> submitCatalogRequest(
+          state,
+          session,
+          connection,
+          new AgentCatalog.Operation.Describe(database, schema, table),
+          transportSessionId,
+          transportRequestId));
+    }
+
+    @Override
+    public ToolResult query(
+        String session,
+        String connection,
+        String database,
+        String statement,
+        int maxRows,
+        String transportSessionId,
+        String transportRequestId) {
+      return submit(() -> submitQueryRequest(
+          state,
+          session,
+          connection,
+          database,
+          statement,
+          maxRows,
+          transportSessionId,
+          transportRequestId));
+    }
+
+    @Override
+    public ToolResult execute(
+        String session,
+        String connection,
+        String database,
+        String statement,
+        String transportSessionId,
+        String transportRequestId) {
+      return submit(() -> submitExecuteRequest(
+          state, session, connection, database, statement, transportSessionId, transportRequestId));
+    }
+
+    @Override
+    public ToolResult commit(
+        String session, String connection, String transportSessionId, String transportRequestId) {
+      return submit(() ->
+          submitCommitRequest(state, session, connection, transportSessionId, transportRequestId));
+    }
+
+    @Override
+    public ToolResult rollback(
+        String session, String connection, String transportSessionId, String transportRequestId) {
+      return submit(() -> submitRollbackRequest(
+          state, session, connection, transportSessionId, transportRequestId));
+    }
+
+    @Override
+    public ToolResult awaitApproval(
+        String session, int request, String transportSessionId, String transportRequestId) {
+      return submit(() ->
+          submitAwaitApproval(state, session, request, transportSessionId, transportRequestId));
+    }
+
+    @Override
+    public void transportSessionEnded(String transportSessionId) {
+      dispatch(() -> handleTransportSessionEnded(state, transportSessionId));
+    }
+
+    @Override
+    public void requestCancelled(String transportSessionId, String requestId) {
+      dispatch(() -> handleRequestCancelled(state, transportSessionId, requestId));
+    }
   }
 
   private McpTools.ToolResult awaitResult(Submitted sub) {
@@ -1458,9 +1352,6 @@ final class Agents implements Guard.Guarded {
           cause != null && cause.getMessage() != null ? cause.getMessage() : "Request failed.");
     } finally {
       inFlight.remove(waiter);
-      if (sub.awaitKey() != null) {
-        awaitWaiters.remove(sub.awaitKey(), sub.waitFuture());
-      }
     }
   }
 
@@ -2725,8 +2616,7 @@ final class Agents implements Guard.Guarded {
     }
     var prefix = "Could not connect to " + name;
     return switch (live.phase) {
-      case Live.Failed(var failure, var _, var _, var _) ->
-        prefix + ": " + Words.title(failure) + ".";
+      case Live.Failed failed -> prefix + ": " + Words.title(failed.failure()) + ".";
       case Live.WithoutDrivers _ -> prefix + ": no driver available.";
       case Live.Lost _ -> "Connection to " + name + " was lost.";
       default -> prefix + ".";
