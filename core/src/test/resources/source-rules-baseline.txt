@@ -1,3 +1,1 @@
 # Findings of SourceRules that the code held when the rules came; this list only shrinks.
-S1192 core/src/main/java/dev/hoori/db/core/mcp/McpProtocol.java "Argument '"
-S1845 core/src/main/java/dev/hoori/db/core/mcp/McpServer.java#McpServer credential/CREDENTIAL

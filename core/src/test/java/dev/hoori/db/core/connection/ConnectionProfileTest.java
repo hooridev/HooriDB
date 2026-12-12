@@ -1,6 +1,7 @@
 package dev.hoori.db.core.connection;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import dev.hoori.db.core.connection.ConnectionProfile.Field;
@@ -128,6 +129,8 @@ class ConnectionProfileTest {
     var writable =
         ConnectionProfile.of(Provider.POSTGRESQL).withAgentAccess(AgentAccess.READ_WRITE);
     assertEquals(AgentAccess.READ_WRITE, writable.agentAccess());
+    assertFalse(
+        writable.withAgentAutoApprove(true).withProvider(Provider.MONGODB).agentAutoApprove());
     assertEquals(AgentAccess.READ_ONLY, writable.withReadOnly(true).agentAccess());
     assertEquals(
         AgentAccess.READ_ONLY,

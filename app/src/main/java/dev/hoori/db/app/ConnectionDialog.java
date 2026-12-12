@@ -986,7 +986,7 @@ final class ConnectionDialog {
    * theme's danger colors while on, as it lets an agent read every row unasked.
    */
   private El yoloRow(ConnectionProfile p, boolean open) {
-    if (p.agentAccess() == AgentAccess.OFF) {
+    if (p.agentAccess() == AgentAccess.OFF || p.provider().keepsDocuments()) {
       return null;
     }
     Theme t = Theme.CURRENT.get();

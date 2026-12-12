@@ -435,9 +435,15 @@ class AgentsTest {
     };
     var app = appWithStarter(config, starter);
     Script.run("size 800 600\nframe\nawait\nframe\nawait\nframe\n", app, dir.resolve("out"));
+    Script.run(OPENED + "press #agents\n" + OPENED + "snap local\n", app, dir.resolve("out"));
+    var local = Files.readString(dir.resolve("out/local.tree.txt"));
+    assertTrue(local.contains("127.0.0.1:" + app.state().agents.activePort(app.state())), local);
     app.state().choose(app.state().settings.withMcpAllInterfaces(true));
-    Script.run("frame\nawait\nframe\nawait\nframe\n", app, dir.resolve("out"));
+    Script.run("frame\nawait\nframe\nawait\nframe\nsnap network\n", app, dir.resolve("out"));
     assertEquals(List.of(false, true), binds);
+    var network = Files.readString(dir.resolve("out/network.tree.txt"));
+    assertTrue(network.contains("All interfaces"), network);
+    assertTrue(network.contains(app.state().agents.displayedPort(app.state())), network);
     app.state().choose(app.state().settings.withMcpServer(false));
     Script.run("frame\nawait\nframe\n", app, dir.resolve("out"));
     exit(app, dir.resolve("out"));

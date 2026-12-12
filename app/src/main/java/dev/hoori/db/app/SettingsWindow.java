@@ -90,7 +90,7 @@ final class SettingsWindow {
         TOOLS_GROUP,
         Symbol.PLUG_CONNECTED,
         "Agents",
-        "Local MCP server, authentication and client snippets");
+        "MCP server, authentication and client snippets");
 
     final String group;
     final Symbol icon;

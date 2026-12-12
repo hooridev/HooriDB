@@ -76,7 +76,7 @@ public record ConnectionProfile(
     if (readOnly && agentAccess == AgentAccess.READ_WRITE) {
       agentAccess = AgentAccess.READ_ONLY;
     }
-    if (agentAccess == AgentAccess.OFF) {
+    if (agentAccess == AgentAccess.OFF || provider.keepsDocuments()) {
       agentAutoApprove = false;
     }
     if (driverVersion != null && !Maven.isVersion(driverVersion)) {

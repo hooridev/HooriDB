@@ -200,8 +200,8 @@ final class AgentsTab implements Tab {
     } else if (!s.agents.running()) {
       actions.add(Badge.badge(Badge.Kind.NEUTRAL, "Off"));
     } else {
-      var port = s.agents.activePort(s);
-      String address = port == null ? "127.0.0.1" : "127.0.0.1:" + port;
+      String address = (s.settings.mcpAllInterfaces() ? "All interfaces · " : "127.0.0.1:")
+          + s.agents.displayedPort(s);
       actions.add(Badge.badge(Badge.Kind.SUCCESS, "Listening"));
       actions.add(
           label(Label.Variant.SMALL, address).font(t.type().mono().font().get()));

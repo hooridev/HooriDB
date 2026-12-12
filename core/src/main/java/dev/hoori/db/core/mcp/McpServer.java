@@ -90,11 +90,11 @@ public final class McpServer {
   }
 
   // The token a request was let in with, for the calls it makes, which check it is still the one.
-  private static final ScopedValue<String> CREDENTIAL = ScopedValue.newInstance();
+  private static final ScopedValue<String> REQUEST_CREDENTIAL = ScopedValue.newInstance();
 
   /** The token the request on this thread was let in with, or null outside a request. */
   public static String credential() {
-    return CREDENTIAL.isBound() ? CREDENTIAL.get() : null; // orElse takes no null
+    return REQUEST_CREDENTIAL.isBound() ? REQUEST_CREDENTIAL.get() : null; // orElse takes no null
   }
 
   private sealed interface BodyRead {
@@ -284,7 +284,7 @@ public final class McpServer {
     return switch (exchange.getRequestMethod()) {
       case "GET" -> protocol.handleGet();
       case "DELETE" ->
-        ScopedValue.where(CREDENTIAL, current).call(() -> protocol.handleDelete(headers));
+        ScopedValue.where(REQUEST_CREDENTIAL, current).call(() -> protocol.handleDelete(headers));
       default -> handlePost(exchange, headers);
     };
   }
@@ -344,7 +344,8 @@ public final class McpServer {
     if (!authorized(headers, current)) {
       return McpResponse.empty(401, Map.of("WWW-Authenticate", "Bearer"));
     }
-    return ScopedValue.where(CREDENTIAL, current).call(() -> protocol.handlePost(headers, bytes));
+    return ScopedValue.where(REQUEST_CREDENTIAL, current)
+        .call(() -> protocol.handlePost(headers, bytes));
   }
 
   private boolean validHostAndOrigin(Map<String, List<String>> headers) {
