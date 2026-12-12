@@ -385,7 +385,7 @@ final class Frame {
                 t,
                 Symbol.ADD,
                 "Create a connection",
-                "PostgreSQL, MySQL, MariaDB, SQLite or MongoDB",
+                "PostgreSQL, MySQL, MariaDB, SQLite, H2 or MongoDB",
                 null,
                 free && s.canChange() ? s::newConnection : null))
             .child(welcomeAction(

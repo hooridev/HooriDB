@@ -111,7 +111,7 @@ Composite keys filter on all of their columns joined with `AND`. An item is disa
 What the value panel shows:
 
 - The column name and server data type in its header, and the read-only cell value below.
-- For JSON columns (PostgreSQL `json` and `jsonb`, MySQL and MariaDB `json`), valid JSON is formatted and syntax-colored. Invalid JSON is shown as received with its first syntax error underlined.
+- For JSON columns (PostgreSQL `json` and `jsonb`, MySQL, MariaDB and H2 `json`), valid JSON is formatted and syntax-colored. Invalid JSON is shown as received with its first syntax error underlined.
 - If a text or JSON value was shortened to 1,024 characters in the grid, HooriDB reads the full value from the server by the row's primary key, or else by a unique key of `NOT NULL` columns, when you view it in the value panel. If the table has neither, or if reading the full value fails, the panel shows the shortened start and says so.
 
 ## Edit, insert, and delete rows
@@ -123,7 +123,7 @@ What the value panel shows:
 
 Before committing, check the connection and database at the top of **DML Preview**. A summary shows up to four value changes in statement order, including the original and new values for edits, the keys of deleted rows, and values supplied for new rows. The complete SQL follows the summary.
 
-On PostgreSQL, MySQL, and MariaDB, a permanent table on a writable connection can be edited directly in its grid. HooriDB names each row by its primary key. Without one, it uses the first unique key (by name) whose columns are all `NOT NULL` and that covers every row. Without such a key, it names a row by the original values of all its columns, `NULL` included:
+On PostgreSQL, MySQL, MariaDB, SQLite and H2, a permanent table on a writable connection can be edited directly in its grid. HooriDB names each row by its primary key. Without one, it uses the first unique key (by name) whose columns are all `NOT NULL` and that covers every row. Without such a key, it names a row by the original values of all its columns, `NULL` included:
 
 - **Edit cells:** Double-click a cell, press `Enter` or `F2`, or start typing to edit it. Press `Ctrl+0` to set `NULL` (on nullable columns), `Delete` to clear, `Ctrl+V` to paste, and `Ctrl+Z` / `Ctrl+Y` to undo or redo.
 - **Insert rows:** Press `Insert` or `Ctrl++` (or right-click the grid and choose **Insert row**) to add a new row after the current row. Cells left empty show muted `DEFAULT` and are left out of the `INSERT` statement so the server fills in their defaults (a row with every cell empty shows as `VALUES (DEFAULT)` for its first column); press `Ctrl+0` on a nullable cell to set an explicit `NULL`.

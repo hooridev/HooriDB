@@ -25,6 +25,16 @@ public sealed interface Traits permits Dialect, DocumentDialect {
     return false;
   }
 
+  /** Whether the profile's host field is a single database address with a separate login. */
+  default boolean usesDatabaseUrl() {
+    return false;
+  }
+
+  /** The login to offer in a new profile. */
+  default String defaultUser() {
+    return "";
+  }
+
   /** The port its servers listen on unless told otherwise. */
   int defaultPort();
 

@@ -1,5 +1,7 @@
 package dev.hoori.db.core.types;
 
+import dev.hoori.db.core.catalog.Catalog;
+import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Table;
@@ -16,7 +18,8 @@ import java.util.Optional;
  * server names. A provider's dialect hands one out, {@code provider.dialect().types()}; what it
  * sends goes through the {@link Sql} its caller gives.
  */
-public abstract sealed class TypesDialect permits PostgreSqlTypes, MySqlFamilyTypes, SqliteTypes {
+public abstract sealed class TypesDialect
+    permits PostgreSqlTypes, MySqlFamilyTypes, SqliteTypes, H2Types {
 
   TypesDialect() {}
 
@@ -28,8 +31,27 @@ public abstract sealed class TypesDialect permits PostgreSqlTypes, MySqlFamilyTy
    * @throws QueryException {@link QueryException.Failure#NOT_FOUND} where the table named is not
    *     there
    */
-  public abstract List<TableType> read(Sql sql, Container container, Optional<String> table)
-      throws QueryException;
+  public List<TableType> read(Sql sql, Container container, Optional<String> table)
+      throws QueryException {
+    try {
+      var found = Catalog.tables(sql.connection(), sql.provider(), container).stream()
+          .filter(t -> table.isEmpty() || table.get().equals(t.name()))
+          .toList();
+      if (table.isPresent() && found.isEmpty())
+        throw QueryException.of(QueryException.Failure.NOT_FOUND, table.get());
+      var columns = Catalog.columns(sql.connection(), sql.provider(), container, found);
+      return found.stream()
+          .map(t -> new TableType(
+              t,
+              "",
+              columns.get(t.name()).stream()
+                  .map(c -> new TableType.Field(c, type(c.type()), ""))
+                  .toList()))
+          .toList();
+    } catch (CatalogException e) {
+      throw QueryException.of(QueryException.Failure.OTHER, e.getMessage());
+    }
+  }
 
   /**
    * The values of a column whose type the server names so, as the catalog reads it, such as

@@ -23,11 +23,8 @@ final class Syntax {
     return switch (provider) {
       case POSTGRESQL -> new SqlSyntax(Sql.of(Sql.Dialect.POSTGRES), provider, quoting);
       case MARIADB, MYSQL -> new SqlSyntax(Sql.of(Sql.Dialect.MYSQL), provider, quoting);
-      case SQLITE ->
-        new SqlSyntax(
-            new StandardSyntax(Theme.CURRENT.get().code(), provider.dialect().syntax()),
-            provider,
-            quoting);
+      case SQLITE, H2 ->
+        new SqlSyntax(new StandardSyntax(Theme.CURRENT.get().code(), provider), provider, quoting);
       case MONGODB -> ShellSyntax.of();
     };
   }

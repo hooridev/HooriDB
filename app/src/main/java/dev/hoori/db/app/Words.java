@@ -44,9 +44,24 @@ final class Words {
       ConnectionProfile p,
       boolean withPassword,
       Duration timeout) {
+    if (p.provider().usesDatabaseUrl()) {
+      if (failure == ConnectionException.Failure.NO_SUCH_DATABASE)
+        return "Check the database address and access permissions.";
+      if (failure == ConnectionException.Failure.UNREACHABLE
+          || failure == ConnectionException.Failure.TIMED_OUT)
+        return "Check the database address and that the server is running.";
+    }
     if (p.provider().fileBased() && failure == ConnectionException.Failure.NO_SUCH_DATABASE) {
       return "Could not open the database file. Check its path and permissions.";
     }
+    return serverNote(failure, p, withPassword, timeout);
+  }
+
+  private static String serverNote(
+      ConnectionException.Failure failure,
+      ConnectionProfile p,
+      boolean withPassword,
+      Duration timeout) {
     return switch (failure) {
       case LOGIN_REFUSED ->
         withPassword

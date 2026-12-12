@@ -3,7 +3,7 @@ title: TypeScript types
 description: Generate TypeScript declarations from the tables and views of a schema, a database, or one table, and from the documents of MongoDB collections.
 ---
 
-HooriDB writes a TypeScript declaration for each table and view, with a property for each column, typed from the column's type, and `| null` where the column may be NULL. You can copy the declarations or save them as a `.ts` file. This works on PostgreSQL, MySQL and MariaDB, and on MongoDB, whose collections have no fixed columns: there the types come from a [sample of their documents](#mongodb).
+HooriDB writes a TypeScript declaration for each table and view, with a property for each column, typed from the column's type, and `| null` where the column may be NULL. You can copy the declarations or save them as a `.ts` file. HooriDB reads column types from PostgreSQL, MySQL, MariaDB, SQLite and H2. For MongoDB collections it infers types from a [sample of their documents](#mongodb).
 
 <Shot
   name="typescript-types"
@@ -23,7 +23,7 @@ export interface Customers {
 
 Open the types in any of these ways:
 
-- Right-click a schema (PostgreSQL), a database (MySQL, MariaDB), a table or a view in Workspace and choose **TypeScript types**.
+- Right-click a schema (PostgreSQL or H2), a database (MySQL, MariaDB or SQLite), a table or a view in Workspace and choose **TypeScript types**.
 - Select one of them, or have a table's rows tab in front, and choose **File > TypeScript types**, or run **TypeScript types** from the [command palette](/docs/features/command-palette).
 
 A schema or database gives every table and view in it, ordered by name; on PostgreSQL a partitioned table is declared once, without its partitions, which have its columns. A table or view gives that one alone. Choosing the same entry again goes to the tab that is already open.

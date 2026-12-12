@@ -93,7 +93,7 @@ class ReadOnlyServerTest {
             "SET SESSION TRANSACTION READ WRITE",
             "SET @@session.transaction_read_only = 0",
             "CREATE TABLE made_anyway (id integer) START TRANSACTION");
-      case MONGODB, SQLITE -> throw new IllegalArgumentException("No SQL server");
+      case MONGODB, SQLITE, H2 -> throw new IllegalArgumentException("No SQL server");
     };
     try (var connection = readOnly(provider, TestServer.DATABASE)) {
       for (var sql : off) {

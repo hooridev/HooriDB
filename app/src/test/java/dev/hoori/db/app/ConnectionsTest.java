@@ -295,6 +295,46 @@ class ConnectionsTest {
   }
 
   @Test
+  void pastingAJdbcAddressSelectsH2() throws IOException {
+    var app = app();
+    run(app, NEW_SHOP + """
+        press role=textbox label="Host"
+        clipboard "jdbc:h2:mem:orders"
+        key V control
+        frame
+        advance 1
+        frame
+        press role=button label="Save"
+        frame
+        """ + SETTLE);
+    var profile = stored().getFirst();
+    assertEquals(Provider.H2, profile.provider());
+    assertEquals("jdbc:h2:mem:orders", profile.host());
+    assertEquals("sa", profile.user());
+  }
+
+  @Test
+  void anH2ProfileKeepsItsAddressAndLoginSeparately() throws IOException {
+    var app = app();
+    run(app, NEW_SHOP + provider("H2") + """
+        press #host
+        type "jdbc:h2:mem:orders"
+        frame
+        press #password
+        type "example"
+        frame
+        press role=button label="Save"
+        frame
+        """ + SETTLE);
+    var profile = stored().getFirst();
+    assertEquals(Provider.H2, profile.provider());
+    assertEquals("jdbc:h2:mem:orders", profile.host());
+    assertEquals("sa", profile.user());
+    assertEquals("", profile.database());
+    assertTrue(profile.problems().isEmpty());
+  }
+
+  @Test
   void everyProviderHasALogo() {
     for (var provider : Provider.values()) {
       assertNotNull(Logos.of(provider), provider.name());

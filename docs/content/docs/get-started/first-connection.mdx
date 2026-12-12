@@ -18,6 +18,19 @@ Before you can browse a database or run statements, add a connection to the Work
 4. Choose **Test connection** or **Save**. HooriDB asks to download the Xerial driver the first time you connect. SQLite needs no server, user name, or password.
 5. Expand the connection and **main** to see its tables and views. Right-click the connection and choose **New console** to [run SQLite statements](/docs/features/console#sqlite).
 
+## Connect to H2
+
+Choose **File > New connection…**, select **H2** under **Type**, then choose a database.
+
+- To open an existing file, choose **Browse…** and select its `.mv.db` file. To prevent writes, enable **Read-only** under **Security & access** before connecting.
+- To create a database, choose **New…** or enter a full path without the `.mv.db` suffix. H2 creates the file when you first **Test connection** or connect. Saving the profile alone leaves the file system untouched.
+- For a temporary database, enter `mem:demo`. Consoles and the browser share the named database while connected. Closing the last connection discards its data.
+- For an existing server database, enter an address such as `tcp://localhost:9092/~/demo`. Use `ssl://` for a TLS server.
+
+You can include the `jdbc:h2:` prefix. Pasting a full H2 JDBC address into **Host** also selects **H2** automatically. Omit settings after the address and enter **User** and **Password** in their own fields. The default user is `sa`. See [H2 connection modes](https://h2database.com/html/features.html#connection_modes) for how the addresses work.
+
+Choose **Save**, then expand the connection, its database and the `PUBLIC` schema. Open a [console](/docs/features/console#h2) to create a table.
+
 ## Connect to a server
 
 1. Open the connection dialog in one of three ways:

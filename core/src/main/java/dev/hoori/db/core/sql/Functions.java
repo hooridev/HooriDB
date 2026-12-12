@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
  */
 public final class Functions {
 
+  private static final String IF_NULL = "ifnull";
   private static final String LENGTH = "length";
   private static final Pattern PARAM_NAME = Pattern.compile("[A-Za-z_]\\w*");
 
@@ -50,7 +51,7 @@ public final class Functions {
       fn(
           LENGTH,
           "length(text)",
-          "Length of text: characters on PostgreSQL, bytes on MariaDB and MySQL (char_length counts"
+          "Length of text: characters on PostgreSQL and H2, bytes on MariaDB and MySQL (char_length counts"
               + " characters)."),
       fn("substring", "substring(text, start [, len])", "Extracts a substring."),
       fn("replace", "replace(text, from, to)", "Replaces all occurrences of a substring."),
@@ -93,7 +94,7 @@ public final class Functions {
       COMMON,
       List.of(
           fn("group_concat", "group_concat(expr)", "Concatenates group values into one string."),
-          fn("ifnull", "ifnull(a, b)", "Returns a if not null, otherwise b."),
+          fn(IF_NULL, "ifnull(a, b)", "Returns a if not null, otherwise b."),
           fn(
               "if",
               "if(cond, then_val, else_val)",
@@ -113,6 +114,22 @@ public final class Functions {
               "regexp_replace(text, pattern, replacement)",
               "Replaces matches of a regular expression.")));
 
+  private static final List<Function> H2 = concat(
+      COMMON,
+      List.of(
+          fn("h2version", "h2version()", "Returns the H2 version."),
+          fn("random_uuid", "random_uuid()", "Generates a random UUID."),
+          fn("system_range", "system_range(start, end [, step])", "Generates a table of integers."),
+          fn("dateadd", "dateadd(unit, amount, date)", "Adds an interval to a date or time."),
+          fn("datediff", "datediff(unit, start, end)", "Counts unit boundaries between two times."),
+          fn("formatdatetime", "formatdatetime(date, pattern)", "Formats a date or time."),
+          fn("parsedatetime", "parsedatetime(text, pattern)", "Parses a date or time."),
+          fn(IF_NULL, "ifnull(value, fallback)", "Returns the fallback for NULL."),
+          fn("array_agg", "array_agg(expr)", "Collects input values into an array."),
+          fn("listagg", "listagg(expr [, separator])", "Joins non-null values."),
+          fn("regexp_like", "regexp_like(text, pattern [, flags])", "Tests a regular expression."),
+          fn("csvread", "csvread(file [, columns [, options]])", "Reads a CSV file as a table.")));
+
   private static final List<Function> SQLITE = concat(
       COMMON.stream()
           .filter(
@@ -122,7 +139,7 @@ public final class Functions {
       List.of(
           fn(LENGTH, "length(value)", "Counts characters in text or bytes in a blob."),
           fn("group_concat", "group_concat(expr [, separator])", "Joins non-null values."),
-          fn("ifnull", "ifnull(value, fallback)", "Returns the fallback for NULL."),
+          fn(IF_NULL, "ifnull(value, fallback)", "Returns the fallback for NULL."),
           fn("iif", "iif(test, yes, no)", "Chooses a value by a condition."),
           fn("date", "date(value, …)", "Formats a date."),
           fn("datetime", "datetime(value, …)", "Formats a date and time."),
@@ -149,6 +166,7 @@ public final class Functions {
     return switch (provider) {
       case POSTGRESQL -> POSTGRESQL;
       case SQLITE -> SQLITE;
+      case H2 -> H2;
       case MYSQL, MARIADB -> MYSQL_FAMILY;
       default -> COMMON;
     };

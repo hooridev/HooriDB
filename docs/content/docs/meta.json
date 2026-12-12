@@ -1,6 +1,6 @@
 {
   "title": "HooriDB",
-  "description": "A desktop database manager for PostgreSQL, MySQL, MariaDB, SQLite and MongoDB.",
+  "description": "A desktop database manager for PostgreSQL, MySQL, MariaDB, SQLite, H2 and MongoDB.",
   "root": true,
   "pages": ["index", "get-started", "features", "reference"]
 }

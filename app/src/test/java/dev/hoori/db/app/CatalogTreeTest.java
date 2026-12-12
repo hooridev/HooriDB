@@ -12,6 +12,7 @@ import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.Symbol;
+import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connect.ConnectionException.Failure;
@@ -347,6 +348,29 @@ class CatalogTreeTest {
     assertTrue(message(connected).contains("\"Connected to shop-prod\""), connected);
     assertEquals(List.of(PASSWORD), servers.passwords);
     noPassword();
+  }
+
+  @Test
+  void h2ConsoleAndBrowserShareTheNamedDatabaseAndCompleteItsColumns() throws Exception {
+    var profile = ConnectionProfile.of(Provider.H2).withHost("mem:orders").withName("local");
+    Servers real = (p, password, driver, timeout) ->
+        Servers.SERVER.open(p, password, TestServer.driver(Provider.H2), timeout);
+    var app = app(real, () -> new Keyring.Available(secrets), profile);
+    ready(app, profile);
+    run(
+        app,
+        START + open("local") + SETTLE + menu("local", "New console") + SETTLE
+            + ConsoleTest.type(
+                "CREATE TABLE items(item_id BIGINT PRIMARY KEY); INSERT INTO items VALUES (42);")
+            + ConsoleTest.RUN_ALL + "snap created\n");
+    assertTrue(rows(tree("created")).contains("  ORDERS"), tree("created"));
+    run(
+        app,
+        open("ORDERS") + SETTLE + open("PUBLIC") + SETTLE + open("ITEMS") + SETTLE
+            + "press #sql\nkey A control\n" + ConsoleTest.type("SELECT * FROM items i WHERE i.")
+            + ConsoleEditorTest.COMPLETE + SETTLE + "snap columns\n");
+    var options = ConsoleEditorTest.options(tree("columns"));
+    assertTrue(options.contains("ITEM_ID"), options.toString());
   }
 
   @Test

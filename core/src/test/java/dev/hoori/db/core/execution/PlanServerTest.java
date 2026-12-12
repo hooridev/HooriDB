@@ -348,7 +348,7 @@ class PlanServerTest {
       case MYSQL ->
         "SELECT * FROM plan_table WHERE 1 = (SELECT count(*) FROM plan_table WHERE id ="
             + " plan_write(1))";
-      case MONGODB, SQLITE -> throw new IllegalArgumentException("No SQL server");
+      case MONGODB, SQLITE, H2 -> throw new IllegalArgumentException("No SQL server");
     };
     try (var connection = open(provider);
         var owner = pg ? open(provider) : root(provider)) {

@@ -1645,7 +1645,8 @@ final class State {
 
   boolean canMonitor(UUID id) {
     var profile = profile(id);
-    return profile != null && !profile.provider().fileBased();
+    return profile != null
+        && (profile.provider().keepsDocuments() || profile.provider().sqlServer());
   }
 
   /**

@@ -180,7 +180,7 @@ public final class TestServer {
           database,
           in
         };
-      case MONGODB, SQLITE -> throw new IllegalArgumentException("No SQL server");
+      case MONGODB, SQLITE, H2 -> throw new IllegalArgumentException("No SQL server");
     };
     return container.execInContainer(command);
   }
@@ -272,7 +272,7 @@ public final class TestServer {
         }
         yield withScript(container, provider);
       }
-      case SQLITE -> throw new IllegalArgumentException("No server");
+      case SQLITE, H2 -> throw new IllegalArgumentException("No server");
       case MONGODB -> {
         var container = new GenericContainer<>(
                 System.getProperty("hooridb.test.mongodb.image", "mongo:8"))

@@ -1,86 +1,20 @@
 package dev.hoori.db.core.data;
 
 import dev.hoori.db.core.catalog.Column;
-import dev.hoori.db.core.catalog.Table;
-import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.log.Purpose;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
-import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
-import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
-import java.time.OffsetDateTime;
 import java.time.temporal.TemporalAccessor;
-import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
-import java.util.OptionalLong;
-import java.util.Set;
 import java.util.function.Function;
 
 /** Declared types guide editing. The actual storage class can differ from row to row. */
-public final class SqliteRows extends RowsDialect {
-  @Override
-  List<String> afterWrites(Provider provider, Table table) {
-    return List.of();
-  }
-
-  @Override
-  OptionalLong estimate(
-      Connection connection, Provider provider, Table table, String select, boolean narrowed) {
-    return OptionalLong.empty();
-  }
-
-  @Override
-  String count() {
-    return "count(*)";
-  }
-
-  @Override
-  Rows.Described describe(
-      Connection connection, Provider provider, Table table, List<Column> columns, boolean whole) {
-    return new Rows.Described(
-        columns.stream().map(c -> read(Rows.source(provider, c, whole))).toList(), 0);
-  }
-
-  @Override
-  boolean witness() {
-    return true;
-  }
-
-  @Override
-  List<Field> witnessed(
-      List<Column> columns, List<Rows.Read> reads, ResultSetMetaData metadata, int selected)
-      throws SQLException {
-    return sameColumns(columns, metadata, selected)
-        ? reads.stream().map(Rows.Read::field).toList()
-        : null;
-  }
-
-  private static boolean sameColumns(List<Column> columns, ResultSetMetaData metadata, int selected)
-      throws SQLException {
-    if (metadata.getColumnCount() != selected + columns.size()) return false;
-    for (int i = 0; i < columns.size(); i++) {
-      if (!columns.get(i).name().equals(metadata.getColumnLabel(selected + i + 1))) return false;
-    }
-    return true;
-  }
-
-  @Override
-  List<String> places(Table table) {
-    return List.of();
-  }
-
-  @Override
-  boolean children(Connection connection, Provider provider, long table) {
-    return false;
-  }
-
+public final class SqliteRows extends EmbeddedRows {
   /** Affinity in SQLite's precedence order, with text input for unconstrained columns. */
   public static Kind kind(String type) {
     var t = type.toUpperCase(Locale.ROOT);
@@ -100,11 +34,7 @@ public final class SqliteRows extends RowsDialect {
   }
 
   @Override
-  Rows.Read read(Rows.Source source, ResultSetMetaData metadata, int column) {
-    return read(source);
-  }
-
-  private static Rows.Read read(Rows.Source source) {
+  Rows.Read read(Rows.Source source) {
     var field = Rows.field(source, kind(source.type()));
     if (source.sql() == null) return new Rows.Read(field, null, List.of(), SqliteRows::value);
     return new Rows.Read(field, source.sql(), List.of(source.sql()), (r, i) -> {
@@ -121,22 +51,6 @@ public final class SqliteRows extends RowsDialect {
       case byte[] bytes -> new Binary(bytes, bytes.length);
       case null, default -> value;
     };
-  }
-
-  // JDBC labels do not establish which attached file or temporary table a result came from.
-  @Override
-  Origin origin(ResultSetMetaData metadata, int column) {
-    return null;
-  }
-
-  @Override
-  boolean temporaryTablesShadow() {
-    return true;
-  }
-
-  @Override
-  Optional<Resolved> resolve(Connection connection, Provider provider, Origin sample) {
-    return Optional.empty();
   }
 
   @Override
@@ -247,31 +161,7 @@ public final class SqliteRows extends RowsDialect {
   }
 
   @Override
-  String defaults(String table, String firstColumn) {
-    return "INSERT INTO " + table + " DEFAULT VALUES";
-  }
-
-  @Override
-  boolean changeable(Connection connection, Provider provider, Table table, List<Object> values) {
-    return true;
-  }
-
-  @Override
-  Set<OffsetDateTime> shifted(
-      Connection connection,
-      Provider provider,
-      Purpose purpose,
-      Collection<OffsetDateTime> moments) {
-    return Set.of();
-  }
-
-  @Override
   int parameters() {
     return 32766;
-  }
-
-  @Override
-  boolean transactional(Connection connection, Provider provider, Table table, Purpose purpose) {
-    return true;
   }
 }

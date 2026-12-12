@@ -103,6 +103,14 @@ class TableChangeTest {
   }
 
   private Connection open(Provider provider) throws Exception {
+    if (provider == Provider.H2) {
+      return Connector.open(
+              ConnectionProfile.of(provider).withHost("mem:edits"),
+              new char[0],
+              TestServer.driver(provider),
+              Duration.ofSeconds(10))
+          .connection();
+    }
     var profile = provider.fileBased()
         ? ConnectionProfile.of(provider)
             .withHost(Files.createFile(dir.resolve("example.db")).toString())
@@ -112,12 +120,19 @@ class TableChangeTest {
         .connection();
   }
 
+  private static dev.hoori.db.core.catalog.Container container(Provider provider) {
+    return switch (provider) {
+      case POSTGRESQL -> PUBLIC;
+      case SQLITE -> MAIN;
+      case H2 -> new Schema(new Database("EDITS", false), "PUBLIC", false);
+      default -> DB;
+    };
+  }
+
   @ParameterizedTest
   @MethodSource("databases")
   void onlyTheApprovedDdlRunsAndAStalePreviewIsRefused(Provider provider) throws Exception {
-    var container = provider == Provider.POSTGRESQL ? PUBLIC : DB;
-    var table = new Table(
-        provider.fileBased() ? MAIN : container, "edit_" + UUID.randomUUID(), Table.Kind.TABLE);
+    var table = new Table(container(provider), "edit_" + UUID.randomUUID(), Table.Kind.TABLE);
     var name = Rows.qualified(provider, table);
     try (var connection = open(provider);
         var statement = connection.createStatement()) {
@@ -125,10 +140,13 @@ class TableChangeTest {
       var attributes = mysql
           ? " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT 'old, value' COMMENT 'kept, too'"
           : " DEFAULT 'old, value'";
-      statement.execute("CREATE TABLE " + name + " (id INT PRIMARY KEY, label VARCHAR(20)"
-          + attributes + ", unused INT)");
+      statement.execute("CREATE TABLE " + name
+          + " (%s INT PRIMARY KEY, %s VARCHAR(20)"
+              .formatted(provider.quote("id"), provider.quote("label"))
+          + attributes + ", %s INT)".formatted(provider.quote("unused")));
       try {
-        statement.execute("INSERT INTO " + name + " (id) VALUES (1)");
+        statement.execute(
+            "INSERT INTO " + name + " (%s) VALUES (1)".formatted(provider.quote("id")));
         var read = TableDefinition.read(connection, provider, table);
         var id = read.fields().getFirst();
         var dropPrimary = List.of(new Edit(id, "id", "", false, "", true));
@@ -164,9 +182,12 @@ class TableChangeTest {
             List.of("id", "title", "total"),
             after.fields().stream().map(f -> f.column().name()).toList());
         assertFalse(after.fields().get(1).column().nullable());
-        statement.execute("INSERT INTO " + name + " (id) VALUES (2)");
-        try (var result =
-            statement.executeQuery("SELECT title,total FROM " + name + " ORDER BY id")) {
+        statement.execute(
+            "INSERT INTO " + name + " (%s) VALUES (2)".formatted(provider.quote("id")));
+        try (var result = statement.executeQuery(
+            "SELECT %s,%s FROM ".formatted(provider.quote("title"), provider.quote("total"))
+                + name
+                + " ORDER BY %s".formatted(provider.quote("id")))) {
           assertTrue(result.next());
           assertEquals("old, value", result.getString(1));
           assertEquals(1, result.getInt(2));
@@ -186,17 +207,18 @@ class TableChangeTest {
   @ParameterizedTest
   @MethodSource("databases")
   void createsAnIndexUniqueKeyAndReferenceWithColumnEdits(Provider provider) throws Exception {
-    var container = provider == Provider.POSTGRESQL ? PUBLIC : DB;
-    var table = new Table(
-        provider.fileBased() ? MAIN : container, "keys_" + UUID.randomUUID(), Table.Kind.TABLE);
+    var table = new Table(container(provider), "keys_" + UUID.randomUUID(), Table.Kind.TABLE);
     var parent = new Table(table.container(), "parent_" + UUID.randomUUID(), Table.Kind.TABLE);
     var name = Rows.qualified(provider, table);
     var target = Rows.qualified(provider, parent);
     try (var connection = open(provider);
         var statement = connection.createStatement()) {
-      statement.execute("CREATE TABLE " + target + " (id INT PRIMARY KEY)");
+      statement.execute(
+          "CREATE TABLE " + target + " (%s INT PRIMARY KEY)".formatted(provider.quote("id")));
       try {
-        statement.execute("CREATE TABLE " + name + " (id INT PRIMARY KEY, label VARCHAR(20))");
+        statement.execute("CREATE TABLE " + name
+            + " (%s INT PRIMARY KEY, %s VARCHAR(20))"
+                .formatted(provider.quote("id"), provider.quote("label")));
         try {
           var read = TableDefinition.read(connection, provider, table);
           var label = read.fields().get(1);
@@ -212,7 +234,8 @@ class TableChangeTest {
                   List.of("parent_id"),
                   new Reference(parent, List.of("id"), Rule.CASCADE, Rule.SET_NULL)));
           var change = new TableChange(read, edits, keys);
-          if (!change.transaction()) assertEquals(1, change.statements().size());
+          if (provider == Provider.H2) assertFalse(change.transaction());
+          else if (!change.transaction()) assertEquals(1, change.statements().size());
           change.apply(connection, provider, false);
           var after = TableDefinition.read(connection, provider, table);
           assertTrue(
@@ -227,6 +250,12 @@ class TableChangeTest {
                       && i.unique()
                       && i.columns().equals(List.of("parent_id", "title"))),
               change.sql());
+          if (provider == Provider.H2) {
+            // A standalone unique index cannot be referenced by an H2 foreign key.
+            statement.execute("CREATE TABLE dependent(pid INT, title VARCHAR(20),"
+                + " FOREIGN KEY(pid, title) REFERENCES " + name + " (\"parent_id\", \"title\"))");
+            statement.execute("DROP TABLE dependent");
+          }
           var fk = after.foreignKeys().getFirst();
           assertEquals(parent, fk.referenced());
           assertEquals(List.of("parent_id"), fk.columns());
@@ -267,14 +296,19 @@ class TableChangeTest {
   @ParameterizedTest
   @MethodSource("databases")
   void compositeSelfReferencePairsColumnsInTheChosenOrder(Provider provider) throws Exception {
-    var container = provider == Provider.POSTGRESQL ? PUBLIC : DB;
-    var table = new Table(
-        provider.fileBased() ? MAIN : container, "tree_" + UUID.randomUUID(), Table.Kind.TABLE);
+    var table = new Table(container(provider), "tree_" + UUID.randomUUID(), Table.Kind.TABLE);
     var name = Rows.qualified(provider, table);
     try (var connection = open(provider);
         var statement = connection.createStatement()) {
       statement.execute("CREATE TABLE " + name
-          + " (tenant INT, id INT, parent_id INT, parent_tenant INT, PRIMARY KEY (tenant,id))");
+          + " (%s INT, %s INT, %s INT, %s INT, PRIMARY KEY (%s,%s))"
+              .formatted(
+                  provider.quote("tenant"),
+                  provider.quote("id"),
+                  provider.quote("parent_id"),
+                  provider.quote("parent_tenant"),
+                  provider.quote("tenant"),
+                  provider.quote("id")));
       try {
         var read = TableDefinition.read(connection, provider, table);
         var fk = new TableKey(

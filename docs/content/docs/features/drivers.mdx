@@ -15,6 +15,7 @@ HooriDB does not bundle database drivers. Instead, it asks before downloading th
 - PostgreSQL: PostgreSQL JDBC (`org.postgresql:postgresql`)
 - MySQL: MySQL Connector/J (`com.mysql:mysql-connector-j`)
 - MariaDB: MariaDB Connector/J (`org.mariadb.jdbc:mariadb-java-client`)
+- H2 uses the H2 JDBC driver (`com.h2database:h2`, version 2.2.224 or later). It also runs local and in-memory databases.
 - SQLite uses Xerial SQLite JDBC (`org.xerial:sqlite-jdbc`, version 3.54.1.0 or later). It includes the SQLite engine.
 - MongoDB: MongoDB Java Driver (`org.mongodb:mongodb-driver-sync`), downloaded along with its dependencies (`mongodb-driver-core`, `bson`, and `bson-record-codec`). Versions older than 5.15.0 are not offered, downloaded, or loaded, even if a saved connection specifies one.
 

@@ -460,6 +460,11 @@ public final class PostgreSql implements Dialect {
         + " SELECT FROM d WHERE d.required";
 
     @Override
+    public List<String> searchPath(String user) {
+      return user.isEmpty() ? List.of("public") : List.of(user, "public");
+    }
+
+    @Override
     public String databases() {
       return "SELECT datname, datistemplate FROM pg_catalog.pg_database ORDER BY datname";
     }

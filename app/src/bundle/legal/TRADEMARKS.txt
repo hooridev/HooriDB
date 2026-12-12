@@ -1,2 +1,2 @@
-PostgreSQL, MariaDB, MySQL, SQLite and MongoDB and their logos are trademarks of their respective owners.
+PostgreSQL, MariaDB, MySQL, SQLite, H2 and MongoDB and their logos are trademarks of their respective owners.
 HooriDB is not affiliated with or endorsed by them.

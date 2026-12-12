@@ -1,7 +1,9 @@
 package dev.hoori.db.core.definition;
 
 import dev.hoori.db.core.catalog.Table;
+import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.Provider;
+import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.definition.TableDefinition.Field;
 import dev.hoori.db.core.execution.Status;
@@ -107,7 +109,7 @@ public final class TableChange {
   }
 
   public boolean transaction() {
-    return dialect() != TableDialect.MYSQL_FAMILY;
+    return before.provider().supports(Capability.TRANSACTIONAL_DDL, ServerVersion.UNKNOWN);
   }
 
   private void check() {
@@ -192,8 +194,9 @@ public final class TableChange {
     var prefix = "ALTER TABLE " + Rows.qualified(provider, table()) + "\n  ";
     var actions = new ArrayList<String>();
     var renames = new ArrayList<String>();
-    // SQLite runs one action at a time. Add a replacement before dropping the last column.
-    var ordered = dialect() == TableDialect.FILE
+    // For databases that run one action at a time. Add a replacement before dropping the last
+    // column.
+    var ordered = dialect().separateActions()
         ? changes.stream().sorted(Comparator.comparing(Edit::dropped)).toList()
         : changes;
     for (var edit : ordered) {
@@ -230,7 +233,7 @@ public final class TableChange {
       for (var key : ordered) actions.add(key.action(provider));
       return List.of(prefix + String.join(",\n  ", actions));
     }
-    if (dialect() == TableDialect.FILE) {
+    if (dialect().separateActions()) {
       for (var action : actions) sql.add(prefix + action);
     } else if (!actions.isEmpty()) sql.add(prefix + String.join(",\n  ", actions));
     for (var rename : renames) sql.add(prefix + rename);
@@ -238,7 +241,7 @@ public final class TableChange {
       if (key.kind() == TableKey.Kind.INDEX
           || dialect() == TableDialect.FILE && key.kind() == TableKey.Kind.UNIQUE) {
         sql.add(key.createIndex(provider, table()));
-      } else if (dialect() == TableDialect.POSTGRES) {
+      } else if (dialect() != TableDialect.FILE) {
         sql.add(prefix + key.action(provider));
       }
     }
@@ -259,11 +262,14 @@ public final class TableChange {
     }
   }
 
-  private static void alter(Edit edit, List<String> actions, String alter) {
+  private void alter(Edit edit, List<String> actions, String alter) {
     var changedDefault = !edit.defaultSql().equals(edit.original().defaultSql());
     if (changedDefault && !edit.original().defaultSql().isEmpty())
       actions.add(alter + " DROP DEFAULT");
-    if (edit.changesType()) actions.add(alter + " TYPE " + edit.type());
+    if (edit.changesType())
+      actions.add(alter
+          + (dialect() == TableDialect.STANDARD ? " SET DATA TYPE " : " TYPE ")
+          + edit.type());
     if (changedDefault && !edit.defaultSql().isEmpty())
       actions.add(alter + " SET DEFAULT " + edit.defaultSql());
     if (edit.nullable() != edit.original().column().nullable()) {

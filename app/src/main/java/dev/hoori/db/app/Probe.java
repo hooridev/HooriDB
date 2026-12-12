@@ -266,9 +266,13 @@ final class Probe {
   private static At at(ConnectionException.Failure failure, ConnectionProfile profile) {
     return switch (failure) {
       case LOGIN_REFUSED -> At.PASSWORD;
-      case NO_SUCH_DATABASE -> profile.provider().fileBased() ? At.HOST : At.DATABASE;
+      case NO_SUCH_DATABASE ->
+        profile.provider().fileBased() || profile.provider().usesDatabaseUrl()
+            ? At.HOST
+            : At.DATABASE;
       // With SRV there is no port to show it under.
-      case UNREACHABLE, TIMED_OUT -> profile.srv() ? At.HOST : At.PORT;
+      case UNREACHABLE, TIMED_OUT ->
+        profile.srv() || profile.provider().usesDatabaseUrl() ? At.HOST : At.PORT;
       case TLS_UNAVAILABLE, CERTIFICATE_REJECTED -> At.TLS;
       case UNFIT, OTHER_SERVER, CANCELLED, OTHER -> null;
     };

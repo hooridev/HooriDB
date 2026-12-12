@@ -221,7 +221,7 @@ class BudgetTest {
                 + " FROM generate_series(1, 1000000) AS i",
             "ALTER TABLE budget.million ADD PRIMARY KEY (id)",
             "ANALYZE budget.million");
-      case MONGODB, SQLITE -> throw new IllegalArgumentException("No SQL server");
+      case MONGODB, SQLITE, H2 -> throw new IllegalArgumentException("No SQL server");
       case MARIADB, MYSQL ->
         List.of(
             "CREATE DATABASE budget",

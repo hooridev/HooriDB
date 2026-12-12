@@ -61,11 +61,13 @@ public record ConnectionProfile(
     Objects.requireNonNull(tls, "tls");
     Objects.requireNonNull(authDatabase, "authDatabase");
     Objects.requireNonNull(agentAccess, "agentAccess");
-    if (provider.fileBased()) {
-      // The path is the endpoint. A lane that selects "main" must keep opening the same file.
-      database = "main";
-      port = 0;
-      user = "";
+    if (provider.fileBased() || provider.usesDatabaseUrl()) {
+      // The address stays the same when a console selects the catalog reported by JDBC.
+      if (provider.fileBased()) {
+        database = "main";
+        user = "";
+      }
+      port = provider.defaultPort();
       tls = Tls.OFF;
       srv = false;
       authDatabase = "";
@@ -128,6 +130,7 @@ public record ConnectionProfile(
   /** What keeps a profile from connecting. */
   public enum Problem {
     FILE_PATH_INVALID(Field.HOST),
+    DATABASE_URL_INVALID(Field.HOST),
     HOST_MISSING(Field.HOST),
     /**
      * Not one DNS host name or IP address: for example a URL, a list of hosts, a host with its
@@ -181,7 +184,7 @@ public record ConnectionProfile(
         "",
         provider.defaultPort(),
         "",
-        "",
+        provider.traits().defaultUser(),
         tlsByDefault(""),
         null,
         null,
@@ -248,14 +251,7 @@ public record ConnectionProfile(
     if (provider.fileBased()) {
       return validPath(host) ? Set.of() : Set.of(Problem.FILE_PATH_INVALID);
     }
-    if (host.isEmpty()) {
-      problems.add(Problem.HOST_MISSING);
-    } else if (!isHost(host)) {
-      problems.add(Problem.HOST_INVALID);
-    }
-    if (!srv && (port < 1 || port > 65535)) {
-      problems.add(Problem.PORT_OUT_OF_RANGE);
-    }
+    checkAddress(problems);
     if (database.indexOf('\0') >= 0) {
       problems.add(Problem.DATABASE_HAS_NUL);
     } else if (provider.keepsDocuments() && !provider.documents().isDatabaseName(database)) {
@@ -268,6 +264,21 @@ public record ConnectionProfile(
       problems.add(Problem.AUTH_DATABASE_NAME_INVALID);
     }
     return problems;
+  }
+
+  private void checkAddress(Set<Problem> problems) {
+    if (provider.usesDatabaseUrl()) {
+      if (provider.dialect().connecting().address(host, readOnly).isEmpty()) {
+        problems.add(Problem.DATABASE_URL_INVALID);
+      }
+    } else if (host.isEmpty()) {
+      problems.add(Problem.HOST_MISSING);
+    } else if (!isHost(host)) {
+      problems.add(Problem.HOST_INVALID);
+    }
+    if (!srv && (port < 1 || port > 65535)) {
+      problems.add(Problem.PORT_OUT_OF_RANGE);
+    }
   }
 
   /**

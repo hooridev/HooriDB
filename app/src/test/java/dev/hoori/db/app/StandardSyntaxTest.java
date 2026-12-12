@@ -13,6 +13,39 @@ class StandardSyntaxTest {
   private static final StandardSyntax SYNTAX = new StandardSyntax(CODE);
 
   @Test
+  void h2HighlightsItsKeywordsFunctionsDollarStringsAndNestedComments() {
+    var syntax = new StandardSyntax(CODE, dev.hoori.db.core.connection.Provider.H2);
+    assertEquals(
+        List.of(
+            "keyword CREATE",
+            "keyword ALIAS",
+            "keyword AS",
+            "string $$int f() {",
+            "string return 1; }$$",
+            "operator ;",
+            "comment // SELECT",
+            "comment /* one /*",
+            "comment two */ MERGE */",
+            "keyword MERGE",
+            "keyword INTO",
+            "keyword KEY",
+            "keyword UUID",
+            "keyword RANDOM_UUID",
+            "operator (",
+            "operator )",
+            "number 0xff",
+            "string X'AB'",
+            "number ?1",
+            "number $2"),
+        colored(
+            syntax,
+            "CREATE ALIAS f AS $$int f() {",
+            "return 1; }$$; // SELECT",
+            "/* one /*",
+            "two */ MERGE */ MERGE INTO `SELECT` KEY UUID RANDOM_UUID() 0xff X'AB' ?1 $2"));
+  }
+
+  @Test
   void sqliteKnowsPragmasQuotedNamesBlobsAndParameters() {
     var provider = dev.hoori.db.core.connection.Provider.SQLITE;
     var syntax = new StandardSyntax(CODE, provider.dialect().syntax());

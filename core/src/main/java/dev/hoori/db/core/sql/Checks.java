@@ -203,7 +203,7 @@ public final class Checks {
       List<Finding> into) {
     var syntax = provider.dialect().syntax();
     boolean exact = syntax.caseSensitiveNames();
-    boolean folds = syntax.foldsNamesToLowerCase();
+
     var reading = Tokens.readings(provider).getFirst();
     var tokens = Tokens.of(sql, provider, reading);
     for (int i = 1; i + 1 < tokens.size(); i++) {
@@ -219,7 +219,7 @@ public final class Checks {
       if (cols == null || cols.isEmpty()) {
         continue;
       }
-      var colName = unquote(right.text(), folds);
+      var colName = unquote(right.text(), provider);
       boolean found =
           cols.stream().anyMatch(c -> exact ? c.equals(colName) : c.equalsIgnoreCase(colName));
       if (!found) {
@@ -366,13 +366,12 @@ public final class Checks {
     return null;
   }
 
-  private static String unquote(String raw, boolean folds) {
+  private static String unquote(String raw, Provider provider) {
     if (raw.length() >= 2
         && (raw.startsWith("\"") && raw.endsWith("\"")
             || raw.startsWith("`") && raw.endsWith("`"))) {
-      var q = raw.substring(0, 1);
-      return raw.substring(1, raw.length() - 1).replace(q + q, q);
+      return Names.unquote(raw, provider.dialect().syntax());
     }
-    return folds ? raw.toLowerCase(Locale.ROOT) : raw;
+    return provider.dialect().syntax().foldName(raw);
   }
 }

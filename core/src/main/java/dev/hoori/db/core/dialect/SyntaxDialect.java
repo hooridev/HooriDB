@@ -67,6 +67,21 @@ public interface SyntaxDialect {
     return false;
   }
 
+  /** Whether a backtick quotes a name. */
+  default boolean backtickNames() {
+    return extraIdentifierQuotes();
+  }
+
+  /** Whether // starts a line comment. */
+  default boolean slashComments() {
+    return false;
+  }
+
+  /** Whether a dollar-quoted string can also have a nonempty tag. */
+  default boolean taggedDollarQuotes() {
+    return dollarQuotedStrings();
+  }
+
   /** Whether a CREATE TRIGGER body ends at a semicolon followed by END. */
   default boolean triggerBodies() {
     return false;
@@ -79,6 +94,11 @@ public interface SyntaxDialect {
 
   /** Whether @name, $name and ?NNN are parameters too. */
   default boolean nativeParameters() {
+    return false;
+  }
+
+  /** Whether ?, ?NNN and $NNN are positional parameters alongside standard named parameters. */
+  default boolean numberedParameters() {
     return false;
   }
 
@@ -123,6 +143,11 @@ public interface SyntaxDialect {
 
   /** Whether the server folds a name that is not quoted to lower case. */
   boolean foldsNamesToLowerCase();
+
+  /** The catalog spelling of an unquoted identifier. */
+  default String foldName(String name) {
+    return foldsNamesToLowerCase() ? name.toLowerCase(java.util.Locale.ROOT) : name;
+  }
 
   /** Whether the server tells names apart by case. */
   boolean caseSensitiveNames();
