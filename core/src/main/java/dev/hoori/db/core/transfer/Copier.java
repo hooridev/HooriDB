@@ -872,7 +872,7 @@ public final class Copier {
           }
           var written = target.writeEach(into, plan.columns(), batch.rows(), copying.transactional);
           copying.written += written.count();
-          copying.table = copying.table.skipped(refusals.record(batch.rows(), written.refused()));
+          copying.table = copying.table.skipped(refusals.addBatch(batch.rows(), written.refused()));
         } else {
           copying.written += target.write(into, plan.columns(), batch.rows());
         }

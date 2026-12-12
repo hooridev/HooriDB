@@ -33,7 +33,7 @@ final class RowRefusals {
     this.listed = listed;
   }
 
-  long record(List<List<Object>> rows, List<Target.Refused> refused) throws QueryException {
+  long addBatch(List<List<Object>> rows, List<Target.Refused> refused) throws QueryException {
     // When the whole batch has to roll back, none of its rows count as skipped.
     for (var row : refused) {
       check(read + row.index(), row);
