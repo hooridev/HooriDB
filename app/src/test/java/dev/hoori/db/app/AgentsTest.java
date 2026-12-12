@@ -34,6 +34,7 @@ import dev.hoori.db.core.mcp.AgentQuery;
 import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.mcp.McpResponse;
 import dev.hoori.db.core.mcp.McpServer;
+import dev.hoori.db.core.mcp.McpTools.ToolResult;
 import dev.hoori.db.core.mcp.TokenStore;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.secret.Keyring;
@@ -2219,8 +2220,9 @@ class AgentsTest {
       assertFalse(
           rig.servers.calls.contains("run " + PG_HOST + " COMMIT"),
           "changed transaction must re-ask before committing");
-      assertEquals(1, s.agents.waitingRequests().size());
-      assertTrue(s.agents.waitingRequests().getFirst().commitChanged);
+      var revised = rig.app.tree().dump();
+      assertTrue(revised.contains("Transaction changed"), revised);
+      assertTrue(revised.contains("Statements in this transaction (3)"), revised);
 
       // Approving the updated list checks status and sends COMMIT under Purpose.TRANSACTION.
       Script.run("press #approve-request-" + commitReq + "\n" + AWAIT_FRAME, rig.app, rig.out);
@@ -2997,46 +2999,47 @@ class AgentsTest {
 
   @Test
   void doneRequestsAreLetGoPastAnUnfinishedOneThatStaysAddressable() {
-    var session = new Agents.AgentSession(1, "handle", "client", null, Instant.EPOCH);
-    session.requests.put(1, request(session, 1, Agents.RequestState.WAITING));
-    for (int n = 2; n <= Agents.KEPT_REQUESTS * 2; n++) {
-      var req = request(session, n, Agents.RequestState.RUNNING);
-      session.requests.put(n, req);
-      req.state = Agents.RequestState.DONE;
+    var session = new AgentSession(1, "handle", "client", null, Instant.EPOCH);
+    var waiting = new AgentRequest.Catalog(
+        request(session, 1), new AgentCatalog.Operation.ListObjects(null, null));
+    session.remember(waiting);
+    int end = AgentSession.KEPT_REQUESTS * 2;
+    var result = ToolResult.error("ended");
+    for (int n = 2; n <= end; n++) {
+      var req = new AgentRequest.Rollback(request(session, n));
+      session.remember(req);
+      session.finish(req, result);
     }
-    assertTrue(session.requests.size() <= Agents.KEPT_REQUESTS + 1, "done ones are trimmed");
-    assertTrue(session.requests.containsKey(1), "the waiting one stays addressable");
-    assertTrue(session.requests.containsKey(Agents.KEPT_REQUESTS * 2), "the newest stays");
-
-    // Many that waited, as rollbacks behind a write, end together: their ends trim too.
-    var waited = new Agents.AgentSession(2, "handle2", "client", null, Instant.EPOCH);
-    for (int n = 1; n <= Agents.KEPT_REQUESTS * 2; n++) {
-      waited.requests.put(n, request(waited, n, Agents.RequestState.RUNNING));
-    }
-    assertEquals(Agents.KEPT_REQUESTS * 2, waited.requests.size(), "unfinished ones all stay");
-    waited.requests.values().forEach(r -> r.state = Agents.RequestState.DONE);
-    waited.trimRequests();
-    assertEquals(Agents.KEPT_REQUESTS, waited.requests.size());
-    assertTrue(waited.requests.containsKey(Agents.KEPT_REQUESTS * 2), "the newest stays");
+    assertEquals(waiting, session.pending(1));
+    assertNull(session.pending(end), "completed calls release their request objects");
+    int firstKept = end - AgentSession.KEPT_REQUESTS + 2;
+    assertNull(session.outcome(firstKept - 1));
+    assertEquals(result, session.outcome(firstKept).join());
+    assertEquals(result, session.outcome(end).join());
   }
 
-  private static Agents.AgentRequest request(
-      Agents.AgentSession session, int number, Agents.RequestState state) {
-    return new Agents.AgentRequest(
-        number,
-        session,
-        null,
-        Agents.RequestKind.COMMIT,
-        null,
-        null,
-        AgentExecute.ROLLBACK_SQL,
-        AgentExecute.ROLLBACK_SQL,
-        0,
-        null,
-        null,
-        Instant.EPOCH,
-        Instant.EPOCH,
-        state);
+  @Test
+  void aBurstOfPendingRollbacksStaysAddressableUntilItFinishes() {
+    var session = new AgentSession(1, "handle", "client", null, Instant.EPOCH);
+    int end = AgentSession.KEPT_REQUESTS * 2;
+    for (int n = 1; n <= end; n++) {
+      session.remember(new AgentRequest.Rollback(request(session, n)));
+    }
+    var result = ToolResult.error("ended");
+    for (int n = 1; n <= end; n++) {
+      var pending = session.pending(n);
+      assertFalse(pending.outcome.isDone());
+      session.finish(pending, result);
+    }
+    int firstKept = end - AgentSession.KEPT_REQUESTS + 1;
+    assertNull(session.outcome(firstKept - 1));
+    assertEquals(result, session.outcome(firstKept).join());
+    assertEquals(result, session.outcome(end).join());
+  }
+
+  private static AgentRequest.Origin request(AgentSession session, int number) {
+    return new AgentRequest.Origin(
+        number, session, null, new AgentRequest.Transport(null, null), Instant.EPOCH);
   }
 
   @Test
@@ -3069,8 +3072,7 @@ class AgentsTest {
       approveWaiting(s, slowCall.at(POINTER_REQUEST).intValue());
       assertTrue(rig.servers.awaitCall(slowKey, Duration.ofSeconds(5)));
       var rb = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, pg.id())));
-      var rbReq =
-          s.agents.sessions().getFirst().requests.get(rb.at(POINTER_REQUEST).intValue());
+      var rbReq = s.agents.sessions().getFirst().pending(rb.at(POINTER_REQUEST).intValue());
       // The teardown's rollback says some changes stay, which the waiting rollback hears too.
       String stays = "Some non-transactional changed tables couldn't be rolled back";
       rig.servers.statement(
@@ -3169,13 +3171,13 @@ class AgentsTest {
     assertFalse(out.at(POINTER_IS_ERROR).asBoolean(), out.toString());
   }
 
-  private static void approveWaiting(State s, int number) {
-    s.agents.approve(
-        s,
-        s.agents.waitingRequests().stream()
-            .filter(r -> r.number == number)
-            .findFirst()
-            .orElseThrow());
+  private static AgentRequest.Approval approveWaiting(State s, int number) {
+    var request = s.agents.waitingRequests().stream()
+        .filter(r -> r.number == number)
+        .findFirst()
+        .orElseThrow();
+    s.agents.approve(s, request);
+    return request;
   }
 
   private static JsonNode awaitDone(Rig rig, String session, JsonNode initial)
@@ -3784,12 +3786,12 @@ class AgentsTest {
   }
 
   // Approves a write held at the server, then ends its session while it runs.
-  private static Agents.AgentRequest heldWriteAsSessionEnds(
+  private static AgentRequest.Approval heldWriteAsSessionEnds(
       Rig rig, String session, UUID connectionId, String statement) throws Exception {
     return heldWriteAsSessionEnds(rig, session, connectionId, statement, () -> {});
   }
 
-  private static Agents.AgentRequest heldWriteAsSessionEnds(
+  private static AgentRequest.Approval heldWriteAsSessionEnds(
       Rig rig, String session, UUID connectionId, String statement, Runnable beforeEnd)
       throws Exception {
     var s = rig.app.state();
@@ -3798,12 +3800,7 @@ class AgentsTest {
     var call = json(call2026(
         s, McpProtocol.TOOL_EXECUTE, executeArgs(session, connectionId, "shop", statement)));
     int number = call.at(POINTER_REQUEST).intValue();
-    var request = s.agents.sessions().stream()
-        .map(each -> each.requests.get(number))
-        .filter(r -> r != null && r.statement.equals(statement))
-        .findFirst()
-        .orElseThrow();
-    approveWaiting(s, number);
+    var request = approveWaiting(s, number);
     assertTrue(rig.servers.awaitCall(key, Duration.ofSeconds(5)));
     beforeEnd.run();
     call2026(s, "end_session", "{\"session\":\"%s\"}".formatted(session));
@@ -3858,19 +3855,11 @@ class AgentsTest {
           "db.c.insertOne({ x: { pwd: 's3cret' }",
           "db.c.updateOne({}, [{ $replaceWith: { $setField: { field: 'pwd', input: '$$ROOT',"
               + " value: 's3cret' } } }])")) {
-        var masked = AgentQueries.maskStatement(
-            s, mongo.id(), Provider.MONGODB, text, AgentQueries.parsed(Provider.MONGODB, text));
+        var masked = new AgentStatement(s, mongo, text).masked;
         assertFalse(masked.contains("s3cret"), text + " -> " + masked);
       }
       String plain = "db.c.insertOne({ password: 1 })";
-      assertEquals(
-          plain,
-          AgentQueries.maskStatement(
-              s,
-              mongo.id(),
-              Provider.MONGODB,
-              plain,
-              AgentQueries.parsed(Provider.MONGODB, plain)));
+      assertEquals(plain, new AgentStatement(s, mongo, plain).masked);
     } finally {
       closeRig(rig);
     }

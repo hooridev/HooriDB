@@ -14,6 +14,7 @@ import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.mcp.McpTools;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -43,6 +44,26 @@ final class AgentCatalog {
   /** A catalog read requested by an agent session. */
   sealed interface Operation {
     String database();
+
+    default String tool() {
+      return this instanceof Describe ? McpProtocol.TOOL_DESCRIBE : McpProtocol.TOOL_LIST_OBJECTS;
+    }
+
+    default String target() {
+      return switch (this) {
+        case ListObjects(var db, var schema) -> target(db, schema);
+        case Describe(var db, var schema, var table) -> target(db, schema, table);
+      };
+    }
+
+    // Each name quoted on its own, so that a dot in a name cannot pass for a level.
+    private static String target(String... parts) {
+      var named = Arrays.stream(parts)
+          .filter(part -> part != null && !part.isEmpty())
+          .map(part -> '"' + part.replace("\"", "\"\"") + '"')
+          .toList();
+      return named.isEmpty() ? "(databases)" : String.join(".", named);
+    }
 
     record ListObjects(String database, String schema) implements Operation {}
 
