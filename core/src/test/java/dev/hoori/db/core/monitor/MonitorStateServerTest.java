@@ -96,19 +96,18 @@ class MonitorStateServerTest {
         var holder = as(server, "lock_holder");
         var waiter = as(server, "lock_waiter")) {
       var holding = String.valueOf(MonitorServerTest.id(holder, provider));
-      var waits = String.valueOf(MonitorServerTest.id(waiter, provider));
       var block = blocked(
           new SqlMonitor(reader, provider),
           holder,
           waiter,
           "UPDATE lock_probe SET id = id WHERE id = 1");
       assertEquals(holding, block.blocking());
-      assertEquals(waits, block.waiting());
     }
   }
 
-  private static Block blocked(Monitor monitor, Connection holder, Connection waiter, String sql)
+  private static Block blocked(SqlMonitor monitor, Connection holder, Connection waiter, String sql)
       throws Exception {
+    var waits = String.valueOf(MonitorServerTest.id(waiter, monitor.provider()));
     holder.setAutoCommit(false);
     try (var statement = holder.createStatement()) {
       statement.executeUpdate(sql);
@@ -120,21 +119,22 @@ class MonitorStateServerTest {
     });
     Thread.ofVirtual().start(waiting);
     try {
-      var blocks = awaitBlocks(monitor);
+      // Rapid reads of MariaDB's InnoDB lock tables can keep returning the same snapshot,
+      // including a previous session's wait. Look for this waiter before checking its blocker.
+      var blocks = Await.until(
+          TIMEOUT,
+          Duration.ofMillis(200),
+          "a row lock blocking session " + waits,
+          () -> monitor.locks().orElseThrow().stream()
+              .filter(block -> block.waiting().equals(waits))
+              .toList(),
+          found -> !found.isEmpty());
       assertEquals(1, blocks.size(), blocks.toString());
       return blocks.getFirst();
     } finally {
       holder.rollback();
       waiting.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
     }
-  }
-
-  private static List<Block> awaitBlocks(Monitor monitor) throws Exception {
-    return Await.until(
-        TIMEOUT,
-        "a blocked session",
-        () -> monitor.locks().orElseThrow(),
-        blocks -> !blocks.isEmpty());
   }
 
   private static Connection as(TestServer server, String role) throws Exception {

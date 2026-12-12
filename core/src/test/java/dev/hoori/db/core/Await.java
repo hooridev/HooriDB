@@ -6,7 +6,7 @@ import java.util.function.Predicate;
 
 /** Polls observable state when the server or worker has no completion signal. */
 public final class Await {
-  private static final long POLL_NANOS = Duration.ofMillis(20).toNanos();
+  private static final Duration POLL = Duration.ofMillis(20);
 
   private Await() {}
 
@@ -18,6 +18,17 @@ public final class Await {
   /** Returns the first matching sample. Failures of the probe propagate without retries. */
   public static <T, E extends Exception> T until(
       Duration timeout, String expected, Probe<T, E> probe, Predicate<? super T> matches)
+      throws E, InterruptedException {
+    return until(timeout, POLL, expected, probe, matches);
+  }
+
+  /** For servers that cache observations, leave time for a fresh sample between reads. */
+  public static <T, E extends Exception> T until(
+      Duration timeout,
+      Duration interval,
+      String expected,
+      Probe<T, E> probe,
+      Predicate<? super T> matches)
       throws E, InterruptedException {
     long deadline = System.nanoTime() + timeout.toNanos();
     while (true) {
@@ -33,7 +44,7 @@ public final class Await {
         throw new AssertionError(
             "Timed out waiting for " + expected + ", last value was " + sample);
       }
-      LockSupport.parkNanos(Math.min(POLL_NANOS, remaining));
+      LockSupport.parkNanos(Math.min(interval.toNanos(), remaining));
     }
   }
 }
