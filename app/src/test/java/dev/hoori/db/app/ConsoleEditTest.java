@@ -99,12 +99,21 @@ class ConsoleEditTest {
 
   @Test
   void editPreviewAndCommitUpdatesFakeServerAndShowsHint() throws Exception {
-    var app = openCustomers();
+    var projected = "SELECT name, id FROM customers WHERE id <= 2";
+    servers.statement(projected, () -> {
+      var rows = (Result.Rows) customersAnswer().results().getFirst();
+      var fields = List.of(rows.fields().get(1), rows.fields().get(0));
+      var values =
+          rows.rows().stream().map(row -> List.of(row.get(1), row.get(0))).toList();
+      return new FakeServers.Answer(List.of(new Result.Rows(fields, 0, values)), List.of());
+    });
+    var app = k.console(SHOP);
+    c.run(app, type(projected) + RUN + SETTLE + TOAST_GONE);
     // Edit row 0, name: "Alice" -> "Alicia".
-    c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\nsnap edited\n");
-    String edited = c.tree("edited");
+    c.run(app, "press #cell-0-0\ntype \"Alicia\"\nkey Enter\nframe\n");
+    String edited = app.tree().dump();
     assertTrue(line(edited, "#row-0 role=row").contains("value=\"changed\""), edited);
-    assertTrue(line(edited, "#cell-0-1 ").contains("value=\"changed\""), edited);
+    assertTrue(line(edited, "#cell-0-0 ").contains("value=\"changed\""), edited);
     assertTrue(line(edited, "#pending-changes").contains("1 change"), edited);
     assertFalse(line(edited, "#commit-changes").contains("disabled"), edited);
     assertTrue(
@@ -114,8 +123,8 @@ class ConsoleEditTest {
         line(edited, "#uncommitted").contains("1 console may hold uncommitted work"), edited);
 
     // Commit… opens the DML Preview dialog with the UPDATE statement.
-    c.run(app, "press #commit-changes\nframe\n" + OPENED + "snap preview\n");
-    String preview = c.tree("preview");
+    c.run(app, "press #commit-changes\nframe\n" + OPENED);
+    String preview = app.tree().dump();
     assertTrue(preview.contains("role=dialog label=\"DML Preview\""), preview);
     assertTrue(
         preview.contains("UPDATE \\\"public\\\".\\\"customers\\\" SET \\\"name\\\" = 'Alicia'"),
@@ -123,28 +132,29 @@ class ConsoleEditTest {
     assertTrue(preview.contains("WHERE \\\"id\\\" = 1;"), preview);
 
     // Cancel in DML Preview sends nothing and keeps the pending change.
-    c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE + "snap cancelled\n");
+    c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE);
     assertEquals(0, servers.writeCount(), servers.calls.toString());
     assertEquals("Alice", servers.rowsOf(CUSTOMERS_PATH).get(0).get(1));
-    assertTrue(line(c.tree("cancelled"), "#pending-changes").contains("1 change"));
+    assertTrue(line(app.tree().dump(), "#pending-changes").contains("1 change"));
 
     // Open preview again and Commit: writes to FakeServers, keeps new value, shows hint.
     c.run(
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
-            + SETTLE + "snap committed\n");
+            + SETTLE);
     assertEquals(1, servers.writeCount(), servers.calls.toString());
     assertTrue(servers.calls.contains(WRITE_CUSTOMERS), servers.calls.toString());
     assertEquals("Alicia", servers.rowsOf(CUSTOMERS_PATH).get(0).get(1));
-    String committed = c.tree("committed");
-    assertTrue(cell(committed, 0, 1).contains("\"Alicia\""), committed);
+    String committed = app.tree().dump();
+    assertTrue(cell(committed, 0, 0).contains("\"Alicia\""), committed);
     assertFalse(committed.contains("#pending-changes"), committed);
     assertTrue(line(committed, "#edit-status").contains(ResultEdits.COMMITTED_HINT), committed);
 
     // Re-running the SELECT asks nothing and reads the committed value back.
-    c.run(app, "press #sql\n" + RUN + SETTLE + "snap rerun\n");
-    assertFalse(c.tree("rerun").contains("role=dialog"), c.tree("rerun"));
-    assertTrue(cell(c.tree("rerun"), 0, 1).contains("\"Alicia\""), c.tree("rerun"));
+    c.run(app, "press #sql\n" + RUN + SETTLE);
+    var rerun = app.tree().dump();
+    assertFalse(rerun.contains("role=dialog"), rerun);
+    assertTrue(cell(rerun, 0, 0).contains("\"Alicia\""), rerun);
   }
 
   @Test

@@ -2799,9 +2799,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     edits.live = live;
     edits.database = table.container().database().name();
-    edits.editable = new Editable(table, naming, naming);
+    edits.enable(s, this, new Editable(table, naming, naming));
     edits.keyName = Changes.keyed(columns) ? Keys.PRIMARY_KEY : ResultEdits.UNIQUE_KEY;
-    edits.changes = ResultEdits.gridChanges(s, this);
   }
 
   private void clearEdits() {
@@ -3157,11 +3156,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   @Override
   public List<Object> rowAt(int row) {
     return rowValues(row);
-  }
-
-  @Override
-  public List<Object> tableRow(int rowIndex) {
-    return rowValues(rowIndex);
   }
 
   @Override

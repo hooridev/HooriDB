@@ -43,8 +43,6 @@ import dev.hoori.db.core.sql.EditableQuery;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -133,18 +131,7 @@ final class ResultEdits {
      * for table columns absent from the grid, as core's {@link Changes} expects.
      */
     default List<Object> tableRow(int position) {
-      var editable = edits().editable;
-      var resultRow = rowAt(position);
-      var padded = new Object[editable.columns().size()];
-      Arrays.fill(padded, Missing.FIELD);
-      var fields = fields();
-      for (int f = 0; f < fields.size(); f++) {
-        var col = editable.edited().get(f);
-        if (col != null) {
-          padded[editable.columns().indexOf(col)] = resultRow.get(f);
-        }
-      }
-      return Collections.unmodifiableList(Arrays.asList(padded));
+      return edits().editable.tableRow(rowAt(position));
     }
 
     /** Called before staging an edit or delete on base {@code position}, to keep its original row. */
@@ -206,7 +193,7 @@ final class ResultEdits {
     void settledFromEdit(State s);
   }
 
-  Editable editable; // null while checking or when not editable
+  EditColumns editable; // null while checking or when not editable
   // What the key of the editable's columns is, as the user is told, where they have one.
   String keyName = Keys.PRIMARY_KEY;
   String readOnlyReason; // why the whole grid is read-only; null for MongoDB or editable grids
@@ -449,9 +436,7 @@ final class ResultEdits {
           if (found.isEmpty()) {
             o.edits.readOnlyReason = NOT_EDITABLE_RESULT;
           } else {
-            o.edits.editable = found.get();
-            o.edits.readOnlyReason = null;
-            o.edits.changes = gridChanges(s, o);
+            o.edits.enable(s, o, found.get());
           }
         },
         error -> {
@@ -478,8 +463,14 @@ final class ResultEdits {
         && s.catalog.connected(host.connectionId());
   }
 
+  void enable(State s, Target target, Editable metadata) {
+    editable = new EditColumns(metadata);
+    readOnlyReason = null;
+    changes = gridChanges(s, target);
+  }
+
   /** GridChanges keyed by row position in the grid, never by primary key. */
-  static GridChanges gridChanges(State s, Target t) {
+  private static GridChanges gridChanges(State s, Target t) {
     return new GridChanges(new GridChanges.Rows() {
       @Override
       public int count() {
@@ -567,7 +558,7 @@ final class ResultEdits {
         || col >= fields.size()) {
       return false;
     }
-    var column = edits.editable.edited().get(col);
+    var column = edits.editable.column(col);
     if (column == null || fields.get(col).kind() == Kind.BINARY) {
       return false;
     }
@@ -589,7 +580,7 @@ final class ResultEdits {
     if (values == null || !wholeForEdit(values.get(col))) {
       return false;
     }
-    return Changes.names(edits.editable.columns(), t.tableRow(pos));
+    return edits.editable.key.names(t.tableRow(pos));
   }
 
   /** Whether the original value is whole and not shortened by display preview. */
@@ -626,7 +617,7 @@ final class ResultEdits {
       return "Row read-only: marked for deletion";
     }
     var field = fields.get(col);
-    var column = edits.editable.edited().get(col);
+    var column = edits.editable.column(col);
     if (column == null) {
       var origin = field.origin();
       if (origin == null) {
@@ -663,7 +654,7 @@ final class ResultEdits {
     if (value instanceof String str && Cells.shortened(str)) {
       return "Cell read-only: long value shown in part";
     }
-    if (!Changes.names(edits.editable.columns(), t.tableRow(pos))) {
+    if (!edits.editable.key.names(t.tableRow(pos))) {
       return "Row read-only: " + unnamed(edits);
     }
     return null;
@@ -676,7 +667,7 @@ final class ResultEdits {
     }
     var edits = t.edits();
     var field = t.fields().get(col);
-    var column = edits.editable.edited().get(col);
+    var column = edits.editable.column(col);
     long key = edits.changes.key(gridRow);
     boolean isNew = key < 0;
     var original = isNew ? null : t.rowAt((int) key).get(col);
@@ -771,7 +762,7 @@ final class ResultEdits {
         continue;
       }
       var field = fields.get(cell.column());
-      var column = edits.editable.edited().get(cell.column());
+      var column = edits.editable.column(cell.column());
       long key = edits.changes.key(cell.row());
       boolean isNew = key < 0;
       var original = isNew ? null : t.rowAt((int) key).get(cell.column());
@@ -838,7 +829,7 @@ final class ResultEdits {
         long key = changes.key(r);
         if (key >= 0) {
           int pos = (int) key;
-          if (!Changes.names(edits.editable.columns(), t.tableRow(pos))) {
+          if (!edits.editable.key.names(t.tableRow(pos))) {
             edits.pasteRefused = UNKEYED_DELETE + unnamed(edits);
             return;
           }
@@ -981,12 +972,12 @@ final class ResultEdits {
   /** Builds core's {@link Changes} and its {@link Changes.Statement} previews from staged edits. */
   private static Preview buildPreview(State s, Target t, Provider provider) {
     var edits = t.edits();
-    var editable = edits.editable;
+    var editable = edits.editable.metadata;
     var fields = t.fields();
     var list = new ArrayList<Change>();
     var rowsByKey = new HashMap<List<Object>, List<Integer>>();
     var applied = new LinkedHashMap<Integer, Map<Integer, Object>>();
-    var keyCols = Changes.keyColumns(editable.columns());
+    var keyCols = edits.editable.key.positions();
     boolean structural = false;
     for (var gc : edits.changes.changes()) {
       switch (gc.kind()) {
@@ -1007,7 +998,7 @@ final class ResultEdits {
           for (var entry : gc.values().entrySet()) {
             int resultCol = entry.getKey();
             var col = editable.edited().get(resultCol);
-            int tableCol = editable.columns().indexOf(col);
+            int tableCol = edits.editable.tableIndex(resultCol);
             var original = origRow.get(resultCol);
             var parsed =
                 Cells.parse(fields.get(resultCol), col, entry.getValue(), original, s.zone);
@@ -1051,7 +1042,7 @@ final class ResultEdits {
           for (var entry : gc.values().entrySet()) {
             int resultCol = entry.getKey();
             var col = editable.edited().get(resultCol);
-            int tableCol = editable.columns().indexOf(col);
+            int tableCol = edits.editable.tableIndex(resultCol);
             var parsed = Cells.parse(fields.get(resultCol), col, entry.getValue(), null, s.zone);
             if (!parsed.valid()) {
               edits.changes.error(gc, resultCol, parsed.error());
@@ -1083,7 +1074,7 @@ final class ResultEdits {
   // Why a row's values cannot name it: its key's are cut short or NULL, or without a key one is
   // cut short.
   private static String unnamed(ResultEdits edits) {
-    return Changes.keyed(edits.editable.columns())
+    return edits.editable.key.keyed()
         ? edits.keyName + " value is cut short or NULL"
         : "a value is cut short";
   }
@@ -1500,7 +1491,7 @@ final class ResultEdits {
     var field = target.fields().get(at);
     var edits = target.edits();
     var changes = edits.changes;
-    var column = edits.editable.edited().get(at);
+    var column = edits.editable.column(at);
     col = col.cell(changes.cell(at));
     if (markKey && column != null && column.keyPosition() > 0) {
       col = col.icon(Symbol.KEY, Icon.Variant.WARNING);
