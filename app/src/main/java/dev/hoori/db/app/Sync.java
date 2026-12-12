@@ -13,6 +13,7 @@ import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sync.Batches;
 import dev.hoori.db.core.sync.Choice;
+import dev.hoori.db.core.sync.CompareException;
 import dev.hoori.db.core.sync.Cursor;
 import dev.hoori.db.core.sync.Difference;
 import dev.hoori.db.core.sync.Merge;
@@ -152,7 +153,8 @@ final class Sync {
   }
 
   /** How the two tables are compared, from their columns and indexes as each lane reads them. */
-  static Pairing.Found pair(Sides sides) throws Exception {
+  static Pairing.Found pair(Sides sides)
+      throws ConnectionException, CatalogException, QueryException, InterruptedException {
     var source = sides.source();
     var target = sides.target();
     var sourceColumns = source.lane().call(link -> link.columns(source.table()));
@@ -172,7 +174,8 @@ final class Sync {
 
   /** Pairs the tables anew, and compares their rows where they pair. */
   static Comparison compare(Sides sides, Provider provider, Work.Progress<Progress> progress)
-      throws Exception {
+      throws ConnectionException, CatalogException, QueryException, InterruptedException,
+          CompareException {
     return compare(sides, provider, 0, progress);
   }
 
@@ -182,7 +185,8 @@ final class Sync {
    */
   static Comparison compare(
       Sides sides, Provider provider, long from, Work.Progress<Progress> progress)
-      throws Exception {
+      throws ConnectionException, CatalogException, QueryException, InterruptedException,
+          CompareException {
     return switch (pair(sides)) {
       case Pairing.Paired(var pairing) -> compare(sides, pairing, provider, from, progress);
       case Pairing.Unpaired why -> new NotPaired(why);
@@ -195,7 +199,8 @@ final class Sync {
    */
   static Compared compare(
       Sides sides, Pairing pairing, Provider provider, Work.Progress<Progress> progress)
-      throws Exception {
+      throws ConnectionException, CatalogException, QueryException, InterruptedException,
+          CompareException {
     return compare(sides, pairing, provider, 0, progress);
   }
 
@@ -206,7 +211,8 @@ final class Sync {
    */
   static Compared compare(
       Sides sides, Pairing pairing, Provider provider, long from, Work.Progress<Progress> progress)
-      throws Exception {
+      throws ConnectionException, CatalogException, QueryException, InterruptedException,
+          CompareException {
     try (var reading = Reading.open(sides, pairing)) {
       var merge = reading.merge();
       var paired = merge.pairing();
@@ -264,7 +270,7 @@ final class Sync {
       if (!commit.begin()) {
         throw new InterruptedException("Given up before the commit");
       }
-      writer.call(_ -> {
+      writer.finish(_ -> {
         writing.commit();
         return null;
       });
@@ -418,7 +424,9 @@ final class Sync {
     // A side's run of the read.
     private record Run(Side side, Servers.Run run) {}
 
-    static Reading open(Sides sides, Pairing pairing) throws Exception {
+    static Reading open(Sides sides, Pairing pairing)
+        throws ConnectionException, CatalogException, QueryException, InterruptedException,
+            CompareException {
       var where = sides.where();
       var source = scan(sides.source(), pairing.sourceColumns(), pairing.sourceKey(), where);
       Run target = null;
@@ -436,7 +444,7 @@ final class Sync {
     }
 
     private static Run scan(Side side, List<Column> columns, List<Integer> key, String where)
-        throws Exception {
+        throws ConnectionException, CatalogException, QueryException, InterruptedException {
       return new Run(side, side.lane().call(link -> link.scan(side.table(), columns, key, where)));
     }
 

@@ -405,21 +405,27 @@ final class Lane {
   // must return its actual outcome before the caller can act on the interrupt.
   private static <T> T await(Future<T> call, boolean cancellable)
       throws ExecutionException, InterruptedException {
+    try {
+      return cancellable ? call.get() : awaitOutcome(call);
+    } catch (InterruptedException e) {
+      call.cancel(true);
+      Thread.currentThread().interrupt();
+      throw e;
+    } catch (CancellationException _) {
+      throw new InterruptedException("The lane was closed");
+    }
+  }
+
+  private static <T> T awaitOutcome(Future<T> call) throws ExecutionException {
     boolean interrupted = false;
     try {
       while (true) {
         try {
           return call.get();
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
           interrupted = true;
-          if (cancellable) {
-            call.cancel(true);
-            throw e;
-          }
         }
       }
-    } catch (CancellationException _) {
-      throw new InterruptedException("The lane was closed");
     } finally {
       if (interrupted) {
         Thread.currentThread().interrupt();
