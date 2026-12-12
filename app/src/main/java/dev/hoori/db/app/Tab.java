@@ -10,7 +10,7 @@ import java.util.UUID;
  * a database or schema, a copy of tables, the TypeScript types of tables, an ER diagram, or MCP
  * agents.
  */
-sealed interface Tab
+sealed interface Tab extends ConnectionTarget
     permits TableTab,
         ConsoleTab,
         MonitorTab,
@@ -20,6 +20,11 @@ sealed interface Tab
         TransferTab,
         BrowsingTab,
         AgentsTab {
+
+  /** A group can have no active tab, and some tabs have no single connection. */
+  static UUID connectionOf(Tab tab) {
+    return tab == null ? null : tab.connectionId();
+  }
 
   /** A tab can report a modal dialog before its window is ready to build it. */
   @FunctionalInterface

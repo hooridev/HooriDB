@@ -43,16 +43,8 @@ final class Guard {
    * an act discards or ends it, as a routine's or a view's edits not saved, or the run of a file in
    * one transaction, which asks in the main window.
    */
-  sealed interface Guarded
+  sealed interface Guarded extends ConnectionTarget
       permits ConsoleTab, TableTab, RoutineTab, ViewTab, FileRunDialog, TransferTab, Agents {
-
-    /** The connection this tab belongs to, for {@link Pending.Locked}. */
-    UUID connectionId();
-
-    /** Whether the tab works on the connection, as the one it belongs to or another. */
-    default boolean on(UUID id) {
-      return id.equals(connectionId());
-    }
 
     /** Whether something within {@code scope} is at stake on this tab. */
     boolean atStake(Scope scope);

@@ -630,6 +630,11 @@ final class MonitorTab implements Tab {
   }
 
   @Override
+  public UUID connectionId() {
+    return id;
+  }
+
+  @Override
   public void close() {
     closed = true;
     closeSession(state);

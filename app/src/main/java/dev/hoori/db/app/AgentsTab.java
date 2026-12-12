@@ -33,6 +33,7 @@ import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * The full-width Agents tab in the main tab area: shows the MCP server's state, waiting approval
@@ -137,6 +138,11 @@ final class AgentsTab implements Tab {
   String tabTitle(State s) {
     int count = s.agents.waitingRequests().size();
     return count == 0 ? Agents.TITLE : Agents.TITLE + " (" + count + ")";
+  }
+
+  @Override
+  public UUID connectionId() {
+    return null;
   }
 
   @Override

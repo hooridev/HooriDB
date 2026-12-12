@@ -30,8 +30,13 @@ abstract sealed class BrowsingTab implements Tab
   }
 
   @Override
-  public final UUID managedConnection() {
+  public final UUID connectionId() {
     return id;
+  }
+
+  @Override
+  public final UUID managedConnection() {
+    return connectionId();
   }
 
   final boolean busy() {

@@ -633,6 +633,19 @@ final class State {
     return null;
   }
 
+  /** A snapshot in window and tab order. Callbacks can close tabs or change their target. */
+  private <T> List<T> tabsOf(Class<T> type, UUID id) {
+    var matches = new ArrayList<T>();
+    for (var group : tabs.groups()) {
+      for (var tab : group.tabs()) {
+        if (type.isInstance(tab) && (id == null || tab.on(id))) {
+          matches.add(type.cast(tab));
+        }
+      }
+    }
+    return matches;
+  }
+
   private void forEachTab(Consumer<Tab> action) {
     for (var group : tabs.groups()) {
       for (var tab : List.copyOf(group.tabs())) {
@@ -1347,15 +1360,7 @@ final class State {
 
   /** The table tabs of every window, of the connection or of all where it is null. */
   List<TableTab> tables(UUID id) {
-    var all = new ArrayList<TableTab>();
-    for (var group : tabs.groups()) {
-      for (var tab : group.tabs()) {
-        if (tab instanceof TableTab x && (id == null || x.id.equals(id))) {
-          all.add(x);
-        }
-      }
-    }
-    return all;
+    return tabsOf(TableTab.class, id);
   }
 
   /**
@@ -1460,27 +1465,12 @@ final class State {
         && !(selected instanceof Node.Diagram)) {
       return selected.id();
     }
-    return connectionOf(group.activeTab());
-  }
-
-  /** The connection a tab shows or runs on, null for none. */
-  static UUID connectionOf(Tab tab) {
-    return switch (tab) {
-      case null -> null;
-      case TableTab x -> x.id;
-      case ConsoleTab x -> x.id;
-      case MonitorTab x -> x.id;
-      case ViewTab x -> x.id;
-      case TransferTab x -> x.id();
-      case SyncTab x -> x.id;
-      case RoutineTab x -> x.id;
-      default -> tab.managedConnection();
-    };
+    return Tab.connectionOf(group.activeTab());
   }
 
   /** The "+" of a bar of tabs and Control+T: a console on the connection of its tab in front. */
   private void addConsole(TabGroups.Group<Tab> group) {
-    var id = connectionOf(group.activeTab());
+    var id = Tab.connectionOf(group.activeTab());
     openConsole(id != null ? id : consoleFor(group), group);
   }
 
@@ -1767,15 +1757,7 @@ final class State {
 
   /** The tabs of views of every window, of the connection or of all where it is null. */
   List<ViewTab> views(UUID id) {
-    var all = new ArrayList<ViewTab>();
-    for (var group : tabs.groups()) {
-      for (var tab : group.tabs()) {
-        if (tab instanceof ViewTab x && (id == null || x.id.equals(id))) {
-          all.add(x);
-        }
-      }
-    }
-    return all;
+    return tabsOf(ViewTab.class, id);
   }
 
   /** A view tab's title: the view's name, with its schema or database where another has it. */
@@ -1837,20 +1819,12 @@ final class State {
 
   /** The tabs that copy tables, in every window, from or into the connection, or all for null. */
   List<TransferTab> transfers(UUID id) {
-    var all = new ArrayList<TransferTab>();
-    for (var group : tabs.groups()) {
-      for (var tab : group.tabs()) {
-        if (tab instanceof TransferTab x && (id == null || x.on(id))) {
-          all.add(x);
-        }
-      }
-    }
-    return all;
+    return tabsOf(TransferTab.class, id);
   }
 
   /** A copy of tables' title: its source connection's name. */
   String title(TransferTab tab) {
-    var profile = profile(tab.id());
+    var profile = profile(tab.connectionId());
     return (profile == null ? "" : name(profile) + ": ") + "Copy tables";
   }
 
@@ -1880,15 +1854,7 @@ final class State {
 
   /** The comparisons of every window that use the connection, or all where it is null. */
   List<SyncTab> syncs(UUID id) {
-    var all = new ArrayList<SyncTab>();
-    for (var group : tabs.groups()) {
-      for (var tab : group.tabs()) {
-        if (tab instanceof SyncTab x && (id == null || x.uses(id))) {
-          all.add(x);
-        }
-      }
-    }
-    return all;
+    return tabsOf(SyncTab.class, id);
   }
 
   /**
@@ -1985,15 +1951,7 @@ final class State {
 
   /** The routine tabs of every window, of the connection or of all where it is null. */
   List<RoutineTab> routines(UUID id) {
-    var all = new ArrayList<RoutineTab>();
-    for (var group : tabs.groups()) {
-      for (var tab : group.tabs()) {
-        if (tab instanceof RoutineTab x && (id == null || x.id.equals(id))) {
-          all.add(x);
-        }
-      }
-    }
-    return all;
+    return tabsOf(RoutineTab.class, id);
   }
 
   /**
@@ -2088,15 +2046,7 @@ final class State {
 
   /** The searches of every window, of the connection or of all where it is null. */
   List<FindTab> finds(UUID id) {
-    var all = new ArrayList<FindTab>();
-    for (var group : tabs.groups()) {
-      for (var tab : group.tabs()) {
-        if (tab instanceof FindTab x && (id == null || x.id.equals(id))) {
-          all.add(x);
-        }
-      }
-    }
-    return all;
+    return tabsOf(FindTab.class, id);
   }
 
   /** A schema or database of a connection to search. */
@@ -2251,15 +2201,7 @@ final class State {
 
   /** The server monitors of every window, of the connection or of all where it is null. */
   List<MonitorTab> monitors(UUID id) {
-    var all = new ArrayList<MonitorTab>();
-    for (var group : tabs.groups()) {
-      for (var tab : group.tabs()) {
-        if (tab instanceof MonitorTab x && (id == null || x.id.equals(id))) {
-          all.add(x);
-        }
-      }
-    }
-    return all;
+    return tabsOf(MonitorTab.class, id);
   }
 
   /** Whether the tabs are of the main window, whose tree's selection its menus act on. */
@@ -2336,16 +2278,9 @@ final class State {
    * with edits not saved, copies of tables that run, and a file that runs in one transaction.
    */
   List<Guard.Guarded> guarded(UUID id) {
-    var all = new ArrayList<Guard.Guarded>();
-    for (var group : tabs.groups()) {
-      for (var tab : group.tabs()) {
-        if (tab instanceof Guard.Guarded g && (id == null || g.on(id))) {
-          all.add(g);
-        }
-      }
-    }
+    var all = tabsOf(Guard.Guarded.class, id);
     var run = dialogs.fileRun;
-    if (run != null && (id == null || id.equals(run.connectionId()))) {
+    if (run != null && (id == null || run.on(id))) {
       all.add(run);
     }
     if (id == null || agents.on(id)) {
@@ -2356,15 +2291,7 @@ final class State {
 
   /** The consoles of every window, of the connection or of all where it is null. */
   List<ConsoleTab> consoles(UUID id) {
-    var all = new ArrayList<ConsoleTab>();
-    for (var group : tabs.groups()) {
-      for (var tab : group.tabs()) {
-        if (tab instanceof ConsoleTab x && (id == null || id.equals(x.id))) {
-          all.add(x);
-        }
-      }
-    }
-    return all;
+    return tabsOf(ConsoleTab.class, id);
   }
 
   // The database the server opens where none is given.

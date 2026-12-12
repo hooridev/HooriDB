@@ -185,11 +185,6 @@ final class TransferTab implements Tab, Guard.Guarded {
     }
   }
 
-  /** The connection the tab was opened on, which colors it. */
-  UUID id() {
-    return source.id;
-  }
-
   /** Whether a copy runs, or the reads before it. */
   boolean busy() {
     return running != null || source.reading != null || target.reading != null;
@@ -714,6 +709,7 @@ final class TransferTab implements Tab, Guard.Guarded {
 
   // The question
 
+  /** The connection the tab was opened on, which colors it. */
   @Override
   public UUID connectionId() {
     return source.id;

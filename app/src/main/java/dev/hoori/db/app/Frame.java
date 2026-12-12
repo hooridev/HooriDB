@@ -305,9 +305,9 @@ final class Frame {
       case TransferTab x ->
         new Tabs.Tab(s.title(x))
             .icon(Symbol.COPY)
-            .hue(ConnectionColors.hue(s.color(x.id())))
+            .hue(ConnectionColors.hue(s.color(x.connectionId())))
             .busy(x.busy())
-            .tooltip(tip(s, x.id(), x.source.database, x.source.schema));
+            .tooltip(tip(s, x.connectionId(), x.source.database, x.source.schema));
       case SyncTab x ->
         new Tabs.Tab(s.title(x))
             .icon(Symbol.ARROW_SYNC)
@@ -636,25 +636,6 @@ final class Frame {
         .overlay(modal ? null : palette(s, group, menus));
   }
 
-  /** The connection of a tab, null for none, as a workspace query's before its first run. */
-  private static UUID connection(Tab tab) {
-    return switch (tab) {
-      case null -> null;
-      case TableTab x -> x.id;
-      case ConsoleTab x -> x.id;
-      case MonitorTab x -> x.id;
-      case ViewTab x -> x.id;
-      case TransferTab x -> x.id();
-      case SyncTab x -> x.id;
-      case RoutineTab x -> x.id;
-      case FindTab x -> x.id;
-      case TypesTab x -> x.id;
-      case DiagramTab x -> x.id;
-      case NullabilityTab x -> x.id;
-      case AgentsTab _ -> null;
-    };
-  }
-
   /** The database of the window's console in front, to switch to; none for another tab. */
   private static List<El> database(State s, TabGroups.Group<Tab> group) {
     return group.activeTab() instanceof ConsoleTab console
@@ -696,7 +677,7 @@ final class Frame {
   /** The active connection and database between the main menu and the tabs. */
   private static void addSwitcher(
       State s, TabGroups.Group<Tab> group, boolean modal, List<El> start) {
-    var id = connection(group.activeTab());
+    var id = Tab.connectionOf(group.activeTab());
     var profile = id == null ? null : s.profile(id);
     if (profile == null) {
       s.connectionMenu.close();
@@ -1524,7 +1505,7 @@ final class Frame {
     if (tab instanceof ViewTab view && view.view != null) {
       return new Node.OfTable(view.id, view.view);
     }
-    var id = State.connectionOf(tab);
+    var id = Tab.connectionOf(tab);
     return id == null ? null : new Node.Connection(id);
   }
 
