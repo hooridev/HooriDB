@@ -31,6 +31,9 @@ final class FakeDriver {
 
         public class FakeDriver implements Driver {
           public Connection connect(String url, Properties info) {
+            if (Thread.currentThread().getContextClassLoader() != getClass().getClassLoader()) {
+              throw new AssertionError("Wrong driver context");
+            }
             if (!acceptsURL(url)) {
               return null;
             }

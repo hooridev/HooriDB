@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -367,12 +368,15 @@ public class DriverStoreTest {
     store.download(DRIVER, "2.0.0", DriverStore.Progress.NONE);
     try (var one = store.load(DRIVER, "1.0.0");
         var two = store.load(DRIVER, "2.0.0")) {
+      var before = Thread.currentThread().getContextClassLoader();
       assertEquals("1", one.connect("jdbc:fake:a", new Properties()).getCatalog());
       assertEquals("2", two.connect("jdbc:fake:b", new Properties()).getCatalog());
+      assertSame(before, Thread.currentThread().getContextClassLoader());
       assertNotSame(one.driver().getClass(), two.driver().getClass());
       assertThrows(
           java.sql.SQLException.class, () -> one.connect("jdbc:other:a", new Properties()));
 
+      assertSame(before, Thread.currentThread().getContextClassLoader());
       var loader = one.driver().getClass().getClassLoader();
       assertThrows(
           ClassNotFoundException.class,
