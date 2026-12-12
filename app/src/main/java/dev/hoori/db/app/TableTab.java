@@ -959,7 +959,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    * Applies header filters by writing them into WHERE or Filter, joined with AND to any
    * hand-written text, while keeping the applied order.
    */
-  void filter(State s, List<DataGrid.Filter> nextList) {
+  void applyHeaderFilters(State s, List<DataGrid.Filter> nextList) {
     var profile = s.profile(id);
     if (!canApply(s) || profile == null || columns == null) {
       return;
@@ -2066,7 +2066,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     options
         .filterable(
             c -> c >= 0 && c < columns.size() && filterable(columns.get(c).name(), ofDocuments))
-        .filters(activeFilters(ofDocuments), canApply(s) ? next -> filter(s, next) : null);
+        .filters(
+            activeFilters(ofDocuments), canApply(s) ? next -> applyHeaderFilters(s, next) : null);
   }
 
   /** Base table rows in the grid (excluding staged new rows), which counts them in an int. */

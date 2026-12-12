@@ -164,8 +164,9 @@ final class TableView {
     var cols = tab.columns.stream()
         .map(c -> new DataGrid.Column(c.name(), 0, DataGrid.DataType.TEXT, _ -> ""))
         .toList();
-    content.child(Card.filters(DataGrid.filterBar(cols, active, next -> tab.filter(s, next)))
-        .shrink(0));
+    content.child(
+        Card.filters(DataGrid.filterBar(cols, active, next -> tab.applyHeaderFilters(s, next)))
+            .shrink(0));
   }
 
   private boolean canHideFilters() {
