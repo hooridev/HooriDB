@@ -70,7 +70,7 @@ public final class UiStateStore {
     if (log != null && log.isObject()) {
       logOpen = bool(log, OPEN);
       logHeight = size(log, HEIGHT);
-      logDetail = detail(log, DETAIL);
+      logDetail = readDetail(log, DETAIL);
     }
     return new UiState(window, sidebar, logOpen, logHeight, logDetail, readGrids(root.path(GRIDS)));
   }
@@ -133,7 +133,7 @@ public final class UiStateStore {
     return UiState.validSize(value) ? value : null;
   }
 
-  private static Float detail(JsonNode object, String field) {
+  private static Float readDetail(JsonNode object, String field) {
     var node = object.get(field);
     if (node == null || !node.isNumber()) {
       return null;

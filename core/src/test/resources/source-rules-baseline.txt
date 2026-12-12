@@ -7,18 +7,6 @@ S1192 core/src/main/java/dev/hoori/db/core/types/CollectionSample.java " documen
 S135 core/src/main/java/dev/hoori/db/core/routine/Routines.java#Routines.apply
 S135 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPassword
 S1845 core/src/main/java/dev/hoori/db/core/catalog/Table.java#Table.Kind view/VIEW
-S1845 core/src/main/java/dev/hoori/db/core/connection/HistoryStore.java#HistoryStore outcome/OUTCOME
-S1845 core/src/main/java/dev/hoori/db/core/connection/UiStateStore.java#UiStateStore detail/DETAIL
-S1845 core/src/main/java/dev/hoori/db/core/connection/UpdateStore.java#UpdateStore attempt/ATTEMPT
-S1845 core/src/main/java/dev/hoori/db/core/connection/UpdateStore.java#UpdateStore changes/CHANGES
-S1845 core/src/main/java/dev/hoori/db/core/connection/UpdateStore.java#UpdateStore channel/CHANNEL
-S1845 core/src/main/java/dev/hoori/db/core/connection/UpdateStore.java#UpdateStore version/VERSION
-S1845 core/src/main/java/dev/hoori/db/core/connection/WorkspaceStore.java#WorkspaceStore color/COLOR
-S1845 core/src/main/java/dev/hoori/db/core/connection/WorkspaceStore.java#WorkspaceStore depth/DEPTH
-S1845 core/src/main/java/dev/hoori/db/core/connection/WorkspaceStore.java#WorkspaceStore diagram/DIAGRAM
-S1845 core/src/main/java/dev/hoori/db/core/connection/WorkspaceStore.java#WorkspaceStore entries/ENTRIES
-S1845 core/src/main/java/dev/hoori/db/core/connection/WorkspaceStore.java#WorkspaceStore id/ID
-S1845 core/src/main/java/dev/hoori/db/core/connection/WorkspaceStore.java#WorkspaceStore pins/PINS
 S1845 core/src/main/java/dev/hoori/db/core/definition/ViewDialect.java#ViewDialect bare/BARE
 S1845 core/src/main/java/dev/hoori/db/core/dialect/ErrorDialect.java#ErrorDialect.Condition.States any/ANY
 S1845 core/src/main/java/dev/hoori/db/core/dialect/MariaDb.java#MariaDb.Connect tls/TLS

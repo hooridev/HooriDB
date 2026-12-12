@@ -90,13 +90,14 @@ public final class HistoryStore {
           json.text(node, where, "statement"),
           json.time(node, where, "started"),
           Duration.ofMillis(json.count(node, where, "took")),
-          outcome(node, where)));
+          readOutcome(node, where)));
     }
     return entries;
   }
 
   // The names in the file, spelled out so that renaming a record cannot change it.
-  private Outcome outcome(JsonNode node, String where) throws WorkspaceStore.UnreadableException {
+  private Outcome readOutcome(JsonNode node, String where)
+      throws WorkspaceStore.UnreadableException {
     return switch (json.text(node, where, OUTCOME)) {
       case "rows" -> new Outcome.Rows();
       case "changed" -> new Outcome.Changed(json.count(node, where, "count"));

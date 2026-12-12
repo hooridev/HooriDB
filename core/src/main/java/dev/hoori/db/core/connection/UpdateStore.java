@@ -62,13 +62,13 @@ public final class UpdateStore {
 
   private StoredUpdates parse(byte[] bytes) throws WorkspaceStore.UnreadableException {
     var root = json.root(bytes, VERSION);
-    var channel = root.has(CHANNEL) ? channel(root) : null;
-    var skipped = root.has(SKIPPED) ? version(root, THE_FILE, SKIPPED) : null;
-    var attempt = root.has(ATTEMPT) ? attempt(root.get(ATTEMPT)) : null;
+    var channel = root.has(CHANNEL) ? readChannel(root) : null;
+    var skipped = root.has(SKIPPED) ? readVersion(root, THE_FILE, SKIPPED) : null;
+    var attempt = root.has(ATTEMPT) ? readAttempt(root.get(ATTEMPT)) : null;
     return new StoredUpdates(channel, skipped, attempt);
   }
 
-  private Channel channel(JsonNode root) throws WorkspaceStore.UnreadableException {
+  private Channel readChannel(JsonNode root) throws WorkspaceStore.UnreadableException {
     return switch (json.text(root, THE_FILE, CHANNEL)) {
       case "stable" -> Channel.STABLE;
       case "nightly" -> Channel.NIGHTLY;
@@ -76,7 +76,8 @@ public final class UpdateStore {
     };
   }
 
-  private StoredUpdates.Attempt attempt(JsonNode node) throws WorkspaceStore.UnreadableException {
+  private StoredUpdates.Attempt readAttempt(JsonNode node)
+      throws WorkspaceStore.UnreadableException {
     if (!node.isObject()) {
       throw json.unreadable("its \"attempt\" is not a JSON object");
     }
@@ -87,14 +88,14 @@ public final class UpdateStore {
       throw json.unreadable("in the attempt, \"file\" is not a path");
     }
     return new StoredUpdates.Attempt(
-        version(node, THE_ATTEMPT, "version"),
+        readVersion(node, THE_ATTEMPT, "version"),
         path,
         json.text(node, THE_ATTEMPT, "sha256"),
         node.has(PUBLISHED) ? json.time(node, THE_ATTEMPT, PUBLISHED) : null,
-        node.has(CHANGES) ? changes(json.object(node, THE_ATTEMPT, CHANGES)) : null);
+        node.has(CHANGES) ? readChanges(json.object(node, THE_ATTEMPT, CHANGES)) : null);
   }
 
-  private Changes changes(JsonNode node) throws WorkspaceStore.UnreadableException {
+  private Changes readChanges(JsonNode node) throws WorkspaceStore.UnreadableException {
     var highlights = new ArrayList<String>();
     for (var highlight : json.array(node, THE_CHANGES, HIGHLIGHTS)) {
       if (!highlight.isString()) {
@@ -108,7 +109,7 @@ public final class UpdateStore {
         json.integer(node, THE_CHANGES, CONTRIBUTORS));
   }
 
-  private Version version(JsonNode node, String where, String field)
+  private Version readVersion(JsonNode node, String where, String field)
       throws WorkspaceStore.UnreadableException {
     try {
       return Version.parse(json.text(node, where, field));

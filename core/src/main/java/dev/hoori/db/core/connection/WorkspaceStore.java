@@ -142,12 +142,13 @@ public final class WorkspaceStore {
     var root = json.root(bytes, 1, VERSION);
     // Fields this version does not know are ignored: a later HooriDB may add one without raising
     // the version, as long as an older one can do without it. The older one drops it on a save.
-    return new Workspace(entries(json.objects(root, ENTRIES, "entry"), "entry ", new HashSet<>()));
+    return new Workspace(
+        readEntries(json.objects(root, ENTRIES, "entry"), "entry ", new HashSet<>()));
   }
 
   // The entries of a level, numbered in messages after the prefix, as "entry 2.1" for the first in
   // the second; a value of the file goes into a message only where it was understood.
-  private List<Workspace.Entry> entries(JsonNode list, String prefix, Set<UUID> ids)
+  private List<Workspace.Entry> readEntries(JsonNode list, String prefix, Set<UUID> ids)
       throws UnreadableException {
     var entries = new ArrayList<Workspace.Entry>();
     for (int i = 0; i < list.size(); i++) {
@@ -160,18 +161,18 @@ public final class WorkspaceStore {
           switch (json.text(node, where, KIND)) {
             case FOLDER ->
               new Workspace.Folder(
-                  id(json, node, where, ids),
+                  readId(json, node, where, ids),
                   json.text(node, where, NAME),
                   json.bool(node, where, "open"),
-                  entries(json.array(node, where, ENTRIES), where + ".", ids));
-            case CONNECTION -> profile(json, node, where, id(json, node, where, ids));
+                  readEntries(json.array(node, where, ENTRIES), where + ".", ids));
+            case CONNECTION -> profile(json, node, where, readId(json, node, where, ids));
             case QUERY ->
               new Workspace.Query(
-                  id(json, node, where, ids),
+                  readId(json, node, where, ids),
                   json.text(node, where, NAME),
                   json.text(node, where, "text"),
                   language(json, node, where));
-            case DIAGRAM -> diagram(json, node, where, id(json, node, where, ids));
+            case DIAGRAM -> readDiagram(json, node, where, readId(json, node, where, ids));
             default ->
               throw json.unreadable("in " + where
                   + ", \"kind\" is not \"folder\", \"connection\", \"query\" or \"diagram\"");
@@ -189,12 +190,13 @@ public final class WorkspaceStore {
     for (int i = 0; i < list.size(); i++) {
       var where = "profile " + (i + 1);
       var node = list.get(i);
-      profiles.add(profile(connectionsJson, node, where, id(connectionsJson, node, where, ids)));
+      profiles.add(
+          profile(connectionsJson, node, where, readId(connectionsJson, node, where, ids)));
     }
     return new Workspace(profiles);
   }
 
-  private static UUID id(JsonFile in, JsonNode node, String where, Set<UUID> ids)
+  private static UUID readId(JsonFile in, JsonNode node, String where, Set<UUID> ids)
       throws UnreadableException {
     var id = in.uuid(node, where, ID);
     if (!ids.add(id)) {
@@ -214,7 +216,7 @@ public final class WorkspaceStore {
         in.text(node, where, DATABASE),
         in.text(node, where, "user"),
         tls(in, node, where),
-        color(in, node, where),
+        readColor(in, node, where),
         driverVersion(in, node, where),
         optionalBool(in, node, where, READ_ONLY_FIELD),
         optionalBool(in, node, where, "srv"),
@@ -223,7 +225,7 @@ public final class WorkspaceStore {
         optionalBool(in, node, where, AGENTS_AUTO_APPROVE));
   }
 
-  private static Workspace.Diagram diagram(JsonFile in, JsonNode node, String where, UUID id)
+  private static Workspace.Diagram readDiagram(JsonFile in, JsonNode node, String where, UUID id)
       throws UnreadableException {
     return new Workspace.Diagram(
         id,
@@ -232,13 +234,14 @@ public final class WorkspaceStore {
         in.text(node, where, DATABASE),
         in.text(node, where, SCHEMA),
         in.text(node, where, TABLE),
-        depth(in, node, where),
-        pins(in, node, where),
+        readDepth(in, node, where),
+        readPins(in, node, where),
         diagramMode(in, node, where),
         diagramModes(in, node, where));
   }
 
-  private static int depth(JsonFile in, JsonNode node, String where) throws UnreadableException {
+  private static int readDepth(JsonFile in, JsonNode node, String where)
+      throws UnreadableException {
     int depth = in.integer(node, where, DEPTH);
     if (depth < Neighborhood.MIN_DEPTH || depth > Neighborhood.MAX_DEPTH) {
       throw in.unreadable("in " + where + ", \"depth\" is not between " + Neighborhood.MIN_DEPTH
@@ -247,8 +250,8 @@ public final class WorkspaceStore {
     return depth;
   }
 
-  private static Map<String, Workspace.Diagram.Pin> pins(JsonFile in, JsonNode node, String where)
-      throws UnreadableException {
+  private static Map<String, Workspace.Diagram.Pin> readPins(
+      JsonFile in, JsonNode node, String where) throws UnreadableException {
     if (node.get(PINS) == null) {
       return Map.of();
     }
@@ -460,7 +463,7 @@ public final class WorkspaceStore {
   }
 
   // Left out for none, as in a file written before there were colors.
-  private static Color color(JsonFile in, JsonNode profile, String where)
+  private static Color readColor(JsonFile in, JsonNode profile, String where)
       throws UnreadableException {
     if (profile.get(COLOR) == null) {
       return null;
