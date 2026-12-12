@@ -1,48 +1,46 @@
 ---
 title: Find in a database or schema
-description: Find tables, views, columns and routines by name or definition, and values in the data of a database's or schema's tables.
+description: Search object names, definitions and stored values. Open matching rows with the search filter already applied.
 ---
 
-**Find** searches a database or a schema: its objects by their names and definitions, or the values in its tables' data. It runs in a tab of its own, on a session of its own that only reads, so the Workspace tree and other tabs stay usable while it searches.
+Use **Find** to locate a table, see where a name occurs in a definition, or look up a value across tables. It uses its own read-only session. You can keep working in other tabs while it runs.
 
 <Shot
   name="find"
-  alt="A Find tab searching shop.public for customer, listing a table, two columns, a procedure found by name and a view found by its definition"
+  alt="The Find tab lists a table, two columns, a procedure and a view matching customer in shop.public"
 />
 
 ## Open Find
 
-The connection must be connected. Open Find in any of these ways:
+Connect first. Right-click a database or schema in Workspace and choose **Find…** to set the scope explicitly.
 
-- Right-click a database or a schema in Workspace and choose **Find…**.
-- Press `Ctrl+Shift+F`, choose **File > Find…**, or run **Find…** from the [command palette](/docs/features/command-palette). Find searches the database or schema that is known where you are:
-  - in Workspace, the selected database, schema, table, column or other node below a database, or the database a selected connection names;
-  - otherwise the tab in front: a table's, a console's current database (on PostgreSQL every schema of it), a view's, a routine's, Compare data's table, Copy tables' source, or the server monitor's connection and its database.
-- Where none of these knows a database, but a connection is connected, **Find…** asks in the command palette for the connection and then for one of its databases, or schemas, that Workspace has read. Type to narrow each list and press Enter.
-- Type text into the command palette: below the matching tables and queries, **Find "text" in database** searches the database or schema that **Find…** would search for that text right away. It is not offered after `@` or `>`.
+You can also press `Ctrl+Shift+F`, choose **File > Find…**, or run **Find…** from the [command palette](/docs/features/command-palette). HooriDB uses the selection in Workspace or the active tab to choose a database or schema. If it cannot determine one, pick a connected profile and a database or schema from the lists. Type to narrow each list.
 
-Find opens a tab for each database or schema, and goes to the one it has; a search from the command palette runs in that tab with the new text.
+Check the scope at the top of the tab. A PostgreSQL database search includes its user schemas. Reopening the same scope returns to its existing tab.
 
-Type what to find and press Enter or **Find**. Beside the field, choose how the text matches:
-
-- **Contains**: the text is anywhere in the name or value.
-- **Equals**: the name or value is the text, whole.
-- **Pattern**: the text is a regular expression, found anywhere.
-
-The **Match case** button makes the search tell upper from lower case.
+For a quick object search, type a term in the command palette and choose **Find “…” in** followed by the scope name.
 
 ## Find objects
 
-With **Objects** chosen, Find lists the tables, views and columns whose names match, and the views, functions, procedures and triggers whose names or definitions match. **Match** says whether the name matched, or shows the part of the definition that did.
+Select **Objects**, enter a search term and press Enter or **Find**. Choose **Contains** for part of a name, **Equals** for a whole name, or **Pattern** for a regular expression. Turn on **Match case** to distinguish uppercase and lowercase letters.
 
-Press Enter or double-click a result to open it: a table, a view or a column is selected in Workspace, and a definition opens in a console with the match selected.
+- SQL results include table, view and column names. Depending on the database and your permissions, you can also find view definitions, routines and triggers. A view can appear twice if both its name and its definition match.
+- MongoDB results include collection and view names and field paths found in a sample of up to 100 documents per collection or view. Rare fields can be missing.
+
+Double-click a result or press Enter to reveal it in Workspace or open its definition in a console. If the definition itself matched, HooriDB selects the matching text.
 
 ## Find values in the data
 
-With **Data** chosen, Find first lists the tables of the database or schema with their estimated rows and size, the tables checked and the views not; check or uncheck the ones to search, or use **All** and **None**. Each table is then searched in turn, in the columns that can hold the value: text columns for a text, numeric columns for a number. Check **Other types as text** to search the other columns, such as dates or JSON, as text too.
+1. Select **Data**. Review the list and the size estimates. Tables and collections start selected, views start unchecked. Use **All** or **None** to change the selection quickly.
+2. Enter the value, choose how to match it and press **Find**. HooriDB searches one table or collection at a time.
+3. Double-click a column or field in the results, or press Enter. Its tab opens with the matching filter applied.
 
-The results list each column with hits and how many rows hold the value, up to 1,000 a table. A progress bar shows which table is searched, and **Cancel** stops the search after what it found so far. Press Enter or double-click a result to open its table in a tab, filtered to the rows that hold the value.
+The counts cover the first **1,000 matching rows per table**. A `+` indicates that more rows matched in that table. One row can match several columns, so adding the column counts can count a row more than once. Opening a result runs the filter again against the current data.
 
-On MongoDB, Find searches the fields of each collection's documents.
+**Cancel** stops the search and keeps the results from completed tables. A table that disappeared or that you lack permission to read can appear as **Not searched**. See the [statement log](/docs/features/statement-log) under **Find** for the queries.
 
-The search's statements appear in the [statement log](/docs/features/statement-log) under the part **Find**.
+## How values match
+
+- For SQL, a search for `42` with **Contains** can find `A42` in text and the number `42` in a numeric column. Numeric comparison uses equality when the type can represent the value. To include types such as dates and JSON, select **Other types as text**.
+- For MongoDB, the sample determines which paths contain strings or numbers, including paths in nested documents and arrays. HooriDB searches the collection for those paths and types. Values of a type missing from the sample can be missed.
+- **Pattern** uses Java regular expressions for objects and the database's own expression syntax for data. SQLite offers **Contains** and **Equals** for data. A pattern does not trigger a numeric equality search.
