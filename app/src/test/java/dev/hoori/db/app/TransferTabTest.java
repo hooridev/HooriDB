@@ -310,6 +310,24 @@ class TransferTabTest {
   }
 
   @Test
+  void cancellingDuringCommitStillReportsTheRowsThatWereKept() throws Exception {
+    var app = opened(MARIA);
+    var commit = "copy commit " + HOST;
+    var gate = runningUntil(app, commit);
+    try {
+      c.run(app, "press role=button label=\"Cancel the copy\"\nframe\n");
+      assertTrue(app.state().transfers(null).getFirst().cancelling);
+    } finally {
+      gate.countDown();
+    }
+    c.run(app, SETTLE);
+    assertFalse(c.servers.interrupted.contains(commit));
+    assertEquals(5, c.servers.rowsOf(ITEMS).size());
+    var report = app.state().transfers(null).getFirst().report;
+    assertEquals(5, report.tables().getFirst().kept());
+  }
+
+  @Test
   void aReadOnlyTargetIsRefusedBeforeTheCopy() throws Exception {
     var app = opened(MARIA.withReadOnly(true));
     c.run(app, choose("Target database", "archive") + SETTLE + "snap read-only\n");
@@ -359,12 +377,12 @@ class TransferTabTest {
             .toList());
   }
 
-  /**
-   * Starts the copy of items into archive, which waits at its write, once it got there: the gate it
-   * waits at.
-   */
-  CountDownLatch running(App<State> app) throws Exception {
-    var gate = c.servers.hold("copy write " + ITEMS);
+  private CountDownLatch running(App<State> app) throws Exception {
+    return runningUntil(app, "copy write " + ITEMS);
+  }
+
+  private CountDownLatch runningUntil(App<State> app, String call) throws Exception {
+    var gate = c.servers.hold(call);
     c.run(
         app,
         choose("Target database", "archive")
@@ -373,7 +391,7 @@ class TransferTabTest {
             + COPY
             + "frame\nadvance 1\nframe\n");
     assertTrue(app.state().transfers(null).getFirst().running != null);
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains("copy write " + ITEMS));
+    CatalogTreeTest.eventually(() -> c.servers.calls.contains(call));
     return gate;
   }
 

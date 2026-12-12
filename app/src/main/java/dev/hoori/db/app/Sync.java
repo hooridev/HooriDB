@@ -1,8 +1,10 @@
 package dev.hoori.db.app;
 
 import com.rethinkj.ui.Work;
+import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Table;
+import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Changes;
 import dev.hoori.db.core.data.Field;
@@ -11,6 +13,7 @@ import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sync.Batches;
 import dev.hoori.db.core.sync.Choice;
+import dev.hoori.db.core.sync.CompareException;
 import dev.hoori.db.core.sync.Cursor;
 import dev.hoori.db.core.sync.Difference;
 import dev.hoori.db.core.sync.Merge;
@@ -150,14 +153,15 @@ final class Sync {
   }
 
   /** How the two tables are compared, from their columns and indexes as each lane reads them. */
-  static Pairing.Found pair(Sides sides) throws Exception {
+  static Pairing.Found pair(Sides sides)
+      throws ConnectionException, CatalogException, QueryException, InterruptedException {
     var source = sides.source();
     var target = sides.target();
-    var sourceColumns = Lane.await(source.lane().submit(link -> link.columns(source.table())));
-    var sourceIndexes = Lane.await(source.lane().submit(link -> link.indexes(source.table())));
-    var targetColumns = Lane.await(target.lane().submit(link -> link.columns(target.table())));
-    var targetIndexes = Lane.await(target.lane().submit(link -> link.indexes(target.table())));
-    var generated = Lane.await(target.lane().submit(link -> link.generated(target.table())));
+    var sourceColumns = source.lane().call(link -> link.columns(source.table()));
+    var sourceIndexes = source.lane().call(link -> link.indexes(source.table()));
+    var targetColumns = target.lane().call(link -> link.columns(target.table()));
+    var targetIndexes = target.lane().call(link -> link.indexes(target.table()));
+    var generated = target.lane().call(link -> link.generated(target.table()));
     return Pairing.of(
         source.table(),
         sourceColumns,
@@ -170,7 +174,8 @@ final class Sync {
 
   /** Pairs the tables anew, and compares their rows where they pair. */
   static Comparison compare(Sides sides, Provider provider, Work.Progress<Progress> progress)
-      throws Exception {
+      throws ConnectionException, CatalogException, QueryException, InterruptedException,
+          CompareException {
     return compare(sides, provider, 0, progress);
   }
 
@@ -180,7 +185,8 @@ final class Sync {
    */
   static Comparison compare(
       Sides sides, Provider provider, long from, Work.Progress<Progress> progress)
-      throws Exception {
+      throws ConnectionException, CatalogException, QueryException, InterruptedException,
+          CompareException {
     return switch (pair(sides)) {
       case Pairing.Paired(var pairing) -> compare(sides, pairing, provider, from, progress);
       case Pairing.Unpaired why -> new NotPaired(why);
@@ -193,7 +199,8 @@ final class Sync {
    */
   static Compared compare(
       Sides sides, Pairing pairing, Provider provider, Work.Progress<Progress> progress)
-      throws Exception {
+      throws ConnectionException, CatalogException, QueryException, InterruptedException,
+          CompareException {
     return compare(sides, pairing, provider, 0, progress);
   }
 
@@ -204,7 +211,8 @@ final class Sync {
    */
   static Compared compare(
       Sides sides, Pairing pairing, Provider provider, long from, Work.Progress<Progress> progress)
-      throws Exception {
+      throws ConnectionException, CatalogException, QueryException, InterruptedException,
+          CompareException {
     try (var reading = Reading.open(sides, pairing)) {
       var merge = reading.merge();
       var paired = merge.pairing();
@@ -245,14 +253,14 @@ final class Sync {
       Commit commit,
       Work.Progress<Progress> progress)
       throws Exception {
-    var writing = Lane.await(writer.submit(link -> link.writer(sides.target().table())));
+    var writing = writer.call(link -> link.writer(sides.target().table()));
     boolean over = false;
     try {
       var made = Batches.make(
           () -> Reading.open(sides, pairing),
           choice,
           Batches.ROWS,
-          batch -> Lane.await(writer.submit(link -> writing.write(batch))),
+          batch -> writer.call(_ -> writing.write(batch)),
           new Reporter(progress, Stage.WRITING));
       if (made.ended().isPresent()) {
         over = true; // rolled back by the writing
@@ -262,10 +270,10 @@ final class Sync {
       if (!commit.begin()) {
         throw new InterruptedException("Given up before the commit");
       }
-      Lane.await(writer.submit(link -> {
+      writer.finish(_ -> {
         writing.commit();
         return null;
-      }));
+      });
       over = true;
       return new Applied(made.tally(), made.changes(), new Changes.Outcome.Committed());
     } finally {
@@ -273,7 +281,7 @@ final class Sync {
         // After what runs on the lane now, which may be a batch that an interrupt ends; a lane
         // that has closed took the transaction with its connection, which the server rolls back.
         try {
-          writer.submit(link -> {
+          writer.submit(_ -> {
             writing.rollBack();
             return null;
           });
@@ -416,7 +424,9 @@ final class Sync {
     // A side's run of the read.
     private record Run(Side side, Servers.Run run) {}
 
-    static Reading open(Sides sides, Pairing pairing) throws Exception {
+    static Reading open(Sides sides, Pairing pairing)
+        throws ConnectionException, CatalogException, QueryException, InterruptedException,
+            CompareException {
       var where = sides.where();
       var source = scan(sides.source(), pairing.sourceColumns(), pairing.sourceKey(), where);
       Run target = null;
@@ -434,10 +444,8 @@ final class Sync {
     }
 
     private static Run scan(Side side, List<Column> columns, List<Integer> key, String where)
-        throws Exception {
-      return new Run(
-          side,
-          Lane.await(side.lane().submit(link -> link.scan(side.table(), columns, key, where))));
+        throws ConnectionException, CatalogException, QueryException, InterruptedException {
+      return new Run(side, side.lane().call(link -> link.scan(side.table(), columns, key, where)));
     }
 
     @Override
@@ -451,7 +459,7 @@ final class Sync {
     private static void giveUp(Run of) {
       var side = of.side();
       try {
-        side.lane().submit(link -> {
+        side.lane().submit(_ -> {
           Session.told(of.run().close(), read(side.table()), true, GAVE_UP, side.tell());
           return null;
         });
@@ -468,10 +476,8 @@ final class Sync {
     private static Portion next(Lane lane, Servers.Run run, int count)
         throws QueryException, InterruptedException {
       try {
-        return Lane.await(lane.submit(link -> run.next(count)));
-      } catch (QueryException | InterruptedException | RuntimeException e) {
-        throw e;
-      } catch (Exception e) {
+        return lane.call(_ -> run.next(count));
+      } catch (ConnectionException | CatalogException e) {
         // The lane failed as it opened, which a scan before would have found.
         throw QueryException.of(QueryException.Failure.CONNECTION_LOST, e.getMessage());
       }

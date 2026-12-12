@@ -90,14 +90,14 @@ final class Session {
    * constraint, the failure goes to the app at once ({@link Delivery.Tell}), from here, and the call
    * is not made: {@link GaveUp} says why.
    */
-  static <T> T after(Servers.Link link, Delivery.Tell tell, String left, Lane.Call<T> call)
-      throws Exception {
+  static <T, E extends Exception> T after(
+      Servers.Link link, Delivery.Tell tell, String left, Lane.Call<T, E> call) throws E, GaveUp {
     return after(link, tell, left, false, call);
   }
 
-  static <T> T after(
-      Servers.Link link, Delivery.Tell tell, String left, boolean plain, Lane.Call<T> call)
-      throws Exception {
+  static <T, E extends Exception> T after(
+      Servers.Link link, Delivery.Tell tell, String left, boolean plain, Lane.Call<T, E> call)
+      throws E, GaveUp {
     var ended = link.giveUp();
     told(ended, left, plain, ENDED, tell);
     if (ended.failure().isPresent()) {

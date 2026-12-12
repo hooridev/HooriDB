@@ -26,26 +26,17 @@ import com.rethinkj.ui.kit.Select;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.catalog.CatalogException;
-import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Database;
-import dev.hoori.db.core.catalog.ForeignKey;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
-import dev.hoori.db.core.definition.Definition;
-import dev.hoori.db.core.definition.Placement;
 import dev.hoori.db.core.monitor.Credentials;
-import dev.hoori.db.core.query.QueryException;
-import dev.hoori.db.core.transfer.Batch;
 import dev.hoori.db.core.transfer.Copier;
 import dev.hoori.db.core.transfer.Report;
-import dev.hoori.db.core.transfer.Selection;
-import dev.hoori.db.core.transfer.Source;
-import dev.hoori.db.core.transfer.Target;
 import dev.hoori.db.core.transfer.Transfer;
 import dev.hoori.db.core.transfer.Transfer.Commit;
 import dev.hoori.db.core.transfer.Transfer.Existing;
@@ -57,11 +48,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -91,7 +79,7 @@ final class TransferTab implements Tab, Guard.Guarded {
   static final List<OnError> ON_ERRORS = List.of(OnError.values());
 
   /** What the run does with the target's tables, in the order offered. */
-  static final List<Tables> TABLES = List.of(Tables.values());
+  static final List<Tables> TABLE_CHOICES = List.of(Tables.values());
 
   /** The most tables that the question before a drop names, the others counted. */
   static final int NAMED = 5;
@@ -618,8 +606,8 @@ final class TransferTab implements Tab, Guard.Guarded {
         .toList();
     var transfer = new Transfer(copies, targetTables, commit, onError, s.settings.batchSize());
     var targetId = target.id;
-    var from = source(source.lane, provider);
-    var to = target(target.lane, provider);
+    var from = new TransferSession(source.lane, provider).source();
+    var to = new TransferSession(target.lane, provider).target();
     var told = new AtomicReference<Report>();
     last = told;
     report = null;
@@ -797,269 +785,6 @@ final class TransferTab implements Tab, Guard.Guarded {
     }
   }
 
-  // The call on the lane, waited for, failing as it failed; a lane that failed as it opened fails
-  // as a lost connection, which a call before would have found.
-  private static <T> T on(Lane lane, Lane.Call<T> call)
-      throws QueryException, CatalogException, InterruptedException {
-    try {
-      return lane.call(call);
-    } catch (QueryException | CatalogException | InterruptedException | RuntimeException e) {
-      throw e;
-    } catch (Exception e) {
-      throw QueryException.of(QueryException.Failure.CONNECTION_LOST, e.getMessage());
-    }
-  }
-
-  // The call on the lane, waited for to its end even where the run is cancelled meanwhile, as
-  // what ends a transaction must be known: a commit that a cancel came too late for committed.
-  // The interrupt stays for the run's next call to find.
-  private static <T> T through(Lane lane, Lane.Call<T> call)
-      throws QueryException, CatalogException, InterruptedException {
-    var future = lane.submit(call);
-    boolean interrupted = false;
-    try {
-      while (true) {
-        try {
-          return future.get();
-        } catch (InterruptedException _) {
-          interrupted = true;
-        } catch (CancellationException _) {
-          throw new InterruptedException("The lane was closed");
-        } catch (ExecutionException e) {
-          switch (e.getCause()) {
-            case QueryException q -> throw q;
-            case CatalogException c -> throw c;
-            case RuntimeException r -> throw r;
-            case InterruptedException i -> throw i;
-            case Throwable other ->
-              throw QueryException.of(QueryException.Failure.CONNECTION_LOST, other.getMessage());
-          }
-        }
-      }
-    } finally {
-      if (interrupted) {
-        Thread.currentThread().interrupt();
-      }
-    }
-  }
-
-  // The source's calls, each on its lane, waited for: an interrupt cancels the one that runs.
-  private static Source source(Lane lane, Provider provider) {
-    return new Source() {
-      @Override
-      public Provider provider() {
-        return provider;
-      }
-
-      @Override
-      public void prepare() throws QueryException, CatalogException, InterruptedException {
-        on(lane, link -> {
-          link.source().prepare();
-          return null;
-        });
-      }
-
-      @Override
-      public List<Column> columns(Table table)
-          throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.source().columns(table));
-      }
-
-      @Override
-      public long count(Table table) throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.source().count(table));
-      }
-
-      @Override
-      public Definition definition(Table table, Placement placement)
-          throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.source().definition(table, placement));
-      }
-
-      @Override
-      public String identity() throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.source().identity());
-      }
-
-      @Override
-      public Reading read(Selection selection)
-          throws QueryException, CatalogException, InterruptedException {
-        var reading = on(lane, link -> link.source().read(selection));
-        return new Reading() {
-          @Override
-          public Batch next(int count, long budget)
-              throws QueryException, CatalogException, InterruptedException {
-            return on(lane, link -> reading.next(count, budget));
-          }
-
-          @Override
-          public void close() throws QueryException, CatalogException, InterruptedException {
-            on(lane, link -> {
-              reading.close();
-              return null;
-            });
-          }
-        };
-      }
-    };
-  }
-
-  // The target's calls, each on its lane, as the source's.
-  private static Target target(Lane lane, Provider provider) {
-    return new Target() {
-      private volatile Boolean readOnly;
-
-      @Override
-      public Provider provider() {
-        return provider;
-      }
-
-      @Override
-      public boolean readOnly() {
-        if (readOnly == null) {
-          try {
-            readOnly = on(lane, link -> link.target().readOnly());
-          } catch (InterruptedException _) {
-            Thread.currentThread().interrupt(); // the run's cancel, which its next call finds
-            return false;
-          } catch (QueryException | CatalogException | RuntimeException _) {
-            return false; // the next call says why the session cannot be used
-          }
-        }
-        return readOnly;
-      }
-
-      @Override
-      public void prepare() throws QueryException, CatalogException, InterruptedException {
-        on(lane, link -> {
-          link.target().prepare();
-          return null;
-        });
-      }
-
-      @Override
-      public String identity() throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.target().identity());
-      }
-
-      @Override
-      public OptionalLong statementLimit()
-          throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.target().statementLimit());
-      }
-
-      @Override
-      public Shape shape(Table table)
-          throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.target().shape(table));
-      }
-
-      @Override
-      public List<ForeignKey> foreignKeys(Table table)
-          throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.target().foreignKeys(table));
-      }
-
-      @Override
-      public boolean hasRows(Table table)
-          throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.target().hasRows(table));
-      }
-
-      @Override
-      public boolean keyChecks(boolean on)
-          throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.target().keyChecks(on));
-      }
-
-      @Override
-      public long unmatched(ForeignKey key)
-          throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.target().unmatched(key));
-      }
-
-      @Override
-      public Set<String> taken(Table table)
-          throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.target().taken(table));
-      }
-
-      @Override
-      public boolean transactional(Table table)
-          throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.target().transactional(table));
-      }
-
-      @Override
-      public void begin() throws QueryException, CatalogException, InterruptedException {
-        on(lane, link -> {
-          link.target().begin();
-          return null;
-        });
-      }
-
-      @Override
-      public long empty(Table table) throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.target().empty(table));
-      }
-
-      @Override
-      public long write(Table table, List<String> columns, List<List<Object>> rows)
-          throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.target().write(table, columns, rows));
-      }
-
-      @Override
-      public Written writeEach(
-          Table table, List<String> columns, List<List<Object>> rows, boolean transactional)
-          throws QueryException, CatalogException, InterruptedException {
-        return on(lane, link -> link.target().writeEach(table, columns, rows, transactional));
-      }
-
-      @Override
-      public void execute(Table table, List<String> statements)
-          throws QueryException, CatalogException, InterruptedException {
-        on(lane, link -> {
-          link.target().execute(table, statements);
-          return null;
-        });
-      }
-
-      @Override
-      public void written(Table table, List<String> columns)
-          throws QueryException, CatalogException, InterruptedException {
-        on(lane, link -> {
-          link.target().written(table, columns);
-          return null;
-        });
-      }
-
-      @Override
-      public void commit() throws QueryException, CatalogException, InterruptedException {
-        through(lane, link -> {
-          link.target().commit();
-          return null;
-        });
-      }
-
-      @Override
-      public void rollback() throws QueryException, CatalogException, InterruptedException {
-        through(lane, link -> {
-          link.target().rollback();
-          return null;
-        });
-      }
-
-      @Override
-      public void end() throws QueryException, CatalogException, InterruptedException {
-        through(lane, link -> {
-          link.target().end();
-          return null;
-        });
-      }
-    };
-  }
-
   // The view
 
   /** The tab's content: the two ends, the tables, the options, and how far a copy is. */
@@ -1235,7 +960,7 @@ final class TransferTab implements Tab, Guard.Guarded {
             EXISTING_CHOICES,
             existing(name),
             TransferTab::title,
-            existingMenus.computeIfAbsent(name, n -> new Menu.State()),
+            existingMenus.computeIfAbsent(name, _ -> new Menu.State()),
             runs ? null : v -> existing.put(name, v))
         .key(key + "-existing")
         .label("Where " + name + " has rows")
@@ -1311,7 +1036,7 @@ final class TransferTab implements Tab, Guard.Guarded {
             Form.field(
                 "Target tables",
                 Segmented.segmented(
-                        TABLES,
+                        TABLE_CHOICES,
                         targetTables,
                         TransferTab::title,
                         runs ? null : v -> targetTables = v)

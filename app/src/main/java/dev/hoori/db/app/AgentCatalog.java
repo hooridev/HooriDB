@@ -129,7 +129,7 @@ final class AgentCatalog {
             formatFailure(s, connectionId, live, targetDb, lane, error))));
   }
 
-  private static Lane.Call<McpTools.ToolResult> buildCall(
+  private static Lane.Call<McpTools.ToolResult, ?> buildCall(
       Operation op, boolean hasSchemas, boolean documents) {
     return switch (op) {
       case Operation.ListObjects(var db, var schema) ->
