@@ -14,6 +14,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.rethinkj.ui.Script;
 import dev.hoori.db.core.connection.ConsoleStore;
 import dev.hoori.db.core.connection.StoredConsole;
+import dev.hoori.db.core.connection.Workspace;
+import dev.hoori.db.core.connection.WorkspaceStore;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -125,8 +127,15 @@ class TabGroupsTest {
 
   @Test
   void revealInWorkspaceSelectsTheConnectionOfATab() throws Exception {
-    var app = k.console(SHOP);
+    var inner = FoldersTest.folder("Databases", true, SHOP);
+    var outer = FoldersTest.folder("Work", true, inner);
+    var app = c.app(new Workspace(List.of(outer)));
+    c.ready(app, SHOP);
+    c.run(app, START + menu(SHOP.name(), "New console") + SETTLE);
+    app.state().openFolder(inner.id(), false);
+    app.state().openFolder(outer.id(), false);
     app.state().selected = null;
+    c.run(app, SETTLE);
     c.run(app, """
         press role=tab label="shop-prod: shop" right
         frame
@@ -138,6 +147,10 @@ class TabGroupsTest {
         frame
         """);
     assertEquals(new Node.Connection(SHOP.id()), app.state().selected);
+    c.run(app, SAVED);
+    var saved = new WorkspaceStore(config()).load();
+    assertTrue(saved.folder(outer.id()).open());
+    assertTrue(saved.folder(inner.id()).open());
   }
 
   /**

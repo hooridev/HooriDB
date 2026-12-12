@@ -44,6 +44,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -533,13 +534,12 @@ class WorkspaceQueriesTest {
             .count(),
         c.tree("shell"));
   }
-  /** The labels of the Run on menu's items, in their order. */
+
+  private static final Pattern MENU_ITEM = Pattern.compile("role=menuitem label=\"([^\"]*)\"");
+
   private static List<String> items(String tree) {
-    return ConnectionsTest.after(tree, "role=menu label=\"Run on\"")
-        .lines()
-        .filter(l -> l.contains("role=menuitem"))
-        .map(l -> l.replaceAll(".*role=menuitem label=\"([^\"]*)\".*", "$1"))
-        .toList();
+    var menu = ConnectionsTest.after(tree, "role=menu label=\"Run on\"");
+    return MENU_ITEM.matcher(menu).results().map(item -> item.group(1)).toList();
   }
 
   /** The lines of the menu item with the label, to the next item. */

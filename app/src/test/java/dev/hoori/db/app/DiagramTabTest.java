@@ -89,26 +89,32 @@ class DiagramTabTest {
     throw new AssertionError("No DiagramTab open");
   }
 
-  @Test
-  void readsSavesAndKeepsPinsDepthAndModesAcrossDepthChangesAndInWorkspace() throws Exception {
-    var folderId = UUID.randomUUID();
-    var ws = new Workspace(List.of(new Workspace.Folder(folderId, "Shop", true, List.of(SHOP))));
+  private App<State> connected(Workspace ws) throws Exception {
     var app = c.app(ws);
     c.ready(app, SHOP);
-
-    // Connect, expand shop -> public, check view has no ER diagram item, open ER diagram on orders.
     c.run(
-        app,
-        START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE
-            + "press role=treeitem label=\"order_totals\" right\nframe\nadvance 1\nframe\n"
-            + "snap viewmenu\nkey Escape\nframe\n");
+        app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE);
+    return app;
+  }
+
+  @Test
+  void openingADiagramReadsTwoLevelsAndLetsTheKeyboardOpenARowsTab() throws Exception {
+    var app = connected(new Workspace(List.of(SHOP)));
+    c.run(app, """
+        press role=treeitem label="order_totals" right
+        frame
+        advance 1
+        frame
+        snap viewmenu
+        key Escape
+        frame
+        """);
     assertFalse(
         c.tree("viewmenu").contains("role=menuitem label=\"" + DiagramTab.TITLE + "\""),
         c.tree("viewmenu"));
 
     c.run(app, menu("orders", "Structure", DiagramTab.TITLE) + SETTLE + "snap er\n");
     var tab = diagramTab(app);
-    assertNotNull(tab.found);
     // Default depth 2: orders (0), customers & order_items (1), products (2); not
     // billing.categories (3).
     assertEquals(
@@ -127,21 +133,28 @@ class DiagramTabTest {
     assertTrue(c.tree("er").contains("customers_email_uq"), c.tree("er"));
     assertFalse(c.tree("er").contains("orders_pkey"), c.tree("er"));
 
-    // Save to workspace -> goes into the connection's folder ("Shop").
+    // Pressing a table card focuses the canvas and selects it; Space opens its rows tab.
+    c.run(app, "press #public.orders\nframe\nkey Space\nframe\n" + SETTLE);
+    assertEquals(1, app.state().tables(SHOP.id()).size());
+    assertEquals("orders", app.state().tables(SHOP.id()).getFirst().table.name());
+  }
+
+  @Test
+  void savedLayoutSurvivesDepthChangesReopeningAndDisconnection() throws Exception {
+    var folderId = UUID.randomUUID();
+    var ws = new Workspace(List.of(new Workspace.Folder(folderId, "Shop", true, List.of(SHOP))));
+    var app = connected(ws);
+    c.run(app, menu("orders", "Structure", DiagramTab.TITLE) + SETTLE);
+    var tab = diagramTab(app);
+
     c.run(
         app,
         "press role=button label=\"Save to workspace…\"\nframe\nadvance 1\nframe\n"
             + "press role=button label=\"Save\"\nframe\nadvance 1\nframe\n" + SETTLE
             + "snap saved\n");
-    assertNotNull(tab.diagramId);
     var saved = app.state().diagram(tab.diagramId);
-    assertNotNull(saved);
     assertEquals("orders", saved.name());
-    assertEquals(
-        List.of(folderId),
-        app.state().workspace().path(saved.id()).stream()
-            .map(Workspace.Folder::id)
-            .toList());
+    assertEquals(folderId, app.state().workspace().parentId(saved.id()));
 
     // Pin a depth-2 table (public.products) and give it a per-table mode, then change depth 2 -> 1
     // -> 2.
@@ -168,11 +181,6 @@ class DiagramTabTest {
     // Switch back to depth 2: public.products returns with its pin and mode restored!
     c.run(app, "press role=radio label=\"2\"\nframe\n" + SETTLE + "frame\n");
     assertKept(tab, productsKey);
-
-    // Pressing a table card focuses the canvas and selects it; Space opens its rows tab.
-    c.run(app, "press #public.orders\nframe\nkey Space\nframe\n" + SETTLE);
-    assertEquals(1, app.state().tables(SHOP.id()).size());
-    assertEquals("orders", app.state().tables(SHOP.id()).getFirst().table.name());
 
     // Palette finds the saved diagram by name.
     var foundInPalette = GoTo.entries(app.state(), app.state().tabs.main().active(), "orders");
@@ -201,7 +209,7 @@ class DiagramTabTest {
     // Deleting the connection leaves the diagram in the workspace and its tab says the connection
     // is gone.
     app.state().discard(SHOP);
-    c.run(app, SETTLE + "frame\nsnap gone\n");
+    c.run(app, SETTLE + "frame\n");
     assertNotNull(app.state().diagram(saved.id()));
     app.state().tabs.select(main, main.tabs().indexOf(reopened));
     c.run(app, "frame\nsnap diagram-gone\n");

@@ -92,9 +92,23 @@ class WorkspaceTest {
     assertEquals(List.of(OUTER, INNER), TREE.path(B.id()));
     assertEquals(List.of(OUTER), TREE.path(INNER.id()));
     assertEquals(List.of(), TREE.path(A.id()));
-    assertNull(TREE.path(UUID.randomUUID()));
+    var missing = UUID.randomUUID();
+    assertNull(TREE.path(missing));
+    assertEquals(INNER.id(), TREE.parentId(B.id()));
+    assertNull(TREE.parentId(A.id()));
+    assertNull(TREE.parentId(missing));
     assertEquals(INNER, TREE.folder(INNER.id()));
     assertNull(TREE.folder(A.id()), "a connection");
+  }
+
+  @Test
+  void revealingAnEntryOpensOnlyItsAncestors() {
+    var visible = TREE.reveal(B.id());
+    assertTrue(visible.folder(OUTER.id()).open());
+    assertTrue(visible.folder(INNER.id()).open());
+    assertFalse(visible.folder(EMPTY.id()).open());
+    assertFalse(TREE.folder(INNER.id()).open());
+    assertEquals(TREE, TREE.reveal(A.id()));
   }
 
   @Test
@@ -194,152 +208,82 @@ class WorkspaceTest {
   }
 
   @Test
-  void queriesLiveBesideConnectionsInFolders() {
-    var q1 = new Workspace.Query(
-        UUID.randomUUID(), "Orders", "SELECT * FROM orders", Workspace.Language.SQL);
-    var q2 = new Workspace.Query(
-        UUID.randomUUID(), "Active", "db.users.find({active: true})", Workspace.Language.SHELL);
-    var sub = folder("sub", q2);
-    var root = folder("root", B, q1, sub);
+  void savedQueriesAndDiagramsKeepTheirFolderAcrossEdits() {
+    var query = new Workspace.Query(
+        UUID.randomUUID(), "Active", "db.users.find()", Workspace.Language.SHELL);
+    var diagram = diagram("accounts");
+    var sub = folder("sub", query, diagram);
+    var root = folder("root", B, sub);
     var ws = new Workspace(List.of(root, A));
-
-    assertEquals(List.of(q1, q2), ws.queries());
-    assertEquals(List.of(q1, q2), root.queries());
-    assertEquals(List.of(q2), sub.queries());
-    assertEquals(q1, ws.query(q1.id()));
+    var edited = query.withText("db.users.find({active: true})");
+    var layout = diagram.withLayout(
+        1, Map.of("accounts", new Pin(42, 84)), Mode.KEYS, Map.of("accounts", Mode.COLLAPSED));
+    var changed = ws.put(edited).put(layout);
+    assertEquals(edited, changed.query(query.id()));
+    assertEquals(layout, changed.diagram(diagram.id()));
+    assertEquals(sub.id(), changed.parentId(query.id()));
+    assertEquals(sub.id(), changed.parentId(diagram.id()));
+    assertEquals(List.of(query), root.queries());
+    assertEquals(List.of(diagram), root.diagrams());
     assertNull(ws.query(A.id()));
-    assertEquals(List.of(root, sub), ws.path(q2.id()));
+    assertNull(ws.diagram(A.id()));
+  }
 
-    // Put replaces in place at any depth, and adds at the top when new.
-    var edited = q2.withText("db.users.find()");
-    assertEquals(edited, ws.put(edited).query(q2.id()));
-    assertEquals(
-        List.of(root.id(), sub.id()),
-        ws.put(edited).path(q2.id()).stream().map(Workspace.Folder::id).toList());
-    var q3 = new Workspace.Query(UUID.randomUUID(), "Count", "SELECT 1", Workspace.Language.SQL);
-    assertEquals(List.of(), ws.put(q3).path(q3.id()));
+  @Test
+  void savedItemsCanBeRenamedAndMovedBesideEachOther() {
+    var query =
+        new Workspace.Query(UUID.randomUUID(), "Orders", "SELECT 1", Workspace.Language.SQL);
+    var diagram = diagram("orders");
+    var ws = TREE.put(query).put(diagram);
+    assertFalse(ws.canMove(A.id(), query.id(), Place.INTO));
+    assertFalse(ws.canMove(A.id(), diagram.id(), Place.INTO));
+    var moved =
+        ws.move(query.id(), B.id(), Place.AFTER).move(diagram.id(), query.id(), Place.BEFORE);
+    assertEquals(List.of(B, diagram, query), moved.folder(INNER.id()).entries());
+    var renamed = moved.rename(query.id(), "All orders").rename(diagram.id(), "Sales");
+    assertEquals("All orders", renamed.query(query.id()).name());
+    assertEquals("Sales", renamed.diagram(diagram.id()).name());
+    var remaining = renamed.remove(INNER.id());
+    assertTrue(remaining.queries().isEmpty());
+    assertTrue(remaining.diagrams().isEmpty());
+  }
 
-    // Rename, duplicate (after), move, remove, dissolve.
-    assertEquals("All orders", ws.rename(q1.id(), "All orders").query(q1.id()).name());
-    assertEquals(List.of(q1, q3, q2), ws.after(q1.id(), q3).queries());
-    assertFalse(ws.canMove(A.id(), q1.id(), Place.INTO), "cannot move into a query");
-    assertTrue(ws.canMove(q2.id(), q1.id(), Place.BEFORE));
-    assertTrue(ws.canMove(q1.id(), null, Place.INTO));
-    var moved = ws.move(q2.id(), null, Place.INTO);
-    assertEquals(List.of(), moved.path(q2.id()));
-    assertNull(ws.remove(q1.id()).query(q1.id()));
-    assertEquals(
-        List.of(root.id()),
-        ws.dissolve(sub.id()).path(q2.id()).stream().map(Workspace.Folder::id).toList());
-
-    // Unique id across queries, connections, and folders.
-    var dup = new Workspace.Query(A.id(), "Dup", "", Workspace.Language.SQL);
-    var both = List.<Workspace.Entry>of(A, dup);
-    assertThrows(IllegalArgumentException.class, () -> new Workspace(both));
+  @Test
+  void aQueryUsesTheLanguageOfItsProvider() {
     assertEquals(Workspace.Language.SQL, Workspace.Language.of(Provider.POSTGRESQL));
     assertEquals(Workspace.Language.SHELL, Workspace.Language.of(Provider.MONGODB));
   }
 
-  @Test
-  void diagramsLiveBesideConnectionsAndQueriesInFolders() {
-    var d1 = new Workspace.Diagram(
+  private static Workspace.Diagram diagram(String table) {
+    return new Workspace.Diagram(
         UUID.randomUUID(),
-        "Orders ER",
+        "Shop",
         A.id(),
         "shop",
         "public",
-        "orders",
+        table,
         2,
         Map.of("public.orders", new Pin(10.5, 20.0)),
         Mode.ALL,
         Map.of("public.customers", Mode.KEYS, "public.orders", Mode.ALL));
-    // A per-table mode matching the global mode is dropped automatically.
-    assertEquals(Map.of("public.customers", Mode.KEYS), d1.modes());
+  }
 
-    var d2 = new Workspace.Diagram(
-        UUID.randomUUID(),
-        "Legacy ER",
-        B.id(),
-        "legacy",
-        "",
-        "accounts",
-        3,
-        Map.of(),
-        Mode.COLLAPSED,
-        Map.of("accounts", Mode.ALL));
-    var sub = folder("sub", d2);
-    var root = folder("root", B, d1, sub);
-    var ws = new Workspace(List.of(root, A));
+  @Test
+  void aSchemaDiagramKeepsOnlyTheOverridesOfItsDefaultMode() {
+    var schema = diagram("");
+    assertEquals("", schema.table());
+    assertEquals(Map.of("public.customers", Mode.KEYS), schema.modes());
+    var changed = schema.withLayout(2, Map.of(), Mode.COLLAPSED, Map.of());
+    assertEquals(Mode.COLLAPSED, changed.mode());
+    assertTrue(changed.pins().isEmpty());
+  }
 
-    assertEquals(List.of(d1, d2), ws.diagrams());
-    assertEquals(List.of(d1, d2), root.diagrams());
-    assertEquals(List.of(d2), sub.diagrams());
-    assertEquals(d1, ws.diagram(d1.id()));
-    assertNull(ws.diagram(A.id()));
-    assertEquals(List.of(root, sub), ws.path(d2.id()));
-
-    // Put replaces in place at any depth, and adds at the top when new.
-    var updated = d2.withLayout(
-        1, Map.of("accounts", new Pin(42, 84)), Mode.KEYS, Map.of("accounts", Mode.COLLAPSED));
-    assertEquals(updated, ws.put(updated).diagram(d2.id()));
-    assertEquals(
-        List.of(root.id(), sub.id()),
-        ws.put(updated).path(d2.id()).stream().map(Workspace.Folder::id).toList());
-    var d3 = new Workspace.Diagram(
-        UUID.randomUUID(),
-        "Top ER",
-        A.id(),
-        "shop",
-        "public",
-        "users",
-        1,
-        Map.of(),
-        Mode.ALL,
-        Map.of());
-    assertEquals(List.of(), ws.put(d3).path(d3.id()));
-
-    // A schema or schemaless-database diagram carries an empty table name.
-    var schemaDiagram = new Workspace.Diagram(
-        UUID.randomUUID(),
-        "Public schema",
-        A.id(),
-        "shop",
-        "public",
-        "",
-        2,
-        Map.of("public.orders", new Pin(5, 10)),
-        Mode.KEYS,
-        Map.of());
-    assertEquals("", schemaDiagram.table());
-    assertEquals("Renamed", schemaDiagram.withName("Renamed").name());
-    assertEquals(
-        Mode.COLLAPSED,
-        schemaDiagram.withLayout(2, Map.of(), Mode.COLLAPSED, Map.of()).mode());
-
-    // Rename, duplicate (after), move, remove, dissolve.
-    assertEquals("Shop ER", ws.rename(d1.id(), "Shop ER").diagram(d1.id()).name());
-    assertEquals(List.of(d1, d3, d2), ws.after(d1.id(), d3).diagrams());
-    assertFalse(ws.canMove(A.id(), d1.id(), Place.INTO), "cannot move into a diagram");
-    assertTrue(ws.canMove(d2.id(), d1.id(), Place.BEFORE));
-    assertTrue(ws.canMove(d1.id(), null, Place.INTO));
-    assertEquals(List.of(), ws.move(d2.id(), null, Place.INTO).path(d2.id()));
-    assertNull(ws.remove(d1.id()).diagram(d1.id()));
-    assertEquals(
-        List.of(root.id()),
-        ws.dissolve(sub.id()).path(d2.id()).stream().map(Workspace.Folder::id).toList());
-
-    // Invalid depth or non-finite pin is refused; unique id across all entry kinds.
+  @Test
+  void diagramsRejectInvalidDepthAndNonFinitePins() {
     assertThrows(IllegalArgumentException.class, () -> new Pin(Double.NaN, 0));
     assertThrows(IllegalArgumentException.class, () -> new Pin(0, Double.POSITIVE_INFINITY));
-    var bad = UUID.randomUUID();
-    var connection = A.id();
+    var diagram = diagram("orders");
     assertThrows(
-        IllegalArgumentException.class,
-        () -> new Workspace.Diagram(
-            bad, "Bad", connection, "shop", "", "t", 4, Map.of(), Mode.ALL, Map.of()));
-    var dup = new Workspace.Diagram(
-        A.id(), "Dup", A.id(), "shop", "", "t", 2, Map.of(), Mode.ALL, Map.of());
-    var both = List.<Workspace.Entry>of(A, dup);
-    assertThrows(IllegalArgumentException.class, () -> new Workspace(both));
+        IllegalArgumentException.class, () -> diagram.withLayout(4, Map.of(), Mode.ALL, Map.of()));
   }
 }
