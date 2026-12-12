@@ -75,7 +75,7 @@ import java.util.stream.Collectors;
  * <p>A collection of documents shows as a grid of their fields, as a table does, or a page of
  * them at a time, whole: as Extended JSON, or as a tree of their fields.
  */
-final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdits.Target {
+final class TableTab implements ResultEdits.Host, ResultEdits.Target {
 
   /**
    * Pages read beyond those in view, on each side, so that scrolling on finds them read; none for a
@@ -2385,11 +2385,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       }
     }
     settle(s);
-  }
-
-  @Override
-  public Guard.Guarded guarded() {
-    return this;
   }
 
   @Override

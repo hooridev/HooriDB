@@ -6,6 +6,7 @@ import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Rail;
 import com.rethinkj.ui.kit.StatusBar;
 import com.rethinkj.ui.kit.Symbol;
+import com.rethinkj.ui.kit.TabGroups;
 import com.rethinkj.ui.kit.Toasts;
 import dev.hoori.db.app.AgentRequest.Approval;
 import dev.hoori.db.app.AgentRequest.RequestState;
@@ -474,6 +475,11 @@ final class Agents implements Guard.Guarded {
   @Override
   public boolean atStake(Guard.Scope scope) {
     return scope != Guard.Scope.CHANGES && hasTransactionAtStake();
+  }
+
+  @Override
+  public TabGroups.Group<Tab> group(State s) {
+    return AgentsTab.group(s);
   }
 
   @Override

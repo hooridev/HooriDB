@@ -54,7 +54,7 @@ import java.util.UUID;
  * closes, and Exit waits for it; what it ends with then goes to the notices. Where the server
  * drops the routine before it creates it again, Cancel stops the change only until the DROP.
  */
-final class RoutineTab implements Tab, Guard.Guarded {
+final class RoutineTab implements Tab.Guarded {
 
   private static final String ERROR_LAYER = "error";
   private static final String NOT_SAVED = "Not saved";

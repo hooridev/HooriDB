@@ -712,7 +712,7 @@ final class Frame {
    */
   private static Guard.Pending.Question questioned(State s, TabGroups.Group<Tab> group) {
     return s.guard.pending() instanceof Guard.Pending.Question question
-            && sameWindow(group(s, question.tab()), group)
+            && sameWindow(question.tab().group(s), group)
         ? question
         : null;
   }
@@ -720,17 +720,6 @@ final class Frame {
   /** Whether the two groups of tabs are in one window; a group of a closed tab is null. */
   static boolean sameWindow(TabGroups.Group<Tab> a, TabGroups.Group<Tab> b) {
     return a != null && b != null && a.frame() == b.frame();
-  }
-
-  // The tabs of the window where what is guarded asks.
-  private static TabGroups.Group<Tab> group(State s, Guard.Guarded guarded) {
-    if (guarded instanceof Tab tab) {
-      return s.tabs.groupOf(tab);
-    }
-    if (guarded instanceof Agents) {
-      return AgentsTab.group(s);
-    }
-    return s.tabs.main().active();
   }
 
   /** Whether this window is waiting for a dialog, without building any of its controls. */
@@ -1179,7 +1168,7 @@ final class Frame {
       }
     }
     var first = tabs.getFirst();
-    boolean asking = modal || asks(s, group(s, first));
+    boolean asking = modal || asks(s, first.group(s));
     return StatusBar.item(
             Badge.Kind.WARNING,
             Symbol.LOCK_OPEN,

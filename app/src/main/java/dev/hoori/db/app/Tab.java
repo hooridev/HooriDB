@@ -2,6 +2,7 @@ package dev.hoori.db.app;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.El;
+import com.rethinkj.ui.kit.TabGroups;
 import java.util.UUID;
 
 /**
@@ -11,15 +12,21 @@ import java.util.UUID;
  * agents.
  */
 sealed interface Tab extends ConnectionTarget
-    permits TableTab,
-        ConsoleTab,
-        MonitorTab,
-        SyncTab,
-        RoutineTab,
-        ViewTab,
-        TransferTab,
-        BrowsingTab,
-        AgentsTab {
+    permits Tab.Guarded, MonitorTab, SyncTab, BrowsingTab, AgentsTab {
+
+  /** A tab that must be selected when a change needs confirmation. */
+  sealed interface Guarded extends Tab, Guard.Guarded
+      permits ResultEdits.Host, RoutineTab, ViewTab, TransferTab {
+    @Override
+    default TabGroups.Group<Tab> group(State s) {
+      return s.tabs.groupOf(this);
+    }
+
+    @Override
+    default void show(State s) {
+      s.showTab(this);
+    }
+  }
 
   /** A group can have no active tab, and some tabs have no single connection. */
   static UUID connectionOf(Tab tab) {

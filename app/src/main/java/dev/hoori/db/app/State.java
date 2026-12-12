@@ -472,13 +472,7 @@ final class State {
     }
     var existing = queryTab(id);
     if (existing != null) {
-      var group = tabs.groupOf(existing);
-      tabs.select(group, group.tabs().indexOf(existing));
-      var window = group.window() != null ? group.window() : app.windows().of(app);
-      if (window != null) {
-        window.raise();
-      }
-      return group;
+      return showTab(existing);
     }
     var tab = ConsoleTab.ofQuery(this, query);
     tabs.add(into, into.tabs().size(), tab);
@@ -1346,12 +1340,7 @@ final class State {
       return into;
     }
     var tab = open.get();
-    var group = tabs.groupOf(tab);
-    tabs.select(group, group.tabs().indexOf(tab));
-    var window = group.window() != null ? group.window() : app.windows().of(app);
-    if (window != null) {
-      window.raise();
-    }
+    var group = showTab(tab);
     if (!tab.table.equals(table)) {
       tab.replace(this, table);
     }
@@ -1414,12 +1403,7 @@ final class State {
     if (settings.openInConsole() == Settings.OpenInConsole.REUSE) {
       var console = findConsole(id, database, group);
       if (console != null) {
-        var found = tabs.groupOf(console);
-        tabs.select(found, found.tabs().indexOf(console));
-        var window = found.window() != null ? found.window() : app.windows().of(app);
-        if (window != null) {
-          window.raise();
-        }
+        showTab(console);
         // At the end after a blank line, closing the statement before it, as one step of Undo.
         int end = console.text.length();
         console.editor.select(end, end);
@@ -1709,9 +1693,22 @@ final class State {
     return null;
   }
 
-  // Raises the window of the tabs, or the main window where they are in it.
+  /** Select the tab in its own group and bring that window forward if it is still open. */
+  TabGroups.Group<Tab> showTab(Tab tab) {
+    var group = tabs.groupOf(tab);
+    if (group != null) {
+      tabs.select(group, group.tabs().indexOf(tab));
+      raise(group);
+    }
+    return group;
+  }
+
+  // The main group has no window of its own.
   void raise(TabGroups.Group<Tab> group) {
-    var window = group.window() != null ? group.window() : app.windows().of(app);
+    var window = group.window();
+    if (window == null && app != null) {
+      window = app.windows().of(app);
+    }
     if (window != null) {
       window.raise();
     }
@@ -1891,12 +1888,7 @@ final class State {
   RoutineTab openRoutine(UUID id, Routine routine) {
     for (var tab : routines(id)) {
       if (tab.shows(id, routine)) {
-        var group = tabs.groupOf(tab);
-        tabs.select(group, group.tabs().indexOf(tab));
-        var window = group.window() != null ? group.window() : app.windows().of(app);
-        if (window != null) {
-          window.raise();
-        }
+        showTab(tab);
         return tab;
       }
     }
@@ -2188,12 +2180,7 @@ final class State {
       tabs.add(group, group.tabs().size(), tab);
     } else {
       tab = open.get();
-      group = tabs.groupOf(tab);
-      tabs.select(group, group.tabs().indexOf(tab));
-      var window = group.window() != null ? group.window() : app.windows().of(app);
-      if (window != null) {
-        window.raise();
-      }
+      group = showTab(tab);
     }
     Frame.focusContent(this, group);
     tab.applyWhere(this, where);

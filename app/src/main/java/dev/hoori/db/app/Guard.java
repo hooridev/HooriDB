@@ -2,6 +2,7 @@ package dev.hoori.db.app;
 
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.kit.Callout;
+import com.rethinkj.ui.kit.TabGroups;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -43,29 +44,16 @@ final class Guard {
    * an act discards or ends it, as a routine's or a view's edits not saved, or the run of a file in
    * one transaction, which asks in the main window.
    */
-  sealed interface Guarded extends ConnectionTarget
-      permits ConsoleTab, TableTab, RoutineTab, ViewTab, FileRunDialog, TransferTab, Agents {
+  sealed interface Guarded extends ConnectionTarget permits Tab.Guarded, FileRunDialog, Agents {
 
     /** Whether something within {@code scope} is at stake on this tab. */
     boolean atStake(Scope scope);
 
-    /** Shows the tab in its window, raised, so the user sees its question. */
-    default void show(State s) {
-      var tab = (Tab) this;
-      var group = s.tabs.groupOf(tab);
-      if (group == null) {
-        return;
-      }
-      s.tabs.select(group, group.tabs().indexOf(tab));
-      // The main window's tabs have no window of their own: the app's is theirs.
-      var window = group.window();
-      if (window == null && s.app != null) {
-        window = s.app.windows().of(s.app);
-      }
-      if (window != null) {
-        window.raise();
-      }
-    }
+    /** The group whose window shows the question, or null once the tab has closed. */
+    TabGroups.Group<Tab> group(State s);
+
+    /** Bring the work that needs an answer to the front. */
+    void show(State s);
 
     default Pending.Question asked(State s) {
       return s.guard.pending instanceof Pending.Question question && question.tab() == this

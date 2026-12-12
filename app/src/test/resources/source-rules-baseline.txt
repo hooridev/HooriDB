@@ -82,7 +82,6 @@ S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Servers
 S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Session
 S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses State
 S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Syntax
-S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Tab
 S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses TargetChooser
 S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Taskbar
 S6539 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab uses Teller

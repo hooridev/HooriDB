@@ -65,7 +65,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * once the copy has ended; ending a session cancels the copy, and the server rolls back what was
  * not committed. Only the app's thread uses it.
  */
-final class TransferTab implements Tab, Guard.Guarded {
+final class TransferTab implements Tab.Guarded {
 
   static final String COPY_LABEL = "Copy";
 

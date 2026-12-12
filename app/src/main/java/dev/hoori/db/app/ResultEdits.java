@@ -44,7 +44,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -132,9 +131,8 @@ final class ResultEdits {
 
     /** Recheck at input time since writes, guards and reconnections can invalidate the grid. */
     default BooleanSupplier freeToEdit(State s, Host host) {
-      return () -> edits().writing == null
-          && s.guard.locked(host.guarded()) == null
-          && current(s, host, this);
+      return () ->
+          edits().writing == null && s.guard.locked(host) == null && current(s, host, this);
     }
 
     /** The original row as read (or kept) at {@code position}, in field order; null if unloaded. */
@@ -187,10 +185,7 @@ final class ResultEdits {
   }
 
   /** The tab hosting an editable grid: owns the preview dialog, write outcomes, and guard state. */
-  interface Host {
-    UUID connectionId();
-
-    Guard.Guarded guarded();
+  sealed interface Host extends Tab.Guarded permits ConsoleTab, TableTab {
 
     boolean owns(Target target);
 
@@ -644,7 +639,7 @@ final class ResultEdits {
    */
   static void askCommit(State s, Host host, Target t) {
     var edits = t.edits();
-    if (!edits.acceptsInput() || s.guard.locked(host.guarded()) != null || !current(s, host, t)) {
+    if (!edits.acceptsInput() || s.guard.locked(host) != null || !current(s, host, t)) {
       return;
     }
     if (!t.selection().commitEdit()) {
@@ -995,7 +990,7 @@ final class ResultEdits {
               Badge.options().toolbar().kind(Badge.Kind.WARNING))
           .key("pending-changes"));
     }
-    boolean locked = s.guard.locked(host.guarded()) != null;
+    boolean locked = s.guard.locked(host) != null;
     boolean selectedChanges = count > 0 && hasSelectedChanges(target);
     actions.add(Button.icon(
             SECONDARY,

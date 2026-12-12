@@ -102,7 +102,7 @@ import java.util.regex.Pattern;
  *       Every statement and portion goes to the session through one gate ({@link #gate}).
  * </ul>
  */
-final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
+final class ConsoleTab implements ResultEdits.Host {
 
   /** Rows read at a time, as the first rows of a result and then as the grid scrolls on. */
   static final int PORTION = 200;
@@ -3002,11 +3002,6 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
   @Override
   public UUID connectionId() {
     return id;
-  }
-
-  @Override
-  public Guard.Guarded guarded() {
-    return this;
   }
 
   @Override
