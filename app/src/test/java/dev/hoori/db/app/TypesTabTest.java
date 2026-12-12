@@ -60,8 +60,16 @@ class TypesTabTest {
     return app;
   }
 
+  private static List<TypesTab> openTypes(App<State> app) {
+    return app.state().tabs.groups().stream()
+        .flatMap(group -> group.tabs().stream())
+        .filter(TypesTab.class::isInstance)
+        .map(TypesTab.class::cast)
+        .toList();
+  }
+
   static TypesTab tab(App<State> app) {
-    return app.state().types(null).getFirst();
+    return openTypes(app).getFirst();
   }
 
   static String text(App<State> app) {
@@ -130,7 +138,7 @@ class TypesTabTest {
         app.state().statements.entries().toString());
     // Opened again, it goes to the tab it has.
     c.run(app, menu("public", "Structure", TYPES) + SETTLE);
-    assertEquals(1, app.state().types(null).size());
+    assertEquals(1, openTypes(app).size());
   }
 
   @Test
@@ -189,10 +197,8 @@ class TypesTabTest {
         open("public") + SETTLE + menu("customers", "Structure", TYPES) + SETTLE + "snap table\n");
     var tree = c.tree("table");
     assertTrue(tree.contains("label=\"shop-prod: Types of customers\""), tree);
-    var table = app.state().types(null).stream()
-        .filter(x -> x.table.isPresent())
-        .findFirst()
-        .orElseThrow();
+    var table =
+        openTypes(app).stream().filter(x -> x.table.isPresent()).findFirst().orElseThrow();
     assertTrue(
         table.text(app.state()).startsWith("/** Everyone who ordered. */\ntype Customers = {"),
         table.text(app.state()));
@@ -264,7 +270,7 @@ class TypesTabTest {
             + "press role=treeitem label=\"legacy\" level=2 right\nframe\nadvance 1\nframe\n"
             + CatalogTreeTest.menuPath("Structure", TYPES) + SETTLE
             + "snap mysql\n");
-    var types = app.state().types(null);
+    var types = openTypes(app);
     assertEquals(1, types.size(), c.tree("mysql"));
     assertEquals("""
         export interface Accounts {
@@ -296,14 +302,20 @@ class TypesTabTest {
   }
 
   @Test
-  void aTabWithNothingReadReadsOnceItsConnectionConnectsAgain() throws Exception {
+  void reconnectRetriesTypesWithoutRepeatingAnOpenSearch() throws Exception {
     c.servers.fail(
         "types " + PG + "/shop.public", FakeServers.queryFailure(QueryException.Failure.OTHER));
     var app = types();
+    c.run(app, menu("public", "Find…") + SETTLE + FindTabTest.search("cust"));
+    var query = "objects " + PG + "/shop.public";
+    assertTrue(c.servers.calls.contains(query), c.servers.calls.toString());
+
     c.run(app, menu("shop-prod", "Disconnect") + SETTLE);
     c.servers.heal("types " + PG + "/shop.public");
-    c.run(app, open("shop-prod") + SETTLE + SETTLE);
+    c.run(app, open("shop-prod") + SETTLE + SETTLE + "snap reconnected\n");
     assertTrue(text(app).contains("export interface Customers {"), text(app));
+    assertEquals(1, c.servers.calls.stream().filter(query::equals).count());
+    assertTrue(FindTabTest.results(c.tree("reconnected")).contains("customers"));
   }
 
   @Test

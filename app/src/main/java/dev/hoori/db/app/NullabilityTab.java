@@ -29,7 +29,6 @@ import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
-import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.nullability.CheckOptions;
 import dev.hoori.db.core.nullability.ColumnInfo;
 import dev.hoori.db.core.nullability.TableCandidate;
@@ -41,7 +40,6 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -55,7 +53,7 @@ import java.util.UUID;
  * by default, and checks chosen tables one after another with per-statement timeouts, progress, and
  * immediate cancel.
  */
-final class NullabilityTab implements Tab {
+final class NullabilityTab extends BrowsingTab {
 
   static final String TITLE = "Check NOT NULL";
 
@@ -115,7 +113,6 @@ final class NullabilityTab implements Tab {
   /** Target resolved for File menu / command palette invocation. */
   record Target(UUID id, Container container, Optional<Table> table) {}
 
-  final UUID id;
   final Container container;
   final Optional<Table> table;
 
@@ -133,7 +130,6 @@ final class NullabilityTab implements Tab {
   boolean checked;
   boolean cancelled;
   boolean tried;
-  Lane.Asked asked;
   private Lane.Asked checking;
   private String asking;
   Problem problem;
@@ -143,14 +139,8 @@ final class NullabilityTab implements Tab {
   private final GridColumns tableWidths = new GridColumns();
   private final GridColumns resultWidths = new GridColumns();
 
-  private Lane lane;
-  private char[] password;
-  private boolean closed;
-  private final State state;
-
   private NullabilityTab(State state, UUID id, Container container, Optional<Table> table) {
-    this.state = state;
-    this.id = id;
+    super(state, id, container.database().name(), "the NOT NULL check session");
     this.container = container;
     this.table = table;
   }
@@ -238,69 +228,17 @@ final class NullabilityTab implements Tab {
         : tbl.name();
   }
 
-  boolean busy() {
-    return asked != null;
-  }
-
-  // Self-managed Tab hooks
-
   @Override
-  public UUID managedConnection() {
-    return id;
-  }
-
-  @Override
-  public void endManaged(State s) {
-    end(s);
-  }
-
-  @Override
-  public void connectedManaged(State s, UUID connectedId) {
-    if (id.equals(connectedId) && candidates == null) {
+  public void connectedManaged(State s) {
+    if (candidates == null) {
       readTables(s);
     }
   }
 
   @Override
-  public void close() {
-    closed = true;
-    end(state);
-  }
-
-  // Session management
-
-  private Optional<Lane> lane(State s) {
-    if (lane != null && lane.broken()) {
-      closeSession(s);
-    }
-    if (lane == null && !closed) {
-      var session = s.catalog.browsingSession(s, id, container.database().name());
-      if (session == null) {
-        return Optional.empty();
-      }
-      password = session.password();
-      lane = session.lane();
-    }
-    return Optional.ofNullable(lane);
-  }
-
-  void end(State s) {
-    if (asked != null) {
-      cancelled |= asked == checking;
-      asked.cancel();
-      asked = null;
-      checking = null;
-    }
-    closeSession(s);
-  }
-
-  private void closeSession(State s) {
-    if (lane != null) {
-      s.close(lane, id, password, "the NOT NULL check session");
-      lane = null;
-      Arrays.fill(password, '\0');
-      password = null;
-    }
+  void disconnecting() {
+    cancelled |= asked != null && asked == checking;
+    checking = null;
   }
 
   // Actions
@@ -309,7 +247,7 @@ final class NullabilityTab implements Tab {
     if (asked != null) {
       return;
     }
-    lane(s).ifPresent(session -> {
+    lane().ifPresent(session -> {
       problem = null;
       tried = false;
       asking = "Reading catalog metadata of " + place() + "…";
@@ -331,7 +269,7 @@ final class NullabilityTab implements Tab {
             }
             tableSelection.reset();
           },
-          error -> reportFailure(s, error, "Could not read tables"));
+          error -> reportFailure(error, "Could not read tables"));
     });
   }
 
@@ -403,7 +341,7 @@ final class NullabilityTab implements Tab {
       return;
     }
     tried = false;
-    lane(s).ifPresent(session -> {
+    lane().ifPresent(session -> {
       problem = null;
       checked = true;
       cancelled = false;
@@ -441,7 +379,7 @@ final class NullabilityTab implements Tab {
           done++;
           nextTable(s, session, options);
         },
-        error -> failedCheck(s, current, error));
+        error -> failedCheck(current, error));
     asked = checking;
   }
 
@@ -474,7 +412,7 @@ final class NullabilityTab implements Tab {
     }
   }
 
-  private void failedCheck(State s, TableCandidate current, Exception error) {
+  private void failedCheck(TableCandidate current, Exception error) {
     if (error instanceof InterruptedException
         || (error instanceof QueryException qe
             && qe.failure() == QueryException.Failure.CANCELLED)) {
@@ -490,10 +428,10 @@ final class NullabilityTab implements Tab {
     for (int i = done + 1; i < queue.size(); i++) {
       tableStatus.put(queue.get(i).table(), "Not checked");
     }
-    reportFailure(s, error, "Check failed on " + tableName(current.table()));
+    reportFailure(error, "Check failed on " + tableName(current.table()));
   }
 
-  private void reportFailure(State s, Exception error, String title) {
+  private void reportFailure(Exception error, String title) {
     asked = null;
     checking = null;
     if (error instanceof InterruptedException
@@ -502,19 +440,7 @@ final class NullabilityTab implements Tab {
       return;
     }
     problem = new Problem(title, detail(error));
-    if (lane != null && lane.broken()) {
-      closeSession(s);
-    }
-  }
-
-  private String detail(Exception error) {
-    return ConsoleTab.words(
-        password,
-        switch (error) {
-          case QueryException q -> q.detail().isEmpty() ? q.failure().toString() : q.detail();
-          case ConnectionException c -> c.detail().isEmpty() ? c.failure().toString() : c.detail();
-          default -> error.getMessage() == null ? error.toString() : error.getMessage();
-        });
+    discardBroken();
   }
 
   // View

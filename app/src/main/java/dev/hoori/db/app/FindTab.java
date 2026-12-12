@@ -30,7 +30,6 @@ import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
-import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.find.Candidate;
 import dev.hoori.db.core.find.Finder;
 import dev.hoori.db.core.find.Found;
@@ -52,7 +51,7 @@ import java.util.function.Function;
  * table after another, each in one query, at most {@link Search#LIMIT} rows of it counted; it can
  * be cancelled between and in its queries. A column's hits open as its table filtered.
  */
-final class FindTab implements Tab {
+final class FindTab extends BrowsingTab {
 
   private static final DataGrid.Align LEFT = DataGrid.Align.LEFT;
   private static final DataGrid.Align RIGHT = DataGrid.Align.RIGHT;
@@ -92,7 +91,6 @@ final class FindTab implements Tab {
   /** A table that was not searched, and why, as the server said. */
   record Skipped(Candidate table, String why) implements Result {}
 
-  final UUID id;
   final Container scope;
   In in = In.OBJECTS;
   String text = "";
@@ -110,7 +108,6 @@ final class FindTab implements Tab {
   List<Candidate> queue = List.of(); // the tables of the search in data under way or last
   int done; // of them searched
   boolean cancelled; // the last search in data was cancelled
-  Lane.Asked asked; // the call under way, or null
   private Lane.Asked searching; // the last call that searched a table, which may be the one asked
   private String asking; // what it is, as the status line says it
   Problem problem; // why the last call failed, or null
@@ -124,15 +121,9 @@ final class FindTab implements Tab {
   private final GridColumns hitWidths = new GridColumns();
   private final GridColumns tableWidths = new GridColumns();
 
-  private Lane lane; // the search's own session, or null while it has none
-  private char[] password; // a copy, for masking it in what the server says; wiped as it ends
-  private boolean closed;
-  private final State state; // for close, which is called without one
-
   /** A search of the scope, with this text in its field to start with. */
   FindTab(State state, UUID id, Container scope, String text) {
-    this.state = state;
-    this.id = id;
+    super(state, id, scope.database().name(), "the search's session");
     this.scope = scope;
     this.text = text;
   }
@@ -161,34 +152,6 @@ final class FindTab implements Tab {
     return scope instanceof Database && table.container() instanceof Schema x
         ? x.name() + "." + table.name()
         : table.name();
-  }
-
-  // The session
-
-  /** The tab's session, opened where it has none; empty while the tree's connection is closed. */
-  private Optional<Lane> lane(State s) {
-    if (lane != null && lane.broken()) {
-      closeSession(s);
-    }
-    if (lane == null && !closed) {
-      var session = s.catalog.browsingSession(s, id, scope.database().name());
-      if (session == null) {
-        return Optional.empty();
-      }
-      password = session.password();
-      lane = session.lane();
-    }
-    return Optional.ofNullable(lane);
-  }
-
-  /** Whether it has a session of its own. */
-  boolean connected() {
-    return lane != null;
-  }
-
-  /** Whether a call is under way. */
-  boolean busy() {
-    return asked != null;
   }
 
   // Handlers
@@ -220,7 +183,7 @@ final class FindTab implements Tab {
       return;
     }
     // Where it has no session, the note says that it is not connected.
-    lane(s).ifPresent(session -> {
+    lane().ifPresent(session -> {
       problem = null;
       asking = "Reading the tables of " + place() + "…";
       asked = session.ask(
@@ -237,7 +200,7 @@ final class FindTab implements Tab {
             }
             tables.reset();
           },
-          error -> failed(s, error, "The tables could not be read"));
+          error -> failed(error, "The tables could not be read"));
     });
   }
 
@@ -296,7 +259,7 @@ final class FindTab implements Tab {
       readTables(s);
       return;
     }
-    lane(s).ifPresent(session -> find(s, session));
+    lane().ifPresent(session -> find(s, session));
   }
 
   private void find(State s, Lane session) {
@@ -315,7 +278,7 @@ final class FindTab implements Tab {
             found = read;
             say(s, count(read.size(), "object", "objects") + " found");
           },
-          error -> failed(s, error, "The objects could not be searched"));
+          error -> failed(error, "The objects could not be searched"));
       return;
     }
     // Set apart from a search of objects, which leaves the hits and how they were found.
@@ -370,7 +333,7 @@ final class FindTab implements Tab {
             next(s, session);
             return;
           }
-          failed(s, error, "The search stopped at " + name(table.table()));
+          failed(error, "The search stopped at " + name(table.table()));
         });
   }
 
@@ -388,26 +351,13 @@ final class FindTab implements Tab {
     }
   }
 
-  private void failed(State s, Exception error, String title) {
+  private void failed(Exception error, String title) {
     asked = null;
     if (error instanceof InterruptedException) {
       return; // cancelled, or its session ended under it
     }
     problem = new Problem(title, detail(error));
-    if (lane != null && lane.broken()) {
-      closeSession(s); // the next search opens a session anew
-    }
-  }
-
-  // The server's words, withheld where they hold the password.
-  private String detail(Exception error) {
-    return ConsoleTab.words(
-        password,
-        switch (error) {
-          case QueryException q -> q.detail().isEmpty() ? q.failure().toString() : q.detail();
-          case ConnectionException c -> c.detail().isEmpty() ? c.failure().toString() : c.detail();
-          default -> error.getMessage() == null ? error.toString() : error.getMessage();
-        });
+    discardBroken();
   }
 
   /** Opens a result: a table, view or column in the tree, a definition or a hit's rows. */
@@ -476,34 +426,10 @@ final class FindTab implements Tab {
     });
   }
 
-  static final String CLOSE_FAILED = "Closing the search's session failed: ";
-
-  /**
-   * Its session ends, as its connection was disconnected or changed: what runs is given up and the
-   * connection closed, which Exit waits for. What was found stays.
-   */
-  void end(State s) {
-    if (asked != null) {
-      cancelled |= asked == searching;
-      asked.cancel();
-      asked = null;
-    }
-    closeSession(s);
-  }
-
-  private void closeSession(State s) {
-    if (lane != null) {
-      s.close(lane, id, password, "the search's session");
-      lane = null;
-      Arrays.fill(password, '\0');
-      password = null;
-    }
-  }
-
   @Override
-  public void close() {
-    closed = true;
-    end(state);
+  void disconnecting() {
+    cancelled |= asked != null && asked == searching;
+    searching = null;
   }
 
   // The view

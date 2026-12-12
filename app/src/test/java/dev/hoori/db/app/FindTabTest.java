@@ -201,7 +201,7 @@ class FindTabTest {
         PG, FakeServers.serverError(Failure.Kind.CONNECTION_LOST, "no answer to the close"));
     c.run(app, "key W control\nframe\nadvance 1\nframe\n" + SETTLE);
     var said = app.state().notices.stream()
-        .filter(n -> n.what().startsWith(FindTab.CLOSE_FAILED))
+        .filter(n -> n.what().startsWith("Closing the search's session failed: "))
         .toList();
     assertEquals(1, said.size(), app.state().notices.toString());
     assertEquals("shop-prod", said.getFirst().connection());

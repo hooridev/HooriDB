@@ -28,9 +28,7 @@ import dev.hoori.db.core.AtomicFile;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
-import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Settings;
-import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.types.TableType;
 import dev.hoori.db.core.types.TypeScript;
 import dev.hoori.db.core.types.TypeScript.Options;
@@ -38,7 +36,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -56,7 +53,7 @@ import java.util.UUID;
  * batch at a time, one collection after another, and the declarations grow with each batch, until
  * all are read or Stop keeps what was read.
  */
-final class TypesTab implements Tab {
+final class TypesTab extends BrowsingTab {
 
   static final String TITLE = "TypeScript types";
 
@@ -65,12 +62,10 @@ final class TypesTab implements Tab {
   /** Why a call failed: a title and what the server said. */
   record Problem(String title, String text) {}
 
-  final UUID id;
   final Container container;
   final Optional<Table> table; // the one table or view, or empty for all of the container's
 
   List<TableType> found; // what was read, or null before it was
-  Lane.Asked asked; // the read under way, or null
   Problem problem; // why the last read or save failed, or null
   private String text = ""; // the declarations of what was read, as the options say
   private Options written; // the options the text was written with, or null before it was
@@ -88,14 +83,8 @@ final class TypesTab implements Tab {
   String said; // what the tab says for a while in its status line, or null
   private int says;
 
-  private Lane lane; // the tab's own session, or null while it has none
-  private char[] password; // a copy, for masking it in what the server says; wiped as it ends
-  private boolean closed;
-  private final State state; // for close, which is called without one
-
   TypesTab(State state, UUID id, Container container, Optional<Table> table) {
-    this.state = state;
-    this.id = id;
+    super(state, id, container.database().name(), "the types' session");
     this.container = container;
     this.table = table;
     this.sample = state.settings.documentSample();
@@ -114,33 +103,10 @@ final class TypesTab implements Tab {
     });
   }
 
-  /** Whether a read is under way. */
-  boolean busy() {
-    return asked != null;
-  }
-
   /** Whether it declares collections of documents, whose types it infers from a sample. */
   boolean documents(State s) {
     var profile = s.profile(id);
     return profile != null && Language.of(profile.provider()).documents();
-  }
-
-  // The session
-
-  /** The tab's session, opened where it has none; empty while the tree's connection is closed. */
-  private Optional<Lane> lane(State s) {
-    if (lane != null && lane.broken()) {
-      closeSession(s);
-    }
-    if (lane == null && !closed) {
-      var session = s.catalog.browsingSession(s, id, container.database().name());
-      if (session == null) {
-        return Optional.empty();
-      }
-      password = session.password();
-      lane = session.lane();
-    }
-    return Optional.ofNullable(lane);
   }
 
   // Handlers
@@ -151,7 +117,7 @@ final class TypesTab implements Tab {
       return;
     }
     // Where it has no session, the note says that it is not connected.
-    lane(s).ifPresent(session -> {
+    lane().ifPresent(session -> {
       problem = null;
       if (documents(s)) {
         sampleAll(s, session);
@@ -168,7 +134,7 @@ final class TypesTab implements Tab {
             asked = null;
             setTypes(got);
           },
-          error -> failed(s, error, READ_FAILED));
+          error -> failed(error, READ_FAILED));
     });
   }
 
@@ -190,7 +156,7 @@ final class TypesTab implements Tab {
           asked = null;
           begin(s, session, got);
         },
-        error -> failed(s, error, READ_FAILED));
+        error -> failed(error, READ_FAILED));
   }
 
   private void begin(State s, Lane session, List<Table> collections) {
@@ -227,7 +193,7 @@ final class TypesTab implements Tab {
             samples = null;
           }
         },
-        error -> failed(s, error, READ_FAILED));
+        error -> failed(error, READ_FAILED));
   }
 
   /** Keep completed batches, and free the cursor before another run can start on this session. */
@@ -242,19 +208,20 @@ final class TypesTab implements Tab {
     setTypes(batch == null || batch.types().isEmpty() ? null : batch.types());
     var cancelled = samples;
     samples = null;
-    if (cancelled != null && lane != null) {
-      lane.ask(
-          s.app,
-          "free the sample's cursor",
-          Lane.Priority.VIEW,
-          _ -> {
-            cancelled.close();
-            return true;
-          },
-          _ -> {},
-          _ -> {
-            // The server frees it as the session ends, or after its own timeout.
-          });
+    if (cancelled != null) {
+      currentLane()
+          .ifPresent(lane -> lane.ask(
+              s.app,
+              "free the sample's cursor",
+              Lane.Priority.VIEW,
+              _ -> {
+                cancelled.close();
+                return true;
+              },
+              _ -> {},
+              _ -> {
+                // The server frees it as the session ends, or after its own timeout.
+              }));
     }
   }
 
@@ -270,27 +237,14 @@ final class TypesTab implements Tab {
     }
   }
 
-  private void failed(State s, Exception error, String title) {
+  private void failed(Exception error, String title) {
     asked = null;
     samples = null;
     if (error instanceof InterruptedException) {
       return; // cancelled, or its session ended under it
     }
     problem = new Problem(title, detail(error));
-    if (lane != null && lane.broken()) {
-      closeSession(s); // the next read opens a session anew
-    }
-  }
-
-  // The server's words, withheld where they hold the password.
-  private String detail(Exception error) {
-    return ConsoleTab.words(
-        password,
-        switch (error) {
-          case QueryException q -> q.detail().isEmpty() ? q.failure().toString() : q.detail();
-          case ConnectionException c -> c.detail().isEmpty() ? c.failure().toString() : c.detail();
-          default -> error.getMessage() == null ? error.toString() : error.getMessage();
-        });
+    discardBroken();
   }
 
   /** The declarations as the user's TypeScript settings write them now; empty before the read. */
@@ -411,34 +365,26 @@ final class TypesTab implements Tab {
     });
   }
 
-  /** Its session ends, as its connection was disconnected or changed; what was read stays. */
-  void end(State s) {
+  @Override
+  void disconnecting() {
     if (asked != null) {
-      asked.cancel();
-      asked = null;
       stopped = samples != null;
     }
     samples = null; // its cursor goes with the session
-    closeSession(s);
   }
 
-  private void closeSession(State s) {
-    if (lane != null) {
-      s.close(lane, id, password, "the types' session");
-      lane = null;
-      Arrays.fill(password, '\0');
-      password = null;
-    }
+  @Override
+  public void connectedManaged(State s) {
+    read(s);
   }
 
   @Override
   public void close() {
-    closed = true;
     if (saving != null) {
       saving.cancel();
       saving = null;
     }
-    end(state);
+    super.close();
   }
 
   // The view
