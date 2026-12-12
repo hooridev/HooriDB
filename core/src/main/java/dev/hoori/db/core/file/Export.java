@@ -2,9 +2,11 @@ package dev.hoori.db.core.file;
 
 import dev.hoori.db.core.AtomicFile;
 import dev.hoori.db.core.catalog.Table;
+import dev.hoori.db.core.data.Page;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.query.QueryException;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileSystemException;
@@ -33,6 +35,26 @@ public final class Export {
       Pattern.compile("(?i)con|prn|aux|nul|(?:com|lpt)[0-9\u00b9\u00b2\u00b3]");
 
   private Export() {}
+
+  /**
+   * The text a sample of whole values would write, without the encoding's byte order mark.
+   * Uses the same writer and character checks as a file, without opening one.
+   *
+   * @throws IllegalArgumentException if the sample contains a partial value
+   * @throws IOException if a value cannot be written in the format
+   */
+  public static String preview(Format format, Page sample) throws IOException {
+    var out = new ByteArrayOutputStream();
+    var writer = RowWriter.of(format, out);
+    writer.fields(sample.fields());
+    for (var row : sample.rows()) {
+      writer.row(row);
+    }
+    writer.finish();
+    var encoding = format instanceof Format.Delimited d ? d.encoding() : Encoding.UTF_8;
+    var text = out.toString(encoding.charset());
+    return encoding.marked() && !text.isEmpty() ? text.substring(1) : text;
+  }
 
   /** What reads the rows, as {@link Rows#each} with its columns: the number of rows. */
   @FunctionalInterface

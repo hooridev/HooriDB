@@ -11,14 +11,17 @@ For a new table with its structure, see [Copy tables](/docs/features/copy-tables
 
 <Shot
   name="export-data"
-  alt="The Export data dialog after exporting customers, orders and products to CSV files"
+  alt="The Export data dialog showing sample rows from order_totals beside three selected tables and views"
 />
 
 1. In **Workspace**, right-click a table and choose **Data > Export data…**. You can also select a table, view, database or schema and use **File > Export data…** or the command palette (`Ctrl+Shift+P`).
-2. Check the tables and views to export. Opening the dialog from a table selects just that table. **All** and **None** select or clear the whole list.
+2. Check the tables and views to export. Opening the dialog from a table selects just that table. Filtering the list keeps your selection. **All** and **None** apply to the entire list, including hidden entries.
 3. Choose the **Format**. CSV uses commas, semicolons or pipes. TSV uses tabs. **JSON array** writes a single array of objects. **JSON Lines** writes one object per line.
 4. For a single table, choose **Columns**. HooriDB writes them in table order. For multiple tables, it writes every column.
-5. Press **Choose…** beside **Folder**, choose a destination and press **Export**.
+5. Click the name of a checked table to preview its file. **Table** shows the values in columns. **Text** shows the formatted file, including the header and quoting you chose.
+6. Press **Choose…** beside **Destination**, choose a folder and press **Export**.
+
+The preview reads up to nine rows from the active table. Changing the format or column selection reuses that sample. If a value is too long to preview in full, use **Table** to see its beginning. The data can change between preview and export.
 
 The export uses a separate read-only session. HooriDB streams the results of one query per table and shows the row count as it writes. Long text and binary values are exported in full, even when the grid shows a shortened value.
 
@@ -32,7 +35,7 @@ Each table gets its own file, such as `orders.csv`, `orders.tsv`, `orders.json` 
 
 ### Options for CSV and TSV
 
-Set defaults under **Settings > Import & export**. In the export dialog, expand **Advanced options** for quoting, NULL, encoding and line endings.
+Set defaults under **Settings > Import & export**. In the export dialog, use the gear button to open **Advanced options** for quoting, NULL, encoding and line endings.
 
 | Option        | What to choose                                                                                                                                                                  |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

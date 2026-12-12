@@ -12,8 +12,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.rethinkj.ui.App;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.ConnectionException;
+import dev.hoori.db.core.data.Rows;
+import dev.hoori.db.core.query.QueryException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AutoClose;
@@ -26,6 +29,12 @@ class TableFilesTest {
 
   private static final String CUSTOMERS = PG + "/shop.public.customers";
   private static final String ORDERS = PG + "/shop.public.orders";
+
+  private static final String READ_CUSTOMERS = "read " + CUSTOMERS + " 0-9";
+  private static final String PREVIEW_CUSTOMERS = """
+      press role=button label="Preview customers"
+      frame
+      """;
 
   private static final String ONE_ROW_BATCH = """
         press role=radio label="Commit each batch"
@@ -115,6 +124,86 @@ class TableFilesTest {
   }
 
   @Test
+  void previewsOnlyTheActiveTableAndReusesItsRowsForFormatChanges() throws Exception {
+    var app = exporting("public");
+    var opened = c.tree("opened");
+    assertTrue(line(opened, "#preview-file").contains("orders.csv"), opened);
+    assertTrue(opened.contains("#preview-grid"), opened);
+    assertFalse(servers.calls.contains(READ_CUSTOMERS));
+    var text = c.view(app, PREVIEW_CUSTOMERS + SETTLE + """
+        press role=radio label="Text"
+        frame
+        """);
+    assertTrue(line(text, "#preview-file").contains("customers.csv"), text);
+    assertTrue(checked(text, "orders") && checked(text, "customers"), text);
+    assertTrue(line(text, "#preview-text").contains("1,Alice"), text);
+    c.run(app, "dialog " + quoted(out) + "\n" + press("choose-folder") + SETTLE);
+    var filtered = c.view(app, """
+        press #export-search
+        type "ORD"
+        frame
+        key Enter
+        frame
+        press role=radio label="JSON array"
+        frame
+        """);
+    assertTrue(line(filtered, "#preview-file").contains("customers.json"), filtered);
+    assertFalse(filtered.contains("role=checkbox label=\"customers\""), filtered);
+    assertEquals(1, servers.calls.stream().filter(READ_CUSTOMERS::equals).count());
+    assertFalse(servers.calls.stream().anyMatch(call -> call.startsWith("export ")));
+    assertTrue(files().isEmpty());
+  }
+
+  @Test
+  void changingThePreviewReleasesASlowReadWithoutChangingTheExport() throws Exception {
+    var app = exporting("public");
+    var gate = servers.hold(READ_CUSTOMERS);
+    try {
+      c.run(app, PREVIEW_CUSTOMERS);
+      app.await("read the columns to export", Duration.ofSeconds(5));
+      c.run(app, "frame\n");
+      assertTrue(servers.awaitCall(READ_CUSTOMERS, Duration.ofSeconds(5)));
+      var back = c.view(app, """
+          press role=button label="Preview orders"
+          frame
+          """ + SETTLE);
+      assertTrue(servers.interrupted.contains(READ_CUSTOMERS));
+      assertTrue(line(back, "#preview-file").contains("orders.csv"), back);
+      assertTrue(back.contains("#preview-grid"), back);
+      assertTrue(checked(back, "customers"), back);
+    } finally {
+      gate.countDown();
+    }
+  }
+
+  @Test
+  void theTextPreviewNeverPresentsAShortenedValueAsTheFileContents() throws Exception {
+    servers.values(CUSTOMERS, List.of(List.of(1L, Rows.shown("x".repeat(Rows.LIMIT + 1)))));
+    var app = exporting("customers");
+    var partial = c.view(app, """
+        press role=radio label="Text"
+        frame
+        """);
+    assertTrue(partial.contains("Some values are shortened"), partial);
+    var complete = c.view(app, check("name") + SHOWN);
+    assertTrue(line(complete, "#preview-text").contains("id"), complete);
+    assertFalse(complete.contains("Some values are shortened"), complete);
+  }
+
+  @Test
+  void aFailedSampleDoesNotPreventTheActualExport() throws Exception {
+    servers.fail(READ_CUSTOMERS, FakeServers.queryFailure(QueryException.Failure.OTHER));
+    var app = exporting("customers");
+    assertTrue(c.tree("opened").contains("Preview unavailable"));
+    var done = c.view(
+        app,
+        "dialog " + quoted(out) + "\n" + press("choose-folder") + "await\nframe\n" + press("export")
+            + SETTLE);
+    assertTrue(line(done, "#export-outcome").contains("Exported"), done);
+    assertEquals(3, Files.readAllLines(out.resolve("customers.csv")).size());
+  }
+
+  @Test
   void writesTheCheckedTablesOfASchemaEachIntoAFileOfTheFolder() throws Exception {
     var app = exporting("public");
     var opened = c.tree("opened");
@@ -168,9 +257,18 @@ class TableFilesTest {
     assertFalse(checked(opened, "orders"), opened);
     assertTrue(checked(opened, "id"), opened);
 
+    var text = c.view(app, check("id") + """
+        press role=radio label="JSON Lines"
+        frame
+        press role=radio label="Text"
+        frame
+        """);
+    String sample = line(text, "#preview-text");
+    assertTrue(sample.contains("Alice") && !sample.contains("id\\\""), text);
+    assertEquals(1, servers.calls.stream().filter(READ_CUSTOMERS::equals).count());
     c.run(
         app,
-        check("id") + choose("format", "JSON Lines") + "dialog " + quoted(out) + "\n"
+        "dialog " + quoted(out) + "\n"
             + press("choose-folder") + "await\nframe\n" + press("export") + SETTLE
             + "snap done\n");
     assertTrue(line(c.tree("done"), "#export-outcome").contains("Exported"), c.tree("done"));
