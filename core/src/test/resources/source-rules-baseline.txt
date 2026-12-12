@@ -43,16 +43,6 @@ S1845 core/src/main/java/dev/hoori/db/core/dialect/ErrorDialect.java#ErrorDialec
 S1845 core/src/main/java/dev/hoori/db/core/dialect/MariaDb.java#MariaDb.Connect tls/TLS
 S1845 core/src/main/java/dev/hoori/db/core/dialect/MySql.java#MySql.Connect tls/TLS
 S1845 core/src/main/java/dev/hoori/db/core/dialect/PostgreSql.java#PostgreSql.Connect tls/TLS
-S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script aggregate/AGGREGATE
-S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script count/COUNT
-S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script cursor/CURSOR
-S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script database/DATABASE
-S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script distinct/DISTINCT
-S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script explain/EXPLAIN
-S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script find/FIND
-S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script limit/LIMIT
-S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script pipeline/PIPELINE
-S1845 core/src/main/java/dev/hoori/db/core/document/Script.java#Script verbosity/VERBOSITY
 S1845 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore uncached/UNCACHED
 S1845 core/src/main/java/dev/hoori/db/core/dump/Dump.java#Dump.Content data/DATA
 S1845 core/src/main/java/dev/hoori/db/core/dump/Dump.java#Dump.Content structure/STRUCTURE

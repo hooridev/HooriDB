@@ -65,7 +65,29 @@ class ShellHelpTest {
 
     assertNotNull(ShellHelp.method("find"));
     assertNotNull(ShellHelp.method("aggregate"));
-    assertNotNull(ShellHelp.method("sort"));
     assertTrue(ShellHelp.method("getIndexes").signature().endsWith("()"));
+  }
+
+  @Test
+  void cursorCompletionsFollowTheOuterCallAndStopAtATerminalMethod() {
+    var find = cursor("db.a.find({ key: ObjectId('0123456789abcdef01234567') }).limit(2).");
+    assertTrue(find.containsAll(List.of("sort", "size", "itcount", "project", "allowDiskUse")));
+    assertFalse(find.contains("readPref"));
+    assertEquals("count([filter])", ShellHelp.method("count").signature());
+    assertTrue(ShellHelp.cursorMethods("db.a.find().", Lexer.tokens("db.a.find().")).stream()
+        .anyMatch(m -> m.signature().equals("count()")));
+    var aggregate = cursor("db.a.aggregate([{ $match: { s: ')' } }]).comment('x').");
+    assertTrue(aggregate.containsAll(List.of("hint", "collation", "allowDiskUse")));
+    assertFalse(aggregate.contains("limit"));
+    assertTrue(cursor("db.a.aggregate([], {explain:true}).").isEmpty());
+    assertTrue(cursor("db.a.find().count().").isEmpty());
+    assertTrue(cursor("db.a.findOne().").isEmpty());
+    assertTrue(cursor("db.a.insertOne({}).").isEmpty());
+  }
+
+  private static List<String> cursor(String text) {
+    return ShellHelp.cursorMethods(text, Lexer.tokens(text)).stream()
+        .map(ShellHelp.Entry::name)
+        .toList();
   }
 }

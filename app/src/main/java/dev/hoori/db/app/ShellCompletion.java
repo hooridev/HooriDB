@@ -19,7 +19,7 @@ import java.util.regex.Pattern;
 /**
  * What a console of the shell suggests, by the tokens before the word: after {@code db.} the
  * collections of the console's database and the methods of db, after a collection its methods,
- * after a call the methods of a cursor, after a dollar context-scoped operators, inside quoted
+ * after a cursor the methods it supports, after a dollar context-scoped operators, inside quoted
  * document keys or aggregation {@code "$field"} references the collection's fields and nested
  * paths, and else the fields of the statement's collection and the values the shell makes. Nothing
  * in a plain string value, a regular expression or a comment.
@@ -35,21 +35,6 @@ record ShellCompletion() implements Suggestions.Strategy {
   }
 
   private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_$][\\w$]*");
-
-  /** The methods of a cursor that find gives. */
-  static final List<String> CURSOR_METHODS = List.of(
-      "sort",
-      "limit",
-      "skip",
-      "projection",
-      "count",
-      "explain",
-      "pretty",
-      "toArray",
-      "hint",
-      "maxTimeMS",
-      "collation",
-      "comment");
 
   /** An operator's dollar is not matched, so that {@code $set} also finds {@code $addToSet}. */
   @Override
@@ -87,9 +72,20 @@ record ShellCompletion() implements Suggestions.Strategy {
       return into;
     }
     if (dot && is(before, code, n - 2, ")")) {
-      return methods(CURSOR_METHODS, Symbol.CODE, statement, caret, word);
+      return cursorMethods(ShellHelp.cursorMethods(before, code), statement, caret, word);
     }
     return fields(known, CollectionNames.first(before, code));
+  }
+
+  private static List<Suggestions.Candidate> cursorMethods(
+      List<ShellHelp.Entry> available, String statement, int caret, String word) {
+    var entries = new ArrayList<Suggestions.Candidate>();
+    for (var help : available) {
+      // Keep common operations visible when the popup opens. A typed prefix ranks normally.
+      int priority = word.isEmpty() ? -entries.size() : 0;
+      entries.add(method(help.name(), help, Symbol.CODE, priority, statement, caret, word));
+    }
+    return entries;
   }
 
   private static List<Lexer.Token> codeTokens(String text) {
@@ -244,13 +240,23 @@ record ShellCompletion() implements Suggestions.Strategy {
       Collection<String> methods, Symbol symbol, String statement, int caret, String word) {
     var into = new ArrayList<Suggestions.Candidate>();
     for (var method : methods) {
-      var help = ShellHelp.method(method);
-      var target = help == null ? null : new Suggestions.Target.OfShell(help);
-      boolean takesArgs = help == null || !help.signature().endsWith("()");
-      into.add(Suggestions.callCandidate(
-          method, method, method, symbol, "method", 0, target, takesArgs, statement, caret, word));
+      into.add(method(method, ShellHelp.method(method), symbol, 0, statement, caret, word));
     }
     return into;
+  }
+
+  private static Suggestions.Candidate method(
+      String name,
+      ShellHelp.Entry help,
+      Symbol symbol,
+      int priority,
+      String statement,
+      int caret,
+      String word) {
+    var target = help == null ? null : new Suggestions.Target.OfShell(help);
+    boolean takesArgs = help == null || !help.signature().endsWith("()");
+    return Suggestions.callCandidate(
+        name, name, name, symbol, "method", priority, target, takesArgs, statement, caret, word);
   }
 
   /** The fields and nested paths of the collection, or null for none, and shell constructors. */

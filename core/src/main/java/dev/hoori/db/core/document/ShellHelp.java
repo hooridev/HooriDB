@@ -34,7 +34,7 @@ public final class ShellHelp {
   private record Frame(char open, String call, int argIndex, String lastKey) {}
 
   private static final Set<String> QUERY_METHODS = Set.of(
-      "find",
+      Script.FIND_COMMAND,
       "findOne",
       "countDocuments",
       "count",
@@ -285,9 +285,15 @@ public final class ShellHelp {
           OperatorScope.EXPRESSION));
 
   private static final Map<String, Entry> METHODS = List.of(
-          method("find", "find([filter [, projection]])", "Selects documents matching the filter."),
+          method(
+              Script.FIND_COMMAND,
+              "find([filter [, projection]])",
+              "Selects documents matching the filter."),
           method("findOne", "findOne([filter [, projection]])", "Returns one matching document."),
-          method("aggregate", "aggregate(pipeline [, options])", "Runs an aggregation pipeline."),
+          method(
+              Script.AGGREGATE_COMMAND,
+              "aggregate(pipeline [, options])",
+              "Runs an aggregation pipeline."),
           method(
               "countDocuments",
               "countDocuments([filter [, options]])",
@@ -327,25 +333,7 @@ public final class ShellHelp {
               "Creates an index on the collection."),
           method("dropIndex", "dropIndex(name | keys)", "Drops an index from the collection."),
           method("getIndexes", "getIndexes()", "Lists all indexes on the collection."),
-          method(
-              "sort", "sort({ field: 1 | -1 })", "Orders cursor results by the specified fields."),
-          method("limit", "limit(n)", "Caps the number of documents returned by the cursor."),
-          method("skip", "skip(n)", "Skips the first n documents in the cursor."),
-          method("projection", "projection({ field: 1 | 0 })", "Specifies fields to return."),
-          method("explain", "explain([verbosity])", "Returns the query execution plan."),
-          method(
-              "hint",
-              "hint(indexName | keys)",
-              "Forces the query planner to use a specific index."),
-          method("maxTimeMS", "maxTimeMS(ms)", "Sets a server-side time limit in milliseconds."),
-          method(
-              "collation", "collation({ locale, … })", "Specifies language-specific string rules."),
-          method(
-              "comment",
-              "comment(text)",
-              "Attaches a comment to the query for logs and profiling."),
-          method("pretty", "pretty()", "Formats cursor output (no-op in HooriDB)."),
-          method("toArray", "toArray()", "Materializes cursor results into an array."),
+          method("count", "count([filter])", "Counts documents matching the filter."),
           method("runCommand", "runCommand({ command })", "Runs a database command document."),
           method(
               "getCollection",
@@ -362,7 +350,61 @@ public final class ShellHelp {
 
   /** Metadata for a known MongoDB shell method, or null. */
   public static Entry method(String name) {
-    return METHODS.get(name);
+    var entry = METHODS.get(name);
+    var cursor = CursorMethod.named(name);
+    return entry != null || cursor == null ? entry : cursor.help();
+  }
+
+  /** Methods on the cursor immediately before the final dot, excluding comments from the tokens. */
+  public static List<Entry> cursorMethods(String text, List<Lexer.Token> code) {
+    int close = code.size() - 2;
+    while (close >= 0 && code.get(close).is(text, ')')) {
+      int open = openingParenthesis(text, code, close);
+      if (open < 2 || !code.get(open - 2).is(text, '.')) {
+        return List.of();
+      }
+      var name = callBefore(text, code, open);
+      if (name.equals(Script.FIND_COMMAND)) {
+        return CursorMethod.FIND_METHODS;
+      }
+      if (name.equals(Script.AGGREGATE_COMMAND)) {
+        return aggregateMethods(text, code, close);
+      }
+      var method = CursorMethod.named(name);
+      if (method == null || method.terminal()) {
+        return List.of();
+      }
+      close = open - 3;
+    }
+    return List.of();
+  }
+
+  // Only an aggregate with an options document can ask for a plan instead of a cursor.
+  private static List<Entry> aggregateMethods(String text, List<Lexer.Token> code, int close) {
+    if (code.get(close - 1).is(text, '}')) {
+      var parsed = Script.Parsed.of(text.substring(0, code.get(close).end()));
+      if (parsed.explains()
+          && Script.AGGREGATE_COMMAND.equals(parsed.request().command().first())) {
+        return List.of();
+      }
+    }
+    return CursorMethod.AGGREGATE_METHODS;
+  }
+
+  private static int openingParenthesis(String text, List<Lexer.Token> code, int close) {
+    int depth = 1;
+    for (int i = close - 1; i >= 0; i--) {
+      var token = code.get(i);
+      if (token.is(text, ')')) {
+        depth++;
+      } else if (token.is(text, '(')) {
+        depth--;
+        if (depth == 0) {
+          return i;
+        }
+      }
+    }
+    return -1;
   }
 
   /** Operators matching {@code scope}. */
@@ -477,7 +519,7 @@ public final class ShellHelp {
 
   private static OperatorScope scopeForCall(
       List<Frame> frames, int callIdx, String call, int argIndex) {
-    if (call.equals("aggregate")) {
+    if (call.equals(Script.AGGREGATE_COMMAND)) {
       return isPipelineStageObject(frames, callIdx)
           ? OperatorScope.STAGE
           : OperatorScope.EXPRESSION;
