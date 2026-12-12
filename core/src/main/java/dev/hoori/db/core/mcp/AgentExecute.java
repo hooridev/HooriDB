@@ -1,5 +1,7 @@
 package dev.hoori.db.core.mcp;
 
+import static dev.hoori.db.core.mcp.AgentSql.elapsed;
+
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.dialect.ClientDialect;
@@ -7,16 +9,12 @@ import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentRun;
 import dev.hoori.db.core.document.DocumentSession;
 import dev.hoori.db.core.document.Script;
-import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
 import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.execution.Result;
-import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
-import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
-import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.Reads;
 import dev.hoori.db.core.sql.TransactionControl;
@@ -125,13 +123,20 @@ public final class AgentExecute {
   public sealed interface EndOutcome {
     Duration took();
 
+    List<Message> messages();
+
     record Committed(Transaction after, List<Message> messages, Duration took)
         implements EndOutcome {}
 
     record RolledBack(Transaction after, List<Message> messages, boolean incomplete, Duration took)
         implements EndOutcome {}
 
-    record NotOpen(Transaction before, Duration took) implements EndOutcome {}
+    record NotOpen(Transaction before, Duration took) implements EndOutcome {
+      @Override
+      public List<Message> messages() {
+        return List.of();
+      }
+    }
 
     record Failed(
         Failure failure,
@@ -244,83 +249,12 @@ public final class AgentExecute {
       return new Outcome.Refused(invalid);
     }
     long started = System.nanoTime();
-    var ready = ensureManual(connection, provider, started);
-    if (ready != null) {
-      return ready;
-    }
-    return runStatement(connection, provider, sql, started);
-  }
-
-  private static Outcome ensureManual(Connection connection, Provider provider, long started) {
     try {
-      var status = Status.of(connection, provider);
-      if (status.autoCommit() == null) {
-        return new Outcome.Failed(
-            Failure.of(Failure.Kind.OTHER, UNVERIFIABLE_AUTOCOMMIT),
-            Transaction.UNKNOWN,
-            elapsed(started),
-            false);
-      }
-      if (Boolean.TRUE.equals(status.autoCommit())) {
-        if (status.transaction() != Transaction.NONE) {
-          return new Outcome.Failed(
-              Failure.of(
-                  Failure.Kind.OTHER,
-                  "Auto-commit is on while a transaction is open; refusing to execute."),
-              status.transaction(),
-              elapsed(started),
-              false);
-        }
-        Query.within(
-            connection,
-            provider,
-            Execution.ENDING,
-            () -> Journal.call(Purpose.TRANSACTION, Journal.autoCommit(false), () -> {
-              connection.setAutoCommit(false);
-              return null;
-            }));
-        var after = Status.of(connection, provider);
-        if (!Boolean.FALSE.equals(after.autoCommit())) {
-          return new Outcome.Failed(
-              Failure.of(Failure.Kind.OTHER, UNVERIFIABLE_AUTOCOMMIT),
-              after.transaction(),
-              elapsed(started),
-              false);
-        }
-      }
-      return null;
+      return AgentSql.execute(new AgentSql.Jdbc(connection, provider), sql, started)
+          .outcome();
     } catch (QueryException e) {
       return failedFromQuery(connection, provider, e, started);
     }
-  }
-
-  private static Outcome runStatement(
-      Connection connection, Provider provider, String sql, long started) {
-    var collector = new Collector();
-    Failure failure = null;
-    boolean connectionLost = false;
-    Transaction tx = Transaction.UNKNOWN;
-    var execution = new Execution(connection, provider, sql, false, Purpose.AGENT);
-    try {
-      var step = readAll(execution::next, collector);
-      failure = step.failure();
-      connectionLost = step.connectionLost();
-      tx = step.transaction();
-    } finally {
-      var abandoned = execution.abandon();
-      if (abandoned.connectionLost()) {
-        connectionLost = true;
-      }
-    }
-    if (!connectionLost && tx == Transaction.UNKNOWN) {
-      tx = readTransaction(connection, provider);
-    }
-    var took = elapsed(started);
-    if (failure != null) {
-      return new Outcome.Failed(
-          failure, tx, took, connectionLost || failure.kind() == Failure.Kind.CONNECTION_LOST);
-    }
-    return collector.finish(tx, took, connectionLost);
   }
 
   /** What reading a statement to its end came to: its first failure, if any. */
@@ -357,29 +291,12 @@ public final class AgentExecute {
    * Purpose#TRANSACTION}) only if the server confirms a transaction is {@link Transaction#OPEN}.
    */
   public static EndOutcome commit(Connection connection, Provider provider) {
-    long started = System.nanoTime();
-    Transaction before;
-    try {
-      before = Status.of(connection, provider).transaction();
-    } catch (QueryException e) {
-      var lost = e.connectionLost();
-      return new EndOutcome.Failed(
-          Failure.fromQuery(connection, provider, e),
-          Transaction.UNKNOWN,
-          List.of(),
-          false,
-          elapsed(started),
-          lost);
-    }
-    if (before != Transaction.OPEN) {
-      return new EndOutcome.NotOpen(before, elapsed(started));
-    }
-    return finishTransaction(connection, provider, true, started);
+    return finishTransaction(connection, provider, true);
   }
 
   /** Sends {@code ROLLBACK} (logged under {@link Purpose#TRANSACTION}) on the write connection. */
   public static EndOutcome rollback(Connection connection, Provider provider) {
-    return finishTransaction(connection, provider, false, System.nanoTime());
+    return finishTransaction(connection, provider, false);
   }
 
   /**
@@ -392,51 +309,26 @@ public final class AgentExecute {
   }
 
   private static EndOutcome finishTransaction(
-      Connection connection, Provider provider, boolean isCommit, long started) {
-    var sql = endSql(provider, isCommit);
-    var execution = new Execution(connection, provider, sql, false, Purpose.TRANSACTION);
-    Portion portion;
-    boolean connectionLost = false;
+      Connection connection, Provider provider, boolean commit) {
+    var session = new AgentSql.Jdbc(connection, provider);
+    var sql = endSql(provider, commit);
+    long started = System.nanoTime();
     try {
-      portion = execution.next(1);
-    } finally {
-      var abandoned = execution.abandon();
-      if (abandoned.connectionLost()) {
-        connectionLost = true;
-      }
-    }
-    var failure = firstFailure(portion);
-    var messages = portion.messages();
-    var after = portion.transaction();
-    if (failure != null) {
-      boolean lost = connectionLost || lost(portion);
-      if (!lost && after == Transaction.UNKNOWN) {
-        after = readTransaction(connection, provider);
-      }
+      return commit ? AgentSql.commit(session, sql, () -> {}) : AgentSql.rollback(session, sql);
+    } catch (QueryException e) {
       return new EndOutcome.Failed(
-          failure, after, messages, isCommit && lost, elapsed(started), lost);
+          Failure.fromQuery(connection, provider, e),
+          Transaction.UNKNOWN,
+          List.of(),
+          false,
+          elapsed(started),
+          e.connectionLost());
     }
-    if (!connectionLost && after == Transaction.UNKNOWN) {
-      after = readTransaction(connection, provider);
-    }
-    if (isCommit) {
-      return new EndOutcome.Committed(after, messages, elapsed(started));
-    }
-    boolean incomplete = messages.stream().anyMatch(m -> m.code() == NOT_ROLLED_BACK);
-    return new EndOutcome.RolledBack(after, messages, incomplete, elapsed(started));
   }
 
   /** Returns the first non-cancel failure in a portion, or the first cancel failure, or null. */
   public static Failure firstFailure(Portion portion) {
     return portion.failure();
-  }
-
-  private static Transaction readTransaction(Connection connection, Provider provider) {
-    try {
-      return Status.of(connection, provider).transaction();
-    } catch (QueryException _) {
-      return Transaction.UNKNOWN;
-    }
   }
 
   private static Outcome.Failed failedFromQuery(
@@ -446,10 +338,6 @@ public final class AgentExecute {
         Transaction.UNKNOWN,
         elapsed(started),
         e.connectionLost());
-  }
-
-  private static Duration elapsed(long startedNanos) {
-    return Duration.ofNanos(Math.max(0L, System.nanoTime() - startedNanos));
   }
 
   /**

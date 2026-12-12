@@ -6,10 +6,11 @@ import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
-import dev.hoori.db.core.execution.Portion;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.mcp.AgentExecute;
+import dev.hoori.db.core.mcp.AgentExecute.EndOutcome;
+import dev.hoori.db.core.mcp.AgentSql;
 import dev.hoori.db.core.mcp.McpProtocol;
 import dev.hoori.db.core.mcp.McpTools;
 import dev.hoori.db.core.query.QueryException;
@@ -261,8 +262,22 @@ final class AgentWrites {
   }
 
   private record Executed(AgentExecute.Outcome outcome, String usedDb, List<Message> messages) {
-    Executed(AgentExecute.Outcome outcome, String usedDb) {
-      this(outcome, usedDb, List.of());
+    static Executed run(
+        Servers.Link link,
+        String database,
+        boolean switchDatabase,
+        String statement,
+        Script.Parsed parsed)
+        throws QueryException {
+      long started = System.nanoTime();
+      if (switchDatabase) {
+        link.use(database);
+      }
+      if (parsed != null) {
+        return new Executed(link.agentExecute(parsed), database, List.of());
+      }
+      var result = AgentSql.execute(link, statement, started);
+      return new Executed(result.outcome(), database, result.messages());
     }
   }
 
@@ -299,19 +314,15 @@ final class AgentWrites {
     if (!ws.documents && ws.pinnedDatabase == null) {
       ws.pinnedDatabase = targetDb;
     }
-    String prevUsed = ws.laneUsedDb;
-    boolean switches = useDb != null && !useDb.equals(prevUsed);
+    boolean switches = useDb != null && !useDb.equals(ws.laneUsedDb);
     var laneSession = ws.laneSession;
-    Lane.Call<Executed, ?> call = ws.documents
-        ? link -> runDocumentExecuteOnLink(link, useDb, prevUsed, parsed)
-        : link -> runExecuteOnLink(link, useDb, prevUsed, statement);
     var stoppable = laneSession
         .lane()
         .askStoppable(
             s.app,
             "agent execute",
             Lane.Priority.VIEW,
-            call,
+            link -> Executed.run(link, useDb, switches, statement, parsed),
             executed -> onExecuteDone(s, ws, laneSession, live, maskedStatement, executed, onDone),
             error -> {
               if (switches && ws.laneSession == laneSession) {
@@ -344,94 +355,6 @@ final class AgentWrites {
     ws.laneOpenDb = openDb;
     ws.laneUsedDb = null;
     return true;
-  }
-
-  private static Executed runDocumentExecuteOnLink(
-      Servers.Link link, String useDb, String prevUsed, Script.Parsed parsed)
-      throws QueryException {
-    String currentUsed = prevUsed;
-    if (useDb != null && !useDb.equals(prevUsed)) {
-      link.use(useDb);
-      currentUsed = useDb;
-    }
-    return new Executed(link.agentExecute(parsed), currentUsed);
-  }
-
-  private static Executed runExecuteOnLink(
-      Servers.Link link, String useDb, String prevUsed, String sql) throws QueryException {
-    long started = System.nanoTime();
-    String currentUsed = prevUsed;
-    if (useDb != null && !useDb.equals(prevUsed)) {
-      link.use(useDb);
-      currentUsed = useDb;
-    }
-    var notReady = ensureManualOnLink(link, started);
-    if (notReady != null) {
-      return new Executed(notReady, currentUsed);
-    }
-    var collector = new AgentExecute.Collector();
-    Failure failure = null;
-    boolean connectionLost = false;
-    Transaction tx = Transaction.UNKNOWN;
-    var run = link.run(sql, Purpose.AGENT);
-    try {
-      var step = AgentExecute.readAll(run::next, collector);
-      failure = step.failure();
-      connectionLost = step.connectionLost();
-      tx = step.transaction();
-    } finally {
-      var lost = run.close().failure().filter(f -> f.kind() == Failure.Kind.CONNECTION_LOST);
-      if (lost.isPresent()) {
-        connectionLost = true;
-        // The rows read succeeded, but the transaction they ran in is gone with the connection.
-        failure = failure == null ? lost.get() : failure;
-      }
-    }
-    if (!connectionLost && tx == Transaction.UNKNOWN) {
-      tx = readStatusSafe(link);
-    }
-    var took = elapsed(started);
-    if (failure != null) {
-      return new Executed(
-          new AgentExecute.Outcome.Failed(
-              failure, tx, took, connectionLost || failure.kind() == Failure.Kind.CONNECTION_LOST),
-          currentUsed);
-    }
-    return new Executed(
-        collector.finish(tx, took, connectionLost), currentUsed, collector.messages());
-  }
-
-  private static AgentExecute.Outcome ensureManualOnLink(Servers.Link link, long started)
-      throws QueryException {
-    var status = link.status();
-    if (status.autoCommit() == null) {
-      return new AgentExecute.Outcome.Failed(
-          Failure.of(Failure.Kind.OTHER, AgentExecute.UNVERIFIABLE_AUTOCOMMIT),
-          Transaction.UNKNOWN,
-          elapsed(started),
-          false);
-    }
-    if (Boolean.TRUE.equals(status.autoCommit())) {
-      if (status.transaction() != Transaction.NONE) {
-        return new AgentExecute.Outcome.Failed(
-            Failure.of(
-                Failure.Kind.OTHER,
-                "Auto-commit is on while a transaction is open; refusing to execute."),
-            status.transaction(),
-            elapsed(started),
-            false);
-      }
-      link.manual(true);
-      var after = link.status();
-      if (!Boolean.FALSE.equals(after.autoCommit())) {
-        return new AgentExecute.Outcome.Failed(
-            Failure.of(Failure.Kind.OTHER, AgentExecute.UNVERIFIABLE_AUTOCOMMIT),
-            after.transaction(),
-            elapsed(started),
-            false);
-      }
-    }
-    return null;
   }
 
   private static void onExecuteDone(
@@ -690,13 +613,6 @@ final class AgentWrites {
     callbacks.forEach(cb -> cb.accept(ended));
   }
 
-  private record Finished(
-      Transaction before,
-      Portion portion,
-      Transaction after,
-      boolean connectionLost,
-      Duration took) {}
-
   /**
    * Commits {@code ws}'s transaction: reads {@code link.status()} first, sends {@code COMMIT}
    * under {@link Purpose#TRANSACTION} only when the server confirms {@link Transaction#OPEN}, and
@@ -732,19 +648,9 @@ final class AgentWrites {
             s.app,
             "agent commit",
             Lane.Priority.VIEW,
-            link -> runCommitOnLink(link, sql, sent),
+            link -> AgentSql.commit(link, sql, () -> sent.set(true)),
             finished -> onCommitDone(s, ws, laneSession, live, statementCount, finished, onDone),
             error -> onCommitError(s, ws, laneSession, live, error, sent.get(), onDone));
-  }
-
-  private static Finished runCommitOnLink(Servers.Link link, String sql, AtomicBoolean sent)
-      throws QueryException {
-    long started = System.nanoTime();
-    var before = link.status().transaction();
-    if (before != Transaction.OPEN) {
-      return new Finished(before, null, before, false, elapsed(started));
-    }
-    return runEndSqlOnLink(link, sql, before, started, sent);
   }
 
   // COMMIT or ROLLBACK as the dialect ends a transaction and does nothing else, as MariaDB's and
@@ -757,57 +663,24 @@ final class AgentWrites {
     return AgentExecute.endSql(profile.provider(), commit);
   }
 
-  private static Finished runEndSqlOnLink(
-      Servers.Link link, String sql, Transaction before, long started) throws QueryException {
-    return runEndSqlOnLink(link, sql, before, started, new AtomicBoolean());
-  }
-
-  // A link that was lost refuses the run before anything is sent; once it took it, it is sent.
-  private static Finished runEndSqlOnLink(
-      Servers.Link link, String sql, Transaction before, long started, AtomicBoolean sent)
-      throws QueryException {
-    var run = link.run(sql, Purpose.TRANSACTION);
-    sent.set(true);
-    Portion portion;
-    boolean lost = false;
-    try {
-      portion = run.next(1);
-    } finally {
-      var abandoned = run.close();
-      if (abandoned.connectionLost()) {
-        lost = true;
-      }
-    }
-    if (portion.connectionLoss() != null) {
-      lost = true;
-    }
-    var after = portion.transaction();
-    if (!lost && after == Transaction.UNKNOWN) {
-      after = readStatusSafe(link);
-    }
-    return new Finished(before, portion, after, lost, elapsed(started));
-  }
-
   private static void onCommitDone(
       State s,
       WriteSession ws,
       CatalogTree.Session ranSession,
       Live live,
       int statementCount,
-      Finished finished,
+      EndOutcome finished,
       Consumer<EndRun> onDone) {
     ws.runningCommit = false;
     boolean sameLane = ws.laneSession == ranSession;
     String connName = connectionName(s, ws.connectionId);
-    if (finished.portion() == null) {
-      onCommitNotOpen(s, ws, sameLane, connName, finished, onDone);
+    if (finished instanceof EndOutcome.NotOpen idle) {
+      onCommitNotOpen(s, ws, sameLane, connName, idle, onDone);
       return;
     }
-    var portion = finished.portion();
-    postWarnings(s, connName, AgentExecute.COMMIT_SQL, live, portion.messages());
-    var failure = portion.failure();
-    if (failure != null) {
-      onCommitFailed(s, ws, sameLane, connName, live, failure, finished, onDone);
+    postWarnings(s, connName, AgentExecute.COMMIT_SQL, live, finished.messages());
+    if (finished instanceof EndOutcome.Failed failed) {
+      onCommitFailed(s, ws, sameLane, connName, live, failed, onDone);
       return;
     }
     if (sameLane) {
@@ -826,7 +699,7 @@ final class AgentWrites {
         .put("committed", true)
         .put("statements", statementCount)
         .put(FIELD_TRANSACTION, "none");
-    addWarningsField(json, live, portion.messages());
+    addWarningsField(json, live, finished.messages());
     onDone.accept(
         new EndRun(McpTools.ToolResult.ok(json), OUTCOME_COMMITTED, finished.took(), true, false));
   }
@@ -836,7 +709,7 @@ final class AgentWrites {
       WriteSession ws,
       boolean sameLane,
       String connName,
-      Finished finished,
+      EndOutcome.NotOpen finished,
       Consumer<EndRun> onDone) {
     var before = finished.before();
     if (sameLane) {
@@ -873,8 +746,7 @@ final class AgentWrites {
       boolean sameLane,
       String connName,
       Live live,
-      Failure failure,
-      Finished finished,
+      EndOutcome.Failed finished,
       Consumer<EndRun> onDone) {
     if (finished.connectionLost()) {
       commitLost(s, ws, sameLane, connName, finished.took(), onDone);
@@ -887,7 +759,7 @@ final class AgentWrites {
         ws.serverTx = finished.after();
       }
     }
-    String detail = formatFailure(live, failure);
+    String detail = formatFailure(live, finished.failure());
     s.notice(connName, AgentExecute.COMMIT_SQL, "Agent commit failed: " + detail, true, null);
     onDone.accept(new EndRun(
         McpTools.ToolResult.error(detail), OUTCOME_FAILED, finished.took(), false, false));
@@ -971,7 +843,7 @@ final class AgentWrites {
             s.app,
             "agent rollback",
             Lane.Priority.VIEW,
-            link -> runEndSqlOnLink(link, sql, null, System.nanoTime()),
+            link -> AgentSql.rollback(link, sql),
             finished -> onRollbackDone(s, ws, laneSession, live, finished, onDone),
             error -> onRollbackError(s, ws, laneSession, live, error, onDone));
   }
@@ -981,16 +853,14 @@ final class AgentWrites {
       WriteSession ws,
       CatalogTree.Session ranSession,
       Live live,
-      Finished finished,
+      EndOutcome finished,
       Consumer<EndRun> onDone) {
     ws.runningRollbacks = Math.max(0, ws.runningRollbacks - 1); // a teardown may have reset it
     boolean sameLane = ws.laneSession == ranSession;
     String connName = connectionName(s, ws.connectionId);
-    var portion = finished.portion();
-    postWarnings(s, connName, AgentExecute.ROLLBACK_SQL, live, portion.messages());
-    var failure = portion.failure();
-    if (failure != null) {
-      if (finished.connectionLost()) {
+    postWarnings(s, connName, AgentExecute.ROLLBACK_SQL, live, finished.messages());
+    if (finished instanceof EndOutcome.Failed failed) {
+      if (failed.connectionLost()) {
         if (sameLane) {
           dropWriteLane(s, ws);
         }
@@ -1002,13 +872,13 @@ final class AgentWrites {
         return;
       }
       if (sameLane) {
-        if (finished.after() == Transaction.NONE) {
+        if (failed.after() == Transaction.NONE) {
           ws.clearTransaction();
         } else {
-          ws.serverTx = finished.after();
+          ws.serverTx = failed.after();
         }
       }
-      String detail = formatFailure(live, failure);
+      String detail = formatFailure(live, failed.failure());
       s.notice(connName, AgentExecute.ROLLBACK_SQL, "Agent rollback failed: " + detail, true, null);
       onDone.accept(new EndRun(
           McpTools.ToolResult.error(detail), OUTCOME_FAILED, finished.took(), false, false));
@@ -1017,7 +887,7 @@ final class AgentWrites {
     if (sameLane) {
       ws.clearTransaction();
     }
-    onDone.accept(rolledBack(live, portion.messages(), finished.took()));
+    onDone.accept(rolledBack(live, finished.messages(), finished.took()));
   }
 
   // A rollback the server answered, with its warnings: 1196 says some changes stay.
@@ -1103,12 +973,12 @@ final class AgentWrites {
             s.app,
             "roll back agent session",
             Lane.Priority.VIEW,
-            link -> rollBackBeforeCloseOnLink(link, sql),
+            link -> AgentSql.rollbackBeforeClose(link, sql),
             finished -> {
               if (settled.compareAndSet(false, true)) {
                 boolean ok = handleCloseRollbackResult(s, connName, live, finished);
                 var done = ok && closeRolledBack(s, connName, finished, statements)
-                    ? rolledBack(live, finished.portion().messages(), finished.took())
+                    ? rolledBack(live, finished.messages(), finished.took())
                     : ended();
                 closeSession(s, connId, laneSession);
                 s.closed();
@@ -1215,9 +1085,8 @@ final class AgentWrites {
   // Only a rollback sent and answered rolled back: a commit ahead of it may have ended the
   // transaction, which its own outcome reports. The user hears of the writes that ended with it.
   private static boolean closeRolledBack(
-      State s, String connName, Finished finished, int statements) {
-    var portion = finished.portion();
-    if (portion == null || portion.failure() != null) {
+      State s, String connName, EndOutcome finished, int statements) {
+    if (!(finished instanceof EndOutcome.RolledBack)) {
       return false;
     }
     if (statements > 0) {
@@ -1278,28 +1147,13 @@ final class AgentWrites {
     s.closed();
   }
 
-  private static Finished rollBackBeforeCloseOnLink(Servers.Link link, String sql)
-      throws QueryException {
-    long started = System.nanoTime();
-    var before = link.status().transaction();
-    if (before == Transaction.NONE) {
-      return new Finished(before, null, before, false, elapsed(started));
-    }
-    return runEndSqlOnLink(link, sql, before, started);
-  }
-
   private static boolean handleCloseRollbackResult(
-      State s, String connName, Live live, Finished finished) {
-    if (finished.portion() == null) {
+      State s, String connName, Live live, EndOutcome finished) {
+    postWarnings(s, connName, AgentExecute.ROLLBACK_SQL, live, finished.messages());
+    if (!(finished instanceof EndOutcome.Failed failed)) {
       return true;
     }
-    postWarnings(
-        s, connName, AgentExecute.ROLLBACK_SQL, live, finished.portion().messages());
-    var failure = finished.portion().failure();
-    if (failure == null) {
-      return true;
-    }
-    if (finished.connectionLost()) {
+    if (failed.connectionLost()) {
       s.notice(
           connName,
           AgentExecute.ROLLBACK_SQL,
@@ -1309,7 +1163,7 @@ final class AgentWrites {
           null);
       return true;
     }
-    String detail = formatFailure(live, failure);
+    String detail = formatFailure(live, failed.failure());
     s.notice(connName, AgentExecute.ROLLBACK_SQL, "Agent rollback failed: " + detail, true, null);
     return false;
   }
@@ -1346,14 +1200,6 @@ final class AgentWrites {
       session.lane().close();
     }
     Arrays.fill(session.password(), '\0');
-  }
-
-  private static Transaction readStatusSafe(Servers.Link link) {
-    try {
-      return link.status().transaction();
-    } catch (QueryException _) {
-      return Transaction.UNKNOWN;
-    }
   }
 
   private static void postWarnings(
@@ -1422,10 +1268,6 @@ final class AgentWrites {
       case CLAUSE_REFUSED, COLUMNS_CHANGED, OTHER ->
         detail.isEmpty() ? "Execution failed." : detail;
     };
-  }
-
-  private static Duration elapsed(long startedNanos) {
-    return Duration.ofNanos(Math.max(0L, System.nanoTime() - startedNanos));
   }
 
   private static String blankToNull(String value) {

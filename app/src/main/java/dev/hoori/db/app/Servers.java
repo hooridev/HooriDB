@@ -57,6 +57,7 @@ import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.mcp.AgentExecute;
 import dev.hoori.db.core.mcp.AgentQuery;
+import dev.hoori.db.core.mcp.AgentSql;
 import dev.hoori.db.core.monitor.DocumentMonitor;
 import dev.hoori.db.core.monitor.Monitor;
 import dev.hoori.db.core.monitor.SqlMonitor;
@@ -165,7 +166,7 @@ interface Servers {
   }
 
   /** An open connection. It serves one call at a time. */
-  interface Link {
+  interface Link extends AgentSql.Session {
 
     ServerVersion version();
 
@@ -356,6 +357,7 @@ interface Servers {
      * @throws QueryException {@link QueryException.Failure#CONNECTION_LOST} on a link that core
      *     reported lost
      */
+    @Override
     default Run run(String sql, Purpose purpose) throws QueryException {
       return run(sql);
     }
@@ -415,15 +417,6 @@ interface Servers {
 
     /** Makes the database the connection's own, where the server switches on one connection. */
     void use(String database) throws QueryException;
-
-    /**
-     * Turns auto-commit off for a transaction that the user ends, or on again, where it is not so
-     * already. Turned on, pgjdbc commits a transaction that is open: the caller ends it first.
-     */
-    void manual(boolean manual) throws QueryException;
-
-    /** The connection's transaction and auto-commit as they are now, as {@link Status#of}. */
-    Status status() throws QueryException;
 
     /** How the session reads strings and names as it is set now, as {@link SessionQuoting#of}. */
     Quoting quoting() throws QueryException;
@@ -554,7 +547,7 @@ interface Servers {
   }
 
   /** A statement run on a link, as {@link Execution}: it has the link until it is over. */
-  interface Run {
+  interface Run extends AgentSql.Run {
 
     // A loss while reading or releasing a cursor leaves the link unusable for the next call.
     private static Run track(
@@ -582,12 +575,6 @@ interface Servers {
       }
       return abandoned;
     }
-
-    /** Its results up to the given number of rows, then as many more, as {@link Execution#next}. */
-    Portion next(int count);
-
-    /** Ends it, giving up the rows not read, as {@link Execution#abandon} says. */
-    Abandoned close();
   }
 
   /**
