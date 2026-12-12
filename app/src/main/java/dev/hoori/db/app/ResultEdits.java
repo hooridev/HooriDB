@@ -29,7 +29,6 @@ import com.rethinkj.ui.kit.Tooltip;
 import com.rethinkj.ui.kit.ValueDiff;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.ConnectionProfile;
-import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Change;
 import dev.hoori.db.core.data.Changes;
 import dev.hoori.db.core.data.Editable;
@@ -37,18 +36,14 @@ import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Keys;
 import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.data.Missing;
+import dev.hoori.db.core.data.RowKey;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.EditableQuery;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
@@ -84,11 +79,6 @@ final class ResultEdits {
       "Read-only: the connection changed; refresh to edit";
   static final String INSERT_UNSURE = "Whether an earlier commit took effect is not known: new rows"
       + " it sent may be in the table already, and Commit would insert them again.";
-  static final String REPEATED_ROW =
-      "The same row shows more than once in the result; edit only one of its copies.";
-  static final String IDENTICAL_ROWS =
-      "Rows with the same values cannot be told apart without a key; they cannot be changed.";
-
   /**
    * One editable grid's rows, fields, selection, and hooks for keeping edited rows.
    *
@@ -214,11 +204,12 @@ final class ResultEdits {
    */
   static final class Preview {
     final Target target;
+    final RowKey key;
     final Changes changes;
     final List<Changes.Statement> statements;
     final String sql;
     final CodeEditor.State editor = new CodeEditor.State().readOnly(true);
-    final Map<List<Object>, List<Integer>> rowsByKey;
+    final Map<List<Object>, Integer> positionByKey;
     final Map<Integer, Map<Integer, Object>> applied;
     final boolean structural;
 
@@ -226,7 +217,7 @@ final class ResultEdits {
         Target target,
         Changes changes,
         List<Changes.Statement> statements,
-        Map<List<Object>, List<Integer>> rowsByKey,
+        Map<List<Object>, Integer> positionByKey,
         Map<Integer, Map<Integer, Object>> applied,
         boolean structural) {
       this.target = target;
@@ -234,7 +225,8 @@ final class ResultEdits {
       this.statements = statements;
       this.sql =
           statements.stream().map(st -> st.preview() + ";").collect(Collectors.joining("\n"));
-      this.rowsByKey = rowsByKey;
+      key = target.edits().editable.key;
+      this.positionByKey = positionByKey;
       this.applied = applied;
       this.structural = structural;
     }
@@ -244,14 +236,14 @@ final class ResultEdits {
     /** Keep the full SQL in view, even for a large paste. Follow its statement order. */
     El differences(Cells.Moments moments) {
       var items = new ArrayList<Properties.Property>();
-      var keys = Changes.keyColumns(changes.columns());
+      var keys = key.positions();
       for (int i = 0; i < statements.size() && items.size() <= LIMIT; i++) {
         var change = statements.get(i).change();
         String number = "#" + (i + 1);
         switch (change) {
           case Change.Update(var row, var edits) -> {
             String name = number;
-            if (keys.size() == 1 && Changes.keyed(changes.columns())) {
+            if (keys.size() == 1 && key.keyed()) {
               int k = keys.getFirst();
               name = column(k) + " = " + text(row.get(k), moments);
             }
@@ -611,10 +603,7 @@ final class ResultEdits {
    */
   static void askCommit(State s, Host host, Target t) {
     var edits = t.edits();
-    if (edits.editable == null
-        || edits.writing != null
-        || s.guard.locked(host.guarded()) != null
-        || !current(s, host, t)) {
+    if (!edits.acceptsInput() || s.guard.locked(host.guarded()) != null || !current(s, host, t)) {
       return;
     }
     if (!t.selection().commitEdit()) {
@@ -630,113 +619,7 @@ final class ResultEdits {
     if (profile == null) {
       return;
     }
-    var preview = buildPreview(s, t, profile.provider());
-    if (preview == null) {
-      return;
-    }
-    host.preview(preview);
-  }
-
-  /** Builds core's {@link Changes} and its {@link Changes.Statement} previews from staged edits. */
-  private static Preview buildPreview(State s, Target t, Provider provider) {
-    var edits = t.edits();
-    var editable = edits.editable.metadata;
-    var fields = t.fields();
-    var list = new ArrayList<Change>();
-    var rowsByKey = new HashMap<List<Object>, List<Integer>>();
-    var applied = new LinkedHashMap<Integer, Map<Integer, Object>>();
-    var keyCols = edits.editable.key.positions();
-    boolean structural = false;
-    for (var gc : edits.changes.changes()) {
-      switch (gc.kind()) {
-        case UPDATE -> {
-          int pos = (int) gc.key();
-          var padded = t.tableRow(pos);
-          var key = keyCols.stream().map(padded::get).toList();
-          var copies = rowsByKey.computeIfAbsent(key, k -> new ArrayList<>());
-          if (!copies.isEmpty()) {
-            edits.writeProblem = repeated(editable);
-            return null;
-          }
-          copies.add(pos);
-          var rowNew = new LinkedHashMap<Integer, Object>();
-          var values = new TreeMap<Integer, Object>();
-          var origRow = t.rowAt(pos);
-          int gridRow = edits.changes.rowOf(gc.key());
-          for (var entry : gc.values().entrySet()) {
-            int resultCol = entry.getKey();
-            var col = editable.edited().get(resultCol);
-            int tableCol = edits.editable.tableIndex(resultCol);
-            var original = origRow.get(resultCol);
-            var parsed =
-                Cells.parse(fields.get(resultCol), col, entry.getValue(), original, s.zone);
-            if (!parsed.valid()) {
-              edits.changes.error(gc, resultCol, parsed.error());
-              edits.writeProblem =
-                  new ConsoleTab.Problem("Invalid value", col.name() + ": " + parsed.error());
-              if (gridRow >= 0) {
-                t.selection().scrollToRow(gridRow);
-              }
-              return null;
-            }
-            if (!Objects.equals(parsed.value(), original)) {
-              values.put(tableCol, parsed.value());
-            }
-            // As the column holds it, which the grid shows until the rows are read again.
-            rowNew.put(
-                resultCol, inZone(provider.dialect().rows().into(col, parsed.value()), s.zone));
-          }
-          applied.put(pos, rowNew);
-          if (!values.isEmpty()) {
-            list.add(new Change.Update(padded, values));
-          }
-        }
-        case DELETE -> {
-          int pos = (int) gc.key();
-          var padded = t.tableRow(pos);
-          var key = keyCols.stream().map(padded::get).toList();
-          var copies = rowsByKey.computeIfAbsent(key, k -> new ArrayList<>());
-          if (!copies.isEmpty()) {
-            edits.writeProblem = repeated(editable);
-            return null;
-          }
-          copies.add(pos);
-          list.add(new Change.Delete(padded));
-          structural = true;
-        }
-        case INSERT -> {
-          var values = new TreeMap<Integer, Object>();
-          int gridRow = edits.changes.rowOf(gc.key());
-          for (var entry : gc.values().entrySet()) {
-            int resultCol = entry.getKey();
-            var col = editable.edited().get(resultCol);
-            int tableCol = edits.editable.tableIndex(resultCol);
-            var parsed = Cells.parse(fields.get(resultCol), col, entry.getValue(), null, s.zone);
-            if (!parsed.valid()) {
-              edits.changes.error(gc, resultCol, parsed.error());
-              edits.writeProblem =
-                  new ConsoleTab.Problem("Invalid value", col.name() + ": " + parsed.error());
-              if (gridRow >= 0) {
-                t.selection().scrollToRow(gridRow);
-              }
-              return null;
-            }
-            values.put(tableCol, parsed.value());
-          }
-          list.add(new Change.Insert(values));
-          structural = true;
-        }
-      }
-    }
-    // One Changes for all, checked once, as a paste may stage thousands of rows.
-    var core = new Changes(editable.table(), editable.columns(), list);
-    var statements = core.statements(provider);
-    if (statements.isEmpty()) {
-      edits.changes.clear();
-      t.onCleared();
-      return null;
-    }
-    return new Preview(t, core, statements, rowsByKey, applied, structural);
+    EditPlan.preview(t, profile.provider(), s.zone).ifPresent(host::preview);
   }
 
   /** The DML Preview dialog while open in the host's window, or null. */
@@ -863,8 +746,8 @@ final class ResultEdits {
         host.say(s, "Committed");
       }
       case Changes.Outcome.Missed(var change, var rows) -> {
-        String why = missed(edits, p.changes, rows);
-        markMissed(t, p, change, why);
+        String why = missed(edits, p.key, rows);
+        markMissed(p, change, why);
         edits.writeProblem = new ConsoleTab.Problem(
             "Changes not committed", why + ". Nothing was written; your changes are kept.");
         host.onLogged(
@@ -882,19 +765,12 @@ final class ResultEdits {
     }
   }
 
-  // Why two staged rows are refused: one row shown twice, or rows that only a key could tell apart.
-  private static ConsoleTab.Problem repeated(Editable editable) {
-    return Changes.keyed(editable.columns())
-        ? new ConsoleTab.Problem("Row shown twice", REPEATED_ROW)
-        : new ConsoleTab.Problem("Identical rows", IDENTICAL_ROWS);
-  }
-
   // Why a change met not exactly one row.
-  private static String missed(ResultEdits edits, Changes changes, long rows) {
+  private static String missed(ResultEdits edits, RowKey key, long rows) {
     if (rows == 0) {
       return "Row changed or was deleted on the server since it was read";
     }
-    if (!Changes.keyed(changes.columns())) {
+    if (!key.keyed()) {
       return "The row's original values matched more than one row on the server";
     }
     var name = edits.keyName;
@@ -902,51 +778,27 @@ final class ResultEdits {
         + " matched more than one row on the server";
   }
 
-  private static void markMissed(Target t, Preview p, Change change, String message) {
+  private static void markMissed(Preview preview, Change change, String message) {
     List<Object> row;
-    boolean update;
     switch (change) {
-      case Change.Update(var r, var _) -> {
-        row = r;
-        update = true;
-      }
-      case Change.Delete(var r) -> {
-        row = r;
-        update = false;
-      }
+      case Change.Update update -> row = update.row();
+      case Change.Delete delete -> row = delete.row();
       case Change.Insert _ -> {
         return;
       }
     }
-    var edits = t.edits();
-    var key = Changes.keyColumns(p.changes.columns()).stream().map(row::get).toList();
-    var positions = p.rowsByKey.getOrDefault(key, List.of());
-    int first = -1;
-    for (int pos : positions) {
-      int gridRow = edits.changes.rowOf(pos);
-      if (gridRow < 0) {
-        continue;
-      }
-      if (first < 0) {
-        first = gridRow;
-      }
-      if (update) {
-        var editedCols = p.applied.getOrDefault(pos, Map.of());
-        for (int col : editedCols.keySet()) {
-          edits.changes.error(gridRow, col, message);
-        }
-      }
+    var position = preview.positionByKey.get(preview.key.values(row));
+    if (position == null) {
+      return;
     }
-    if (first >= 0) {
-      t.selection().scrollToRow(first);
+    var changes = preview.target.edits().changes;
+    int gridRow = changes.rowOf(position);
+    if (gridRow >= 0) {
+      for (int field : preview.applied.getOrDefault(position, Map.of()).keySet()) {
+        changes.error(gridRow, field, message);
+      }
+      preview.target.selection().scrollToRow(gridRow);
     }
-  }
-
-  // A moment the server gave no text of, in the zone, so that database time shows it there too.
-  private static Object inZone(Object value, ZoneId zone) {
-    return value instanceof OffsetDateTime moment
-        ? moment.atZoneSameInstant(zone).toOffsetDateTime()
-        : value;
   }
 
   private static void handleFailure(

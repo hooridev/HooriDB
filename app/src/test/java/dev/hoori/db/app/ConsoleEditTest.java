@@ -28,6 +28,8 @@ import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.query.QueryException;
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
@@ -510,22 +512,32 @@ class ConsoleEditTest {
 
   @Test
   void aRowShownTwiceIsNotWrittenFromBothCopies() throws Exception {
-    var twice = "SELECT id, name, email FROM customers WHERE id = 1";
-    servers.statement(twice, () -> {
-      var answer = customersAnswer();
-      var rows = (Result.Rows) answer.results().getFirst();
-      var first = rows.rows().getFirst();
-      return new FakeServers.Answer(
-          List.of(new Result.Rows(rows.fields(), 0, List.of(first, first))), List.of());
-    });
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", """
+        shop
+          public
+            events
+              *started: timestamp with time zone
+              name: text
+        """);
+    var twice = "SELECT started, name FROM events";
+    var fields = List.of(
+        FakeServers.originField(
+            "started", "timestamp with time zone", "shop.public", "events", "started"),
+        FakeServers.originField("name", "text", "shop.public", "events", "name"));
+    var started = OffsetDateTime.parse("2026-03-01T10:00:00Z");
+    var same = started.withOffsetSameInstant(ZoneOffset.ofHours(2));
+    servers.statement(
+        twice,
+        List.of(new Result.Rows(
+            fields, 0, List.of(List.of(started, "Alice"), List.of(same, "Alice")))));
     var app = k.console(SHOP);
     c.run(app, type(twice) + RUN + SETTLE + TOAST_GONE);
     c.run(
         app,
         "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n"
             + "press #cell-1-1\ntype \"Ali\"\nkey Enter\nframe\n"
-            + "press #commit-changes\nframe\n" + OPENED + "snap twice\n");
-    String shown = c.tree("twice");
+            + "press #commit-changes\nframe\n" + OPENED);
+    String shown = app.tree().dump();
     assertFalse(shown.contains("DML Preview"), shown);
     assertTrue(line(shown, "#write-problem").contains("Row shown twice"), shown);
     assertEquals(0, servers.writeCount());
