@@ -12,9 +12,10 @@ import java.sql.SQLNonTransientConnectionException;
 import java.sql.SQLRecoverableException;
 import java.sql.Statement;
 import java.time.Duration;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
@@ -96,7 +97,7 @@ public final class Query {
             return work.run(statement);
           }
         },
-        value -> false);
+        _ -> false);
   }
 
   /**
@@ -105,21 +106,18 @@ public final class Query {
    */
   public static <T> T query(Connection connection, Provider provider, String sql, Result<T> result)
       throws QueryException {
-    var handle = new Handle();
-    return run(
-        connection,
-        provider,
-        handle::cancel,
-        () -> {
-          try (var statement = connection.createStatement();
-              var _ = handle.start(statement)) {
-            statement.setEscapeProcessing(false);
-            try (var rows = statement.executeQuery(sql)) {
-              return result.read(rows);
-            }
-          }
-        },
-        value -> false);
+    return query(connection, provider, sql, Duration.ZERO, result);
+  }
+
+  /** Reads a plain query with a JDBC query timeout in whole seconds. Zero leaves it unset. */
+  public static <T> T query(
+      Connection connection, Provider provider, String sql, Duration timeout, Result<T> result)
+      throws QueryException {
+    return read(connection, provider, sql, result, new Handle(), statement -> {
+      if (timeout.isPositive()) {
+        statement.setQueryTimeout(Math.toIntExact(timeout.toSeconds()));
+      }
+    });
   }
 
   /**
@@ -134,6 +132,18 @@ public final class Query {
       throws QueryException {
     var session = provider.dialect().session();
     var handle = new Handle(statement -> session.cancel(connection, statement));
+    return read(
+        connection, provider, sql, result, handle, statement -> statement.setFetchSize(fetchSize));
+  }
+
+  private static <T> T read(
+      Connection connection,
+      Provider provider,
+      String sql,
+      Result<T> result,
+      Handle handle,
+      StatementAction configure)
+      throws QueryException {
     return run(
         connection,
         provider,
@@ -142,13 +152,13 @@ public final class Query {
           try (var statement = connection.createStatement();
               var _ = handle.start(statement)) {
             statement.setEscapeProcessing(false);
-            statement.setFetchSize(fetchSize);
+            configure.apply(statement);
             try (var rows = statement.executeQuery(sql)) {
               return result.read(rows);
             }
           }
         },
-        value -> false);
+        _ -> false);
   }
 
   /**
@@ -159,7 +169,7 @@ public final class Query {
    */
   public static <T> T run(Connection connection, Provider provider, Step<T> step)
       throws QueryException {
-    return run(connection, provider, () -> false, step, value -> false);
+    return run(connection, provider, () -> false, step, _ -> false);
   }
 
   /**
@@ -186,6 +196,13 @@ public final class Query {
         stopped);
   }
 
+  private static <T> QueryTask<T> start(String name, Callable<T> operation) {
+    // FutureTask captures driver errors as well as exceptions. Preserve the caller's log scope.
+    var task = new FutureTask<>(operation);
+    var thread = Thread.ofVirtual().name(name).start(Journal.carried(task));
+    return new QueryTask<>(task, thread);
+  }
+
   private static <T> T run(
       Connection connection,
       Provider provider,
@@ -196,20 +213,13 @@ public final class Query {
     if (Thread.currentThread().isInterrupted()) {
       throw cancelled();
     }
-    var result = new CompletableFuture<T>();
-    var worker = Thread.ofVirtual().name("query").start(Journal.carried(() -> {
-      try {
-        result.complete(step.run());
-      } catch (Throwable e) { // any, an Error too, so that the wait for it always ends
-        result.completeExceptionally(e);
-      }
-    }));
+    var task = start("query", step::run);
     T value;
     try {
       // get() does not look at the interrupt when the result is there, hence the checks after it.
-      value = result.get();
+      value = task.result().get();
     } catch (InterruptedException _) {
-      var failure = stop(connection, provider, stop, result, worker, stopped);
+      var failure = stop(connection, provider, stop, task, stopped);
       Thread.currentThread().interrupt();
       throw failure;
     } catch (ExecutionException e) {
@@ -245,29 +255,20 @@ public final class Query {
   public static <T> T within(
       Connection connection, Provider provider, Duration limit, Step<T> step, Runnable passed)
       throws QueryException {
-    var result = new CompletableFuture<T>();
-    var worker = Thread.ofVirtual().name("query within").start(Journal.carried(() -> {
-      try {
-        result.complete(step.run());
-      } catch (Throwable e) { // any, an Error too, so that the wait for it always ends
-        result.completeExceptionally(e);
-      }
-    }));
+    var task = start("query within", step::run);
     var interrupted = false;
     var deadline = System.nanoTime() + limit.toNanos();
     try {
       while (true) {
         try {
-          return result.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+          return task.getUntil(deadline);
         } catch (InterruptedException _) {
           interrupted = true; // the step ends all the same, within the limit
         } catch (ExecutionException e) {
           throw failure(connection, provider, e.getCause());
         } catch (TimeoutException _) {
           passed.run();
-          var canceller = Thread.ofVirtual().unstarted(() -> {});
-          canceller.start();
-          abandon(connection, worker, canceller);
+          task.abandon(connection);
           throw new QueryException(
               Failure.ABORTED,
               "The server did not answer within " + limit.toSeconds() + " seconds",
@@ -317,39 +318,39 @@ public final class Query {
       Connection connection,
       Provider provider,
       Stop stop,
-      CompletableFuture<T> result,
-      Thread worker,
+      QueryTask<T> task,
       Predicate<? super T> stopped) {
-    if (result.isDone()) {
+    if (task.result().isDone()) {
       return cancelled();
     }
-    var sent = new CompletableFuture<Boolean>();
-    var canceller = Thread.ofVirtual().name("query cancel").start(Journal.carried(() -> {
-      try {
-        sent.complete(stop.stop());
-      } catch (Throwable e) { // any, an Error too, so that the wait for it always ends
-        sent.completeExceptionally(e);
-      }
-    }));
-    var deadline = System.nanoTime() + GRACE.toNanos();
-    if (ended(result, deadline) && ended(sent, deadline)) {
-      var answered = !sent.isCompletedExceptionally();
-      var byServer = switch (result.state()) {
-        case SUCCESS -> stopped.test(result.resultNow());
-        case FAILED ->
-          result.exceptionNow() instanceof SQLException e
-              && byServer(
-                  provider, e.getSQLState() == null ? "" : e.getSQLState(), e.getErrorCode());
-        default -> false;
-      };
-      if ((answered && !sent.resultNow())
-          || byServer
-          || (answered && provider.dialect().session().cancelAnswered())) {
+    var cancellation = start("query cancel", stop::stop);
+    long deadline = System.nanoTime() + GRACE.toNanos();
+    try {
+      if (task.ended(deadline)
+          && cancellation.ended(deadline)
+          && reusable(provider, task.result(), cancellation.result(), stopped)) {
         return cancelled();
       }
+    } catch (InterruptedException _) {
+      Thread.currentThread().interrupt();
     }
-    abandon(connection, worker, canceller);
+    task.abandon(connection, cancellation);
     return new QueryException(Failure.ABORTED, "", null);
+  }
+
+  // Reuse is safe when no cancel was sent or the driver or server confirms it arrived.
+  private static <T> boolean reusable(
+      Provider provider, Future<T> result, Future<Boolean> sent, Predicate<? super T> stopped) {
+    boolean confirmed = switch (result.state()) {
+      case SUCCESS -> stopped.test(result.resultNow());
+      case FAILED ->
+        result.exceptionNow() instanceof SQLException e
+            && byServer(provider, e.getSQLState() == null ? "" : e.getSQLState(), e.getErrorCode());
+      default -> false;
+    };
+    return confirmed
+        || sent.state() == Future.State.SUCCESS
+            && (!sent.resultNow().booleanValue() || provider.dialect().session().cancelAnswered());
   }
 
   /**
@@ -361,55 +362,6 @@ public final class Query {
         && !Condition.TIME_LIMIT.in(provider, state, code);
   }
 
-  // Whether the future is done by the deadline; a second interrupt gives up the wait. It is taken
-  // here, so that it cuts no wait after it short; run interrupts the caller again.
-  private static boolean ended(CompletableFuture<?> future, long deadline) {
-    try {
-      future.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-    } catch (ExecutionException _) {
-      // Done all the same.
-    } catch (TimeoutException | InterruptedException _) {
-      return false;
-    }
-    return true;
-  }
-
-  // An interrupt of a virtual thread that waits in a socket closes the socket, which ends what the
-  // worker and the canceller wait for without the server. The abort comes after the worker has let
-  // go: MariaDB Connector/J's abort ignores its executor, and while the worker holds its lock it
-  // first sends a KILL on a connection of its own, which waits for the server. pgjdbc and MySQL
-  // Connector/J close on the executor, here at once.
-  private static void abandon(Connection connection, Thread worker, Thread canceller) {
-    worker.interrupt();
-    canceller.interrupt();
-    var deadline = System.nanoTime() + GRACE.toNanos();
-    // An interrupt cuts short the one wait that takes it, and the caller is interrupted again after
-    // the last.
-    var interrupted = join(worker, deadline);
-    var aborter = Thread.ofVirtual().name("query abort").start(() -> {
-      try {
-        connection.abort(Runnable::run);
-      } catch (SQLException | RuntimeException _) {
-        // The sockets are closed already, or not even an abort is possible.
-      }
-    });
-    interrupted |= join(aborter, deadline);
-    interrupted |= join(canceller, deadline);
-    if (interrupted) {
-      Thread.currentThread().interrupt();
-    }
-  }
-
-  // Waits for the thread until the deadline or an interrupt, which it takes; whether one came.
-  private static boolean join(Thread thread, long deadline) {
-    try {
-      thread.join(Duration.ofNanos(Math.max(0, deadline - System.nanoTime())));
-      return false;
-    } catch (InterruptedException _) {
-      return true;
-    }
-  }
-
   private static boolean closed(Connection connection) {
     try {
       return connection.isClosed();
@@ -418,19 +370,18 @@ public final class Query {
     }
   }
 
+  @FunctionalInterface
+  private interface StatementAction {
+    void apply(Statement statement) throws SQLException;
+  }
+
   // The statement a worker runs, once it is made, so that a cancel can reach it; a cancel that
   // comes before keeps it from running. The statement is closed only once a cancel under way has
   // returned: MySQL Connector/J's fails on a statement closed meanwhile, and may not have sent its
   // KILL QUERY.
   private static final class Handle {
-
-    // What stops the statement on the server.
-    interface Stopping {
-      void stop(Statement statement) throws SQLException;
-    }
-
     private final ReentrantLock lock = new ReentrantLock();
-    private final Stopping stopping;
+    private final StatementAction stopping;
     private Statement statement;
     private boolean cancelled;
 
@@ -438,7 +389,7 @@ public final class Query {
       this(Statement::cancel);
     }
 
-    Handle(Stopping stopping) {
+    Handle(StatementAction stopping) {
       this.stopping = stopping;
     }
 
@@ -482,7 +433,7 @@ public final class Query {
         if (statement == null) {
           return false;
         }
-        stopping.stop(statement);
+        stopping.apply(statement);
         return true;
       } finally {
         lock.unlock();

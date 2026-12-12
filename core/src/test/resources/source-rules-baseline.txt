@@ -69,7 +69,6 @@ S1845 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore u
 S1845 core/src/main/java/dev/hoori/db/core/dump/Dump.java#Dump.Content data/DATA
 S1845 core/src/main/java/dev/hoori/db/core/dump/Dump.java#Dump.Content structure/STRUCTURE
 S1845 core/src/main/java/dev/hoori/db/core/execution/FileRun.java#FileRun told/TOLD
-S1845 core/src/main/java/dev/hoori/db/core/execution/Plan.java#Plan change/CHANGE
 S1845 core/src/main/java/dev/hoori/db/core/mcp/McpServer.java#McpServer credential/CREDENTIAL
 S1845 core/src/main/java/dev/hoori/db/core/monitor/Credentials.java#Credentials holds/HOLDS
 S1845 core/src/main/java/dev/hoori/db/core/monitor/Credentials.java#Credentials mask/MASK
@@ -82,7 +81,6 @@ S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier shown/SHO
 S1845 core/src/main/java/dev/hoori/db/core/types/PostgreSqlTypes.java#PostgreSqlTypes defined/DEFINED
 S3358 core/src/main/java/dev/hoori/db/core/dialect/MongoConnectionString.java#MongoConnectionString.parse
 S3358 core/src/main/java/dev/hoori/db/core/document/DocumentSession.java#DocumentSession.outcome
-S3358 core/src/main/java/dev/hoori/db/core/execution/Execution.java#Execution.outcome
 S3776 core/src/main/java/dev/hoori/db/core/data/Editable.java#Editable.of
 S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.all
 S3776 core/src/main/java/dev/hoori/db/core/data/Inserts.java#Inserts.Writing.oneByOne
@@ -94,7 +92,6 @@ S3776 core/src/main/java/dev/hoori/db/core/dialect/MongoConnectionString.java#Mo
 S3776 core/src/main/java/dev/hoori/db/core/document/DocumentSession.java#DocumentSession.outcome
 S3776 core/src/main/java/dev/hoori/db/core/monitor/Credentials.java#Credentials.mask
 S3776 core/src/main/java/dev/hoori/db/core/monitor/SqlMonitor.java#SqlMonitor.variables
-S3776 core/src/main/java/dev/hoori/db/core/query/Query.java#Query.stop
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPassword
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.masked
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.namesPassword
@@ -138,17 +135,10 @@ S7467 core/src/main/java/dev/hoori/db/core/dump/MySqlFamilyDump.java#MySqlFamily
 S7467 core/src/main/java/dev/hoori/db/core/dump/Order.java#Order.Sorting.Sorting
 S7467 core/src/main/java/dev/hoori/db/core/dump/Order.java#Order.Sorting.Sorting
 S7467 core/src/main/java/dev/hoori/db/core/dump/PostgreSqlDump.java#PostgreSqlDump.defaults
-S7467 core/src/main/java/dev/hoori/db/core/execution/Plan.java#Plan.query
-S7467 core/src/main/java/dev/hoori/db/core/execution/Plan.java#Plan.readPlanText
-S7467 core/src/main/java/dev/hoori/db/core/execution/Plan.java#Plan.run
 S7467 core/src/main/java/dev/hoori/db/core/execution/Status.java#Status.of
 S7467 core/src/main/java/dev/hoori/db/core/find/DocumentFinder.java#DocumentFinder.held
 S7467 core/src/main/java/dev/hoori/db/core/find/Finder.java#Finder.candidates
 S7467 core/src/main/java/dev/hoori/db/core/monitor/SqlMonitor.java#SqlMonitor.stop
-S7467 core/src/main/java/dev/hoori/db/core/query/Query.java#Query.query
-S7467 core/src/main/java/dev/hoori/db/core/query/Query.java#Query.run
-S7467 core/src/main/java/dev/hoori/db/core/query/Query.java#Query.run
-S7467 core/src/main/java/dev/hoori/db/core/query/Query.java#Query.stream
 S7467 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier.circles
 S7467 core/src/main/java/dev/hoori/db/core/transfer/Order.java#Order.of
 S7467 core/src/main/java/dev/hoori/db/core/transfer/SqlSource.java#SqlSource.count

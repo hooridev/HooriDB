@@ -3,6 +3,7 @@ package dev.hoori.db.core.query;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -169,6 +171,7 @@ class QueryTest {
     var connection = driver.connection();
     var failure = interrupted(() -> run(connection, provider), driver.executing);
     assertEquals(Failure.ABORTED, failure.failure());
+    assertEquals("ABORTED", failure.getMessage());
     assertTrue(connection.isClosed());
     assertTrue(driver.aborted.get());
     assertEquals(0, driver.workerEnded.getCount());
@@ -548,12 +551,17 @@ class QueryTest {
   }
 
   @Test
-  void aFailureCanBeMadeFromItsParts() {
-    var failure = QueryException.of(Failure.ABORTED, "given up");
-    assertEquals(Failure.ABORTED, failure.failure());
-    assertEquals("given up", failure.detail());
-    assertEquals("ABORTED: given up", failure.getMessage());
-    assertEquals(
-        "COLUMNS_CHANGED", QueryException.of(Failure.COLUMNS_CHANGED, "").getMessage());
+  @Timeout(5)
+  void aDriverErrorReturnsToTheCallerWithItsCause() {
+    var cause = new LinkageError("missing type");
+    var failure = assertThrows(
+        QueryException.class,
+        () -> Query.run(new Driver().connection(), Provider.POSTGRESQL, () -> {
+          throw cause;
+        }));
+    assertSame(cause, failure.getCause());
+    assertEquals(Failure.OTHER, failure.failure());
+    assertEquals("missing type", failure.detail());
+    assertEquals("OTHER: missing type", failure.getMessage());
   }
 }

@@ -221,15 +221,16 @@ public final class Execution implements AutoCloseable {
           rows += r.rows().size();
           read = true;
         }
-        case Result.Count c -> {
-          changed += c.count();
+        case Result.Count(long count) -> {
+          changed += count;
           counted = true;
         }
       }
     }
-    return read
-        ? new Outcome.Rows(rows, portion.more())
-        : counted ? new Outcome.Changed(changed) : Outcome.DONE;
+    if (read) {
+      return new Outcome.Rows(rows, portion.more());
+    }
+    return counted ? new Outcome.Changed(changed) : Outcome.DONE;
   }
 
   private Portion portion(int count) {
