@@ -239,10 +239,12 @@ class ViewTabTest {
   @Test
   void aNewViewIsCreatedFromItsSchemaNameAndQuery() throws Exception {
     var app = opened(SHOP);
+    c.run(app, menu("public", "New view…"));
+    assertEquals("New view", tab(app).title());
     c.run(
         app,
-        menu("public", "New view…") + "press #name\ntype \"recent_orders\"\nframe\n"
-            + replace("SELECT id FROM public.orders") + SAVE + "snap asked\n");
+        "press #name\ntype \"recent_orders\"\nframe\n" + replace("SELECT id FROM public.orders")
+            + SAVE + "snap asked\n");
     var change = tab(app).asked.change();
     assertEquals(
         List.of("CREATE VIEW \"public\".\"recent_orders\" AS\nSELECT id FROM public.orders"),
@@ -251,7 +253,7 @@ class ViewTabTest {
     var created = c.tree("created");
     assertTrue(created.contains("label=\"recent_orders\""), created);
     var tab = tab(app);
-    assertFalse(tab.creating);
+    assertFalse(tab.creating());
     assertTrue(
         c.servers.calls.contains("view " + PG + "/shop.public.recent_orders"),
         c.servers.calls.toString());

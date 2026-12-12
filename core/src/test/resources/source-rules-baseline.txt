@@ -1,22 +1,10 @@
 # Findings of SourceRules that the code held when the rules came; this list only shrinks.
 S1192 core/src/main/java/dev/hoori/db/core/mcp/McpProtocol.java "Argument '"
 S1192 core/src/main/java/dev/hoori/db/core/types/CollectionSample.java " documents"
-S135 core/src/main/java/dev/hoori/db/core/routine/Routines.java#Routines.apply
-S1845 core/src/main/java/dev/hoori/db/core/catalog/Table.java#Table.Kind view/VIEW
-S1845 core/src/main/java/dev/hoori/db/core/definition/ViewDialect.java#ViewDialect bare/BARE
 S1845 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore uncached/UNCACHED
 S1845 core/src/main/java/dev/hoori/db/core/mcp/McpServer.java#McpServer credential/CREDENTIAL
 S1845 core/src/main/java/dev/hoori/db/core/nullability/MySqlFamilyNullability.java#MySqlFamilyNullability mariadb/mariaDb
 S1845 core/src/main/java/dev/hoori/db/core/types/PostgreSqlTypes.java#PostgreSqlTypes defined/DEFINED
-S7467 core/src/main/java/dev/hoori/db/core/catalog/Catalog.java#Catalog.requireExists
-S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.Created.of
-S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.exists
-S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.exists
-S7467 core/src/main/java/dev/hoori/db/core/definition/MySqlFamilyDefinitions.java#MySqlFamilyDefinitions.readExported
-S7467 core/src/main/java/dev/hoori/db/core/definition/PostgreSqlViews.java#PostgreSqlViews.unset
-S7467 core/src/main/java/dev/hoori/db/core/definition/Sql.java#Sql.ending
-S7467 core/src/main/java/dev/hoori/db/core/definition/Sql.java#Sql.execute
-S7467 core/src/main/java/dev/hoori/db/core/dialect/MySqlFamilyRoutines.java#MySqlFamilyRoutines.call
 S7467 core/src/main/java/dev/hoori/db/core/document/Values.java#Values.found
 S7467 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore.lock
 S7467 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore.Progress.NONE

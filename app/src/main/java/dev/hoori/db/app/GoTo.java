@@ -251,7 +251,7 @@ final class GoTo {
 
     private void columns(State s, El pane, Found.OfTable match) {
       var columns = knownColumns(s, match);
-      String type = match.table().kind().view() ? "View" : "Table";
+      String type = match.table().kind().isView() ? "View" : "Table";
       if (columns == null) {
         heading(pane, type);
         pane.child(Label.label(Label.Variant.MUTED, "Open to load columns").ellipsis());

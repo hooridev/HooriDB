@@ -741,7 +741,7 @@ final class TypesTab implements Tab {
       }
       return stopped ? "Stopped" : "";
     }
-    long views = found.stream().filter(x -> x.table().kind().view()).count();
+    long views = found.stream().filter(x -> x.table().kind().isView()).count();
     long tables = found.size() - views;
     var parts = new ArrayList<String>(2);
     if (tables > 0 || views == 0) {

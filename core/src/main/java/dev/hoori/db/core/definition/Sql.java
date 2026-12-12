@@ -68,7 +68,7 @@ public record Sql(Connection connection, Provider provider, Purpose purpose) {
         provider,
         purpose,
         sql,
-        done -> Outcome.DONE,
+        _ -> Outcome.DONE,
         () -> Query.run(connection, provider, sql, statement -> statement.execute()));
   }
 
@@ -92,7 +92,7 @@ public record Sql(Connection connection, Provider provider, Purpose purpose) {
         provider,
         purpose,
         sql,
-        done -> Outcome.DONE,
+        _ -> Outcome.DONE,
         () -> Query.within(connection, provider, Execution.ENDING, () -> {
           try (var statement = connection.createStatement()) {
             statement.setEscapeProcessing(false);

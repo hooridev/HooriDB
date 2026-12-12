@@ -14,7 +14,7 @@ public record Table(Container container, String name, Kind kind) {
     MATERIALIZED;
 
     /** Whether it is a view, materialized or not. */
-    public boolean view() {
+    public boolean isView() {
       return this == VIEW || this == MATERIALIZED;
     }
   }

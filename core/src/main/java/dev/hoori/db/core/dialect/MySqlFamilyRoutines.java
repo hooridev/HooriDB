@@ -107,7 +107,7 @@ final class MySqlFamilyRoutines implements RoutineDialect {
           values.size() + " values for " + arguments.size() + " arguments of " + routine.label());
     }
     if (routine.kind() == Routine.Kind.FUNCTION) {
-      var marks = String.join(", ", values.stream().map(v -> "?").toList());
+      var marks = String.join(", ", values.stream().map(_ -> "?").toList());
       return List.of(new Call(
           "SELECT " + name(routine) + "(" + marks + ") AS " + quoted(routine.name()), values));
     }

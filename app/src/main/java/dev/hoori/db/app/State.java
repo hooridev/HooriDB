@@ -1677,7 +1677,7 @@ final class State {
       case null, default ->
         group.activeTab() instanceof TableTab x ? new Viewed(x.id, x.table) : null;
     };
-    if (found == null || !found.view().kind().view() || !catalog.connected(found.id())) {
+    if (found == null || !found.view().kind().isView() || !catalog.connected(found.id())) {
       return null;
     }
     var profile = profile(found.id());
@@ -1791,12 +1791,11 @@ final class State {
   /** A view tab's title: the view's name, with its schema or database where another has it. */
   String title(ViewTab tab) {
     var title = tab.title();
-    var same =
-        views(null).stream().filter(x -> x != tab && x.title().equals(title)).toList();
-    if (same.isEmpty() || tab.creating) {
+    if (tab.creating()) {
       return title;
     }
-    return tab.container.name() + "." + title;
+    boolean ambiguous = views(null).stream().anyMatch(x -> x != tab && x.title().equals(title));
+    return ambiguous ? tab.container.name() + "." + title : title;
   }
 
   /**

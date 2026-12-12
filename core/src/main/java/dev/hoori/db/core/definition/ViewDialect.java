@@ -5,6 +5,7 @@ import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.query.QueryException;
+import dev.hoori.db.core.sql.Quoting;
 import dev.hoori.db.core.sql.Statements;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,7 +24,8 @@ import java.util.regex.Pattern;
 public abstract sealed class ViewDialect permits MySqlFamilyViews, PostgreSqlViews {
 
   // A name of one part, as it stands without quotes.
-  private static final String BARE = "[\\p{L}_][\\p{L}\\p{N}_$]*";
+  private static final Pattern IDENTIFIER = Pattern.compile("[\\p{L}_][\\p{L}\\p{N}_$]*");
+  private static final Pattern DOT = Pattern.compile("\\s*\\.\\s*");
 
   // The first words of statements that begin, end or mark a transaction.
   private static final Set<String> TRANSACTION = Set.of(
@@ -148,12 +150,7 @@ public abstract sealed class ViewDialect permits MySqlFamilyViews, PostgreSqlVie
    * or creates a view that keeps its rows, which nothing replaces in place.
    */
   public String orReplace(Provider provider, String statement) {
-    var head = located(provider, statement);
-    if (head.isEmpty() || head.get().replaces() || head.get().materialized()) {
-      return statement;
-    }
-    var at = head.get().start() + "CREATE".length();
-    return statement.substring(0, at) + " OR REPLACE" + statement.substring(at);
+    return creation(provider, statement).map(c -> c.orReplace(statement)).orElse(statement);
   }
 
   /**
@@ -162,25 +159,7 @@ public abstract sealed class ViewDialect permits MySqlFamilyViews, PostgreSqlVie
    * where it creates none, and an empty list where it creates one whose name this cannot read.
    */
   public Optional<List<String>> creates(Provider provider, String statement) {
-    var head = located(provider, statement);
-    if (head.isEmpty()) {
-      return Optional.empty();
-    }
-    var code = blanked(provider, statement);
-    var part = Pattern.compile(quoted(provider) + "|" + BARE).matcher(code);
-    var dot = Pattern.compile("\\s*\\.\\s*").matcher(code);
-    var parts = new ArrayList<String>();
-    var at = head.get().end();
-    while (part.region(at, code.length()).lookingAt()) {
-      var word = part.group();
-      parts.add(word.matches(BARE) ? bare(word) : unquoted(word));
-      at = part.end();
-      if (!dot.region(at, code.length()).lookingAt()) {
-        break;
-      }
-      at = dot.end();
-    }
-    return Optional.of(List.copyOf(parts));
+    return creation(provider, statement).map(Creation::parts);
   }
 
   /**
@@ -188,9 +167,7 @@ public abstract sealed class ViewDialect permits MySqlFamilyViews, PostgreSqlVie
    * where it creates one whose name this cannot read.
    */
   public boolean createsItself(Provider provider, String statement, Table view) {
-    return creates(provider, statement)
-        .map(parts -> !parts.isEmpty() && names(parts, view))
-        .orElse(true);
+    return creation(provider, statement).map(c -> c.names(view)).orElse(true);
   }
 
   /**
@@ -200,17 +177,9 @@ public abstract sealed class ViewDialect permits MySqlFamilyViews, PostgreSqlVie
    * database for the change.
    */
   public String qualified(Provider provider, String statement, Table view) {
-    var parts = creates(provider, statement);
-    if (!(view.container() instanceof Schema schema)
-        || parts.isEmpty()
-        || parts.get().size() != 1) {
-      return statement;
-    }
-    var at = located(provider, statement).orElseThrow().end();
-    return statement.substring(0, at)
-        + provider.quote(schema.name())
-        + "."
-        + statement.substring(at);
+    return creation(provider, statement)
+        .map(c -> c.qualified(provider, statement, view))
+        .orElse(statement);
   }
 
   /**
@@ -221,23 +190,71 @@ public abstract sealed class ViewDialect permits MySqlFamilyViews, PostgreSqlVie
     return TRANSACTION.contains(Statements.firstWord(statement, provider).toUpperCase(Locale.ROOT));
   }
 
-  /**
-   * The head of a statement that creates a view, its comments read as white space, as the server
-   * reads them, from its first word on.
-   *
-   * @param start where its {@code CREATE} begins
-   */
-  private record Located(int start, int end, boolean replaces, boolean materialized) {}
+  /** Offsets and name from a single reading of the original CREATE statement. */
+  record Creation(int afterCreate, int nameAt, boolean addReplace, List<String> parts) {
+    boolean names(Table view) {
+      int n = parts.size();
+      if (n == 0 || !parts.getLast().equals(view.name())) {
+        return false;
+      }
+      if (n >= 2 && !parts.get(n - 2).equals(view.container().name())) {
+        return false;
+      }
+      return n < 3 || parts.get(n - 3).equals(view.container().database().name());
+    }
 
-  private Optional<Located> located(Provider provider, String statement) {
+    String qualified(Provider provider, String statement, Table view) {
+      if (parts.size() != 1 || !(view.container() instanceof Schema schema)) {
+        return statement;
+      }
+      return statement.substring(0, nameAt) + provider.quote(schema.name()) + "."
+          + statement.substring(nameAt);
+    }
+
+    String orReplace(String statement) {
+      return addReplace
+          ? statement.substring(0, afterCreate) + " OR REPLACE" + statement.substring(afterCreate)
+          : statement;
+    }
+  }
+
+  Optional<Creation> creation(Provider provider, String statement) {
     var code = blanked(provider, statement);
     var start = 0;
     while (start < code.length() && Character.isWhitespace(code.charAt(start))) {
       start++;
     }
     var from = start;
-    return head(code.substring(from))
-        .map(h -> new Located(from, from + h.end(), h.replaces(), h.materialized()));
+    return head(code.substring(from)).map(h -> {
+      int nameAt = from + h.end();
+      return new Creation(
+          from + "CREATE".length(),
+          nameAt,
+          !h.replaces() && !h.materialized(),
+          parts(provider, code, nameAt));
+    });
+  }
+
+  private List<String> parts(Provider provider, String code, int at) {
+    char quote = provider.dialect().syntax().identifierQuote();
+    var parts = new ArrayList<String>();
+    int end = partEnd(code, at, quote);
+    while (end > at) {
+      var word = code.substring(at, end);
+      parts.add(word.charAt(0) == quote ? unquoted(word) : bare(word));
+      at = matchAt(DOT, code, end);
+      if (at < 0) break;
+      end = partEnd(code, at, quote);
+    }
+    return List.copyOf(parts);
+  }
+
+  private static int partEnd(String code, int at, char quote) {
+    if (at >= code.length() || code.charAt(at) != quote) {
+      return matchAt(IDENTIFIER, code, at);
+    }
+    int close = Quoting.closingQuote(code, at + 1, code.length(), quote, false);
+    return close == code.length() ? -1 : close + 1;
   }
 
   // The statement with each comment a space of each of its characters, so that offsets stay.
@@ -255,17 +272,6 @@ public abstract sealed class ViewDialect permits MySqlFamilyViews, PostgreSqlVie
     return code.toString();
   }
 
-  private static boolean names(List<String> parts, Table view) {
-    var n = parts.size();
-    if (!parts.getLast().equals(view.name())) {
-      return false;
-    }
-    if (n >= 2 && !parts.get(n - 2).equals(view.container().name())) {
-      return false;
-    }
-    return n < 3 || parts.get(n - 3).equals(view.container().database().name());
-  }
-
   /**
    * The statement that drops the view: with what depends on it where asked and the server can,
    * {@link #dropsDependents}; else one that the server refuses while something depends on it, or
@@ -280,10 +286,4 @@ public abstract sealed class ViewDialect permits MySqlFamilyViews, PostgreSqlVie
    * @throws IllegalArgumentException where the server has no materialized views
    */
   public abstract String refresh(Provider provider, Table view, boolean concurrently);
-
-  // A name quoted as the provider quotes one, its quote doubled within.
-  private static String quoted(Provider provider) {
-    var quote = provider.quote("").substring(0, 1);
-    return quote + "(?:[^" + quote + "]|" + quote + quote + ")*" + quote;
-  }
 }

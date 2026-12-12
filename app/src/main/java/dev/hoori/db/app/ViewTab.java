@@ -87,7 +87,6 @@ final class ViewTab implements Tab, Guard.Guarded {
 
   final UUID id;
   Table view; // the view; a new view's, once saved
-  boolean creating; // a new view's tab, until Save creates it
   Container container; // where a new view goes
   String name = ""; // a new view's name
   String text = "";
@@ -114,13 +113,12 @@ final class ViewTab implements Tab, Guard.Guarded {
 
   static final Split.Position INITIAL_SPLIT = Split.Position.second(260);
 
-  private ViewTab(UUID id, Table view, Container container, boolean creating) {
+  private ViewTab(UUID id, Table view, Container container) {
     this.id = id;
     this.view = view;
     this.container = container;
-    this.creating = creating;
     this.assist = new SqlAssist(this, () -> id, editor, new Suggestions(id), false);
-    if (creating) {
+    if (creating()) {
       editing = true;
       editor.readOnly(false);
     }
@@ -128,17 +126,17 @@ final class ViewTab implements Tab, Guard.Guarded {
 
   /** The tab of the view's definition, which {@link #open} reads. */
   static ViewTab of(UUID id, Table view) {
-    return new ViewTab(id, view, view.container(), false);
+    return new ViewTab(id, view, view.container());
   }
 
   /** The tab of a new view in the schema or database, which Save creates. */
   static ViewTab forNew(UUID id, Container container) {
-    return new ViewTab(id, null, container, true);
+    return new ViewTab(id, null, container);
   }
 
   /** Reads the definition, but of a new view's tab. */
   void open(State s) {
-    if (closed || creating) {
+    if (closed || creating()) {
       return;
     }
     read(s);
@@ -156,9 +154,14 @@ final class ViewTab implements Tab, Guard.Guarded {
     return container.database().name();
   }
 
+  /** A draft has no catalog entry until its CREATE succeeds. */
+  boolean creating() {
+    return view == null;
+  }
+
   /** Whether its text differs from what was read, or a new view has a name or a query. */
   boolean edited() {
-    return creating ? !name.isBlank() || !text.isBlank() : !text.equals(original);
+    return creating() ? !name.isBlank() || !text.isBlank() : !text.equals(original);
   }
 
   /** Whether it reads or changes now. */
@@ -203,7 +206,7 @@ final class ViewTab implements Tab, Guard.Guarded {
 
   /** Reads the definition anew; not while it reads or changes, nor while the text is edited. */
   void read(State s) {
-    if (closed || creating || busy()) {
+    if (closed || creating() || busy()) {
       return;
     }
     var lane = s.catalog.lane(s, id, view);
@@ -308,7 +311,7 @@ final class ViewTab implements Tab, Guard.Guarded {
     if (busy()) {
       return "Wait for what runs";
     }
-    if (!creating && definition == null) {
+    if (!creating() && definition == null) {
       return "Read the definition first";
     }
     return null;
@@ -337,7 +340,7 @@ final class ViewTab implements Tab, Guard.Guarded {
     return changeOff(s) == null
         && editing
         && edited()
-        && (!creating || !name.isBlank() && !text.isBlank());
+        && (!creating() || !name.isBlank() && !text.isBlank());
   }
 
   /** Save: the statements that create or replace the view, shown before they run. */
@@ -347,7 +350,7 @@ final class ViewTab implements Tab, Guard.Guarded {
       return;
     }
     try {
-      var change = creating
+      var change = creating()
           ? ViewChange.create(provider, container, name.strip(), text)
           : ViewChange.replace(provider, definition, text);
       problem = null;
@@ -368,7 +371,7 @@ final class ViewTab implements Tab, Guard.Guarded {
     } catch (IllegalArgumentException _) {
       problem = new Problem(
           "Nothing to save",
-          creating
+          creating()
               ? "A new view needs a name and one SELECT."
               : "The definition holds no statement.");
     }
@@ -381,7 +384,7 @@ final class ViewTab implements Tab, Guard.Guarded {
    */
   void askDrop(State s) {
     var provider = provider(s);
-    if (provider == null || creating || changeOff(s) != null) {
+    if (provider == null || creating() || changeOff(s) != null) {
       return;
     }
     asked = new Preview(ViewChange.drop(provider, view, false), null);
@@ -393,7 +396,7 @@ final class ViewTab implements Tab, Guard.Guarded {
    */
   void askRefresh(State s) {
     var provider = provider(s);
-    if (provider == null || creating || changeOff(s) != null || !definition.materialized()) {
+    if (provider == null || creating() || changeOff(s) != null || !definition.materialized()) {
       return;
     }
     if (edited()) {
@@ -535,7 +538,6 @@ final class ViewTab implements Tab, Guard.Guarded {
     s.catalog.refresh(s, node(change.view().container()));
     switch (change.kind()) {
       case CREATE -> {
-        creating = false;
         view = change.view();
         container = view.container();
         name = "";
@@ -587,7 +589,7 @@ final class ViewTab implements Tab, Guard.Guarded {
   /** Opens what the view uses, or what uses it: a table's rows, a view's definition. */
   void open(State s, Reference reference) {
     reference.table().ifPresent(table -> {
-      if (table.kind().view()) {
+      if (table.kind().isView()) {
         s.openView(id, table);
       } else {
         s.openTable(id, table);
@@ -625,10 +627,10 @@ final class ViewTab implements Tab, Guard.Guarded {
 
   /** Its name as the title says it: the view's, or a new view's. */
   String title() {
-    if (creating) {
-      return name.isBlank() ? "New view" : name.strip();
+    if (view != null) {
+      return view.name();
     }
-    return view.name();
+    return name.isBlank() ? "New view" : name.strip();
   }
 
   /** The tab's content: its toolbar, why something failed, the editor beside what it uses. */
@@ -653,7 +655,7 @@ final class ViewTab implements Tab, Guard.Guarded {
               .key("problem")));
     }
     El code = editor(s, app, provider);
-    if (creating) {
+    if (creating()) {
       content.child(code.grow(1));
     } else {
       content.child(Split.split(
@@ -673,12 +675,12 @@ final class ViewTab implements Tab, Guard.Guarded {
   // Where the view is: its schema or database, and the connection.
   private String where(State s) {
     var profile = s.profile(id);
-    var at = creating ? container.name() : view.container().name();
+    var at = creating() ? container.name() : view.container().name();
     return (profile == null ? "" : State.name(profile) + " · ") + at;
   }
 
   private String kind() {
-    if (creating) {
+    if (creating()) {
       return "New view";
     }
     return view.kind() == Table.Kind.MATERIALIZED ? "Materialized view" : "View";
@@ -696,7 +698,7 @@ final class ViewTab implements Tab, Guard.Guarded {
                     .state(changing != null ? Button.State.BUSY : Button.State.READY))
             .key("save"),
         off));
-    if (!creating) {
+    if (!creating()) {
       actions.add(Card.spacer());
       actions.addAll(changes(s, off));
     }
@@ -705,7 +707,7 @@ final class ViewTab implements Tab, Guard.Guarded {
 
   // A new view's schema and name, else Edit, or Revert while editing.
   private List<El> editing(State s, Theme t, String off) {
-    if (creating) {
+    if (creating()) {
       return naming(s, t);
     }
     if (!editing) {
@@ -815,7 +817,7 @@ final class ViewTab implements Tab, Guard.Guarded {
               }
             })
         .key("definition")
-        .label(creating ? "Query" : "Definition")
+        .label(creating() ? "Query" : "Definition")
         .wFull()
         .grow(1);
     // Before the editor's own keys: Control+S is Save, as its button, and asks what it asks.
@@ -885,7 +887,7 @@ final class ViewTab implements Tab, Guard.Guarded {
       words = "Running…";
     } else if (reading != null) {
       words = "Reading the definition…";
-    } else if (creating) {
+    } else if (creating()) {
       words = "Save shows the CREATE VIEW before it runs";
     } else if (definition == null) {
       words = "";
@@ -1111,7 +1113,7 @@ final class ViewTab implements Tab, Guard.Guarded {
     if (question == null) {
       return;
     }
-    if (creating) {
+    if (creating()) {
       name = "";
       text = "";
     } else {

@@ -1,77 +1,75 @@
 ---
 title: Functions and procedures
-description: Browse, read, change, create, drop, and run the functions and procedures of a PostgreSQL, MySQL, or MariaDB database.
+description: Find, edit and run functions and procedures on PostgreSQL, MySQL and MariaDB.
 ---
 
-The functions and procedures of a database, its **routines**, are in Workspace under a **Routines** node. On PostgreSQL that node is in each schema; on MySQL and MariaDB it is in each database. It comes after the schema's tables and views, and HooriDB reads it when you open it. MongoDB connections have no routines in HooriDB.
+Open **Routines** in Workspace. On PostgreSQL, expand a schema first. On MySQL and MariaDB, expand a database. The list loads when you open it. For SQLite and H2, use the [SQL console](/docs/features/console) for database-specific SQL.
 
 <Shot
   name="routine"
-  alt="The source of the PL/pgSQL function order_total in a tab, with the Routines node open in Workspace beside it"
+  alt="The source of the PL/pgSQL function order_total with the Routines list open in Workspace"
 />
 
 ## Browse routines
 
-Each row shows a routine's name with the types of its arguments, such as `add(integer, integer)`, and what it returns. A procedure shows `procedure` instead, and its OUT arguments show as `OUT integer`. Routines with the same name and different arguments (overloads, on PostgreSQL) each get a row of their own, and every action below applies to the one you chose. On PostgreSQL, aggregate functions and window functions are listed too, marked `aggregate` and `window`. The functions that an extension installed, such as PostGIS's, belong to the extension and are not listed.
+Check the argument types in the name, especially for overloaded PostgreSQL functions. Each signature, such as `add(integer, integer)`, has its own menu. Functions show their return type. Procedures show `procedure` and identify output arguments such as `OUT integer`.
 
-Right-click **Routines** to create a function or a procedure. Right-click a routine to open it, run it if supported, refresh the list, copy its name or drop it.
+The PostgreSQL list includes aggregate and window functions. It omits functions installed by an extension such as PostGIS. MariaDB packages are not listed.
 
 ## Read the source
 
-Press Enter or double-click a routine to open its source in a tab. The source is the `CREATE` statement the server writes for the routine:
+Select a routine and press `Enter` or double-click it. The editor opens read-only. Choose **Edit** to make changes or **Refresh** to fetch the latest source.
 
-- **PostgreSQL**: `pg_get_functiondef`, which writes `CREATE OR REPLACE`.
-- **MariaDB**: `SHOW CREATE FUNCTION` or `SHOW CREATE PROCEDURE`, with `OR REPLACE` added after `CREATE`.
-- **MySQL**: `SHOW CREATE FUNCTION` or `SHOW CREATE PROCEDURE`, as the server writes it.
+| Database   | Source shown in the editor                                                              |
+| ---------- | --------------------------------------------------------------------------------------- |
+| PostgreSQL | `pg_get_functiondef` with `CREATE OR REPLACE`. Aggregate functions have no source here. |
+| MariaDB    | `SHOW CREATE FUNCTION` or `SHOW CREATE PROCEDURE` with `OR REPLACE` added.              |
+| MySQL      | The original `SHOW CREATE FUNCTION` or `SHOW CREATE PROCEDURE` output.                  |
 
-The tab uses the console's SQL colors and is read-only until you press **Edit**. **Refresh** reads the source again. On MySQL and MariaDB, the server shows the body only to a user who may see it; for anyone else the tab says the source is not shown.
-
-PostgreSQL does not write a source for an aggregate function, so the tab of an aggregate says so and reads none.
+If the database hides the source, check the permissions on the routine. Use [quick documentation](/docs/features/console#quick-documentation-and-go-to-table) to look up names while editing.
 
 ## Change a routine
 
-1. Press **Edit** and change the source.
-2. Press **Save…** or Ctrl+S. A preview shows the statements that will run. Save is offered once the source has changes.
-3. Press **Save**.
+1. Choose **Edit**. Leave the body in a single statement, including any semicolons within `BEGIN … END`. The editor needs no `DELIMITER` lines.
+2. Choose **Save…** or press `Ctrl+S` to preview the statements. Check the signature and any `DROP` statement before confirming **Save**.
+3. If the server rejects the change, review the error above the editor. PostgreSQL may also mark its location in the source. **Revert** restores the last source the tab read.
 
-What Save runs depends on the server:
+PostgreSQL and MariaDB support `CREATE OR REPLACE`. Changing PostgreSQL argument types can create another overload while leaving the original in place. Changing an existing PostgreSQL function’s return type or OUT arguments can require a drop first.
 
-- **PostgreSQL and MariaDB** replace the routine in one step with `CREATE OR REPLACE`. On PostgreSQL, a `CREATE OR REPLACE` with other argument types creates another overload and keeps the old routine. Changing the return type or the OUT arguments of an existing PostgreSQL function needs a **Drop…** first.
-- **MySQL** has no `CREATE OR REPLACE` for routines, so Save drops the routine and creates it again, and MySQL commits each of these statements on its own. To keep a routine from being dropped by a change the server will not take, Save first creates your text under a name of its own (`hooridb_check_…`) and drops that again: an error in the text, a `DEFINER` you may not name, or a function that binary logging keeps from you (error 1419) stops Save there, before anything of the routine changes. Then it runs `DROP … IF EXISTS` and the `CREATE`. If the `CREATE` still fails, HooriDB creates the routine again from the source it read, and where the server does not let you name the definer it had, creates it with you as its definer, and says so. If that fails too, the routine is gone: the tab keeps its source, **Revert** shows it, and **Save…** creates it from there.
-- On MySQL, the `DROP` also removes the privileges granted on that routine alone (`GRANT EXECUTE ON FUNCTION …`), and Save does not grant them again; the preview says so. Because of the `DROP`, Save on MySQL keeps the routine's name and kind: a text that creates a routine of another name or kind is not saved. Create another routine with **New function…** or **New procedure…**.
-- **MySQL and MariaDB** read a routine's body by the `sql_mode` it was created under, which `SHOW CREATE` gives with the source. Save sets the session to that `sql_mode` first, so that the routine keeps it. The routine's `character_set_client` is not set this way: the driver always talks to the server in `utf8mb4`.
+MySQL and MariaDB use the routine’s original `sql_mode` for the save session. The driver uses `utf8mb4` and does not restore the original `character_set_client`.
 
-A body with `BEGIN … END` and semicolons inside it is sent as one statement, so the editor needs no `DELIMITER`. A `;` after the body and `DELIMITER` lines around it are left out. When the server rejects the statement, its error shows above the editor, and on PostgreSQL the place it names is marked in the source. **Revert** goes back to the source as it was read.
+### Before saving on MySQL
 
-Save runs on a session of its own, opened for the change and closed after it, never on the session the Workspace tree uses. Workspace then reads the routines again. The statements, and the reads of a routine's source, appear in the statement log under the part **Definition**.
+**MySQL replaces a routine by dropping it and creating it again.** The server commits each step separately. You must grant routine-specific privileges such as `EXECUTE` again afterward. To change the name or kind, create a new routine.
 
-While Save or Drop runs, **Cancel** stops the statement that is running. On MySQL, Cancel is turned off once the routine has been dropped, as the change must then run to its end. If you close the tab or HooriDB while a change runs, the change still finishes; if it fails, the notices in Workspace say so, and HooriDB stays open.
+1. HooriDB first tries your definition under a temporary name beginning with `hooridb_check_`. It then drops that trial routine. If either step fails, the original stays in place. A lost connection can leave the trial routine behind.
+2. If the trial succeeds, HooriDB drops the original and sends your `CREATE`. Cancellation is disabled once the drop starts. A connection loss between the two statements can leave the original missing.
+3. If creation fails, HooriDB tries to restore the previous source. If the server refuses its original `DEFINER`, HooriDB retries as the connected user and reports the change. If recovery fails, the tab retains the old source. Choose **Revert** to inspect it and **Save…** to create the routine again.
 
-A tab with changes that are not saved asks before it closes, and so do closing HooriDB and deleting the connection. Disconnecting does not ask: the changes stay in the tab.
+### When a change is running
+
+Save and Drop use their own connection. **Cancel** asks the server to stop the current statement. After a disconnect or cancellation, refresh Workspace to check what took effect. Look under **Definition** in the [statement log](/docs/features/statement-log) for the statements sent.
+
+Closing the tab does not cancel a running change. HooriDB waits on exit and shows a notice if a change fails. It asks before discarding unsaved edits when you close a tab, delete the connection or exit. Disconnecting leaves your edits in the tab.
 
 ## Create a routine
 
-Right-click **Routines** and choose **New function…** or **New procedure…**. A tab opens with a template written for that server. Change it and press **Save…**. Once it is saved, the tab shows the new routine.
+Right-click **Routines** and choose **New function…** or **New procedure…**. Edit the database-specific template, then choose **Save…**. Check the preview and confirm **Save**. Workspace refreshes the list.
 
 ## Drop a routine
 
-Choose **Drop…** in a routine's menu or tab. A dialog shows the `DROP` statement. On PostgreSQL that statement names the argument types, so it drops only the routine you chose. After the drop, the source stays in the tab, and **Save…** creates the routine again.
+Choose **Drop…** from the routine’s menu or tab. Check the `DROP` statement before confirming. On PostgreSQL, it includes the argument types to identify the overload. The source stays in the tab so you can create the routine again with **Save…**.
 
 ## Run a routine
 
-Choose **Run…** in a routine's menu or tab. The form has a field for each argument, with its type, and a **NULL** box. Type the values as text; the server converts each one to its argument's type. An empty field is an empty string only for a text type; for any other type, the form asks for a value or **NULL**. An argument with a default value still needs a value.
+Choose **Run…**. Enter each input value as text or select **NULL**. Even arguments with defaults need a value. An empty field gives an empty string for a text argument. For other types, enter a value or choose **NULL**.
 
-On PostgreSQL, the menu omits **Run…** for unsupported routines. The tab disables the button and explains why in a tooltip. This applies to aggregate and window functions, trigger functions, functions with a polymorphic argument type such as `anyelement` or `anyarray`, and functions that return `record` or `SETOF record` without OUT arguments, whose columns the query has to name. Call these in a console.
+**Run** opens a console on the routine’s database and sends values as bound parameters. On PostgreSQL, functions return rows through `SELECT * FROM …` and procedures use `CALL`. On MySQL and MariaDB, functions use `SELECT`. Procedure calls show each result set and use session variables to read OUT and INOUT values.
 
-**Run** opens a [console](/docs/features/console) on the routine's connection and database and runs the call there. The values are sent as bound parameters, never written into the statement:
+You can rerun the call while the statement text is unchanged. Editing the statement or restarting HooriDB clears the bound values. Use **Run…** on the routine again to supply them. Normal [transaction and rollback limits](/docs/features/transactions) apply to the call.
 
-- **PostgreSQL**: a function runs as `SELECT * FROM f(CAST(? AS type), …)`, so OUT arguments, `SETOF`, and `TABLE` results show as columns. A procedure runs as `CALL p(…)`, which gives its INOUT and OUT values as a row.
-- **MySQL and MariaDB**: a function runs as `SELECT f(?, …)`. A procedure runs as `CALL p(…)`, and every result set it gives shows. Its INOUT and OUT arguments go through session variables, as in the `mysql` client: `SET @x = ?`, `CALL p(?, @x)`, and then `SELECT @x`.
-
-The console keeps the values with the call's statements while their text is unchanged, so you can run the call again from the console. If you edit a statement, or open the console again after HooriDB restarts, the values are gone, and the `?` in the statement fails.
-
-Because the call runs in a console, the console's **Auto** and **Manual** modes, **Commit**, **Rollback**, cancel, and History all work as they do for any statement. In **Manual**, what a function or procedure changes stays uncommitted until you commit it.
+For some PostgreSQL routines you must write a suitable query in the console. These include aggregate, window and trigger functions, functions with polymorphic arguments such as `anyelement`, and functions returning `record` or `SETOF record` without OUT columns. The tab’s disabled **Run…** button explains why.
 
 ## Read-only connections
 
-On a [read-only connection](/docs/features/console#read-only-connections), you cannot edit, create, or drop routines. **Run…** works for supported routines, and the call runs in a read-only session, so the server refuses what the routine writes as far as its read-only transactions cover it.
+You can view source and run supported routines on a [read-only connection](/docs/features/console#read-only-connections). Create, edit and drop actions are disabled. The database enforces its read-only rules on the call.

@@ -57,7 +57,6 @@ import java.util.UUID;
 final class RoutineTab implements Tab, Guard.Guarded {
 
   private static final String ERROR_LAYER = "error";
-  private static final String CANCEL = ConsoleTab.CANCEL_BUTTON;
   private static final String NOT_SAVED = "Not saved";
   private static final String NOT_DROPPED = "Not dropped";
   private static final String NOT_CONNECTED = "Not connected";
@@ -106,9 +105,6 @@ final class RoutineTab implements Tab, Guard.Guarded {
           : null;
     }
   }
-
-  /** What a change did: how it went, and the routine and its source as they are after a Save. */
-  private record Changed(Routines.Outcome outcome, Routine routine, Routine.Source source) {}
 
   final UUID id;
   final Container container;
@@ -445,32 +441,27 @@ final class RoutineTab implements Tab, Guard.Guarded {
     cancelling = false;
     clearError();
     var lane = opened.lane();
-    var replaced = routine;
-    var in = container;
-    var sent = text;
-    var provider = provider(s);
+    var submitted = new RoutineChange(provider(s), container, routine, text, change, drop);
     var cancels = new Routines.Applying();
     applying = cancels;
     s.closing(); // Exit waits for the change, then for its session's closing
     changing = lane.ask(
         s.app,
-        drop ? "drop " + replaced.name() : "save a routine",
+        drop ? "drop " + submitted.replaced().name() : "save a routine",
         Lane.Priority.VIEW,
-        link -> drop
-            ? new Changed(link.define(in, change, cancels), null, null)
-            : saved(link, provider, replaced, sent, change, in, cancels),
+        link -> submitted.run(link, cancels),
         changed -> {
           ended(s, lane, password);
           if (closed || s.guard.quitting()) {
-            untaken(s, drop, replaced, changed.outcome());
+            untaken(s, drop, submitted.replaced(), changed.outcome());
           }
           if (!closed) {
-            changed(s, drop, replaced, sent, change, changed);
+            changed(s, submitted, changed);
           }
         },
         error -> {
           ended(s, lane, password);
-          failed(s, replaced, whyNot(drop, error));
+          failed(s, submitted.replaced(), whyNot(drop, error));
         });
   }
 
@@ -490,12 +481,12 @@ final class RoutineTab implements Tab, Guard.Guarded {
 
   // The change could not run: the tab says why, or the notices where it is no longer shown.
   private void failed(State s, Routine replaced, Problem failed) {
-    var said = new Problem(failed.title(), words(s, failed.text()));
+    var message = new Problem(failed.title(), words(s, failed.text()));
     if (closed || s.guard.quitting()) {
-      s.notice(connection(s), part(replaced), said.title() + ": " + said.text(), true, null);
+      s.notice(connection(s), part(replaced), message.title() + ": " + message.text(), true, null);
     }
     if (!closed) {
-      problem = said;
+      problem = message;
     }
   }
 
@@ -530,32 +521,6 @@ final class RoutineTab implements Tab, Guard.Guarded {
     }
   }
 
-  // The change, then the routines of the container, by which the routine saved is found, as
-  // Routines.saved finds it by the text's name and kind: not one of another name that someone
-  // else created meanwhile.
-  private static Changed saved(
-      Servers.Link link,
-      Provider provider,
-      Routine replaced,
-      String sent,
-      Routines.Change change,
-      Container container,
-      Routines.Applying applying)
-      throws QueryException, CatalogException {
-    var before = link.routines(container);
-    var outcome = link.define(container, change, applying);
-    if (!(outcome instanceof Routines.Outcome.Done)) {
-      return new Changed(outcome, null, null);
-    }
-    try {
-      var after = link.routines(container);
-      var found = Routines.saved(provider, replaced, sent, before, after).orElse(null);
-      return new Changed(outcome, found, found == null ? null : link.source(found));
-    } catch (CatalogException e) {
-      return new Changed(outcome, null, null); // saved all the same
-    }
-  }
-
   // How a change ended, where the tab no longer shows it, as it closed or HooriDB closes: a
   // failure goes to the notices, which keeps Exit open, and a change done to the status line.
   private void untaken(State s, boolean drop, Routine replaced, Routines.Outcome outcome) {
@@ -570,14 +535,9 @@ final class RoutineTab implements Tab, Guard.Guarded {
     }
   }
 
-  private void changed(
-      State s,
-      boolean drop,
-      Routine replaced,
-      String sent,
-      Routines.Change change,
-      Changed changed) {
-    var provider = provider(s);
+  private void changed(State s, RoutineChange submitted, RoutineChange.Result changed) {
+    boolean drop = submitted.drop();
+    var replaced = submitted.replaced();
     switch (changed.outcome()) {
       case Routines.Outcome.Done _
       when drop -> {
@@ -589,14 +549,19 @@ final class RoutineTab implements Tab, Guard.Guarded {
         source = null;
         say(s, "Dropped " + replaced.label());
       }
-      case Routines.Outcome.Done _ -> showSaved(s, replaced, sent, changed);
+      case Routines.Outcome.Done _ -> showSaved(s, submitted, changed);
       case Routines.Outcome.Refused(var why) -> problem = new Problem("Read-only", words(s, why));
       case Routines.Outcome.Failed f -> {
         var title =
             f.failure().kind() == Failure.Kind.CANCELLED ? cancelledTitle(f) : notDone(drop);
         problem = new Problem(title, words(s, failedText(f)));
-        if (!drop && provider != null) {
-          markError(provider, sent, change, f, words(s, f.failure().message()));
+        if (!drop && submitted.provider() != null) {
+          markError(
+              submitted.provider(),
+              submitted.sent(),
+              submitted.change(),
+              f,
+              words(s, f.failure().message()));
         }
         if (f.put().orElse(null) instanceof Routines.PutBack.Not) {
           // The routine is gone; its source stays, which Revert shows and Save creates again.
@@ -610,17 +575,18 @@ final class RoutineTab implements Tab, Guard.Guarded {
   }
 
   // A Save was done: the tab shows the routine saved.
-  private void showSaved(State s, Routine replaced, String sent, Changed changed) {
+  private void showSaved(State s, RoutineChange submitted, RoutineChange.Result changed) {
     lost = false;
-    if (changed.routine() != null) {
-      routine = changed.routine();
-      source = changed.source();
+    if (changed.saved().isPresent()) {
+      var saved = changed.saved().get();
+      routine = saved.routine();
+      source = saved.source();
       editing = false;
       show(source.statement());
-    } else if (replaced != null) {
+    } else if (submitted.replaced() != null) {
       // The same routine, replaced: read what the server keeps of it.
       editing = false;
-      source = new Routine.Source(sent, source == null ? List.of() : source.session());
+      source = new Routine.Source(submitted.sent(), source == null ? List.of() : source.session());
       read(s);
     }
     say(s, "Saved");
@@ -902,7 +868,7 @@ final class RoutineTab implements Tab, Guard.Guarded {
           .child(Progress.spinner().label("Changing"))
           .child(button(
                   SECONDARY,
-                  CANCEL,
+                  ConsoleTab.CANCEL_BUTTON,
                   stops && !cancelling ? () -> cancel(s) : null,
                   Button.options().state(cancelling ? Button.State.BUSY : Button.State.READY))
               .key("cancel-change")));
@@ -1022,7 +988,9 @@ final class RoutineTab implements Tab, Guard.Guarded {
     return Dialog.dialog(
             p.drop() ? "Drop routine" : "Save routine",
             content,
-            List.of(button(SECONDARY, CANCEL, this::dismiss).key("preview-cancel"), go),
+            List.of(
+                button(SECONDARY, ConsoleTab.CANCEL_BUTTON, this::dismiss).key("preview-cancel"),
+                go),
             this::dismiss,
             p.drop() ? Dialog.options() : Dialog.options().defaultButton(go))
         .key("routine-preview");
@@ -1072,7 +1040,8 @@ final class RoutineTab implements Tab, Guard.Guarded {
     return Dialog.dialog(
             "Run " + routine.label(),
             content,
-            List.of(button(SECONDARY, CANCEL, this::dismiss).key("form-cancel"), go),
+            List.of(
+                button(SECONDARY, ConsoleTab.CANCEL_BUTTON, this::dismiss).key("form-cancel"), go),
             go,
             this::dismiss)
         .key("routine-form");

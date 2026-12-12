@@ -417,14 +417,13 @@ public final class Routines {
       } finally {
         applying.end();
       }
-      if (failure.isEmpty()) {
-        continue;
+      if (failure.isPresent()) {
+        if (step.role() != Role.TRIAL) {
+          return new Outcome.Failed(step, failure.get(), putBack(sender, change, step));
+        }
+        // Even a failed trial may have created a routine. Always run its cleanup first.
+        trial = failed(step, failure.get());
       }
-      if (step.role() == Role.TRIAL) {
-        trial = failed(step, failure.get()); // after the drop of what it may have created
-        continue;
-      }
-      return new Outcome.Failed(step, failure.get(), putBack(sender, change, step));
     }
     return new Outcome.Done();
   }

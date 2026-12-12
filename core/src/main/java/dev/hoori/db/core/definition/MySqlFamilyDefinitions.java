@@ -200,7 +200,7 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
           rows -> List.of(rows.getString(1), rows.getString(2)),
           database.name(),
           database.name())) {
-        references.computeIfAbsent(reference.get(0), k -> new HashSet<>()).add(reference.get(1));
+        references.computeIfAbsent(reference.get(0), _ -> new HashSet<>()).add(reference.get(1));
       }
     }
   }
@@ -304,10 +304,10 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
       case FUNCTION, PROCEDURE ->
         !sql.rows("""
                 SELECT 1 FROM information_schema.ROUTINES
-                WHERE ROUTINE_SCHEMA = ? AND ROUTINE_NAME = ? AND ROUTINE_TYPE = ?""", rows -> true, database, item.name(), item.kind().name()).isEmpty();
+                WHERE ROUTINE_SCHEMA = ? AND ROUTINE_NAME = ? AND ROUTINE_TYPE = ?""", _ -> true, database, item.name(), item.kind().name()).isEmpty();
       case TRIGGER -> !sql.rows("""
                 SELECT 1 FROM information_schema.TRIGGERS
-                WHERE TRIGGER_SCHEMA = ? AND TRIGGER_NAME = ?""", rows -> true, database, item.name()).isEmpty();
+                WHERE TRIGGER_SCHEMA = ? AND TRIGGER_NAME = ?""", _ -> true, database, item.name()).isEmpty();
     };
   }
 
@@ -586,7 +586,7 @@ public final class MySqlFamilyDefinitions extends DefinitionDialect {
   record Created(String create, List<String> indexes, List<String> keys) {
 
     static Created of(Provider provider, String created, String name) {
-      return of(provider, created, name, constraint -> false);
+      return of(provider, created, name, _ -> false);
     }
 
     /**

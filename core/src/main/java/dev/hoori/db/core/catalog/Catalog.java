@@ -697,7 +697,7 @@ public final class Catalog {
   private static void requireExists(
       Connection connection, Provider provider, String sql, String... names)
       throws CatalogException {
-    if (query(connection, provider, sql, rows -> true, names).isEmpty()) {
+    if (query(connection, provider, sql, _ -> true, names).isEmpty()) {
       throw new CatalogException(Failure.NOT_FOUND, String.join(".", names), null);
     }
   }

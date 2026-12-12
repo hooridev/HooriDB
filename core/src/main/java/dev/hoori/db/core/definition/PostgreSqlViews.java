@@ -173,7 +173,7 @@ public final class PostgreSqlViews extends ViewDialect {
     unset.addAll(sql.rows(
         VIEW + "SELECT 1 WHERE pg_catalog.obj_description((SELECT oid FROM v), 'pg_class') IS NOT"
             + " NULL",
-        rows -> "COMMENT ON " + kind + name + " IS NULL",
+        _ -> "COMMENT ON " + kind + name + " IS NULL",
         view.container().name(),
         view.name()));
     for (var column : sql.rows(
