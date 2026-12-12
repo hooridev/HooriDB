@@ -130,16 +130,7 @@ public record ViewChange(
       return recreate(provider, was, text);
     }
     var dialect = provider.dialect().views();
-    var statements = new ArrayList<String>();
-    var unset = true;
-    for (var sql : itself(provider, was.view(), text)) {
-      var replacing = dialect.orReplace(provider, sql);
-      statements.add(replacing);
-      if (unset && dialect.creates(provider, sql).isPresent()) {
-        statements.addAll(was.unset());
-        unset = false;
-      }
-    }
+    var statements = definition(provider, was, text, Kind.REPLACE);
     return new ViewChange(
         was.view(),
         Kind.REPLACE,
@@ -163,7 +154,7 @@ public record ViewChange(
       throw new IllegalArgumentException(
           provider.displayName() + " drops and creates a view in no transaction");
     }
-    var created = itself(provider, was.view(), text);
+    var created = definition(provider, was, text, Kind.RECREATE);
     var statements = new ArrayList<String>();
     statements.add(dialect.drop(provider, was.view(), false));
     statements.addAll(created);
@@ -198,27 +189,37 @@ public record ViewChange(
         false);
   }
 
-  // The statements of the text, none of which creates a view of another name or controls the
-  // transaction, with the view's schema before the name of what creates it where it has none.
-  private static List<String> itself(Provider provider, Table view, String text) {
+  // Qualify the name before adding OR REPLACE, so both edits use offsets in the original SQL.
+  private static List<String> definition(
+      Provider provider, ViewDefinition was, String text, Kind kind) {
     var dialect = provider.dialect().views();
     var statements = statements(text, provider);
     if (statements.isEmpty()) {
       throw new IllegalArgumentException("A definition without statements");
     }
-    var itself = new ArrayList<String>(statements.size());
+    var result = new ArrayList<String>(statements.size());
+    var unset = kind == Kind.REPLACE ? was.unset() : List.<String>of();
     for (var sql : statements) {
       if (ViewDialect.controlsTransaction(provider, sql)) {
         throw new ControlsTransaction(Statements.firstWord(sql, provider));
       }
-      if (!dialect.createsItself(provider, sql, view)) {
-        var parts = dialect.creates(provider, sql).orElseThrow();
+      var creation = dialect.creation(provider, sql);
+      if (creation.isEmpty()) {
+        result.add(sql);
+        continue;
+      }
+      var created = creation.get();
+      if (!created.names(was.view())) {
+        var parts = created.parts();
         throw new OtherView(
             parts.isEmpty() ? "a view whose name is not read" : String.join(".", parts));
       }
-      itself.add(dialect.qualified(provider, sql, view));
+      var qualified = created.qualified(provider, sql, was.view());
+      result.add(kind == Kind.REPLACE ? created.orReplace(qualified) : qualified);
+      result.addAll(unset);
+      unset = List.of();
     }
-    return List.copyOf(itself);
+    return List.copyOf(result);
   }
 
   // The statements of the text, each as it goes to the server, without its terminator.
