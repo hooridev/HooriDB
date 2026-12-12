@@ -261,7 +261,53 @@ final class ResultEdits {
     }
 
     Tab.Overlay dialog(Host host) {
-      return (s, app) -> previewDialog(s, host, app, this);
+      return (s, app) -> view(s, host, app);
+    }
+
+    private El view(State s, Host host, App<State> app) {
+      Theme t = Theme.CURRENT.get();
+      var profile = s.profile(host.connectionId());
+      var provider = profile == null ? null : profile.provider();
+      int n = statements.size();
+      var table =
+          provider == null ? changes.table().name() : Rows.qualified(provider, changes.table());
+      var summary = (n == 1 ? "1 statement" : n + " statements")
+          + " will run in one transaction on " + table + ".";
+      // An update or delete checks its row again, a new row cannot: it may be there already.
+      boolean unsure = target.edits().unknown
+          && changes.changes().stream().anyMatch(Change.Insert.class::isInstance);
+      if (unsure) {
+        summary += " " + INSERT_UNSURE;
+      }
+      El code = CodeEditor.embedded(CodeEditor.codeEditor(
+              app, sql, editor, provider == null ? null : Syntax.of(provider), null)
+          .key("preview-sql")
+          .label("SQL preview"));
+      El content = col()
+          // Statements are long and the editor does not wrap them.
+          .w(2 * ConnectionDialog.width())
+          .gap(t.space().m())
+          .child(Label.label(
+                  Label.Variant.STRONG,
+                  connectionName(s, host) + " · "
+                      + changes.table().container().database().name())
+              .key("preview-target")
+              .wrapText())
+          .child(Label.label(summary).wrapText())
+          .child(differences(Cells.Moments.of(s)))
+          .child(code.h(Math.clamp(n + 1L, 3, 10) * t.size().control()).wFull());
+      content.style().maxWidth = Len.percent(1);
+      El commit = button(PRIMARY, "Commit", () -> commitPreview(s, host)).key("preview-commit");
+      Runnable dismiss = () -> host.preview(null);
+      El cancel = button(SECONDARY, ConsoleTab.CANCEL_BUTTON, dismiss).key("preview-cancel");
+      return Dialog.dialog(
+              "DML Preview",
+              content,
+              List.of(cancel, commit),
+              dismiss,
+              // Where rows may be inserted twice, Enter does not commit: Commit is pressed.
+              unsure ? Dialog.options() : Dialog.options().defaultButton(commit))
+          .key("dml-preview");
     }
 
     private static final int LIMIT = 4;
@@ -656,52 +702,6 @@ final class ResultEdits {
       return;
     }
     EditPlan.preview(t, profile.provider(), s.zone).ifPresent(host::preview);
-  }
-
-  private static El previewDialog(State s, Host host, App<State> app, Preview p) {
-    Theme t = Theme.CURRENT.get();
-    var profile = s.profile(host.connectionId());
-    var provider = profile == null ? null : profile.provider();
-    int n = p.statements.size();
-    var table =
-        provider == null ? p.changes.table().name() : Rows.qualified(provider, p.changes.table());
-    var summary = (n == 1 ? "1 statement" : n + " statements") + " will run in one transaction on "
-        + table + ".";
-    // An update or delete checks its row again, a new row cannot: it may be there already.
-    boolean unsure = p.target.edits().unknown
-        && p.changes.changes().stream().anyMatch(Change.Insert.class::isInstance);
-    if (unsure) {
-      summary += " " + INSERT_UNSURE;
-    }
-    El code = CodeEditor.embedded(CodeEditor.codeEditor(
-            app, p.sql, p.editor, provider == null ? null : Syntax.of(provider), null)
-        .key("preview-sql")
-        .label("SQL preview"));
-    El content = col()
-        // Statements are long and the editor does not wrap them.
-        .w(2 * ConnectionDialog.width())
-        .gap(t.space().m())
-        .child(Label.label(
-                Label.Variant.STRONG,
-                connectionName(s, host) + " · "
-                    + p.changes.table().container().database().name())
-            .key("preview-target")
-            .wrapText())
-        .child(Label.label(summary).wrapText())
-        .child(p.differences(Cells.Moments.of(s)))
-        .child(code.h(Math.clamp(n + 1L, 3, 10) * t.size().control()).wFull());
-    content.style().maxWidth = Len.percent(1);
-    El commit = button(PRIMARY, "Commit", () -> commitPreview(s, host)).key("preview-commit");
-    El cancel =
-        button(SECONDARY, ConsoleTab.CANCEL_BUTTON, () -> host.preview(null)).key("preview-cancel");
-    return Dialog.dialog(
-            "DML Preview",
-            content,
-            List.of(cancel, commit),
-            () -> host.preview(null),
-            // Where rows may be inserted twice, Enter does not commit: Commit is pressed.
-            unsure ? Dialog.options() : Dialog.options().defaultButton(commit))
-        .key("dml-preview");
   }
 
   /** Runs {@link Changes#write} on the write lane once the user confirms Commit in the preview. */
