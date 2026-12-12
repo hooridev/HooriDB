@@ -990,23 +990,35 @@ class DocsShotsTest {
   @ParameterizedTest
   @ValueSource(strings = {"dark", "light"})
   void exportData(String look) throws Exception {
-    var folder = Files.createDirectory(local("exports"));
-    try {
-      var app = app(look);
-      shot(
-          app,
-          START + SHOP_TREE + menu("public", "Data", CatalogTree.EXPORT) + SETTLE
-              + "press #tables-none\nframe\n"
-              + "press role=checkbox label=\"customers\"\nframe\n"
-              + "press role=checkbox label=\"orders\"\nframe\n"
-              + "press role=checkbox label=\"products\"\nframe\n"
-              + "dialog \"exports\"\npress #choose-folder\nframe\nawait\nframe\n"
-              + "press #export\nframe\n" + SETTLE,
-          "export-data",
-          look);
-    } finally {
-      delete(folder);
-    }
+    servers.values(
+        PROD + "/shop.public.order_totals",
+        rows(
+            9,
+            i -> List.of(
+                1001L + i, 1L + mix(i) % 12, BigDecimal.valueOf(2390 + mix(i + 1) % 75000, 2))));
+    var app = app(look);
+    shot(
+        app,
+        START + SHOP_TREE + menu("public", "Data", CatalogTree.EXPORT) + SETTLE + """
+        press #tables-none
+        frame
+        press role=checkbox label="customers"
+        frame
+        press role=checkbox label="orders"
+        frame
+        press role=checkbox label="order_totals"
+        frame
+        advance 1
+        frame
+        press role=button label="Preview order_totals"
+        frame
+        dialog "exports"
+        press #choose-folder
+        frame
+        move 4,4
+        """ + SETTLE,
+        "export-data",
+        look);
   }
 
   @ParameterizedTest

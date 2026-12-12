@@ -8,6 +8,7 @@ import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
+import dev.hoori.db.core.data.Page;
 import dev.hoori.db.core.query.QueryException;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -32,6 +33,17 @@ class ExportTest {
     try (Stream<Path> files = Files.list(dir)) {
       return files.sorted().toList();
     }
+  }
+
+  @Test
+  void previewsTheFileTextWithItsQuotingAndEncodingChecks() throws Exception {
+    var sample = new Page(List.of(new Field("city", "text", Kind.TEXT)), List.of(List.of("東京;大阪")));
+    var csv = Format.Delimited.CSV.withDelimiter(';');
+    assertEquals(
+        "city\r\n\"東京;大阪\"\r\n", Export.preview(csv.withEncoding(Encoding.UTF_16LE), sample));
+    assertThrows(
+        IOException.class, () -> Export.preview(csv.withEncoding(Encoding.ISO_8859_1), sample));
+    assertEquals("{\"city\":\"東京;大阪\"}\n", Export.preview(Format.Json.LINES, sample));
   }
 
   @Test

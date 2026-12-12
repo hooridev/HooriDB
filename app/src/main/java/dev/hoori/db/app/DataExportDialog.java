@@ -1,27 +1,40 @@
 package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
+import static com.rethinkj.ui.El.el;
 import static com.rethinkj.ui.El.row;
+import static com.rethinkj.ui.kit.Button.Variant.GHOST;
 import static com.rethinkj.ui.kit.Button.Variant.PRIMARY;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
 import static com.rethinkj.ui.kit.Checkbox.checkbox;
+import static com.rethinkj.ui.kit.Icon.icon;
 import static com.rethinkj.ui.kit.Label.label;
 
 import com.rethinkj.ui.App;
+import com.rethinkj.ui.Colors;
+import com.rethinkj.ui.Cursor;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.FileDialog;
+import com.rethinkj.ui.Style;
+import com.rethinkj.ui.kit.Badge;
+import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.Dialog;
+import com.rethinkj.ui.kit.Divider;
 import com.rethinkj.ui.kit.Form;
 import com.rethinkj.ui.kit.Group;
+import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
 import com.rethinkj.ui.kit.Progress;
+import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Select;
+import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TextField;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Container;
@@ -40,6 +53,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -54,6 +68,10 @@ import java.util.stream.IntStream;
  * that is written, whose file is not left behind, and those after it.
  */
 final class DataExportDialog {
+
+  private static final String LINE_ENDS = "Line ends";
+  private static final String INVALID_NULL =
+      "NULL as cannot hold the delimiter, the quote character or a line end.";
 
   /** The formats a file can have. */
   enum Kind {
@@ -98,9 +116,13 @@ final class DataExportDialog {
   boolean advancedOpen;
   Path folder;
 
-  // The columns of the one table checked, and those chosen, in the table's order; null while not
-  // read or not one.
-  private Table columnsOf;
+  // The active table supplies the sample and, when checked alone, the column picker.
+  private Table active;
+  private Lane.Asked reading;
+  private ExportPreview preview;
+  private String previewProblem;
+  private boolean asText;
+  private String filter = "";
   List<Column> columns;
   final SortedSet<Integer> chosen = new TreeSet<>();
 
@@ -113,7 +135,6 @@ final class DataExportDialog {
   boolean cancelled;
   private List<Table> plan = List.of();
 
-  final Menu.State kindMenu = new Menu.State();
   final Menu.State delimiterMenu = new Menu.State();
   final Menu.State quoteMenu = new Menu.State();
   final Menu.State quotingMenu = new Menu.State();
@@ -159,40 +180,74 @@ final class DataExportDialog {
         checked.add(table);
       }
     }
-    columnsFor(s);
+    selectionChanged(s);
   }
 
-  /** Reads the columns of the one table checked, where one is, for the choice of its columns. */
-  private void columnsFor(State s) {
-    var only = checked.size() == 1 ? checked.iterator().next() : null;
-    if (only == null) {
-      columnsOf = null;
-      columns = null;
-      chosen.clear();
+  private void selectionChanged(State s) {
+    if (!checked.contains(active)) {
+      show(s, checked.isEmpty() ? null : checked.iterator().next());
+    } else if (checked.size() == 1 && columns == null && reading == null) {
+      // An export of several tables can have interrupted the active table's column read.
+      show(s, active);
+    } else if (checked.size() > 1 && columns != null) {
+      // Multi-table exports always include every column, also after narrowing back to one.
+      chooseAllColumns();
+    }
+  }
+
+  private void chooseAllColumns() {
+    chosen.clear();
+    IntStream.range(0, columns.size()).forEach(chosen::add);
+  }
+
+  private void show(State s, Table table) {
+    if (table != null && table.equals(active) && previewProblem == null) {
       return;
     }
-    if (only.equals(columnsOf) || lane == null) {
-      return;
-    }
-    columnsOf = only;
+    stopReading();
+    active = table;
+    preview = null;
+    previewProblem = null;
     columns = null;
     chosen.clear();
-    lane.ask(
+    if (table == null || lane == null) {
+      return;
+    }
+    reading = lane.ask(
         s.app,
         "read the columns to export",
         Lane.Priority.VIEW,
-        link -> link.columns(only),
+        link -> link.columns(table),
         read -> {
-          if (only.equals(columnsOf)) {
-            columns = List.copyOf(read);
-            IntStream.range(0, read.size()).forEach(chosen::add);
-          }
+          columns = List.copyOf(read);
+          chooseAllColumns();
+          reading = lane.ask(
+              s.app,
+              "preview the table to export",
+              Lane.Priority.VIEW,
+              link -> link.read(table, read, 0, ExportPreview.ROWS),
+              page -> {
+                reading = null;
+                preview = new ExportPreview(page);
+              },
+              e -> previewFailed(s, e));
         },
-        e -> {
-          if (only.equals(columnsOf)) {
-            problem = "The columns of " + only.name() + " could not be read: " + words(s, id, e);
-          }
-        });
+        e -> previewFailed(s, e));
+  }
+
+  private void previewFailed(State s, Exception e) {
+    reading = null;
+    previewProblem = (columns == null ? "Cannot read columns. " : "Cannot preview this table. ")
+        + words(s, id, e);
+  }
+
+  // A slow view must not keep the next preview or the export waiting on the session.
+  private void stopReading() {
+    if (reading != null) {
+      reading.cancel();
+      reading = null;
+      previewProblem = "Preview stopped. Select the table name to try again.";
+    }
   }
 
   private static String words(State s, UUID id, Exception e) {
@@ -248,7 +303,7 @@ final class DataExportDialog {
     try {
       format();
     } catch (IllegalArgumentException _) {
-      return "NULL as cannot hold the delimiter, the quote character or a line end.";
+      return INVALID_NULL;
     }
     return null;
   }
@@ -271,6 +326,7 @@ final class DataExportDialog {
     if (missing() != null || running()) {
       return;
     }
+    stopReading();
     plan = planned();
     var format = format();
     var names = Export.fileNames(plan, format);
@@ -423,6 +479,7 @@ final class DataExportDialog {
 
   /** Ends its session, as Exit and the end of its connection do; the dialog stays as it was. */
   void end(State s) {
+    stopReading();
     if (running != null) {
       cancel();
     }
@@ -441,75 +498,341 @@ final class DataExportDialog {
 
   // The view
 
+  private static El line() {
+    return row().align(Style.Align.CENTER).gap(8);
+  }
+
+  private static El muted(String text) {
+    return label(Label.Variant.MUTED, text).fontSize(13);
+  }
+
+  private static El shortLabel(String name) {
+    return Tooltip.whenShortened(label(Label.Variant.STRONG, name).ellipsis().minSize(0, 0), name);
+  }
+
   El view(State s) {
-    Theme t = Theme.CURRENT.get();
-    float unit = t.size().control();
-    var content = col().w(34 * unit).gap(t.space().m());
+    var t = Theme.CURRENT.get();
+    var window = s.app.windows().of(s.app);
+    float sides = 4 * t.space().xl() + 2 * t.size().stroke();
+    float width = window == null ? 830 : Math.min(830, window.width() - sides);
+    // Reserve the dialog chrome, format bar, columns and destination. The dialog scrolls
+    // when the advanced fields are open or the window cannot fit two rows in each pane.
+    float full =
+        (ExportPreview.ROWS + 1) * t.grid().rowHeight() + t.scrollbars().strip() + 74;
+    float reserved = width < 775 ? 285f : 245f;
+    float height =
+        window == null ? full : Math.clamp(window.height() - sides - reserved, 190, full);
+    boolean busy = running();
+    var content = col().w(width).gap(14);
     if (problem != null) {
       content.child(
           Callout.callout(Callout.Kind.DANGER, "Cannot export", problem).key("problem"));
     }
-    boolean busy = running();
     if (busy || !outcomes.isEmpty() || cancelled) {
       content.child(progress());
     }
-    content.child(tablesList(s, unit));
-    content.child(Form.form(Form.Labels.BESIDE, entries(s, busy)));
+    var selected = planned();
+    var names = Export.fileNames(selected, formatOr());
+    content.child(toolbar(width, busy));
     if (kind.delimited()) {
-      content.child(Group.group(Group.expander(
-              "Advanced options",
-              options.summary(),
-              advancedOpen || !formatValid(),
-              () -> advancedOpen = !advancedOpen,
-              Group.box(Form.form(Form.Labels.BESIDE, options.advancedFields(this, busy))))
-          .key("export-advanced")));
+      content.child(advanced(busy));
     }
-    var missing = missing();
-    El export = button(PRIMARY, "Export", missing == null && !busy ? () -> export(s) : null)
+    content.child(Divider.divider());
+    String name = selected.isEmpty() ? null : names.get(selected.indexOf(active));
+    // Enter in the filter or the read-only preview must not write files.
+    var panes = panes(s, width, height, name);
+    if (panes != null) {
+      content.child(panes.onKey(key -> key.name().equals("Enter")));
+    }
+    if (checked.size() == 1 && columns != null) {
+      content.child(columns(busy));
+    }
+    content.child(Divider.divider()).child(destination(s, names, busy));
+
+    return dialog(s, content, width, busy);
+  }
+
+  private El panes(State s, float width, float height, String name) {
+    if (tables == null) {
+      if (problem != null) {
+        return null;
+      }
+      return line().role("status").child(Progress.spinner()).child(muted("Reading the tables…"));
+    }
+    if (width < 550) {
+      return col()
+          .gap(14)
+          .children(sources(s, width, 200), sample(s, name, width).h(250));
+    }
+    float left = Math.clamp(width * .40f, 250, 280);
+    return row()
+        .gap(16)
+        .h(height)
+        .children(
+            sources(s, left, height),
+            Divider.vertical(),
+            sample(s, name, width - left - 33).grow(1));
+  }
+
+  private El dialog(State s, El content, float width, boolean busy) {
+    String action = "Export";
+    if (!checked.isEmpty()) {
+      action += " " + checked.size() + (checked.size() == 1 ? " file" : " files");
+    }
+    El export = button(
+            PRIMARY,
+            Symbol.ARROW_EXPORT_LTR,
+            action,
+            missing() == null && !busy ? () -> export(s) : null)
         .key("export");
     El close = busy
         ? button(SECONDARY, "Cancel", this::cancel).key("export-cancel")
         : button(SECONDARY, "Close", () -> close(s)).key("export-close");
-    return Dialog.dialog(
-            "Export data",
-            content,
-            List.of(close, export),
-            () -> close(s),
-            Dialog.options().defaultButton(export))
+    El warning = line()
+        .gap(6)
+        .child(icon(Symbol.INFO, Icon.Variant.MUTED, 16))
+        .child(label(Label.Variant.SMALL, "Files with matching names will be replaced."));
+    var dialog = Dialog.options()
+        .leading(icon(Symbol.ARROW_EXPORT_LTR, Icon.Variant.ACCENT, 22))
+        .defaultButton(export);
+    if (width >= 560) {
+      dialog.start(warning);
+    } else {
+      content.child(warning);
+    }
+    var profile = s.profile(id);
+    if (profile != null && width >= 560) {
+      var trail = line()
+          .gap(6)
+          .w(Math.min(410, width - 190))
+          .justify(Style.Content.END)
+          .child(icon(Logos.plain(profile.provider()), Icon.Variant.MUTED, 18))
+          .child(muted(State.name(profile)).ellipsis().minSize(0, 0))
+          .child(icon(Symbol.CHEVRON_RIGHT, Icon.Variant.MUTED, 16));
+      if (!container.equals(container.database())) {
+        trail
+            .child(muted(container.database().name()).ellipsis().minSize(0, 0))
+            .child(icon(Symbol.CHEVRON_RIGHT, Icon.Variant.MUTED, 16));
+      }
+      dialog.trailing(trail.child(shortLabel(container.name())));
+    }
+    return Dialog.dialog("Export data", content, List.of(close, export), () -> close(s), dialog)
         .key("export-dialog");
   }
 
-  private El tablesList(State s, float unit) {
-    Theme t = Theme.CURRENT.get();
-    var heading =
-        row().gap(t.space().s()).child(label("Tables of " + container.name()).grow(1));
-    if (tables == null) {
-      return col()
-          .gap(t.space().s())
-          .child(heading)
-          .child(row()
-              .gap(t.space().s())
-              .role("status")
-              .label("Reading the tables")
-              .child(Progress.spinner())
-              .child(label(Label.Variant.MUTED, "Reading the tables…")));
+  private El toolbar(float width, boolean busy) {
+    var format = line()
+        .gap(12)
+        .child(width >= 400 ? label(Label.Variant.STRONG, "Format") : null)
+        .child(Segmented.segmented(
+                List.of(Kind.values()),
+                kind,
+                k -> k.label,
+                busy ? null : this::kind,
+                Segmented.Size.LARGE)
+            .key("format")
+            .label("Format"));
+    var settings = line().gap(12);
+    if (kind.delimited()) {
+      if (width >= 380) {
+        settings.child(muted("Delimiter"));
+      }
+      settings
+          .child(kind == Kind.CSV ? options.delimiterField(this, busy).w(106) : label("Tab"))
+          .child(checkbox(
+                  options.header,
+                  "Include header",
+                  busy ? null : () -> options.header = !options.header)
+              .key("header"))
+          .child(Button.icon(
+                  GHOST,
+                  Symbol.SETTINGS,
+                  "Advanced options",
+                  busy ? null : () -> advancedOpen = !advancedOpen,
+                  Button.options().tone(advancedOpen ? Button.Tone.ACCENT : Button.Tone.NEUTRAL))
+              .key("export-advanced"));
+    } else {
+      settings
+          .child(muted(LINE_ENDS))
+          .child(options.lineEndField(this, busy).control().w(180));
     }
-    boolean free = !running();
-    heading
-        .child(button(SECONDARY, "All", free ? () -> all(s, true) : null).key("tables-all"))
-        .child(button(SECONDARY, "None", free ? () -> all(s, false) : null).key("tables-none"));
-    var list = col().gap(t.space().xs()).padding(t.space().s());
-    if (tables.isEmpty()) {
-      list.child(label(Label.Variant.MUTED, "It has no tables or views."));
+    return width < 775
+        ? col().gap(10).children(format, settings)
+        : line().children(format, el().grow(1), settings);
+  }
+
+  private El advanced(boolean busy) {
+    boolean valid = formatValid();
+    if (!advancedOpen && valid) {
+      return null;
     }
-    for (var table : tables) {
-      var name = table.kind() == Table.Kind.VIEW ? table.name() + " (view)" : table.name();
-      list.child(checkbox(checked.contains(table), name, free ? () -> toggle(s, table) : null));
+    var group = Group.box(Form.form(Form.Labels.BESIDE, options.advancedFields(this, busy)));
+    return valid
+        ? group
+        : col()
+            .gap(8)
+            .children(
+                group, Callout.callout(Callout.Kind.WARNING, "Invalid NULL marker", INVALID_NULL));
+  }
+
+  private void filterTables(String value) {
+    filter = value;
+  }
+
+  private El sources(State s, float width, float height) {
+    var heading = line()
+        .gap(4)
+        .child(label(Label.Variant.STRONG, width < 275 ? "Sources" : "Tables & views")
+            .ellipsis()
+            .minSize(0, 0))
+        .child(Badge.badge(checked.size() + " of " + tables.size()))
+        .child(el().grow(1))
+        .child(button(GHOST, "All", running() ? null : () -> all(s, true)).key("tables-all"))
+        .child(button(GHOST, "None", running() ? null : () -> all(s, false)).key("tables-none"));
+    var search = TextField.searchField(filter, "Filter tables and views", this::filterTables)
+        .key("export-search")
+        .wFull();
+    var query = filter.strip().toLowerCase(Locale.ROOT);
+    var visible = query.isEmpty()
+        ? tables
+        : tables.stream()
+            .filter(table -> table.name().toLowerCase(Locale.ROOT).contains(query))
+            .toList();
+    El list;
+    if (visible.isEmpty()) {
+      list =
+          col().padding(12).child(muted(tables.isEmpty() ? "No tables or views." : "No matches."));
+    } else {
+      float step = 39;
+      list = col()
+          .key("tables")
+          .scrollbars(Theme.CURRENT.get().scrollbars())
+          .rows(visible.size(), step, i -> tableRow(s, visible.get(i)))
+          .minSize(0, 0)
+          .grow(1);
+      int index = active == null ? -1 : visible.indexOf(active);
+      // Reveal the active table on a resize, or the first match if filtering hid it.
+      list.reveal(List.of(query, index, height), 0, Math.max(0, index) * step, 0, step);
     }
     return col()
-        .gap(t.space().s())
-        .child(heading)
-        .child(Card.flush(list.scroll().key("tables")).h(6 * unit));
+        .w(width)
+        .h(height)
+        .shrink(0)
+        .gap(10)
+        .children(heading, search, Card.flush(list).grow(1).minSize(0, 0));
+  }
+
+  private El tableRow(State s, Table table) {
+    var t = Theme.CURRENT.get();
+    boolean on = checked.contains(table);
+    boolean current = table.equals(active);
+    String name = table.name();
+    var toggle = checkbox(on, running() ? null : () -> toggle(s, table)).label(name);
+    var row = line()
+        .padding(0, 8)
+        .radius(6)
+        .grow(1)
+        .child(toggle)
+        .child(Tooltip.whenShortened(label(name).ellipsis().minSize(0, 0), name))
+        .child(table.kind().isView() ? Badge.badge("View") : null)
+        .child(el().grow(1));
+    if (on) {
+      row.child(Button.icon(
+          GHOST,
+          Symbol.CHEVRON_RIGHT,
+          "Preview " + name,
+          running() ? null : () -> show(s, table),
+          Button.options()
+              .size(Button.Size.SMALL)
+              .tone(current ? Button.Tone.ACCENT : Button.Tone.NEUTRAL)));
+    }
+    if (current) {
+      int panel = t.surface().panel();
+      row.fill(Colors.mix(panel, t.accent().edge(), Colors.lightness(panel) > 50 ? .13 : .075));
+    } else {
+      row.whenHovered(e -> e.fill(t.surface().hover()));
+    }
+    if (!running()) {
+      row.cursor(Cursor.POINTER).onPress(on ? () -> show(s, table) : () -> toggle(s, table));
+    }
+    return col().padding(1, 6).child(row);
+  }
+
+  private El sample(State s, String name, float width) {
+    var panel = col().gap(10).minSize(0, 0);
+    if (name == null) {
+      return panel.center().child(muted("Select a table to preview its file."));
+    }
+    panel.child(line()
+        .child(icon(Symbol.DOCUMENT_DATA, Icon.Variant.ACCENT, 18))
+        .child(shortLabel(name).key("preview-file").grow(1))
+        .child(Segmented.segmented(List.of("Table", "Text"), asText ? 1 : 0, i -> asText = i == 1)
+            .key("preview-mode")
+            .label("Preview as")));
+    if (previewProblem != null) {
+      return panel.child(
+          Callout.callout(Callout.Kind.WARNING, "Preview unavailable", previewProblem));
+    }
+    if (preview == null) {
+      return panel.child(
+          line().role("status").child(Progress.spinner()).child(muted("Loading preview…")));
+    }
+    if (chosen.isEmpty()) {
+      return panel.child(muted("Check a column to export."));
+    }
+    if (!formatValid()) {
+      return panel.child(muted("Correct the format to see a preview."));
+    }
+    return panel.child(preview.view(s, List.copyOf(chosen), format(), asText, width));
+  }
+
+  private El columns(boolean busy) {
+    var picks = line()
+        .gap(18)
+        .h(32)
+        .grow(1)
+        .minSize(0, 0)
+        .scrollBoth()
+        .scrollbars(Theme.CURRENT.get().scrollbars())
+        .key("columns");
+    for (int i = 0; i < columns.size(); i++) {
+      int index = i;
+      picks.child(checkbox(
+              chosen.contains(i),
+              columns.get(i).name(),
+              busy
+                  ? null
+                  : () -> {
+                    if (!chosen.remove(index)) {
+                      chosen.add(index);
+                    }
+                  })
+          .shrink(0));
+    }
+    return line()
+        .child(icon(Symbol.COLUMN_SINGLE, Icon.Variant.MUTED, 16))
+        .child(label(Label.Variant.STRONG, "Columns"))
+        .child(Badge.badge(chosen.size() + " of " + columns.size()))
+        .child(picks);
+  }
+
+  private El destination(State s, List<String> names, boolean busy) {
+    String path = folder == null ? "Choose a folder" : folder.toString();
+    var target = col().gap(2).grow(1).minSize(0, 0).child(shortLabel(path).key("folder"));
+    if (names.size() > 1) {
+      var files = String.join(", ", names.subList(0, Math.min(3, names.size())));
+      var more = names.size() > 3 ? " and " + (names.size() - 3) + " more" : "";
+      String details = "Writes " + files + more + ".";
+      target.child(Tooltip.whenShortened(label(Label.Variant.SMALL, details).ellipsis(), details));
+    }
+    return line()
+        .gap(10)
+        .child(icon(Symbol.FOLDER_OPEN, Icon.Variant.MUTED, 16))
+        .child(muted("Destination"))
+        .child(target)
+        .child(button(SECONDARY, "Choose…", busy ? null : () -> chooseFolder(s))
+            .key("choose-folder")
+            .label("Choose folder"));
   }
 
   private void all(State s, boolean on) {
@@ -517,32 +840,14 @@ final class DataExportDialog {
     if (on) {
       checked.addAll(tables);
     }
-    columnsFor(s);
+    selectionChanged(s);
   }
 
   private void toggle(State s, Table table) {
     if (!checked.remove(table)) {
       checked.add(table);
     }
-    columnsFor(s);
-  }
-
-  private Form.Entry[] entries(State s, boolean busy) {
-    var entries = new ArrayList<Form.Entry>();
-    entries.add(Form.field(
-        "Format",
-        Select.select(
-                List.of(Kind.values()), kind, k -> k.label, kindMenu, busy ? null : k -> kind(k))
-            .key("format")
-            .label("Format")));
-    if (kind.delimited()) {
-      entries.addAll(options.primaryDelimitedFields(this, busy, kind == Kind.CSV));
-    } else {
-      entries.add(options.lineEndField(this, busy));
-    }
-    entries.add(columnsField(busy));
-    entries.add(folderField(s, busy));
-    return entries.toArray(Form.Entry[]::new);
+    selectionChanged(s);
   }
 
   private boolean formatValid() {
@@ -565,76 +870,12 @@ final class DataExportDialog {
     kind = k;
   }
 
-  private static final String COLUMNS_FIELD = "Columns";
-
-  private Form.Field columnsField(boolean busy) {
-    Theme t = Theme.CURRENT.get();
-    if (checked.size() != 1) {
-      return Form.field(
-          COLUMNS_FIELD, label(Label.Variant.MUTED, "All columns of each table").key("columns"));
-    }
-    if (columns == null) {
-      return Form.field(
-          COLUMNS_FIELD,
-          row()
-              .gap(t.space().s())
-              .role("status")
-              .label("Reading the columns")
-              .child(Progress.spinner())
-              .child(label(Label.Variant.MUTED, "Reading the columns…")));
-    }
-    var list = col().gap(t.space().xs()).padding(t.space().s());
-    for (int i = 0; i < columns.size(); i++) {
-      int index = i;
-      var column = columns.get(i);
-      list.child(checkbox(
-          chosen.contains(i),
-          column.name(),
-          busy
-              ? null
-              : () -> {
-                if (!chosen.remove(index)) {
-                  chosen.add(index);
-                }
-              }));
-    }
-    return Form.field(
-        COLUMNS_FIELD,
-        Card.flush(list.scroll().key("columns")).h(4 * t.size().control()).wFull());
-  }
-
-  private Form.Field folderField(State s, boolean busy) {
-    Theme t = Theme.CURRENT.get();
-    var names = planned().isEmpty() ? List.<String>of() : Export.fileNames(planned(), formatOr());
-    var help = names.isEmpty() ? null : writes(names);
-    var field = Form.field(
-        "Folder",
-        row()
-            .wFull()
-            .gap(t.space().s())
-            .child(label(folder == null ? "None chosen" : folder.toString())
-                .key("folder")
-                .grow(1))
-            .child(button(SECONDARY, "Choose…", busy ? null : () -> chooseFolder(s))
-                .key("choose-folder")
-                .label("Choose folder")));
-    return help == null ? field : field.help(help);
-  }
-
-  // The files that an export writes, the first three by name.
-  private static String writes(List<String> names) {
-    var named = names.size() > 3 ? names.subList(0, 3) : names;
-    var more = names.size() > 3 ? " and " + (names.size() - 3) + " more" : "";
-    return "Writes " + String.join(", ", named) + more
-        + ". A file of the same name is replaced once the new one is whole.";
-  }
-
-  // The format, or CSV's where the options cannot make one, for the names of the files.
+  // Keep the extension even while a delimited option is invalid.
   private Format formatOr() {
     try {
       return format();
     } catch (IllegalArgumentException _) {
-      return Format.Delimited.CSV;
+      return kind == Kind.TSV ? Format.Delimited.TSV : Format.Delimited.CSV;
     }
   }
 
@@ -746,25 +987,15 @@ final class DataExportDialog {
       return encoding.label() + " · " + line + " · " + quote + " · " + nullLabel;
     }
 
-    private List<Form.Entry> primaryDelimitedFields(DataExportDialog d, boolean busy, boolean csv) {
-      var fields = new ArrayList<Form.Entry>(2);
-      if (csv) {
-        fields.add(Form.field(
-            "Delimiter",
-            Select.select(
-                    List.of(Delimiter.COMMA, Delimiter.SEMICOLON, Delimiter.PIPE),
-                    delimiter == Delimiter.TAB ? Delimiter.COMMA : delimiter,
-                    x -> x.label,
-                    d.delimiterMenu,
-                    busy ? null : x -> delimiter = x)
-                .key("delimiter")
-                .label("Delimiter")));
-      }
-      fields.add(Form.field(
-          "Header",
-          checkbox(header, "First row names the columns", busy ? null : () -> header = !header)
-              .key("header")));
-      return fields;
+    private El delimiterField(DataExportDialog d, boolean busy) {
+      return Select.select(
+              List.of(Delimiter.COMMA, Delimiter.SEMICOLON, Delimiter.PIPE),
+              delimiter == Delimiter.TAB ? Delimiter.COMMA : delimiter,
+              x -> x.label,
+              d.delimiterMenu,
+              busy ? null : x -> delimiter = x)
+          .key("delimiter")
+          .label("Delimiter");
     }
 
     private Form.Entry[] advancedFields(DataExportDialog d, boolean busy) {
@@ -812,7 +1043,7 @@ final class DataExportDialog {
 
     private Form.Field lineEndField(DataExportDialog d, boolean busy) {
       return Form.field(
-          "Line ends",
+          LINE_ENDS,
           Select.select(
                   List.of(LineEnd.values()),
                   lineEnd,
@@ -820,7 +1051,7 @@ final class DataExportDialog {
                   d.lineEndMenu,
                   busy ? null : e -> lineEnd = e)
               .key("line-ends")
-              .label("Line ends"));
+              .label(LINE_ENDS));
     }
   }
 }
