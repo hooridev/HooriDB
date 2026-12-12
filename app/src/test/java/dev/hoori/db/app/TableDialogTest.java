@@ -1,23 +1,22 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.MonitorTabTest.line;
-import static dev.hoori.db.app.TableTabTest.table;
+import static dev.hoori.db.app.TableRig.table;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.rethinkj.ui.App;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.secret.Keyring;
 import java.nio.file.Path;
 import java.time.Duration;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,24 +27,20 @@ class TableDialogTest {
   private static final String PREVIEW = "press #table-preview\n" + SHOW;
   private static final String BACK = "press #table-back\n" + SHOW;
   private static final String ADD = "press #add-column\nframe\ntype \"notes\"\nframe\n";
-  private final CatalogTreeTest c = new CatalogTreeTest();
+
+  @AutoClose
+  private CatalogRig c;
 
   @TempDir
   Path dir;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
+    c = new CatalogRig(dir);
   }
 
   private App<State> opened(boolean readOnly) throws Exception {
-    c.servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogTreeTest.PG_OUTLINE);
+    c.servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogRig.PG_OUTLINE);
     var profile = SHOP.withReadOnly(readOnly);
     var app = c.app(profile);
     c.ready(app, profile);
@@ -134,11 +129,7 @@ class TableDialogTest {
               (1039, 36, '2026-03-05 11:24:00', 48.00, 'paid', 'WEB-1039'),
               (1040, 81, '2026-03-05 12:45:00', 79.50, 'pending', 'WEB-1040')
             """);
-        Servers real =
-            (p, password, _, timeout) -> Servers.SERVER.open(p, password, server.driver(), timeout);
-        var app = c.app(real, () -> new Keyring.Available(c.secrets), profile);
-        c.ready(app, profile);
-        app.state().rememberPassword(profile.id(), TestServer.password());
+        var app = c.app(server, profile);
         c.run(
             app,
             START + open(profile.name()) + SETTLE + open(TestServer.DATABASE) + SETTLE

@@ -1,8 +1,8 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.open;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -14,7 +14,6 @@ import com.rethinkj.ui.window.WindowLoop;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.secret.Keyring;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -140,9 +139,6 @@ class BudgetTest {
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void firstRowsOfAMillion(Provider provider) throws Exception {
     var server = TestServer.of(provider);
-    var c = new CatalogTreeTest();
-    c.dir = dir;
-    c.setUp();
     boolean postgres = provider == Provider.POSTGRESQL;
     // The table in a schema or database of its own; MariaDB and MySQL need root for that.
     try (var admin = Connector.open(
@@ -151,15 +147,10 @@ class BudgetTest {
             server.driver(),
             Duration.ofSeconds(10))
         .connection()) {
-      try {
+      try (var c = new CatalogRig(dir)) {
         createMillion(admin, provider);
         var profile = server.profile();
-        // The app's tests load made-up drivers; its connections go through the real one.
-        Servers real = (p, password, driver, timeout) ->
-            Servers.SERVER.open(p, password, server.driver(), timeout);
-        var app = c.app(real, () -> new Keyring.Available(c.secrets), profile);
-        c.ready(app, profile);
-        app.state().rememberPassword(profile.id(), TestServer.password());
+        var app = c.app(server, profile);
         c.run(
             app,
             START
@@ -190,7 +181,7 @@ class BudgetTest {
             }
           }
           c.run(app, SETTLE);
-          status = TableTabTest.status(app.tree().dump()).replaceAll(".*?\"(.*)\".*", "$1");
+          status = TableRig.status(app.tree().dump()).replaceAll(".*?\"(.*)\".*", "$1");
           System.out.printf(
               Locale.ROOT,
               "BUDGET %s first rows run %d: %.0f ms%n",
@@ -202,14 +193,13 @@ class BudgetTest {
         }
         print("First rows of 1,000,000 on " + provider.displayName(), times, 300, "ms", status);
       } finally {
-        c.tearDown();
         drop(admin, provider);
       }
     }
   }
 
   private static boolean firstRow(String tree) {
-    return tree.contains("#cell-0-0 ") && TableTabTest.cell(tree, 0, 0).contains("\"1\"");
+    return tree.contains("#cell-0-0 ") && TableRig.cell(tree, 0, 0).contains("\"1\"");
   }
 
   private static void createMillion(Connection admin, Provider provider) throws Exception {
@@ -261,13 +251,10 @@ class BudgetTest {
    */
   @Test
   void scrollingTheGrid() throws Exception {
-    var t = new TableTabTest();
-    t.dir = dir;
-    t.setUp();
-    try {
-      t.servers.rows(TableTabTest.BIG, 1_000_000, OptionalLong.of(1_000_000));
+    try (var t = new TableRig(dir)) {
+      t.servers.rows(TableRig.BIG, 1_000_000, OptionalLong.of(1_000_000));
       var app = t.shop();
-      t.c.run(app, TableTabTest.table("big") + SETTLE);
+      t.c.run(app, TableRig.table("big") + SETTLE);
       var grid = center(app.tree(), 0, 0);
       assertNotNull(grid, "no #rows");
       // In a window the pointer rests over what the wheel scrolls, so rows pass under it.
@@ -297,7 +284,7 @@ class BudgetTest {
       long middle = (Long.parseLong(view.group(1)) + Long.parseLong(view.group(2))) / 2;
       assertTrue(middle > 1000, "the wheel scrolled the grid past a few pages: " + view.group());
       assertTrue(
-          TableTabTest.cell(tree, middle, 0).contains("\"" + (middle + 1) + "\""),
+          TableRig.cell(tree, middle, 0).contains("\"" + (middle + 1) + "\""),
           "the rows in view arrived while it scrolled");
       long reads = t.servers.calls.stream().filter(x -> x.startsWith("read ")).count();
       var sorted = times.stream().sorted().toList();
@@ -316,8 +303,6 @@ class BudgetTest {
           sorted.get((int) Math.ceil(sorted.size() * 0.99) - 1),
           sorted.getLast(),
           sorted.getLast() < 16 ? "within" : "OVER");
-    } finally {
-      t.tearDown();
     }
   }
 

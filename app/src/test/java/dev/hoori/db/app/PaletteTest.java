@@ -1,14 +1,14 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.ConnectionsTest.line;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.FoldersTest.folder;
-import static dev.hoori.db.app.TableTabTest.tabs;
+import static dev.hoori.db.app.TableRig.tabs;
+import static dev.hoori.db.app.TreeText.line;
 import static dev.hoori.db.app.WorkspaceQueriesTest.query;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -28,7 +28,7 @@ import dev.hoori.db.core.connection.Workspace;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.regex.Pattern;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -43,17 +43,12 @@ class PaletteTest {
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  @AutoClose
+  private CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
+    c = new CatalogRig(dir);
   }
 
   /** After a key that opens or closes an overlay. */
@@ -87,7 +82,7 @@ class PaletteTest {
 
   /** The lines of the option with the label, to the next option. */
   static String option(String tree, String label) {
-    return ConnectionsTest.after(tree, "role=option label=\"" + label + "\"");
+    return TreeText.after(tree, "role=option label=\"" + label + "\"");
   }
 
   @Test
@@ -193,12 +188,11 @@ class PaletteTest {
     var go = c.tree("go");
     assertTrue(line(go, "role=menuitem label=\"Next tab\"").contains("disabled"), go);
     // Of its two keys, the first shows, in the platform's words: "Ctrl+PgDn" on Windows.
-    var next = ConnectionsTest.after(go, "role=menuitem label=\"Next tab\"");
+    var next = TreeText.after(go, "role=menuitem label=\"Next tab\"");
     next = next.substring(0, next.indexOf("role=menuitem label=\"Previous tab\""));
     var pageDown = Menu.shortcutText(new Key("PageDown", Key.CONTROL, false));
     assertTrue(next.contains("\"" + pageDown + "\"") && !next.contains("Ctrl+Tab"), next);
-    assertTrue(
-        ConnectionsTest.after(go, "role=menuitem label=\"Workspace\"").contains("\"Ctrl+0\""), go);
+    assertTrue(TreeText.after(go, "role=menuitem label=\"Workspace\"").contains("\"Ctrl+0\""), go);
     var palette = c.tree("palette");
     assertTrue(line(palette, "role=dialog").contains("label=\"Command palette\""), palette);
     assertTrue(line(palette, "role=textbox").contains("focused"), palette);
@@ -207,7 +201,7 @@ class PaletteTest {
   @Test
   void movingThroughPreviewsUsesOnlyColumnsAlreadyReadAndKeepsTheSearchFocused() throws Exception {
     var app = connected();
-    c.run(app, TableTabTest.table("orders") + SETTLE);
+    c.run(app, TableRig.table("orders") + SETTLE);
     var before = List.copyOf(c.servers.calls);
     c.run(app, GO_TO + """
         type "ord"
@@ -507,9 +501,9 @@ class PaletteTest {
     var key = "all tables " + PG + "/analytics";
     var held = c.servers.hold(key);
     c.run(app, GO_TO + "type \"ev\"\nframe\npress role=option label=\"analytics\"\n" + SHOWN);
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains(key));
+    CatalogRig.eventually(() -> c.servers.calls.contains(key));
     c.run(app, "key Escape\n" + SHOWN + GO_TO + "type \"ord\"\nframe\nsnap again\n");
-    CatalogTreeTest.eventually(() -> c.servers.interrupted.contains(key));
+    CatalogRig.eventually(() -> c.servers.interrupted.contains(key));
     held.countDown();
     c.run(app, SETTLE + "snap after\n");
     for (var snap : List.of("again", "after")) {
@@ -530,7 +524,7 @@ class PaletteTest {
         app,
         "window main\n" + GO_TO + "type \"ev\"\nframe\npress role=option label=\"analytics\"\n"
             + SHOWN);
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains(key));
+    CatalogRig.eventually(() -> c.servers.calls.contains(key));
     c.run(
         app,
         "window \"customers\"\n" + PALETTE + "type \"new connection\"\nframe\nkey Enter\n" + SHOWN
@@ -538,7 +532,7 @@ class PaletteTest {
     var main = c.tree("main");
     assertTrue(main.contains("role=dialog label=\"New connection\""), main);
     assertFalse(app.state().palette(app.state().tabs.main().active()).isOpen());
-    CatalogTreeTest.eventually(() -> c.servers.interrupted.contains(key));
+    CatalogRig.eventually(() -> c.servers.interrupted.contains(key));
     held.countDown();
     c.run(app, "key Escape\n" + SHOWN + SETTLE + GO_TO + "type \"ev\"\nframe\nsnap after\n");
     assertTrue(option(c.tree("after"), "analytics").contains("choose to read its tables"));
@@ -657,10 +651,10 @@ class PaletteTest {
     var app = torn();
     c.run(
         app,
-        CatalogTreeTest.menu("shop-prod", "New console") + SETTLE
+        CatalogRig.menu("shop-prod", "New console") + SETTLE
             + (asking.equals("History")
                 ? ConsoleHistoryTest.HISTORY
-                : ConsoleTest.type(ConsoleConfirmationTest.WIPE) + ConsoleTest.RUN + SHOWN)
+                : ConsoleRig.type(ConsoleConfirmationTest.WIPE) + ConsoleRig.RUN + SHOWN)
             + "window \"customers\"\n" + PALETTE + "snap palette\n"
             // About comes after the rows that fit: found by its name.
             + "type \"About\"\nframe\nsnap about\nwindow main\nframe\nsnap main\n");
@@ -727,8 +721,7 @@ class PaletteTest {
     var app = connected();
     var held = c.servers.hold("columns " + PG + "/shop.public.orders");
     c.run(app, open("orders"));
-    CatalogTreeTest.eventually(
-        () -> c.servers.calls.contains("columns " + PG + "/shop.public.orders"));
+    CatalogRig.eventually(() -> c.servers.calls.contains("columns " + PG + "/shop.public.orders"));
     // Shop's sales schema is not read: its scan waits behind the held read, on the same lane.
     c.run(
         app,
@@ -750,8 +743,7 @@ class PaletteTest {
     var app = torn();
     var held = c.servers.hold("columns " + PG + "/shop.public.orders");
     c.run(app, "window main\n" + open("orders"));
-    CatalogTreeTest.eventually(
-        () -> c.servers.calls.contains("columns " + PG + "/shop.public.orders"));
+    CatalogRig.eventually(() -> c.servers.calls.contains("columns " + PG + "/shop.public.orders"));
     // The palette of the other window stays open while the tree is used.
     c.run(
         app,
@@ -782,7 +774,7 @@ class PaletteTest {
         failed);
     assertFalse(line(failed, "role=option label=\"analytics\"").contains("disabled"), failed);
     // Not in the tree, whose node was never opened.
-    assertFalse(CatalogTreeTest.rows(failed).contains("    tracking"), failed);
+    assertFalse(TreeText.rows(failed).contains("    tracking"), failed);
     c.servers.heal(key);
     c.run(app, "press role=option label=\"analytics\"\n" + SHOWN + SETTLE + "snap read\n");
     assertEquals("events", options(c.tree("read")).getFirst(), c.tree("read"));
@@ -796,19 +788,19 @@ class PaletteTest {
     var pick = "window \"customers\"\n" + GO_TO + "type \"inv\"\nframe\n"
         + "press role=option label=\"shop\"\n" + SHOWN;
     c.run(app, pick);
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains(key));
-    c.run(app, "window main\n" + CatalogTreeTest.menu("shop-prod", "Refresh") + SETTLE);
-    CatalogTreeTest.eventually(() -> c.servers.interrupted.contains(key));
+    CatalogRig.eventually(() -> c.servers.calls.contains(key));
+    c.run(app, "window main\n" + CatalogRig.menu("shop-prod", "Refresh") + SETTLE);
+    CatalogRig.eventually(() -> c.servers.interrupted.contains(key));
     c.run(app, "window \"customers\"\nframe\nsnap refreshed\n");
     var refreshed = c.tree("customers-refreshed");
     assertTrue(option(refreshed, "shop").contains("choose to read its tables"), refreshed);
     assertFalse(options(refreshed).contains("invoices"), refreshed);
     c.servers.interrupted.clear();
     c.run(app, pick);
-    CatalogTreeTest.eventually(() -> c.servers.interrupted.isEmpty()
+    CatalogRig.eventually(() -> c.servers.interrupted.isEmpty()
         && c.servers.calls.stream().filter(key::equals).count() == 2);
-    c.run(app, "window main\n" + CatalogTreeTest.menu("shop-prod", "Disconnect") + SETTLE);
-    CatalogTreeTest.eventually(() -> c.servers.interrupted.contains(key));
+    c.run(app, "window main\n" + CatalogRig.menu("shop-prod", "Disconnect") + SETTLE);
+    CatalogRig.eventually(() -> c.servers.interrupted.contains(key));
     held.countDown();
     c.run(app, SETTLE);
     assertTrue(app.state().catalog.live(SHOP.id()) == null);
@@ -820,17 +812,17 @@ class PaletteTest {
     var columns = "columns " + PG + "/shop.public.orders";
     var held = c.servers.hold(columns);
     c.run(app, "window main\n" + open("orders"));
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains(columns));
+    CatalogRig.eventually(() -> c.servers.calls.contains(columns));
     c.run(
         app,
         "window \"customers\"\n" + GO_TO + "type \"inv\"\nframe\n"
             + "press role=option label=\"shop\"\n" + SHOWN + "snap asked\nwindow main\n"
-            + CatalogTreeTest.menu("shop", "Refresh"));
+            + CatalogRig.menu("shop", "Refresh"));
     var asked = c.tree("customers-asked");
     assertTrue(option(asked, "shop").contains("reading its tables…"), asked);
     // The tree's read that runs is interrupted, which lets the lane go on at once: the palette's
     // read behind it has left the lane by then.
-    CatalogTreeTest.eventually(() -> c.servers.interrupted.contains(columns));
+    CatalogRig.eventually(() -> c.servers.interrupted.contains(columns));
     held.countDown();
     c.run(app, SETTLE);
     assertFalse(c.servers.calls.contains("all tables " + PG + "/shop"), c.servers.calls.toString());

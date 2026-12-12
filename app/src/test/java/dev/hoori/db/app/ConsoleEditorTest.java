@@ -1,15 +1,15 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.ConnectionsTest.line;
-import static dev.hoori.db.app.ConsoleTest.COUNT;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.RUN_ALL;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.open;
+import static dev.hoori.db.app.ConsoleRig.COUNT;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.RUN_ALL;
+import static dev.hoori.db.app.ConsoleRig.type;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -37,7 +37,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -55,13 +55,14 @@ class ConsoleEditorTest {
   @TempDir
   Path dir;
 
-  final ConsoleTest console = new ConsoleTest();
+  @AutoClose
+  private ConsoleRig console;
+
   FakeServers servers;
 
   @BeforeEach
   void setUp() throws Exception {
-    console.dir = dir;
-    console.setUp();
+    console = new ConsoleRig(dir);
     servers = console
         .servers
         .statement(ITEMS, List.of(FakeServers.made(1, "count: bigint")))
@@ -96,11 +97,6 @@ class ConsoleEditorTest {
                 "",
                 "",
                 "")));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    console.tearDown();
   }
 
   /** What the console's editor underlines in the last frame, or null for nothing. */
@@ -197,7 +193,7 @@ class ConsoleEditorTest {
     console.c.run(app, type(COUNT + ";") + RUN); // the session is open
     var held = servers.hold(key);
     console.c.run(app, type("\n" + WRONG + ";") + "key Enter control\nframe\nframe\n");
-    CatalogTreeTest.eventually(() -> servers.calls.contains(key));
+    CatalogRig.eventually(() -> servers.calls.contains(key));
     // Another statement, refused: something runs.
     console.c.run(app, "key Home control\nkey Enter control\nframe\n");
     held.countDown();
@@ -215,7 +211,7 @@ class ConsoleEditorTest {
     console.c.run(app, type(COUNT + ";") + RUN); // the session is open
     var held = servers.hold(key);
     console.c.run(app, type("\n" + WRONG + ";") + "key Enter control\nframe\nframe\n");
-    CatalogTreeTest.eventually(() -> servers.calls.contains(key));
+    CatalogRig.eventually(() -> servers.calls.contains(key));
     console.c.run(app, "key N control\nframe\nadvance 1\nframe\nsnap other\n");
     var other = console.c.tree("other");
     held.countDown();
@@ -596,9 +592,9 @@ class ConsoleEditorTest {
     var held = servers.hold(tables);
     console.c.run(
         app, open("shop-prod") + SETTLE + type("SELECT * FROM o") + "type \"r\"\n" + "frame\n");
-    CatalogTreeTest.eventually(() -> servers.calls.contains(tables));
+    CatalogRig.eventually(() -> servers.calls.contains(tables));
     console.c.run(app, "key W control\nframe\n" + SETTLE + "snap closed\n");
-    CatalogTreeTest.eventually(() -> servers.interrupted.contains(tables));
+    CatalogRig.eventually(() -> servers.interrupted.contains(tables));
     assertFalse(servers.done.contains(tables), servers.done.toString());
     held.countDown();
   }
@@ -806,7 +802,7 @@ class ConsoleEditorTest {
     // The tree reads the columns of orders, held; the console wants them too meanwhile.
     console.c.run(
         app, open("orders") + type("SELECT * FROM orders o WHERE ") + COMPLETE + "frame\n");
-    CatalogTreeTest.eventually(() -> servers.calls.contains(key));
+    CatalogRig.eventually(() -> servers.calls.contains(key));
     held.countDown();
     console.c.run(app, SETTLE + COMPLETE + "snap read\n");
     assertEquals(1, servers.calls.stream().filter(key::equals).count(), servers.calls.toString());
@@ -821,9 +817,9 @@ class ConsoleEditorTest {
         app, open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE);
     var held = servers.hold(key);
     console.c.run(app, type("SELECT * FROM customers c WHERE ") + COMPLETE + "frame\n");
-    CatalogTreeTest.eventually(() -> servers.calls.contains(key));
+    CatalogRig.eventually(() -> servers.calls.contains(key));
     console.c.run(app, "key Escape\n" + open("customers"));
-    CatalogTreeTest.eventually(() -> servers.interrupted.contains(key));
+    CatalogRig.eventually(() -> servers.interrupted.contains(key));
     held.countDown();
     console.c.run(app, SETTLE + "snap tree\n");
     assertTrue(console.c.tree("tree").contains("role=treeitem label=\"email\""));
@@ -1195,7 +1191,7 @@ class ConsoleEditorTest {
     console.tab(app).editor.select(sql.indexOf("customers") + 2, sql.indexOf("customers") + 2);
     app.invalidate();
     console.c.run(app, "frame\nkey Q control\nframe\n");
-    CatalogTreeTest.eventually(() -> servers.calls.contains(key));
+    CatalogRig.eventually(() -> servers.calls.contains(key));
     var shop = new Database("shop", false);
     var s = app.state();
     s.catalog.refresh(s, new Node.OfSchema(SHOP.id(), new Schema(shop, "public", false)));
@@ -1220,7 +1216,7 @@ class ConsoleEditorTest {
   void theFirstLookupOnASecondDatabaseReadsThereOnTheConnectionOpenedAhead() throws Exception {
     var app = console.console(SHOP);
     console.c.run(app, open("shop-prod") + SETTLE + ANALYTICS);
-    CatalogTreeTest.eventually(() -> servers.calls.contains("open " + PG + "/analytics"));
+    CatalogRig.eventually(() -> servers.calls.contains("open " + PG + "/analytics"));
     var sql = "SELECT * FROM tracking.events";
     console.c.run(app, type(sql) + "frame\n");
     String at = pointAt(app, sql.indexOf("events") + 2);
@@ -1238,7 +1234,7 @@ class ConsoleEditorTest {
     var key = "open " + PG + "/analytics";
     servers.fail(key, FakeServers.notConnected(ConnectionException.Failure.NO_SUCH_DATABASE));
     console.c.run(app, open("shop-prod") + SETTLE + ANALYTICS);
-    CatalogTreeTest.eventually(() -> servers.failed.contains(key));
+    CatalogRig.eventually(() -> servers.failed.contains(key));
     for (int i = 0; i < 3; i++) {
       app.invalidate();
       console.c.run(app, "frame\n");
@@ -1267,9 +1263,9 @@ class ConsoleEditorTest {
     console.tab(app).editor.select(sql.indexOf("customers") + 2, sql.indexOf("customers") + 2);
     app.invalidate();
     console.c.run(app, "frame\nkey Q control\nframe\n");
-    CatalogTreeTest.eventually(() -> servers.calls.contains(key));
+    CatalogRig.eventually(() -> servers.calls.contains(key));
     console.c.run(app, "key W control\nframe\n");
-    CatalogTreeTest.eventually(() -> servers.interrupted.contains(key));
+    CatalogRig.eventually(() -> servers.interrupted.contains(key));
     gate.countDown();
   }
 
@@ -1301,7 +1297,7 @@ class ConsoleEditorTest {
     console.tab(app).editor.select(sql.indexOf(word) + 2, sql.indexOf(word) + 2);
     app.invalidate();
     console.c.run(app, "frame\nkey " + key + " control\nframe\n");
-    CatalogTreeTest.eventually(() -> servers.calls.contains(read));
+    CatalogRig.eventually(() -> servers.calls.contains(read));
     console.tab(app).use(app.state(), "analytics");
     app.invalidate();
     console.c.run(app, "frame\n");
@@ -1444,9 +1440,9 @@ class ConsoleEditorTest {
 
   @Test
   void gutterMarkersRunEachStatementShowLastOutcomeAndMoveWithEdits() throws Exception {
-    servers.statement(ConsoleTest.PAY, List.of(new Result.Count(3)));
+    servers.statement(ConsoleRig.PAY, List.of(new Result.Count(3)));
     var app = console.console(SHOP);
-    var text = COUNT + ";\n" + WRONG + ";\n" + ConsoleTest.PAY + ";";
+    var text = COUNT + ";\n" + WRONG + ";\n" + ConsoleRig.PAY + ";";
     console.c.run(app, type(text) + "frame\nsnap before\n");
     String before = console.c.tree("before");
     assertTrue(gutterLine(before, 0).contains("role=button label=\"Run statement\""), before);
@@ -1515,7 +1511,7 @@ class ConsoleEditorTest {
 
   @Test
   void quickDocumentationShowsForeignKeysForTableAndColumnInBothDirections() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogTreeTest.FK_OUTLINE);
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogRig.FK_OUTLINE);
     var app = console.console(SHOP);
     var sql = "SELECT o.id, o.customer_id FROM orders o JOIN order_items oi ON oi.order_id = o.id";
     console.c.run(app, TREE + type(sql) + "frame\n");
@@ -1621,7 +1617,7 @@ class ConsoleEditorTest {
 
   @Test
   void quickDocumentationShowsIndexesForTableAndReadsWhenMissing() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogTreeTest.INDEX_OUTLINE);
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogRig.INDEX_OUTLINE);
     var app = console.console(SHOP);
     var sql = "SELECT o.id FROM orders o";
     console.c.run(app, TREE + type(sql) + "frame\n");
@@ -1660,7 +1656,7 @@ class ConsoleEditorTest {
 
   @Test
   void quickDocumentationReadsIndexesWhenColumnsWereAlreadyReadWithoutThem() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogTreeTest.INDEX_OUTLINE);
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogRig.INDEX_OUTLINE);
     var idxCall = "indexes " + PG + "/shop.public.orders";
     servers.fail(
         idxCall,

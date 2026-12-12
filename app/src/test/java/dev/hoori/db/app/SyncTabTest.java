@@ -1,9 +1,9 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.MonitorTabTest.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -24,7 +24,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -68,12 +68,12 @@ class SyncTabTest {
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  @AutoClose
+  private CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
+    c = new CatalogRig(dir);
     c.servers.serve(HOST, Provider.POSTGRESQL, "16.4", OUTLINE);
     c.servers.values(
         ORDERS,
@@ -89,11 +89,6 @@ class SyncTabTest {
             row(3L, "new", "30.000", "y"),
             row(4L, "sent", "40", "z"),
             row(5L, "gone", "50.000", "w")));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
   }
 
   private static List<Object> row(long id, String status, String total, String text) {
@@ -365,7 +360,7 @@ class SyncTabTest {
     c.run(app, COMPARE);
     var gate = c.servers.hold("commit " + COPY);
     c.run(app, APPLY);
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains("commit " + COPY));
+    CatalogRig.eventually(() -> c.servers.calls.contains("commit " + COPY));
     // Pressed in a frame built before the commit began, or after, where it is disabled.
     c.run(app, "frame\npress role=button label=\"Cancel\"\nframe\nsnap pressed\n");
     var pressed = c.tree("pressed");
@@ -390,7 +385,7 @@ class SyncTabTest {
     c.run(app, COMPARE);
     var gate = c.servers.hold("commit " + COPY);
     c.run(app, APPLY);
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains("commit " + COPY));
+    CatalogRig.eventually(() -> c.servers.calls.contains("commit " + COPY));
     var scans = c.servers.calls.stream().filter(l -> l.startsWith("scan ")).count();
     c.run(app, "frame\n" + menu("store", "Disconnect"));
     gate.countDown();
@@ -410,7 +405,7 @@ class SyncTabTest {
     c.run(app, COMPARE);
     var gate = c.servers.hold("commit " + COPY);
     c.run(app, APPLY);
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains("commit " + COPY));
+    CatalogRig.eventually(() -> c.servers.calls.contains("commit " + COPY));
     c.run(app, "frame\nkey W control\nframe\nadvance 1\nframe\n");
     gate.countDown();
     c.run(app, SETTLE);
@@ -432,7 +427,7 @@ class SyncTabTest {
     c.run(app, APPLY);
     // The writing has begun and the source is read again: a row of the target changes before
     // the target is.
-    CatalogTreeTest.eventually(
+    CatalogRig.eventually(
         () -> c.servers.calls.stream().filter(l -> l.equals("scan " + ORDERS)).count() == 2);
     var changed = List.of(
         row(2L, "paid", "20.000", "x"),
@@ -502,11 +497,11 @@ class SyncTabTest {
     c.servers.fail(
         "scan " + ORDERS,
         QueryException.of(
-            QueryException.Failure.OTHER, "role shop_app with " + ConnectionsTest.PASSWORD));
+            QueryException.Failure.OTHER, "role shop_app with " + FakeSecrets.PASSWORD));
     c.run(app, COMPARE + "snap withheld\n");
     var tree = c.tree("withheld");
     assertTrue(tree.contains(ConnectionException.WITHHELD), tree);
-    assertFalse(tree.contains(ConnectionsTest.PASSWORD), tree);
+    assertFalse(tree.contains(FakeSecrets.PASSWORD), tree);
   }
 
   // More changes than a batch holds, and more differences than are kept to show.
@@ -550,7 +545,7 @@ class SyncTabTest {
     assertTrue(tree.contains("The rows cannot be paired"), tree);
     assertTrue(tree.contains("The key (id) is not unique in the source"), tree);
     // Told from the lane as the read is given up, behind the failure.
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains("close scan " + ORDERS));
+    CatalogRig.eventually(() -> c.servers.calls.contains("close scan " + ORDERS));
     var notices = app.state().notices;
     for (int i = 0; i < 50 && notices.isEmpty(); i++) {
       java.util.concurrent.locks.LockSupport.parkNanos(20_000_000);
@@ -570,7 +565,7 @@ class SyncTabTest {
     var gate = c.servers.hold("batch " + COPY);
     c.run(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\n");
     c.run(app, "press role=button label=\"Apply\"\nframe\nadvance 1\nframe\n");
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains("batch " + COPY));
+    CatalogRig.eventually(() -> c.servers.calls.contains("batch " + COPY));
     c.run(app, "frame\npress role=button label=\"Cancel\"\nframe\n" + SETTLE + "snap cancelled\n");
     gate.countDown();
     var tree = c.tree("cancelled");

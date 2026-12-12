@@ -1,11 +1,11 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.ConsoleTest.PAY;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.near;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.ConsoleRig.PAY;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.near;
+import static dev.hoori.db.app.ConsoleRig.type;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.rethinkj.ui.App;
@@ -15,7 +15,7 @@ import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.execution.Transaction;
 import java.nio.file.Path;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -70,14 +70,15 @@ abstract class ConsoleTransactions {
   @TempDir
   Path dir;
 
-  final ConsoleTest k = new ConsoleTest();
-  CatalogTreeTest c;
+  @AutoClose
+  ConsoleRig k;
+
+  CatalogRig c;
   FakeServers servers;
 
   @BeforeEach
   void setUp() throws Exception {
-    k.dir = dir;
-    k.setUp();
+    k = new ConsoleRig(dir);
     c = k.c;
     servers = k.servers
         .statement(DDL, List.of(new Result.Count(0)))
@@ -102,11 +103,6 @@ abstract class ConsoleTransactions {
             List.of(
                 FakeServers.serverError(Failure.Kind.CONSTRAINT, DUPLICATE),
                 FakeServers.serverError(Failure.Kind.CONNECTION_LOST, "")));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    k.tearDown();
   }
 
   /** A console in Manual with a transaction open, after the change. */

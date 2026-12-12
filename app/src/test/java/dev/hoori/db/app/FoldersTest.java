@@ -1,22 +1,22 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.LEGACY;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.CatalogTreeTest.rows;
-import static dev.hoori.db.app.ConnectionsTest.PASSWORD;
-import static dev.hoori.db.app.ConnectionsTest.line;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.LEGACY;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.ConsoleHistoryTest.SAVED;
-import static dev.hoori.db.app.ConsoleTest.COUNT;
-import static dev.hoori.db.app.ConsoleTest.PAY;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.ConsoleRig.COUNT;
+import static dev.hoori.db.app.ConsoleRig.PAY;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.type;
 import static dev.hoori.db.app.ConsoleTransactions.MANUAL;
 import static dev.hoori.db.app.ConsoleTransactions.OPENED;
+import static dev.hoori.db.app.FakeSecrets.PASSWORD;
+import static dev.hoori.db.app.TreeText.line;
+import static dev.hoori.db.app.TreeText.rows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -30,7 +30,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,19 +41,15 @@ class FoldersTest {
   @TempDir
   Path dir;
 
-  final ConsoleTest k = new ConsoleTest();
-  CatalogTreeTest c;
+  @AutoClose
+  private ConsoleRig k;
+
+  CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {
-    k.dir = dir;
-    k.setUp();
+    k = new ConsoleRig(dir);
     c = k.c;
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    k.tearDown();
   }
 
   static Workspace.Folder folder(String name, boolean open, Workspace.Entry... entries) {

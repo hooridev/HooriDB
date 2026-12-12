@@ -1,26 +1,26 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.ConnectionsTest.line;
-import static dev.hoori.db.app.ConsoleTest.COUNT;
-import static dev.hoori.db.app.ConsoleTest.MISSING;
-import static dev.hoori.db.app.ConsoleTest.ORDERS;
-import static dev.hoori.db.app.ConsoleTest.PAY;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.RUN_ALL;
-import static dev.hoori.db.app.ConsoleTest.near;
-import static dev.hoori.db.app.ConsoleTest.status;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.ConsoleRig.COUNT;
+import static dev.hoori.db.app.ConsoleRig.MISSING;
+import static dev.hoori.db.app.ConsoleRig.ORDERS;
+import static dev.hoori.db.app.ConsoleRig.PAY;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.RUN_ALL;
+import static dev.hoori.db.app.ConsoleRig.near;
+import static dev.hoori.db.app.ConsoleRig.status;
+import static dev.hoori.db.app.ConsoleRig.type;
 import static dev.hoori.db.app.PaletteTest.PALETTE;
 import static dev.hoori.db.app.PaletteTest.SHOWN;
 import static dev.hoori.db.app.PaletteTest.options;
-import static dev.hoori.db.app.TableTabTest.tabs;
+import static dev.hoori.db.app.TableRig.tabs;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -154,7 +154,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     new ConsoleStore(config).save(List.of(new StoredConsole(SHOP.id(), "shop", COUNT)));
     var app = c.again(SHOP);
     c.ready(app, SHOP);
-    c.run(app, CatalogTreeTest.START + "snap restored\n");
+    c.run(app, CatalogRig.START + "snap restored\n");
     String restored = c.tree("restored");
     assertTrue(line(restored, "role=radio label=\"Manual\"").contains("checked"), restored);
     assertTrue(badge(restored).contains("No transaction"), restored);
@@ -362,7 +362,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   @Test
   void aCommitIsNotSentIntoAFailedTransaction() throws Exception {
     var link = servers.open(
-        SHOP, ConnectionsTest.PASSWORD.toCharArray(), null, java.time.Duration.ofSeconds(10));
+        SHOP, FakeSecrets.PASSWORD.toCharArray(), null, java.time.Duration.ofSeconds(10));
     link.manual(true);
     link.run(PAY).next(1);
     link.run(MISSING).next(1);
@@ -589,7 +589,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   @Test
   void aCancelledFirstSetupStillLeavesTheNextStatementInManual() throws Exception {
     var app = k.console(SHOP);
-    c.run(app, CatalogTreeTest.open("shop-prod") + SETTLE + "press #sql\n" + MANUAL);
+    c.run(app, CatalogRig.open("shop-prod") + SETTLE + "press #sql\n" + MANUAL);
     var open = "open " + PG + "/shop";
     var opening = servers.hold(open);
     c.run(app, type(PAY) + "key Enter control\nframe\nframe\n");

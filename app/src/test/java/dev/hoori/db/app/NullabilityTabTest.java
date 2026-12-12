@@ -1,11 +1,11 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -18,7 +18,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -37,17 +37,12 @@ class NullabilityTabTest {
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  @AutoClose
+  private CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
+    c = new CatalogRig(dir);
   }
 
   private App<State> openPublicCheck() throws Exception {
@@ -150,7 +145,7 @@ class NullabilityTabTest {
         frame
         """);
     try {
-      CatalogTreeTest.eventually(() -> c.servers.calls.contains(ordersKey));
+      CatalogRig.eventually(() -> c.servers.calls.contains(ordersKey));
       var stop = disconnect
           ? menu("shop-prod", "Disconnect")
           : "press role=button label=\"Cancel\"\nframe\n";

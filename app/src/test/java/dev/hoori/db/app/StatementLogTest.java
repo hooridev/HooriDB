@@ -1,19 +1,19 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.ConnectionsTest.PASSWORD;
-import static dev.hoori.db.app.ConnectionsTest.line;
-import static dev.hoori.db.app.ConsoleTest.COUNT;
-import static dev.hoori.db.app.ConsoleTest.MISSING;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
+import static dev.hoori.db.app.ConsoleRig.COUNT;
+import static dev.hoori.db.app.ConsoleRig.MISSING;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.type;
+import static dev.hoori.db.app.FakeSecrets.PASSWORD;
 import static dev.hoori.db.app.FakeServers.session;
-import static dev.hoori.db.app.TableTabTest.table;
+import static dev.hoori.db.app.TableRig.table;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -39,7 +39,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,21 +53,17 @@ class StatementLogTest {
   @TempDir
   Path dir;
 
-  final ConsoleTest k = new ConsoleTest();
-  CatalogTreeTest c;
+  @AutoClose
+  private ConsoleRig k;
+
+  CatalogRig c;
   FakeServers servers;
 
   @BeforeEach
   void setUp() throws Exception {
-    k.dir = dir;
-    k.setUp();
+    k = new ConsoleRig(dir);
     c = k.c;
     servers = k.servers;
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    k.tearDown();
   }
 
   /** The app with shop's public schema open in the tree. */
@@ -97,7 +93,7 @@ class StatementLogTest {
     assertTrue(line(open, "#statement-log-toggle").contains("expanded"), open);
     assertTrue(line(open, "#statement-log ").contains("label=\"Statement log\""), open);
     assertTrue(open.contains("\"Tree\""), open);
-    assertTrue(open.contains("\"tables " + CatalogTreeTest.PG + "/shop.public\""), open);
+    assertTrue(open.contains("\"tables " + CatalogRig.PG + "/shop.public\""), open);
     assertTrue(open.contains("\"shop-prod\""), open);
 
     c.run(app, "press #statement-log-close\nframe\nadvance 1\nframe\nsnap closed\n");
@@ -147,7 +143,7 @@ class StatementLogTest {
     c.run(app, table("orders") + SETTLE + TOGGLE + "snap log\n");
     var log = c.tree("log");
     assertTrue(log.contains("\"Grid\""), log);
-    assertTrue(log.contains("\"read " + CatalogTreeTest.PG + "/shop.public.orders 0-200\""), log);
+    assertTrue(log.contains("\"read " + CatalogRig.PG + "/shop.public.orders 0-200\""), log);
     // The newest is chosen, its statement whole beside the rows.
     var last = app.state().statements.entries().getLast();
     assertTrue(line(log, "#statement-log-statement").contains(last.sent().text()), log);

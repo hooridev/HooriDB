@@ -1,23 +1,23 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.ConnectionsTest.PASSWORD;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.ConsoleEditorTest.COMPLETE;
 import static dev.hoori.db.app.ConsoleHistoryTest.CLEAR;
 import static dev.hoori.db.app.ConsoleHistoryTest.HISTORY;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.RUN_ALL;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.RUN_ALL;
+import static dev.hoori.db.app.ConsoleRig.type;
 import static dev.hoori.db.app.ConsoleTransactions.MANUAL;
 import static dev.hoori.db.app.DriversTest.OPEN_DRIVERS;
+import static dev.hoori.db.app.FakeSecrets.PASSWORD;
 import static dev.hoori.db.app.FoldersTest.SHOWN;
 import static dev.hoori.db.app.FoldersTest.folder;
 import static dev.hoori.db.app.PaletteTest.GO_TO;
 import static dev.hoori.db.app.PaletteTest.PALETTE;
-import static dev.hoori.db.app.TableTabTest.scroll;
-import static dev.hoori.db.app.TableTabTest.table;
+import static dev.hoori.db.app.TableRig.scroll;
+import static dev.hoori.db.app.TableRig.table;
 
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.render.Png;
@@ -69,7 +69,7 @@ import java.util.Random;
 import java.util.jar.JarEntry;
 import java.util.jar.JarInputStream;
 import java.util.jar.JarOutputStream;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -243,13 +243,14 @@ class DocsShotsTest {
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  @AutoClose
+  private CatalogRig c;
+
   FakeServers servers;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
+    c = new CatalogRig(dir);
     c.version = "0.1.0";
     servers = c.servers
         .serve(PROD, Provider.POSTGRESQL, "17.2", SHOP_OUTLINE)
@@ -268,11 +269,6 @@ class DocsShotsTest {
         .statement(BY_STATUS, List.of(FakeServers.made(5, "status: text", "count: bigint")))
         .statement(OF_CUSTOMER, List.of(FakeServers.made(12, "id: bigint", "total: numeric")))
         .statement(UNSUBSCRIBE, List.of(new Result.Count(1)));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
   }
 
   // The workspace: folders, one nested, and connections of each kind, most with a color.

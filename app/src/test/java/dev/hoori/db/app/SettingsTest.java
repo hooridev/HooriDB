@@ -1,14 +1,14 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.ConnectionsTest.line;
-import static dev.hoori.db.app.TableTabTest.ORDERS;
-import static dev.hoori.db.app.TableTabTest.OUTLINE;
-import static dev.hoori.db.app.TableTabTest.table;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.open;
+import static dev.hoori.db.app.TableRig.ORDERS;
+import static dev.hoori.db.app.TableRig.OUTLINE;
+import static dev.hoori.db.app.TableRig.table;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -328,10 +328,7 @@ class SettingsTest {
   /** Changing the accent redraws the app. Row density changes both tree and grid in each theme. */
   @Test
   void accentAndDensityTakeEffectInDarkAndLightLook(@TempDir Path dir) throws Exception {
-    var c = new CatalogTreeTest();
-    c.dir = dir;
-    c.setUp();
-    try {
+    try (var c = new CatalogRig(dir)) {
       c.servers.serve(PG, Provider.POSTGRESQL, "16.4", OUTLINE);
       c.servers.rows(ORDERS, 50, OptionalLong.of(50));
       var app = c.app(SHOP);
@@ -400,8 +397,6 @@ class SettingsTest {
         assertEquals(
             28, height(comfortableTree, "role=treeitem label=\"orders\""), comfortableTree);
       }
-    } finally {
-      c.tearDown();
     }
   }
 }

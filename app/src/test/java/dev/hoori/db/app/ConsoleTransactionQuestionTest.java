@@ -1,19 +1,19 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.ConnectionsTest.line;
-import static dev.hoori.db.app.ConsoleTest.COUNT;
-import static dev.hoori.db.app.ConsoleTest.ORDERS;
-import static dev.hoori.db.app.ConsoleTest.PAY;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.type;
-import static dev.hoori.db.app.TableTabTest.tabs;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.ConsoleRig.COUNT;
+import static dev.hoori.db.app.ConsoleRig.ORDERS;
+import static dev.hoori.db.app.ConsoleRig.PAY;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.type;
+import static dev.hoori.db.app.TableRig.tabs;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -57,13 +57,13 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
    */
   @Test
   void theStatusBarLeavesAWindowAskingForAPasswordAsItIs() throws Exception {
-    servers.serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", CatalogTreeTest.MARIA_OUTLINE, "x");
+    servers.serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", CatalogRig.MARIA_OUTLINE, "x");
     var app = c.app(SHOP, INVENTORY);
     c.ready(app, SHOP, INVENTORY);
     String item = "1 console may hold uncommitted work";
     c.run(
         app,
-        CatalogTreeTest.START + menu(SHOP.name(), "New console") + SETTLE + MANUAL + type(PAY)
+        CatalogRig.START + menu(SHOP.name(), "New console") + SETTLE + MANUAL + type(PAY)
             + RUN
             + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Help\"\nframe\nadvance 1\nframe\n"
             + "press role=menuitem label=\"About HooriDB\"\nframe\nadvance 1\nframe\n"
@@ -397,7 +397,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     servers.fail(
         "tables " + PG + "/shop.public",
         FakeServers.notRead(CatalogException.Failure.CONNECTION_LOST));
-    c.run(app, CatalogTreeTest.open("shop") + SETTLE + CatalogTreeTest.open("public") + SETTLE);
+    c.run(app, CatalogRig.open("shop") + SETTLE + CatalogRig.open("public") + SETTLE);
     assertFalse(app.state().catalog.active(SHOP.id()), "the tree's connection is lost");
     app.state().put(SHOP.withColor(Color.RED));
     // And as the tree's connection is given up, as when its password is not given.
@@ -455,7 +455,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
   /** 9: the switch the question asked about goes on to its own database once nothing is open. */
   @Test
   void aSwitchAskedWhileTheServerWasAskedGoesToItsDatabase() throws Exception {
-    ConsoleTest.twoDatabases(servers);
+    ConsoleRig.twoDatabases(servers);
     var app = open(INVENTORY);
     var probe = servers.hold("transaction " + MARIA, 1); // past the statement's own
     long asked = probes(MARIA);
@@ -816,7 +816,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     assertEquals("the console closes", pending.what());
     c.run(app, in("main") + EXIT + "snap refused\n");
     assertSame(pending, app.state().guard.pending(), "not replaced");
-    assertTrue(CatalogTreeTest.message(c.tree("refused")).contains("waits for its answer"));
+    assertTrue(TreeText.message(c.tree("refused")).contains("waits for its answer"));
   }
 
   /**

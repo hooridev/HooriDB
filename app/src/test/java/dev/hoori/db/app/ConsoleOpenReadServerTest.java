@@ -1,11 +1,11 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.near;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.near;
+import static dev.hoori.db.app.ConsoleRig.type;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -15,11 +15,10 @@ import com.rethinkj.ui.App;
 import dev.hoori.db.core.Await;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.secret.Keyring;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.time.Duration;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -34,26 +33,17 @@ class ConsoleOpenReadServerTest {
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  @AutoClose
+  private CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
+    c = new CatalogRig(dir);
   }
 
   private App<State> console(TestServer server) throws Exception {
     var profile = server.profile();
-    Servers real = (p, password, driver, timeout) ->
-        Servers.SERVER.open(p, password, server.driver(), timeout);
-    var app = c.app(real, () -> new Keyring.Available(c.secrets), profile);
-    c.ready(app, profile);
-    app.state().rememberPassword(profile.id(), TestServer.password());
+    var app = c.app(server, profile);
     c.run(app, START + menu(profile.name(), "New console") + SETTLE);
     return app;
   }

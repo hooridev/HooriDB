@@ -1,21 +1,21 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.ConnectionsTest.line;
-import static dev.hoori.db.app.ConsoleTest.COUNT;
-import static dev.hoori.db.app.ConsoleTest.MISSING;
-import static dev.hoori.db.app.ConsoleTest.ORDERS;
-import static dev.hoori.db.app.ConsoleTest.PAY;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.RUN_ALL;
-import static dev.hoori.db.app.ConsoleTest.near;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.ConsoleRig.COUNT;
+import static dev.hoori.db.app.ConsoleRig.MISSING;
+import static dev.hoori.db.app.ConsoleRig.ORDERS;
+import static dev.hoori.db.app.ConsoleRig.PAY;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.RUN_ALL;
+import static dev.hoori.db.app.ConsoleRig.near;
+import static dev.hoori.db.app.ConsoleRig.type;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -200,7 +200,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
   void aKeyringThatDoesNotAnswerCanBeGivenUp() throws Exception {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(app, CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
+    c.run(app, CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
     c.secrets.gate = new CountDownLatch(1);
     c.run(app, """
             press role=textbox label="User"
@@ -293,7 +293,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
   void aKeyringChangeGivenUpRunsBeforeTheNextOne() throws Exception {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(app, CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
+    c.run(app, CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
     var late = new CountDownLatch(1);
     c.secrets.late = late;
     c.run(
@@ -582,8 +582,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.ready(app, SHOP);
     c.run(
         app,
-        CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE
-            + "snap kept\n");
+        CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE + "snap kept\n");
     assertTrue(line(c.tree("kept"), "role=checkbox").contains("checked"), "it says it holds one");
     var late = new CountDownLatch(1);
     c.secrets.late = late;
@@ -611,7 +610,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
    */
   @Test
   void aKeyringReadThatNeverReturnsGoesToThePasswordQuestion() throws Exception {
-    c.secrets.stored.put(SHOP.id(), ConnectionsTest.PASSWORD);
+    c.secrets.stored.put(SHOP.id(), FakeSecrets.PASSWORD);
     var app = c.app(SHOP);
     c.ready(app, SHOP);
     app.state().forgetPassword(SHOP.id()); // from the keyring, not this session
@@ -619,13 +618,13 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.secrets.late = never;
     c.run(
         app,
-        CatalogTreeTest.START + CatalogTreeTest.open("shop-prod") + "frame\nadvance "
-            + State.KEYRING_SECONDS + "\nframe\n" + OPENED + "snap asked\n");
+        CatalogRig.START + CatalogRig.open("shop-prod") + "frame\nadvance " + State.KEYRING_SECONDS
+            + "\nframe\n" + OPENED + "snap asked\n");
     String asked = c.tree("asked");
     assertTrue(asked.contains("The system keyring did not answer"), asked);
     c.run(
         app,
-        "press role=textbox label=\"Password\"\ntype \"" + ConnectionsTest.PASSWORD + "\"\n"
+        "press role=textbox label=\"Password\"\ntype \"" + FakeSecrets.PASSWORD + "\"\n"
             + "press role=button label=\"Connect\"\nframe\n" + SETTLE);
     assertTrue(app.state().catalog.connected(SHOP.id()));
     never.countDown();
@@ -641,7 +640,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.ready(app, SHOP);
     c.run(
         app,
-        CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED
+        CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED
             + "press role=textbox label=\"User\"\ntype \"2\"\nframe\nadvance "
             + State.KEYRING_SECONDS + "\nframe\nadvance 1\nframe\nsnap ready\n");
     String ready = c.tree("ready");
@@ -668,7 +667,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
               "shop",
               false),
           SHOP,
-          ConnectionsTest.PASSWORD.toCharArray(),
+          FakeSecrets.PASSWORD.toCharArray(),
           null,
           java.time.Duration.ofSeconds(10));
       var first = lane.submit(link -> link.run("SELECT a FROM t").next(10))
@@ -712,8 +711,8 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       c.ready(app, SHOP);
       c.run(
           app,
-          CatalogTreeTest.START
-              + CatalogTreeTest.open("shop-prod")
+          CatalogRig.START
+              + CatalogRig.open("shop-prod")
               + SETTLE
               + menu("shop-prod", "New console")
               + SETTLE);
@@ -784,12 +783,12 @@ class ConsoleNoticeTest extends ConsoleTransactions {
   @Test
   void aTellerWipedPostsNoUncheckedWords() throws Exception {
     var app = k.console(SHOP);
-    var teller = new Teller(
-        app, app.state(), null, "shop-prod", ConnectionsTest.PASSWORD.toCharArray(), null);
+    var teller =
+        new Teller(app, app.state(), null, "shop-prod", FakeSecrets.PASSWORD.toCharArray(), null);
     teller.wipe();
-    teller.tell(PAY, "password authentication failed for " + ConnectionsTest.PASSWORD, true);
+    teller.tell(PAY, "password authentication failed for " + FakeSecrets.PASSWORD, true);
     c.run(app, SETTLE);
-    assertFalse(noticed(app).contains(ConnectionsTest.PASSWORD), noticed(app));
+    assertFalse(noticed(app).contains(FakeSecrets.PASSWORD), noticed(app));
     assertTrue(noticed(app).contains(Teller.TOO_LATE), noticed(app));
   }
 
@@ -803,7 +802,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.secrets.stored.put(SHOP.id(), "old");
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(app, CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
+    c.run(app, CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
     var late = new CountDownLatch(1);
     c.secrets.late = late;
     c.run(app, """
@@ -875,7 +874,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       assertTrue(k.tab(app).outputs.getFirst().cut);
       c.run(app, "press #sql\nkey A control\nkey Delete\n" + type(COUNT) + RUN + "snap next\n");
       assertTrue(
-          ConsoleTest.status(c.tree("next")).contains("\"Ran in 4.0 ms · 1 row\""), c.tree("next"));
+          ConsoleRig.status(c.tree("next")).contains("\"Ran in 4.0 ms · 1 row\""), c.tree("next"));
       servers.calls.clear();
     }
     // A give-up that lost the connection closes the session so the next Run opens a new one.
@@ -889,7 +888,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
         app, "press #sql\nkey A control\nkey Delete\n" + type(COUNT) + RUN + "snap reconnected\n");
     assertTrue(k.tab(app).connected());
     assertTrue(
-        ConsoleTest.status(c.tree("reconnected")).contains("\"Ran in 4.0 ms · 1 row\""),
+        ConsoleRig.status(c.tree("reconnected")).contains("\"Ran in 4.0 ms · 1 row\""),
         c.tree("reconnected"));
   }
 }

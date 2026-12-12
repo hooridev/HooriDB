@@ -1,14 +1,14 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.LEGACY;
-import static dev.hoori.db.app.CatalogTreeTest.MYSQL;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.ConnectionsTest.PASSWORD;
+import static dev.hoori.db.app.CatalogRig.LEGACY;
+import static dev.hoori.db.app.CatalogRig.MYSQL;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
+import static dev.hoori.db.app.FakeSecrets.PASSWORD;
 import static dev.hoori.db.app.FakeServers.session;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -25,7 +25,7 @@ import dev.hoori.db.core.monitor.ServerVariable;
 import dev.hoori.db.core.query.QueryException;
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -44,22 +44,17 @@ class MonitorTabTest {
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  @AutoClose
+  private CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
+    c = new CatalogRig(dir);
     c.servers.sessions(
         PG,
         session("101", "ada", "SELECT pg_sleep(60)"),
         session("102", "bob", ""),
         session("103", "eve", "SELECT 'the key is " + PASSWORD + "'"));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
   }
 
   /** The app with shop-prod connected and its monitor open from its menu. */
@@ -118,7 +113,7 @@ class MonitorTabTest {
     c.servers.failsAtClose(
         PG, FakeServers.serverError(Failure.Kind.CONNECTION_LOST, "it did not end"));
     c.run(app, "key W control\nframe\nadvance 1\nframe\n" + SETTLE);
-    CatalogTreeTest.eventually(() -> !app.state().notices.isEmpty());
+    CatalogRig.eventually(() -> !app.state().notices.isEmpty());
     var notice = app.state().notices.getFirst();
     assertTrue(notice.what().contains("Closing the monitor's session failed: it did not end"));
     assertTrue(notice.failure());
@@ -849,7 +844,7 @@ class MonitorTabTest {
         app,
         START + open("legacy") + SETTLE
             + "press role=treeitem label=\"legacy\" level=1 right\nframe\nadvance 1\nframe\n"
-            + CatalogTreeTest.menuPath("Server tools", "Server monitor") + SETTLE);
+            + CatalogRig.menuPath("Server tools", "Server monitor") + SETTLE);
     c.run(app, pick(1) + "snap masked\n");
     // Masked as core masks it, the statement does not show its value.
     assertTrue(c.tree("masked").contains(Credentials.REDACTED), c.tree("masked"));

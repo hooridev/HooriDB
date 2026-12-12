@@ -1,17 +1,28 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.ZONE;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.CatalogTreeTest.rows;
-import static dev.hoori.db.app.ConnectionsTest.line;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.ZONE;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.LayoutTest.widthOf;
+import static dev.hoori.db.app.TableRig.BIG;
+import static dev.hoori.db.app.TableRig.KINDS;
+import static dev.hoori.db.app.TableRig.ORDERS;
+import static dev.hoori.db.app.TableRig.OUTLINE;
+import static dev.hoori.db.app.TableRig.cell;
+import static dev.hoori.db.app.TableRig.end;
+import static dev.hoori.db.app.TableRig.header;
+import static dev.hoori.db.app.TableRig.scroll;
+import static dev.hoori.db.app.TableRig.status;
+import static dev.hoori.db.app.TableRig.table;
+import static dev.hoori.db.app.TableRig.tabs;
+import static dev.hoori.db.app.TreeText.line;
+import static dev.hoori.db.app.TreeText.rows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -20,7 +31,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.App;
-import com.rethinkj.ui.kit.Split;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
@@ -53,7 +63,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -62,54 +72,25 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 /** A table's rows in a tab: read in pages, late, on the lane of its connection. */
 class TableTabTest {
+  @TempDir
+  Path dir;
 
-  private static final Pattern LABEL = Pattern.compile("label=\"([^\"]*)\"");
-  private static final Pattern BOX = Pattern.compile(" (-?[\\d.]+),-?[\\d.]+ ([\\d.]+)x");
+  @AutoClose
+  private TableRig rig;
+
+  private CatalogRig c;
+  private FakeServers servers;
+
+  @BeforeEach
+  void setUp() throws Exception {
+    rig = new TableRig(dir);
+    c = rig.c;
+    servers = rig.servers;
+  }
+
   private static final Pattern READ =
       Pattern.compile("\"Read 200 rows in \\d+(\\.\\d)? (ns|µs|ms|s)\"");
 
-  static final String OUTLINE = """
-      shop
-        public
-          orders
-            *id: bigint
-            customer_id: integer
-            placed_at: timestamp with time zone
-            total: numeric(12,2)
-          kinds
-            *id: bigint
-            amount: numeric
-            ratio: double precision
-            name: text
-            note: text
-            paid: boolean
-            due: date
-            at: time
-            local: timestamp
-            moment: timestamp with time zone
-            photo: bytea
-            doc: jsonb
-          big
-            *id: bigint
-            name: text
-          customers
-            *id: integer
-            name: text
-          logs
-            name: text
-        sales
-          orders
-            *id: integer
-            amount: numeric(12,2)
-      analytics
-        tracking
-          events
-            *id: bigint
-      """;
-
-  static final String ORDERS = PG + "/shop.public.orders";
-  static final String KINDS = PG + "/shop.public.kinds";
-  // Refresh where the window is too narrow for it beside the path.
   private static final String REFRESH_FROM_MORE = """
       press role=button label="More" in #table-actions
       frame
@@ -118,83 +99,6 @@ class TableTabTest {
       press role=menuitem label="Refresh"
       frame
       """;
-  static final String BIG = PG + "/shop.public.big";
-
-  @TempDir
-  Path dir;
-
-  final CatalogTreeTest c = new CatalogTreeTest();
-  FakeServers servers;
-
-  @BeforeEach
-  void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
-    servers = c.servers.serve(PG, Provider.POSTGRESQL, "16.4", OUTLINE);
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
-  }
-
-  /** Selects the table's row in the tree and opens its rows with Enter. */
-  static String table(String label) {
-    return "press role=treeitem label=\"" + label + "\"\nkey Enter\nframe\n";
-  }
-
-  /** Scrolls the grid of the active tab so that the row is at its top. */
-  static String scroll(long row) {
-    // The grid tells the rows it built in the frame after it built them.
-    return "scroll #rows row " + row + "\nframe\nframe\n";
-  }
-
-  /** The app with shop's public schema open in the tree. */
-  App<State> shop() throws Exception {
-    var app = c.app(SHOP);
-    c.ready(app, SHOP);
-    c.run(
-        app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE);
-    return app;
-  }
-
-  /** The lines of a cell, from its own to the next cell's, row number's or row's. */
-  static String cell(String tree, long row, int column) {
-    var lines = tree.lines().toList();
-    var out = new StringBuilder();
-    boolean in = false;
-    for (var l : lines) {
-      if (l.contains("#cell-" + row + "-" + column + " ")) {
-        in = true;
-      } else if (in && (l.contains("#cell-") || l.contains("#number-") || l.contains("role=row"))) {
-        break;
-      }
-      if (in) {
-        out.append(l).append('\n');
-      }
-    }
-    assertFalse(out.isEmpty(), "no cell " + row + "-" + column + " in\n" + tree);
-    return out.toString();
-  }
-
-  static String status(String tree) {
-    return line(tree, "#rows-status");
-  }
-
-  static String tabs(String tree) {
-    return String.join(
-        ",",
-        tree.lines()
-            .filter(l -> l.contains("role=tab "))
-            .map(
-                l -> LABEL.matcher(l).results().map(r -> r.group(1)).findFirst().orElse(l))
-            .toList());
-  }
-
-  TableTab tab(App<State> app) {
-    return app.state().tables(null).getFirst();
-  }
-
   /** The tooltip of the tab with the label, hovered. */
   String tabTip(App<State> app, String label) throws Exception {
     c.run(app, "move role=tab label=\"" + label + "\"\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
@@ -207,7 +111,7 @@ class TableTabTest {
    */
   @Test
   void aHoveredTabNamesItsConnectionAndWhereItIs() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(app, open("orders") + SETTLE + table("orders") + SETTLE);
     assertTrue(tabTip(app, "orders").contains("\"shop-prod · shop.public.orders\""), c.tree("tip"));
 
@@ -217,7 +121,7 @@ class TableTabTest {
 
   @Test
   void openingATableShowsLoadingCellsThenItsRows() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     servers.rows(ORDERS, 1000, OptionalLong.of(1000));
     var held = servers.hold("read " + ORDERS + " 0-200");
     // The tree has its columns: the grid shows them at once, its rows loading.
@@ -262,7 +166,7 @@ class TableTabTest {
     servers.values(
         PG + "/shop.public.customers",
         List.of(List.of(1, "Ann"), List.of(2, "Bo"), List.of(4, "Cy")));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, open("customers") + SETTLE + table("customers") + SETTLE);
     // One number shows in its cell: nothing more in the status line.
     c.run(app, "press #cell-0-0\nframe\nsnap one\n");
@@ -308,7 +212,7 @@ class TableTabTest {
         START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE
             + open("orders") + SETTLE + table("orders") + SETTLE
             + "press #cell-0-0\nkey A control\nframe\nsnap orders\n");
-    var tab = tab(app);
+    var tab = rig.tab(app);
     assertTrue(tab.edits.changes == null, "not editable");
     long first = numbersRead(tab);
     assertTrue(first > 0 && first < 3 * 1000, String.valueOf(first));
@@ -359,9 +263,9 @@ class TableTabTest {
     servers.values(
         PG + "/shop.public.customers",
         List.of(List.of(1, "Ann"), List.of(2, "Bo"), List.of(4, "Cy")));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, open("customers") + SETTLE + table("customers") + SETTLE);
-    var tab = tab(app);
+    var tab = rig.tab(app);
     c.run(app, "press #cell-0-0\ntype \"10\"\nkey Enter\nframe\n");
     assertTrue(tab.edits.changes != null && tab.edits.changes.count() == 1, "an edit staged");
     String select = "press #cell-0-0\nkey ArrowDown shift\nkey ArrowDown shift\nframe\n";
@@ -410,9 +314,9 @@ class TableTabTest {
     servers.rows(BIG, 1_000, OptionalLong.empty());
     var pageGate = servers.hold("read " + BIG + " 600-800");
     var countGate = servers.hold("count " + BIG);
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE);
-    var tab = tab(app);
+    var tab = rig.tab(app);
     c.run(app, scroll(215) + SETTLE);
     assertTrue(tab.pages.numbers().contains(2L), tab.pages.numbers().toString());
     // The table has five rows by the time it is counted, which Last page asks for.
@@ -448,7 +352,7 @@ class TableTabTest {
     var r2 = List.<Object>of(2L, 10, at, new BigDecimal("50.00"));
     var r3 = List.<Object>of(3L, 30, at, new BigDecimal("10.00"));
     servers.values(ORDERS, List.of(r1, r2, r3));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE + """
         press #cell-0-0
         key F control
@@ -473,7 +377,7 @@ class TableTabTest {
   void findForgetsTheRowsOfAHeldRefresh() throws Exception {
     var at = OffsetDateTime.of(2026, 1, 1, 9, 0, 0, 0, ZoneOffset.UTC);
     servers.values(ORDERS, List.of(List.of(1L, 20, at, new BigDecimal("50.00"))));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE + """
         press #cell-0-0
         key F control
@@ -502,7 +406,7 @@ class TableTabTest {
       rows.add(List.of(i + 1, 20, at, total));
     }
     servers.values(ORDERS, rows);
-    var app = shop();
+    var app = rig.shop();
     // The page ahead, without a match, is held; Next from 170 comes round to 10.
     var held = servers.hold("read " + ORDERS + " 200-400");
     c.run(app, table("orders") + """
@@ -516,7 +420,7 @@ class TableTabTest {
         type "13.49"
         frame
         """);
-    var tab = tab(app);
+    var tab = rig.tab(app);
     tab.selection.select(170, 3);
     // A slow cell makes Next go on in a later frame, in which the page arrives.
     var page = tab.pages.get(0L).rows();
@@ -549,7 +453,7 @@ class TableTabTest {
 
   @Test
   void twoTablesOfOneNameSayWhereTheyLive() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(
         app,
         table("orders") + SETTLE + open("sales") + SETTLE
@@ -594,7 +498,7 @@ class TableTabTest {
                 null,
                 new Binary(new byte[] {(byte) 0xde, (byte) 0xad}, 2),
                 null)));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, "size 2600 760\nframe\n" + table("kinds") + SETTLE);
     String kinds = app.tree().dump();
     assertRow(
@@ -644,7 +548,7 @@ class TableTabTest {
   @Test
   void aMillionRowsAreReadAPageAtATimeWhereTheGridIs() throws Exception {
     servers.rows(BIG, 1_000_000, OptionalLong.of(1_000_000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE + "snap first\n");
     String first = c.tree("first");
     assertTrue(cell(first, 0, 1).contains("\"name 1\""), first);
@@ -665,9 +569,9 @@ class TableTabTest {
       c.run(app, scroll(row) + SETTLE);
     }
     assertTrue(
-        tab(app).pages.numbers().size() <= TablePages.KEPT,
-        tab(app).pages.numbers().toString());
-    assertTrue(tab(app).pages.numbers().contains(0L));
+        rig.tab(app).pages.numbers().size() <= TablePages.KEPT,
+        rig.tab(app).pages.numbers().toString());
+    assertTrue(rig.tab(app).pages.numbers().contains(0L));
     assertFalse(servers.overlapped);
   }
 
@@ -675,7 +579,7 @@ class TableTabTest {
   void aTableWithoutAKeyReadsNoPagesAhead() throws Exception {
     var logs = PG + "/shop.public.logs";
     servers.rows(logs, 1000, OptionalLong.of(1000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("logs") + SETTLE + scroll(500) + SETTLE);
     var reads = servers.calls.stream().filter(x -> x.startsWith("read " + logs)).toList();
     assertEquals(List.of("read " + logs + " 0-200", "read " + logs + " 400-600"), reads);
@@ -684,7 +588,7 @@ class TableTabTest {
   @Test
   void aPageScrolledPastIsCancelledAndTheNewestWins() throws Exception {
     servers.rows(BIG, 1_000_000, OptionalLong.of(1_000_000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE);
     var middle = "read " + BIG + " 500000-500200";
     servers.hold(middle);
@@ -697,13 +601,13 @@ class TableTabTest {
     assertTrue(cell(c.tree("end"), 800_000, 0).contains("\"800001\""), c.tree("end"));
     assertFalse(servers.calls.contains("read " + BIG + " 500200-500400"), servers.calls.toString());
     assertFalse(servers.calls.contains("read " + BIG + " 499600-499800"), servers.calls.toString());
-    assertFalse(tab(app).pages.numbers().contains(2500L));
+    assertFalse(rig.tab(app).pages.numbers().contains(2500L));
   }
 
   @Test
   void anEstimateTooHighIsCorrectedByTheFirstPage() throws Exception {
     servers.rows(ORDERS, 5, OptionalLong.of(1000)); // as PostgreSQL guesses a new table
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE + "snap orders\n");
     String orders = c.tree("orders");
     assertTrue(status(orders).contains("\"5 rows\""), orders);
@@ -713,7 +617,7 @@ class TableTabTest {
   @Test
   void anEstimateTooLowIsCorrectedByTheCount() throws Exception {
     servers.rows(ORDERS, 1000, OptionalLong.of(10));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE + "snap counted\n");
     // The first page held more than estimated, and a small estimate is counted at once.
     var calls = servers.calls;
@@ -727,7 +631,7 @@ class TableTabTest {
   void withoutAnEstimateThePagesTell() throws Exception {
     servers.rows(ORDERS, 50, OptionalLong.empty()); // as a view on MySQL
     servers.rows(BIG, 1000, OptionalLong.empty());
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE + "snap orders\n" + table("big") + SETTLE + "snap big\n");
     assertTrue(status(c.tree("orders")).contains("\"50 rows\""), c.tree("orders"));
     // Each full page at the end says that there are more, which the grid then asks for.
@@ -738,7 +642,7 @@ class TableTabTest {
   @Test
   void refreshReadsAnewAndKeepsThePlace() throws Exception {
     servers.rows(BIG, 1000, OptionalLong.of(1000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE + scroll(500) + SETTLE);
     servers.rows(BIG, 900, OptionalLong.of(900));
     int before = servers.calls.size();
@@ -757,10 +661,10 @@ class TableTabTest {
   @Test
   void theColumnsFitTheirRowsOnceAndAgainWhenARefreshChangesThem() throws Exception {
     servers.rows(ORDERS, 1000, OptionalLong.of(1000));
-    var app = shop();
+    var app = rig.shop();
     var held = servers.hold("read " + ORDERS + " 0-200");
     c.run(app, open("orders") + SETTLE + table("orders") + "frame\n");
-    var tab = tab(app);
+    var tab = rig.tab(app);
     float[] guessed = tab.widths.clone();
     assertTrue(tab.fit.isPending());
     held.countDown();
@@ -787,15 +691,9 @@ class TableTabTest {
     assertEquals(kept[0], tab.widths[0], Arrays.toString(tab.widths));
   }
 
-  /** Chooses an item of the context menu of the header cell of the grid's column shown at. */
-  static String header(int shown, String... path) {
-    return "press #column-" + shown + " right\nframe\nadvance 1\nframe\n"
-        + CatalogTreeTest.menuPath(path);
-  }
-
   @Test
   void filtersCanFoldWhenEmptyAndStayAvailableForDraftsAndHeaderSorts() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE + """
         press role=button label="Hide filters"
         frame
@@ -832,10 +730,10 @@ class TableTabTest {
   @Test
   void tableLayoutSurvivesRestartAndResetRestoresTheAutomaticFit() throws Exception {
     servers.rows(ORDERS, 1000, OptionalLong.of(1000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE);
     assertTrue(app.state().keeping.uiState().grids().isEmpty(), "auto fit alone saves nothing");
-    float fitted = tab(app).widths[0];
+    float fitted = rig.tab(app).widths[0];
     c.run(
         app,
         """
@@ -857,14 +755,14 @@ class TableTabTest {
         """ + header(1, "Column layout", "Hide column")
             + header(0, "Column layout", "Freeze up to here") + "advance 3\nframe\n"
             + SETTLE);
-    var widths = tab(app).widths.clone();
+    var widths = rig.tab(app).widths.clone();
     assertTrue(widths[0] != fitted);
-    assertEquals(List.of(0, 3, 2), tab(app).layout.key());
+    assertEquals(List.of(0, 3, 2), rig.tab(app).layout.key());
     assertEquals(1, app.state().keeping.uiState().grids().size());
 
-    var again = shop();
+    var again = rig.shop();
     c.run(again, table("orders") + SETTLE + "size 1680 900\nframe\nsnap kept\n");
-    var tab = tab(again);
+    var tab = rig.tab(again);
     assertEquals(List.of(0, 3, 2), tab.layout.key());
     assertEquals(1, tab.layout.frozen());
     assertTrue(Arrays.equals(widths, tab.widths), Arrays.toString(tab.widths));
@@ -878,13 +776,13 @@ class TableTabTest {
   @Test
   void hiddenAndFrozenColumnsStayAcrossPagesAndGoWhenTheColumnsChange() throws Exception {
     servers.rows(ORDERS, 1000, OptionalLong.of(1000));
-    var app = shop();
+    var app = rig.shop();
     // Fit while wide, then narrow the tab so the remaining columns scroll sideways.
     c.run(
         app,
         table("orders") + SETTLE + header(1, "Column layout", "Hide column")
             + header(0, "Column layout", "Freeze up to here") + "size 640 760\nframe\n" + SETTLE);
-    var tab = tab(app);
+    var tab = rig.tab(app);
     assertTrue(tab.layout.isHidden(1), "customer_id");
     assertEquals(1, tab.layout.frozen());
     c.run(app, page("Last page") + SETTLE + "frame\nsnap last\n");
@@ -931,7 +829,7 @@ class TableTabTest {
   @Test
   void columnsChangedUnderneathAreReadAnew() throws Exception {
     servers.rows(ORDERS, 1000, OptionalLong.of(1000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE);
     // Another type: a page no longer fits the grid's columns.
     servers.serve(
@@ -959,7 +857,7 @@ class TableTabTest {
   @Test
   void aTableDroppedSaysSoAndCanBeTriedAgain() throws Exception {
     servers.rows(ORDERS, 1000, OptionalLong.of(1000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE);
     var without = OUTLINE.substring(0, OUTLINE.indexOf("    orders"))
         + OUTLINE.substring(OUTLINE.indexOf("    kinds"));
@@ -975,7 +873,7 @@ class TableTabTest {
 
   @Test
   void eachFailureShowsInTheTabWithTryAgain() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     var key = "read " + ORDERS + " 0-200";
     String[][] cases = {
       {"ACCESS_DENIED", "Access denied", "The server does not let this user read orders."},
@@ -1004,7 +902,7 @@ class TableTabTest {
   @Test
   void aLostConnectionMarksTheTreeAndTheTabOffersToConnect() throws Exception {
     servers.rows(ORDERS, 1000, OptionalLong.of(1000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE);
     var key = "read " + ORDERS + " 600-800";
     servers.fail(key, FakeServers.queryFailure(QueryException.Failure.CONNECTION_LOST));
@@ -1024,7 +922,7 @@ class TableTabTest {
 
   @Test
   void aDiscardedConnectionIsTreatedAsLost() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE);
     servers.fail(
         "read " + ORDERS + " 0-200", FakeServers.queryFailure(QueryException.Failure.ABORTED));
@@ -1042,7 +940,7 @@ class TableTabTest {
 
   @Test
   void disconnectingLeavesTheTabWithWhatItHad() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE + menu("shop-prod", "Disconnect") + "snap off\n");
     String off = c.tree("off");
     assertEquals("orders", tabs(off));
@@ -1054,7 +952,7 @@ class TableTabTest {
 
   @Test
   void deletingAConnectionClosesItsTabsAfterAsking() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(
         app,
         table("orders") + SETTLE + menu("shop-prod", "Delete…")
@@ -1070,7 +968,7 @@ class TableTabTest {
   @Test
   void closingATabCancelsItsRead() throws Exception {
     servers.rows(BIG, 1000, OptionalLong.of(1000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE);
     var key = "read " + BIG + " 600-800";
     servers.hold(key);
@@ -1083,13 +981,13 @@ class TableTabTest {
 
   @Test
   void aResultAfterItsTabClosedIsIgnored() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     servers.dead = true; // the read answers once the gate opens, cancelled or not
     var key = "read " + ORDERS + " 0-200";
     var gate = servers.hold(key);
     c.run(app, table("orders"));
     eventually(() -> servers.calls.contains(key));
-    var tab = tab(app);
+    var tab = rig.tab(app);
     c.run(app, "press #close-0\nframe\n");
     gate.countDown();
     eventually(() -> servers.done.contains(key));
@@ -1102,7 +1000,7 @@ class TableTabTest {
   @Test
   void aTabTornOffKeepsItsRowsAndPlaceAndGetsWhatWasOnItsWay() throws Exception {
     servers.rows(BIG, 1000, OptionalLong.of(1000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE + table("big") + SETTLE + scroll(500) + SETTLE);
     var key = "read " + BIG + " 800-1000";
     servers.hold(key);
@@ -1150,7 +1048,7 @@ class TableTabTest {
   @Test
   void readsOfOneConnectionNeverOverlapAndWhatIsInViewGoesFirst() throws Exception {
     servers.rows(BIG, 10_000, OptionalLong.of(10_000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE);
     var key = "read " + BIG + " 5000-5200";
     var gate = servers.hold(key);
@@ -1171,7 +1069,7 @@ class TableTabTest {
   /** A failure on its way when the connection ended is not checked against the next one's. */
   @Test
   void aFailureFromAConnectionThatEndedKeepsItsPasswordOut() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE);
     var key = "read " + ORDERS + " 0-200";
     servers.dead = true; // the read answers once the gate opens, interrupted or not
@@ -1179,8 +1077,7 @@ class TableTabTest {
     servers.fail(
         key,
         QueryException.of(
-            QueryException.Failure.ACCESS_DENIED,
-            "the server repeats " + ConnectionsTest.PASSWORD));
+            QueryException.Failure.ACCESS_DENIED, "the server repeats " + FakeSecrets.PASSWORD));
     app.state().rememberPassword(SHOP.id(), "another".toCharArray());
     c.run(app, "advance 1\nframe\npress role=button label=\"Refresh\" in #table-actions\nframe\n");
     eventually(() -> servers.calls.stream().filter(key::equals).count() == 2);
@@ -1202,29 +1099,28 @@ class TableTabTest {
     servers.heal(key);
     opening.countDown();
     c.run(app, SETTLE + "snap after\n");
-    assertEquals(null, tab(app).failure);
+    assertEquals(null, rig.tab(app).failure);
     c.noPassword();
   }
 
   @Test
   void aFailureThatRepeatsThePasswordIsWithheld() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     servers.fail(
         "read " + ORDERS + " 0-200",
         QueryException.of(
-            QueryException.Failure.ACCESS_DENIED,
-            "the server repeats " + ConnectionsTest.PASSWORD));
+            QueryException.Failure.ACCESS_DENIED, "the server repeats " + FakeSecrets.PASSWORD));
     c.run(app, table("orders") + SETTLE + "snap denied\n");
     assertEquals(
         new TableTab.Failure(
             TableTab.Problem.DENIED, dev.hoori.db.core.connect.ConnectionException.WITHHELD),
-        tab(app).failure);
+        rig.tab(app).failure);
     c.noPassword();
   }
 
   @Test
   void anEditThatReachesAnotherServerClosesTheTabsAfterSayingSo() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     var s = app.state();
     c.run(app, table("orders") + SETTLE + menu("shop-prod", "Profile", "Edit…") + "snap asked\n");
     assertTrue(
@@ -1244,7 +1140,7 @@ class TableTabTest {
   @Test
   void aConnectionGivenUpByAnyCallIsLostAlsoForTheCallsBehindIt() throws Exception {
     servers.rows(BIG, 1_000_000, OptionalLong.of(1_000_000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE);
     var key = "read " + BIG + " 500000-500200";
     servers.hold(key);
@@ -1266,7 +1162,7 @@ class TableTabTest {
   void aHeldCountDoesNotHoldTheTreeOfTheSameDatabase() throws Exception {
     // An estimate far too high: the empty pages where the grid scrolls to are counted.
     servers.rows(BIG, 1000, OptionalLong.of(1_000_000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE);
     assertEquals(
         1,
@@ -1313,9 +1209,9 @@ class TableTabTest {
   @Test
   void aTabClosedBeforeTheGridToldItsRowsReadsNothingMore() throws Exception {
     servers.rows(BIG, 1000, OptionalLong.of(1000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE);
-    var tab = tab(app);
+    var tab = rig.tab(app);
     int before = servers.calls.size();
     // The grid tells the rows it built in the next frame, the one that closes the tab.
     c.run(app, "scroll #rows row 600\nframe\npress #close-0\nframe\n" + SETTLE);
@@ -1334,7 +1230,7 @@ class TableTabTest {
   @Test
   void aRefreshCountsAgainATableThatGrew() throws Exception {
     servers.rows(ORDERS, 50, OptionalLong.of(50));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE);
     servers.rows(ORDERS, 250, OptionalLong.of(50));
     c.run(
@@ -1351,7 +1247,7 @@ class TableTabTest {
   @Test
   void refreshBeyondTheNewEndFindsTheEnd() throws Exception {
     servers.rows(BIG, 1000, OptionalLong.empty());
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE);
     for (long row : new long[] {199, 399, 500}) {
       c.run(app, scroll(row) + SETTLE);
@@ -1372,7 +1268,7 @@ class TableTabTest {
   @Test
   void anEstimateFarTooHighIsCorrectedInABoundedNumberOfReads() throws Exception {
     servers.rows(BIG, 1000, OptionalLong.of(1_000_000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE);
     int before = servers.calls.size();
     c.run(app, scroll(500_000) + SETTLE + SETTLE + "snap jumped\n");
@@ -1389,7 +1285,7 @@ class TableTabTest {
   @Test
   void aTabClosedWhileItOpensNeverStartsItsCount() throws Exception {
     servers.rows(ORDERS, 1000, OptionalLong.of(1000));
-    var app = shop();
+    var app = rig.shop();
     var key = "read " + ORDERS + " 0-200";
     var held = servers.hold(key);
     c.run(app, open("orders") + SETTLE + table("orders") + "frame\n");
@@ -1404,7 +1300,7 @@ class TableTabTest {
   @Test
   void aTabClosedWhileReadingNeverStartsItsPagesAhead() throws Exception {
     servers.rows(BIG, 1_000_000, OptionalLong.of(1_000_000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE);
     var key = "read " + BIG + " 500000-500200";
     var held = servers.hold(key);
@@ -1425,7 +1321,7 @@ class TableTabTest {
   void theRowThatAsksForMoreIsNotCounted() throws Exception {
     var logs = PG + "/shop.public.logs";
     servers.rows(logs, 200, OptionalLong.empty());
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("logs") + SETTLE + "snap read\n");
     assertTrue(status(c.tree("read")).contains("\"At least 200 rows\""), c.tree("read"));
     assertTrue(line(c.tree("read"), "#rows ").contains("/201"), c.tree("read"));
@@ -1454,7 +1350,7 @@ class TableTabTest {
   @Test
   void thePagingButtonsScrollByTheRowsInViewAndKeepTheSelection() throws Exception {
     servers.rows(BIG, 10_000, OptionalLong.of(10_000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, PAGING_TABLE + SETTLE + "press #cell-2-1\nadvance 1\nframe\nsnap top\n");
     String top = c.tree("top");
     assertTrue(inView(top).contains("\"Rows 1–21\""), top);
@@ -1481,7 +1377,7 @@ class TableTabTest {
         servers.calls.stream().skip(before).toList());
     c.run(app, page("First page") + SETTLE + "snap first\n");
     assertTrue(inView(c.tree("first")).contains("\"Rows 1–21\""), c.tree("first"));
-    var selection = tab(app).selection;
+    var selection = rig.tab(app).selection;
     assertEquals(List.of(2, 1), List.of(selection.row(), selection.column()));
     assertFalse(servers.overlapped);
   }
@@ -1491,7 +1387,7 @@ class TableTabTest {
   @ValueSource(ints = {10_000, 25})
   void theRowsInViewFollowEachStepOfTheWheel(int count) throws Exception {
     servers.rows(BIG, count, OptionalLong.of(count));
-    var app = shop();
+    var app = rig.shop();
     // The grid tells the rows in view in the frame after it moved them.
     c.run(app, PAGING_TABLE + SETTLE + "wheel #rows 0 24\nframe\nframe\nsnap one\n");
     String one = c.tree("one");
@@ -1508,7 +1404,7 @@ class TableTabTest {
   @Test
   void theLastRowsOfATableOfAPageShowAsTheWheelGetsThere() throws Exception {
     servers.rows(BIG, 25, OptionalLong.of(25));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, PAGING_TABLE + SETTLE + "wheel #rows 0 96\nframe\nframe\nsnap end\n");
     String end = c.tree("end");
     assertTrue(inView(end).contains("\"Rows 5–25\""), end);
@@ -1521,7 +1417,7 @@ class TableTabTest {
   @ValueSource(strings = {"press role=button label=\"Last page\"\n", "key End control\n"})
   void theLastPageOfAnEstimateTooHighIsTheLastRow(String last) throws Exception {
     servers.rows(BIG, 1000, OptionalLong.of(1_000_000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE + "press #cell-0-0\nadvance 1\nframe\n");
     int before = servers.calls.size();
     c.run(app, last + "frame\nframe\n" + SETTLE + SETTLE + "snap end\n");
@@ -1540,7 +1436,7 @@ class TableTabTest {
   void eachTabPagesItsOwnGrid() throws Exception {
     servers.rows(BIG, 10_000, OptionalLong.of(10_000));
     servers.rows(KINDS, 1000, OptionalLong.of(1000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, PAGING_TABLE + SETTLE + "advance 1\nframe\n" + page("Next page") + SETTLE);
     c.run(app, table("kinds") + SETTLE + "advance 1\nframe\nframe\nsnap kinds\n");
     String kinds = c.tree("kinds");
@@ -1558,7 +1454,7 @@ class TableTabTest {
   void theRowThatAsksForMoreIsNotInView() throws Exception {
     var logs = PG + "/shop.public.logs";
     servers.rows(logs, 200, OptionalLong.empty());
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("logs") + SETTLE + "advance 1\nframe\n");
     var held = servers.hold("read " + logs + " 200-400");
     // Control+End scrolls to the row that asks; Last page would count first.
@@ -1576,7 +1472,7 @@ class TableTabTest {
   void aFailedCountShowsInStatusAndKeepsPaging() throws Exception {
     servers.rows(BIG, 1000, OptionalLong.empty());
     servers.fail("count " + BIG, FakeServers.queryFailure(QueryException.Failure.OTHER));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE);
     assertFalse(servers.calls.contains("read " + BIG + " 400-600"), servers.calls.toString());
 
@@ -1585,7 +1481,7 @@ class TableTabTest {
     assertTrue(status(failed).contains("\"Count failed · at least 400 rows\""), failed);
     assertFalse(failed.contains("role=note"), failed);
     assertTrue(cell(failed, 0, 0).contains("\"1\""), failed);
-    assertNull(tab(app).failure);
+    assertNull(rig.tab(app).failure);
 
     // Scrolling past the pages already read still reads further pages.
     c.run(app, scroll(399) + SETTLE + "snap scrolled\n");
@@ -1597,8 +1493,7 @@ class TableTabTest {
     c.run(app, "move #rows-status\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
     String tip = c.tree("tip");
     assertFalse(scrolled.contains("the server's words for OTHER"), scrolled);
-    assertTrue(
-        ConnectionsTest.line(tip, "role=tooltip").contains("the server's words for OTHER"), tip);
+    assertTrue(TreeText.line(tip, "role=tooltip").contains("the server's words for OTHER"), tip);
 
     // A later count that succeeds clears the failure note.
     servers.heal("count " + BIG);
@@ -1616,14 +1511,14 @@ class TableTabTest {
   @Test
   void aRefusedCountConnectionKeepsPagingAfterTheLastPage() throws Exception {
     servers.rows(BIG, 1000, OptionalLong.of(1_000_000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE + "press #cell-0-0\nadvance 1\nframe\n");
     // The tab's own connection is open: only the count's is refused.
     var refused = FakeServers.notConnected(ConnectionException.Failure.OTHER);
     servers.fail("open " + PG + "/shop", refused);
     c.run(app, page("Last page") + SETTLE + SETTLE + "advance 1\nframe\nsnap refused\n");
     String tree = c.tree("refused");
-    assertNull(tab(app).failure, tree);
+    assertNull(rig.tab(app).failure, tree);
     assertFalse(tree.contains("role=note"), tree);
     // The rows read are all that is known: the row that asks for more, at the end, reads on.
     assertTrue(status(tree).contains("\"Count failed · at least 800 rows\""), tree);
@@ -1641,7 +1536,7 @@ class TableTabTest {
   @Test
   void aRefusedCountConnectionAfterTheTableShrankSaysSo() throws Exception {
     servers.rows(BIG, 10_000, OptionalLong.of(10_000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE + "press #cell-0-0\nadvance 1\nframe\nsnap counted\n");
     assertTrue(status(c.tree("counted")).contains("\"10,000 rows\""), c.tree("counted"));
     servers.rows(BIG, 5_000, OptionalLong.of(5_000));
@@ -1649,7 +1544,7 @@ class TableTabTest {
         "open " + PG + "/shop", FakeServers.notConnected(ConnectionException.Failure.OTHER));
     c.run(app, page("Last page") + SETTLE + SETTLE + "advance 1\nframe\nsnap shrank\n");
     String tree = c.tree("shrank");
-    assertNull(tab(app).failure, tree);
+    assertNull(rig.tab(app).failure, tree);
     assertTrue(status(tree).contains("\"Count failed · at least "), tree);
   }
 
@@ -1658,7 +1553,7 @@ class TableTabTest {
   void aNarrowFooterKeepsRoomForTheCount() throws Exception {
     servers.rows(BIG, 1000, OptionalLong.empty());
     servers.fail("count " + BIG, FakeServers.queryFailure(QueryException.Failure.OTHER));
-    String tree = narrow(shop(), page("Last page") + SETTLE);
+    String tree = rig.narrow(rig.shop(), page("Last page") + SETTLE);
     assertTrue(status(tree).contains("\"Count failed · at least 400 rows\""), tree);
     assertTrue(widthOf(tree, "#rows-status ") >= 190, tree);
     assertTrue(widthOf(tree, "#rows-status ") > widthOf(tree, "#read-status "), tree);
@@ -1668,7 +1563,7 @@ class TableTabTest {
   @Test
   void aNarrowFooterCutsALongStatus() throws Exception {
     servers.rows(BIG, 1_000_000, OptionalLong.of(1_000_000));
-    String tree = narrow(shop(), "");
+    String tree = rig.narrow(rig.shop(), "");
     assertTrue(status(tree).contains("About 1,000,000 rows, as the server estimates"), tree);
     assertTrue(widthOf(tree, "#rows-status ") >= 190, tree);
     assertTrue(end(tree, "#value-toggle ") <= end(tree, "#grid "), tree);
@@ -1679,8 +1574,8 @@ class TableTabTest {
   void aNarrowFooterKeepsThePagingWhileReading() throws Exception {
     servers.rows(BIG, 1_000_000, OptionalLong.of(1_000_000));
     var held = servers.hold("read " + BIG + " 400-600");
-    var app = shop();
-    String tree = narrow(app, scroll(450));
+    var app = rig.shop();
+    String tree = rig.narrow(app, scroll(450));
     assertTrue(line(tree, "#read-status ").contains("\"Reading rows…\""), tree);
     assertTrue(widthOf(tree, "#rows-status ") >= 190, tree);
     assertTrue(end(tree, "#value-toggle ") <= end(tree, "#grid "), tree);
@@ -1688,31 +1583,11 @@ class TableTabTest {
     c.run(app, SETTLE);
   }
 
-  /** Opens big beside a 400 px sidebar in an 850 px window, runs the script and snaps it. */
-  String narrow(App<State> app, String script) throws Exception {
-    app.state().sidebar = Split.Position.first(400);
-    c.run(
-        app,
-        "size 891 760\nframe\n"
-            + table("big")
-            + SETTLE
-            + script
-            + "advance 1\nframe\nsnap narrow-footer\n");
-    return c.tree("narrow-footer");
-  }
-
-  /** Where the first element that matches ends at the right. */
-  static float end(String tree, String match) {
-    var box = BOX.matcher(line(tree, match));
-    assertTrue(box.find(), tree);
-    return Float.parseFloat(box.group(1)) + Float.parseFloat(box.group(2));
-  }
-
   /** A count that fails after the pages found the end leaves the exact rows without a warning. */
   @Test
   void aCountThatFailsAfterThePagesEndedIsNotShown() throws Exception {
     servers.rows(BIG, 1000, OptionalLong.empty());
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE);
     var key = "count " + BIG;
     var held = servers.hold(key);
@@ -1736,7 +1611,7 @@ class TableTabTest {
   @Test
   void aPageAskedForAheadGoesFirstOnceItIsInView() throws Exception {
     servers.rows(BIG, 10_000, OptionalLong.of(10_000));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("big") + SETTLE);
     var key = "read " + BIG + " 5000-5200";
     var gate = servers.hold(key);
@@ -1756,7 +1631,7 @@ class TableTabTest {
 
   @Test
   void aTableReplacedByAViewOfItsNameKeepsItsTab() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE);
     servers.serve(
         PG,
@@ -1767,14 +1642,14 @@ class TableTabTest {
     String view = c.tree("view");
     assertEquals("orders", tabs(view));
     assertTrue(line(view, "role=tab label=\"orders\"").contains("selected"), view);
-    assertEquals(dev.hoori.db.core.catalog.Table.Kind.VIEW, tab(app).table.kind());
+    assertEquals(dev.hoori.db.core.catalog.Table.Kind.VIEW, rig.tab(app).table.kind());
     assertTrue(view.substring(view.indexOf("#tab-0")).contains("label=\"view\""), view);
   }
 
   @Test
   void aRefusedCopySaysSoInTheWindowThatAskedForIt() throws Exception {
     servers.rows(BIG, 1_000_000, OptionalLong.of(1_000_000));
-    var app = shop();
+    var app = rig.shop();
     c.run(
         app,
         table("big") + SETTLE + "press #tab-0 right\nframe\nadvance 1\nframe\n"
@@ -1788,9 +1663,9 @@ class TableTabTest {
 
   @Test
   void rowsBeyondTheGridsLimitAreSaidToBeLeftOut() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE);
-    var tab = tab(app);
+    var tab = rig.tab(app);
     tab.counted = TableTab.Counted.EXACT;
     tab.rows = Integer.MAX_VALUE;
     assertEquals("2,147,483,647 rows", tab.rowsText());
@@ -1886,7 +1761,7 @@ class TableTabTest {
 
   @Test
   void aMomentsCellTellsInItsTooltipHowTheServerGaveIt() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     servers.rows(ORDERS, 10, OptionalLong.of(10));
     c.run(
         app,
@@ -1895,14 +1770,14 @@ class TableTabTest {
     String moment = c.tree("moment");
     assertTrue(cell(moment, 1, 2).contains("\"2026-01-01 10:01:00+01\""), moment);
     assertTrue(
-        ConnectionsTest.line(moment, "role=tooltip")
+        TreeText.line(moment, "role=tooltip")
             .contains("As the server gave it: 2026-01-01 09:01:00+00"),
         moment);
   }
 
   @Test
   void aMomentIsCopiedAsItShows() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     servers.rows(ORDERS, 10, OptionalLong.of(10));
     c.run(app, table("orders") + SETTLE + "press #cell-1-2\nframe\nkey C control\nframe\n");
     assertEquals("2026-01-01 10:01:00+01", app.clipboard().read());
@@ -1910,7 +1785,7 @@ class TableTabTest {
 
   @Test
   void timeZoneSettingUpdatesMomentsInTheGridAndCopies() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     servers.rows(ORDERS, 10, OptionalLong.of(10));
     c.run(app, table("orders") + SETTLE);
     app.post(() -> app.state().choose(app.state().settings.withTimeZone(ZoneId.of("UTC"))));
@@ -1921,7 +1796,7 @@ class TableTabTest {
 
   @Test
   void copyNullSettingControlsHowNullCellsAreCopied() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     servers.rows(ORDERS, 10, OptionalLong.of(10));
     c.run(app, table("orders") + SETTLE + "press #cell-6-3\nframe\nkey C control\nframe\n");
     assertEquals("\"\"", app.clipboard().read(), "default copies NULL as empty");
@@ -1938,7 +1813,7 @@ class TableTabTest {
 
   @Test
   void openInConsoleOpensAConsoleWithQualifiedSelectOnTheTablesDatabase() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(
         app,
         open("analytics")
@@ -1971,7 +1846,7 @@ class TableTabTest {
             + "press role=menuitem label=\"Move to new window\"\nframe\nadvance 1\nframe\n"
             + "window \"events\"\n"
             + "press role=button label=\"Open in console\"\nframe\nadvance 1\nframe\n");
-    var tornGroup = app.state().tabs.groupOf(tab(app));
+    var tornGroup = app.state().tabs.groupOf(rig.tab(app));
     var tornConsole = assertInstanceOf(ConsoleTab.class, tornGroup.activeTab());
     assertEquals("analytics", tornConsole.database);
     assertEquals(expected, tornConsole.text);
@@ -1980,7 +1855,7 @@ class TableTabTest {
 
   @Test
   void openInConsoleReusesAnOpenConsoleOfTheTablesDatabase() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     // An empty open console on shop takes the SELECT with no leading blank line.
     c.run(
         app,
@@ -2095,7 +1970,7 @@ class TableTabTest {
 
   @Test
   void openInConsoleDoesNotReuseAConsoleOnAnotherDatabase() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(
         app,
         table("orders")
@@ -2124,7 +1999,7 @@ class TableTabTest {
 
   @Test
   void openInConsoleAlwaysOpensANewConsoleWhenConfigured() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     app.post(() ->
         app.state().choose(app.state().settings.withOpenInConsole(Settings.OpenInConsole.NEW)));
     c.run(
@@ -2190,7 +2065,7 @@ class TableTabTest {
 
   @Test
   void whereKeepsItsUndoAcrossATabSwitchAndATearOff() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE);
     // Two steps of its history, then another tab and back.
     c.run(app, """
@@ -2298,9 +2173,9 @@ class TableTabTest {
                 20,
                 OffsetDateTime.of(2026, 1, 1, 9, 1, 0, 0, ZoneOffset.UTC),
                 new BigDecimal("80.00"))));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE + "press #cell-2-0\nframe\n");
-    assertEquals(2, tab(app).selection.row());
+    assertEquals(2, rig.tab(app).selection.row());
     int before = servers.calls.size();
     c.run(
         app,
@@ -2315,7 +2190,7 @@ class TableTabTest {
     assertTrue(cell(filtered, 0, 3).contains("\"120.00\""), filtered);
     assertTrue(cell(filtered, 1, 0).contains("\"2\""), filtered);
     assertTrue(cell(filtered, 1, 3).contains("\"80.00\""), filtered);
-    assertEquals(-1, tab(app).selection.row(), "applying a filter clears the selection");
+    assertEquals(-1, rig.tab(app).selection.row(), "applying a filter clears the selection");
     var sent = servers.calls.stream().skip(before).toList();
     assertFalse(sent.contains("columns " + ORDERS), "reuses known columns: " + sent);
     assertTrue(
@@ -2347,7 +2222,7 @@ class TableTabTest {
 
   @Test
   void aRefusedClauseShowsItsReasonAndSendsNothing() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE);
     int before = servers.calls.size();
     c.run(
@@ -2360,7 +2235,7 @@ class TableTabTest {
     assertTrue(line(refused, "role=note").contains("label=\"Clause refused\""), refused);
     assertTrue(refused.contains("The WHERE clause holds more than one statement"), refused);
     assertTrue(cell(refused, 0, 0).contains("\"1\""), "the rows read stay: " + refused);
-    assertNull(tab(app).failure, "a refused draft is not a failure of the reads");
+    assertNull(rig.tab(app).failure, "a refused draft is not a failure of the reads");
     assertEquals(
         List.of(),
         servers.calls.stream().skip(before).toList(),
@@ -2396,7 +2271,7 @@ class TableTabTest {
 
   @Test
   void completionInTheFilterFieldsOffersTheTablesColumnsAndKeywords() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(
         app,
         table("orders")
@@ -2428,7 +2303,7 @@ class TableTabTest {
 
   @Test
   void openInConsoleCarriesAppliedWhereAndOrderByClauses() throws Exception {
-    var app = shop();
+    var app = rig.shop();
     c.run(
         app,
         table("orders")
@@ -2502,7 +2377,7 @@ class TableTabTest {
     servers.documents(path + " FILTER " + atLeast, List.of(doc));
     var app = mongoOrders();
     c.run(app, openFilter(2) + "type \"7\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n" + SETTLE);
-    assertEquals(atLeast, tab(app).filter.where());
+    assertEquals(atLeast, rig.tab(app).filter.where());
 
     c.run(
         app,
@@ -2512,7 +2387,7 @@ class TableTabTest {
             + SETTLE
             + "snap kept\n");
     assertTrue(servers.calls.contains("paths " + path), servers.calls.toString());
-    assertEquals(atLeast, tab(app).filter.where());
+    assertEquals(atLeast, rig.tab(app).filter.where());
     assertTrue(c.tree("kept").contains("#filters "), c.tree("kept"));
 
     // A header filter the builder cannot show (Equals exactly) keeps its chip on Apply.
@@ -2529,7 +2404,7 @@ class TableTabTest {
             + "press #conditions-apply\nframe\nadvance 1\nframe\n"
             + SETTLE
             + "snap exact\n");
-    assertEquals(exact, tab(app).filter.where());
+    assertEquals(exact, rig.tab(app).filter.where());
     assertTrue(c.tree("exact").contains("#filters "), c.tree("exact"));
   }
 
@@ -2610,16 +2485,16 @@ class TableTabTest {
   void keyboardNavigationWhileLastPageCountsCancelsTheJump() throws Exception {
     var app = filteredMongoGrid();
     c.run(app, "press #cell-0-0\nadvance 1\nframe\n");
-    assertEquals(0, tab(app).selection.row());
+    assertEquals(0, rig.tab(app).selection.row());
     var countKey =
         "count " + DocumentConsoleTest.MONGO + "/hoori.orders FILTER { total: { $gt: 0 } }";
     var held = servers.hold(countKey);
     c.run(app, page("Last page"));
     eventually(() -> servers.calls.contains(countKey));
     c.run(app, "press #cell-0-0\nframe\n");
-    assertEquals(0, tab(app).selection.row());
+    assertEquals(0, rig.tab(app).selection.row());
     c.run(app, "key ArrowDown\nframe\nframe\n");
-    assertEquals(1, tab(app).selection.row());
+    assertEquals(1, rig.tab(app).selection.row());
     held.countDown();
     c.run(app, SETTLE + "frame\nframe\n" + SETTLE + "snap stayed\n");
     String stayed = c.tree("stayed");
@@ -2636,10 +2511,10 @@ class TableTabTest {
     var held = servers.hold(countKey);
     c.run(app, page("Last page"));
     eventually(() -> servers.calls.contains(countKey));
-    int beforeLast = tab(app).selection.lastRowInView();
+    int beforeLast = rig.tab(app).selection.lastRowInView();
     c.run(app, "press role=button label=\"Statement log\"\nframe\nadvance 1\nframe\nframe\n");
     assertTrue(
-        tab(app).selection.lastRowInView() < beforeLast,
+        rig.tab(app).selection.lastRowInView() < beforeLast,
         "opening the statement log shrinks the rows in view");
     held.countDown();
     c.run(app, SETTLE + "frame\nframe\n" + SETTLE + "snap end\n");
@@ -2653,14 +2528,14 @@ class TableTabTest {
   void scrollingWhileLastPageCountsCancelsTheJump(String gesture) throws Exception {
     var app = filteredMongoGrid();
     c.run(app, "press #cell-0-0\nadvance 1\nframe\n");
-    assertEquals(0, tab(app).selection.row());
+    assertEquals(0, rig.tab(app).selection.row());
     var countKey =
         "count " + DocumentConsoleTest.MONGO + "/hoori.orders FILTER { total: { $gt: 0 } }";
     var held = servers.hold(countKey);
     c.run(app, page("Last page"));
     eventually(() -> servers.calls.contains(countKey));
     c.run(app, gesture + "\nframe\nframe\n");
-    var selection = tab(app).selection;
+    var selection = rig.tab(app).selection;
     int scrolledTo = selection.firstRowInView();
     assertTrue(scrolledTo > 0);
     assertEquals(0, selection.row());
@@ -2677,8 +2552,8 @@ class TableTabTest {
   void controlHomeScrollingSidewaysWhileLastPageCountsCancelsTheJump() throws Exception {
     var app = filteredMongoGrid();
     c.run(app, "size 640 760\nframe\npress #cell-0-0\nadvance 1\nframe\n");
-    assertEquals(0, tab(app).selection.row());
-    assertEquals(0, tab(app).selection.column());
+    assertEquals(0, rig.tab(app).selection.row());
+    assertEquals(0, rig.tab(app).selection.column());
     c.run(app, "wheel #rows 200 0\nframe\nframe\n");
     assertTrue(sideways(app) > 0, "grid scrolled sideways before Last page");
     var countKey =
@@ -2690,8 +2565,8 @@ class TableTabTest {
     assertTrue(sideways(app) > 0, "focusing the grid kept the sideways scroll");
     c.run(app, "key Home control\nframe\nframe\n");
     assertEquals(0.0, sideways(app), "Control+Home scrolled back to the left");
-    assertEquals(0, tab(app).selection.row(), "selection stayed on row 0");
-    assertEquals(0, tab(app).selection.column(), "selection stayed on column 0");
+    assertEquals(0, rig.tab(app).selection.row(), "selection stayed on row 0");
+    assertEquals(0, rig.tab(app).selection.column(), "selection stayed on column 0");
     held.countDown();
     c.run(app, SETTLE + "frame\nframe\n" + SETTLE + "snap stayed\n");
     String stayed = c.tree("stayed");
@@ -2784,7 +2659,7 @@ class TableTabTest {
             + "key Enter\nframe\n"
             + SETTLE
             + "advance 1\nframe\nsnap cleared\n");
-    assertEquals(Rows.Filter.NONE, tab(app).filter);
+    assertEquals(Rows.Filter.NONE, rig.tab(app).filter);
     assertTrue(status(c.tree("cleared")).contains("\"210 documents\""), c.tree("cleared"));
   }
 
@@ -2836,7 +2711,7 @@ class TableTabTest {
     assertTrue(line(badFilter, "role=note").contains("label=\"Filter refused\""), badFilter);
     assertTrue(badFilter.contains("Filter:"), badFilter);
     assertTrue(cell(badFilter, 0, 1).contains("\"Ada\""), badFilter);
-    assertNull(tab(app).failure);
+    assertNull(rig.tab(app).failure);
     assertEquals(before, servers.calls.size(), servers.calls.toString());
 
     // Non-document in Filter and syntax error in Sort are also refused before anything is sent.
@@ -2928,7 +2803,7 @@ class TableTabTest {
     String asc = c.tree("asc");
     assertTrue(line(asc, "#column-2").contains("sort=ascending"), asc);
     assertTrue(line(asc, "#order").contains("\"{ total: 1 }\""), asc);
-    assertEquals("{ total: 1 }", tab(app).filter.order());
+    assertEquals("{ total: 1 }", rig.tab(app).filter.order());
 
     // 2. Second press flips to descending; unapplied Filter draft stays unapplied.
     c.run(
@@ -2940,7 +2815,7 @@ class TableTabTest {
     String desc = c.tree("desc");
     assertTrue(line(desc, "#column-2").contains("sort=descending"), desc);
     assertTrue(line(desc, "#order").contains("\"{ total: -1 }\""), desc);
-    assertEquals("", tab(app).filter.where());
+    assertEquals("", rig.tab(app).filter.where());
 
     // 3. Shift+press adds a secondary field, quoted by Shell.name where needed.
     c.run(
@@ -2950,12 +2825,12 @@ class TableTabTest {
     String two = c.tree("two");
     assertTrue(line(two, "#column-2").contains("sort=descending"), two);
     assertTrue(line(two, "#column-3").contains("sort=ascending"), two);
-    assertEquals("{ total: -1, 'order name': 1 }", tab(app).filter.order());
+    assertEquals("{ total: -1, 'order name': 1 }", rig.tab(app).filter.order());
 
     // 4. Hand-typed Sort clears arrows.
     c.run(app, clause("Sort", "{ _id: -1 }") + "key Enter\nframe\n" + SETTLE + "snap typed\n");
     assertFalse(c.tree("typed").contains("sort="), c.tree("typed"));
-    assertEquals("{ _id: -1 }", tab(app).filter.order());
+    assertEquals("{ _id: -1 }", rig.tab(app).filter.order());
 
     // 5. Fields holding '.' or starting with '$' cannot be sorted from the header.
     int before = servers.calls.size();
@@ -3130,7 +3005,7 @@ class TableTabTest {
             + clause("Filter", "{ createdAt: { $lt: ISODate() }, _id: { $lt: ObjectId() } }")
             + "key Enter\nframe\n"
             + SETTLE);
-    var applied = tab(app).filter.now();
+    var applied = rig.tab(app).filter.now();
     assertReadAt(applied);
 
     // Each read of the same Filter, as after Sort, takes the same now: so does Open in console.
@@ -3140,7 +3015,7 @@ class TableTabTest {
             + "key Enter\nframe\n"
             + SETTLE
             + "press role=button label=\"Open in console\"\nframe\nadvance 1\nframe\n");
-    assertEquals(applied, tab(app).filter.now());
+    assertEquals(applied, rig.tab(app).filter.now());
     assertReadAt(applied);
     var console =
         assertInstanceOf(ConsoleTab.class, app.state().tabs.main().active().activeTab());
@@ -3156,7 +3031,7 @@ class TableTabTest {
         "press role=tab label=\"orders\"\nframe\nadvance 1\nframe\n"
             + "press role=button label=\"Refresh\"\nframe\n"
             + SETTLE);
-    var refreshed = tab(app).filter.now();
+    var refreshed = rig.tab(app).filter.now();
     assertFalse(refreshed.isBefore(applied), refreshed + " " + applied);
     assertReadAt(refreshed);
   }
@@ -3188,7 +3063,7 @@ class TableTabTest {
     servers.values(ORDERS + " ORDER BY \"total\" DESC, \"customer_id\" ASC", List.of(r2, r1, r3));
     servers.values(
         ORDERS + " WHERE total > 20 ORDER BY \"total\" DESC, \"customer_id\" ASC", List.of(r2, r1));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE);
 
     // 1. First press sorts ascending and writes the quoted column into ORDER BY.
@@ -3212,7 +3087,7 @@ class TableTabTest {
     assertTrue(line(desc, "#column-3").contains("sort=descending"), desc);
     assertTrue(line(desc, "#order").contains("\\\"total\\\" DESC"), desc);
     assertTrue(line(desc, "#where").contains("\"total > 999\""), desc);
-    assertEquals("", tab(app).filter.where(), "unapplied WHERE draft must not be applied");
+    assertEquals("", rig.tab(app).filter.where(), "unapplied WHERE draft must not be applied");
 
     // 3. Shift+press adds a secondary sort column.
     c.run(
@@ -3222,29 +3097,29 @@ class TableTabTest {
     String two = c.tree("two");
     assertTrue(line(two, "#column-3").contains("sort=descending"), two);
     assertTrue(line(two, "#column-1").contains("sort=ascending"), two);
-    assertEquals("\"total\" DESC, \"customer_id\" ASC", tab(app).filter.order());
+    assertEquals("\"total\" DESC, \"customer_id\" ASC", rig.tab(app).filter.order());
     assertTrue(cell(two, 0, 0).contains("\"2\""), two);
 
     // 4. Applying a WHERE keeps the header sort arrows when ORDER BY still matches.
     c.run(app, clause("WHERE", "total > 20") + "key Enter\nframe\n" + SETTLE + "snap filtered\n");
     String filtered = c.tree("filtered");
     assertTrue(line(filtered, "#column-1").contains("sort=ascending"), filtered);
-    assertEquals("total > 20", tab(app).filter.where());
+    assertEquals("total > 20", rig.tab(app).filter.where());
 
     // 5. A hand-typed ORDER BY shows no arrows, and a header press replaces it while keeping the
     // applied WHERE.
     c.run(app, clause("ORDER BY", "id DESC") + "key Enter\nframe\n" + SETTLE + "snap typed\n");
     String typed = c.tree("typed");
     assertFalse(typed.contains("sort="), typed);
-    assertEquals("id DESC", tab(app).filter.order());
+    assertEquals("id DESC", rig.tab(app).filter.order());
     c.run(
         app,
         "press role=columnheader label=\"total numeric(12,2)\"\nframe\n" + SETTLE
             + "snap replaced\n");
     String replaced = c.tree("replaced");
     assertTrue(line(replaced, "#column-3").contains("sort=ascending"), replaced);
-    assertEquals("total > 20", tab(app).filter.where());
-    assertEquals("\"total\" ASC", tab(app).filter.order());
+    assertEquals("total > 20", rig.tab(app).filter.where());
+    assertEquals("\"total\" ASC", rig.tab(app).filter.order());
 
     // 6. Cycling a single column past descending clears ORDER BY and the arrow.
     c.run(
@@ -3256,7 +3131,7 @@ class TableTabTest {
             + "snap unsorted\n");
     String unsorted = c.tree("unsorted");
     assertFalse(unsorted.contains("sort="), unsorted);
-    assertEquals("", tab(app).filter.order());
+    assertEquals("", rig.tab(app).filter.order());
 
     // 7. While disconnected, headers keep no interactive sort handler and do nothing.
     c.run(
@@ -3267,14 +3142,14 @@ class TableTabTest {
             + "press role=columnheader label=\"id bigint\"\nframe\n"
             + SETTLE
             + "snap disconnected\n");
-    assertEquals("\"total\" ASC", tab(app).filter.order());
+    assertEquals("\"total\" ASC", rig.tab(app).filter.order());
     assertTrue(line(c.tree("disconnected"), "#column-3").contains("sort=ascending"));
   }
 
   @Test
   void aSecondHeaderPressWhileASortReadsAddsToIt() throws Exception {
     servers.rows(ORDERS, 3, OptionalLong.of(3));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, table("orders") + SETTLE);
     var held = servers.hold("read " + ORDERS + " 0-200 ORDER BY \"total\" ASC");
     c.run(app, """
@@ -3285,7 +3160,7 @@ class TableTabTest {
         """);
     held.countDown();
     c.run(app, SETTLE + "snap both\n");
-    assertEquals("\"total\" ASC, \"customer_id\" ASC", tab(app).filter.order());
+    assertEquals("\"total\" ASC, \"customer_id\" ASC", rig.tab(app).filter.order());
     assertTrue(line(c.tree("both"), "#column-1").contains("sort=ascending"), c.tree("both"));
   }
 
@@ -3305,7 +3180,7 @@ class TableTabTest {
             + "press role=columnheader label=\"name varchar(200)\"\nframe\n"
             + SETTLE
             + "snap maria-sort\n");
-    assertEquals("`name` ASC", tab(app).filter.order());
+    assertEquals("`name` ASC", rig.tab(app).filter.order());
     assertTrue(
         line(c.tree("maria-sort"), "#column-2").contains("sort=ascending"), c.tree("maria-sort"));
   }
@@ -3317,7 +3192,7 @@ class TableTabTest {
         Provider.POSTGRESQL,
         "16.4",
         OUTLINE.replace("      doc: jsonb\n", "      doc: jsonb\n      shape: box\n"));
-    var app = shop();
+    var app = rig.shop();
     c.run(app, "size 2600 760\nframe\n" + table("kinds") + SETTLE);
     int before = servers.calls.size();
     c.run(
@@ -3328,7 +3203,7 @@ class TableTabTest {
             + "snap unsortable\n");
     String unsortable = c.tree("unsortable");
     assertEquals(before, servers.calls.size(), servers.calls.toString());
-    assertEquals("", tab(app).filter.order());
+    assertEquals("", rig.tab(app).filter.order());
     assertFalse(unsortable.contains("sort="), unsortable);
 
     // A console result grid also stays unsortable.
@@ -3362,7 +3237,7 @@ class TableTabTest {
     var both = "(" + none + ") AND \"name\" ILIKE '%a%' ESCAPE '!'";
     servers.values(customers + " WHERE " + none, List.of());
     servers.values(customers + " WHERE " + both, List.of());
-    var app = shop();
+    var app = rig.shop();
     c.run(
         app,
         table("customers")
@@ -3382,13 +3257,13 @@ class TableTabTest {
             + "type \"a\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n"
             + SETTLE
             + "snap filtered\n");
-    assertEquals(both, tab(app).filter.where());
+    assertEquals(both, rig.tab(app).filter.where());
     String filtered = c.tree("filtered");
     assertTrue(filtered.contains("name contains a"), filtered);
     assertTrue(filtered.contains(noRows), filtered);
 
     c.run(app, "press #unfilter\nframe\nadvance 1\nframe\n" + SETTLE + "snap unfiltered\n");
-    assertEquals("", tab(app).filter.where());
+    assertEquals("", rig.tab(app).filter.where());
     String unfiltered = c.tree("unfiltered");
     assertFalse(unfiltered.contains(noRows), unfiltered);
     assertFalse(unfiltered.contains("#filters "), unfiltered);
@@ -3407,7 +3282,7 @@ class TableTabTest {
   }
 
   private void assertFilterRead(App<State> app, String read, String expected) {
-    assertEquals(expected, tab(app).filter.where());
+    assertEquals(expected, rig.tab(app).filter.where());
     assertTrue(servers.calls.contains(read + expected), servers.calls.toString());
   }
 
@@ -3459,7 +3334,7 @@ class TableTabTest {
     servers.values(KINDS + " WHERE " + handWhere, List.of(ada, grace));
     servers.values(KINDS + " WHERE " + joinedWhere, List.of(ada));
 
-    var app = shop();
+    var app = rig.shop();
     c.run(app, "size 2600 760\nframe\n" + table("kinds") + SETTLE);
 
     // BINARY (col 10), JSON (col 11) and OTHER (col 12) columns offer no header filter.
@@ -3488,18 +3363,18 @@ class TableTabTest {
         app,
         "press role=button label=\"Remove name contains ada\"\nframe\nadvance 1\nframe\n" + SETTLE);
     String removedOne = app.tree().dump();
-    assertEquals(idWhere, tab(app).filter.where());
+    assertEquals(idWhere, rig.tab(app).filter.where());
     assertFalse(removedOne.contains("name contains ada"), removedOne);
     assertTrue(removedOne.contains("id 1 – 10"), removedOne);
 
     // Removing the last chip clears WHERE and hides the chip bar.
     c.run(app, "press role=button label=\"Remove id 1 – 10\"\nframe\nadvance 1\nframe\n" + SETTLE);
-    assertEquals("", tab(app).filter.where());
+    assertEquals("", rig.tab(app).filter.where());
     assertFalse(app.tree().dump().contains("#filters "));
 
     // Hand-written WHERE survives setting and clearing header filters.
     c.run(app, clause("WHERE", handWhere) + "key Enter\nframe\n" + SETTLE);
-    assertEquals(handWhere, tab(app).filter.where());
+    assertEquals(handWhere, rig.tab(app).filter.where());
     c.run(
         app,
         openFilter(3)
@@ -3512,7 +3387,7 @@ class TableTabTest {
         app,
         "press role=button label=\"Remove name starts with a\"\nframe\nadvance 1\nframe\n"
             + SETTLE);
-    assertEquals(handWhere, tab(app).filter.where());
+    assertEquals(handWhere, rig.tab(app).filter.where());
     assertFalse(app.tree().dump().contains("#filters "));
 
     // Hand-editing WHERE and pressing Enter drops header filter marks and keeps the text.
@@ -3526,7 +3401,7 @@ class TableTabTest {
     // The draft takes the marks off at once, so no chip can remove what the text still holds.
     assertFalse(app.tree().dump().contains("#filters "));
     c.run(app, "key Enter\nframe\nadvance 1\nframe\n" + SETTLE);
-    assertEquals("id = 2", tab(app).filter.where());
+    assertEquals("id = 2", rig.tab(app).filter.where());
     assertFalse(app.tree().dump().contains("#filters "));
   }
 
@@ -3548,7 +3423,7 @@ class TableTabTest {
             + SETTLE);
     assertEquals(
         "LOWER(CONVERT(`name` USING utf8mb4)) LIKE LOWER(CONVERT('%50!%%' USING utf8mb4)) COLLATE utf8mb4_bin ESCAPE '!'",
-        tab(maria).filter.where());
+        rig.tab(maria).filter.where());
   }
 
   @Test
@@ -3644,7 +3519,7 @@ class TableTabTest {
 
     // Clear all chips.
     c.run(app, "press #clear-filters\nframe\nadvance 1\nframe\n" + SETTLE);
-    assertEquals("", tab(app).filter.where());
+    assertEquals("", rig.tab(app).filter.where());
 
     // Boolean OneOf on `paid` (col 4): uncheck false -> { paid: { $in: [ true ] } }.
     c.run(
@@ -3683,7 +3558,7 @@ class TableTabTest {
             + SETTLE);
     assertTrue(line(app.tree().dump(), "role=note").contains("label=\"Filter refused\""));
     assertEquals(beforeInvalid, servers.calls.size(), servers.calls.toString());
-    assertEquals("", tab(app).filter.where());
+    assertEquals("", rig.tab(app).filter.where());
 
     c.run(
         app,
@@ -3709,7 +3584,7 @@ class TableTabTest {
         app,
         "press role=button label=\"Remove customer contains Ada\"\nframe\nadvance 1\nframe\n"
             + SETTLE);
-    assertEquals(handFilter, tab(app).filter.where());
+    assertEquals(handFilter, rig.tab(app).filter.where());
     assertFalse(app.tree().dump().contains("#filters "));
 
     c.run(
@@ -3720,7 +3595,7 @@ class TableTabTest {
             + clause("Filter", "{ count: 1 }")
             + "key Enter\nframe\nadvance 1\nframe\n"
             + SETTLE);
-    assertEquals("{ count: 1 }", tab(app).filter.where());
+    assertEquals("{ count: 1 }", rig.tab(app).filter.where());
     assertFalse(app.tree().dump().contains("#filters "));
   }
 
@@ -3730,7 +3605,7 @@ class TableTabTest {
     servers.rows(BIG, 1000, OptionalLong.of(1_000_000));
     servers.statement(
         "SELECT nextval('orders_seq')", List.of(FakeServers.made(1, "nextval: bigint")));
-    var app = shop();
+    var app = rig.shop();
     assertFalse(SHOP.readOnly(), "profile itself is writable");
     assertTrue(servers.readOnly(1), "tree lane is opened read-only");
 
@@ -3865,7 +3740,7 @@ class TableTabTest {
     servers.values(KINDS + " WHERE " + handWhere, List.of(ada, grace));
     servers.values(KINDS + " WHERE " + joinedWhere, List.of(ada));
 
-    var app = shop();
+    var app = rig.shop();
     c.run(app, "size 1400 760\nframe\n" + table("kinds") + SETTLE);
 
     // 1. Build OR with nested AND group and Not equal via the Conditions dialog.
@@ -3939,7 +3814,7 @@ class TableTabTest {
     assertTrue(
         c.tree("sql-conditions-dialog").contains("#conditions-dialog role=dialog"),
         c.tree("sql-conditions-dialog"));
-    assertEquals(orWhere, tab(app).filter.where());
+    assertEquals(orWhere, rig.tab(app).filter.where());
     assertTrue(
         servers.calls.contains("read " + KINDS + " 0-200 WHERE " + orWhere),
         servers.calls.toString());
@@ -3956,7 +3831,7 @@ class TableTabTest {
             + SETTLE
             + "press #conditions\nframe\nadvance 1\nframe\nsnap sql-or-beside-header\n"
             + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
-    assertEquals("(" + orWhere + ") AND " + idWhere, tab(app).filter.where());
+    assertEquals("(" + orWhere + ") AND " + idWhere, rig.tab(app).filter.where());
     String beside = c.tree("sql-or-beside-header");
     assertTrue(beside.contains("#from-0 "), beside);
     assertTrue(beside.contains("#clause-1-1 "), beside);
@@ -3966,7 +3841,7 @@ class TableTabTest {
             + SETTLE
             + "press #conditions\nframe\nadvance 1\nframe\nsnap sql-or-kept\n"
             + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
-    assertEquals(orWhere, tab(app).filter.where());
+    assertEquals(orWhere, rig.tab(app).filter.where());
     String orKept = c.tree("sql-or-kept");
     assertTrue(orKept.contains("#clause-1 "), orKept);
     assertFalse(orKept.contains("#clause-1-1 "), orKept);
@@ -4020,7 +3895,7 @@ class TableTabTest {
             frame
             """ + SETTLE + "snap sql-flat-and\n");
     assertTrue(c.tree("sql-reopened").contains("#clause-1 "), c.tree("sql-reopened"));
-    assertEquals(flatWhere, tab(app).filter.where());
+    assertEquals(flatWhere, rig.tab(app).filter.where());
     String flatTree = c.tree("sql-flat-and");
     assertTrue(flatTree.contains("name contains Ada"), flatTree);
     assertTrue(flatTree.contains("id 1 – 10"), flatTree);
@@ -4047,7 +3922,7 @@ class TableTabTest {
     String syncedBack = c.tree("sql-synced-back");
     assertTrue(syncedBack.contains("#from-0 "), syncedBack);
     assertFalse(syncedBack.contains("#field-1 "), syncedBack);
-    assertEquals("", tab(app).filter.where());
+    assertEquals("", rig.tab(app).filter.where());
 
     // 4. Hand-written WHERE survives applying and clearing via the builder.
     c.run(app, clause("WHERE", handWhere) + "key Enter\nframe\n" + SETTLE + """
@@ -4074,7 +3949,7 @@ class TableTabTest {
                 advance 1
                 frame
                 """ + SETTLE);
-    assertEquals(joinedWhere, tab(app).filter.where());
+    assertEquals(joinedWhere, rig.tab(app).filter.where());
     c.run(app, """
             press #conditions
             frame
@@ -4087,7 +3962,7 @@ class TableTabTest {
             advance 1
             frame
             """ + SETTLE);
-    assertEquals(handWhere, tab(app).filter.where());
+    assertEquals(handWhere, rig.tab(app).filter.where());
 
     // 5. Pending edits ask before applying conditions from the builder.
     var custWhere = "LOWER(\"name\") = LOWER('Ada')";
@@ -4272,7 +4147,7 @@ class TableTabTest {
                 frame
                 """ + SETTLE + "snap mongo-conditions-applied\n");
     assertTrue(servers.calls.contains("paths " + path), servers.calls.toString());
-    assertEquals(expectedFilter, tab(app).filter.where());
+    assertEquals(expectedFilter, rig.tab(app).filter.where());
     assertTrue(
         servers.calls.contains("read " + path + " 0-200 FILTER " + expectedFilter),
         servers.calls.toString());
@@ -4288,7 +4163,7 @@ class TableTabTest {
             + SETTLE
             + "press #conditions\nframe\nadvance 1\nframe\nsnap mongo-or-beside-header\n"
             + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
-    assertEquals(orAndCustomer, tab(app).filter.where());
+    assertEquals(orAndCustomer, rig.tab(app).filter.where());
     String mongoBeside = c.tree("mongo-or-beside-header");
     assertTrue(line(mongoBeside, "#field-0 ").contains("label=\"customer\""), mongoBeside);
     assertTrue(mongoBeside.contains("#clause-1-1 "), mongoBeside);
@@ -4298,7 +4173,7 @@ class TableTabTest {
             + SETTLE
             + "press #conditions\nframe\nadvance 1\nframe\nsnap mongo-or-kept\n"
             + "press #conditions-cancel\nframe\nadvance 1\nframe\n");
-    assertEquals(expectedFilter, tab(app).filter.where());
+    assertEquals(expectedFilter, rig.tab(app).filter.where());
     assertTrue(c.tree("mongo-or-kept").contains("#clause-1 "), c.tree("mongo-or-kept"));
 
     // 2. Invalid ObjectId value in builder shows the same Filter refused callout unsent.
@@ -4332,7 +4207,7 @@ class TableTabTest {
         line(c.tree("mongo-conditions-refused"), "role=note").contains("label=\"Filter refused\""),
         c.tree("mongo-conditions-refused"));
     assertEquals(beforeInvalid, servers.calls.size(), servers.calls.toString());
-    assertEquals(expectedFilter, tab(app).filter.where());
+    assertEquals(expectedFilter, rig.tab(app).filter.where());
 
     // 3. Refresh clears cached paths; Cancel gives up a sample of paths under way.
     c.run(app, "press role=button label=\"Refresh\" in #table-actions\nframe\n" + SETTLE);

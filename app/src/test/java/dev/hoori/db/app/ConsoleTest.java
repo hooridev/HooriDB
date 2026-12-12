@@ -1,29 +1,39 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA_OUTLINE;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.ConnectionsTest.PASSWORD;
-import static dev.hoori.db.app.ConnectionsTest.line;
-import static dev.hoori.db.app.TableTabTest.cell;
-import static dev.hoori.db.app.TableTabTest.tabs;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
+import static dev.hoori.db.app.ConsoleRig.COUNT;
+import static dev.hoori.db.app.ConsoleRig.MISSING;
+import static dev.hoori.db.app.ConsoleRig.NAMES;
+import static dev.hoori.db.app.ConsoleRig.ORDERS;
+import static dev.hoori.db.app.ConsoleRig.PAY;
+import static dev.hoori.db.app.ConsoleRig.RED;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.RUN_ALL;
+import static dev.hoori.db.app.ConsoleRig.near;
+import static dev.hoori.db.app.ConsoleRig.place;
+import static dev.hoori.db.app.ConsoleRig.status;
+import static dev.hoori.db.app.ConsoleRig.twoDatabases;
+import static dev.hoori.db.app.ConsoleRig.type;
+import static dev.hoori.db.app.FakeSecrets.PASSWORD;
+import static dev.hoori.db.app.TableRig.cell;
+import static dev.hoori.db.app.TableRig.tabs;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.rethinkj.ui.App;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Color;
-import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.SettingsStore;
@@ -36,74 +46,32 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** A console: statements written, run on a connection of its own, and what they gave. */
 class ConsoleTest {
-
-  static final String COUNT = "SELECT count(*) FROM orders";
-  static final String ORDERS = "SELECT * FROM orders";
-  static final String PAY = "UPDATE orders SET paid = true WHERE id < 4";
-  static final String MISSING = "SELECT * FROM missing";
-  static final String NAMES = "SELECT name FROM customers";
-  static final ConnectionProfile RED = SHOP.withColor(Color.RED);
-
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
-  FakeServers servers;
+  @AutoClose
+  private ConsoleRig rig;
+
+  private CatalogRig c;
+  private FakeServers servers;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
-    servers = c.servers
-        .statement(COUNT, List.of(FakeServers.made(1, "count: bigint")))
-        .statement(ORDERS, List.of(FakeServers.made(1000, "id: bigint", "total: numeric(12,2)")))
-        .statement(
-            PAY, List.of(new Result.Count(3)), new Message("3 rows already paid", "01000", 0))
-        .statement(
-            MISSING,
-            List.of(FakeServers.serverError(
-                Failure.Kind.INVALID, "relation \"missing\" does not exist")));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
-  }
-
-  /** The app with a console open on the connection, which is not connected yet. */
-  App<State> console(ConnectionProfile profile) throws Exception {
-    var app = c.app(profile);
-    c.ready(app, profile);
-    c.run(app, START + menu(profile.name(), "New console") + SETTLE);
-    return app;
-  }
-
-  /**
-   * Puts the text into the editor at its caret as it is, in one edit, as a paste does: typed, its
-   * words would open completions that a later Enter takes. A backslash is the caller's to escape.
-   */
-  static String type(String text) {
-    return "press #sql\nclipboard \"" + text.replace("\"", "\\\"").replace("\n", "\\n")
-        + "\"\nkey V control\n";
-  }
-
-  static final String RUN = "key Enter control\n" + SETTLE;
-  static final String RUN_ALL = "key Enter control shift\n" + SETTLE;
-
-  ConsoleTab tab(App<State> app) {
-    return app.state().consoles(null).getFirst();
+    rig = new ConsoleRig(dir);
+    c = rig.c;
+    servers = rig.servers;
   }
 
   @Test
   void movingTheTabStripKeepsConnectionColorAndKeyboardFocus() throws Exception {
-    var app = console(RED);
+    var app = rig.console(RED);
     c.run(app, menu(SHOP.name(), "New console") + SETTLE);
     var group = app.state().tabs.main().active();
     int red =
@@ -122,7 +90,7 @@ class ConsoleTest {
 
   @Test
   void aNarrowWindowMovesWhatDoesNotFitIntoMoreButKeepsRun() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, "snap wide\n");
     var wide = c.tree("wide");
     assertTrue(Frame.find(app.tree(), "tablist").width() > 0, wide);
@@ -148,32 +116,9 @@ class ConsoleTest {
     assertTrue(narrow.contains("role=button label=\"Run\""), narrow);
   }
 
-  /** The line with the text, and the seven after it, as of an element and its children. */
-  static String near(String tree, String text) {
-    var lines = tree.lines().toList();
-    for (int i = 0; i < lines.size(); i++) {
-      if (lines.get(i).contains(text)) {
-        return String.join("\n", lines.subList(i, Math.min(lines.size(), i + 8)));
-      }
-    }
-    throw new AssertionError("No " + text + " in\n" + tree);
-  }
-
-  /** Where the element with the key is, as its line in the tree says: "x,y wxh". */
-  static String place(String tree, String key) {
-    var m =
-        java.util.regex.Pattern.compile(" (\\d+,\\d+ \\d+x\\d+)").matcher(line(tree, key + " "));
-    assertTrue(m.find(), tree);
-    return m.group(1);
-  }
-
-  static String status(String tree) {
-    return near(tree, "#run-status");
-  }
-
   @Test
   void aConsolesTabIsBusyWhileItsStatementRunsAlsoBehindAnotherTab() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     var held = servers.hold("run " + PG + " " + ORDERS);
     c.run(
         app,
@@ -191,7 +136,7 @@ class ConsoleTest {
   @Test
   void theStatusLineSumsTheSelectedNumbersOfAResult() throws Exception {
     servers.statement(NAMES, List.of(FakeServers.made(3, "name: text")));
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     // Totals 0.99, 2.24 and 3.49 in the first three rows.
     c.run(app, type(ORDERS) + RUN + "press #cell-0-1\nframe\nsnap one\n");
     assertFalse(c.tree("one").contains("role=group label=\"Count\""), c.tree("one"));
@@ -205,7 +150,7 @@ class ConsoleTest {
     c.run(app, "key A control\nframe\nsnap all\n");
     var count = java.util.regex.Pattern.compile("\"Count (\\d+)\"").matcher(c.tree("all"));
     assertTrue(count.find(), c.tree("all"));
-    var o = tab(app).outputs.getFirst();
+    var o = rig.tab(app).outputs.getFirst();
     assertTrue(o.more, "the cursor is open");
     assertTrue(o.selection.contains(o.rows.size(), 1), "the loading row is selected");
     assertEquals(2 * o.rows.size(), Integer.parseInt(count.group(1)));
@@ -220,7 +165,7 @@ class ConsoleTest {
 
   @Test
   void controlEnterRunsTheStatementAtTheCaretAlone() throws Exception {
-    var app = console(RED);
+    var app = rig.console(RED);
     c.run(app, "snap empty\n");
     String empty = c.tree("empty");
     assertTrue(line(empty, "role=tab label=\"shop-prod: shop\"").contains("value=\"red\""), empty);
@@ -260,7 +205,7 @@ class ConsoleTest {
 
   @Test
   void runAllRunsEachStatementToTheFirstErrorWithAResultEach() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     var text = String.join(";\n", COUNT, ORDERS, PAY, MISSING, "SELECT never") + ";";
     c.run(app, type(text) + RUN_ALL + "snap all\n");
     String all = c.tree("all");
@@ -295,10 +240,10 @@ class ConsoleTest {
 
   @Test
   void chartFollowsTheVisiblePortionAndSelectsTheMeasureWithoutReadingMore() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(ORDERS) + RUN);
     var calls = List.copyOf(servers.calls);
-    var result = tab(app).shown;
+    var result = rig.tab(app).shown;
     c.run(app, """
         press #chart-toggle
         frame
@@ -330,7 +275,7 @@ class ConsoleTest {
     assertTrue(line(c.tree("from-grid"), "#bar-1-0 ").contains("selected"), c.tree("from-grid"));
     assertEquals(76, result.selection.row(), c.tree("scrolled"));
     assertTrue(line(c.tree("scrolled"), "#chart-range").contains("Rows 76–"));
-    c.run(app, TableTabTest.header(0, "Hide column") + "press #bar-2-0\nframe\n" + SETTLE);
+    c.run(app, TableRig.header(0, "Hide column") + "press #bar-2-0\nframe\n" + SETTLE);
     assertEquals(77, result.selection.row());
     assertEquals(0, result.selection.column());
     assertEquals(1, result.layout.column(0));
@@ -340,7 +285,7 @@ class ConsoleTest {
 
   @Test
   void chartKeepsItsChoicesWithItsPinnedResultAndLeavesRoomForTheValuePanel() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     servers.statement(ORDERS, List.of(DocsShotsTest.revenue()));
     c.run(app, type(ORDERS) + RUN + """
         press #chart-toggle
@@ -375,7 +320,7 @@ class ConsoleTest {
         frame
         snap closed
         """);
-    assertEquals(1, tab(app).shown.selection.column());
+    assertEquals(1, rig.tab(app).shown.selection.column());
     assertTrue(c.tree("back").contains("1207"), c.tree("back"));
     assertTrue(c.tree("small").contains("#chart-bars"));
     assertFalse(c.tree("small").contains("#sql "));
@@ -401,7 +346,7 @@ class ConsoleTest {
                 List.of("nan", Double.NaN),
                 List.of("zero", 0L)))));
     servers.statement(NAMES, List.of(FakeServers.made(1, "name: text")));
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(
         app,
         type(ORDERS) + RUN + "press #chart-toggle\nframe\nframe\nsnap bars\n"
@@ -409,14 +354,14 @@ class ConsoleTest {
     String bars = c.tree("bars");
     assertTrue(bars.contains("#bar-0-0 ") && bars.contains("#bar-3-0 "), bars);
     assertFalse(bars.contains("#bar-1-0 ") || bars.contains("#bar-2-0 "), bars);
-    assertEquals(3, tab(app).shown.selection.row());
+    assertEquals(3, rig.tab(app).shown.selection.row());
     c.run(app, type(";\n" + NAMES) + RUN + "snap text-only\n");
     assertFalse(c.tree("text-only").contains("#chart-toggle"));
   }
 
   @Test
   void rowsAreReadAPortionAtATimeAsTheGridScrolls() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(ORDERS) + RUN + "snap first\n");
     assertTrue(status(c.tree("first")).contains("200 rows so far"), c.tree("first"));
     var next = "next " + PG + " " + ORDERS + " 200";
@@ -432,7 +377,7 @@ class ConsoleTest {
   void findSearchesAgainWhenTheLastRowIsReadInPlaceOfItsLoadingRow() throws Exception {
     var last = "SELECT * FROM last";
     servers.statement(last, List.of(FakeServers.made(201, "id: bigint")));
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     // Ids 20, 120 and 200 are read; 201 is the loading row after them, at the same count.
     c.run(app, type(last) + RUN + """
         press #cell-0-0
@@ -458,7 +403,7 @@ class ConsoleTest {
         List.of(
             FakeServers.made(250, "id: bigint"),
             FakeServers.serverError(Failure.Kind.OTHER, "read failed midway")));
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(partial) + RUN + "snap first\n");
     assertTrue(
         near(c.tree("first"), "#result-status").contains("200 rows so far"), c.tree("first"));
@@ -468,16 +413,16 @@ class ConsoleTest {
     assertTrue(
         near(failed, "#result-status").contains("the first 250 rows; the rest was not read"),
         failed);
-    var output = tab(app).outputs.getFirst();
+    var output = rig.tab(app).outputs.getFirst();
     assertFalse(output.more);
     assertTrue(output.cut);
   }
 
   @Test
   void eachResultFitsItsColumnsToItsFirstRows() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(ORDERS) + RUN);
-    var first = tab(app).shown;
+    var first = rig.tab(app).shown;
     assertFalse(first.fit.isPending());
     var grid = app.state().theme.grid();
     float guessed = Cells.width(Kind.INTEGER) * app.state().theme.size().control();
@@ -492,13 +437,13 @@ class ConsoleTest {
     assertTrue(Arrays.equals(fitted, first.widths), Arrays.toString(first.widths));
     // The next run is a new result, fitted on its own.
     c.run(app, "press #sql\n" + RUN);
-    assertTrue(tab(app).shown != first);
-    assertFalse(tab(app).shown.fit.isPending());
+    assertTrue(rig.tab(app).shown != first);
+    assertFalse(rig.tab(app).shown.fit.isPending());
   }
 
   @Test
   void aPinnedResultStaysThroughTheNextRun() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(COUNT) + RUN + "press #pin\nframe\n" + type(";\n" + PAY) + RUN + "snap two\n");
     String two = c.tree("two");
     assertTrue(tabs(two).endsWith("Result 1,Result 2,Messages"), tabs(two));
@@ -515,7 +460,7 @@ class ConsoleTest {
 
   @Test
   void runAllOffersCancelHalfASecondAfterItStartedNotAfterEachStatement() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(COUNT + ";") + RUN); // connected
     var count = "run " + PG + " " + COUNT;
     var orders = "run " + PG + " " + ORDERS;
@@ -537,7 +482,7 @@ class ConsoleTest {
 
   @Test
   void runPressedByKeyHandsItsFocusToCancelAndBack() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(COUNT + ";") + RUN); // connected
     var key = "run " + PG + " " + ORDERS;
     var gate = servers.hold(key);
@@ -556,7 +501,7 @@ class ConsoleTest {
 
   @Test
   void cancelStopsTheStatementAndTheFocusStaysInTheEditor() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(COUNT + ";") + RUN);
     var key = "run " + PG + " " + ORDERS;
     var gate = servers.hold(key);
@@ -589,7 +534,7 @@ class ConsoleTest {
 
   @Test
   void closingTheTabWhileAPlainReadRunsCancelsItAndEndsItsConnection() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(COUNT + ";") + RUN);
     var key = "run " + PG + " " + ORDERS;
     servers.hold(key);
@@ -608,9 +553,9 @@ class ConsoleTest {
 
   @Test
   void aConsoleTornOffKeepsItsTextCaretAndUndo() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(COUNT + ";\n" + ORDERS) + "key ArrowUp\nkey End\nframe\n");
-    var tab = tab(app);
+    var tab = rig.tab(app);
     int caret = tab.editor.caret();
     c.run(app, """
             press #tab-0 right
@@ -664,7 +609,7 @@ class ConsoleTest {
 
   @Test
   void theWindowsTabKeysSwitchItsTabsAlsoFromAConsolesResults() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, TWO + KEYS);
     var results = c.tree("results");
     assertTrue(PaletteTest.focused(results).contains("role=grid"), PaletteTest.focused(results));
@@ -675,7 +620,7 @@ class ConsoleTest {
 
   @Test
   void theTabKeysSwitchATornOffWindowsTabsAlsoFromAConsolesResults() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(
         app,
         "press #tab-0 right\nframe\nadvance 1\nframe\n"
@@ -694,7 +639,7 @@ class ConsoleTest {
    */
   @Test
   void theEditMenuUndoesInTheEditorOfTheConsoleInFront() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     var window = "shop-prod: shop";
     c.run(
         app,
@@ -709,7 +654,7 @@ class ConsoleTest {
 
   @Test
   void findAndReplaceWorkInTheEditor() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(
         app,
         type(COUNT + ";\n" + ORDERS + ";") + "key H control\nframe\nadvance 1\nframe\n"
@@ -722,7 +667,7 @@ class ConsoleTest {
   @Test
   void theDatabaseSwitchesByWhatTheServerCanDo() throws Exception {
     // PostgreSQL connects anew to another database.
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(COUNT) + RUN + "press #database\nframe\nadvance 1\nframe\nsnap databases\n");
     String databases = c.tree("databases");
     assertTrue(databases.contains("label=\"analytics\""), databases);
@@ -735,11 +680,6 @@ class ConsoleTest {
     assertTrue(servers.calls.contains("open " + PG + "/analytics"), servers.calls.toString());
     // The connection to shop closes on a thread of its own, which nothing in the script awaits.
     eventually(() -> servers.closed.contains(PG + "/shop"));
-  }
-
-  /** MariaDB with a second database of the user's, so that a console takes none by itself. */
-  static void twoDatabases(FakeServers servers) {
-    servers.serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", MARIA_OUTLINE + "archive\n");
   }
 
   @Test
@@ -758,7 +698,7 @@ class ConsoleTest {
   @Test
   void aConsoleTakesTheOneDatabaseOfTheUsersWhereTheProfileNamesNone() throws Exception {
     // Run before the tree connected: the console waits for its databases, then takes inventory.
-    var app = console(INVENTORY);
+    var app = rig.console(INVENTORY);
     c.run(app, type(COUNT) + RUN + "snap ran\n");
     String ran = c.tree("ran");
     assertTrue(near(ran, "#database").contains("\"inventory\""), ran);
@@ -773,7 +713,7 @@ class ConsoleTest {
   @Test
   void mariaDbSwitchesTheDatabaseOnItsConnection() throws Exception {
     twoDatabases(servers);
-    var app = console(INVENTORY);
+    var app = rig.console(INVENTORY);
     c.run(app, "snap none\n");
     assertTrue(near(c.tree("none"), "#database").contains("\"No database\""), c.tree("none"));
     // Of two databases of the user's, the console takes neither by itself.
@@ -810,7 +750,7 @@ class ConsoleTest {
             "")),
         new Message("a note on " + PASSWORD, "01000", 0),
         new Message("a note", PASSWORD, 0)); // a state of the server's choosing
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(
         app,
         type("SELECT secret") + RUN + "snap error\npress role=tab label=\"Messages\"\n"
@@ -821,8 +761,8 @@ class ConsoleTest {
 
   @Test
   void aConsoleTornOffSaysWhyItCouldNotConnectAndTriesAgainItself() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogTreeTest.PG_OUTLINE, "another");
-    var app = console(SHOP);
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogRig.PG_OUTLINE, "another");
+    var app = rig.console(SHOP);
     c.run(
         app,
         "press #tab-0 right\nframe\nadvance 1\nframe\n"
@@ -846,7 +786,7 @@ class ConsoleTest {
     String main = c.tree("main");
     assertTrue(line(main, "role=treeitem").contains("selected"), main);
     assertFalse(main.contains("role=note label=\"Login refused\""), main);
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogTreeTest.PG_OUTLINE, PASSWORD);
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogRig.PG_OUTLINE, PASSWORD);
     c.run(
         app,
         "window \"shop-prod: shop\"\npress role=button label=\"Try again\"\nframe\n" + SETTLE
@@ -858,8 +798,8 @@ class ConsoleTest {
 
   @Test
   void aTornOffConsoleAsksForThePasswordInItsOwnWindow() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogTreeTest.PG_OUTLINE, "another");
-    var app = console(SHOP);
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogRig.PG_OUTLINE, "another");
+    var app = rig.console(SHOP);
     c.run(
         app,
         "press #tab-0 right\nframe\nadvance 1\nframe\n"
@@ -880,8 +820,8 @@ class ConsoleTest {
 
   @Test
   void thePasswordAskedInAWindowThatClosesIsAskedInTheMainOne() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogTreeTest.PG_OUTLINE, "another");
-    var app = console(SHOP);
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogRig.PG_OUTLINE, "another");
+    var app = rig.console(SHOP);
     c.run(
         app,
         "press #tab-0 right\nframe\nadvance 1\nframe\n"
@@ -897,7 +837,7 @@ class ConsoleTest {
   @Test
   void aCancelledSwitchLeavesTheDatabaseTheConnectionIsOn() throws Exception {
     twoDatabases(servers);
-    var app = console(INVENTORY);
+    var app = rig.console(INVENTORY);
     c.run(app, type(COUNT) + RUN);
     var key = "use " + MARIA + " inventory";
     servers.hold(key);
@@ -922,7 +862,7 @@ class ConsoleTest {
     eventually(() -> servers.interrupted.contains(key));
     String cancelled = c.tree("cancelled");
     assertTrue(near(cancelled, "#database").contains("\"No database\""), cancelled);
-    assertEquals("", tab(app).database);
+    assertEquals("", rig.tab(app).database);
     // Whether the switch took effect is not known: the next statement runs on a new connection.
     eventually(() -> servers.closed.contains(MARIA));
     c.run(app, "press #sql\n" + RUN);
@@ -932,7 +872,7 @@ class ConsoleTest {
 
   @Test
   void aStatementWhosePortionCameAfterCancelIsClosed() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(COUNT + ";") + RUN);
     var key = "run " + PG + " " + ORDERS;
     var gate = servers.hold(key);
@@ -953,7 +893,7 @@ class ConsoleTest {
   void aResultThatEndsAsTheNextOfItsStatementComesHasNoLoadingRow() throws Exception {
     var both = "CALL report()"; // one statement, whose procedure gives rows, then a count
     servers.statement(both, List.of(FakeServers.made(250, "id: bigint"), new Result.Count(5)));
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(both) + RUN + "scroll #grid row 180\nframe\nframe\n" + SETTLE + "snap ended\n");
     String ended = c.tree("ended");
     assertTrue(tabs(ended).endsWith("Result 1,Result 2,Messages"), tabs(ended));
@@ -1024,12 +964,12 @@ class ConsoleTest {
 
   @Test
   void anOpenReadShowsItsCursorAndStopsAfterBeingIdle() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(ORDERS) + RUN + "snap open\n");
     String open = c.tree("open");
     assertTrue(near(open, "#result-status").contains("200 rows so far · cursor open"), open);
     assertTrue(open.contains("role=button label=\"Stop reading\""), open);
-    var output = tab(app).outputs.getFirst();
+    var output = rig.tab(app).outputs.getFirst();
     assertTrue(output.more);
     assertFalse(output.cut);
 
@@ -1044,7 +984,7 @@ class ConsoleTest {
             .contains("the first 200 rows; reading stopped after being idle"),
         idle);
     assertFalse(idle.contains("role=button label=\"Stop reading\""), idle);
-    assertTrue(tab(app).connected());
+    assertTrue(rig.tab(app).connected());
     assertTrue(servers.closed.isEmpty(), servers.closed.toString());
 
     // Scrolling past the loaded rows reads nothing more.
@@ -1056,9 +996,9 @@ class ConsoleTest {
 
   @Test
   void readingAnotherPortionRestartsTheIdleBoundAndStopReadingGivesUpAtOnce() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(app, type(ORDERS) + RUN);
-    var output = tab(app).outputs.getFirst();
+    var output = rig.tab(app).outputs.getFirst();
     c.run(app, "advance 20\nframe\n");
     assertFalse(servers.calls.contains("close " + PG + " " + ORDERS), servers.calls.toString());
     assertTrue(output.more);
@@ -1094,7 +1034,7 @@ class ConsoleTest {
     assertTrue(
         near(stopped, "#result-status").contains("the first 400 rows; reading stopped"), stopped);
     assertFalse(stopped.contains("role=button label=\"Stop reading\""), stopped);
-    assertTrue(tab(app).connected());
+    assertTrue(rig.tab(app).connected());
     assertTrue(servers.closed.isEmpty(), servers.closed.toString());
 
     // Scrolling reads nothing more, and the next statement runs on the same session.
@@ -1110,7 +1050,7 @@ class ConsoleTest {
 
   @Test
   void controlAltLFormatsSqlOrMarksAnUnclosedConstruct() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(
         app,
         type("SELECT id, total FROM orders WHERE paid = true AND total > 10 ORDER BY id DESC;")
@@ -1122,7 +1062,7 @@ class ConsoleTest {
         WHERE paid = true
           AND total > 10
         ORDER BY id DESC;""";
-    assertEquals(expected, tab(app).text);
+    assertEquals(expected, rig.tab(app).text);
     assertTrue(
         line(c.tree("formatted"), "#sql").contains("SELECT id,\\n       total\\nFROM orders"),
         c.tree("formatted"));
@@ -1131,7 +1071,7 @@ class ConsoleTest {
         app,
         "key A control\nkey Delete\n" + type("SELECT 'open")
             + "key L control alt\nframe\nsnap unclosed\n");
-    assertEquals("SELECT 'open", tab(app).text);
+    assertEquals("SELECT 'open", rig.tab(app).text);
     assertTrue(
         c.tree("unclosed").contains("A string without its closing quote"), c.tree("unclosed"));
   }
@@ -1139,27 +1079,27 @@ class ConsoleTest {
   @Test
   void theSessionsSqlModeSetsHowItsTextIsRead() throws Exception {
     servers.sqlMode(MARIA, "PIPES_AS_CONCAT,ANSI_QUOTES,IGNORE_SPACE,MSSQL,NO_KEY_OPTIONS");
-    var app = console(INVENTORY);
+    var app = rig.console(INVENTORY);
     // Before the session opens, the dialect's default takes the quote for a string's.
     var text = "SELECT 1 AS [O'Brien];   SELECT 2;";
     c.run(app, type(text) + "key L control alt\nframe\n");
-    assertEquals(text, tab(app).text);
-    assertEquals(1, tab(app).statements(Provider.MARIADB).statements().size());
+    assertEquals(text, rig.tab(app).text);
+    assertEquals(1, rig.tab(app).statements(Provider.MARIADB).statements().size());
     // Once it opened, the brackets quote a name, as its mode says.
     c.run(app, "key A control\nkey Delete\n" + type(COUNT) + RUN);
     assertTrue(servers.calls.contains("quoting " + MARIA), servers.calls.toString());
     c.run(app, "key A control\nkey Delete\n" + type(text) + "key L control alt\nframe\n");
-    assertEquals("SELECT 1 AS [O'Brien];\n\nSELECT 2;", tab(app).text);
-    assertEquals(2, tab(app).statements(Provider.MARIADB).statements().size());
+    assertEquals("SELECT 1 AS [O'Brien];\n\nSELECT 2;", rig.tab(app).text);
+    assertEquals(2, rig.tab(app).statements(Provider.MARIADB).statements().size());
   }
 
   @Test
   void aLazyReadStopsAndIsGivenUpAtKeptRows() throws Exception {
     ConsoleTab.kept = 400;
     try {
-      var app = console(SHOP);
+      var app = rig.console(SHOP);
       c.run(app, type(ORDERS) + RUN);
-      var output = tab(app).outputs.getFirst();
+      var output = rig.tab(app).outputs.getFirst();
       assertTrue(output.more);
       assertEquals(200, output.rows.size());
 
@@ -1219,7 +1159,7 @@ class ConsoleTest {
                 List.of(List.of(101L, "paid"), List.of(102L, "paid")))))
         .explains(bound, planJson);
 
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     // 1. Named parameters open the parameter dialog, bind values and remember them.
     c.run(
         app,
@@ -1233,9 +1173,9 @@ class ConsoleTest {
             + "press #parameters-run\nframe\nadvance 1\nframe\n"
             + SETTLE
             + "snap ran\n");
-    assertEquals(2, tab(app).outputs.getFirst().rows.size());
-    assertEquals("42", tab(app).lastParameters.get("cid"));
-    assertEquals("paid", tab(app).lastParameters.get("status"));
+    assertEquals(2, rig.tab(app).outputs.getFirst().rows.size());
+    assertEquals("42", rig.tab(app).lastParameters.get("cid"));
+    assertEquals("paid", rig.tab(app).lastParameters.get("status"));
 
     // 2. Result export copies CSV to the clipboard.
     c.run(app, """
@@ -1302,7 +1242,7 @@ class ConsoleTest {
   @Test
   void anExplainedUpdateStaysUnrun() throws Exception {
     var update = "UPDATE orders SET status = 'paid'";
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(
         app,
         open(SHOP.name()) + SETTLE + type(update)
@@ -1320,7 +1260,7 @@ class ConsoleTest {
   /** Explain on a console whose connection is not open opens it and then asks for the plan. */
   @Test
   void anExplainWaitsForTheConnection() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     c.run(
         app,
         type(COUNT) + "press role=button label=\"Explain\" in #console-actions\nframe\n" + SETTLE
@@ -1331,7 +1271,7 @@ class ConsoleTest {
   /** Explain shows Explaining while in flight and can be cancelled after STOP_AFTER. */
   @Test
   void anExplainShowsProgressAndCanBeCancelled() throws Exception {
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     var held = servers.hold("explain " + PG + " " + COUNT);
     c.run(
         app,
@@ -1381,7 +1321,7 @@ class ConsoleTest {
                 0,
                 List.of(List.of(analyzedJson)))));
 
-    var app = console(SHOP);
+    var app = rig.console(SHOP);
     // 1. Explain Analyze on a plain SELECT runs directly via Ctrl+Shift+A.
     c.run(
         app,
@@ -1428,7 +1368,7 @@ class ConsoleTest {
    */
   @Test
   void explainAnalyzeRefusesWritesItCannotRollBack() throws Exception {
-    var maria = console(INVENTORY);
+    var maria = rig.console(INVENTORY);
     c.run(
         maria,
         type("UPDATE stock SET qty = 0 WHERE id = 1")
@@ -1438,7 +1378,7 @@ class ConsoleTest {
     assertTrue(refused.contains("Cannot analyze write statements on this server"), refused);
     // One statement where a backslash does not escape, an UPDATE and a COMMIT where it does.
     var twice = "UPDATE orders SET status = 'x\\' WHERE '; COMMIT; --'";
-    var pg = console(SHOP);
+    var pg = rig.console(SHOP);
     c.run(
         pg,
         open(SHOP.name()) + SETTLE + type(twice.replace("\\", "\\\\"))

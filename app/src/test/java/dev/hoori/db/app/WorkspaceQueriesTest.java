@@ -1,19 +1,17 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.CatalogTreeTest.rows;
-import static dev.hoori.db.app.ConnectionsTest.line;
-import static dev.hoori.db.app.ConsoleTest.COUNT;
-import static dev.hoori.db.app.ConsoleTest.ORDERS;
-import static dev.hoori.db.app.ConsoleTest.PAY;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
+import static dev.hoori.db.app.ConsoleRig.COUNT;
+import static dev.hoori.db.app.ConsoleRig.ORDERS;
+import static dev.hoori.db.app.ConsoleRig.PAY;
+import static dev.hoori.db.app.ConsoleRig.type;
 import static dev.hoori.db.app.ConsoleTransactions.MANUAL;
 import static dev.hoori.db.app.ConsoleTransactions.OPENED;
 import static dev.hoori.db.app.FoldersTest.DELETE_CONTENTS;
@@ -23,7 +21,9 @@ import static dev.hoori.db.app.FoldersTest.drag;
 import static dev.hoori.db.app.FoldersTest.folder;
 import static dev.hoori.db.app.FoldersTest.into;
 import static dev.hoori.db.app.FoldersTest.moveTo;
-import static dev.hoori.db.app.TableTabTest.tabs;
+import static dev.hoori.db.app.TableRig.tabs;
+import static dev.hoori.db.app.TreeText.line;
+import static dev.hoori.db.app.TreeText.rows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -45,7 +45,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -58,22 +58,18 @@ class WorkspaceQueriesTest {
   @TempDir
   Path dir;
 
-  final ConsoleTest k = new ConsoleTest();
-  CatalogTreeTest c;
+  @AutoClose
+  private ConsoleRig k;
+
+  CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {
-    k.dir = dir;
-    k.setUp();
+    k = new ConsoleRig(dir);
     c = k.c;
     k.servers.statement(
         "SELECT count(*) FROM items", List.of(FakeServers.made(1, "count: bigint")));
     k.servers.statement("UPDATE items SET stock = 0 WHERE id = 1", List.of(new Result.Count(1)));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    k.tearDown();
   }
 
   Workspace saved() throws IOException {
@@ -101,11 +97,10 @@ class WorkspaceQueriesTest {
             + "press role=treeitem label=\"Orders\"\nkey Enter\nframe\nframe\nsnap icons\n");
     var icons = c.tree("icons");
     assertTrue(
-        CatalogTreeTest.row(icons, "Orders")
-            .contains("label=\"" + Symbol.DOCUMENT_TABLE.label() + "\""),
+        TreeText.row(icons, "Orders").contains("label=\"" + Symbol.DOCUMENT_TABLE.label() + "\""),
         icons);
-    assertTrue(CatalogTreeTest.row(icons, "Carts").contains("label=\"MongoDB query\""), icons);
-    assertTrue(CatalogTreeTest.row(icons, "public").contains("label=\"schema\""), icons);
+    assertTrue(TreeText.row(icons, "Carts").contains("label=\"MongoDB query\""), icons);
+    assertTrue(TreeText.row(icons, "public").contains("label=\"schema\""), icons);
   }
 
   @Test
@@ -538,12 +533,12 @@ class WorkspaceQueriesTest {
   private static final Pattern MENU_ITEM = Pattern.compile("role=menuitem label=\"([^\"]*)\"");
 
   private static List<String> items(String tree) {
-    var menu = ConnectionsTest.after(tree, "role=menu label=\"Run on\"");
+    var menu = TreeText.after(tree, "role=menu label=\"Run on\"");
     return MENU_ITEM.matcher(menu).results().map(item -> item.group(1)).toList();
   }
 
   /** The lines of the menu item with the label, to the next item. */
   private static String item(String tree, String label) {
-    return ConnectionsTest.after(tree, "role=menuitem label=\"" + label + "\"");
+    return TreeText.after(tree, "role=menuitem label=\"" + label + "\"");
   }
 }

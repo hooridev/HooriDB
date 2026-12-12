@@ -1,6 +1,6 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.ConnectionsTest.line;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -46,17 +46,14 @@ class SettingsWindowTest {
   @Test
   void opensOnceRaisesOnSecondShortcutWorksFromTornOffAndClosesOnExit(@TempDir Path dir)
       throws Exception {
-    var c = new CatalogTreeTest();
-    c.dir = dir;
-    c.setUp();
-    try {
-      var app = c.app(CatalogTreeTest.SHOP);
-      c.ready(app, CatalogTreeTest.SHOP);
+    try (var c = new CatalogRig(dir)) {
+      var app = c.app(CatalogRig.SHOP);
+      c.ready(app, CatalogRig.SHOP);
       // Open a console and tear it off into its own window.
       c.run(
           app,
-          CatalogTreeTest.START
-              + CatalogTreeTest.menu("shop-prod", "New console")
+          CatalogRig.START
+              + CatalogRig.menu("shop-prod", "New console")
               + "frame\n"
               + "press role=tab label=\"shop-prod: shop\" right\n"
               + OPENED
@@ -111,8 +108,6 @@ class SettingsWindowTest {
               + OPENED
               + "press role=menuitem label=\"Exit\"\nframe\nawait\nframe\n");
       assertTrue(app.windows().all().isEmpty());
-    } finally {
-      c.tearDown();
     }
   }
 
@@ -409,7 +404,7 @@ class SettingsWindowTest {
     }
 
     var next = app(config);
-    Script.run(CatalogTreeTest.START, next, out);
+    Script.run(CatalogRig.START, next, out);
     assertSame(ThemePreset.MIDNIGHT_GOLD.light(), next.state().theme);
     assertEquals(Settings.Decoration.WAVE, next.state().settings.decoration());
     Script.run("""

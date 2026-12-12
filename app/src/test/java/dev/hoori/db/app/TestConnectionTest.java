@@ -1,7 +1,7 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.ConnectionsTest.PASSWORD;
-import static dev.hoori.db.app.ConnectionsTest.line;
+import static dev.hoori.db.app.FakeSecrets.PASSWORD;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -40,7 +40,7 @@ class TestConnectionTest {
   @TempDir
   Path dir;
 
-  final ConnectionsTest.Secrets secrets = new ConnectionsTest.Secrets();
+  final FakeSecrets secrets = new FakeSecrets();
   final FakeDrivers.FakeServer server = new FakeDrivers.FakeServer();
   FakeDrivers repository;
   final List<App<State>> apps = new ArrayList<>();
@@ -502,7 +502,7 @@ class TestConnectionTest {
     String end = tree("end");
     assertFalse(end.contains("role=status label=\"Connecting"), end);
     assertFalse(line(end, "label=\"Test connection\"").contains("busy"), end);
-    CatalogTreeTest.eventually(() -> server.interrupted);
+    CatalogRig.eventually(() -> server.interrupted);
     assertTrue(line(end, "role=dialog").contains("\"New connection\""), "the dialog stays");
   }
 
@@ -522,7 +522,7 @@ class TestConnectionTest {
         frame
         """ + SETTLE + "snap end\n");
     assertFalse(tree("end").contains("role=dialog"), tree("end"));
-    CatalogTreeTest.eventually(() -> server.interrupted);
+    CatalogRig.eventually(() -> server.interrupted);
   }
 
   @Test
@@ -551,7 +551,7 @@ class TestConnectionTest {
     App<State> app = app();
     run(app, START + NEW_SHOP + TEST + SETTLE + "close\nframe\n" + SETTLE);
     assertTrue(app.windows().all().isEmpty());
-    CatalogTreeTest.eventually(() -> server.interrupted);
+    CatalogRig.eventually(() -> server.interrupted);
   }
 
   @Test

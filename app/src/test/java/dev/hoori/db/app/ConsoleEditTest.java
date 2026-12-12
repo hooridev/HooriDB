@@ -1,19 +1,19 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.ConnectionsTest.line;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.type;
 import static dev.hoori.db.app.ConsoleTransactions.MANUAL;
 import static dev.hoori.db.app.ConsoleTransactions.OPENED;
 import static dev.hoori.db.app.LayoutTest.widthOf;
-import static dev.hoori.db.app.TableTabTest.cell;
+import static dev.hoori.db.app.TableRig.cell;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -33,7 +33,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -52,14 +52,15 @@ class ConsoleEditTest {
   @TempDir
   Path dir;
 
-  private final ConsoleTest k = new ConsoleTest();
-  private CatalogTreeTest c;
+  @AutoClose
+  private ConsoleRig k;
+
+  private CatalogRig c;
   private FakeServers servers;
 
   @BeforeEach
   void setUp() throws Exception {
-    k.dir = dir;
-    k.setUp();
+    k = new ConsoleRig(dir);
     c = k.c;
     servers = k.servers;
     servers.values(
@@ -69,11 +70,6 @@ class ConsoleEditTest {
             List.of(2L, "Bob", "bob@example.com"),
             List.of(3L, "Carol", "carol@example.com")));
     servers.statement(SELECT_CUSTOMERS, this::customersAnswer);
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    k.tearDown();
   }
 
   private FakeServers.Answer customersAnswer() {
@@ -432,7 +428,7 @@ class ConsoleEditTest {
   void aResultOfAConnectionOpenedAgainIsReadOnly() throws Exception {
     var app = openCustomers();
     c.run(app, menu("shop-prod", "Disconnect") + OPENED + SETTLE);
-    c.run(app, CatalogTreeTest.open("shop-prod") + SETTLE + "snap again\n");
+    c.run(app, CatalogRig.open("shop-prod") + SETTLE + "snap again\n");
     assertTrue(app.state().catalog.connected(SHOP.id()));
     String again = c.tree("again");
     assertTrue(line(again, "#edit-status").contains(ResultEdits.CONNECTION_CHANGED), again);
@@ -702,9 +698,9 @@ class ConsoleEditTest {
     assertFalse(tree.contains("#commit-changes"), tree);
     assertTrue(widthOf(tree, "#result-status ") >= 80, tree);
     assertTrue(widthOf(tree, "#edit-status ") >= 60, tree);
-    assertTrue(TableTabTest.end(tree, "#pin ") <= TableTabTest.end(tree, "#grid "), tree);
+    assertTrue(TableRig.end(tree, "#pin ") <= TableRig.end(tree, "#grid "), tree);
     c.run(app, "move #result-status\nframe\nadvance 1\nframe\nframe\nsnap tip\n");
     String tip = c.tree("tip");
-    assertTrue(ConnectionsTest.line(tip, "role=tooltip").contains("expression"), tip);
+    assertTrue(TreeText.line(tip, "role=tooltip").contains("expression"), tip);
   }
 }

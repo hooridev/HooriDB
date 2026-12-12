@@ -1,21 +1,20 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.ConnectionsTest.line;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.ConsoleEditTest.TOAST_GONE;
-import static dev.hoori.db.app.ConsoleTest.RUN;
-import static dev.hoori.db.app.ConsoleTest.type;
+import static dev.hoori.db.app.ConsoleRig.RUN;
+import static dev.hoori.db.app.ConsoleRig.type;
 import static dev.hoori.db.app.ConsoleTransactions.OPENED;
-import static dev.hoori.db.app.TableTabTest.cell;
+import static dev.hoori.db.app.TableRig.cell;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.secret.Keyring;
 import java.nio.file.Path;
 import java.time.Duration;
 import org.junit.jupiter.api.io.TempDir;
@@ -37,9 +36,6 @@ class ConsoleEditServerTest {
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void editPreviewAndCommitUpdatesRealServer(Provider provider) throws Exception {
     var server = TestServer.of(provider);
-    var c = new CatalogTreeTest();
-    c.dir = dir;
-    c.setUp();
     try (var connection = Connector.open(
             server.profile(), TestServer.password(), server.driver(), Duration.ofSeconds(10))
         .connection()) {
@@ -47,16 +43,12 @@ class ConsoleEditServerTest {
         statement.execute(
             "CREATE TABLE console_edit_test (id integer PRIMARY KEY, name varchar(100))");
       }
-      try {
+      try (var c = new CatalogRig(dir)) {
         try (var statement = connection.createStatement()) {
           statement.execute("INSERT INTO console_edit_test VALUES (1, 'Alice'), (2, 'Bob')");
         }
         var profile = server.profile();
-        Servers real = (p, password, driver, timeout) ->
-            Servers.SERVER.open(p, password, server.driver(), timeout);
-        var app = c.app(real, () -> new Keyring.Available(c.secrets), profile);
-        c.ready(app, profile);
-        app.state().rememberPassword(profile.id(), TestServer.password());
+        var app = c.app(server, profile);
 
         String sql = "SELECT id, name FROM console_edit_test WHERE id <= 2 ORDER BY id";
         c.run(
@@ -100,12 +92,8 @@ class ConsoleEditServerTest {
           assertEquals("Robert", rs.getString(1));
         }
       } finally {
-        try {
-          c.tearDown();
-        } finally {
-          try (var statement = connection.createStatement()) {
-            statement.execute("DROP TABLE console_edit_test");
-          }
+        try (var statement = connection.createStatement()) {
+          statement.execute("DROP TABLE console_edit_test");
         }
       }
     }

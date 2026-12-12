@@ -1,13 +1,13 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.open;
-import static dev.hoori.db.app.CatalogTreeTest.row;
-import static dev.hoori.db.app.CatalogTreeTest.rows;
-import static dev.hoori.db.app.ConnectionsTest.line;
-import static dev.hoori.db.app.TableTabTest.cell;
-import static dev.hoori.db.app.TableTabTest.table;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.open;
+import static dev.hoori.db.app.TableRig.cell;
+import static dev.hoori.db.app.TableRig.table;
+import static dev.hoori.db.app.TreeText.line;
+import static dev.hoori.db.app.TreeText.row;
+import static dev.hoori.db.app.TreeText.rows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -18,13 +18,12 @@ import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentSession;
-import dev.hoori.db.core.secret.Keyring;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -38,27 +37,18 @@ class DocumentsServerTest {
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  @AutoClose
+  private CatalogRig c;
+
   ConnectionProfile profile;
   App<State> app;
 
   @BeforeEach
   void setUp() throws Exception {
     var server = TestServer.of(Provider.MONGODB);
-    c.dir = dir;
-    c.setUp();
+    c = new CatalogRig(dir);
     profile = server.profile().withName("docs");
-    // The app's tests load made-up drivers; its connections go through the real one.
-    Servers real = (p, password, driver, timeout) ->
-        Servers.SERVER.open(p, password, server.driver(), timeout);
-    app = c.app(real, () -> new Keyring.Available(c.secrets), profile);
-    c.ready(app, profile);
-    app.state().rememberPassword(profile.id(), TestServer.password());
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
+    app = c.app(server, profile);
   }
 
   private static final Pattern ROW_LEVEL = Pattern.compile(" role=row .* level=(\\d+)");
@@ -175,7 +165,7 @@ class DocumentsServerTest {
     assertTrue(line(tree, "#column-2").contains("label=\"total decimal\""), tree);
     assertTrue(cell(tree, 0, 0).contains("\"1\""), tree);
     assertTrue(cell(tree, 0, 2).contains("\"1.5\""), tree);
-    assertTrue(TableTabTest.status(tree).contains("\"250 documents\""), tree);
+    assertTrue(TableRig.status(tree).contains("\"250 documents\""), tree);
     c.run(app, table("customers") + SETTLE + "snap customers\n");
     var customers = c.tree("customers");
     // Relaxed Extended JSON, as the element tree writes a text with quotes.
@@ -327,7 +317,7 @@ class DocumentsServerTest {
             snap filtered-tree
             """);
     var grid = c.tree("filtered-grid");
-    assertTrue(TableTabTest.status(grid).contains("\"125 documents\""), grid);
+    assertTrue(TableRig.status(grid).contains("\"125 documents\""), grid);
     assertTrue(cell(grid, 0, 0).contains("\"250\""), grid);
     assertTrue(cell(grid, 1, 0).contains("\"248\""), grid);
     var json = c.tree("filtered-json");
@@ -378,7 +368,7 @@ class DocumentsServerTest {
         c.tree("page-two"));
     var reset = c.tree("reset-page");
     assertTrue(line(reset, "#rows-in-view").contains("\"Documents 1–5\""), reset);
-    assertTrue(TableTabTest.status(reset).contains("\"5 documents\""), reset);
+    assertTrue(TableRig.status(reset).contains("\"5 documents\""), reset);
 
     // Header sort in Grid writes { total: 1 } and { total: -1 } and orders on the server.
     c.run(app, """
@@ -434,7 +424,7 @@ class DocumentsServerTest {
                 + SETTLE
                 + ConsoleTransactions.OPENED
                 + "snap inserted\n");
-        assertTrue(TableTabTest.status(c.tree("inserted")).contains("\"2 documents\""));
+        assertTrue(TableRig.status(c.tree("inserted")).contains("\"2 documents\""));
 
         // Edit row 0, but change it behind the tab first: conflict keeps text and writes nothing.
         c.run(
@@ -498,7 +488,7 @@ class DocumentsServerTest {
                 + SETTLE
                 + ConsoleTransactions.OPENED
                 + "snap deleted\n");
-        assertTrue(TableTabTest.status(c.tree("deleted")).contains("\"1 document\""));
+        assertTrue(TableRig.status(c.tree("deleted")).contains("\"1 document\""));
       } finally {
         try {
           session.command(TestServer.DATABASE, Document.of("drop", name));

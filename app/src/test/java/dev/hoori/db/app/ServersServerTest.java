@@ -1,6 +1,6 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
+import static dev.hoori.db.app.CatalogRig.eventually;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -1156,10 +1156,7 @@ class ServersServerTest {
    * the tree and the console open their connections through {@link Servers#SERVER}, with the
    * server's own driver and password.
    */
-  CatalogTreeTest app(TestServer server, List<App<State>> apps) throws Exception {
-    var c = new CatalogTreeTest();
-    c.dir = dir;
-    c.setUp();
+  private static App<State> console(CatalogRig c, TestServer server) throws Exception {
     Servers real = (profile, password, driver, timeout) ->
         Servers.SERVER.open(profile, TestServer.password(), server.driver(), timeout);
     var profile = server.profile().withName("real");
@@ -1168,13 +1165,8 @@ class ServersServerTest {
         () -> new Keyring.Unavailable(Keyring.Reason.UNSUPPORTED_PLATFORM, "a test"),
         profile);
     c.ready(app, profile);
-    c.run(
-        app,
-        CatalogTreeTest.START
-            + CatalogTreeTest.menu("real", "New console")
-            + CatalogTreeTest.SETTLE);
-    apps.add(app);
-    return c;
+    c.run(app, CatalogRig.START + CatalogRig.menu("real", "New console") + CatalogRig.SETTLE);
+    return app;
   }
 
   /**
@@ -1187,9 +1179,7 @@ class ServersServerTest {
     var server = TestServer.of(Provider.POSTGRESQL);
     var lane = lane(server, TestServer.DATABASE);
     var watcher = open(server);
-    var apps = new ArrayList<App<State>>();
-    CatalogTreeTest c = null;
-    try {
+    try (var c = new CatalogRig(dir)) {
       for (var sql : List.of(
           "DROP TABLE IF EXISTS seam_once, seam_after",
           "CREATE TABLE seam_once (id integer,"
@@ -1199,13 +1189,12 @@ class ServersServerTest {
               + " 'INSERT INTO seam_once VALUES (1) RETURNING id' LANGUAGE sql")) {
         statement(lane, sql, ConsoleTab.Mode.AUTO);
       }
-      c = app(server, apps);
-      var app = apps.getFirst();
+      var app = console(c, server);
       c.run(
           app,
-          ConsoleTest.type("SELECT seam_twice(n) FROM generate_series(1, 1000) n;\n"
+          ConsoleRig.type("SELECT seam_twice(n) FROM generate_series(1, 1000) n;\n"
                   + "INSERT INTO seam_after VALUES (1);")
-              + ConsoleTest.RUN_ALL);
+              + ConsoleRig.RUN_ALL);
       assertEquals(0L, count(watcher, "seam_after"), "not sent after the failed commit");
       assertEquals(0L, count(watcher, "seam_once"), "rolled back");
       assertTrue(
@@ -1213,9 +1202,6 @@ class ServersServerTest {
           ConsoleTransactions.noticed(app));
       assertTrue(app.state().notices.getFirst().failure());
     } finally {
-      if (c != null) {
-        c.tearDown();
-      }
       statement(lane, "DROP FUNCTION IF EXISTS seam_twice", ConsoleTab.Mode.AUTO);
       statement(lane, "DROP TABLE IF EXISTS seam_once, seam_after", ConsoleTab.Mode.AUTO);
       lane.close();
@@ -1232,25 +1218,22 @@ class ServersServerTest {
     var server = TestServer.of(Provider.MARIADB);
     var lane = lane(server, TestServer.DATABASE);
     var watcher = open(server);
-    var apps = new ArrayList<App<State>>();
-    CatalogTreeTest c = null;
-    try {
+    try (var c = new CatalogRig(dir)) {
       for (var sql : List.of(
           "DROP TABLE IF EXISTS seam_plain, seam_kept",
           "CREATE TABLE seam_plain (id integer) ENGINE=MyISAM",
           "CREATE TABLE seam_kept (id integer) ENGINE=InnoDB")) {
         statement(lane, sql, ConsoleTab.Mode.AUTO);
       }
-      c = app(server, apps);
-      var app = apps.getFirst();
+      var app = console(c, server);
       c.run(
           app,
           ConsoleTransactions.MANUAL
-              + ConsoleTest.type(
+              + ConsoleRig.type(
                   "INSERT INTO seam_kept VALUES (1);\nINSERT INTO seam_plain VALUES (1);")
-              + ConsoleTest.RUN_ALL + "press #close-0\nframe\n" + ConsoleTransactions.OPENED
+              + ConsoleRig.RUN_ALL + "press #close-0\nframe\n" + ConsoleTransactions.OPENED
               + "press #answer-rollback\nframe\n" + ConsoleTransactions.OPENED
-              + CatalogTreeTest.SETTLE);
+              + CatalogRig.SETTLE);
       assertEquals(1, app.state().consoles(null).size(), "the close stopped");
       assertTrue(
           ConsoleTransactions.noticed(app).contains(ConsoleTab.PARTLY),
@@ -1258,9 +1241,6 @@ class ServersServerTest {
       assertEquals(0L, count(watcher, "seam_kept"));
       assertEquals(1L, count(watcher, "seam_plain"), "MyISAM keeps it");
     } finally {
-      if (c != null) {
-        c.tearDown();
-      }
       statement(lane, "DROP TABLE IF EXISTS seam_plain, seam_kept", ConsoleTab.Mode.AUTO);
       lane.close();
       watcher.close();
@@ -1318,9 +1298,7 @@ class ServersServerTest {
     var server = TestServer.of(Provider.POSTGRESQL);
     var lane = lane(server, TestServer.DATABASE);
     var watcher = open(server);
-    var apps = new ArrayList<App<State>>();
-    CatalogTreeTest c = null;
-    try {
+    try (var c = new CatalogRig(dir)) {
       for (var sql : List.of(
           "DROP TABLE IF EXISTS seam_once",
           "CREATE TABLE seam_once (id integer,"
@@ -1329,25 +1307,21 @@ class ServersServerTest {
               + " 'INSERT INTO seam_once VALUES (1) RETURNING id' LANGUAGE sql")) {
         statement(lane, sql, ConsoleTab.Mode.AUTO);
       }
-      c = app(server, apps);
-      var app = apps.getFirst();
+      var app = console(c, server);
       var tab = app.state().consoles(null).getFirst();
       c.run(
           app,
-          ConsoleTest.type("SELECT seam_twice(n) FROM generate_series(1, 250) n")
-              + ConsoleTest.RUN
+          ConsoleRig.type("SELECT seam_twice(n) FROM generate_series(1, 250) n")
+              + ConsoleRig.RUN
               + "scroll #grid row 180\nframe\nframe\n");
       eventually(tab::outcomeWaiting);
-      c.run(app, "press #close-0\nframe\n" + ConsoleTransactions.OPENED + CatalogTreeTest.SETTLE);
+      c.run(app, "press #close-0\nframe\n" + ConsoleTransactions.OPENED + CatalogRig.SETTLE);
       assertTrue(app.state().consoles(null).isEmpty(), "nothing asked");
       assertTrue(
           ConsoleTransactions.noticed(app).contains("duplicate key"),
           ConsoleTransactions.noticed(app));
       assertEquals(0L, count(watcher, "seam_once"), "rolled back");
     } finally {
-      if (c != null) {
-        c.tearDown();
-      }
       statement(lane, "DROP FUNCTION IF EXISTS seam_twice", ConsoleTab.Mode.AUTO);
       statement(lane, "DROP TABLE IF EXISTS seam_once", ConsoleTab.Mode.AUTO);
       lane.close();
@@ -1364,39 +1338,33 @@ class ServersServerTest {
     var server = TestServer.of(Provider.MARIADB);
     var lane = lane(server, TestServer.DATABASE);
     var watcher = open(server);
-    var apps = new ArrayList<App<State>>();
-    CatalogTreeTest c = null;
-    try {
+    try (var c = new CatalogRig(dir)) {
       for (var sql : List.of(
           "DROP TABLE IF EXISTS seam_plain, seam_kept",
           "CREATE TABLE seam_plain (id integer) ENGINE=MyISAM",
           "CREATE TABLE seam_kept (id integer) ENGINE=InnoDB")) {
         statement(lane, sql, ConsoleTab.Mode.AUTO);
       }
-      c = app(server, apps);
-      var app = apps.getFirst();
+      var app = console(c, server);
       var tab = app.state().consoles(null).getFirst();
       c.run(
           app,
           ConsoleTransactions.MANUAL
-              + ConsoleTest.type(
+              + ConsoleRig.type(
                   "INSERT INTO seam_kept VALUES (1);\nINSERT INTO seam_plain VALUES (1);")
-              + ConsoleTest.RUN_ALL
-              + ConsoleTest.type("\nROLLBACK")
+              + ConsoleRig.RUN_ALL
+              + ConsoleRig.type("\nROLLBACK")
               + "key Enter control\nframe\nframe\n");
       eventually(tab::outcomeWaiting);
       c.run(
           app,
           "advance 0.5\nframe\nadvance 1\nframe\npress role=button label=\"Cancel\"\nframe\n"
-              + CatalogTreeTest.SETTLE);
+              + CatalogRig.SETTLE);
       assertTrue(
           ConsoleTransactions.noticed(app).contains(ConsoleTab.PARTLY),
           ConsoleTransactions.noticed(app));
       assertEquals(1L, count(watcher, "seam_plain"), "MyISAM keeps it");
     } finally {
-      if (c != null) {
-        c.tearDown();
-      }
       statement(lane, "DROP TABLE IF EXISTS seam_plain, seam_kept", ConsoleTab.Mode.AUTO);
       lane.close();
       watcher.close();

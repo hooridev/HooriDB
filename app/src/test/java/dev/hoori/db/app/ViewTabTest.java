@@ -1,11 +1,11 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.MonitorTabTest.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -22,7 +22,7 @@ import dev.hoori.db.core.definition.ViewChange;
 import dev.hoori.db.core.execution.Failure;
 import java.nio.file.Path;
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -50,18 +50,18 @@ class ViewTabTest {
         WITH NO DATA""";
 
   // A materialized view beside the view.
-  static final String OUTLINE = CatalogTreeTest.PG_OUTLINE.replace(
+  static final String OUTLINE = CatalogRig.PG_OUTLINE.replace(
       "    @order_totals\n", "    %recent\n      id: bigint\n    @order_totals\n");
 
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  @AutoClose
+  private CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
+    c = new CatalogRig(dir);
     c.servers
         .serve(PG, Provider.POSTGRESQL, "16.4", OUTLINE)
         .view(
@@ -77,11 +77,6 @@ class ViewTabTest {
             new References(
                 List.of(new Reference(PUBLIC, Reference.Kind.TABLE, "orders", "")), List.of()),
             true);
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
   }
 
   /** The app with the connection, its database and schema public open. */
@@ -233,7 +228,7 @@ class ViewTabTest {
     var dropped = c.tree("dropped");
     assertEquals(List.of(), app.state().views(null), "Its tab closes");
     assertFalse(dropped.contains("label=\"order_totals\""), dropped);
-    assertTrue(CatalogTreeTest.message(dropped).contains("Dropped order_totals"), dropped);
+    assertTrue(TreeText.message(dropped).contains("Dropped order_totals"), dropped);
   }
 
   @Test
@@ -436,7 +431,7 @@ class ViewTabTest {
           PG, FakeServers.serverError(Failure.Kind.CONNECTION_LOST, "it did not end"));
       c.run(app, ConsoleTransactions.EXIT + SETTLE);
       assertTrue(c.servers.interrupted.contains(refresh), c.servers.interrupted.toString());
-      CatalogTreeTest.eventually(() -> !app.state().notices.isEmpty());
+      CatalogRig.eventually(() -> !app.state().notices.isEmpty());
       var notice = app.state().notices.getFirst();
       assertTrue(
           notice.what().contains("Closing the session that changes views failed: it did not end"),

@@ -1,10 +1,10 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.ConnectionsTest.line;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -16,7 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,24 +51,20 @@ class TableFilesTest {
   @TempDir
   Path dir;
 
-  private final TableTabTest t = new TableTabTest();
-  private CatalogTreeTest c;
+  @AutoClose
+  private TableRig t;
+
+  private CatalogRig c;
   private FakeServers servers;
   private Path out;
 
   @BeforeEach
   void setUp() throws Exception {
-    t.dir = dir;
-    t.setUp();
+    t = new TableRig(dir);
     c = t.c;
     servers = t.servers;
     servers.values(CUSTOMERS, List.of(List.of(1L, "Alice"), List.of(2L, "Bob, \"B\"")));
     out = Files.createDirectories(dir.resolve("files"));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    t.tearDown();
   }
 
   // A path as a script takes it in quotes.
@@ -213,7 +209,7 @@ class TableFilesTest {
     var cancelled = c.tree("cancelled");
     assertTrue(line(cancelled, "#export-outcome").contains("Export cancelled"), cancelled);
     assertTrue(servers.interrupted.contains("export " + CUSTOMERS), servers.interrupted.toString());
-    CatalogTreeTest.eventually(() -> {
+    CatalogRig.eventually(() -> {
       try {
         return files().isEmpty();
       } catch (Exception _) {
@@ -333,10 +329,10 @@ class TableFilesTest {
 
   @Test
   void withholdsWhatFailedWhereItHoldsThePassword() throws Exception {
-    servers.refusesImported(CUSTOMERS, ConnectionsTest.PASSWORD);
+    servers.refusesImported(CUSTOMERS, FakeSecrets.PASSWORD);
     var file = Files.writeString(
         out.resolve("people.csv"),
-        "id,name\n3," + ConnectionsTest.PASSWORD + "\nx,Eve\n4," + ConnectionsTest.PASSWORD + "\n");
+        "id,name\n3," + FakeSecrets.PASSWORD + "\nx,Eve\n4," + FakeSecrets.PASSWORD + "\n");
     var app = importing(file, "press role=radio label=\"Skip the row and go on\"\nframe\n");
     c.run(app, press("import") + SETTLE + "snap skipped\n");
     var skipped = c.tree("skipped");
@@ -348,9 +344,9 @@ class TableFilesTest {
 
   @Test
   void withholdsTheRowItStoppedAtWhereItHoldsThePassword() throws Exception {
-    servers.refusesImported(CUSTOMERS, ConnectionsTest.PASSWORD);
+    servers.refusesImported(CUSTOMERS, FakeSecrets.PASSWORD);
     var file = Files.writeString(
-        out.resolve("people.csv"), "id,name\n3,Carol\n4," + ConnectionsTest.PASSWORD + "\n");
+        out.resolve("people.csv"), "id,name\n3,Carol\n4," + FakeSecrets.PASSWORD + "\n");
     var app = importing(file, "");
     c.run(app, press("import") + SETTLE + "snap stopped\n");
     var stopped = c.tree("stopped");
@@ -365,7 +361,7 @@ class TableFilesTest {
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Dan\n5,Eve\n");
     var app = importing(file, ONE_ROW_BATCH);
     c.run(app, press("import") + SHOWN);
-    CatalogTreeTest.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " 2"));
+    CatalogRig.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " 2"));
     c.run(app, press("import-cancel") + "snap cancelling\n");
     var cancelling = c.tree("cancelling");
     assertTrue(cancelling.contains("label=\"Cancelling the import\""), cancelling);
@@ -386,7 +382,7 @@ class TableFilesTest {
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Dan\n5,Eve\n");
     var app = importing(file, ONE_ROW_BATCH);
     c.run(app, press("import") + SHOWN);
-    CatalogTreeTest.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " 2"));
+    CatalogRig.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " 2"));
     c.run(app, "key Escape\nframe\n" + SETTLE + SHOWN + "snap cancelled\n");
     gate.countDown();
     var cancelled = c.tree("cancelled");
@@ -399,11 +395,11 @@ class TableFilesTest {
   void aCancelAsTheImportCommitsSaysAllWentInAndTheTableIsReadAgain() throws Exception {
     var gate = servers.hold("import " + CUSTOMERS + " commit");
     var app = t.shop();
-    c.run(app, TableTabTest.table("customers") + SETTLE);
+    c.run(app, TableRig.table("customers") + SETTLE);
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Dan\n");
     importing(app, file, "");
     c.run(app, press("import") + SHOWN);
-    CatalogTreeTest.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " commit"));
+    CatalogRig.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " commit"));
     var reads = reads();
     c.run(app, press("import-cancel") + "snap cancelling\n");
     assertTrue(c.tree("cancelling").contains("label=\"Cancelling the import\""));
@@ -431,8 +427,8 @@ class TableFilesTest {
     c.ready(app, readOnly);
     c.run(
         app,
-        CatalogTreeTest.START + CatalogTreeTest.open("shop-prod") + SETTLE
-            + CatalogTreeTest.open("shop") + SETTLE + CatalogTreeTest.open("public") + SETTLE
+        CatalogRig.START + CatalogRig.open("shop-prod") + SETTLE
+            + CatalogRig.open("shop") + SETTLE + CatalogRig.open("public") + SETTLE
             + menu("customers", "Data", CatalogTree.IMPORT) + SETTLE + "snap refused\n");
     var refused = c.tree("refused");
     assertTrue(line(refused, "#read-only").contains("The connection is read-only"), refused);
@@ -443,7 +439,7 @@ class TableFilesTest {
   @Test
   void theKeyboardOpensDataForTheSelectedTableEvenWithAnotherTabActive() throws Exception {
     var app = t.shop();
-    c.run(app, TableTabTest.table("orders") + SETTLE + """
+    c.run(app, TableRig.table("orders") + SETTLE + """
         press role=treeitem label="customers"
         frame
         key F10 shift
