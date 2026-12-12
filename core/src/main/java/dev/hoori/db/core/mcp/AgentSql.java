@@ -12,6 +12,7 @@ import dev.hoori.db.core.execution.Status;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Purpose;
+import dev.hoori.db.core.mcp.AgentExecute.EndOutcome;
 import dev.hoori.db.core.mcp.AgentExecute.Outcome;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
@@ -107,6 +108,59 @@ public final class AgentSql {
   private static Outcome.Failed refused(String reason, Transaction transaction, long started) {
     return new Outcome.Failed(
         Failure.of(Failure.Kind.OTHER, reason), transaction, elapsed(started), false);
+  }
+
+  /** Send COMMIT only for a confirmed open transaction. A lost session after dispatch leaves the outcome uncertain. */
+  public static EndOutcome commit(Session session, String sql, Runnable sent)
+      throws QueryException {
+    long started = System.nanoTime();
+    var before = session.status().transaction();
+    if (before != Transaction.OPEN) {
+      return new EndOutcome.NotOpen(before, elapsed(started));
+    }
+    return end(session, sql, true, sent, started);
+  }
+
+  /** Send the user's explicit rollback even when the previous statement failed. */
+  public static EndOutcome rollback(Session session, String sql) throws QueryException {
+    return end(session, sql, false, () -> {}, System.nanoTime());
+  }
+
+  /** A commit queued before closing the session may already have ended its transaction. */
+  public static EndOutcome rollbackBeforeClose(Session session, String sql) throws QueryException {
+    long started = System.nanoTime();
+    var before = session.status().transaction();
+    if (before == Transaction.NONE) {
+      return new EndOutcome.NotOpen(before, elapsed(started));
+    }
+    return end(session, sql, false, () -> {}, started);
+  }
+
+  private static EndOutcome end(
+      Session session, String sql, boolean commit, Runnable sent, long started)
+      throws QueryException {
+    var run = session.run(sql, Purpose.TRANSACTION);
+    Portion portion;
+    Abandoned ended;
+    try {
+      sent.run();
+      portion = run.next(1);
+    } finally {
+      ended = run.close();
+    }
+    var failure = portion.failure();
+    boolean lost = ended.connectionLost() || portion.connectionLoss() != null;
+    var after = transaction(session, portion.transaction(), lost);
+    var messages = portion.messages();
+    var took = elapsed(started);
+    if (failure != null) {
+      return new EndOutcome.Failed(failure, after, messages, commit && lost, took, lost);
+    }
+    if (commit) {
+      return new EndOutcome.Committed(after, messages, took);
+    }
+    boolean incomplete = messages.stream().anyMatch(m -> m.code() == AgentExecute.NOT_ROLLED_BACK);
+    return new EndOutcome.RolledBack(after, messages, incomplete, took);
   }
 
   private static Transaction transaction(Session session, Transaction reported, boolean lost) {
