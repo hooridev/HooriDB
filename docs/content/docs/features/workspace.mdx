@@ -1,9 +1,9 @@
 ---
 title: Workspace
-description: Organize connections in folders, give them colors, move, duplicate and delete them.
+description: Organize connections, queries and diagrams in folders and see what happens when you move or delete an item.
 ---
 
-The Workspace sidebar holds your folders, connections, and [workspace queries](/docs/features/saved-queries). HooriDB saves the tree structure, folder open/closed states, connection settings, and workspace queries in `workspace.json`. Passwords are stored separately in the system keyring only if you leave **Save in system keyring** on.
+**Workspace** is the sidebar for your connections, folders, [saved queries](/docs/features/saved-queries) and [ER diagrams](/docs/features/er-diagrams). HooriDB saves these items and the open folders in `workspace.json`. Connection passwords are kept separately. Select **Save in system keyring** to remember a password between sessions.
 
 <Shot
   name="workspace"
@@ -12,72 +12,51 @@ The Workspace sidebar holds your folders, connections, and [workspace queries](/
 
 ## Create a folder or connection
 
-1. Press **+** in the Workspace toolbar, open the **File** menu, or right-click an existing folder.
-2. Choose **New folder…** or **New connection…**.
-3. For a folder, enter a **Name** and press **Create**.
+Press **+** in Workspace, open **File**, or right-click a folder. Choose **New connection…**, **New query…** or **New folder…**. To save an ER diagram, open the diagram and press **Save to workspace…**.
 
-A new folder or connection is placed inside the folder you selected, inside the folder of the connection you selected, or at the top level if nothing is selected. Folders can be nested up to 240 levels deep.
+New items go into the selected folder or the folder containing the selected item. With no selection, they go at the top level. Queries saved from a console and diagrams saved from a tab go into their connection's folder.
 
-## Rename a folder
-
-1. Right-click the folder in Workspace.
-2. Choose **Rename…**.
-3. Enter the new **Name** and press **Rename**.
+To find an open tab in the tree, right-click its tab and choose **Reveal in Workspace** when available. HooriDB expands the folders containing the item.
 
 ## Move folders and connections
 
-You can move any folder or connection in two ways:
+- Drag an item before or after another item, or drop it inside a folder. You can also right-click an item, choose **Move to**, and select **Top level** or a folder by its full path. The current location is checked.
+- To rename a connection, use **Profile > Edit…**. Moving a connection keeps it connected and leaves its tabs open.
 
-- Drag it in the Workspace tree to place it before, after, or inside another folder.
-- Right-click it, open **Move to**, and choose **Top level** or any folder listed by its path (for example, `Production / Archive`).
+Folders can be nested up to 240 levels deep. You cannot move a folder inside itself or one of its subfolders.
 
-Moving a connection keeps it connected and leaves its open table and console tabs open.
+## Rename a folder
+
+Right-click a folder, query or diagram and choose **Rename…**. Enter the new name and press **Rename**.
 
 ## Mark connections with a color
 
-Assign a color to tell environments apart (such as red for production and green for local).
-
-- In the connection dialog, pick a color next to **Color**.
-- Or right-click a connection in Workspace, open **Color**, and choose **None**, **Blue**, **Violet**, **Purple**, **Pink**, **Red**, **Orange**, **Amber**, **Green**, **Teal**, or **Gray**.
-
-The color appears as a vertical bar next to the connection in Workspace, in **Go to table…**, and on every table and console tab belonging to that connection. Changing only a connection's color does not disconnect it.
+Choose **Color** from a connection's menu or pick a color in the connection dialog. For example, use red for production and green for local development. The color appears in Workspace, in **Go to table…** and on the connection's tabs. Changing the color from the menu keeps the connection open.
 
 ## Edit or duplicate a connection
 
-### Edit a connection
+**Profile > Edit…** opens the connection settings. If you're connected, confirm the disconnect and resolve any pending transactions. Press **Save** when you're done. Changing the server or database closes tabs that depend on the old destination, such as tables and views. Console text stays available.
 
-1. Right-click the connection and choose **Profile > Edit…**.
-2. If the connection is currently open, HooriDB asks to disconnect it first (and prompts about any console that may hold uncommitted work). Press **Disconnect** to continue.
-3. Change any settings and press **Save**.
+**Profile > Duplicate** places a copy immediately after the original in the same folder. The copy has its own identity, no saved password and [agent access](/docs/features/agents) turned off.
 
-If you change the server type, host, port, or database, HooriDB closes open table tabs for that connection. Its console tabs stay open with their text.
+## Delete a connection
 
-If you uncheck **Save in system keyring** while editing a connection whose keyring state could not be read, HooriDB asks the keyring to delete any saved password for that connection when you save.
+Right-click the connection and choose **Delete…**. Confirm the disconnect if prompted, review any uncommitted work, then press **Delete**.
 
-### Duplicate a connection
+Deleting a connection removes its profile from HooriDB, closes its table and console tabs, clears its query history and requests removal of its saved password. The database itself stays intact. Saved queries remain available for other connections. Saved diagrams still refer to the deleted connection and show that it is unavailable.
 
-Right-click a connection and choose **Profile > Duplicate**. HooriDB inserts a copy named `<name> (copy)` right after the original in the same folder. The copy does not carry over the saved password.
+## Delete a folder
 
-## Delete a connection or folder
+Right-click the folder and choose **Delete…**. An empty folder disappears immediately. For a folder with contents, check the counts in the dialog before choosing an action.
 
-### Delete a connection
+| Action               | Result                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| **Move contents up** | Removes the folder and puts its contents in its place. Open connections stay connected.                                   |
+| **Delete contents**  | Deletes the folder and its nested connections, queries and diagrams. HooriDB asks about pending work before closing tabs. |
 
-1. Right-click the connection and choose **Delete…**.
-2. If the connection is open, press **Disconnect** when prompted (and resolve any open console transactions).
-3. Press **Delete** in the confirmation dialog.
+## If the keyring is unavailable
 
-Deleting a connection closes its open table and console tabs, removes its statement history, and deletes its password from the system keyring if one was saved there.
-
-### Delete a folder
-
-1. Right-click the folder and choose **Delete…**.
-2. If the folder is empty, HooriDB deletes it right away.
-3. If the folder contains anything, the dialog shows how many connections it holds (including those inside subfolders) and offers two options:
-   - **Move contents up**: removes the folder and moves its contents up one level. Open connections stay connected.
-   - **Delete contents**: deletes the folder and every connection inside it, after prompting about any open console transactions. Passwords, open tabs, and statement history for those connections are removed too.
-
-If the system keyring fails to delete a connection's password, that connection and its folder stay in the workspace, and the dialog lists which connections were kept.
-
-## If the system keyring does not answer
-
-Keyring requests run one at a time. If the keyring does not respond within 5 seconds while saving or deleting a connection, HooriDB shows a warning and enables **Cancel** so you can give up waiting. The connection is left unchanged, and any later keyring request waits behind the unfinished one.
+- If the system keyring is unavailable, HooriDB can remove a connection while leaving its password in the keyring. It shows a warning when this happens.
+- If the keyring reports an error deleting a password, the affected connection and its folder stay in Workspace. Connections already deleted remain deleted. Review the list in the dialog before retrying.
+- If a request takes longer than five seconds, **Cancel** lets you stop waiting. The keyring may still finish that request. Later keyring requests wait for it to finish. Check the saved password before connecting again.
+- If HooriDB could not check for a stored password while editing a connection, clearing **Save in system keyring** requests its removal when you save.
