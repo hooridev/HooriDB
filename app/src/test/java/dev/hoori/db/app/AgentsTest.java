@@ -1928,8 +1928,8 @@ class AgentsTest {
       awaitCompleted(s, session2, listCall);
 
       var activeSession = s.agents.sessions().getFirst();
-      assertEquals(2, activeSession.actions.size());
-      int queryActionNum = activeSession.actions.getFirst().number;
+      assertEquals(2, activeSession.history.actions().size());
+      int queryActionNum = activeSession.history.actions().getFirst().number();
       Script.run(OPENED + """
           press #action-rows-%d-%d
           frame
@@ -2024,10 +2024,14 @@ class AgentsTest {
         awaitCompleted(s, session, call);
       }
       var agentSession = s.agents.sessions().getFirst();
-      assertTrue(agentSession.actions.size() >= 22);
-      long kept = agentSession.actions.stream().filter(a -> a.rowsData != null).count();
-      assertEquals(Agents.MAX_KEPT_ROW_RESULTS, kept, "only last 20 row results stay in memory");
-      assertTrue(agentSession.actions.get(0).rowsData == null, "oldest row result must be evicted");
+      assertTrue(agentSession.history.actions().size() >= 22);
+      long kept = agentSession.history.actions().stream()
+          .filter(a -> agentSession.history.rows(a) != null)
+          .count();
+      assertEquals(AgentHistory.KEPT_ROWS, kept, "only last 20 row results stay in memory");
+      assertNull(
+          agentSession.history.rows(agentSession.history.actions().getFirst()),
+          "oldest row result must be evicted");
 
       // 3. Statement timeout cancels a long-running query.
       s.agents.queryTimeout = Duration.ofSeconds(2);
@@ -2049,7 +2053,8 @@ class AgentsTest {
       var slowOut = json(call2026(s, TOOL_AWAIT_APPROVAL, awaitArgs(session, slowReq)));
       assertTrue(slowOut.at(POINTER_IS_ERROR).asBoolean(), slowOut.toString());
       assertTrue(slowOut.at(POINTER_TEXT).stringValue().contains("timed out"), slowOut.toString());
-      assertEquals("Timed out", agentSession.actions.getLast().outcome);
+      assertEquals(
+          "Timed out", agentSession.history.actions().getLast().summary().outcome());
 
       // A timed-out query's lane is in doubt: the next query opens a new one.
       var afterTimeout =
@@ -2575,7 +2580,8 @@ class AgentsTest {
       assertEquals("open", retOut.at("/result/structuredContent/transaction").stringValue());
       var agentSession = s.agents.sessions().getFirst();
       assertTrue(
-          agentSession.actions.getLast().rowsData != null, "returning execute keeps rows for tab");
+          agentSession.history.rows(agentSession.history.actions().getLast()) != null,
+          "returning execute keeps rows for tab");
 
       // Queue a waiting execute, then press the Agents tab Commit button.
       var waitingBeforeCommit =
@@ -2974,9 +2980,9 @@ class AgentsTest {
       assertFalse(exOut.at(POINTER_IS_ERROR).asBoolean(), exOut.toString());
       assertEquals(warning, exOut.at(POINTER_STRUCTURED + "/warnings/0").stringValue());
       assertTrue(exOut.at(POINTER_TEXT).stringValue().contains(warning), exOut.toString());
-      var action = s.agents.sessions().getFirst().actions.getLast();
-      assertEquals("OK, 1 warning", action.outcome);
-      assertEquals(warning, action.warnings);
+      var action = s.agents.sessions().getFirst().history.actions().getLast();
+      assertEquals("OK, 1 warning", action.summary().outcome());
+      assertEquals(warning, action.summary().warnings());
 
       // A commit that runs as its session ends reports its own outcome, and no rollback.
       String commitKey = "run " + PG_HOST + " COMMIT";
@@ -3571,15 +3577,15 @@ class AgentsTest {
 
       // Verify the Agents tab's action history kept the query's rows for grid inspection.
       var agentSession = s.agents.sessions().getFirst();
-      var findAction = agentSession.actions.stream()
-          .filter(a -> findStmt.equals(a.statement))
+      var findAction = agentSession.history.actions().stream()
+          .filter(a -> findStmt.equals(a.target().statement()))
           .findFirst()
           .orElseThrow();
-      assertTrue(findAction.rowsData != null && findAction.rowsData.rows.size() == 2);
+      assertEquals(2, agentSession.history.rows(findAction).rows.size());
       Script.run(
           OPENED
               + "press #action-rows-%d-%d\nframe\nsnap mongo-grid\n"
-                  .formatted(agentSession.number, findAction.number),
+                  .formatted(agentSession.number, findAction.number()),
           rig.app,
           rig.out);
       var gridTree = Files.readString(rig.out.resolve("mongo-grid.tree.txt"));
@@ -3622,7 +3628,8 @@ class AgentsTest {
           rig.app,
           rig.out);
       assertTrue(
-          agentSession.actions.stream().noneMatch(a -> a.statement.contains("top-secret-pw")),
+          agentSession.history.actions().stream()
+              .noneMatch(a -> a.target().statement().contains("top-secret-pw")),
           "pwd must be masked in action history");
       assertTrue(
           s.statements.entries().stream()

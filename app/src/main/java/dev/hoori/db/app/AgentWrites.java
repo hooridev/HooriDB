@@ -2,7 +2,6 @@ package dev.hoori.db.app;
 
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.document.Script;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Message;
@@ -151,34 +150,6 @@ final class AgentWrites {
     }
   }
 
-  /** Outcome of running one agent SQL {@code execute} statement. */
-  record ExecuteRun(
-      McpTools.ToolResult result,
-      String outcomeLabel,
-      List<Field> fields,
-      List<List<Object>> rows,
-      int rowCount,
-      long affectedRows,
-      boolean truncated,
-      Duration duration,
-      String loss,
-      String warnings) { // the server's warnings of a statement that ran, one a line, or null
-
-    static ExecuteRun failed(String message, String outcomeLabel, Duration duration) {
-      return new ExecuteRun(
-          McpTools.ToolResult.error(message),
-          outcomeLabel,
-          null,
-          null,
-          -1,
-          -1,
-          false,
-          duration,
-          null,
-          null);
-    }
-  }
-
   /** Outcome of running {@code commit} or {@code rollback} on a write session. */
   record EndRun(
       McpTools.ToolResult result,
@@ -293,14 +264,14 @@ final class AgentWrites {
       String statement,
       Script.Parsed parsed,
       String maskedStatement,
-      Consumer<ExecuteRun> onDone) {
+      Consumer<AgentRun> onDone) {
     if (rollbackFinishing(ws)) {
-      onDone.accept(ExecuteRun.failed(ROLLBACK_FINISHING, OUTCOME_FAILED, Duration.ZERO));
+      onDone.accept(AgentRun.failed(ROLLBACK_FINISHING, OUTCOME_FAILED, Duration.ZERO));
       return null;
     }
     var live = s.catalog.live(ws.connectionId);
     if (live == null || !(live.phase instanceof Live.Connected connected)) {
-      onDone.accept(ExecuteRun.failed(NOT_CONNECTED, OUTCOME_FAILED, Duration.ZERO));
+      onDone.accept(AgentRun.failed(NOT_CONNECTED, OUTCOME_FAILED, Duration.ZERO));
       return null;
     }
     String targetDb = resolvedDatabase(s, ws, ws.connectionId, requestedDatabase);
@@ -308,7 +279,7 @@ final class AgentWrites {
     String openDb = perDb ? targetDb : "";
     String useDb = perDb || targetDb.isEmpty() ? null : targetDb;
     if (!ensureWriteLane(s, ws, openDb, useDb)) {
-      onDone.accept(ExecuteRun.failed(NOT_CONNECTED, OUTCOME_FAILED, Duration.ZERO));
+      onDone.accept(AgentRun.failed(NOT_CONNECTED, OUTCOME_FAILED, Duration.ZERO));
       return null;
     }
     if (!ws.documents && ws.pinnedDatabase == null) {
@@ -364,7 +335,7 @@ final class AgentWrites {
       Live live,
       String maskedStatement,
       Executed executed,
-      Consumer<ExecuteRun> onDone) {
+      Consumer<AgentRun> onDone) {
     ws.runningExecute = null;
     boolean sameLane = ws.laneSession == ranSession;
     var outcome = executed.outcome();
@@ -373,12 +344,12 @@ final class AgentWrites {
         && (unanswered(ws, sameLane, lost || failure.kind() == Failure.Kind.CANCELLED)
             || ws.documents && lost)) {
       lostWrite(s, ws, sameLane, lost);
-      onDone.accept(ExecuteRun.failed(writeUncertain(lost), OUTCOME_UNCERTAIN, took));
+      onDone.accept(AgentRun.failed(writeUncertain(lost), OUTCOME_UNCERTAIN, took));
       drainIfSameLane(ws, sameLane);
       return;
     }
     int earlier = ws.statements.size();
-    var run = toExecuteRun(live, outcome, executed.messages());
+    var run = toRun(live, outcome, executed.messages());
     if (sameLane) {
       ws.laneUsedDb = executed.usedDb();
       updateAfterExecute(s, ws, maskedStatement, outcome);
@@ -395,7 +366,7 @@ final class AgentWrites {
    * a deadlock's rollback does, says so in the result and the notices, so that no write is lost
    * unsaid.
    */
-  private static ExecuteRun withLoss(State s, WriteSession ws, int earlier, ExecuteRun run) {
+  private static AgentRun withLoss(State s, WriteSession ws, int earlier, AgentRun run) {
     if (earlier == 0 || !ws.statements.isEmpty()) {
       return run;
     }
@@ -404,19 +375,7 @@ final class AgentWrites {
         + (earlier == 1 ? " earlier statement is" : " earlier statements are")
         + " lost.";
     s.notice(connectionName(s, ws.connectionId), AgentExecute.ROLLBACK_SQL, loss, true, null);
-    var failed =
-        ExecuteRun.failed(run.result().text() + " " + loss, run.outcomeLabel(), run.duration());
-    return new ExecuteRun(
-        failed.result(),
-        failed.outcomeLabel(),
-        null,
-        null,
-        -1,
-        -1,
-        false,
-        failed.duration(),
-        loss,
-        null);
+    return run.withLoss(loss);
   }
 
   private static void updateAfterExecute(
@@ -459,69 +418,38 @@ final class AgentWrites {
     }
   }
 
-  private static ExecuteRun toExecuteRun(
-      Live live, AgentExecute.Outcome outcome, List<Message> messages) {
+  private static AgentRun toRun(Live live, AgentExecute.Outcome outcome, List<Message> messages) {
     var warnings = warningTexts(live, messages);
-    String counted = warnings.isEmpty() ? "" : ", " + counted(warnings.size(), "warning");
-    String warningLines = warnings.isEmpty() ? null : String.join("\n", warnings);
     return switch (outcome) {
       case AgentExecute.Outcome.Refused(var msg) ->
-        ExecuteRun.failed(msg, "Refused", Duration.ZERO);
-      case AgentExecute.Outcome.Rows(
-          var fields,
-          var rows,
-          var json,
-          var truncated,
-          var _,
-          var _,
-          var _,
-          var took,
-          var _) -> {
-        String label = truncated ? "Truncated" : "OK";
-        addWarnings(json, warnings);
-        yield new ExecuteRun(
-            McpTools.ToolResult.ok(json),
-            label + counted,
-            fields,
-            rows,
-            rows.size(),
-            -1,
-            truncated,
-            took,
-            null,
-            warningLines);
+        AgentRun.failed(msg, AgentHistory.REFUSED, Duration.ZERO);
+      case AgentExecute.Outcome.Rows rows -> {
+        addWarnings(rows.json(), warnings);
+        yield AgentRun.rows(
+            rows.json(), rows.fields(), rows.rows(), rows.truncated(), rows.took(), warnings);
       }
-      case AgentExecute.Outcome.Count(var affected, var json, var _, var took, var _) -> {
-        addWarnings(json, warnings);
-        yield new ExecuteRun(
-            McpTools.ToolResult.ok(json),
-            "OK" + counted,
-            null,
-            null,
-            -1,
-            affected,
-            false,
-            took,
-            null,
-            warningLines);
+      case AgentExecute.Outcome.Count count -> {
+        addWarnings(count.json(), warnings);
+        yield AgentRun.changed(count.json(), count.affectedRows(), count.took(), warnings);
       }
-      case AgentExecute.Outcome.Failed(var failure, var _, var took, var _, var written) -> {
+      case AgentExecute.Outcome.Failed failed -> {
+        var failure = failed.failure();
+        long written = failed.affectedRows();
+        var took = failed.took();
         String label =
             failure.kind() == Failure.Kind.CANCELLED ? OUTCOME_CANCELLED : OUTCOME_FAILED;
         yield written < 0
-            ? ExecuteRun.failed(formatFailure(live, failure), label, took)
+            ? AgentRun.failed(formatFailure(live, failure), label, took)
             : partlyWritten(formatFailure(live, failure), label, took, written);
       }
     };
   }
 
   // A MongoDB write that failed after it changed some documents, which stay changed.
-  private static ExecuteRun partlyWritten(
-      String message, String label, Duration took, long written) {
+  private static AgentRun partlyWritten(String message, String label, Duration took, long written) {
     String text = message + " Before it failed, it changed " + counted(written, "document")
         + ", which stay changed.";
-    return new ExecuteRun(
-        McpTools.ToolResult.error(text), label, null, null, -1, written, false, took, null, null);
+    return AgentRun.partial(text, label, took, written);
   }
 
   private static void onExecuteError(
@@ -531,13 +459,13 @@ final class AgentWrites {
       Live live,
       String maskedStatement,
       Exception error,
-      Consumer<ExecuteRun> onDone) {
+      Consumer<AgentRun> onDone) {
     ws.runningExecute = null;
     boolean sameLane = ws.laneSession == ranSession;
     boolean lost = Lane.disconnected(error);
     if (unanswered(ws, sameLane, noAnswer(error)) || ws.documents && lost) {
       lostWrite(s, ws, sameLane, lost);
-      onDone.accept(ExecuteRun.failed(writeUncertain(lost), OUTCOME_UNCERTAIN, Duration.ZERO));
+      onDone.accept(AgentRun.failed(writeUncertain(lost), OUTCOME_UNCERTAIN, Duration.ZERO));
       drainIfSameLane(ws, sameLane);
       return;
     }
@@ -550,7 +478,7 @@ final class AgentWrites {
           s,
           ws,
           earlier,
-          ExecuteRun.failed(Words.title(ce.failure()) + ".", OUTCOME_FAILED, Duration.ZERO)));
+          AgentRun.failed(Words.title(ce.failure()) + ".", OUTCOME_FAILED, Duration.ZERO)));
       drainIfSameLane(ws, sameLane);
       return;
     }
@@ -561,7 +489,7 @@ final class AgentWrites {
       String label =
           qe.failure() == QueryException.Failure.CANCELLED ? OUTCOME_CANCELLED : OUTCOME_FAILED;
       onDone.accept(withLoss(
-          s, ws, earlier, ExecuteRun.failed(formatQueryException(live, qe), label, Duration.ZERO)));
+          s, ws, earlier, AgentRun.failed(formatQueryException(live, qe), label, Duration.ZERO)));
       drainIfSameLane(ws, sameLane);
       return;
     }
@@ -569,7 +497,7 @@ final class AgentWrites {
       ws.serverTx = Transaction.UNKNOWN;
       ws.addStatement(maskedStatement);
     }
-    onDone.accept(ExecuteRun.failed("Execution failed.", OUTCOME_FAILED, Duration.ZERO));
+    onDone.accept(AgentRun.failed("Execution failed.", OUTCOME_FAILED, Duration.ZERO));
     drainIfSameLane(ws, sameLane);
   }
 
