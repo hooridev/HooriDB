@@ -1,30 +1,35 @@
 package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
+import static com.rethinkj.ui.El.el;
 import static com.rethinkj.ui.El.row;
 import static com.rethinkj.ui.kit.Button.Variant.PRIMARY;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
 import static com.rethinkj.ui.kit.Checkbox.checkbox;
+import static com.rethinkj.ui.kit.Icon.icon;
 import static com.rethinkj.ui.kit.Label.label;
 
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.FileDialog;
+import com.rethinkj.ui.Len;
+import com.rethinkj.ui.Style;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
-import com.rethinkj.ui.kit.Card;
 import com.rethinkj.ui.kit.ComboBox;
-import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Dialog;
 import com.rethinkj.ui.kit.Form;
 import com.rethinkj.ui.kit.Format;
+import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Prop;
 import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.StatusBar;
+import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TabGroups;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.ServerVersion;
@@ -87,7 +92,6 @@ final class FileRunDialog implements Guard.Guarded {
   String problem; // why the file could not be chosen or the run not begun, or null
   final ComboBox.State connectionBox = new ComboBox.State();
   final ComboBox.State databaseBox = new ComboBox.State();
-  final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.ROWS);
 
   private FileRun run; // while it runs and after
   private AtomicBoolean began; // whether the run began on its session, once it was asked to run
@@ -98,7 +102,7 @@ final class FileRunDialog implements Guard.Guarded {
   FileRun.Progress progress; // the last told, or null before the first
   FileRun.Report report; // once it ended
   String failure; // once it ended without a report, why
-  private List<FileRun.Failed> failed = List.of(); // the report's, the password masked
+  private FileRunFailures inspector;
 
   private FileRunDialog(UUID id, String database) {
     this.id = id;
@@ -215,14 +219,21 @@ final class FileRunDialog implements Guard.Guarded {
     for (var f : ended.failures()) {
       masked.add(new FileRun.Failed(
           f.line(),
+          f.firstLine(),
           Credentials.without(f.statement(), password),
           Credentials.without(f.message(), password)));
     }
-    failed = List.copyOf(masked);
-    report = ended;
+    report = new FileRun.Report(
+        ended.ending(),
+        ended.progress(),
+        masked,
+        ended.transaction(),
+        ended.committedAt(),
+        ended.took());
+    if (!masked.isEmpty()) inspector = new FileRunFailures(report.failures());
     progress = ended.progress();
     if (ended.transaction() == FileRun.Kept.IN_DOUBT) {
-      var why = failed.isEmpty() ? "" : " " + failed.getLast().message().replace('\n', ' ');
+      var why = masked.isEmpty() ? "" : " " + masked.getLast().message().replace('\n', ' ');
       s.notice(
           connectionName(s),
           file.getFileName().toString(),
@@ -554,107 +565,163 @@ final class FileRunDialog implements Guard.Guarded {
   }
 
   private El ended(State s) {
-    Theme t = Theme.CURRENT.get();
-    float unit = t.size().control();
-    El content = col().w(2 * ConnectionDialog.width()).gap(t.space().m());
-    content.child(label(file.getFileName() + " on " + where(s)).wrapText());
-    if (failure != null) {
-      content.child(Callout.callout(Callout.Kind.DANGER, "Not run", failure));
-    } else {
-      var kind = switch (report.ending()) {
-        case RAN -> report.progress().failed() == 0 ? Callout.Kind.SUCCESS : Callout.Kind.WARNING;
-        case STOPPED -> Callout.Kind.DANGER;
-        case CANCELLED -> Callout.Kind.WARNING;
-      };
-      content.child(Callout.callout(kind, outcome(), summary()).key("outcome"));
-    }
-    if (!failed.isEmpty()) {
-      var columns = List.of(
-          new DataGrid.Column(
-                  "Line",
-                  3 * unit,
-                  DataGrid.DataType.INTEGER,
-                  row -> failed.get(row).line() == 0
-                      ? ""
-                      : Format.LONG.text(failed.get(row).line()))
-              .sortable(false),
-          new DataGrid.Column(
-                  "Statement", 12 * unit, DataGrid.DataType.TEXT, row -> first(failed.get(row)))
-              .sortable(false),
-          new DataGrid.Column(
-                  "Error",
-                  16 * unit,
-                  DataGrid.DataType.TEXT,
-                  row -> failed.get(row).message().replace('\n', ' '))
-              .sortable(false));
-      El grid = DataGrid.dataGrid(
-              columns, failed.size(), DataGrid.options().select(selection).copy(s.app.clipboard()))
-          .key("failures")
-          .label("Failed statements")
-          .grow(1);
-      content.child(Card.flush(grid).wFull().h(8 * unit));
-      long more = report.progress().failed() - failed.size();
-      if (more > 0) {
-        content.child(label(
-                Label.Variant.MUTED,
-                "And " + Format.LONG.text(more) + " more, which are not listed: the first "
-                    + Format.LONG.text((long) FileRun.LISTED) + " are.")
-            .wrapText());
-      }
-    }
+    var profile = s.profile(id);
     Runnable close = () -> close(s);
     El ok = button(PRIMARY, "Close", close).key("close");
-    return Dialog.dialog(TITLE, content, List.of(ok), ok, close);
+    var options = Dialog.options()
+        .defaultButton(ok)
+        .leading(icon(Symbol.CODE, Icon.Variant.ACCENT, 22))
+        .trailing(destination(s, profile));
+    var t = Theme.CURRENT.get();
+    var window = s.app.windows().of(s.app);
+    int listed = report == null ? 0 : report.failures().size();
+    float width = switch (listed) {
+      case 0 -> 560;
+      case 1 -> 724;
+      default -> 964;
+    };
+    if (window != null) {
+      float sides = 4 * t.space().xl() + 2 * t.size().stroke();
+      width = Math.min(width, Math.max(480, window.width() - sides));
+    }
+    El content = col().w(width).gap(16);
+    if (failure != null) {
+      content.children(
+          label(file.getFileName().toString()).wrapText(),
+          Callout.callout(Callout.Kind.DANGER, "Not run", failure));
+    } else {
+      content.child(result(t));
+      var detail = summary();
+      if (!detail.isEmpty()) content.child(label(detail).wrapText());
+      if (inspector != null) {
+        content.child(inspector.view(s, profile, width));
+        long count = report.progress().failed();
+        boolean limited = count > listed;
+        if (limited) {
+          content.child(label(
+                  Label.Variant.MUTED,
+                  "Showing the first " + listed + " of " + Format.LONG.text(count)
+                      + " failed statements.")
+              .wrapText());
+        }
+        options.start(inspector.copyButton(s, limited));
+      }
+    }
+    return Dialog.dialog(TITLE, content, List.of(ok), close, options).key("file-result");
+  }
+
+  private El destination(State s, ConnectionProfile profile) {
+    var name = connectionName(s);
+    var target = row()
+        .align(Style.Align.CENTER)
+        .gap(6)
+        .children(
+            icon(
+                profile == null ? Symbol.DATABASE : Logos.plain(profile.provider()),
+                Icon.Variant.MUTED,
+                16),
+            Tooltip.whenShortened(
+                label(Label.Variant.MUTED, name).fontSize(13).minSize(0, 0).ellipsis(), name));
+    if (!database.isEmpty()) {
+      target.children(
+          icon(Symbol.CHEVRON_RIGHT, Icon.Variant.MUTED, 16),
+          Tooltip.whenShortened(
+              label(Label.Variant.STRONG, database).minSize(0, 0).ellipsis(), database));
+    }
+    target.style().maxWidth = Len.percent(.55f);
+    return target;
+  }
+
+  private El result(Theme t) {
+    var name = file.getFileName().toString();
+    var info =
+        statements(report.progress().statements()) + "  ·  " + Format.DURATION.text(report.took());
+    return row()
+        .align(Style.Align.CENTER)
+        .gap(12)
+        .key("outcome")
+        .children(
+            el().size(40, 40)
+                .shrink(0)
+                .radius(10)
+                .center()
+                .fill(t.surface().band())
+                .child(icon(Symbol.DOCUMENT_DATA, Icon.Variant.ACCENT, 22)),
+            col()
+                .gap(4)
+                .minSize(0, 0)
+                .grow(1)
+                .children(
+                    Tooltip.whenShortened(
+                        label(Label.Variant.STRONG, name)
+                            .fontSize(16)
+                            .ellipsis()
+                            .minSize(0, 0),
+                        name),
+                    label(Label.Variant.MUTED, info).fontSize(13).wrapText()),
+            row()
+                .align(Style.Align.CENTER)
+                .gap(7)
+                .shrink(0)
+                .children(statusIcon(), label(Label.Variant.STRONG, outcome())));
+  }
+
+  private El statusIcon() {
+    return switch (report.ending()) {
+      case STOPPED -> icon(Symbol.DISMISS_CIRCLE, Icon.Variant.DANGER, 18);
+      case CANCELLED -> icon(Symbol.WARNING, Icon.Variant.WARNING, 18);
+      case RAN ->
+        report.progress().failed() == 0
+            ? icon(Symbol.CHECKMARK_CIRCLE, Icon.Variant.SUCCESS, 18)
+            : icon(Symbol.WARNING, Icon.Variant.WARNING, 18);
+    };
   }
 
   /** How the run ended, in a few words. */
   private String outcome() {
-    if (failure != null) {
-      return "Not run";
-    }
+    if (failure != null) return "Not run";
     return switch (report.ending()) {
-      case RAN ->
-        report.progress().failed() == 0
-            ? "Ran to its end"
-            : "Ran to its end, " + Format.LONG.text(report.progress().failed()) + " failed";
-      case STOPPED -> "Stopped at an error";
+      case RAN -> {
+        long count = report.progress().failed();
+        if (count > 0)
+          yield "Completed with " + Format.LONG.text(count) + (count == 1 ? " error" : " errors");
+        yield report.transaction() == FileRun.Kept.COMMITTED
+            ? "Transaction committed"
+            : "Completed";
+      }
+      case STOPPED -> {
+        // The stopping error may have come after the list filled, or outside a statement.
+        var failed = report.failures();
+        long line = failed.isEmpty() || failed.size() == FileRun.LISTED
+            ? 0
+            : failed.getLast().line();
+        yield line > 0 ? "Stopped at line " + Format.LONG.text(line) : "Stopped at an error";
+      }
       case CANCELLED -> "Cancelled";
     };
   }
 
-  // What ran, where it stopped, and what became of the transaction.
   private String summary() {
-    var p = report.progress();
-    var text = new StringBuilder(
-        switch (report.ending()) {
-          case RAN ->
-            statements(p.statements()) + " ran in " + Format.DURATION.text(report.took()) + ".";
-          case STOPPED -> {
-            // The failure it stopped at is the last listed, where none was left out.
-            var line = failed.isEmpty() || failed.size() < p.failed()
-                ? 0
-                : failed.getLast().line();
-            yield (line > 0
-                    ? "It stopped at line " + Format.LONG.text(line) + ", after "
-                    : "After ")
-                + statements(p.statements()) + ".";
-          }
-          case CANCELLED ->
-            (endedBy != null ? "Cancelled as " + endedBy + ", after " : "Cancelled after ")
-                + statements(p.statements()) + ".";
-        });
-    boolean stopped = report.ending() != FileRun.Ending.RAN && p.statements() > 0;
+    var text = new StringBuilder();
+    if (report.ending() == FileRun.Ending.CANCELLED) {
+      text.append(endedBy == null ? "Cancelled after " : "Cancelled as " + endedBy + ", after ")
+          .append(statements(report.progress().statements()))
+          .append('.');
+    }
     switch (report.transaction()) {
-      case NONE ->
-        text.append(
-            stopped
-                ? " Committed changes remain. Any open transaction is rolled back when the session closes."
-                : "");
-      case COMMITTED -> text.append(" The transaction was committed.");
+      case NONE -> {
+        if (report.ending() != FileRun.Ending.RAN && report.progress().statements() > 0) {
+          text.append(
+              " Committed changes remain. Any open transaction is rolled back when the session closes.");
+        }
+      }
+      case COMMITTED -> {
+        /* Shown in the heading. */
+      }
       case ROLLED_BACK -> text.append(rolledBack());
       case IN_DOUBT -> text.append(" The transaction's end failed. ").append(IN_DOUBT);
     }
-    return text.toString();
+    return text.toString().strip();
   }
 
   // The SQL text identifies potential commit points. Only the server knows what persisted.
@@ -689,12 +756,5 @@ final class FileRunDialog implements Guard.Guarded {
 
   static String statements(long n) {
     return Format.LONG.text(n) + (n == 1 ? " statement" : " statements");
-  }
-
-  // The first line of a failed statement, as the grid shows it.
-  private static String first(FileRun.Failed failed) {
-    var text = failed.statement().strip();
-    int end = text.indexOf('\n');
-    return end < 0 ? text : text.substring(0, end).stripTrailing() + " …";
   }
 }

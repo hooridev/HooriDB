@@ -88,10 +88,15 @@ public final class FileRun {
    *
    * @param line the line of the file where the server says the failure is, or where the step
    *     begins; 0 for the file itself
+   * @param firstLine where the excerpt begins, even if the server points to a later line
    * @param statement the start of its text, at most {@link #SHOWN} chars, with passwords masked
    * @param message why, in the server's words; withheld where the statement holds a password
    */
-  public record Failed(long line, String statement, String message) {}
+  public record Failed(long line, long firstLine, String statement, String message) {
+    public Failed(long line, String statement, String message) {
+      this(line, line, statement, message);
+    }
+  }
 
   /** How a run ended. */
   public enum Ending {
@@ -482,13 +487,17 @@ public final class FileRun {
     } else {
       message = message(failure);
     }
-    list(at, Texts.start(masked, SHOWN), message);
+    list(new Failed(at, line, Texts.start(masked, SHOWN), message));
   }
 
   // Lists a failure, where the report has room for it.
   private void list(long line, String statement, String message) {
+    list(new Failed(line, statement, message));
+  }
+
+  private void list(Failed failure) {
     if (failures.size() < LISTED) {
-      failures.add(new Failed(line, statement, message));
+      failures.add(failure);
     }
   }
 

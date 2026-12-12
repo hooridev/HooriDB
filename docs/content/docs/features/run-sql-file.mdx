@@ -7,7 +7,7 @@ Use **Run SQL file** for a script or plain SQL dump on PostgreSQL, MySQL, MariaD
 
 <Shot
   name="run-sql-file"
-  alt="The Run SQL file dialog after a run that went on past an error, listing the statement that failed with its line and the server's error"
+  alt="Run SQL file showing the failed INSERT on line 17 and the server message that the promo code already exists"
 />
 
 ## Choose the destination
@@ -44,7 +44,13 @@ Press **Run**. The dialog shows progress in bytes and statements. **Hide** keeps
 
 Disconnecting, editing or deleting the connection, or closing HooriDB, also cancels the run. HooriDB asks for confirmation if the run has a transaction open. If the connection drops during a commit, check the destination before retrying.
 
-The report counts all failures and lists the first 1,000. It shows the line number, a statement excerpt and the error when available. When enabled, the [statement log](/docs/features/statement-log) keeps up to 4,096 characters per file statement. These statements stay out of [console history](/docs/features/history).
+## Inspect errors
+
+The report shows how the run ended, how many statements ran and how long it took. A single error opens directly. For multiple errors, select an entry in **Failed statements** or use the arrow keys to move through the list. The report lists up to 1,000 errors.
+
+The line badge points to the error when the server provides a location. The preview starts at the beginning of the statement and shows up to 500 characters. Use the copy buttons to copy the excerpt or the message separately. **Copy all errors** copies the listed errors with their line numbers, excerpts and messages.
+
+When enabled, the [statement log](/docs/features/statement-log) keeps up to 4,096 characters per file statement. These statements stay out of [console history](/docs/features/history).
 
 ## Restore a plain SQL dump
 
