@@ -3010,11 +3010,12 @@ class AgentsTest {
       session.remember(req);
       session.finish(req, result);
     }
-    assertEquals(waiting, session.request(1));
+    assertEquals(waiting, session.pending(1));
+    assertNull(session.pending(end), "completed calls release their request objects");
     int firstKept = end - AgentSession.KEPT_REQUESTS + 2;
-    assertNull(session.request(firstKept - 1));
-    assertEquals(result, session.request(firstKept).outcome.join());
-    assertEquals(result, session.request(end).outcome.join());
+    assertNull(session.outcome(firstKept - 1));
+    assertEquals(result, session.outcome(firstKept).join());
+    assertEquals(result, session.outcome(end).join());
   }
 
   @Test
@@ -3026,14 +3027,14 @@ class AgentsTest {
     }
     var result = ToolResult.error("ended");
     for (int n = 1; n <= end; n++) {
-      var pending = session.request(n);
+      var pending = session.pending(n);
       assertFalse(pending.outcome.isDone());
       session.finish(pending, result);
     }
     int firstKept = end - AgentSession.KEPT_REQUESTS + 1;
-    assertNull(session.request(firstKept - 1));
-    assertEquals(result, session.request(firstKept).outcome.join());
-    assertEquals(result, session.request(end).outcome.join());
+    assertNull(session.outcome(firstKept - 1));
+    assertEquals(result, session.outcome(firstKept).join());
+    assertEquals(result, session.outcome(end).join());
   }
 
   private static AgentRequest.Origin request(AgentSession session, int number) {
@@ -3071,7 +3072,7 @@ class AgentsTest {
       approveWaiting(s, slowCall.at(POINTER_REQUEST).intValue());
       assertTrue(rig.servers.awaitCall(slowKey, Duration.ofSeconds(5)));
       var rb = json(call2026(s, McpProtocol.TOOL_ROLLBACK, connArgs(session, pg.id())));
-      var rbReq = s.agents.sessions().getFirst().request(rb.at(POINTER_REQUEST).intValue());
+      var rbReq = s.agents.sessions().getFirst().pending(rb.at(POINTER_REQUEST).intValue());
       // The teardown's rollback says some changes stay, which the waiting rollback hears too.
       String stays = "Some non-transactional changed tables couldn't be rolled back";
       rig.servers.statement(

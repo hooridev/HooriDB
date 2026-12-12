@@ -1128,15 +1128,8 @@ final class Agents implements Guard.Guarded {
   }
 
   private McpTools.ToolResult awaitResult(Submitted sub) {
-    var waiter = new CompletableFuture<McpTools.ToolResult>();
+    var waiter = sub.waitFuture().copy();
     inFlight.add(waiter);
-    sub.waitFuture().whenComplete((result, err) -> {
-      if (err != null) {
-        waiter.completeExceptionally(err);
-      } else {
-        waiter.complete(result);
-      }
-    });
     try {
       long timeoutMillis = Math.max(1L, waitBound.toMillis());
       return waiter.get(timeoutMillis, TimeUnit.MILLISECONDS);
@@ -1686,26 +1679,20 @@ final class Agents implements Guard.Guarded {
     }
     attach(session, transport.sessionId());
     touch(s, session);
-    var req = session.request(requestNumber);
-    if (req == null) {
+    var outcome = session.outcome(requestNumber);
+    if (outcome == null) {
       return Submitted.of(McpTools.ToolResult.error("Unknown request: " + requestNumber));
     }
-    if (req.outcome.isDone()) {
-      return Submitted.of(req.outcome.join());
+    if (outcome.isDone()) {
+      return Submitted.of(outcome.join());
     }
     if (transport.identified()) {
-      var waiter = new CompletableFuture<McpTools.ToolResult>();
+      // Cancelling this wait must not cancel the underlying request or any other waiter.
+      var waiter = outcome.copy();
       awaitWaiters.put(transport, waiter);
-      req.outcome.whenComplete((result, err) -> {
-        if (err != null) {
-          waiter.completeExceptionally(err);
-        } else {
-          waiter.complete(result);
-        }
-      });
       return new Submitted(null, requestNumber, waiter, transport);
     }
-    return new Submitted(null, requestNumber, req.outcome, null);
+    return new Submitted(null, requestNumber, outcome, null);
   }
 
   void approve(State s, Approval req) {
@@ -1927,7 +1914,7 @@ final class Agents implements Guard.Guarded {
     var session = req.session; // by number, so that the timer keeps no result alive
     int number = req.number;
     s.app.after(seconds, () -> {
-      var stillRunning = session.request(number);
+      var stillRunning = session.pending(number);
       if (stillRunning instanceof AgentRequest.Query query && query.state == RequestState.RUNNING) {
         stopRunning(s, query);
         recordAction(s, query, "Timed out", queryTimeout);
@@ -2171,7 +2158,7 @@ final class Agents implements Guard.Guarded {
     var session = req.session;
     int number = req.number;
     s.app.after(REQUEST_EXPIRY.toSeconds(), () -> {
-      var live = session.request(number);
+      var live = session.pending(number);
       if (live instanceof Approval expired
           && expired.state == RequestState.WAITING
           && waiting.remove(expired)) {

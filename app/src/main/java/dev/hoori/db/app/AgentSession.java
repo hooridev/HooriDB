@@ -8,6 +8,7 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /** One open agent session, independent of the MCP transport revision. */
 final class AgentSession {
@@ -29,53 +30,70 @@ final class AgentSession {
   final Map<UUID, AgentWrites.WriteSession> writes = new LinkedHashMap<>();
   final AgentHistory history = new AgentHistory();
   AgentRequest.Approval activeRequest;
-  // Its last requests, for await_approval; older outcomes are let go, so memory stays bounded.
-  // Unfinished ones stay addressable, and one waiting at the head does not stop the trimming.
-  private final Map<Integer, AgentRequest> requests = new LinkedHashMap<>();
+  // Keep the result available to await_approval without retaining a completed editor and input.
+  private final Map<Integer, Reply> replies = new LinkedHashMap<>();
 
-  void remember(AgentRequest request) {
-    requests.put(request.number, request);
-    trimRequests();
+  private static final class Reply {
+    final UUID connection;
+    final boolean read;
+    final CompletableFuture<McpTools.ToolResult> outcome;
+    AgentRequest pending;
+
+    Reply(AgentRequest request) {
+      connection = request.connectionId;
+      read = request.reads();
+      outcome = request.outcome;
+      pending = request;
+    }
   }
 
-  AgentRequest request(int number) {
-    return requests.get(number);
+  void remember(AgentRequest request) {
+    replies.put(request.number, new Reply(request));
+    trimReplies();
+  }
+
+  AgentRequest pending(int number) {
+    var reply = replies.get(number);
+    return reply == null ? null : reply.pending;
+  }
+
+  CompletableFuture<McpTools.ToolResult> outcome(int number) {
+    var reply = replies.get(number);
+    return reply == null ? null : reply.outcome;
   }
 
   void finish(AgentRequest request, McpTools.ToolResult result) {
     request.state = RequestState.DONE;
-    if (request instanceof AgentRequest.Approval approval) {
-      approval.runningRead = null;
-    }
-    if (request instanceof AgentRequest.Execute execute) {
-      execute.runningWrite = null;
+    var reply = replies.get(request.number);
+    if (reply != null) {
+      reply.pending = null;
     }
     if (activeRequest == request) {
       activeRequest = null;
     }
     request.outcome.complete(result);
-    trimRequests();
+    trimReplies();
   }
 
   // Revoking access discards results the agent has not fetched. Keep failures and write outcomes.
   void forgetReads(UUID connectionId) {
-    requests
+    replies
         .values()
-        .removeIf(request -> connectionId.equals(request.connectionId)
-            && request.reads()
-            && request.outcome.isDone()
-            && !request.outcome.join().isError());
+        .removeIf(reply -> connectionId.equals(reply.connection)
+            && reply.read
+            && reply.outcome.isDone()
+            && !reply.outcome.join().isError());
   }
 
   void clearResults() {
     history.clear();
-    requests.clear(); // Scheduled timers may still hold the session.
+    replies.clear(); // Scheduled timers may still hold the session.
   }
 
-  private void trimRequests() {
-    var it = requests.values().iterator();
-    while (requests.size() > KEPT_REQUESTS && it.hasNext()) {
-      if (it.next().state == RequestState.DONE) {
+  private void trimReplies() {
+    var it = replies.values().iterator();
+    while (replies.size() > KEPT_REQUESTS && it.hasNext()) {
+      if (it.next().pending == null) {
         it.remove();
       }
     }
