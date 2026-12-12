@@ -30,29 +30,6 @@ S1192 core/src/main/java/dev/hoori/db/core/document/Shell.java "A number is need
 S1192 core/src/main/java/dev/hoori/db/core/mcp/McpProtocol.java "Argument '"
 S1192 core/src/main/java/dev/hoori/db/core/mcp/TokenStore.java "The MCP token file "
 S1192 core/src/main/java/dev/hoori/db/core/sql/Context.java "RIGHT"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "BETWEEN"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "CONFLICT"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "CROSS"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "DELETE"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "DISTINCT"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "EXCEPT"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "FETCH"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "HAVING"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "INNER"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "INSERT"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "INTERSECT"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "LIMIT"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "NATURAL"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "OFFSET"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "REPLACE"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "RETURNING"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "RIGHT"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "SELECT"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "STRAIGHT_JOIN"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "UNION"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "UPDATE"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "VALUES"
-S1192 core/src/main/java/dev/hoori/db/core/sql/Layout.java "WHERE"
 S1192 core/src/main/java/dev/hoori/db/core/types/CollectionSample.java " documents"
 S135 core/src/main/java/dev/hoori/db/core/routine/Routines.java#Routines.apply
 S135 core/src/main/java/dev/hoori/db/core/sql/Checks.java#Checks.checkUnknownColumns
@@ -148,12 +125,6 @@ S3776 core/src/main/java/dev/hoori/db/core/monitor/Credentials.java#Credentials.
 S3776 core/src/main/java/dev/hoori/db/core/monitor/SqlMonitor.java#SqlMonitor.variables
 S3776 core/src/main/java/dev/hoori/db/core/query/Query.java#Query.stop
 S3776 core/src/main/java/dev/hoori/db/core/sql/EditableQuery.java#EditableQuery.singleTable
-S3776 core/src/main/java/dev/hoori/db/core/sql/Layout.java#Layout.afterAppend
-S3776 core/src/main/java/dev/hoori/db/core/sql/Layout.java#Layout.codeGap
-S3776 core/src/main/java/dev/hoori/db/core/sql/Layout.java#Layout.inline
-S3776 core/src/main/java/dev/hoori/db/core/sql/Layout.java#Layout.mapStatements
-S3776 core/src/main/java/dev/hoori/db/core/sql/Layout.java#Layout.numberToken
-S3776 core/src/main/java/dev/hoori/db/core/sql/Layout.java#Layout.updateClause
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPassword
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.masked
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.namesPassword

@@ -2,10 +2,11 @@ package dev.hoori.db.core.sql;
 
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.dialect.SyntaxDialect;
+import dev.hoori.db.core.sql.LayoutTokens.Kind;
+import dev.hoori.db.core.sql.LayoutTokens.Token;
 import dev.hoori.db.core.sql.Statements.Piece;
 import java.io.Serial;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -57,32 +58,37 @@ public final class Layout {
     }
   }
 
-  private enum Kind {
-    WORD,
-    NUMBER,
-    PARAMETER,
-    QUOTED,
-    STRING,
-    COMMENT,
-    OPERATOR,
-    PUNCTUATION
-  }
-
-  private record Token(Kind kind, int start, int end, boolean afterDot, boolean executable) {}
-
   private enum Clause {
     NONE,
-    SELECT,
+    SELECT("SELECT "),
     FROM,
     JOIN,
     CONDITION,
-    GROUP_BY,
-    ORDER_BY,
+    GROUP_BY("GROUP BY "),
+    ORDER_BY("ORDER BY "),
     INSERT_HEAD,
-    VALUES,
-    SET,
-    WITH,
-    OTHER
+    VALUES("VALUES "),
+    SET("SET "),
+    WITH(""),
+    OTHER;
+
+    final int listOffset;
+
+    Clause() {
+      listOffset = -1;
+    }
+
+    Clause(String prefix) {
+      listOffset = prefix.length();
+    }
+
+    Clause onlyIf(boolean matches) {
+      return matches ? this : NONE;
+    }
+
+    boolean list() {
+      return listOffset >= 0;
+    }
   }
 
   private static final class Frame {
@@ -105,52 +111,66 @@ public final class Layout {
       this.closeIndent = closeIndent;
       this.subquery = subquery;
     }
+
+    void enter(Clause next) {
+      clause = next;
+      inBetween = false;
+      if (next.list()) {
+        listIndent = base + next.listOffset;
+      }
+    }
+
+    // Exclude CASE expressions and the AND inside BETWEEN from clause transitions.
+    boolean expression(String word) {
+      if (word.equals("CASE")) {
+        caseDepth++;
+        return true;
+      }
+      if (word.equals("END")) {
+        caseDepth = Math.max(0, caseDepth - 1);
+        return true;
+      }
+      if (caseDepth > 0) {
+        return true;
+      }
+      if (word.equals("BETWEEN")) {
+        inBetween = true;
+        return true;
+      }
+      if (inBetween && word.equals("AND")) {
+        inBetween = false;
+        return true;
+      }
+      return false;
+    }
   }
 
-  private static final Set<String> FOUR_CHAR_OPS = Set.of("!~~*");
-  private static final Set<String> THREE_CHAR_OPS =
-      Set.of("<=>", "->>", "#>>", "!~*", "!~~", "~~*", "||/");
-  private static final Set<String> TWO_CHAR_OPS = Set.of(
-      "<>", "!=", "<=", ">=", "||", "&&", "::", "->", "#>", "#-", "@>", "<@", "?&", "?|", "<<",
-      ">>", ":=", "=>", "~*", "!~", "~~", "@@", "|/", "^@", "**");
+  private static final String DELETE = "DELETE";
+  private static final String DISTINCT = "DISTINCT";
+  private static final String LIMIT = "LIMIT";
+  private static final String NATURAL = "NATURAL";
+  private static final String OFFSET = "OFFSET";
+  private static final String SELECT = "SELECT";
+  private static final String STRAIGHT_JOIN = "STRAIGHT_JOIN";
+  private static final String UPDATE = "UPDATE";
+  private static final String VALUES = "VALUES";
 
-  // Keywords after which '(' takes a leading space (not a function call).
+  // These words and those that introduce a unary expression take a space before '('.
   private static final Set<String> SPACE_BEFORE_PAREN = Set.of(
-      "SELECT",
       "FROM",
-      "WHERE",
-      "AND",
-      "OR",
-      "NOT",
-      "IN",
-      "AS",
-      "ON",
-      "HAVING",
-      "WHEN",
-      "THEN",
-      "ELSE",
-      "CASE",
-      "BETWEEN",
-      "LIKE",
-      "ILIKE",
-      "IS",
       "INTO",
-      "VALUES",
-      "SET",
       "USING",
       "EXISTS",
       "ANY",
-      "ALL",
       "SOME",
       "OVER",
       "FILTER",
       "WITHIN",
-      "DISTINCT",
       "UNION",
       "INTERSECT",
       "EXCEPT",
       "JOIN",
-      "STRAIGHT_JOIN",
+      STRAIGHT_JOIN,
       "CONFLICT",
       "TABLE",
       "INDEX",
@@ -158,11 +178,6 @@ public final class Layout {
       "UNIQUE",
       "KEY",
       "REFERENCES",
-      "RETURN",
-      "RETURNING",
-      "LIMIT",
-      "OFFSET",
-      "BY",
       "TO",
       "FOR",
       "WITH",
@@ -171,7 +186,7 @@ public final class Layout {
 
   // Keywords after which '+', '-', '~', '!' is unary (no space between it and its operand).
   private static final Set<String> UNARY_AFTER = Set.of(
-      "SELECT",
+      SELECT,
       "WHERE",
       "AND",
       "OR",
@@ -190,22 +205,22 @@ public final class Layout {
       "AS",
       "BY",
       "SET",
-      "VALUES",
+      VALUES,
       "RETURN",
       "RETURNING",
-      "LIMIT",
-      "OFFSET",
-      "DISTINCT",
+      LIMIT,
+      OFFSET,
+      DISTINCT,
       "ALL");
 
   private static final Set<String> DELETE_MODIFIERS =
-      Set.of("DELETE", "LOW_PRIORITY", "QUICK", "IGNORE");
+      Set.of(DELETE, "LOW_PRIORITY", "QUICK", "IGNORE");
   private static final Set<String> SET_DDL_NEXT =
       Set.of("NULL", "DEFAULT", "NOT", "DATA", "STATISTICS", "STORAGE", "SCHEMA", "TABLESPACE");
 
   private static final int MAX_INDENT = 80;
   private static final Pattern WHITE = Pattern.compile("\\s+");
-  private static final Set<String> QUERY_AFTER_AS = Set.of("SELECT", "WITH", "VALUES");
+  private static final Set<String> QUERY_AFTER_AS = Set.of(SELECT, "WITH", VALUES);
 
   private final String text;
   private final SyntaxDialect syntax;
@@ -234,12 +249,14 @@ public final class Layout {
     int n = tokens.size();
     this.codeFrom = new int[n];
     this.codeUpTo = new int[n];
-    for (int k = n - 1, code = -1; k >= 0; k--) {
-      code = isPlainComment(tokens.get(k)) ? code : k;
+    int code = -1;
+    for (int k = n - 1; k >= 0; k--) {
+      code = tokens.get(k).plainComment() ? code : k;
       codeFrom[k] = code;
     }
-    for (int k = 0, code = -1; k < n; k++) {
-      code = isPlainComment(tokens.get(k)) ? code : k;
+    code = -1;
+    for (int k = 0; k < n; k++) {
+      code = tokens.get(k).plainComment() ? code : k;
       codeUpTo[k] = code;
     }
     Arrays.fill(stmtOf, -1);
@@ -277,7 +294,7 @@ public final class Layout {
       }
       throw new UnclosedException(open.start(), open.end(), open.kind());
     }
-    var tokens = tokenize(text, pieces, syntax);
+    var tokens = new LayoutTokens(text, pieces, syntax).read();
     if (tokens.isEmpty()) {
       return "";
     }
@@ -302,7 +319,7 @@ public final class Layout {
     int p = 0;
     for (int k = 0; k < tokens.size(); k++) {
       var token = tokens.get(k);
-      if (isPlainComment(token)) {
+      if (kept[k] || token.plainComment()) {
         continue;
       }
       while (p < statements.size() && statements.get(p).end() <= token.start()) {
@@ -314,164 +331,23 @@ public final class Layout {
           && isPunct(k, ';')
           && token.start() >= statements.get(p - 1).end()) {
         stmtOf[k] = p - 1;
-      } else if (syntax.clientDelimiter()
-          && token.kind() == Kind.WORD
-          && keyword(k).equals("DELIMITER")
-          && (k == 0 || breaks(k) > 0 || isPunct(k - 1, ';'))) {
-        int lineEnd = text.indexOf('\n', token.start());
-        if (lineEnd < 0) {
-          lineEnd = text.length();
-        }
-        kept[k] = true;
-        while (k + 1 < tokens.size() && tokens.get(k + 1).start() < lineEnd) {
-          k++;
-          kept[k] = true;
-        }
+      } else if (startsDelimiter(k)) {
+        keepLine(k);
       }
     }
   }
 
-  private static List<Token> tokenize(String text, List<Piece> pieces, SyntaxDialect syntax) {
-    var tokens = new ArrayList<Token>();
-    int k = 0;
-    while (k < pieces.size()) {
-      var piece = pieces.get(k);
-      int next = k + 1;
-      switch (piece.kind()) {
-        case COMMENT ->
-          tokens.add(new Token(
-              Kind.COMMENT,
-              piece.start(),
-              piece.end(),
-              false,
-              isExecutable(text, piece.start(), syntax)));
-        case STRING -> tokens.add(new Token(Kind.STRING, piece.start(), piece.end(), false, false));
-        case PARAMETER ->
-          tokens.add(new Token(Kind.PARAMETER, piece.start(), piece.end(), false, false));
-        case QUOTED -> tokens.add(new Token(Kind.QUOTED, piece.start(), piece.end(), false, false));
-        case CODE -> next = codeToken(text, pieces, k, syntax, tokens);
-      }
-      k = next;
-    }
-    return tokens;
+  private boolean startsDelimiter(int k) {
+    return syntax.clientDelimiter()
+        && keyword(k).equals("DELIMITER")
+        && (k == 0 || breaks(k) > 0 || isPunct(k - 1, ';'));
   }
 
-  private static boolean isExecutable(String text, int at, SyntaxDialect syntax) {
-    for (var opening : syntax.executableComments()) {
-      if (text.startsWith(opening, at)) {
-        return true;
-      }
+  private void keepLine(int k) {
+    int end = text.indexOf('\n', tokens.get(k).start());
+    while (k < tokens.size() && (end < 0 || tokens.get(k).start() < end)) {
+      kept[k++] = true;
     }
-    return false;
-  }
-
-  private static int codeToken(
-      String text, List<Piece> pieces, int k, SyntaxDialect syntax, List<Token> tokens) {
-    int start = pieces.get(k).start();
-    char c = text.charAt(start);
-    if (isDigit(c)) {
-      return numberToken(text, pieces, k, tokens);
-    }
-    if (isWordStart(c, syntax)) {
-      int last = k;
-      while (last + 1 < pieces.size()
-          && adjacentCode(pieces, last)
-          && isWordPart(text.charAt(pieces.get(last + 1).start()), syntax)) {
-        last++;
-      }
-      boolean afterDot = afterDot(text, tokens);
-      tokens.add(new Token(Kind.WORD, start, pieces.get(last).end(), afterDot, false));
-      return last + 1;
-    }
-    if ("()[]{},;.".indexOf(c) >= 0) {
-      tokens.add(new Token(Kind.PUNCTUATION, start, start + 1, false, false));
-      return k + 1;
-    }
-    int opLen = operatorLength(text, pieces, k);
-    tokens.add(new Token(Kind.OPERATOR, start, start + opLen, false, false));
-    return k + opLen;
-  }
-
-  private static int numberToken(String text, List<Piece> pieces, int k, List<Token> tokens) {
-    int start = pieces.get(k).start();
-    int last = k;
-    boolean hex = last + 1 < pieces.size()
-        && adjacentCode(pieces, last)
-        && text.charAt(start) == '0'
-        && (text.charAt(start + 1) == 'x' || text.charAt(start + 1) == 'X');
-    while (last + 1 < pieces.size()
-        && adjacentCode(pieces, last)
-        && isNumberPart(text.charAt(pieces.get(last + 1).start()))) {
-      last++;
-    }
-    if (!hex
-        && last + 1 < pieces.size()
-        && adjacentCode(pieces, last)
-        && text.charAt(pieces.get(last + 1).start()) == '.'
-        && !(last + 2 < pieces.size()
-            && adjacentCode(pieces, last + 1)
-            && text.charAt(pieces.get(last + 2).start()) == '.')) {
-      last++;
-      while (last + 1 < pieces.size()
-          && adjacentCode(pieces, last)
-          && isNumberPart(text.charAt(pieces.get(last + 1).start()))) {
-        last++;
-      }
-    }
-    // Scientific notation sign: e.g. 1e-3 or 1.5E+2.
-    char endChar = text.charAt(pieces.get(last).start());
-    if (!hex
-        && (endChar == 'e' || endChar == 'E')
-        && last + 2 < pieces.size()
-        && adjacentCode(pieces, last)
-        && adjacentCode(pieces, last + 1)) {
-      char sign = text.charAt(pieces.get(last + 1).start());
-      char after = text.charAt(pieces.get(last + 2).start());
-      if ((sign == '+' || sign == '-') && isDigit(after)) {
-        last += 2;
-        while (last + 1 < pieces.size()
-            && adjacentCode(pieces, last)
-            && isNumberPart(text.charAt(pieces.get(last + 1).start()))) {
-          last++;
-        }
-      }
-    }
-    tokens.add(new Token(Kind.NUMBER, start, pieces.get(last).end(), false, false));
-    return last + 1;
-  }
-
-  private static int operatorLength(String text, List<Piece> pieces, int k) {
-    int start = pieces.get(k).start();
-    int max = 1;
-    while (max < 4 && k + max < pieces.size() && adjacentCode(pieces, k + max - 1)) {
-      max++;
-    }
-    if (max >= 4 && FOUR_CHAR_OPS.contains(text.substring(start, start + 4))) {
-      return 4;
-    }
-    if (max >= 3 && THREE_CHAR_OPS.contains(text.substring(start, start + 3))) {
-      return 3;
-    }
-    if (max >= 2 && TWO_CHAR_OPS.contains(text.substring(start, start + 2))) {
-      return 2;
-    }
-    return 1;
-  }
-
-  private static boolean adjacentCode(List<Piece> pieces, int k) {
-    return pieces.get(k + 1).kind() == Piece.Kind.CODE
-        && pieces.get(k + 1).start() == pieces.get(k).end();
-  }
-
-  private static boolean afterDot(String text, List<Token> tokens) {
-    for (int i = tokens.size() - 1; i >= 0; i--) {
-      var token = tokens.get(i);
-      if (isPlainComment(token)) {
-        continue;
-      }
-      return token.kind() == Kind.PUNCTUATION && text.charAt(token.start()) == '.';
-    }
-    return false;
   }
 
   // Whether the laid-out text has the same strings, names and comments under either reading of a
@@ -496,7 +372,8 @@ public final class Layout {
       }
     }
     var statements = split.statements();
-    var afterTokens = tokenize(laid, Statements.pieces(laid, provider, quoting), syntax);
+    var afterTokens =
+        new LayoutTokens(laid, Statements.pieces(laid, provider, quoting), syntax).read();
     if (afterTokens.size() != tokens.size()) {
       return false;
     }
@@ -539,7 +416,7 @@ public final class Layout {
   private String write() {
     for (int k = 0; k < tokens.size(); k++) {
       var token = tokens.get(k);
-      boolean comment = isPlainComment(token);
+      boolean comment = token.plainComment();
       if (k > 0) {
         out.append(before(k, comment));
       }
@@ -625,7 +502,7 @@ public final class Layout {
       if (startsConditionOp(next, frame)) {
         return frame.base + 2;
       }
-      if (lastCode >= 0 && isPunct(lastCode, ',') && isListClause(frame.clause)) {
+      if (lastCode >= 0 && isPunct(lastCode, ',') && frame.clause.list()) {
         return frame.listIndent;
       }
     }
@@ -635,7 +512,7 @@ public final class Layout {
   // Fallback indentation when a line comment forces the next code token onto a new line.
   private int continuationIndent() {
     var frame = frames.peek();
-    if (frame.parenDepth == 0 && frame.bracketDepth == 0 && isListClause(frame.clause)) {
+    if (frame.parenDepth == 0 && frame.bracketDepth == 0 && frame.clause.list()) {
       return frame.listIndent;
     }
     return frame.base + 2;
@@ -647,24 +524,31 @@ public final class Layout {
       return text.substring(tokens.get(lastCode).end(), tokens.get(k).start());
     }
     if (lastCode < 0) {
-      // First code token after leading comment(s).
-      int b = breaks(k);
-      if (b > 1) {
-        return "\n\n";
-      }
-      return b > 0 ? "\n" : " ";
+      return leadingGap(k);
     }
     if (startsNewStatement(k)) {
-      resetFrames();
-      boolean alreadySeparated = separated;
-      afterStatement = false;
-      separated = false;
-      if (alreadySeparated) {
-        return breaks(k) > 1 ? "\n\n" : "\n";
-      }
+      return statementGap(k);
+    }
+    return clauseGap(k, frames.peek());
+  }
+
+  private String leadingGap(int k) {
+    int lines = breaks(k);
+    if (lines > 1) {
       return "\n\n";
     }
-    var frame = frames.peek();
+    return lines > 0 ? "\n" : " ";
+  }
+
+  private String statementGap(int k) {
+    resetFrames();
+    boolean singleBreak = separated && breaks(k) <= 1;
+    afterStatement = false;
+    separated = false;
+    return singleBreak ? "\n" : "\n\n";
+  }
+
+  private String clauseGap(int k, Frame frame) {
     if (frame.subquery && !frame.hadToken) {
       return indent(frame.base);
     }
@@ -675,7 +559,7 @@ public final class Layout {
       return "";
     }
     if (frame.parenDepth == 0 && frame.bracketDepth == 0) {
-      if (isPunct(lastCode, ',') && isListClause(frame.clause)) {
+      if (isPunct(lastCode, ',') && frame.clause.list()) {
         return indent(frame.listIndent);
       }
       if (startsMainClause(k, frame)) {
@@ -700,7 +584,7 @@ public final class Layout {
     if (prevStmt >= 0 && currStmt >= 0 && prevStmt != currStmt) {
       return true;
     }
-    return isPunct(lastCode, ';') && !isPunct(k, ';');
+    return isPunct(lastCode, ';');
   }
 
   private void beforeAppend(int k) {
@@ -745,178 +629,84 @@ public final class Layout {
         || frame.bracketDepth > 0) {
       return;
     }
-    var w = keyword(k);
-    if (isAlias(k)) {
-      return;
+    var word = keyword(k);
+    if (!isAlias(k) && !frame.expression(word)) {
+      updateClause(k, word, first, frame);
     }
-    if (w.equals("CASE")) {
-      frame.caseDepth++;
-      return;
-    }
-    if (w.equals("END")) {
-      if (frame.caseDepth > 0) {
-        frame.caseDepth--;
-      }
-      return;
-    }
-    if (frame.caseDepth > 0) {
-      return;
-    }
-    if (w.equals("BETWEEN")) {
-      frame.inBetween = true;
-      return;
-    }
-    if (w.equals("AND") && frame.inBetween) {
-      frame.inBetween = false;
-      return;
-    }
-    updateClause(k, w, first, frame);
   }
 
-  private void updateClause(int k, String w, boolean first, Frame frame) {
+  private void updateClause(int k, String word, boolean first, Frame frame) {
     if (first) {
-      if (w.equals("ALTER")) {
-        frame.inAlter = true;
-      } else if (w.equals("DELETE")) {
-        frame.inDeleteHead = true;
-        frame.clause = Clause.OTHER;
-        return;
-      } else if (w.equals("INSERT") || w.equals("REPLACE")) {
-        frame.clause = Clause.INSERT_HEAD;
-        return;
-      } else if (w.equals("WITH")) {
-        frame.clause = Clause.WITH;
-        frame.listIndent = frame.base;
+      frame.inAlter = word.equals("ALTER");
+      if (word.equals("WITH")) {
+        frame.enter(Clause.WITH);
         return;
       }
     }
-    if (frame.inDeleteHead && !DELETE_MODIFIERS.contains(w) && !w.equals("FROM")) {
+    if (frame.inDeleteHead && !DELETE_MODIFIERS.contains(word)) {
       frame.inDeleteHead = false;
-    }
-    switch (w) {
-      case "SELECT" -> {
-        frame.clause = Clause.SELECT;
-        frame.listIndent = frame.base + "SELECT ".length();
-        frame.inBetween = false;
-      }
-      case "DISTINCT" -> {
-        if (frame.clause == Clause.SELECT
-            && lastCode >= 0
-            && isWord(lastCode, "SELECT")
-            && !isWord(nextCode(k), "ON")) {
-          frame.listIndent = frame.base + "SELECT DISTINCT ".length();
-        }
-      }
-      case "FROM" -> {
-        if (frame.inDeleteHead) {
-          frame.inDeleteHead = false;
-          frame.clause = Clause.FROM;
-        } else if (!isDistinctFrom(k)) {
-          frame.clause = Clause.FROM;
-          frame.inBetween = false;
-        }
-      }
-      case "JOIN", "STRAIGHT_JOIN" -> {
-        frame.inJoinPrefix = false;
-        frame.clause = Clause.JOIN;
-        frame.inBetween = false;
-      }
-      case "INNER", "CROSS", "LEFT", "RIGHT", "FULL", "NATURAL" -> {
-        if (!frame.inJoinPrefix && startsJoin(k)) {
-          frame.inJoinPrefix = true;
-          frame.clause = Clause.JOIN;
-          frame.inBetween = false;
-        }
-      }
-      case "ON" -> {
-        if (frame.clause == Clause.JOIN) {
-          frame.clause = Clause.CONDITION;
-          frame.inBetween = false;
-        } else if (isWord(nextCode(k), "CONFLICT") || isWord(nextCode(k), "DUPLICATE")) {
-          frame.clause = Clause.OTHER;
-          frame.inBetween = false;
-        }
-      }
-      case "WHERE", "HAVING" -> {
-        frame.clause = Clause.CONDITION;
-        frame.inBetween = false;
-      }
-      case "GROUP" -> {
-        if (isWord(nextCode(k), "BY")) {
-          frame.clause = Clause.GROUP_BY;
-          frame.listIndent = frame.base + "GROUP BY ".length();
-          frame.inBetween = false;
-        }
-      }
-      case "ORDER" -> {
-        if (isWord(nextCode(k), "BY")) {
-          frame.clause = Clause.ORDER_BY;
-          frame.listIndent = frame.base + "ORDER BY ".length();
-          frame.inBetween = false;
-        }
-      }
-      case "SET" -> {
-        if (isSetClause(k, frame)) {
-          frame.clause = Clause.SET;
-          frame.listIndent = frame.base + "SET ".length();
-          frame.inBetween = false;
-        }
-      }
-      case "VALUES" -> {
-        if (isValuesClause(k, frame)) {
-          frame.clause = Clause.VALUES;
-          frame.listIndent = frame.base + "VALUES ".length();
-          frame.inBetween = false;
-        }
-      }
-      case "INSERT", "REPLACE" -> {
-        if (lastCode >= 0 && isPunct(lastCode, ')')) {
-          frame.clause = Clause.INSERT_HEAD;
-          frame.inBetween = false;
-        }
-      }
-      case "DELETE" -> {
-        if (lastCode >= 0 && isPunct(lastCode, ')')) {
-          frame.inDeleteHead = true;
-          frame.clause = Clause.OTHER;
-          frame.inBetween = false;
-        }
-      }
-      case "LIMIT",
-          "OFFSET",
-          "FETCH",
-          "FOR",
-          "RETURNING",
-          "UNION",
-          "INTERSECT",
-          "EXCEPT",
-          "WINDOW",
-          "UPDATE" -> {
-        if (!startsLateClause(k, w)) {
-          return;
-        }
-        frame.clause = Clause.OTHER;
-        frame.inBetween = false;
-      }
-      default -> {
-        // stay in current clause
+      if (word.equals("FROM")) {
+        frame.clause = Clause.FROM;
+        return;
       }
     }
+    if (word.equals(DISTINCT)
+        && frame.clause == Clause.SELECT
+        && isWord(lastCode, SELECT)
+        && !isWord(nextCode(k), "ON")) {
+      frame.listIndent = frame.base + "SELECT DISTINCT ".length();
+      return;
+    }
+    if (word.equals("ON") && frame.clause == Clause.JOIN) {
+      frame.enter(Clause.CONDITION);
+      return;
+    }
+    // JOIN completes a prefix such as LEFT OUTER without starting another line.
+    if (word.equals("JOIN") || word.equals(STRAIGHT_JOIN)) {
+      frame.inJoinPrefix = false;
+      frame.enter(Clause.JOIN);
+      return;
+    }
+    enterClause(k, word, first, frame);
+  }
+
+  private void enterClause(int k, String word, boolean first, Frame frame) {
+    var next = clauseAt(k, word, first, frame);
+    if (next == Clause.NONE) {
+      return;
+    }
+    if (next == Clause.JOIN) {
+      frame.inJoinPrefix = true;
+    }
+    if (word.equals(DELETE)) {
+      frame.inDeleteHead = true;
+    }
+    frame.enter(next);
   }
 
   private boolean startsMainClause(int k, Frame frame) {
-    if (!frame.hadToken || frame.caseDepth > 0) {
-      return false;
-    }
     var token = tokens.get(k);
-    if (token.kind() != Kind.WORD || token.afterDot() || isAlias(k)) {
+    if (!frame.hadToken
+        || frame.caseDepth > 0
+        || token.kind() != Kind.WORD
+        || token.afterDot()
+        || isAlias(k)) {
       return false;
     }
-    var w = keyword(k);
-    return switch (w) {
-      case "SELECT", "WHERE", "HAVING" -> true;
-      case "LIMIT",
-          "OFFSET",
+    var word = keyword(k);
+    if (word.equals("USING")) {
+      return frame.clause == Clause.FROM && nextCode(k) >= 0 && !isPunct(nextCode(k), '(');
+    }
+    return clauseAt(k, word, false, frame) != Clause.NONE;
+  }
+
+  // Both the line break before a keyword and the state after it use this classification.
+  private Clause clauseAt(int k, String word, boolean first, Frame frame) {
+    return switch (word) {
+      case SELECT -> Clause.SELECT;
+      case "WHERE", "HAVING" -> Clause.CONDITION;
+      case LIMIT,
+          OFFSET,
           "FETCH",
           "FOR",
           "RETURNING",
@@ -924,18 +714,23 @@ public final class Layout {
           "INTERSECT",
           "EXCEPT",
           "WINDOW",
-          "UPDATE" -> startsLateClause(k, w);
-      case "FROM" -> !frame.inDeleteHead && !isDistinctFrom(k);
-      case "GROUP", "ORDER" -> isWord(nextCode(k), "BY");
-      case "SET" -> isSetClause(k, frame);
-      case "VALUES" -> isValuesClause(k, frame);
-      case "ON" -> isWord(nextCode(k), "CONFLICT") || isWord(nextCode(k), "DUPLICATE");
-      case "USING" -> frame.clause == Clause.FROM && nextCode(k) >= 0 && !isPunct(nextCode(k), '(');
-      case "INSERT", "REPLACE", "DELETE" -> lastCode >= 0 && isPunct(lastCode, ')');
-      case "JOIN", "STRAIGHT_JOIN", "INNER", "CROSS", "LEFT", "RIGHT", "FULL", "NATURAL" ->
-        !frame.inJoinPrefix && startsJoin(k);
-      default -> false;
+          UPDATE -> Clause.OTHER.onlyIf(startsLateClause(k, word));
+      case "FROM" -> Clause.FROM.onlyIf(!frame.inDeleteHead && !isDistinctFrom(k));
+      case "GROUP" -> Clause.GROUP_BY.onlyIf(isWord(nextCode(k), "BY"));
+      case "ORDER" -> Clause.ORDER_BY.onlyIf(isWord(nextCode(k), "BY"));
+      case "SET" -> Clause.SET.onlyIf(isSetClause(k, frame));
+      case VALUES -> Clause.VALUES.onlyIf(isValuesClause(k, frame));
+      case "ON" -> Clause.OTHER.onlyIf(startsConflict(k));
+      case "INSERT", "REPLACE" -> Clause.INSERT_HEAD.onlyIf(first || afterCte());
+      case DELETE -> Clause.OTHER.onlyIf(first || afterCte());
+      case "JOIN", STRAIGHT_JOIN, "INNER", "CROSS", "LEFT", "RIGHT", "FULL", NATURAL ->
+        Clause.JOIN.onlyIf(!frame.inJoinPrefix && startsJoin(k));
+      default -> Clause.NONE;
     };
+  }
+
+  private boolean startsConflict(int k) {
+    return isWord(nextCode(k), "CONFLICT") || isWord(nextCode(k), "DUPLICATE");
   }
 
   // A word after AS names something, as in SELECT 1 AS limit or AS select, but for CREATE VIEW v AS
@@ -950,8 +745,8 @@ public final class Layout {
     return switch (w) {
       case "FETCH" -> isWord(nextCode(k), "FIRST") || isWord(nextCode(k), "NEXT");
       case "FOR" -> isLockingFor(k);
-      case "UPDATE" -> isUpdateClause();
-      case "OFFSET" -> startsOffset(k);
+      case UPDATE -> afterCte();
+      case OFFSET -> startsOffset(k);
       default -> true;
     };
   }
@@ -960,7 +755,7 @@ public final class Layout {
   private boolean startsOffset(int k) {
     int count = nextCode(k);
     return syntax.bareOffset()
-        || isWord(prevCode(prevCode(k)), "LIMIT")
+        || isWord(prevCode(prevCode(k)), LIMIT)
         || count >= 0 && (isWord(nextCode(count), "ROW") || isWord(nextCode(count), "ROWS"));
   }
 
@@ -978,7 +773,7 @@ public final class Layout {
 
   private boolean startsJoin(int k) {
     var w = keyword(k);
-    if (w.equals("JOIN") || w.equals("STRAIGHT_JOIN")) {
+    if (w.equals("JOIN") || w.equals(STRAIGHT_JOIN)) {
       return true;
     }
     int next = nextCode(k);
@@ -992,15 +787,15 @@ public final class Layout {
     if (w.equals("LEFT") || w.equals("RIGHT") || w.equals("FULL")) {
       return nw.equals("JOIN") || nw.equals("OUTER") && isWord(nextCode(next), "JOIN");
     }
-    if (w.equals("NATURAL")) {
-      return nw.equals("JOIN") || !nw.equals("NATURAL") && startsJoin(next);
+    if (w.equals(NATURAL)) {
+      return nw.equals("JOIN") || !nw.equals(NATURAL) && startsJoin(next);
     }
     return false;
   }
 
   private boolean isDistinctFrom(int k) {
     int prev = prevCode(k);
-    if (prev < 0 || !isWord(prev, "DISTINCT")) {
+    if (prev < 0 || !isWord(prev, DISTINCT)) {
       return false;
     }
     int before = prevCode(prev);
@@ -1009,7 +804,7 @@ public final class Layout {
 
   private boolean isLockingFor(int k) {
     int next = nextCode(k);
-    return isWord(next, "UPDATE")
+    return isWord(next, UPDATE)
         || isWord(next, "SHARE")
         || isWord(next, "NO")
         || isWord(next, "KEY");
@@ -1047,7 +842,7 @@ public final class Layout {
         && !isWord(prev, "DEFAULT");
   }
 
-  private boolean isUpdateClause() {
+  private boolean afterCte() {
     return lastCode >= 0 && isPunct(lastCode, ')');
   }
 
@@ -1061,9 +856,13 @@ public final class Layout {
     }
     // A VALUES list is a query where a table goes, as FROM (VALUES (1), (2)) AS t(a).
     var clause = frames.peek().clause;
-    return isWord(next, "SELECT")
+    return isWord(next, SELECT)
         || isWord(next, "WITH")
-        || isWord(next, "VALUES") && (clause == Clause.FROM || clause == Clause.JOIN);
+        || isWord(next, VALUES) && (clause == Clause.FROM || clause == Clause.JOIN);
+  }
+
+  private static String spaceIf(boolean needed) {
+    return needed ? " " : "";
   }
 
   private String inline(int a, int k, Frame frame) {
@@ -1071,7 +870,7 @@ public final class Layout {
     var curr = tokens.get(k);
     if (isPunct(k, '.')) {
       // Kept apart where written so, as in SELECT .5, which MySQL reads as one name joined.
-      return prev.end() < curr.start() ? " " : "";
+      return spaceIf(prev.end() < curr.start());
     }
     if (isPunct(k, ',') || isPunct(k, ';') || isPunct(k, ')') || isPunct(k, ']') || isOp(k, "::")) {
       return "";
@@ -1083,43 +882,56 @@ public final class Layout {
     if (isPunct(a, '(') || isPunct(a, '[') || isOp(a, "::")) {
       return "";
     }
+    return operandGap(a, k, frame);
+  }
+
+  private String operandGap(int a, int k, Frame frame) {
+    var prev = tokens.get(a);
+    var curr = tokens.get(k);
     if (prev.kind() == Kind.OPERATOR && curr.kind() == Kind.OPERATOR) {
-      return prev.end() < curr.start() || signAfter(a, k) ? " " : "";
+      return spaceIf(prev.end() < curr.start() || signAfter(a, k));
     }
     if (isPunct(k, '[')) {
-      boolean subscript = prev.kind() == Kind.WORD
-          || prev.kind() == Kind.QUOTED
-          || isPunct(a, ')')
-          || isPunct(a, ']');
-      return subscript && prev.end() == curr.start() ? "" : " ";
+      return spaceIf(!subscriptAfter(a) || prev.end() != curr.start());
     }
-    // A word or U& written right before a quote prefixes it, as N'x', _utf8mb4'x', @'v' or U&"x".
     boolean touching = prev.end() == curr.start();
-    if (touching
-        && (curr.kind() == Kind.STRING || curr.kind() == Kind.QUOTED)
-        && (prev.kind() == Kind.WORD || isOp(a, "&"))) {
-      return "";
-    }
-    if (touching && isOp(k, "&") && keyword(a).equals("U")) {
+    if (touching && quotePrefix(a, k)) {
       return "";
     }
     if (isPunct(k, '(')) {
       // MySQL reads a name with a space before its ( as no built-in function, as count (i INT).
       boolean spaced = prev.kind() == Kind.WORD && !touching;
-      return spaced || spaceBeforeParen(a, frame) ? " " : "";
+      return spaceIf(spaced || spaceBeforeParen(a, frame));
     }
+    return spaceIf(!tightOperand(a, k, frame));
+  }
+
+  private boolean subscriptAfter(int a) {
+    var kind = tokens.get(a).kind();
+    return kind == Kind.WORD || kind == Kind.QUOTED || isPunct(a, ')') || isPunct(a, ']');
+  }
+
+  // A word or U& written right before a quote prefixes it, as N'x', _utf8mb4'x', @'v' or U&"x".
+  private boolean quotePrefix(int a, int k) {
+    var kind = tokens.get(k).kind();
+    return (kind == Kind.STRING || kind == Kind.QUOTED)
+            && (tokens.get(a).kind() == Kind.WORD || isOp(a, "&"))
+        || isOp(k, "&") && keyword(a).equals("U");
+  }
+
+  private boolean tightOperand(int a, int k, Frame frame) {
     if (frame.bracketDepth > 0 && (isOp(a, ":") || isOp(k, ":"))) {
-      return "";
+      return true;
     }
-    // Preserve bind parameters (:name) when written without space.
-    if (isOp(a, ":") && curr.kind() == Kind.WORD && prev.end() == curr.start()) {
-      return "";
-    }
-    // Unary +, -, ~, !: no space between the operator and its operand.
-    if (isUnaryOp(a)) {
-      return "";
-    }
-    return " ";
+    // Preserve bind parameters (:name) written without space and keep unary signs attached.
+    return isOp(a, ":")
+            && tokens.get(k).kind() == Kind.WORD
+            && tokens.get(a).end() == tokens.get(k).start()
+        || isUnaryOp(a);
+  }
+
+  private static boolean separatesParen(String word) {
+    return SPACE_BEFORE_PAREN.contains(word) || UNARY_AFTER.contains(word);
   }
 
   private boolean spaceBeforeParen(int a, Frame frame) {
@@ -1128,7 +940,7 @@ public final class Layout {
       return true;
     }
     if (prev.kind() == Kind.WORD) {
-      if (!prev.afterDot() && SPACE_BEFORE_PAREN.contains(keyword(a))) {
+      if (!prev.afterDot() && separatesParen(keyword(a))) {
         return true;
       }
       if (frame.clause == Clause.INSERT_HEAD && frame.parenDepth == 0) {
@@ -1226,19 +1038,6 @@ public final class Layout {
     return tokens.get(k).kind() == Kind.STRING;
   }
 
-  private static boolean isPlainComment(Token token) {
-    return token.kind() == Kind.COMMENT && !token.executable();
-  }
-
-  private static boolean isListClause(Clause clause) {
-    return clause == Clause.SELECT
-        || clause == Clause.SET
-        || clause == Clause.GROUP_BY
-        || clause == Clause.ORDER_BY
-        || clause == Clause.VALUES
-        || clause == Clause.WITH;
-  }
-
   private boolean isPunct(int k, char c) {
     var token = tokens.get(k);
     return token.kind() == Kind.PUNCTUATION && text.charAt(token.start()) == c;
@@ -1268,26 +1067,5 @@ public final class Layout {
   private static String indent(int spaces) {
     // Capped, so that deep nesting does not grow the text by the square of its depth.
     return "\n" + " ".repeat(Math.clamp(spaces, 0, MAX_INDENT));
-  }
-
-  private static boolean isDigit(char c) {
-    return c >= '0' && c <= '9';
-  }
-
-  private static boolean isNumberPart(char c) {
-    return isDigit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-  }
-
-  private static boolean isWordStart(char c, SyntaxDialect syntax) {
-    return (c >= 'a' && c <= 'z')
-        || (c >= 'A' && c <= 'Z')
-        || c == '_'
-        || c == '$'
-        || c >= 0x80
-        || c == '@' && syntax.userVariables();
-  }
-
-  private static boolean isWordPart(char c, SyntaxDialect syntax) {
-    return isWordStart(c, syntax) || isDigit(c);
   }
 }
