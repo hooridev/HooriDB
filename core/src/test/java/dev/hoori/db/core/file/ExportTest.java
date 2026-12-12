@@ -117,6 +117,21 @@ class ExportTest {
   }
 
   @Test
+  void cleansUpTheCompleteExportWhenTheDestinationCannotBeReplaced() throws Exception {
+    var folder = Files.createDirectory(dir.resolve("existing"));
+    var original = Files.writeString(folder.resolve("notes"), "keep");
+    assertThrows(
+        IOException.class,
+        () -> Export.write(folder, Format.Json.ARRAY, each -> {
+          each.fields(FIELDS);
+          each.row(List.of(1L));
+          return 1;
+        }));
+    assertEquals("keep", Files.readString(original));
+    assertEquals(List.of(folder), files());
+  }
+
+  @Test
   void namesFilesAsFileSystemsTakeThemOncePerFolder() {
     var db = new Database("db", false);
     var tables = Stream.of(

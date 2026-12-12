@@ -1,6 +1,7 @@
 package dev.hoori.db.app;
 
 import com.rethinkj.ui.Work;
+import dev.hoori.db.core.AtomicFile;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Table;
@@ -23,7 +24,6 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -308,11 +308,9 @@ final class Sync {
       Commit commit,
       Work.Progress<Progress> progress)
       throws Exception {
-    var folder = file.toAbsolutePath().getParent();
-    var temporary = Files.createTempFile(folder, ".hooridb-", ".sql");
-    try {
+    try (var pending = AtomicFile.beside(file)) {
       Tally tally;
-      try (Writer out = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
+      try (Writer out = Files.newBufferedWriter(pending.path(), StandardCharsets.UTF_8)) {
         out.write(comment("Makes the rows of "
             + Rows.qualified(provider, sides.target().table()) + " equal to those of "
             + Rows.qualified(provider, sides.source().table()) + "."));
@@ -355,12 +353,8 @@ final class Sync {
       if (!commit.begin()) {
         throw new InterruptedException("Given up before the script took the file's place");
       }
-      // At once or not at all: a move that is not atomic may delete the file and then fail.
-      Files.move(
-          temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      pending.replace();
       return tally;
-    } finally {
-      Files.deleteIfExists(temporary);
     }
   }
 

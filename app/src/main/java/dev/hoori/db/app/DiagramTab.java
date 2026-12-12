@@ -23,6 +23,7 @@ import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.TabGroups;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Toasts;
+import dev.hoori.db.core.AtomicFile;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Container;
@@ -40,7 +41,6 @@ import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.query.QueryException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -649,23 +649,13 @@ final class DiagramTab implements Tab {
     exporting = s.app.background(
         "export the ER diagram",
         () -> {
-          // The path as the dialog confirmed it, replaced only once the image is whole: a move that
-          // is not atomic may delete the file and then fail.
-          var temporary =
-              Files.createTempFile(chosen.toAbsolutePath().getParent(), ".hooridb-", PNG);
-          try {
-            Files.write(temporary, bytes);
+          try (var pending = AtomicFile.beside(chosen)) {
+            Files.write(pending.path(), bytes);
             if (Thread.currentThread().isInterrupted()) {
               throw new InterruptedException(
                   "The tab closed before the image took the file's place");
             }
-            Files.move(
-                temporary,
-                chosen,
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING);
-          } finally {
-            Files.deleteIfExists(temporary);
+            pending.replace();
           }
           return chosen;
         },

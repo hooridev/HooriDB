@@ -1,5 +1,6 @@
 package dev.hoori.db.core.dump;
 
+import dev.hoori.db.core.AtomicFile;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.connection.Capability;
@@ -22,7 +23,6 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -268,10 +268,8 @@ public final class Dump {
     var sql = new Sql(connection, provider, Purpose.EXPORT);
     requireConnectedTo(sql, choice.database());
     var target = file.toAbsolutePath();
-    var folder = target.getParent();
-    var part = Files.createTempFile(folder, "." + target.getFileName() + "-", ".part");
-    var done = false;
-    try {
+    try (var pending = AtomicFile.beside(target)) {
+      var part = pending.path();
       Writing.Counts written;
       try (var out = Files.newBufferedWriter(part, StandardCharsets.UTF_8)) {
         written = new Writing(sql, choice, out, progress).write();
@@ -281,14 +279,8 @@ public final class Dump {
       if (Thread.currentThread().isInterrupted() || !progress.replacing()) {
         throw QueryException.of(QueryException.Failure.CANCELLED, "");
       }
-      // Beside the file, the move is the folder's own, which never leaves it half replaced.
-      Files.move(part, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-      done = true;
+      pending.replace();
       return new Written(target, bytes, written.objects(), written.rows());
-    } finally {
-      if (!done) {
-        Files.deleteIfExists(part);
-      }
     }
   }
 
