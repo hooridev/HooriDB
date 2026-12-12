@@ -1,6 +1,7 @@
 package dev.hoori.db.core.transfer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.catalog.CatalogException;
@@ -737,14 +738,14 @@ class CopierTest {
     // The server's words, with what follows a word of passwords masked as the log masks it.
     var message = report.skipped().getFirst().message();
     assertTrue(message.startsWith("refused password "), message);
-    assertTrue(!message.contains("secret"), message);
+    assertFalse(message.contains("secret"), message);
   }
 
   @Test
   void rowsRefusedOneAfterAnotherForAReasonNotTheirsFailTheTable() {
     rows("x", 30);
     // Across batches of four.
-    IntStream.range(5, 5 + Copier.REPEATED).forEach(i -> refused.add("x " + i));
+    IntStream.range(5, 5 + RowRefusals.LIMIT).forEach(i -> refused.add("x " + i));
     refusedKind = "HY000 1205";
     sourceColumns.put("x", List.of("v"));
 
@@ -755,6 +756,7 @@ class CopierTest {
     assertTrue(
         x.problem().startsWith("The target refused 10 rows one after another for the same reason"),
         x.problem());
+    assertFalse(x.problem().contains("secret"), x.problem());
     assertTrue(targetRows.getOrDefault("x", List.of()).isEmpty(), targetRows.toString());
   }
 
@@ -762,7 +764,7 @@ class CopierTest {
   void fewerRowsRefusedOneAfterAnotherOrForTheirOwnReasonAreSkipped() {
     rows("x", 30);
     rows("y", 30);
-    IntStream.range(5, 4 + Copier.REPEATED).forEach(i -> refused.add("x " + i));
+    IntStream.range(5, 4 + RowRefusals.LIMIT).forEach(i -> refused.add("x " + i));
     IntStream.range(5, 25).forEach(i -> refused.add("y " + i));
     refusedKind = "HY000 1205";
     sourceColumns.put("x", List.of("v"));
@@ -771,7 +773,7 @@ class CopierTest {
     var report = run(transfer(OnError.SKIP_ROW, Commit.TABLE, 4, "x"));
 
     assertEquals(State.COPIED, report.tables().getFirst().state(), report.toString());
-    assertEquals(Copier.REPEATED - 1L, report.tables().getFirst().skipped());
+    assertEquals(RowRefusals.LIMIT - 1L, report.tables().getFirst().skipped());
 
     // A row's own reason, as a duplicate key, skips any number of them.
     refusedKind = null;

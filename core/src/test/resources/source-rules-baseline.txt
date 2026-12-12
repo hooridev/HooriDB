@@ -35,8 +35,6 @@ S1845 core/src/main/java/dev/hoori/db/core/nullability/MySqlFamilyNullability.ja
 S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads locks/LOCKS
 S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads query/QUERY
 S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads select/SELECT
-S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier repeated/REPEATED
-S1845 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier shown/SHOWN
 S1845 core/src/main/java/dev/hoori/db/core/types/PostgreSqlTypes.java#PostgreSqlTypes defined/DEFINED
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPassword
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.masked
