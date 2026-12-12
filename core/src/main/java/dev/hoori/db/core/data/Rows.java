@@ -437,7 +437,7 @@ public final class Rows {
       throw new IllegalArgumentException(table.name() + " has no primary key");
     }
     var keyed = new Changes(table, columns, List.of());
-    Changes.requireRow(columns, row);
+    new RowKey(columns).require(row);
     requireConnectedTo(connection, provider, table);
     var dialect = provider.dialect().rows();
     var values = new ArrayList<Object>();
@@ -847,7 +847,7 @@ public final class Rows {
       if (column == null || column.isEmpty()) {
         throw new IllegalArgumentException("Column name cannot be empty");
       }
-      if (value == null || value == Missing.FIELD || !Changes.whole(value) || !exact(value)) {
+      if (value == null || !Field.whole(value) || !exact(value)) {
         throw new IllegalArgumentException("A value of column " + column + " cannot filter rows");
       }
       condition.add(provider.quote(column) + " = " + dialect.literal(value));

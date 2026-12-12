@@ -658,7 +658,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
    */
   private void forgetHistory() {
     undone.clear();
-    edits.forgetHistory();
+    edits.changes.forgetHistory();
   }
 
   /** The columns as a row is named by them, or as the catalog read them where it cannot be. */
@@ -2245,8 +2245,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     var changes = edits.changes;
     if (changes != null && !changes.isEmpty() && changes.isNew(row)) {
-      boolean set = ResultEdits.insertedColumns(changes).get(changes.key(row)).contains(column);
-      var v = set ? changes.cell(row, column) : ValuePanel.DEFAULT;
+      var v = changes.hasValue(row, column) ? changes.cell(row, column) : ValuePanel.DEFAULT;
       return new InPanel(cell(column, v), null, false, false);
     }
     int pos = positionOf(row);
@@ -2531,12 +2530,11 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         edits.writing == null && s.guard.locked(this) == null && ResultEdits.current(s, this, this);
     boolean edited = editable != null && changes != null;
     int count = edited ? changes.rowCount() : gridRows();
-    var inserted = edited ? ResultEdits.insertedColumns(changes) : Map.<Long, Set<Integer>>of();
     var shown = new ArrayList<DataGrid.Column>();
     for (int c = 0; c < columns.size(); c++) {
       var col = column(c, ofDocuments, moments);
       if (edited) {
-        col = ResultEdits.editedColumn(this, col, c, free, false, moments, inserted);
+        col = ResultEdits.editedColumn(this, col, c, free, false, moments);
       }
       shown.add(related.column(s, col, c));
     }
@@ -2589,10 +2587,10 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         this::gridRowLoaded,
         selectedPages(count, layout.shownCount()),
         changes,
-        edits.revision,
+        changes == null ? 0 : changes.revision(),
         layout.key());
     if (edited) {
-      Predicate<Key> guard = k -> ResultEdits.rejectUnloadedKey(app, this, k);
+      Predicate<Key> guard = k -> rejectUnloadedKey(app, k);
       grid.onKeyFirst(guard);
     }
     return ofDocuments ? grid : related.around(s, grid);
@@ -2801,9 +2799,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
     edits.live = live;
     edits.database = table.container().database().name();
-    edits.editable = new Editable(table, naming, naming);
+    edits.enable(s, this, new Editable(table, naming, naming));
     edits.keyName = Changes.keyed(columns) ? Keys.PRIMARY_KEY : ResultEdits.UNIQUE_KEY;
-    edits.changes = ResultEdits.gridChanges(s, this);
   }
 
   private void clearEdits() {
@@ -3162,11 +3159,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   }
 
   @Override
-  public List<Object> tableRow(int rowIndex) {
-    return rowValues(rowIndex);
-  }
-
-  @Override
   public boolean hasUnloaded() {
     // Up to the last row the grid shows, which may be an edited one past a shrunk end.
     return counted != Counted.EXACT || more || rangeUnloaded(0, gridRows() - 1);
@@ -3199,7 +3191,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   }
 
   @Override
-  public void beforeStage(State s, int row) {
+  public void beforeStage(int row) {
     if (!originals.containsKey(row)) {
       var shown = pageRow(row);
       var before = undone.remove(row);
@@ -3225,7 +3217,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
         keepRow((int) gc.key());
       }
     }
-    boolean keepHistory = edits.hasHistory();
+    boolean keepHistory = changes.canUndo() || changes.canRedo();
     var it = originals.entrySet().iterator();
     while (it.hasNext()) {
       var entry = it.next();

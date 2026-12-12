@@ -858,11 +858,11 @@ final class ResultsArea {
         List.of(),
         o.rows.size(),
         changes,
-        o.edits.revision,
+        changes == null ? 0 : changes.revision(),
         o.layout.key());
     if (editable != null && changes != null) {
-      Predicate<Key> guard = k ->
-          ResultEdits.rejectUnloadedKey(app, o, k) || copiesOneWhole(app, o, k, moments, nullText);
+      Predicate<Key> guard =
+          k -> o.rejectUnloadedKey(app, k) || copiesOneWhole(app, o, k, moments, nullText);
       grid.onKeyFirst(guard);
     }
     return o.chart.around(o, tab.value, grid, moments);

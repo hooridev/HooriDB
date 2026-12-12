@@ -24,6 +24,7 @@ import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.data.Binary;
 import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.query.QueryException;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -33,6 +34,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Editing cells in a table tab: DML Preview, Commit, Revert, dropped pages, guards and reasons. */
 class TableTabEditTest {
@@ -91,10 +94,6 @@ class TableTabEditTest {
     return app;
   }
 
-  private long writeCount() {
-    return servers.calls.stream().filter(call -> call.startsWith("write ")).count();
-  }
-
   private static String clause(String label, String text) {
     return "press role=textbox label=\""
         + label
@@ -132,7 +131,7 @@ class TableTabEditTest {
 
     // Cancel in DML Preview sends nothing and keeps the pending change.
     c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE + "snap cancelled\n");
-    assertEquals(0, writeCount(), servers.calls.toString());
+    assertEquals(0, servers.writeCount(), servers.calls.toString());
     assertEquals("Alice", servers.rowsOf(CUSTOMERS).get(0).get(1));
     assertTrue(line(c.tree("cancelled"), "#pending-changes").contains("1 change"));
 
@@ -141,7 +140,7 @@ class TableTabEditTest {
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
             + SETTLE + "snap committed\n");
-    assertEquals(1, writeCount(), servers.calls.toString());
+    assertEquals(1, servers.writeCount(), servers.calls.toString());
     assertTrue(servers.calls.contains(WRITE_CUSTOMERS), servers.calls.toString());
     assertEquals("Alicia", servers.rowsOf(CUSTOMERS).get(0).get(1));
     String committed = c.tree("committed");
@@ -207,6 +206,8 @@ class TableTabEditTest {
   @Test
   void aHiddenColumnLeavesEditsAndRevertsOnTheColumnsShown() throws Exception {
     var app = openCustomers();
+    // The change to id belongs to the same row, but stays outside the visible selection.
+    c.run(app, "press #cell-0-0\ntype \"42\"\nkey Enter\nframe\n");
     // With id hidden, name shows first.
     c.run(app, TableTabTest.header(0, "Column layout", "Hide column") + """
         press #cell-0-0
@@ -218,15 +219,21 @@ class TableTabEditTest {
     String edited = c.tree("edited");
     assertTrue(cell(edited, 0, 0).contains("\"Alicia\""), edited);
     assertTrue(line(edited, "#pending-changes").contains("1 change"), edited);
-    c.run(app, "press #cell-0-0\nframe\npress #revert-selection\nframe\nsnap reverted\n");
-    String reverted = c.tree("reverted");
+    c.run(app, "press #cell-0-0\nkey A control\nframe\npress #revert-selection\nframe\n");
+    String reverted = app.tree().dump();
     assertTrue(cell(reverted, 0, 0).contains("\"Alice\""), reverted);
-    assertFalse(reverted.contains("#pending-changes"), reverted);
+    assertTrue(line(reverted, "#pending-changes").contains("1 change"), reverted);
+    assertTrue(line(reverted, "#revert-selection").contains("disabled"), reverted);
+    assertEquals("42", t.tab(app).edits.changes.cell(0, 0));
   }
 
   @Test
   void revertSelectionAndRevertAllSendNothing() throws Exception {
-    var app = openCustomers();
+    revertCustomerEdits(c, openCustomers());
+    assertEquals(0, servers.writeCount(), servers.calls.toString());
+  }
+
+  static void revertCustomerEdits(CatalogTreeTest c, App<State> app) throws IOException {
     c.run(app, """
         press #cell-0-1
         type "Alicia"
@@ -236,30 +243,26 @@ class TableTabEditTest {
         type "Bobby"
         key Enter
         frame
-        snap two
         """);
-    assertTrue(line(c.tree("two"), "#pending-changes").contains("2 changes"), c.tree("two"));
+    String two = app.tree().dump();
+    assertTrue(line(two, "#pending-changes").contains("2 changes"), two);
 
-    // Revert only the selected cell (#cell-0-1).
-    c.run(app, "press #cell-0-1\nframe\npress #revert-selection\nframe\nsnap one\n");
-    String one = c.tree("one");
+    c.run(app, "press #cell-0-1\nframe\npress #revert-selection\nframe\n");
+    String one = app.tree().dump();
     assertTrue(cell(one, 0, 1).contains("\"Alice\""), one);
     assertTrue(cell(one, 1, 1).contains("\"Bobby\""), one);
     assertTrue(line(one, "#pending-changes").contains("1 change"), one);
     assertTrue(line(one, "#revert-selection").contains("disabled"), one);
     assertFalse(line(one, "#revert-all").contains("disabled"), one);
 
-    // Revert all requires a second press to confirm, then clears the remaining change.
-    c.run(app, "press #revert-all\nframe\nsnap armed\n");
-    assertTrue(
-        line(c.tree("armed"), "#revert-all").contains("label=\"Confirm Revert all\""),
-        c.tree("armed"));
-    assertTrue(cell(c.tree("armed"), 1, 1).contains("\"Bobby\""), c.tree("armed"));
-    c.run(app, "press #revert-all\nframe\nsnap none\n");
-    String none = c.tree("none");
+    c.run(app, "press #revert-all\nframe\n");
+    String armed = app.tree().dump();
+    assertTrue(line(armed, "#revert-all").contains("label=\"Confirm Revert all\""), armed);
+    assertTrue(cell(armed, 1, 1).contains("\"Bobby\""), armed);
+    c.run(app, "press #revert-all\nframe\n");
+    String none = app.tree().dump();
     assertTrue(cell(none, 1, 1).contains("\"Bob\""), none);
     assertFalse(none.contains("#pending-changes"), none);
-    assertEquals(0, writeCount(), servers.calls.toString());
   }
 
   @Test
@@ -287,7 +290,7 @@ class TableTabEditTest {
         "press role=button label=\"Refresh\" in #table-actions\nframe\n" + OPENED
             + "press #answer-discard\nframe\n" + OPENED + SETTLE);
     assertEquals(0, t.tab(app).pendingChanges());
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
     assertTrue(cell(t.snapped(app, "after-refresh"), 0, 1).contains("\"Alice\""));
 
     // 2. Changed WHERE asks "Discard 1 change?"; Cancel keeps changes, Discard applies WHERE.
@@ -305,7 +308,7 @@ class TableTabEditTest {
     assertEquals(0, t.tab(app).pendingChanges());
     assertEquals("id > 1", t.tab(app).filter.where());
     assertTrue(cell(c.tree("filtered"), 0, 1).contains("\"Bob\""), c.tree("filtered"));
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
 
     // 3. Pressing Enter with unchanged WHERE does not ask.
     c.run(app, "press #cell-0-1\ntype \"Bobby\"\nkey Enter\nframe\n");
@@ -321,7 +324,7 @@ class TableTabEditTest {
     assertEquals(0, t.tab(app).pendingChanges());
     assertEquals("id DESC", t.tab(app).filter.order());
     assertTrue(cell(c.tree("ordered"), 0, 1).contains("\"Carol\""), c.tree("ordered"));
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -375,7 +378,7 @@ class TableTabEditTest {
     assertEquals("\"name\" DESC", t.tab(app).filter.order());
     assertTrue(line(discarded, "#column-1").contains("sort=descending"), discarded);
     assertTrue(cell(discarded, 0, 1).contains("\"Carol\""), discarded);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -416,17 +419,39 @@ class TableTabEditTest {
     assertEquals(where, t.tab(app).filter.where());
     assertTrue(discarded.contains("#filters role=list label=\"Filters\""), discarded);
     assertTrue(cell(discarded, 0, 1).contains("\"Bob\""), discarded);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   /** A narrow footer keeps its paging inside while a commit runs and a page is read. */
-  @Test
-  void aNarrowFooterKeepsThePagingWhileCommittingAndReading() throws Exception {
-    var rows = new ArrayList<List<Object>>(3_000);
-    for (long i = 1; i <= 3_000; i++) {
+  private void bigRows(int count) {
+    var rows = new ArrayList<List<Object>>(count);
+    for (long i = 1; i <= count; i++) {
       rows.add(List.of(i, "name " + i));
     }
     servers.values(BIG, rows);
+  }
+
+  private App<State> openBig(int count) throws Exception {
+    bigRows(count);
+    var app = t.shop();
+    c.run(app, table("big") + SETTLE);
+    return app;
+  }
+
+  private void removeFirstRow() {
+    var rows = servers.rowsOf(BIG);
+    servers.values(BIG, rows.subList(1, rows.size()));
+  }
+
+  private void scrollPastCache(App<State> app) throws Exception {
+    for (long row : new long[] {600, 1000, 1400, 1800, 2200, 2600}) {
+      c.run(app, scroll(row) + SETTLE);
+    }
+  }
+
+  @Test
+  void aNarrowFooterKeepsThePagingWhileCommittingAndReading() throws Exception {
+    bigRows(3_000);
     var app = t.shop();
     t.narrow(app, "press #cell-0-1\ntype \"Edited 1\"\nkey Enter\nframe\n");
     var write = servers.hold(WRITE_BIG);
@@ -448,13 +473,7 @@ class TableTabEditTest {
 
   @Test
   void editedRowsPageStaysAndCommitsRightRow() throws Exception {
-    var rows = new ArrayList<List<Object>>(3_000);
-    for (long i = 1; i <= 3_000; i++) {
-      rows.add(List.of(i, "name " + i));
-    }
-    servers.values(BIG, rows);
-    var app = t.shop();
-    c.run(app, table("big") + SETTLE);
+    var app = openBig(3_000);
     var tab = t.tab(app);
 
     // Edit row 0 (id = 1).
@@ -462,9 +481,7 @@ class TableTabEditTest {
     assertEquals(1, tab.pendingChanges());
 
     // Scroll far enough through distinct pages that keep() would drop page 0: it holds an edit.
-    for (long r : new long[] {600, 1000, 1400, 1800, 2200, 2600}) {
-      c.run(app, scroll(r) + SETTLE);
-    }
+    scrollPastCache(app);
     assertTrue(tab.pages.containsKey(0L), tab.pages.keySet().toString());
     assertEquals(1, tab.pendingChanges());
 
@@ -478,7 +495,7 @@ class TableTabEditTest {
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
             + SETTLE);
-    assertEquals(1, writeCount(), servers.calls.toString());
+    assertEquals(1, servers.writeCount(), servers.calls.toString());
     assertTrue(servers.calls.contains(WRITE_BIG), servers.calls.toString());
     assertEquals("Edited 1", servers.rowsOf(BIG).get(0).get(1));
     assertEquals("name 2", servers.rowsOf(BIG).get(1).get(1));
@@ -488,9 +505,7 @@ class TableTabEditTest {
     var mutated = new ArrayList<>(servers.rowsOf(BIG));
     mutated.set(1, List.of(2L, "ServerChanged"));
     servers.values(BIG, mutated);
-    for (long r : new long[] {600, 1000, 1400, 1800, 2200, 2600}) {
-      c.run(app, scroll(r) + SETTLE);
-    }
+    scrollPastCache(app);
     c.run(app, scroll(0) + SETTLE);
     c.run(
         app,
@@ -503,23 +518,15 @@ class TableTabEditTest {
 
   @Test
   void redoWritesTheRowItWasMadeOn() throws Exception {
-    var rows = new ArrayList<List<Object>>(3_000);
-    for (long i = 1; i <= 3_000; i++) {
-      rows.add(List.of(i, "name " + i));
-    }
-    servers.values(BIG, rows);
-    var app = t.shop();
-    c.run(app, table("big") + SETTLE);
+    var app = openBig(3_000);
     var tab = t.tab(app);
 
     // Edit id 1, undo it, and let the server delete id 1: page 0, with undo history, stays.
     c.run(app, "press #cell-0-1\ntype \"Edited 1\"\nkey Enter\nframe\nkey Z control\nframe\n");
     assertEquals(0, tab.pendingChanges());
-    for (long r : new long[] {600, 1000, 1400, 1800, 2200, 2600}) {
-      c.run(app, scroll(r) + SETTLE);
-    }
+    scrollPastCache(app);
     assertTrue(tab.pages.containsKey(0L), tab.pages.keySet().toString());
-    servers.values(BIG, rows.subList(1, rows.size()));
+    removeFirstRow();
     c.run(app, scroll(0) + SETTLE + "snap back\n");
     assertTrue(cell(c.tree("back"), 0, 1).contains("\"name 1\""), c.tree("back"));
 
@@ -532,81 +539,56 @@ class TableTabEditTest {
     assertEquals("name 2", servers.rowsOf(BIG).get(0).get(1));
   }
 
-  @Test
-  void undoHistoryIsForgottenWhereItsPageComesBackAfterItWasGone() throws Exception {
-    var rows = new ArrayList<List<Object>>(1_000);
-    for (long i = 1; i <= 1_000; i++) {
-      rows.add(List.of(i, "name " + i));
-    }
-    servers.values(BIG, rows);
-    var app = t.shop();
-    c.run(app, table("big") + SETTLE);
+  @ParameterizedTest(name = "revert before the page is replaced: {0}")
+  @ValueSource(booleans = {true, false})
+  void undoCannotReplayAnEditOnTheRowThatReplacedIt(boolean revertFirst) throws Exception {
+    var app = openBig(1_000);
     var tab = t.tab(app);
-
-    // Edit id 1 and revert it, which undo can bring back.
-    c.run(
-        app,
-        "press #cell-0-1\ntype \"Edited 1\"\nkey Enter\nframe\npress #cell-0-1\nframe\n"
-            + "press #revert-selection\nframe\n");
-    assertEquals(0, tab.pendingChanges());
-
-    // Page 0 is gone, as after a read found it empty, and comes back with other rows: id 1 is
-    // deleted, so id 2 is at row 0 now.
-    servers.values(BIG, rows.subList(1, rows.size()));
-    tab.pages.remove(0L);
-    c.run(app, scroll(0) + SETTLE + "snap back\n");
-    assertTrue(cell(c.tree("back"), 0, 1).contains("\"name 2\""), c.tree("back"));
-
-    // A fresh edit of id 2, undone, and undo once more: the revert of id 1's edit is not undone
-    // onto id 2.
-    c.run(
-        app,
-        "press #cell-0-1\ntype \"Fresh\"\nkey Enter\nframe\n"
-            + "key Z control\nframe\nkey Z control\nframe\n");
-    assertEquals(0, tab.pendingChanges());
-  }
-
-  @Test
-  void aFreshEditWhereAnotherRowWasUndoneForgetsTheHistory() throws Exception {
-    var rows = new ArrayList<List<Object>>(1_000);
-    for (long i = 1; i <= 1_000; i++) {
-      rows.add(List.of(i, "name " + i));
-    }
-    servers.values(BIG, rows);
-    var app = t.shop();
-    c.run(app, table("big") + SETTLE);
-    var tab = t.tab(app);
-
-    // Id 1 is edited when its page comes back with id 2 at row 0.
     c.run(app, "press #cell-0-1\ntype \"Edited 1\"\nkey Enter\nframe\n");
-    servers.values(BIG, rows.subList(1, rows.size()));
+    String revert = """
+        press #cell-0-1
+        frame
+        press #revert-selection
+        frame
+        """;
+    if (revertFirst) {
+      c.run(app, revert);
+      assertEquals(0, tab.pendingChanges());
+    }
+
+    // Id 2 takes the place of id 1 while the first page is away.
+    removeFirstRow();
     tab.pages.remove(0L);
     c.run(app, scroll(0) + SETTLE);
+    if (!revertFirst) {
+      c.run(app, revert);
+    }
+    var back = app.tree().dump();
+    assertTrue(cell(back, 0, 1).contains("\"name 2\""), back);
 
-    // Revert the edit of id 1, then edit id 2, shown there now, and undo twice.
-    c.run(
-        app,
-        "press #cell-0-1\nframe\npress #revert-selection\nframe\n"
-            + "press #cell-0-1\ntype \"Fresh\"\nkey Enter\nframe\n"
-            + "key Z control\nframe\nkey Z control\nframe\n");
+    c.run(app, """
+        press #cell-0-1
+        type "Fresh"
+        key Enter
+        frame
+        key Z control
+        frame
+        key Z control
+        frame
+        """);
     assertEquals(0, tab.pendingChanges());
+    assertTrue(cell(app.tree().dump(), 0, 1).contains("\"name 2\""));
   }
 
   @Test
   void aDraftWhoseRowWentIsCancelledWhenItsPageComesBack() throws Exception {
-    var rows = new ArrayList<List<Object>>(1_000);
-    for (long i = 1; i <= 1_000; i++) {
-      rows.add(List.of(i, "name " + i));
-    }
-    servers.values(BIG, rows);
-    var app = t.shop();
-    c.run(app, table("big") + SETTLE);
+    var app = openBig(1_000);
     var tab = t.tab(app);
 
     // A draft on id 1, whose page goes and comes back with id 2 at row 0.
     c.run(app, "press #cell-0-1\ntype \"Draft\"\nframe\n");
     assertTrue(tab.selection.isEditing());
-    servers.values(BIG, rows.subList(1, rows.size()));
+    removeFirstRow();
     tab.pages.remove(0L);
     c.run(app, scroll(600) + SETTLE + scroll(0) + SETTLE);
     assertTrue(tab.pages.containsKey(0L), tab.pages.keySet().toString());
@@ -634,13 +616,7 @@ class TableTabEditTest {
 
   @Test
   void pagesWithEditsLeaveRoomForThoseInView() throws Exception {
-    var rows = new ArrayList<List<Object>>(3_000);
-    for (long i = 1; i <= 3_000; i++) {
-      rows.add(List.of(i, "name " + i));
-    }
-    servers.values(BIG, rows);
-    var app = t.shop();
-    c.run(app, table("big") + SETTLE);
+    var app = openBig(3_000);
     var tab = t.tab(app);
 
     // One edit on each of as many pages as are kept.
@@ -657,13 +633,7 @@ class TableTabEditTest {
 
   @Test
   void editsOutliveALostConnectionAndReadsGoOnOnceConnected() throws Exception {
-    var rows = new ArrayList<List<Object>>(1_000);
-    for (long i = 1; i <= 1_000; i++) {
-      rows.add(List.of(i, "name " + i));
-    }
-    servers.values(BIG, rows);
-    var app = t.shop();
-    c.run(app, table("big") + SETTLE);
+    var app = openBig(1_000);
     c.run(app, "press #cell-0-1\ntype \"Edited 1\"\nkey Enter\nframe\n");
     var key = "read " + BIG + " 600-800";
     servers.fail(key, FakeServers.queryFailure(QueryException.Failure.CONNECTION_LOST));
@@ -685,21 +655,13 @@ class TableTabEditTest {
 
   @Test
   void openEditorKeepsItsPageWhileScrolledAway() throws Exception {
-    var rows = new ArrayList<List<Object>>(3_000);
-    for (long i = 1; i <= 3_000; i++) {
-      rows.add(List.of(i, "name " + i));
-    }
-    servers.values(BIG, rows);
-    var app = t.shop();
-    c.run(app, table("big") + SETTLE);
+    var app = openBig(3_000);
     var tab = t.tab(app);
 
     // A draft typed into row 0, not staged yet.
     c.run(app, "press #cell-0-1\ntype \"Draft\"\nframe\n");
     assertTrue(tab.selection.isEditing());
-    for (long r : new long[] {600, 1000, 1400, 1800, 2200, 2600}) {
-      c.run(app, scroll(r) + SETTLE);
-    }
+    scrollPastCache(app);
     assertTrue(tab.pages.containsKey(0L), tab.pages.keySet().toString());
     assertEquals(1, tab.pendingChanges());
   }
@@ -822,12 +784,12 @@ class TableTabEditTest {
 
     // 4. Cancel in-flight write marks outcome unknown and keeps changes.
     var gate = servers.hold(WRITE_CUSTOMERS);
-    long writes = writeCount();
+    long writes = servers.writeCount();
     c.run(
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
             + "frame\n");
-    eventually(() -> writeCount() > writes);
+    eventually(() -> servers.writeCount() > writes);
     c.run(app, "frame\nsnap writing\n");
     assertTrue(c.tree("writing").contains("#cancel-write"), c.tree("writing"));
     c.run(app, "press #cancel-write\nframe\n" + OPENED + "snap cancel-write\n");
@@ -936,18 +898,18 @@ class TableTabEditTest {
     c.run(app, "press #answer-cancel\nframe\n" + OPENED + SETTLE);
     assertEquals(1, t.tab(app).pendingChanges());
     assertTrue(app.state().folder(folderId) != null);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
-  void pasteAndClearOverUnloadedPagesAreRefused() throws Exception {
+  void clearingAcrossUnloadedPagesIsRefused() throws Exception {
     servers.rows(BIG, 1_000, OptionalLong.of(1_000));
     var app = t.shop();
     c.run(app, table("big") + SETTLE);
     // Page 0 and 1 (400 rows) are loaded; rows 400..999 are unloaded. Ctrl+A -> Delete is refused.
-    c.run(app, "press #cell-0-1\nkey A control\nframe\nkey Delete\nframe\nsnap refused-clear\n");
-    String refused = c.tree("refused-clear");
-    assertTrue(line(refused, "#edit-status").contains(ResultEdits.UNLOADED_PASTE), refused);
+    c.run(app, "press #cell-0-1\nkey A control\nframe\nkey Delete\nframe\n");
+    String refused = app.tree().dump();
+    assertTrue(line(refused, "#edit-status").contains(GridInput.UNLOADED_PASTE), refused);
     assertEquals(0, t.tab(app).pendingChanges());
   }
 
@@ -997,7 +959,7 @@ class TableTabEditTest {
 
     // 5. Cancel sends nothing and keeps all 3 changes.
     c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE);
-    assertEquals(0, writeCount(), servers.calls.toString());
+    assertEquals(0, servers.writeCount(), servers.calls.toString());
     assertEquals(3, servers.rowsOf(ITEMS).size());
     assertEquals("Alice", servers.rowsOf(ITEMS).get(0).get(1));
     assertEquals(3, t.tab(app).pendingChanges());
@@ -1009,7 +971,7 @@ class TableTabEditTest {
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
             + SETTLE + "snap after-commit\n");
-    assertEquals(1, writeCount(), servers.calls.toString());
+    assertEquals(1, servers.writeCount(), servers.calls.toString());
     var stored = servers.rowsOf(ITEMS);
     assertEquals(3, stored.size(), stored.toString());
     assertEquals(List.of(1L, "Alicia", "vip"), stored.get(0));
@@ -1083,7 +1045,7 @@ class TableTabEditTest {
     assertTrue(line(afterDel, "#pending-changes").contains("1 change"), afterDel);
     assertFalse(line(afterDel, "#row-1 role=row").contains("value=\"deleted\""), afterDel);
     assertTrue(line(afterDel, "#row-0 role=row").contains("value=\"changed\""), afterDel);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -1094,7 +1056,7 @@ class TableTabEditTest {
     // Page 0 and 1 (400 rows) are loaded; rows 400..999 are unloaded. Ctrl+A -> Ctrl+- is refused.
     c.run(app, "press #cell-0-1\nkey A control\nframe\nkey - control\nframe\nsnap refused-del\n");
     String refused = c.tree("refused-del");
-    assertTrue(line(refused, "#edit-status").contains(ResultEdits.UNLOADED_DELETE), refused);
+    assertTrue(line(refused, "#edit-status").contains(GridInput.UNLOADED_DELETE), refused);
     assertEquals(0, t.tab(app).pendingChanges());
   }
 
@@ -1156,13 +1118,7 @@ class TableTabEditTest {
 
   @Test
   void forgettingTheHistoryKeepsNewRowsAndEditsUnderDeletionMarks() throws Exception {
-    var rows = new ArrayList<List<Object>>(1_000);
-    for (long i = 1; i <= 1_000; i++) {
-      rows.add(List.of(i, "name " + i));
-    }
-    servers.values(BIG, rows);
-    var app = t.shop();
-    c.run(app, table("big") + SETTLE);
+    var app = openBig(1_000);
     var tab = t.tab(app);
 
     // Id 6 edited and then marked for deletion, a new row after id 11, and id 1 edited and
@@ -1197,12 +1153,13 @@ class TableTabEditTest {
     // Page 0 comes back where undo history was: the history is forgotten.
     tab.pages.remove(0L);
     c.run(app, scroll(300) + SETTLE + scroll(0) + SETTLE);
-    assertEquals(0, tab.edits.undoable);
+    assertFalse(tab.edits.changes.canUndo());
+    assertFalse(tab.edits.changes.canRedo());
 
     // Unmarking id 6 shows its edit again; undo takes back only the unmarking.
     c.run(app, "press #cell-5-1\nframe\nkey - control\nframe\nsnap unmarked\n");
     String unmarked = c.tree("unmarked");
-    assertEquals(1, tab.edits.undoable, "undoable after unmark");
+    assertTrue(tab.edits.changes.canUndo(), "undoable after unmark");
     assertTrue(cell(unmarked, 5, 1).contains("\"Edited 6\""), unmarked);
     assertTrue(cell(unmarked, 11, 1).contains("\"New\""), unmarked);
     c.run(app, "key Z control\nframe\nkey Z control\nframe\nsnap undone\n");
@@ -1224,6 +1181,6 @@ class TableTabEditTest {
         c.tree("unsure-preview"));
     // Enter does not commit them: Commit must be pressed.
     c.run(app, "key Enter\nframe\n" + SETTLE);
-    assertEquals(0, writeCount(), servers.calls.toString());
+    assertEquals(0, servers.writeCount(), servers.calls.toString());
   }
 }

@@ -373,6 +373,10 @@ final class FakeServers implements Servers {
     return c instanceof Schema s ? s.database().name() + "." + s.name() : c.name();
   }
 
+  long writeCount() {
+    return calls.stream().filter(call -> call.startsWith("write ")).count();
+  }
+
   /**
    * Marks a SQL fragment (such as {@code nextval(}) as writing at the server: a read-only link
    * refuses a clause or statement holding it while a writable link runs it.

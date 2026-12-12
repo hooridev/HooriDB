@@ -7,10 +7,6 @@ S1117 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.changesKey value
 S1168 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.columns
 S1168 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.routines
 S1168 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.pageRow
-S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Host.onLogged
-S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Target.afterChange
-S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Target.beforeStage
-S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Target.onCleared
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Duplicate"
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Refresh"
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Rename…"
@@ -30,7 +26,6 @@ S1845 app/src/main/java/dev/hoori/db/app/Logos.java#Logos plain/PLAIN
 S1845 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab refresh/REFRESH
 S1845 app/src/main/java/dev/hoori/db/app/Updates.java#Updates dismiss/DISMISS
 S3358 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.explain
-S3358 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.pendingCount
 S3776 app/src/main/java/dev/hoori/db/app/CatalogModel.java#CatalogModel.children
 S3776 app/src/main/java/dev/hoori/db/app/CatalogModel.java#CatalogModel.icon
 S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.items
@@ -46,16 +41,6 @@ S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.switchMode
 S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.want
 S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.asks
 S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.menus
-S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.buildPreview
-S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.cellReadOnlyReason
-S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.configureGrid
-S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.deleteRows
-S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.editControls
-S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.editedColumn
-S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.hasSelectedChanges
-S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.pasteCells
-S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.rejectUnloadedKey
-S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.selectedChanges
 S3776 app/src/main/java/dev/hoori/db/app/ResultsArea.java#ResultsArea.grid
 S3776 app/src/main/java/dev/hoori/db/app/State.java#State.findScope
 S3776 app/src/main/java/dev/hoori/db/app/State.java#State.persist
@@ -221,8 +206,6 @@ S7467 app/src/main/java/dev/hoori/db/app/Keeping.java#Keeping.saveUiState
 S7467 app/src/main/java/dev/hoori/db/app/Keeping.java#Keeping.saveUiState
 S7467 app/src/main/java/dev/hoori/db/app/KeyringWorker.java#KeyringWorker.gaveUp
 S7467 app/src/main/java/dev/hoori/db/app/Removal.java#Removal.next
-S7467 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.buildPreview
-S7467 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.buildPreview
 S7467 app/src/main/java/dev/hoori/db/app/ResultsArea.java#ResultsArea.tabs
 S7467 app/src/main/java/dev/hoori/db/app/State.java#State.palette
 S7467 app/src/main/java/dev/hoori/db/app/State.java#State.readForPalette

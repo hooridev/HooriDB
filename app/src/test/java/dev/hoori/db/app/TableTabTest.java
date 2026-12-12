@@ -390,11 +390,7 @@ class TableTabTest {
     assertTrue(below.contains("\"Sum 6\""), below);
     // Undone as the history does, outside an input, so that one build alone follows: its sum is of
     // the rows the grid moved the selection to in that build.
-    var edits = tab.edits;
-    edits.changes.undo();
-    edits.undoable--;
-    edits.redoable++;
-    edits.revision++;
+    tab.edits.changes.undo();
     tab.afterChange();
     app.invalidate();
     app.frame();

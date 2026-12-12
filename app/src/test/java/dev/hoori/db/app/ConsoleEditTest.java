@@ -28,9 +28,9 @@ import dev.hoori.db.core.data.Kind;
 import dev.hoori.db.core.execution.Result;
 import dev.hoori.db.core.query.QueryException;
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.OptionalLong;
 import org.junit.jupiter.api.AfterEach;
@@ -97,18 +97,23 @@ class ConsoleEditTest {
     return app;
   }
 
-  private long writeCount() {
-    return servers.calls.stream().filter(call -> call.startsWith("write ")).count();
-  }
-
   @Test
   void editPreviewAndCommitUpdatesFakeServerAndShowsHint() throws Exception {
-    var app = openCustomers();
+    var projected = "SELECT name, id FROM customers WHERE id <= 2";
+    servers.statement(projected, () -> {
+      var rows = (Result.Rows) customersAnswer().results().getFirst();
+      var fields = List.of(rows.fields().get(1), rows.fields().get(0));
+      var values =
+          rows.rows().stream().map(row -> List.of(row.get(1), row.get(0))).toList();
+      return new FakeServers.Answer(List.of(new Result.Rows(fields, 0, values)), List.of());
+    });
+    var app = k.console(SHOP);
+    c.run(app, type(projected) + RUN + SETTLE + TOAST_GONE);
     // Edit row 0, name: "Alice" -> "Alicia".
-    c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\nsnap edited\n");
-    String edited = c.tree("edited");
+    c.run(app, "press #cell-0-0\ntype \"Alicia\"\nkey Enter\nframe\n");
+    String edited = app.tree().dump();
     assertTrue(line(edited, "#row-0 role=row").contains("value=\"changed\""), edited);
-    assertTrue(line(edited, "#cell-0-1 ").contains("value=\"changed\""), edited);
+    assertTrue(line(edited, "#cell-0-0 ").contains("value=\"changed\""), edited);
     assertTrue(line(edited, "#pending-changes").contains("1 change"), edited);
     assertFalse(line(edited, "#commit-changes").contains("disabled"), edited);
     assertTrue(
@@ -118,8 +123,8 @@ class ConsoleEditTest {
         line(edited, "#uncommitted").contains("1 console may hold uncommitted work"), edited);
 
     // Commit… opens the DML Preview dialog with the UPDATE statement.
-    c.run(app, "press #commit-changes\nframe\n" + OPENED + "snap preview\n");
-    String preview = c.tree("preview");
+    c.run(app, "press #commit-changes\nframe\n" + OPENED);
+    String preview = app.tree().dump();
     assertTrue(preview.contains("role=dialog label=\"DML Preview\""), preview);
     assertTrue(
         preview.contains("UPDATE \\\"public\\\".\\\"customers\\\" SET \\\"name\\\" = 'Alicia'"),
@@ -127,28 +132,29 @@ class ConsoleEditTest {
     assertTrue(preview.contains("WHERE \\\"id\\\" = 1;"), preview);
 
     // Cancel in DML Preview sends nothing and keeps the pending change.
-    c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE + "snap cancelled\n");
-    assertEquals(0, writeCount(), servers.calls.toString());
+    c.run(app, "press #preview-cancel\nframe\n" + OPENED + SETTLE);
+    assertEquals(0, servers.writeCount(), servers.calls.toString());
     assertEquals("Alice", servers.rowsOf(CUSTOMERS_PATH).get(0).get(1));
-    assertTrue(line(c.tree("cancelled"), "#pending-changes").contains("1 change"));
+    assertTrue(line(app.tree().dump(), "#pending-changes").contains("1 change"));
 
     // Open preview again and Commit: writes to FakeServers, keeps new value, shows hint.
     c.run(
         app,
         "press #commit-changes\nframe\n" + OPENED + "press #preview-commit\nframe\n" + OPENED
-            + SETTLE + "snap committed\n");
-    assertEquals(1, writeCount(), servers.calls.toString());
+            + SETTLE);
+    assertEquals(1, servers.writeCount(), servers.calls.toString());
     assertTrue(servers.calls.contains(WRITE_CUSTOMERS), servers.calls.toString());
     assertEquals("Alicia", servers.rowsOf(CUSTOMERS_PATH).get(0).get(1));
-    String committed = c.tree("committed");
-    assertTrue(cell(committed, 0, 1).contains("\"Alicia\""), committed);
+    String committed = app.tree().dump();
+    assertTrue(cell(committed, 0, 0).contains("\"Alicia\""), committed);
     assertFalse(committed.contains("#pending-changes"), committed);
     assertTrue(line(committed, "#edit-status").contains(ResultEdits.COMMITTED_HINT), committed);
 
     // Re-running the SELECT asks nothing and reads the committed value back.
-    c.run(app, "press #sql\n" + RUN + SETTLE + "snap rerun\n");
-    assertFalse(c.tree("rerun").contains("role=dialog"), c.tree("rerun"));
-    assertTrue(cell(c.tree("rerun"), 0, 1).contains("\"Alicia\""), c.tree("rerun"));
+    c.run(app, "press #sql\n" + RUN + SETTLE);
+    var rerun = app.tree().dump();
+    assertFalse(rerun.contains("role=dialog"), rerun);
+    assertTrue(cell(rerun, 0, 0).contains("\"Alicia\""), rerun);
   }
 
   @Test
@@ -174,45 +180,13 @@ class ConsoleEditTest {
     assertTrue(c.tree("pending").contains("Finish editing"), c.tree("pending"));
     assertFalse(c.tree("pending").contains("#chart-bars"));
     assertTrue(c.tree("reverted").contains("#chart-bars"));
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
   void revertSelectionAndRevertAllSendNothing() throws Exception {
-    var app = openCustomers();
-    c.run(app, """
-        press #cell-0-1
-        type "Alicia"
-        key Enter
-        frame
-        press #cell-1-1
-        type "Bobby"
-        key Enter
-        frame
-        snap two
-        """);
-    assertTrue(line(c.tree("two"), "#pending-changes").contains("2 changes"), c.tree("two"));
-
-    // Revert only the selected cell (#cell-0-1).
-    c.run(app, "press #cell-0-1\nframe\npress #revert-selection\nframe\nsnap one\n");
-    String one = c.tree("one");
-    assertTrue(cell(one, 0, 1).contains("\"Alice\""), one);
-    assertTrue(cell(one, 1, 1).contains("\"Bobby\""), one);
-    assertTrue(line(one, "#pending-changes").contains("1 change"), one);
-    assertTrue(line(one, "#revert-selection").contains("disabled"), one);
-    assertFalse(line(one, "#revert-all").contains("disabled"), one);
-
-    // Revert all requires a second press to confirm, then clears the remaining change.
-    c.run(app, "press #revert-all\nframe\nsnap armed\n");
-    assertTrue(
-        line(c.tree("armed"), "#revert-all").contains("label=\"Confirm Revert all\""),
-        c.tree("armed"));
-    assertTrue(cell(c.tree("armed"), 1, 1).contains("\"Bobby\""), c.tree("armed"));
-    c.run(app, "press #revert-all\nframe\nsnap none\n");
-    String none = c.tree("none");
-    assertTrue(cell(none, 1, 1).contains("\"Bob\""), none);
-    assertFalse(none.contains("#pending-changes"), none);
-    assertEquals(0, writeCount(), servers.calls.toString());
+    TableTabEditTest.revertCustomerEdits(c, openCustomers());
+    assertEquals(0, servers.writeCount(), servers.calls.toString());
   }
 
   @Test
@@ -231,7 +205,7 @@ class ConsoleEditTest {
         "press #sql\nkey Enter control\nframe\n" + OPENED + "press #answer-discard\nframe\n"
             + OPENED + SETTLE);
     assertEquals(0, k.tab(app).pendingChanges(false));
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
 
     // 1b. Pinning the result preserves its pending changes when running another statement.
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\npress #pin\nframe\n");
@@ -239,7 +213,7 @@ class ConsoleEditTest {
     assertFalse(c.tree("pinned-run").contains("role=dialog"), c.tree("pinned-run"));
     assertEquals(1, k.tab(app).pendingChanges(false));
     assertEquals(0, k.tab(app).pendingChanges(true));
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
 
     // 2. Switching database asks; Cancel stays, Discard switches.
     app = openCustomers();
@@ -252,7 +226,7 @@ class ConsoleEditTest {
     assertEquals("shop", k.tab(app).database);
     c.run(app, chooseDb + "press #answer-discard\nframe\n" + OPENED + SETTLE);
     assertEquals("analytics", k.tab(app).database);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
 
     // 3. Switching mode (Auto -> Manual) asks; Cancel stays, Discard switches.
     app = openCustomers();
@@ -266,7 +240,7 @@ class ConsoleEditTest {
         "press role=radio label=\"Manual\"\nframe\n" + OPENED + "press #answer-discard\nframe\n"
             + OPENED + SETTLE);
     assertEquals(ConsoleTab.Mode.MANUAL, k.tab(app).mode);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
 
     // 4. Closing tab asks; Cancel keeps tab, Discard closes it.
     app = openCustomers();
@@ -279,7 +253,7 @@ class ConsoleEditTest {
         app,
         "press #close-0\nframe\n" + OPENED + "press #answer-discard\nframe\n" + OPENED + SETTLE);
     assertTrue(app.state().consoles(null).isEmpty());
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -317,7 +291,7 @@ class ConsoleEditTest {
     assertFalse(app.windows().all().isEmpty());
     c.run(app, exit + "press #answer-discard\nframe\n" + OPENED + SETTLE);
     assertTrue(app.windows().all().isEmpty());
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -400,7 +374,7 @@ class ConsoleEditTest {
     assertTrue(line(failed, "#pending-changes").contains("1 change"));
 
     // 4. CONNECTION_LOST / ABORTED: says outcome is not known, keeps changes, never retries.
-    long beforeLost = writeCount();
+    long beforeLost = servers.writeCount();
     servers.fail(WRITE_CUSTOMERS, QueryException.of(QueryException.Failure.CONNECTION_LOST, "eof"));
     c.run(
         app,
@@ -409,7 +383,7 @@ class ConsoleEditTest {
     String lost = c.tree("lost");
     assertTrue(line(lost, "#write-problem").contains(ConsoleTab.UNSURE), lost);
     assertTrue(line(lost, "#pending-changes").contains("1 change"), lost);
-    assertEquals(beforeLost + 1, writeCount(), "must not retry automatically");
+    assertEquals(beforeLost + 1, servers.writeCount(), "must not retry automatically");
   }
 
   @Test
@@ -465,7 +439,7 @@ class ConsoleEditTest {
     assertFalse(again.contains("#commit-changes"), again);
     c.run(app, "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n");
     assertEquals(0, k.tab(app).pendingChanges(false));
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -490,19 +464,17 @@ class ConsoleEditTest {
     assertFalse(Cells.parse(field, column, "2026-11-01 01:30:00", null, york).valid());
     // A time without an offset is staged with the one it has now, so another zone keeps it.
     var parsed = Cells.parse(field, column, NOON, null, york);
-    var staged =
-        ResultEdits.staged(field, parsed.value(), null, NOON, new Cells.Moments(york, false));
+    var staged = Cells.staged(field, parsed.value(), null, NOON, new Cells.Moments(york, false));
     var again = Cells.parse(field, column, staged, null, java.time.ZoneOffset.UTC);
     assertEquals(parsed.value(), again.value(), staged);
     // With the offset's minutes, which the grid's editor takes back (rethinkj/ui#510).
     assertEquals("2026-01-15 12:00:00-05:00", staged);
-    var utc = ResultEdits.staged(
+    var utc = Cells.staged(
         field, parsed.value(), null, "x", new Cells.Moments(java.time.ZoneOffset.UTC, false));
     assertEquals("2026-01-15 17:00:00+00:00", utc);
     // In database time too, as the server gave no text of it.
     assertEquals(
-        staged,
-        ResultEdits.staged(field, parsed.value(), null, NOON, new Cells.Moments(york, true)));
+        staged, Cells.staged(field, parsed.value(), null, NOON, new Cells.Moments(york, true)));
   }
 
   @Test
@@ -516,13 +488,11 @@ class ConsoleEditTest {
     var parsed = Cells.parse(field, column, NOON, read, york);
     assertSame(read, parsed.value());
     var local = new Cells.Moments(york, false);
-    assertEquals(
-        Cells.cell(read, local), ResultEdits.staged(field, parsed.value(), read, NOON, local));
+    assertEquals(Cells.cell(read, local), Cells.staged(field, parsed.value(), read, NOON, local));
     // In database time, as the cell shows it: the server's text.
     var database = new Cells.Moments(york, true);
     assertEquals(
-        "2026-01-15 22:30:00+05:30",
-        ResultEdits.staged(field, parsed.value(), read, NOON, database));
+        "2026-01-15 22:30:00+05:30", Cells.staged(field, parsed.value(), read, NOON, database));
     // Another moment is one of its own.
     var other = Cells.parse(field, column, "2026-01-15 12:00:01", read, york);
     assertFalse(read.isEqual((java.time.OffsetDateTime) other.value()));
@@ -542,25 +512,35 @@ class ConsoleEditTest {
 
   @Test
   void aRowShownTwiceIsNotWrittenFromBothCopies() throws Exception {
-    var twice = "SELECT id, name, email FROM customers WHERE id = 1";
-    servers.statement(twice, () -> {
-      var answer = customersAnswer();
-      var rows = (Result.Rows) answer.results().getFirst();
-      var first = rows.rows().getFirst();
-      return new FakeServers.Answer(
-          List.of(new Result.Rows(rows.fields(), 0, List.of(first, first))), List.of());
-    });
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", """
+        shop
+          public
+            events
+              *started: timestamp with time zone
+              name: text
+        """);
+    var twice = "SELECT started, name FROM events";
+    var fields = List.of(
+        FakeServers.originField(
+            "started", "timestamp with time zone", "shop.public", "events", "started"),
+        FakeServers.originField("name", "text", "shop.public", "events", "name"));
+    var started = OffsetDateTime.parse("2026-03-01T10:00:00Z");
+    var same = started.withOffsetSameInstant(ZoneOffset.ofHours(2));
+    servers.statement(
+        twice,
+        List.of(new Result.Rows(
+            fields, 0, List.of(List.of(started, "Alice"), List.of(same, "Alice")))));
     var app = k.console(SHOP);
     c.run(app, type(twice) + RUN + SETTLE + TOAST_GONE);
     c.run(
         app,
         "press #cell-0-1\ntype \"Alicia\"\nkey Enter\nframe\n"
             + "press #cell-1-1\ntype \"Ali\"\nkey Enter\nframe\n"
-            + "press #commit-changes\nframe\n" + OPENED + "snap twice\n");
-    String shown = c.tree("twice");
+            + "press #commit-changes\nframe\n" + OPENED);
+    String shown = app.tree().dump();
     assertFalse(shown.contains("DML Preview"), shown);
     assertTrue(line(shown, "#write-problem").contains("Row shown twice"), shown);
-    assertEquals(0, writeCount());
+    assertEquals(0, servers.writeCount());
   }
 
   @Test
@@ -650,26 +630,39 @@ class ConsoleEditTest {
   }
 
   @Test
-  void pasteAndClearOverUnloadedRowsAreRefused() throws Exception {
-    var fields = List.of(
-        FakeServers.originField("id", "integer", "shop.public", "customers", "id"),
-        FakeServers.originField("name", "text", "shop.public", "customers", "name"),
-        FakeServers.originField(
-            "email", "character varying(255)", "shop.public", "customers", "email"));
+  void pastingKeepsValidCellsAsOneUndoStep() throws Exception {
+    var app = openCustomers();
+    app.clipboard().write("bad\tAlicia\n+2\tRobert");
+    c.run(app, "press #cell-0-0\nkey V control\nframe\n");
+    var pasted = app.tree().dump();
+    assertTrue(line(pasted, "#pending-changes").contains("2 changes"), pasted);
+    assertTrue(cell(pasted, 0, 1).contains("Alicia"), pasted);
+    assertTrue(cell(pasted, 1, 1).contains("Robert"), pasted);
+    assertTrue(cell(pasted, 0, 0).contains("\"1\""), pasted);
+    assertFalse(cell(pasted, 1, 0).contains("changed"), pasted);
+
+    c.run(app, "key Z control\nframe\n");
+    assertEquals(0, k.tab(app).pendingChanges(false));
+    assertEquals(0, servers.writeCount());
+  }
+
+  @Test
+  void aPasteSpanningUnloadedRowsIsRefused() throws Exception {
+    var fields = ((Result.Rows) customersAnswer().results().getFirst()).fields();
     var rows = new ArrayList<List<Object>>();
     for (long i = 1; i <= 250; i++) {
-      rows.add(
-          Collections.unmodifiableList(Arrays.asList(i, "Name " + i, "u" + i + "@example.com")));
+      rows.add(List.of(i, "Name " + i, "u" + i + "@example.com"));
     }
     String many = "SELECT id, name, email FROM customers";
     servers.values(CUSTOMERS_PATH, rows);
     servers.statement(many, List.of(new Result.Rows(fields, 0, rows)));
     var app = k.console(SHOP);
     c.run(app, type(many) + RUN + SETTLE);
-    // Only first 200 rows are loaded; row 200 is the loading row. Ctrl+A -> Delete must be refused.
-    c.run(app, "press #cell-0-1\nkey A control\nframe\nkey Delete\nframe\nsnap refused-clear\n");
-    String refused = c.tree("refused-clear");
-    assertTrue(line(refused, "#edit-status").contains(ResultEdits.UNLOADED_PASTE), refused);
+    // A paste starting at a loaded cell extends into the loading row at 200.
+    app.clipboard().write("new\n".repeat(205));
+    c.run(app, "press #cell-0-1\nkey V control\nframe\n");
+    String refused = app.tree().dump();
+    assertTrue(line(refused, "#edit-status").contains(GridInput.UNLOADED_PASTE), refused);
     assertEquals(0, k.tab(app).pendingChanges(false));
   }
 

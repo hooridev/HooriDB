@@ -12,6 +12,13 @@ package dev.hoori.db.core.data;
  */
 public record Field(String name, String type, Kind kind, Origin origin, boolean nondeterministic) {
 
+  /** Whether a value was read in full, including a known SQL NULL. */
+  public static boolean whole(Object value) {
+    return value != Missing.FIELD
+        && !(value instanceof Cut)
+        && !(value instanceof Binary binary && binary.cut());
+  }
+
   public Field(String name, String type, Kind kind) {
     this(name, type, kind, null);
   }

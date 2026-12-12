@@ -2,6 +2,7 @@ package dev.hoori.db.app;
 
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.kit.DataGrid;
+import com.rethinkj.ui.kit.GridChanges;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.UiState;
@@ -179,6 +180,30 @@ final class GridLayout {
   /** Where the column of index {@code column} among all shows, or -1 where it is hidden. */
   int place(int column) {
     return column < 0 || column >= places.length ? -1 : places[column];
+  }
+
+  /** Selection coordinates are relative to the columns shown. A row selection leaves
+   * hidden edits in place, even though the kit can include them for a whole row. */
+  List<DataGrid.Range> selected(DataGrid.Selection selection) {
+    var ranges = selection.ranges();
+    if (ranges.isEmpty()) {
+      int row = selection.row();
+      int at = selection.column();
+      return row < 0 || column(at) < 0 ? List.of() : List.of(new DataGrid.Range(row, at, row, at));
+    }
+    if (built.length == names.size()) {
+      return ranges;
+    }
+    return ranges.stream()
+        .filter(r -> r.left() < built.length)
+        .map(r -> r.right() < built.length
+            ? r
+            : new DataGrid.Range(r.top(), r.left(), r.bottom(), built.length - 1))
+        .toList();
+  }
+
+  boolean hasChanges(GridChanges changes, DataGrid.Selection selection) {
+    return changes.anyIn(selected(selection), layout);
   }
 
   /** What changes where the columns shown or their order change, as a summary's key. */

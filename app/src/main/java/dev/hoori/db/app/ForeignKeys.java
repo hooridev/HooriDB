@@ -22,7 +22,7 @@ import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.ForeignKey;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.data.Missing;
+import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Page;
 import dev.hoori.db.core.data.Rows;
 import java.util.ArrayList;
@@ -275,7 +275,7 @@ final class ForeignKeys {
         return List.of();
       }
       var value = row.get(index);
-      if (value == null || value == Missing.FIELD || !Cells.whole(value)) {
+      if (value == null || !Field.whole(value)) {
         return List.of();
       }
       values.add(value);
@@ -610,7 +610,7 @@ final class ForeignKeys {
           Object value = page.rows().getFirst().get(i);
           var name = page.fields().get(i).name();
           String text = value == null ? "NULL" : Cells.text(value, moments);
-          fields.add(Properties.property(name, Cells.whole(value) ? text : text + "…"));
+          fields.add(Properties.property(name, Field.whole(value) ? text : text + "…"));
         }
         body.child(Properties.properties(fields, s.app.clipboard()));
       }
