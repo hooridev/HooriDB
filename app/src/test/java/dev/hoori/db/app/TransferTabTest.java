@@ -76,11 +76,87 @@ class TransferTabTest {
 
   /** Chooses the option of the combo box. */
   static String choose(String box, String option) {
-    return "press role=combobox label=\"" + box + "\"\nframe\nadvance 1\nframe\n"
+    var select = "press role=combobox label=\"" + box + "\"\nframe\nadvance 1\nframe\n"
         + "press role=menuitem label=\"" + option + "\"\nframe\nadvance 1\nframe\n";
+    if (box.endsWith(" database") || box.endsWith(" connection") || box.endsWith(" schema")) {
+      return (box.startsWith("Source ") ? "press #source\n" : "press #target\n")
+          + "frame\nadvance 1\nframe\n" + select + DONE;
+    }
+    return select;
   }
 
+  static final String DONE = "press #transfer-done-edit\nframe\nadvance 1\nframe\n";
+  static final String BACK = "press #transfer-back\nframe\nadvance 1\nframe\n";
   static final String COPY = "press role=button label=\"Copy\"\nframe\n";
+
+  @Test
+  void filteringOnlyChangesWhichTablesAreShown() throws Exception {
+    var app = opened(MARIA);
+    var tab = app.state().transfers(null).getFirst();
+    var filtered = c.view(app, "press #transfer-filter\ntype \"STOCK\"\nframe\n");
+    assertTrue(filtered.contains("role=checkbox label=\"stock\""), filtered);
+    assertFalse(filtered.contains("role=checkbox label=\"items\""), filtered);
+    assertEquals(2, tab.checked().size());
+    c.run(app, "press #transfer-none\nframe\n");
+    assertEquals(List.of("items"), tab.checked().stream().map(Table::name).toList());
+    var selected =
+        c.view(app, "press #transfer-filter\nkey Escape\nframe\npress #selected\nframe\n");
+    assertTrue(selected.contains("role=checkbox label=\"items\""), selected);
+    assertFalse(selected.contains("role=checkbox label=\"stock\""), selected);
+  }
+
+  @Test
+  void copyingIncludesHiddenSelectionsAndKeepsTheirTargetNames() throws Exception {
+    var app = opened(MARIA);
+    var filtered = c.view(
+        app,
+        choose("Target database", "archive") + SETTLE
+            + "press #new\nframe\nadvance 1\nframe\npress role=textbox label=\"stock in the target\"\nframe\n"
+            + "key A control\ntype \"items\"\nframe\nadvance 1\nframe\ntype \"_old\"\nframe\nadvance 1\nframe\n");
+    assertFalse(filtered.contains("role=checkbox label=\"items\""), filtered);
+    assertTrue(filtered.contains("Copy 2 tables"), filtered);
+    var result = c.view(app, COPY + SETTLE);
+    assertTrue(result.contains("stock to items_old, 3 rows copied, created"), result);
+    assertTrue(result.contains("items to items, 5 rows copied"), result);
+    var restored = c.view(app, BACK);
+    assertTrue(restored.contains("items_old"), restored);
+    assertTrue(restored.contains("role=checkbox label=\"items\""), restored);
+  }
+
+  @Test
+  void aSmallWindowLeavesRoomToRenameATableAndChooseOptions() throws Exception {
+    var app = opened(MARIA);
+    var tree = c.view(
+        app,
+        """
+        size 640 400
+        frame
+        advance 1
+        frame
+        press #transfer-none
+        frame
+        press role=checkbox label="items"
+        frame
+        advance 1
+        frame
+        press role=textbox label="items in the target"
+        frame
+        key A control
+        type "backup"
+        frame
+        advance 1
+        frame
+        press #transfer-settings
+        frame
+        advance 1
+        frame
+        """ + choose("Commit", "Per batch")
+            + "press role=button label=\"Done\"\nframe\nadvance 1\nframe\n");
+    assertTrue(tree.contains("Copy 1 table"), tree);
+    var tab = app.state().transfers(null).getFirst();
+    assertEquals("backup", tab.targetName("items"));
+    assertEquals("Per batch", TransferTab.title(tab.commit));
+  }
 
   @Test
   void itOpensOnTheDatabaseWithTheTargetToChoose() throws Exception {
@@ -94,8 +170,8 @@ class TransferTabTest {
 
     var chosen = c.view(app, choose("Target database", "archive") + SETTLE);
     assertFalse(chosen.contains("The source and the target are the same"), chosen);
-    assertTrue(chosen.contains("In the target"), chosen);
-    assertTrue(chosen.contains("Not in the target"), chosen);
+    assertTrue(chosen.contains("Stop if not empty"), chosen);
+    assertTrue(chosen.contains("Create table"), chosen);
     // Each end reads on a session of its own, never the tree's.
     assertTrue(app.state().transfers(null).getFirst().source.lane != null);
   }
@@ -104,7 +180,7 @@ class TransferTabTest {
   void aCopyCreatesATableTheTargetLacksAndAddsItsKeysAfterTheRows() throws Exception {
     var app = opened(MARIA);
     var chosenTree = c.view(app, choose("Target database", "archive") + SETTLE);
-    assertTrue(chosenTree.contains("Not in the target: created first"), chosenTree);
+    assertTrue(chosenTree.contains("Create table"), chosenTree);
 
     var tree = c.view(app, COPY + SETTLE);
     assertTrue(tree.contains("Copied"), tree);
@@ -135,8 +211,8 @@ class TransferTabTest {
         choose("Target database", "archive")
             + SETTLE
             + "press role=checkbox label=\"stock\"\nframe\n"
-            + "press role=radio label=\"Drop and create\"\nframe\nadvance 1\nframe\n");
-    assertTrue(chosen.contains("In the target: dropped and created"), chosen);
+            + choose("Target tables", "Drop and create"));
+    assertTrue(chosen.contains("Drop and create"), chosen);
     // What is done where it has rows does not matter for a table created anew.
     assertFalse(chosen.contains("label=\"Where items has rows\""), chosen);
 
@@ -182,9 +258,7 @@ class TransferTabTest {
         .map(t -> new Table(new Database("archive", false), t.name(), t.kind()))
         .toList();
     var asked = c.view(
-        app,
-        "frame\npress role=radio label=\"Drop and create\"\nframe\nadvance 1\nframe\n" + COPY
-            + "advance 1\nframe\n");
+        app, "frame\n" + choose("Target tables", "Drop and create") + COPY + "advance 1\nframe\n");
     assertTrue(asked.contains("Drop 8 tables?"), asked);
     assertTrue(asked.contains("t1, t2, t3, t4, t5 and 3 more are dropped"), asked);
     assertTrue(asked.contains("label=\"Drop 8 and copy\""), asked);
@@ -202,12 +276,14 @@ class TransferTabTest {
         key A control
         type "items_copy"
         frame
+        advance 1
+        frame
         snap named
         """);
     assertTrue(c.tree("same").contains("The source and the target are the same"), c.tree("same"));
     var named = c.tree("named");
     assertFalse(named.contains("The source and the target are the same"), named);
-    assertTrue(named.contains("Not in the target: created first"), named);
+    assertTrue(named.contains("Create table"), named);
 
     var copiedTree = c.view(app, COPY + SETTLE);
     assertTrue(copiedTree.contains("5 rows copied, created"), copiedTree);
@@ -241,7 +317,7 @@ class TransferTabTest {
         choose("Target database", "archive")
             + SETTLE
             + "press role=checkbox label=\"stock\"\nframe\n"
-            + "press role=radio label=\"Skip the row\"\nframe\n"
+            + choose("At an error", "Skip the row")
             + COPY
             + SETTLE
             + "advance 1\nframe\n");
@@ -269,7 +345,8 @@ class TransferTabTest {
     assertEquals(2, c.servers.rowsOf(ITEMS).size());
     assertTrue(c.servers.calls.stream().noneMatch(k -> k.startsWith("copy write")));
 
-    var emptiedTree = c.view(app, choose("Where items has rows", "Empty it first") + COPY + SETTLE);
+    var emptiedTree =
+        c.view(app, BACK + choose("Where items has rows", "Empty it first") + COPY + SETTLE);
     assertTrue(emptiedTree.contains("Copied"), emptiedTree);
     assertEquals(5, c.servers.rowsOf(ITEMS).size());
   }

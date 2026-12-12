@@ -9,18 +9,18 @@ HooriDB supports PostgreSQL to PostgreSQL, MySQL to MySQL and MariaDB to MariaDB
 
 <Shot
   name="copy-tables"
-  alt="The Copy tables tab shows the progress of copying customers, orders and products from shop-prod to shop-local"
+  alt="Three tables selected for copying from shop-prod to shop-local, with orders mapped to a new table named orders_2025"
 />
 
 ## Set up a copy
 
 1. In **Workspace**, right-click a connection and choose **Server tools > Copy tables…**. On a database or schema, choose **Data > Copy tables…**. You can also select the source and use **File > Copy tables…** or the command palette (`Ctrl+Shift+P`).
-2. Check **Source** and **Target**. Both initially use the selected connection. Choose a database on each side and a schema for PostgreSQL. Use **Connect** if a connection is offline. The target must allow writes.
-3. Choose the source tables. All are checked initially. Use **None** to clear the list before choosing a few.
-4. Review **Name in the target**. Leave it empty to keep a table's name. Give each table a distinct destination. In the same database and schema, avoid names of any selected source table.
-5. Check the existing tables and rows, then choose the options below and press **Copy**.
+2. Open **Source** or **Target** to choose a connection, database and, for PostgreSQL, schema. Both sides start on the selected connection. Use **Connect** if a connection is offline. The target must allow writes.
+3. Choose the source tables. All start checked. **Filter tables** searches source names. **Selected** shows checked tables and **New** shows those whose target names are missing. **Select all** and **None** affect only the visible list.
+4. Review **Target name**. Leave it empty to keep a table's name. Give each table a distinct destination. In the same database and schema, avoid names of any selected source table.
+5. Review **Copy options** in the sidebar. In a narrow window, press **Options**. Check the count on the **Copy** button before starting. It includes every checked table, even those hidden by a filter.
 
-For example, to try a change on a copy of `orders`, keep the same target, select only `orders` and enter `orders_trial` under **Name in the target**. Check that the row says **Not in the target: created first**.
+To try a change on a copy of `orders`, keep the same target, select only `orders` and enter `orders_trial` under **Target name**. Check that the row says **Create table**.
 
 ## Decide what to keep
 
@@ -31,7 +31,7 @@ For example, to try a change on a copy of `orders`, keep the same target, select
 
 **Dropping a table removes all of its rows.** On MySQL and MariaDB, the drop commits immediately. If creation then fails, the old table is gone. PostgreSQL rolls back the drop if creation fails in that table's transaction. Cancelling a copy after a successful replacement leaves the new table in place.
 
-When keeping existing tables, use **Where the target has rows** for one table or the whole list.
+When keeping existing tables, set **If target has rows** for the whole list. Use **Target action** to override it for one table. Changing the setting for the whole list replaces any individual choices, including those hidden by filters.
 
 | Choice             | Effect                                                            |
 | ------------------ | ----------------------------------------------------------------- |
@@ -61,7 +61,12 @@ HooriDB uses separate sessions for the source and target. You can keep working i
 
 **Cancel** stops the run and rolls back uncommitted changes where the target supports transactions. A commit already in progress can finish. Tables already created stay in the target and may still lack indexes or foreign keys. Closing the tab, disconnecting, changing the connection or quitting asks you to **Stop the copy** first.
 
-Review the result for each table. The summary counts every skipped row. The list shows up to 1,000 across all tables, with the position in the source read, the key and the reason. A failure while adding indexes or constraints can leave the data in place. Check the target before repeating an append.
+<Shot
+  name="copy-tables-result"
+  alt="The copy report shows each source, its destination and the rows copied, with 61,861 rows across three tables"
+/>
+
+Review the result for each table. **Back to setup** keeps the table selection, target names and copy options. The summary counts every skipped row. The list shows up to 1,000 across all tables, with the position in the source read, the key and the reason. A failure while adding indexes or constraints can leave the data in place. Check the target before repeating an append.
 
 Open **View > Statement log** and look under **Copy** for the SQL sent. Large inserts show a single row of placeholders and a row count. The log omits failed write messages because they may contain row values.
 

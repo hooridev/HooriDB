@@ -20,7 +20,7 @@ final class WindowTabs {
       case ConsoleTab x -> x.view(s, app);
       case MonitorTab x -> x.view(s, app);
       case ViewTab x -> x.content(s, app);
-      case TransferTab x -> x.view(s);
+      case TransferTab x -> x.view(s, app);
       case SyncTab x -> x.view(s, app);
       case RoutineTab x -> x.view(s, app);
       case FindTab x -> x.view(s, app);

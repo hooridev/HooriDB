@@ -1,30 +1,37 @@
 package dev.hoori.db.app;
 
 import static com.rethinkj.ui.El.col;
+import static com.rethinkj.ui.El.el;
 import static com.rethinkj.ui.El.row;
 import static com.rethinkj.ui.kit.Button.Variant.GHOST;
 import static com.rethinkj.ui.kit.Button.Variant.PRIMARY;
 import static com.rethinkj.ui.kit.Button.Variant.SECONDARY;
 import static com.rethinkj.ui.kit.Button.button;
+import static com.rethinkj.ui.kit.Icon.icon;
 import static com.rethinkj.ui.kit.Label.label;
 
+import com.rethinkj.ui.App;
+import com.rethinkj.ui.Cursor;
 import com.rethinkj.ui.El;
+import com.rethinkj.ui.Side;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.Work;
+import com.rethinkj.ui.kit.Badge;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
-import com.rethinkj.ui.kit.Checkbox;
 import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Dialog;
-import com.rethinkj.ui.kit.Form;
+import com.rethinkj.ui.kit.Divider;
+import com.rethinkj.ui.kit.Icon;
 import com.rethinkj.ui.kit.Label;
 import com.rethinkj.ui.kit.Menu;
+import com.rethinkj.ui.kit.Popover;
 import com.rethinkj.ui.kit.Progress;
-import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.Select;
-import com.rethinkj.ui.kit.TextField;
+import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
+import com.rethinkj.ui.kit.Tooltip;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Database;
@@ -47,6 +54,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -98,6 +106,7 @@ final class TransferTab implements Tab.Guarded {
     List<Table> tables; // the database's or schema's, or null before they are read
     Lane.Asked reading; // what is read now, or null
     String problem; // why it cannot be read, or null
+    final Popover.State editor = new Popover.State();
     final Menu.State connections = new Menu.State();
     final Menu.State databaseMenu = new Menu.State();
     final Menu.State schemaMenu = new Menu.State();
@@ -152,15 +161,15 @@ final class TransferTab implements Tab.Guarded {
       String schema,
       List<Table> tables) {}
 
+  private final TransferPlan plan = new TransferPlan(this);
   final End source;
   final End target;
-  private final Set<String> unchecked = new HashSet<>(); // the source's tables not to copy
-  private final Map<String, Existing> existing = new HashMap<>(); // by table, where not STOP
-  private final Map<String, Menu.State> existingMenus = new HashMap<>();
-  private final Map<String, String> names = new HashMap<>(); // in the target, as typed, by table
+  final Set<String> unchecked = new HashSet<>(); // the source's tables not to copy
+  final Map<String, Existing> rowActions = new HashMap<>(); // by source table, default STOP
+  final Map<String, Menu.State> existingMenus = new HashMap<>();
+  final Map<String, String> targetNames = new HashMap<>(); // as typed, by source table
   final DataGrid.Selection skippedSelection = new DataGrid.Selection(DataGrid.Mode.ROWS);
   Tables targetTables = Tables.CREATE_MISSING;
-  final Menu.State allMenu = new Menu.State();
   Commit commit = Commit.TABLE;
   OnError onError = OnError.STOP;
   Work running; // the copy under way, or null
@@ -406,7 +415,7 @@ final class TransferTab implements Tab.Guarded {
     return schemas.isEmpty() ? "" : schemas.getFirst();
   }
 
-  private static Set<String> names(List<Table> tables) {
+  static Set<String> names(List<Table> tables) {
     var names = new HashSet<String>();
     if (tables != null) {
       tables.forEach(t -> names.add(t.name()));
@@ -425,18 +434,13 @@ final class TransferTab implements Tab.Guarded {
     end.id = id;
     end.database = "";
     end.schema = "";
-    report = null;
+    changed(end);
     open(s, end);
-    if (end == source) {
-      unchecked.clear();
-      existing.clear();
-      names.clear();
-      if (was != provider(s, source)) {
-        target.id = source.id;
-        target.database = "";
-        target.schema = "";
-        open(s, target);
-      }
+    if (end == source && was != provider(s, source)) {
+      target.id = source.id;
+      target.database = "";
+      target.schema = "";
+      open(s, target);
     }
   }
 
@@ -446,12 +450,7 @@ final class TransferTab implements Tab.Guarded {
     }
     end.database = database;
     end.schema = "";
-    report = null;
-    if (end == source) {
-      unchecked.clear();
-      existing.clear();
-      names.clear();
-    }
+    changed(end);
     // A database of PostgreSQL needs a session of its own; MariaDB and MySQL read any.
     var profile = s.profile(end.id);
     if (profile != null
@@ -467,13 +466,18 @@ final class TransferTab implements Tab.Guarded {
       return;
     }
     end.schema = schema;
-    report = null;
+    changed(end);
+    read(s, end);
+  }
+
+  private void changed(End end) {
+    plan.reset();
+    existingMenus.clear();
     if (end == source) {
       unchecked.clear();
-      existing.clear();
-      names.clear();
+      rowActions.clear();
+      targetNames.clear();
     }
-    read(s, end);
   }
 
   private static Provider provider(State s, End end) {
@@ -482,12 +486,12 @@ final class TransferTab implements Tab.Guarded {
   }
 
   Existing existing(String table) {
-    return existing.getOrDefault(table, Existing.STOP);
+    return rowActions.getOrDefault(table, Existing.STOP);
   }
 
   /** The name the source's table takes in the target: the one typed, else its own. */
   String targetName(String table) {
-    var typed = names.get(table);
+    var typed = targetNames.get(table);
     return typed == null || typed.isBlank() ? table : typed.strip();
   }
 
@@ -553,7 +557,7 @@ final class TransferTab implements Tab.Guarded {
   // What of the end stands in the way of a copy, or null.
   private String blocked(State s, End end) {
     if (end.problem != null) {
-      return end.role + ": " + end.problem;
+      return end.role + " not read: " + end.problem;
     }
     if (end.lane == null || end.tables == null) {
       return end.role + ": choose its database" + (end.schemas == null ? "." : " and schema.");
@@ -771,98 +775,172 @@ final class TransferTab implements Tab.Guarded {
 
   // The view
 
-  /** The tab's content: the two ends, the tables, the options, and how far a copy is. */
-  El view(State s) {
-    Theme t = Theme.CURRENT.get();
-    var runs = running != null;
-    var blocked = blocked(s);
-    var copy = button(
-            PRIMARY,
-            runs ? "Copying" : COPY_LABEL,
-            runs || blocked != null || source.reading != null || target.reading != null
-                ? null
-                : () -> copy(s))
-        .key("transfer-copy")
-        .label(COPY_LABEL);
-    var cancel = button(
-            SECONDARY,
-            cancelling ? "Cancelling" : "Cancel",
-            runs && !cancelling ? this::cancel : null)
-        .key("transfer-cancel")
-        .label("Cancel the copy");
-    var actions = row()
-        .gap(t.space().s())
-        .align(Style.Align.CENTER)
-        .child(copy)
-        .child(runs ? cancel : null)
-        .child(
-            blocked == null || runs
-                ? null
-                : label(Label.Variant.MUTED, blocked).wrapText().grow(1).key("transfer-blocked"));
-    var body = col()
-        .wFull()
-        .gap(t.space().l())
-        .padding(t.space().l())
-        .child(row()
-            .wFull()
-            .gap(t.space().l())
-            .child(endView(s, source).grow(1))
-            .child(endView(s, target).grow(1)))
-        .child(tablesView())
-        .child(optionsView())
-        .child(actions)
-        .child(statusView());
+  // The connection summaries stay visible alongside the plan, progress and final report.
+  private float width;
+  boolean low;
+
+  boolean sidebar() {
+    return width >= 804;
+  }
+
+  El view(State s, App<State> app) {
+    boolean setup = running == null && report == null && failed == null;
+    boolean compact = width < 600 || low;
+    int padding = compact ? 11 : 19;
+    var route = line()
+        .shrink(0)
+        .padding(low ? 5 : padding, compact ? 10 : 22)
+        .gap(compact ? 6 : 23)
+        .children(
+            endpoint(s, source, setup, compact),
+            el().size(compact ? 22 : 32, compact ? 22 : 32)
+                .radius(16)
+                .center()
+                .fill(StatementList.tint(Theme.CURRENT.get()))
+                .child(icon(Symbol.ARROW_RIGHT, Icon.Variant.ACCENT, 18)),
+            endpoint(s, target, setup, compact));
     return col()
         .wFull()
         .hFull()
+        .minSize(0, 0)
         .key("transfer")
-        .child(body.scroll().scrollbars(t.scrollbars()).grow(1));
+        .onResize((w, h) -> {
+          width = w;
+          low = h < 350;
+        })
+        .fill(Theme.CURRENT.get().surface().panel())
+        .children(route, Divider.divider(), setup ? plan.view(s, app, width) : results());
   }
 
-  // The connection, database and schema of an end.
+  private El endpoint(State s, End end, boolean setup, boolean compact) {
+    var t = Theme.CURRENT.get();
+    var anchor = endpointSummary(s, end, compact);
+    if (!setup) {
+      return anchor;
+    }
+    anchor
+        .role("button")
+        .label("Change " + end.role.toLowerCase(Locale.ROOT))
+        .focusable()
+        .focusRing(t.accent().edge())
+        .radius(6)
+        .cursor(Cursor.POINTER)
+        .onPress(end.editor::toggle)
+        .whenHovered(e -> e.fill(t.surface().hover()))
+        .child(mutedIcon(end.editor.isOpen() ? Symbol.CHEVRON_UP : Symbol.CHEVRON_DOWN));
+    if (!end.editor.isOpen()) {
+      return anchor;
+    }
+    return Popover.flush(
+        anchor,
+        end.editor,
+        Side.BOTTOM,
+        end == source ? Style.Align.START : Style.Align.END,
+        end.role,
+        endView(s, end));
+  }
+
+  private static El endpointSummary(State s, End end, boolean compact) {
+    var t = Theme.CURRENT.get();
+    var profile = end.id == null ? null : s.profile(end.id);
+    var name = profile == null ? "Choose connection" : GoTo.label(profile, s.profiles);
+    var path = end.database + (end.schema.isEmpty() ? "" : "." + end.schema);
+    var pathLine = line()
+        .gap(10)
+        .minSize(0, 0)
+        .child(shortText(strong(name).fontSize(compact ? 13 : 15), name));
+    if (!compact && !path.isEmpty()) {
+      pathLine.children(mutedIcon(Symbol.CHEVRON_RIGHT), shortText(note(path), path));
+    }
+    var title = compact && !path.isEmpty() ? end.role + " · " + path : end.role;
+    var logo = profile == null ? Symbol.DATABASE : Logos.plain(profile.provider());
+    return line()
+        .gap(compact ? 4 : 12)
+        .grow(1)
+        .basis(0)
+        .minSize(0, 0)
+        .key(end.role.toLowerCase(Locale.ROOT))
+        .children(
+            compact
+                ? null
+                : el().size(40, 40)
+                    .radius(9)
+                    .fill(t.surface().band())
+                    .center()
+                    .child(icon(logo, Icon.Variant.MUTED, 23)),
+            col()
+                .grow(1)
+                .minSize(0, 0)
+                .gap(5)
+                .children(shortText(note(title).fontSize(12), title), pathLine),
+            end.reading != null ? Progress.spinner() : null);
+  }
+
   private El endView(State s, End end) {
-    Theme t = Theme.CURRENT.get();
-    var runs = running != null;
     var provider = provider(s, source);
     var profiles = s.profiles.stream()
         .filter(p -> p.provider().sqlServer())
         .filter(p -> end == source || provider == null || p.provider() == provider)
         .map(ConnectionProfile::id)
         .toList();
-    var role = end.role;
-    var lower = role.toLowerCase(java.util.Locale.ROOT);
     var connection = Select.select(
             profiles,
             end.id,
             id -> {
-              var p = s.profile(id);
-              return p == null ? "None" : GoTo.label(p, s.profiles);
+              var profile = s.profile(id);
+              return profile == null ? "None" : GoTo.label(profile, s.profiles);
             },
             end.connections,
-            runs ? null : id -> choose(s, end, id))
-        .key(lower + "-connection")
-        .label(role + " connection");
-    var fields = new ArrayList<Form.Entry>();
-    fields.add(Form.field("Connection", connection));
-    fields.add(Form.field("Database", databaseSelect(s, end, runs)));
+            id -> choose(s, end, id))
+        .label(end.role + " connection")
+        .wFull();
+    var fields = line().gap(12).child(field("Database", databaseSelect(end)));
     if (provider != null && provider.supports(Capability.SCHEMAS, ServerVersion.UNKNOWN)) {
-      fields.add(Form.field("Schema", schemaSelect(s, end, runs)));
+      fields.child(field("Schema", schemaSelect(end)));
     }
-    var card = col()
-        .gap(t.space().s())
-        .child(label(Label.Variant.SECTION, role))
-        .child(Form.form(Form.Labels.BESIDE, fields.toArray(Form.Entry[]::new)));
-    if (end.reading != null) {
-      card.child(Progress.spinner().label("Reading " + lower + " tables"));
-    }
+    var contents = col()
+        .padding(18)
+        .gap(16)
+        .children(
+            line()
+                .children(
+                    mutedIcon(Symbol.DATABASE),
+                    heading(end.role),
+                    spacer(),
+                    Button.icon(GHOST, Symbol.DISMISS, "Close", end.editor::close)),
+            col().gap(7).children(strong("Connection"), connection),
+            fields);
     if (end.problem != null) {
-      card.child(problem(s, end).key(lower + "-problem"));
+      contents.child(problem(s, end));
     }
-    return Card.card(card).key(lower);
+    return col()
+        .w(394)
+        .minSize(0, 0)
+        .children(
+            contents.minSize(0, 0).scroll().scrollbars(Theme.CURRENT.get().scrollbars()),
+            Divider.divider(),
+            line()
+                .padding(12, 18)
+                .shrink(0)
+                .children(
+                    end.reading == null ? null : Progress.spinner(),
+                    connected(s, end),
+                    spacer(),
+                    button(PRIMARY, "Done", end.editor::close).key("transfer-done-edit")));
   }
 
-  // The end's databases, with the one chosen where the list lacks it.
-  private El databaseSelect(State s, End end, boolean runs) {
+  private static El connected(State s, End end) {
+    return end.id != null && s.catalog.connected(end.id)
+        ? line()
+            .children(icon(Symbol.CHECKMARK_CIRCLE, Icon.Variant.SUCCESS, 16), note("Connected"))
+        : note("Disconnected");
+  }
+
+  private static El field(String label, El control) {
+    return col().gap(7).minSize(0, 0).grow(1).basis(0).children(strong(label), control.wFull());
+  }
+
+  private El databaseSelect(End end) {
     var databases = new ArrayList<String>();
     if (end.databases != null) {
       databases.addAll(end.databases);
@@ -870,27 +948,51 @@ final class TransferTab implements Tab.Guarded {
     if (!end.database.isEmpty() && !databases.contains(end.database)) {
       databases.addFirst(end.database);
     }
-    var lower = end.role.toLowerCase(java.util.Locale.ROOT);
     return Select.select(
             databases,
             end.database.isEmpty() ? null : end.database,
             n -> n,
             end.databaseMenu,
-            runs ? null : n -> chooseDatabase(s, end, n))
-        .key(lower + "-database")
+            n -> chooseDatabase(state, end, n))
         .label(end.role + " database");
   }
 
-  private El schemaSelect(State s, End end, boolean runs) {
-    var lower = end.role.toLowerCase(java.util.Locale.ROOT);
+  private El schemaSelect(End end) {
     return Select.select(
             end.schemas == null ? List.<String>of() : end.schemas,
             end.schema.isEmpty() ? null : end.schema,
             n -> n,
             end.schemaMenu,
-            runs ? null : n -> chooseSchema(s, end, n))
-        .key(lower + "-schema")
+            n -> chooseSchema(state, end, n))
         .label(end.role + " schema");
+  }
+
+  static El line() {
+    return row().align(Style.Align.CENTER).gap(8);
+  }
+
+  static El note(String s) {
+    return label(Label.Variant.MUTED, s).fontSize(13);
+  }
+
+  static El strong(String s) {
+    return label(Label.Variant.STRONG, s).fontSize(13);
+  }
+
+  private static El heading(String s) {
+    return strong(s).fontSize(16);
+  }
+
+  static El mutedIcon(Icon i) {
+    return icon(i, Icon.Variant.MUTED, 16);
+  }
+
+  private static El spacer() {
+    return el().minSize(0, 0).grow(1);
+  }
+
+  static El shortText(El text, String value) {
+    return Tooltip.whenShortened(text.minSize(0, 0).ellipsis(), value);
   }
 
   // Why the end was not read, with Connect where its connection is not connected.
@@ -905,140 +1007,187 @@ final class TransferTab implements Tab.Guarded {
     return Callout.callout(Callout.Kind.WARNING, end.role + " not read", end.problem, actions);
   }
 
-  // A table of the source, to check, with whether the target has it or how far its copy is, its
-  // name in the target, and what is done where it has rows, which a table created has not.
-  private El tableLine(int i, String name, Report.Entry entry, Set<String> there) {
-    Theme t = Theme.CURRENT.get();
-    var runs = running != null;
-    var key = "table-" + i;
-    var into = targetName(name);
-    var made =
-        targetTables == Tables.DROP_AND_CREATE || target.tables != null && !there.contains(into);
-    var box = Checkbox.checkbox(!unchecked.contains(name), name, runs ? null : () -> toggle(name))
-        .grow(1);
-    var line = row()
-        .key(key)
-        .role("listitem")
-        .label(name)
-        .wFull()
-        .h(t.size().control())
-        .gap(t.space().m())
-        .align(Style.Align.CENTER)
-        .padding(0, t.space().m())
-        .child(box);
-    if (entry != null) {
-      line.child(label(Label.Variant.MUTED, state(entry)).key(key + "-state"));
-    } else if (target.tables != null) {
-      line.child(label(Label.Variant.MUTED, presence(there.contains(into))).key(key + "-target"));
+  // Show exactly the mappings the copier used, even as the target listing refreshes.
+  private El results() {
+    boolean complete = failed == null
+        && report != null
+        && report.stage() == Report.Stage.DONE
+        && report.problem() == null
+        && report.skippedRows() == 0
+        && report.in(Report.State.FAILED).isEmpty();
+    var pane = resultList(complete);
+    var action = resultAction();
+    if (!sidebar()) {
+      return grow(col())
+          .children(
+              pane,
+              Divider.divider(),
+              line()
+                  .shrink(0)
+                  .padding(10)
+                  .children(report == null ? null : note("Kept " + kept()), spacer(), action));
     }
-    line.child(TextField.textField(
-            names.getOrDefault(name, name), name, runs ? null : v -> names.put(name, v))
-        .key(key + "-name")
-        .label(name + " in the target")
-        .w(8 * t.size().control()));
-    var width = 9 * t.size().control();
-    if (made) {
-      return line.child(row().w(width).key(key + "-created"));
-    }
-    return line.child(Select.select(
-            EXISTING_CHOICES,
-            existing(name),
-            TransferTab::title,
-            existingMenus.computeIfAbsent(name, _ -> new Menu.State()),
-            runs ? null : v -> existing.put(name, v))
-        .key(key + "-existing")
-        .label("Where " + name + " has rows")
-        .w(width));
+    return withSidebar(
+        pane,
+        summary(complete),
+        col().padding(0, 20, 20, 20).shrink(0).child(action.wFull().h(34)));
   }
 
-  // Whether the target has the table, and what the run does with it.
-  private String presence(boolean there) {
-    if (!there) {
-      return "Not in the target: created first";
+  private El resultAction() {
+    if (running == null) {
+      return button(SECONDARY, Symbol.ARROW_LEFT, "Back to setup", this::back).key("transfer-back");
     }
-    return targetTables == Tables.DROP_AND_CREATE
-        ? "In the target: dropped and created"
-        : "In the target";
+    return button(SECONDARY, cancelling ? "Cancelling" : "Cancel", cancelling ? null : this::cancel)
+        .key("transfer-cancel")
+        .label("Cancel the copy");
   }
 
-  // The source's tables, each to check, with whether the target has it and what is done where it
-  // has rows, and, once a copy ran, how far it is.
-  private El tablesView() {
-    Theme t = Theme.CURRENT.get();
-    var runs = running != null;
-    var list = col().key("transfer-tables").role("list").label("Tables").wFull();
-    if (source.tables == null) {
-      list.child(label(Label.Variant.MUTED, "The source's tables are read once it is chosen.")
-          .padding(t.space().m()));
-    } else if (source.tables.isEmpty()) {
-      list.child(label(Label.Variant.MUTED, "The source holds no tables.")
-          .padding(t.space().m()));
+  // Keep the action in reach even when the options or the summary need to scroll.
+  static El withSidebar(El pane, El contents, El actions) {
+    var t = Theme.CURRENT.get();
+    var rail = col()
+        .w(294)
+        .shrink(0)
+        .fill(t.surface().raised())
+        .children(grow(col()).scroll().scrollbars(t.scrollbars()).child(contents), actions);
+    return grow(row()).children(pane, Divider.vertical(), rail);
+  }
+
+  private El resultList(boolean complete) {
+    var t = Theme.CURRENT.get();
+    var pane = grow(col());
+    var entries = report == null ? List.<Report.Entry>of() : report.tables();
+    if (complete) {
+      pane.child(line()
+          .h(55)
+          .padding(0, 18)
+          .shrink(0)
+          .key("transfer-complete")
+          .children(
+              heading("Results"),
+              Badge.badge(Integer.toString(entries.size())),
+              spacer(),
+              note("All tables copied")));
+    } else {
+      pane.child(col()
+          .minSize(0, 0)
+          .scroll()
+          .scrollbars(t.scrollbars())
+          .child(col().shrink(0).padding(14).child(statusView())));
     }
-    var there = names(target.tables);
-    var entries = new HashMap<String, Report.Entry>();
+    boolean narrow = width < 550;
+    if (!entries.isEmpty()) {
+      var list = col()
+          .minSize(0, narrow ? 72 : 52)
+          .grow(1)
+          .role("list")
+          .label("Results")
+          .scrollbars(t.scrollbars())
+          .rows(entries.size(), narrow ? 72 : 52, i -> result(entries.get(i), narrow));
+      pane.children(narrow ? null : resultHeader(), list);
+    }
+    return pane;
+  }
+
+  private void back() {
+    report = null;
+    failed = null;
+    skippedSelection.reset();
+    plan.reset();
+  }
+
+  private static El resultHeader() {
+    return line()
+        .gap(13)
+        .padding(0, 18)
+        .h(36)
+        .shrink(0)
+        .fill(Theme.CURRENT.get().surface().band())
+        .children(
+            grow(note("Source table").fontSize(12)),
+            el().w(16),
+            grow(note("Target table").fontSize(12)),
+            note("Result").fontSize(12).w(117),
+            line().w(100).children(spacer(), note("Rows copied").fontSize(12)));
+  }
+
+  private static El result(Report.Entry entry, boolean narrow) {
+    var from = entry.copy().from().name();
+    var to = entry.copy().to().name();
+    var source = grow(line().children(mutedIcon(Symbol.TABLE), shortText(strong(from), from)));
+    var target = grow(shortText(strong(to), to));
+    var rows = line().w(100).children(spacer(), strong(number(entry.kept())));
+    var status = resultState(entry);
+    var row = narrow
+        ? col()
+            .gap(9)
+            .padding(10, 12)
+            .children(
+                line().children(source, mutedIcon(Symbol.ARROW_RIGHT), target),
+                line().children(grow(status), rows))
+        : line()
+            .gap(13)
+            .padding(0, 18)
+            .children(source, mutedIcon(Symbol.ARROW_RIGHT), target, status.w(117), rows);
+    return row.role("listitem")
+        .label(from + " to " + to + ", " + state(entry))
+        .border(0, 0, 1, 0, Theme.CURRENT.get().border().subtle());
+  }
+
+  private static El resultState(Report.Entry entry) {
+    if (entry.state() != Report.State.COPIED) {
+      return shortText(note(state(entry)), state(entry));
+    }
+    if (entry.skipped() > 0) {
+      var text = number(entry.skipped()) + " skipped";
+      return shortText(note(text), text);
+    }
+    return line()
+        .gap(6)
+        .children(
+            icon(Symbol.CHECKMARK_CIRCLE, Icon.Variant.SUCCESS, 18),
+            note(entry.created() ? "Created" : "Copied"));
+  }
+
+  private El summary(boolean complete) {
+    var details = col().padding(20).gap(18).shrink(0);
+    if (complete) {
+      details.child(line()
+          .gap(10)
+          .children(
+              icon(Symbol.CHECKMARK_CIRCLE, Icon.Variant.SUCCESS, 18), heading("Copy complete")));
+    } else {
+      details.child(heading(running == null ? "Summary" : "Copying"));
+    }
     if (report != null) {
-      report.tables().forEach(e -> entries.put(e.copy().from().name(), e));
+      long created = report.tables().stream().filter(Report.Entry::created).count();
+      details.children(
+          col()
+              .gap(6)
+              .children(
+                  strong(number(keptRows())).fontSize(30),
+                  note(complete ? "Rows copied" : "Rows kept")),
+          Divider.divider(),
+          metric(
+              "Tables copied",
+              report.in(Report.State.COPIED).size() + " of " + report.tables().size()),
+          metric("Tables created", number(created)),
+          metric("Rows skipped", number(report.skippedRows())));
     }
-    var tables = source.tables == null ? List.<Table>of() : source.tables;
-    for (var i = 0; i < tables.size(); i++) {
-      list.child(tableLine(i, tables.get(i).name(), entries.get(tables.get(i).name()), there));
-    }
-    var header = row()
-        .wFull()
-        .gap(t.space().s())
-        .align(Style.Align.CENTER)
-        .child(label(Label.Variant.SECTION, "Tables").grow(1))
-        .child(button(GHOST, "All", runs ? null : unchecked::clear).label("Check all tables"))
-        .child(button(GHOST, "None", runs ? null : () -> unchecked.addAll(names(source.tables)))
-            .label("Check no table"))
-        .child(label(Label.Variant.MUTED, "Name in the target").w(8 * t.size().control()))
-        .child(label(Label.Variant.MUTED, "Where the target has rows"))
-        .child(Select.select(
-                EXISTING_CHOICES,
-                tables.stream().map(table -> existing(table.name())).distinct().count() == 1
-                    ? existing(tables.getFirst().name())
-                    : null,
-                TransferTab::title,
-                allMenu,
-                runs ? null : v -> tables.forEach(table -> existing.put(table.name(), v)))
-            .key("transfer-existing-all")
-            .label("Where any target has rows")
-            .w(9 * t.size().control()));
-    return col().wFull().gap(t.space().s()).child(header).child(Card.flush(list).wFull());
+    return details.children(
+        Divider.divider(), metric("Commit", title(commit)), metric("At an error", title(onError)));
   }
 
-  private void toggle(String name) {
-    if (!unchecked.remove(name)) {
-      unchecked.add(name);
-    }
+  private static String number(long value) {
+    return String.format(Locale.ROOT, "%,d", value);
   }
 
-  private El optionsView() {
-    var runs = running != null;
-    return Form.form(
-            Form.Labels.BESIDE,
-            Form.field(
-                "Target tables",
-                Segmented.segmented(
-                        TABLE_CHOICES,
-                        targetTables,
-                        TransferTab::title,
-                        runs ? null : v -> targetTables = v)
-                    .key("transfer-tables-option")
-                    .label("Target tables")),
-            Form.field(
-                "Commit",
-                Segmented.segmented(
-                        COMMITS, commit, TransferTab::title, runs ? null : v -> commit = v)
-                    .key("transfer-commit")
-                    .label("Commit")),
-            Form.field(
-                "At an error",
-                Segmented.segmented(
-                        ON_ERRORS, onError, TransferTab::title, runs ? null : v -> onError = v)
-                    .key("transfer-on-error")
-                    .label("At an error")))
-        .key("transfer-options");
+  private static El metric(String name, String value) {
+    return line().children(note(name), spacer(), strong(value));
+  }
+
+  static El grow(El e) {
+    return e.grow(1).basis(0).minSize(0, 0);
   }
 
   // How far the copy is, or how it ended.
@@ -1058,7 +1207,7 @@ final class TransferTab implements Tab.Guarded {
               .child(label(Label.Variant.MUTED, "Reading what the tables need"));
     }
     var copied = report.in(Report.State.COPIED);
-    long rows = report.written();
+    long rows = keptRows();
     return switch (report.stage()) {
       case PREPARING ->
         Progress.labeled("Reading the tables", 0, tables(report.tables().size()))
@@ -1074,11 +1223,8 @@ final class TransferTab implements Tab.Guarded {
                   ended(failures(failures) + skippedLine()))
               .key("transfer-done"));
         }
-        var kind = report.problem() == null && report.skippedRows() == 0
-            ? Callout.Kind.SUCCESS
-            : Callout.Kind.WARNING;
         yield withSkipped(Callout.callout(
-                kind,
+                Callout.Kind.WARNING,
                 "Copied",
                 ended(tables(copied.size()) + ", " + ConsoleTab.rows(rows) + "." + skippedLine()))
             .key("transfer-done"));
@@ -1199,8 +1345,11 @@ final class TransferTab implements Tab.Guarded {
 
   // The rows kept of all tables.
   private String kept() {
-    return ConsoleTab.rows(
-        report.tables().stream().mapToLong(Report.Entry::kept).sum());
+    return ConsoleTab.rows(keptRows());
+  }
+
+  private long keptRows() {
+    return report.tables().stream().mapToLong(Report.Entry::kept).sum();
   }
 
   // Each table that failed, and why.
@@ -1235,7 +1384,7 @@ final class TransferTab implements Tab.Guarded {
     };
   }
 
-  private static String tables(int n) {
+  static String tables(int n) {
     return n == 1 ? "1 table" : String.format(java.util.Locale.ROOT, "%,d tables", n);
   }
 

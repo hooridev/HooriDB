@@ -877,7 +877,8 @@ class DocsShotsTest {
         app,
         START + open("shop-prod") + SETTLE + menu("shop", "Data", "Copy tables…") + SETTLE
             + TransferTabTest.choose("Target connection", "shop-local") + SETTLE
-            + "press role=button label=\"Connect shop-local\"\nframe\n" + SETTLE
+            + "press #target\nframe\nadvance 1\nframe\npress role=button label=\"Connect shop-local\"\nframe\n"
+            + SETTLE + TransferTabTest.DONE
             + TransferTabTest.choose("Target database", "shop") + SETTLE
             + "press role=button label=\"Check no table\"\nframe\n"
             + "press role=checkbox label=\"customers\"\nframe\n"
@@ -886,10 +887,11 @@ class DocsShotsTest {
             // This year's orders go into a table of their own, which the copy creates.
             + "press role=textbox label=\"orders in the target\"\nframe\n"
             + "key A control\ntype \"orders_2025\"\nframe\n"
-            + "press role=radio label=\"Skip the row\"\nframe\n"
-            + TransferTabTest.COPY + SETTLE,
+            + TransferTabTest.choose("At an error", "Skip the row")
+            + "focus #tab-0\nframe\nadvance 1\nframe\n",
         "copy-tables",
         look);
+    shot(app, TransferTabTest.COPY + SETTLE, "copy-tables-result", look);
   }
 
   @ParameterizedTest
