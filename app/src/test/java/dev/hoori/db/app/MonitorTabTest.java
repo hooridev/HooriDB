@@ -850,7 +850,7 @@ class MonitorTabTest {
             + CatalogTreeTest.menuPath("Server tools", "Server monitor") + SETTLE);
     c.run(app, pick(1) + "snap masked\n");
     // Masked as core masks it, the statement does not show its value.
-    assertTrue(c.tree("masked").contains(Credentials.MASK), c.tree("masked"));
+    assertTrue(c.tree("masked").contains(Credentials.REDACTED), c.tree("masked"));
     assertFalse(c.tree("masked").contains("'one'"), c.tree("masked"));
     // Another statement that reads alike once masked comes in while the question is open.
     var held = c.servers.hold(key);

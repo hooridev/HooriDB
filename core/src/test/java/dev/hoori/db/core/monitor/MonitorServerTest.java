@@ -15,8 +15,6 @@ import java.sql.Connection;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -31,10 +29,10 @@ class MonitorServerTest {
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void theSessionsHoldTheMonitorsOwnAndAnotherWithWhatItRuns(Provider provider) throws Exception {
     var server = TestServer.of(provider);
-    var mark = "m" + UUID.randomUUID().toString().replace("-", "");
+    var mark = marker();
     try (var monitor = server.open();
         var other = server.open()) {
-      var sleeping = sleep(other, provider, mark, 30);
+      var sleeping = sleep(other, provider, mark);
       try {
         var sessions = new SqlMonitor(monitor, provider).sessions();
         var own = sessions.stream().filter(ServerSession::own).toList();
@@ -57,13 +55,13 @@ class MonitorServerTest {
         assertNotNull(found.elapsed());
         // Its credential is masked; the rest of its statement shows.
         assertFalse(found.statement().contains("Pw-secret"), found.statement());
-        assertTrue(found.statement().contains(Credentials.MASK), found.statement());
+        assertTrue(found.statement().contains(Credentials.REDACTED), found.statement());
         assertFalse(found.state().isEmpty());
         // The ids are in order.
         var ids = sessions.stream().map(s -> Long.parseLong(s.id())).toList();
         assertEquals(ids.stream().sorted().toList(), ids);
       } finally {
-        sleeping.cancel(true);
+        stop(sleeping);
       }
     }
   }
@@ -90,20 +88,20 @@ class MonitorServerTest {
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void aCancelStopsTheStatementAndLeavesTheSession(Provider provider) throws Exception {
     var server = TestServer.of(provider);
-    var mark = "m" + UUID.randomUUID().toString().replace("-", "");
+    var mark = marker();
     try (var connection = server.open();
         var other = server.open()) {
       var monitor = new SqlMonitor(connection, provider);
-      var sleeping = sleep(other, provider, mark, 30);
+      var sleeping = sleep(other, provider, mark);
       try {
         var found = waitFor(monitor, mark);
         assertTrue(monitor.cancel(found));
         // MariaDB and MySQL end SLEEP early with 1 and no error, PostgreSQL with a cancel.
-        sleeping.handle((done, failed) -> null).get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        awaitStop(sleeping);
         assertFalse(other.isClosed());
         assertEquals(id(other, provider) + "", found.id());
       } finally {
-        sleeping.cancel(true);
+        stop(sleeping);
       }
     }
   }
@@ -138,11 +136,11 @@ class MonitorServerTest {
   void postgreSqlActsOnlyOnTheSessionAndStatementAsRead() throws Exception {
     var provider = Provider.POSTGRESQL;
     var server = TestServer.of(provider);
-    var mark = "m" + UUID.randomUUID().toString().replace("-", "");
+    var mark = marker();
     try (var connection = server.open();
         var other = server.open()) {
       var monitor = new SqlMonitor(connection, provider);
-      var sleeping = sleep(other, provider, mark, 30);
+      var sleeping = sleep(other, provider, mark);
       try {
         var found = waitFor(monitor, mark);
         var earlier = "2000-01-01 00:00:00+00";
@@ -154,11 +152,11 @@ class MonitorServerTest {
         assertFalse(monitor.end(
             with(found, earlier, found.operation(), found.transaction(), found.digest())));
         assertFalse(other.isClosed());
-        assertFalse(sleeping.isDone());
+        assertTrue(sleeping.isAlive());
         // As read before the server ran it: an earlier start, in its transaction, of its text.
         assertTrue(monitor.cancel(
             with(found, found.started(), earlier, found.transaction(), found.digest())));
-        sleeping.handle((done, failed) -> null).get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        awaitStop(sleeping);
         // Idle now, as the server says so before its answer, and its statement's start stays as it
         // was: no statement to cancel.
         assertTrue(
@@ -167,7 +165,7 @@ class MonitorServerTest {
             "Session " + found.id() + " went idle");
         assertFalse(monitor.cancel(found));
       } finally {
-        sleeping.cancel(true);
+        stop(sleeping);
       }
     }
   }
@@ -180,7 +178,7 @@ class MonitorServerTest {
   void postgreSqlTakesAClippedTextOnlyByItsStart() throws Exception {
     var provider = Provider.POSTGRESQL;
     var server = TestServer.of(provider);
-    var mark = "m" + UUID.randomUUID().toString().replace("-", "");
+    var mark = marker();
     try (var connection = server.open();
         var other = server.open()) {
       var monitor = new SqlMonitor(connection, provider);
@@ -192,11 +190,11 @@ class MonitorServerTest {
         var earlier = "2000-01-01 00:00:00+00";
         assertFalse(monitor.cancel(
             with(found, found.started(), earlier, found.transaction(), found.digest())));
-        assertFalse(sleeping.isDone());
+        assertTrue(sleeping.isAlive());
         assertTrue(monitor.cancel(found));
-        sleeping.handle((done, failed) -> null).get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        awaitStop(sleeping);
       } finally {
-        sleeping.cancel(true);
+        stop(sleeping);
       }
     }
   }
@@ -259,42 +257,32 @@ class MonitorServerTest {
         .orElseThrow();
   }
 
-  /**
-   * Sleeps on the connection, in a statement of the mark that holds a credential, until done or
-   * cancelled by the future's cancel, which interrupts it.
-   */
-  static CompletableFuture<Void> sleep(
-      Connection connection, Provider provider, String mark, int seconds) {
-    var sql = provider == Provider.POSTGRESQL
-        ? "SELECT pg_sleep(" + seconds + ")::text, 'password=Pw-secret' AS " + mark
-        : "SELECT SLEEP(" + seconds + "), 'password=Pw-secret' AS " + mark;
-    return running(connection, provider, sql);
+  private static String marker() {
+    return "m" + UUID.randomUUID().toString().replace("-", "");
   }
 
-  /** Runs the statement on the connection until done or cancelled by the future's cancel. */
-  static CompletableFuture<Void> running(Connection connection, Provider provider, String sql) {
-    var thread = new Thread[1];
-    var done = new CompletableFuture<Void>() {
-      @Override
-      public boolean cancel(boolean interrupt) {
-        thread[0].interrupt();
-        try {
-          thread[0].join(TIMEOUT);
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-        }
-        return super.cancel(interrupt);
-      }
-    };
-    thread[0] = Thread.ofVirtual().start(() -> {
+  private static Thread sleep(Connection connection, Provider provider, String mark) {
+    var delay = provider == Provider.POSTGRESQL ? "pg_sleep(30)::text" : "SLEEP(30)";
+    return running(connection, provider, "SELECT " + delay + ", 'password=Pw-secret' AS " + mark);
+  }
+
+  private static Thread running(Connection connection, Provider provider, String sql) {
+    return Thread.ofVirtual().start(() -> {
       try {
         Query.query(connection, provider, sql, rows -> rows.next());
-        done.complete(null);
-      } catch (QueryException e) {
-        done.completeExceptionally(e);
+      } catch (QueryException _) {
+        // The server or test cancelled the statement.
       }
     });
-    return done;
+  }
+
+  private static void stop(Thread worker) throws InterruptedException {
+    worker.interrupt();
+    awaitStop(worker);
+  }
+
+  private static void awaitStop(Thread worker) throws InterruptedException {
+    assertTrue(worker.join(TIMEOUT), "The statement did not stop");
   }
 
   static long id(Connection connection, Provider provider) throws QueryException {

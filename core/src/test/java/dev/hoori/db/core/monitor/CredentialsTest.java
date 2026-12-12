@@ -1,6 +1,6 @@
 package dev.hoori.db.core.monitor;
 
-import static dev.hoori.db.core.monitor.Credentials.MASK;
+import static dev.hoori.db.core.monitor.Credentials.REDACTED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import dev.hoori.db.core.connection.Provider;
@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 
 class CredentialsTest {
 
-  private static final String M = "'" + MASK + "'";
+  private static final String M = "'" + REDACTED + "'";
 
   @Test
   void aStatementThatNamesACredentialLosesAllItsStrings() {
@@ -100,18 +100,19 @@ class CredentialsTest {
             "createUser",
             "ada",
             "pwd",
-            MASK,
+            REDACTED,
             "roles",
             Document.array(Document.of("role", "read", "db", "hoori")),
             "comment",
-            Document.of("uri", MASK, "keyFile", "x")),
+            Document.of("uri", REDACTED, "keyFile", "x")),
         Credentials.mask(command));
   }
 
   @Test
   void theConnectionsOwnPasswordIsMaskedWhereverItIs() {
     assertEquals(
-        "a " + MASK + " b " + MASK, Credentials.without("a Pw-1 b Pw-1", "Pw-1".toCharArray()));
+        "a " + REDACTED + " b " + REDACTED,
+        Credentials.without("a Pw-1 b Pw-1", "Pw-1".toCharArray()));
     assertEquals("nothing", Credentials.without("nothing", "Pw-1".toCharArray()));
     assertEquals("empty", Credentials.without("empty", new char[0]));
   }
@@ -119,20 +120,23 @@ class CredentialsTest {
   @Test
   void theConnectionsOwnPasswordIsMaskedAsAStringOfSqlOrJsonWritesItToo() {
     var password = "ab'c\"d\\e".toCharArray();
-    assertEquals("SELECT '" + MASK + "'", Credentials.without("SELECT 'ab''c\"d\\e'", password));
-    assertEquals("SELECT '" + MASK + "'", Credentials.without("SELECT 'ab\\'c\"d\\\\e'", password));
     assertEquals(
-        "{\"x\": \"" + MASK + "\"}", Credentials.without("{\"x\": \"ab'c\\\"d\\\\e\"}", password));
-    assertEquals("a " + MASK, Credentials.without("a ab'c\"d\\e", password));
+        "SELECT '" + REDACTED + "'", Credentials.without("SELECT 'ab''c\"d\\e'", password));
+    assertEquals(
+        "SELECT '" + REDACTED + "'", Credentials.without("SELECT 'ab\\'c\"d\\\\e'", password));
+    assertEquals(
+        "{\"x\": \"" + REDACTED + "\"}",
+        Credentials.without("{\"x\": \"ab'c\\\"d\\\\e\"}", password));
+    assertEquals("a " + REDACTED, Credentials.without("a ab'c\"d\\e", password));
   }
 
   @Test
   void anExecutableCommentIsCode() {
     assertEquals(
-        "SELECT /*" + MASK + "*/ SLEEP(30)",
+        "SELECT /*" + REDACTED + "*/ SLEEP(30)",
         Credentials.mask("SELECT /*! 'postgresql://u:Pw-1@db/x', */ SLEEP(30)", Provider.MYSQL));
     assertEquals(
-        "SELECT /*" + MASK + "*/ " + M,
+        "SELECT /*" + REDACTED + "*/ " + M,
         Credentials.mask("SELECT /*! PASSWORD */ 'Pw-1'", Provider.MARIADB));
     // An ordinary one stays.
     assertEquals(
@@ -143,12 +147,14 @@ class CredentialsTest {
   @Test
   void aVariableLosesItsValueWhereItsNameOrValueNamesACredential() {
     assertEquals(
-        new ServerVariable("primary_conninfo", MASK, "configuration file"),
+        new ServerVariable("primary_conninfo", REDACTED, "configuration file"),
         Credentials.mask(new ServerVariable(
             "primary_conninfo", "host=db user=repl password=Pw-1", "configuration file")));
     assertEquals(
-        new ServerVariable("ssl_key_password", MASK, ""),
+        new ServerVariable("ssl_key_password", REDACTED, ""),
         Credentials.mask(new ServerVariable("ssl_key_password", "x", "")));
+    var url = new ServerVariable("directory", "scheme://name:one:two@server", "file");
+    assertEquals(new ServerVariable("directory", REDACTED, "file"), Credentials.mask(url));
     var plain = new ServerVariable("work_mem", "4MB", "default");
     assertEquals(plain, Credentials.mask(plain));
   }

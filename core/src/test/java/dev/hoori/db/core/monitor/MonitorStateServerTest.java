@@ -2,6 +2,7 @@ package dev.hoori.db.core.monitor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.Await;
@@ -11,7 +12,8 @@ import dev.hoori.db.core.connection.Provider;
 import java.sql.Connection;
 import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -61,34 +63,18 @@ class MonitorStateServerTest {
     try (var monitor = privileged(server);
         var holder = server.open();
         var waiter = server.open()) {
-      holder.setAutoCommit(false);
-      var update = "UPDATE customer SET name = name WHERE id = 1";
-      try (var statement = holder.createStatement()) {
-        statement.executeUpdate(update);
-      }
-      var waiting = CompletableFuture.runAsync(() -> {
-        try (var statement = waiter.createStatement()) {
-          statement.executeUpdate(update);
-        } catch (Exception e) {
-          // Rolled back, or the connection closed.
-        }
-      });
-      try {
-        var holding = String.valueOf(MonitorServerTest.id(holder, provider));
-        var reader = new SqlMonitor(monitor, provider);
-        var blocks = awaitBlocks(reader);
-        assertEquals(1, blocks.size(), blocks.toString());
-        var block = blocks.getFirst();
-        assertEquals(holding, block.blocking());
-        assertFalse(block.waiting().equals(holding));
-        // PostgreSQL's row lock is a wait for the transaction that holds the row.
-        var on = provider == Provider.POSTGRESQL ? "transactionid" : "customer";
-        assertTrue(block.object().contains(on), block.toString());
-        assertFalse(block.mode().isEmpty(), block.toString());
-      } finally {
-        holder.rollback();
-        waiting.get(TIMEOUT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
-      }
+      var holding = String.valueOf(MonitorServerTest.id(holder, provider));
+      var block = blocked(
+          new SqlMonitor(monitor, provider),
+          holder,
+          waiter,
+          "UPDATE customer SET name = name WHERE id = 1");
+      assertEquals(holding, block.blocking());
+      assertNotEquals(holding, block.waiting());
+      // PostgreSQL's row lock is a wait for the transaction that holds the row.
+      var on = provider == Provider.POSTGRESQL ? "transactionid" : "customer";
+      assertTrue(block.object().contains(on), block.toString());
+      assertFalse(block.mode().isEmpty(), block.toString());
     }
   }
 
@@ -111,28 +97,35 @@ class MonitorStateServerTest {
         var waiter = as(server, "lock_waiter")) {
       var holding = String.valueOf(MonitorServerTest.id(holder, provider));
       var waits = String.valueOf(MonitorServerTest.id(waiter, provider));
-      holder.setAutoCommit(false);
-      var update = "UPDATE lock_probe SET id = id WHERE id = 1";
-      try (var statement = holder.createStatement()) {
-        statement.executeUpdate(update);
+      var block = blocked(
+          new SqlMonitor(reader, provider),
+          holder,
+          waiter,
+          "UPDATE lock_probe SET id = id WHERE id = 1");
+      assertEquals(holding, block.blocking());
+      assertEquals(waits, block.waiting());
+    }
+  }
+
+  private static Block blocked(Monitor monitor, Connection holder, Connection waiter, String sql)
+      throws Exception {
+    holder.setAutoCommit(false);
+    try (var statement = holder.createStatement()) {
+      statement.executeUpdate(sql);
+    }
+    var waiting = new FutureTask<>(() -> {
+      try (var statement = waiter.createStatement()) {
+        return statement.executeUpdate(sql);
       }
-      var waiting = CompletableFuture.runAsync(() -> {
-        try (var statement = waiter.createStatement()) {
-          statement.executeUpdate(update);
-        } catch (Exception e) {
-          // Rolled back, or the connection closed.
-        }
-      });
-      try {
-        var monitor = new SqlMonitor(reader, provider);
-        var blocks = awaitBlocks(monitor);
-        assertEquals(1, blocks.size(), blocks.toString());
-        assertEquals(holding, blocks.getFirst().blocking());
-        assertEquals(waits, blocks.getFirst().waiting());
-      } finally {
-        holder.rollback();
-        waiting.get(TIMEOUT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
-      }
+    });
+    Thread.ofVirtual().start(waiting);
+    try {
+      var blocks = awaitBlocks(monitor);
+      assertEquals(1, blocks.size(), blocks.toString());
+      return blocks.getFirst();
+    } finally {
+      holder.rollback();
+      waiting.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
     }
   }
 
