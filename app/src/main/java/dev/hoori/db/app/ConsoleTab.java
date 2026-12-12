@@ -1618,7 +1618,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
    * its result or failure is taken, the question sees whether what it waits for may go on.
    */
   private <T> Asking ask(
-      State s, String what, Lane.Call<T> call, Consumer<T> done, Consumer<Exception> failed) {
+      State s, String what, Lane.Call<T, ?> call, Consumer<T> done, Consumer<Exception> failed) {
     return ask(s, what, running, call, done, failed);
   }
 
@@ -1627,7 +1627,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       State s,
       String what,
       String sql,
-      Lane.Call<T> call,
+      Lane.Call<T, ?> call,
       Consumer<T> done,
       Consumer<Exception> failed) {
     var left = openSql;
@@ -1656,7 +1656,7 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
       State s,
       String what,
       String sql,
-      Lane.Call<T> call,
+      Lane.Call<T, ?> call,
       Consumer<T> done,
       Consumer<Exception> failed) {
     var delivery = new Delivery(teller, help.template(sql), plain);

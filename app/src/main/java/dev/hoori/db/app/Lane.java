@@ -38,8 +38,16 @@ import java.util.function.Consumer;
 final class Lane {
 
   /** A call on the open connection. */
-  interface Call<T> {
-    T call(Servers.Link link) throws Exception;
+  @FunctionalInterface
+  interface Call<T, E extends Exception> {
+    T call(Servers.Link link) throws E;
+  }
+
+  /** A database request made synchronously by a worker that owns a sequence of calls. */
+  @FunctionalInterface
+  interface Request<T> extends Call<T, Exception> {
+    @Override
+    T call(Servers.Link link) throws CatalogException, QueryException, InterruptedException;
   }
 
   /** What a call is for, in the order calls that wait are taken. */
@@ -138,12 +146,12 @@ final class Lane {
   }
 
   /** Runs the call for what the user looks at, once the calls asked for before it have ended. */
-  <T> Future<T> submit(Call<T> call) {
+  <T> Future<T> submit(Call<T, ?> call) {
     return submit(Priority.VIEW, call);
   }
 
   /** Runs the call once no call of a higher priority, or of its own asked for before, waits. */
-  <T> Future<T> submit(Priority priority, Call<T> call) {
+  private <T> Task<T> submit(Priority priority, Call<T, ?> call) {
     return run(priority, () -> {
       if (failed != null) {
         throw failed;
@@ -153,7 +161,7 @@ final class Lane {
       }
       try {
         return call.call(link);
-      } catch (CatalogException | QueryException e) {
+      } catch (Exception e) {
         if (gone(e)) {
           fail(e);
           lost.accept(e);
@@ -168,8 +176,32 @@ final class Lane {
    * interrupt of the waiting thread interrupts the call, which core turns into a cancel on the
    * server.
    */
-  <T> T call(Call<T> call) throws Exception {
-    return await(submit(call));
+  <T> T call(Request<T> request)
+      throws ConnectionException, QueryException, CatalogException, InterruptedException {
+    return runRequest(request, true);
+  }
+
+  /** Finish a transaction even if its owner is interrupted, then restore the interrupt. */
+  <T> T finish(Request<T> request)
+      throws ConnectionException, QueryException, CatalogException, InterruptedException {
+    return runRequest(request, false);
+  }
+
+  private <T> T runRequest(Request<T> request, boolean cancellable)
+      throws ConnectionException, QueryException, CatalogException, InterruptedException {
+    try {
+      return await(submit(request), cancellable);
+    } catch (ExecutionException e) {
+      switch (e.getCause()) {
+        case QueryException q -> throw q;
+        case CatalogException c -> throw c;
+        case ConnectionException c -> throw c;
+        case InterruptedException i -> throw i;
+        case RuntimeException r -> throw r;
+        case Error error -> throw error;
+        default -> throw new IllegalStateException(e);
+      }
+    }
   }
 
   /** Whether the failure says that the connection is gone: lost, or given up by core. */
@@ -185,7 +217,7 @@ final class Lane {
     };
   }
 
-  private <T> Future<T> run(Priority priority, Callable<T> call) {
+  private <T> Task<T> run(Priority priority, Callable<T> call) {
     var task = new Task<>(call, priority, asked.getAndIncrement());
     thread.execute(task);
     return task;
@@ -201,12 +233,22 @@ final class Lane {
       App<?> app,
       String name,
       Priority priority,
-      Call<T> call,
+      Call<T, ?> call,
       Consumer<? super T> onResult,
       Consumer<? super Exception> onFailure) {
     var task = submit(priority, call);
     return new Asked(
-        this, (Task<?>) task, app.background(name, () -> await(task), onResult, onFailure));
+        this,
+        task,
+        app.background(
+            name,
+            () -> await(task, true),
+            onResult,
+            failure -> onFailure.accept(
+                failure instanceof ExecutionException wrapper
+                        && wrapper.getCause() instanceof Exception cause
+                    ? cause
+                    : failure)));
   }
 
   /**
@@ -219,7 +261,7 @@ final class Lane {
       App<?> app,
       String name,
       Priority priority,
-      Call<T> call,
+      Call<T, ?> call,
       Consumer<? super T> onResult,
       Consumer<? super Exception> onFailure) {
     var stoppable = new Stoppable();
@@ -252,7 +294,7 @@ final class Lane {
       return stopped;
     }
 
-    private <T> T run(Call<T> call, Servers.Link link) throws Exception {
+    private <T, E extends Exception> T run(Call<T, E> call, Servers.Link link) throws E {
       begin();
       try {
         return call.call(link);
@@ -359,22 +401,29 @@ final class Lane {
     return broken;
   }
 
-  /**
-   * Waits for the call, off the app's thread. An interrupt, as when the work that waits is
-   * cancelled, interrupts the lane's thread in the call, which core turns into a cancel on the
-   * server.
-   */
-  static <T> T await(Future<T> call) throws Exception {
+  // Ordinary calls pass the caller's interruption to the lane. A transaction ending
+  // must return its actual outcome before the caller can act on the interrupt.
+  private static <T> T await(Future<T> call, boolean cancellable)
+      throws ExecutionException, InterruptedException {
+    boolean interrupted = false;
     try {
-      return call.get();
-    } catch (InterruptedException e) {
-      call.cancel(true);
-      Thread.currentThread().interrupt();
-      throw e;
-    } catch (ExecutionException e) {
-      throw e.getCause() instanceof Exception cause ? cause : e;
+      while (true) {
+        try {
+          return call.get();
+        } catch (InterruptedException e) {
+          interrupted = true;
+          if (cancellable) {
+            call.cancel(true);
+            throw e;
+          }
+        }
+      }
     } catch (CancellationException _) {
       throw new InterruptedException("The lane was closed");
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
+      }
     }
   }
 
@@ -385,7 +434,7 @@ final class Lane {
    * dev.hoori.db.core.catalog.Catalog#GRACE} after a server that no longer answers.
    */
   void close() {
-    close(ended -> {});
+    close(_ -> {});
   }
 
   /**

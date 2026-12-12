@@ -364,7 +364,8 @@ class ServersServerTest {
     var lane = lane(server, TestServer.DATABASE);
     var watcher = open(server);
     // As the console runs a statement: auto-commit as its mode says, then the statement.
-    Lane.Call<Portion> drop = link -> link.run("DROP TABLE IF EXISTS seam_tx").next(10);
+    Lane.Call<Portion, ?> drop =
+        link -> link.run("DROP TABLE IF EXISTS seam_tx").next(10);
     try {
       lane.submit(drop).get(20, TimeUnit.SECONDS);
       lane.submit(link -> link.run("CREATE TABLE seam_tx (id integer)").next(10))
@@ -432,7 +433,7 @@ class ServersServerTest {
     var server = TestServer.of(provider);
     var lane = lane(server, TestServer.DATABASE);
     var planner = lane(server, TestServer.DATABASE); // the tree's, beside the session
-    Lane.Call<Portion> drop =
+    Lane.Call<Portion, ?> drop =
         link -> link.run("DROP TABLE IF EXISTS seam_large").next(10);
     try {
       lane.submit(drop).get(20, TimeUnit.SECONDS);
@@ -602,7 +603,7 @@ class ServersServerTest {
   }
 
   /** The console's unit around a call, which fails where giving up what was left open fails. */
-  static <T> T unit(Servers.Link link, Lane.Call<T> call) throws Exception {
+  static <T> T unit(Servers.Link link, Lane.Call<T, ?> call) throws Exception {
     var told = new ArrayList<String>();
     var value = Session.after(link, (sql, what, failure) -> told.add(what), "", call);
     assertEquals(List.of(), told, "giving up what was left open");

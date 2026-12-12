@@ -302,7 +302,7 @@ final class AgentWrites {
     String prevUsed = ws.laneUsedDb;
     boolean switches = useDb != null && !useDb.equals(prevUsed);
     var laneSession = ws.laneSession;
-    Lane.Call<Executed> call = ws.documents
+    Lane.Call<Executed, ?> call = ws.documents
         ? link -> runDocumentExecuteOnLink(link, useDb, prevUsed, parsed)
         : link -> runExecuteOnLink(link, useDb, prevUsed, statement);
     var stoppable = laneSession

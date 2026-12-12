@@ -551,7 +551,7 @@ final class CatalogTree {
     });
   }
 
-  private <T> void read(State s, Live live, Node node, Lane.Call<T> call, Consumer<T> onRead) {
+  private <T> void read(State s, Live live, Node node, Lane.Call<T, ?> call, Consumer<T> onRead) {
     var timeout = s.settings.connectTimeout();
     var lane = lane(s, live, database(node));
     var reading = new Reading();
@@ -578,7 +578,7 @@ final class CatalogTree {
    * The call that reads the node's children, or null for a node that has none to read; the
    * connection is connected for any node but a connection's own.
    */
-  private static Lane.Call<List<Node>> children(UUID id, Node node, Live.Connected c) {
+  private static Lane.Call<List<Node>, ?> children(UUID id, Node node, Live.Connected c) {
     return switch (node) {
       case Node.Connection n ->
         link -> link.databases().stream()
@@ -724,12 +724,12 @@ final class CatalogTree {
     long asked = copy.forgetting;
     Consumer<Live> put = switch (node) {
       case Node.OfTable t -> {
-        var found = Lane.await(lane.submit(link -> readTable(link, t.table())));
+        var found = lane.call(link -> readTable(link, t.table()));
         yield live -> fill(live, t, found, asked);
       }
       case Node.OfDatabase d -> {
         boolean schemas = ((Live.Connected) copy.phase).schemas();
-        var found = Lane.await(lane.submit(link -> readDatabase(link, d.database(), schemas)));
+        var found = lane.call(link -> readDatabase(link, d.database(), schemas));
         yield live -> fill(live, d, found);
       }
       default -> null; // a lookup lacks nothing else
@@ -749,7 +749,7 @@ final class CatalogTree {
     if (lane == null) {
       return null;
     }
-    var found = Lane.await(lane.submit(link -> link.paths(table)));
+    var found = lane.call(link -> link.paths(table));
     List<SampledPath> paths = found == null ? List.of() : List.copyOf(found);
     Consumer<Live> put = live -> live.paths.putIfAbsent(table, paths);
     put.accept(copy);
@@ -866,7 +866,7 @@ final class CatalogTree {
   }
 
   private <T> Scan scan(
-      State s, Live live, Node node, String name, Lane.Call<T> call, Consumer<T> fill) {
+      State s, Live live, Node node, String name, Lane.Call<T, ?> call, Consumer<T> fill) {
     if (live.scans.get(node) instanceof Scan x && x.asked != null) {
       return null;
     }
@@ -1509,7 +1509,7 @@ final class CatalogTree {
     };
   }
 
-  private static Lane.Call<List<Node>> tables(UUID id, Container container) {
+  private static Lane.Call<List<Node>, ?> tables(UUID id, Container container) {
     return link ->
         link.tables(container).stream().map(x -> (Node) new Node.OfTable(id, x)).toList();
   }

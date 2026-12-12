@@ -220,7 +220,7 @@ final class MonitorTab implements Tab {
     };
   }
 
-  private <T> Lane.Asked request(State s, Lane.Call<T> call, Consumer<T> receive) {
+  private <T> Lane.Asked request(State s, Lane.Call<T, ?> call, Consumer<T> receive) {
     var live = s.catalog.live(id);
     var of = page;
     return lane.ask(
