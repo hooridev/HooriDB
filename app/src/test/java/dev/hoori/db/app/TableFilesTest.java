@@ -36,16 +36,23 @@ class TableFilesTest {
       frame
       """;
 
-  private static final String ONE_ROW_BATCH = """
+  /** Lets a dialog that opened or closed, or a part of it that changed, show. */
+  private static final String SHOWN = "frame\nadvance 1\nframe\n";
+
+  private static final String OPTIONS = "press #import-options\n" + SHOWN;
+  private static final String BACK = "press #import-back\n" + SHOWN;
+  private static final String USE_DEFAULT = "Use default";
+  private static final String SAMPLE_NEXT = "sample-next";
+  private static final String EMPTY_FIRST =
+      "press role=radio label=\"Empty the table first\"\nframe\n";
+  private static final String SKIP_INVALID =
+      "press role=radio label=\"Skip the row and go on\"\nframe\n";
+  private static final String ONE_ROW_BATCH = OPTIONS + """
         press role=radio label="Commit each batch"
-        frame
-        wheel role=radio label="Commit each batch" 0 400
         frame
         press role=button label="Advanced options"
         frame
         advance 1
-        frame
-        wheel #import-advanced 0 400
         frame
         press #batch
         key A control
@@ -53,9 +60,6 @@ class TableFilesTest {
         key Enter
         frame
         """;
-
-  /** Lets a dialog that opened or closed, or a part of it that changed, show. */
-  private static final String SHOWN = "frame\nadvance 1\nframe\n";
 
   @TempDir
   Path dir;
@@ -330,18 +334,22 @@ class TableFilesTest {
   @Test
   void readsAFileIntoTheTableAsItsPreviewAndMappingShowIt() throws Exception {
     var file = Files.writeString(out.resolve("people.csv"), "Name;ID\nCarol;7\nDan;8\n");
-    var app = importing(file, choose("delimiter", "Semicolon") + SETTLE);
+    var app = importing(file, OPTIONS + choose("delimiter", "Semicolon") + SETTLE + BACK);
     var ready = c.tree("ready");
     assertTrue(ready.contains("role=dialog label=\"Import into customers\""), ready);
     // The preview reads the file as the options say, and maps its columns by their names.
-    assertTrue(ready.contains("label=\"Preview of the file\""), ready);
+    assertTrue(ready.contains("Sample row 1"), ready);
     assertTrue(ready.contains("\"Carol\""), ready);
     assertTrue(shown(ready, "map-0").contains("\"ID\""), ready);
     assertTrue(shown(ready, "map-1").contains("\"Name\""), ready);
 
-    var done = c.view(
-        app,
-        "press role=radio label=\"Empty the table first\"\nframe\n" + press("import") + SETTLE);
+    var next = c.view(app, press(SAMPLE_NEXT));
+    assertTrue(next.contains("\"Dan\""), next);
+    assertTrue(line(next, "#" + SAMPLE_NEXT).contains("disabled"), next);
+    var raw = c.view(app, "press role=radio label=\"File preview\"\nframe\n");
+    assertTrue(raw.contains("label=\"Preview of the file\""), raw);
+    assertTrue(raw.contains("\"Carol\"") && raw.contains("\"Dan\""), raw);
+    var done = c.view(app, OPTIONS + EMPTY_FIRST + BACK + press("import") + SETTLE);
     assertTrue(line(done, "#import-outcome").contains("Imported"), done);
     assertTrue(done.contains("2 rows written into customers."), done);
     assertEquals(List.of(List.of(7L, "Carol"), List.of(8L, "Dan")), servers.rowsOf(CUSTOMERS));
@@ -355,21 +363,65 @@ class TableFilesTest {
     var ready = c.tree("ready");
     assertTrue(shown(ready, "map-0").contains("\"id\""), ready);
     // Two headers name it in other cases, so neither is taken for it.
-    assertTrue(shown(ready, "map-1").contains("Not imported"), ready);
+    assertTrue(shown(ready, "map-1").contains(USE_DEFAULT), ready);
 
-    var doneTree = c.view(
-        app,
-        choose("map-1", "Name") + "press role=radio label=\"Empty the table first\"\nframe\n"
-            + press("import") + SETTLE);
+    var doneTree =
+        c.view(app, choose("map-1", "Name") + OPTIONS + EMPTY_FIRST + press("import") + SETTLE);
     assertTrue(line(doneTree, "#import-outcome").contains("Imported"), doneTree);
     assertEquals(List.of(List.of(3L, "Carol")), servers.rowsOf(CUSTOMERS));
+  }
+
+  @Test
+  void aSampleFollowsTheMappingAndHandlesShortRowsAndNulls() throws Exception {
+    var file = Files.writeString(out.resolve("short.csv"), "id,name\n3,Carol\n4,\n5\n");
+    var app = importing(file, choose("map-1", USE_DEFAULT));
+    assertFalse(c.tree("ready").contains("\"Carol\""));
+    var reset = c.view(app, press("rematch"));
+    assertTrue(reset.contains("\"Carol\""), reset);
+    var second = c.view(app, press(SAMPLE_NEXT));
+    assertTrue(second.contains("\"NULL\""), second);
+    var third = c.view(app, press(SAMPLE_NEXT));
+    assertTrue(third.contains("\"Missing\""), third);
+    var back = c.view(app, press("sample-previous"));
+    assertTrue(back.contains("Sample row 2"), back);
+    assertFalse(servers.calls.contains("import " + CUSTOMERS));
+  }
+
+  @Test
+  void aNewShorterFileStartsAtItsFirstSampleAndKeepsMatchingChoices() throws Exception {
+    var file = Files.writeString(out.resolve("first.csv"), "id,name\n1,A\n2,B\n");
+    var app = importing(file, choose("map-0", USE_DEFAULT) + press(SAMPLE_NEXT));
+    var other = Files.writeString(out.resolve("other.csv"), "id,name\n3,Carol\n");
+    var first = c.view(app, "dialog " + quoted(other) + "\n" + press("choose-file") + SETTLE);
+    assertTrue(first.contains("Sample row 1"), first);
+    assertTrue(shown(first, "map-0").contains(USE_DEFAULT), first);
+    assertTrue(first.contains("\"Carol\""), first);
+    var empty = Files.writeString(out.resolve("header.csv"), "id,name\n");
+    var header = c.view(app, "dialog " + quoted(empty) + "\n" + press("choose-file") + SETTLE);
+    assertTrue(header.contains("No sample rows"), header);
+    assertTrue(header.contains("#map-1"), header);
+  }
+
+  @Test
+  void filteringAWideTableKeepsTheOriginalTargetIndexes() throws Exception {
+    var file = Files.writeString(out.resolve("wide.csv"), "doc,id\n{},1\n");
+    var app = t.shop();
+    var shown = c.view(
+        app,
+        menu("kinds", "Data", CatalogTree.IMPORT) + SETTLE + "dialog " + quoted(file) + "\n"
+            + press("choose-file") + SETTLE + press("mapped-only") + SHOWN);
+    assertTrue(shown.contains("#map-11 "), shown);
+    assertFalse(shown.contains("#map-1 "), shown);
+    var changed = c.view(app, choose("map-11", USE_DEFAULT) + press("mapped-only") + SHOWN);
+    assertTrue(changed.contains("1 of 12 mapped"), changed);
+    assertTrue(shown(changed, "map-0").contains("\"id\""), changed);
   }
 
   @Test
   void skipsTheRowsThatFailAndListsThem() throws Exception {
     servers.refusesImported(CUSTOMERS, "Bob");
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Bob\nx,Eve\n5\n");
-    var app = importing(file, "press role=radio label=\"Skip the row and go on\"\nframe\n");
+    var app = importing(file, OPTIONS + SKIP_INVALID + BACK);
     var done = c.view(app, press("import") + SETTLE);
     assertTrue(done.contains("1 row written into customers, 3 rows skipped."), done);
     assertTrue(done.contains("label=\"Rows that failed\""), done);
@@ -395,7 +447,7 @@ class TableFilesTest {
     servers.refusesImported(CUSTOMERS, "Bob");
     var before = servers.rowsOf(CUSTOMERS);
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Bob\n");
-    var app = importing(file, "press role=radio label=\"Empty the table first\"\nframe\n");
+    var app = importing(file, OPTIONS + EMPTY_FIRST + BACK);
     var done = c.view(app, press("import") + SETTLE);
     assertTrue(line(done, "#import-outcome").contains("Stopped at line 3"), done);
     assertTrue(done.contains("Nothing was imported."), done);
@@ -404,15 +456,20 @@ class TableFilesTest {
 
   @Test
   void importWaitsForThePreviewOfOptionsChanged() throws Exception {
-    var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n");
-    var app = importing(file, "");
+    // With a real header these names do not match. Without one they become positional labels.
+    var file = Files.writeString(out.resolve("people.csv"), "Column 1,Column 2\n3,Carol\n");
+    var app = importing(file, choose("map-1", "Column 2"));
+    assertTrue(shown(c.tree("ready"), "map-0").contains(USE_DEFAULT));
     assertFalse(line(c.tree("ready"), "#import ").contains("disabled"), c.tree("ready"));
     // Import, pressed before the file is read again without a header, waits for it.
     var againTree = c.view(
-        app, "press role=checkbox label=\"First row names the columns\"\npress #import\n" + SETTLE);
+        app,
+        OPTIONS
+            + "press role=checkbox label=\"First row names the columns\"\npress #import\n" + SETTLE
+            + BACK);
     assertFalse(servers.calls.contains("import " + CUSTOMERS), servers.calls.toString());
     var again = againTree;
-    assertTrue(again.contains("\"Column 1\""), again);
+    assertTrue(again.contains("Match by position"), again);
     assertTrue(shown(again, "map-0").contains("\"Column 1\""), again);
     assertFalse(line(again, "#import ").contains("disabled"), again);
   }
@@ -423,7 +480,7 @@ class TableFilesTest {
     var file = Files.writeString(
         out.resolve("people.csv"),
         "id,name\n3," + FakeSecrets.PASSWORD + "\nx,Eve\n4," + FakeSecrets.PASSWORD + "\n");
-    var app = importing(file, "press role=radio label=\"Skip the row and go on\"\nframe\n");
+    var app = importing(file, OPTIONS + SKIP_INVALID + BACK);
     var skipped = c.view(app, press("import") + SETTLE);
     assertTrue(skipped.contains("label=\"Rows that failed\""), skipped);
     assertTrue(skipped.contains(ConnectionException.WITHHELD), skipped);

@@ -69,16 +69,18 @@ Row 1 has a SQL NULL. Row 2 contains an empty string. Row 3 contains one note wi
 
 <Shot
   name="import-data"
-  alt="A CSV preview with newsletter sign-ups mapped to the columns of the customers table"
+  alt="Newsletter sign-ups with one sample value beside each mapped column and its database type"
 />
 
 Use a writable connection and a transactional table. HooriDB refuses imports into nontransactional storage engines such as MyISAM, MEMORY and Aria because it could not undo a failed batch. JSON files are export-only.
 
 1. In **Workspace**, right-click the destination table and choose **Data > Import data…**. You can also select a table or open its tab and choose **File > Import data…**.
-2. Press **Choose…** beside **File**. Select a CSV, TSV or delimited text file. A `.tsv` extension selects Tab.
-3. Match **Delimiter**, **Header**, **Quote**, **Encoding** and **NULL as** to the file. Check the preview of the first 20 rows. After an option changes, **Import** waits for the updated preview.
-4. Review the column mapping. With a header, HooriDB matches exact names first and accepts a case-insensitive match when it is unambiguous. Without a header, it uses column positions. **Not imported: its default** leaves the destination column to its database default.
-5. Choose the write and error options below, then press **Import**.
+2. Press **Choose file…** and select a CSV, TSV or delimited text file. A `.tsv` extension selects Tab.
+3. Open **File preview** to check how HooriDB reads the first 20 rows. If the columns look wrong, open **Options** and check **Delimiter**, **Quote**, **Encoding**, **NULL as** and **First row names the columns**. Choose **Back to preview** to check the result. **Import** waits for the updated preview.
+4. In **Column mapping**, choose a file column for each destination. Use the arrows beside **Sample row** to compare values with the target column names and data types. **Use default** leaves a column out of the insert so the database supplies its default.
+5. Check the destination at the top and the write settings at the bottom. To change how HooriDB commits rows or handles errors, open **Options**. Press **Import** when ready.
+
+With a header, HooriDB matches exact names first and accepts a case-insensitive match when it is unambiguous. Without a header, it uses column positions. **Match by name** or **Match by position** restores the automatic mapping. For tables with more than seven columns, **Mapped only** hides columns that use their defaults without changing what gets imported.
 
 ### Choose what to commit
 
