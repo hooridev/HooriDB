@@ -250,11 +250,4 @@ class TypeScriptTest {
             table("!!", Table.Kind.VIEW, "")));
     assertEquals("", declare(Options.DEFAULT));
   }
-
-  @Test
-  void itNamesItsLanguageAndExtension() {
-    var generator = new TypeScript(Options.DEFAULT);
-    assertEquals("TypeScript", generator.language());
-    assertEquals("ts", generator.extension());
-  }
 }

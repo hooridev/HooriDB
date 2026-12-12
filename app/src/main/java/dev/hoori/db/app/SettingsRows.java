@@ -29,6 +29,7 @@ import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.file.Encoding;
 import dev.hoori.db.core.file.LineEnd;
+import dev.hoori.db.core.types.TypeScript;
 import dev.hoori.db.core.update.Channel;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -310,7 +311,7 @@ final class SettingsRows {
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, "interface", "type", "alias"),
         s -> s.typeScript().form(),
         (s, v) -> s.withTypeScript(s.typeScript().withForm(v)),
-        segmentedRow(TypesTab.FORMS, TypesTab::shown));
+        segmentedRow(List.of(TypeScript.Form.values()), TypeScript.Form::syntax));
     declarations.add(
         "Export declarations",
         "Prefix generated declarations with export",
@@ -324,28 +325,28 @@ final class SettingsRows {
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, NULL_KEYWORD, "nullable", "optional", "union"),
         s -> s.typeScript().nullable(),
         (s, v) -> s.withTypeScript(s.typeScript().withNullable(v)),
-        segmentedRow(TypesTab.NULLABLES, TypesTab::shown));
+        segmentedRow(List.of(TypeScript.Nullable.values()), TypeScript.Nullable::syntax));
     declarations.add(
         "bigint as",
         "TypeScript type used for 64-bit integer columns",
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, "bigint", "int64", "number", STRING_KEYWORD),
         s -> s.typeScript().bigIntegers(),
         (s, v) -> s.withTypeScript(s.typeScript().withBigIntegers(v)),
-        segmentedRow(TypesTab.BIG_INTEGERS, TypesTab::shown));
+        segmentedRow(List.of(TypeScript.BigIntegers.values()), TypeScript.BigIntegers::syntax));
     declarations.add(
         "Decimals as",
         "TypeScript type used for fixed-point numeric and decimal columns",
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, "decimal", "numeric", "number", STRING_KEYWORD),
         s -> s.typeScript().decimals(),
         (s, v) -> s.withTypeScript(s.typeScript().withDecimals(v)),
-        segmentedRow(TypesTab.DECIMALS, TypesTab::shown));
+        segmentedRow(List.of(TypeScript.Decimals.values()), TypeScript.Decimals::syntax));
     declarations.add(
         "Dates as",
         "TypeScript type used for date and timestamp columns",
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, "date", "timestamp", "moment", STRING_KEYWORD),
         s -> s.typeScript().moments(),
         (s, v) -> s.withTypeScript(s.typeScript().withMoments(v)),
-        segmentedRow(TypesTab.MOMENTS, TypesTab::shown));
+        segmentedRow(List.of(TypeScript.Moments.values()), TypeScript.Moments::syntax));
     var mongo = new Section(rows, SettingsWindow.Page.TYPESCRIPT, "MongoDB");
     mongo.add(
         "ObjectId as",
@@ -353,7 +354,7 @@ final class SettingsRows {
         List.of(TYPESCRIPT_KEYWORD, TYPES_KEYWORD, MONGODB_KEYWORD, "objectid", "bson", "id"),
         s -> s.typeScript().objectIds(),
         (s, v) -> s.withTypeScript(s.typeScript().withObjectIds(v)),
-        segmentedRow(TypesTab.OBJECT_IDS, TypesTab::shown));
+        segmentedRow(List.of(TypeScript.ObjectIds.values()), TypeScript.ObjectIds::syntax));
     mongo.add(
         "Documents sample",
         "Default number of documents sampled per MongoDB collection when inferring types",
@@ -923,7 +924,7 @@ final class SettingsRows {
     };
   }
 
-  private static String documentSampleLabel(int sample) {
+  static String documentSampleLabel(int sample) {
     return sample == 0 ? "All" : String.format(Locale.US, "%,d", sample);
   }
 

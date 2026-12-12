@@ -11,7 +11,6 @@ import com.rethinkj.ui.FileDialog;
 import com.rethinkj.ui.Style;
 import com.rethinkj.ui.Work;
 import com.rethinkj.ui.editor.CodeEditor;
-import com.rethinkj.ui.javascript.TypeScript;
 import com.rethinkj.ui.kit.Button;
 import com.rethinkj.ui.kit.Callout;
 import com.rethinkj.ui.kit.Card;
@@ -25,6 +24,7 @@ import com.rethinkj.ui.kit.Symbol;
 import com.rethinkj.ui.kit.Theme;
 import com.rethinkj.ui.kit.Toasts;
 import com.rethinkj.ui.kit.Tooltip;
+import dev.hoori.db.core.AtomicFile;
 import dev.hoori.db.core.catalog.Container;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
@@ -32,12 +32,7 @@ import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.types.TableType;
-import dev.hoori.db.core.types.TypeScript.BigIntegers;
-import dev.hoori.db.core.types.TypeScript.Decimals;
-import dev.hoori.db.core.types.TypeScript.Form;
-import dev.hoori.db.core.types.TypeScript.Moments;
-import dev.hoori.db.core.types.TypeScript.Nullable;
-import dev.hoori.db.core.types.TypeScript.ObjectIds;
+import dev.hoori.db.core.types.TypeScript;
 import dev.hoori.db.core.types.TypeScript.Options;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -65,36 +60,6 @@ final class TypesTab implements Tab {
 
   static final String TITLE = "TypeScript types";
 
-  // The names of TypeScript's types that the options offer.
-  private static final String NUMBER_TYPE = "number";
-  private static final String STRING_TYPE = "string";
-
-  static final List<Form> FORMS = List.of(Form.values());
-  static final List<Nullable> NULLABLES = List.of(Nullable.values());
-  static final List<BigIntegers> BIG_INTEGERS = List.of(BigIntegers.values());
-  static final List<Decimals> DECIMALS = List.of(Decimals.values());
-  static final List<Moments> MOMENTS = List.of(Moments.values());
-  static final List<ObjectIds> OBJECT_IDS = List.of(ObjectIds.values());
-
-  /** How many documents of each collection its types are inferred from. */
-  record Sample(int documents) {
-
-    /** The number of documents, or none for all of them. */
-    OptionalLong size() {
-      return documents == 0 ? OptionalLong.empty() : OptionalLong.of(documents);
-    }
-
-    static Sample of(int documents) {
-      if (!Settings.DOCUMENT_SAMPLES.contains(documents)) {
-        throw new IllegalArgumentException("Unsupported sample size: " + documents);
-      }
-      return new Sample(documents);
-    }
-  }
-
-  static final List<Sample> SAMPLES =
-      Settings.DOCUMENT_SAMPLES.stream().map(Sample::new).toList();
-
   private static final String READ_FAILED = "The types could not be read";
 
   /** Why a call failed: a title and what the server said. */
@@ -112,7 +77,7 @@ final class TypesTab implements Tab {
   final CodeEditor.State editor = new CodeEditor.State().readOnly(true);
   private final Menu.State sampleMenu = new Menu.State();
 
-  Sample sample;
+  private int sample;
   private TypeSamples samples;
   private TypeSamples.Batch batch;
   boolean stopped; // whether Stop ended the last read before its end
@@ -133,7 +98,7 @@ final class TypesTab implements Tab {
     this.id = id;
     this.container = container;
     this.table = table;
-    this.sample = Sample.of(state.settings.documentSample());
+    this.sample = state.settings.documentSample();
   }
 
   /** Whether it shows the declarations of this container, or of this table or view of it. */
@@ -229,7 +194,8 @@ final class TypesTab implements Tab {
   }
 
   private void begin(State s, Lane session, List<Table> collections) {
-    samples = new TypeSamples(collections, sample.size());
+    samples =
+        new TypeSamples(collections, sample == 0 ? OptionalLong.empty() : OptionalLong.of(sample));
     batch = samples.start();
     if (batch.next().isEmpty()) {
       setTypes(List.of());
@@ -293,8 +259,8 @@ final class TypesTab implements Tab {
   }
 
   /** Samples anew, of the number of documents chosen. */
-  void resample(State s, Sample chosen) {
-    if (sample.equals(chosen)) {
+  private void resample(State s, int chosen) {
+    if (sample == chosen) {
       return;
     }
     sample = chosen;
@@ -331,7 +297,7 @@ final class TypesTab implements Tab {
   String text(State s) {
     var options = s.settings.typeScript();
     if (found != null && !options.equals(written)) {
-      text = new dev.hoori.db.core.types.TypeScript(options).declare(found);
+      text = new TypeScript(options).declare(found);
       written = options;
     }
     return found == null ? "" : text;
@@ -351,9 +317,12 @@ final class TypesTab implements Tab {
     if (found == null || found.isEmpty() || saving != null) {
       return;
     }
-    var suggested = (table.isPresent() ? place() : place().replace('.', '-')) + ".ts";
-    var dialog =
-        FileDialog.save("Save TypeScript types").fileName(suggested).filter("TypeScript", "ts");
+    var generator = new TypeScript(s.settings.typeScript());
+    var extension = generator.extension();
+    var suggested = (table.isPresent() ? place() : place().replace('.', '-')) + "." + extension;
+    var dialog = FileDialog.save("Save " + TITLE)
+        .fileName(suggested)
+        .filter(generator.language(), extension);
     if (file != null && file.getParent() != null) {
       dialog = dialog.in(file.getParent());
     }
@@ -361,7 +330,7 @@ final class TypesTab implements Tab {
         dialog,
         choice -> {
           if (!choice.cancelled()) {
-            chosen(s, choice.path());
+            chosen(s, choice.path(), extension);
           }
         },
         error -> s.tell(
@@ -370,14 +339,14 @@ final class TypesTab implements Tab {
 
   // The file chosen, with .ts where its name has none: where that file exists, which the system's
   // dialog did not ask about, the save waits until it is let replace it.
-  private void chosen(State s, Path path) {
+  private void chosen(State s, Path path, String extension) {
     replacing = null;
     var name = path.getFileName().toString();
     if (name.contains(".")) {
       write(s, path);
       return;
     }
-    var named = path.resolveSibling(name + ".ts");
+    var named = path.resolveSibling(name + "." + extension);
     saving = s.app.background(
         "look for the file to save the types to",
         () -> Files.exists(named),
@@ -411,7 +380,13 @@ final class TypesTab implements Tab {
     saving = s.app.background(
         "save the types",
         () -> {
-          Files.writeString(path, content, StandardCharsets.UTF_8);
+          try (var pending = AtomicFile.beside(path)) {
+            Files.writeString(pending.path(), content, StandardCharsets.UTF_8);
+            if (Thread.currentThread().isInterrupted()) {
+              throw new InterruptedException("The tab closed before the types were saved");
+            }
+            pending.replace();
+          }
           return path;
         },
         done -> {
@@ -497,7 +472,12 @@ final class TypesTab implements Tab {
           .gap(t.space().s())
           .align(Style.Align.CENTER)
           .child(Label.label(Label.Variant.MUTED, "Documents"))
-          .child(Select.select(SAMPLES, sample, TypesTab::shown, sampleMenu, x -> resample(s, x))
+          .child(Select.select(
+                  Settings.DOCUMENT_SAMPLES,
+                  sample,
+                  SettingsRows::documentSampleLabel,
+                  sampleMenu,
+                  x -> resample(s, x))
               .key("types-sample")
               .label("Documents")
               .w(4 * t.size().control())));
@@ -533,53 +513,6 @@ final class TypesTab implements Tab {
     Runnable reads = asked == null && s.catalog.connected(id) ? () -> read(s) : null;
     return button(SECONDARY, "Refresh", reads, Button.options().icon(Symbol.ARROW_CLOCKWISE))
         .key("types-refresh");
-  }
-
-  static String shown(Form form) {
-    return switch (form) {
-      case INTERFACE -> "interface";
-      case TYPE -> "type";
-    };
-  }
-
-  static String shown(Nullable nullable) {
-    return switch (nullable) {
-      case UNION -> "| null";
-      case OPTIONAL -> "?";
-    };
-  }
-
-  static String shown(BigIntegers big) {
-    return switch (big) {
-      case NUMBER -> NUMBER_TYPE;
-      case STRING -> STRING_TYPE;
-      case BIGINT -> "bigint";
-    };
-  }
-
-  static String shown(Decimals decimals) {
-    return switch (decimals) {
-      case NUMBER -> NUMBER_TYPE;
-      case STRING -> STRING_TYPE;
-    };
-  }
-
-  static String shown(Moments moments) {
-    return switch (moments) {
-      case STRING -> STRING_TYPE;
-      case DATE -> "Date";
-    };
-  }
-
-  static String shown(ObjectIds ids) {
-    return switch (ids) {
-      case STRING -> STRING_TYPE;
-      case OBJECT_ID -> "ObjectId";
-    };
-  }
-
-  static String shown(Sample sample) {
-    return sample.documents() == 0 ? "All" : String.format(Locale.US, "%,d", sample.documents());
   }
 
   /** Why it cannot read, or what failed, with what the user can do; null where nothing did. */
@@ -636,7 +569,8 @@ final class TypesTab implements Tab {
       return EmptyState.emptyState(Symbol.BRACES, "Nothing to declare", place() + none, null)
           .key("types-empty");
     }
-    return CodeEditor.embedded(CodeEditor.codeEditor(app, text(s), editor, TypeScript.of(), null)
+    return CodeEditor.embedded(CodeEditor.codeEditor(
+                app, text(s), editor, com.rethinkj.ui.javascript.TypeScript.of(), null)
             .key("types-code")
             .label(TITLE))
         .grow(1)

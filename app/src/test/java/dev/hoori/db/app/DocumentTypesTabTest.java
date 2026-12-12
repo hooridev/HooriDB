@@ -176,7 +176,6 @@ class DocumentTypesTabTest {
     var app = app();
     c.run(app, menu("orders", TYPES) + SETTLE + SETTLE);
     c.run(app, choose("Documents", "100") + SETTLE + "snap hundred\n");
-    assertEquals(TypesTab.Sample.of(100), tab(app).sample);
     assertTrue(text(app).contains("From 100 documents."), text(app));
     assertFalse(text(app).contains("note"), text(app));
 
