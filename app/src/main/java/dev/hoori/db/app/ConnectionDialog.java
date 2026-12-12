@@ -43,7 +43,6 @@ import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.AgentAccess;
 import dev.hoori.db.core.connection.Color;
 import dev.hoori.db.core.connection.ConnectionProfile;
-import dev.hoori.db.core.connection.ConnectionString;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Tls;
 import dev.hoori.db.core.dialect.Dialect;
@@ -54,7 +53,6 @@ import dev.hoori.db.core.secret.SecretStore;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Arrays;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -127,7 +125,7 @@ final class ConnectionDialog {
   int passwordEdits; // tells a test's outcome that the password changed since
   boolean revealed;
   boolean savePassword;
-  private Lookup lookup = new Lookup.NotAsked();
+  private Lookup passwordLookup = new Lookup.NotAsked();
   // What the keyring answered when it failed, or null: of a lookup or of a change, so it stays
   // apart from both, shown while the keyring is asked again after a change given up.
   String keyringError;
@@ -205,7 +203,7 @@ final class ConnectionDialog {
     portByHand = profile.port() != profile.provider().defaultPort();
     tlsByHand = profile.tls() != tlsByDefault(profile);
     if (isNew || profile.provider().fileBased()) {
-      lookup = new Lookup.Known(false);
+      passwordLookup = new Lookup.Known(false);
       savePassword = !profile.provider().fileBased();
     }
   }
@@ -298,7 +296,7 @@ final class ConnectionDialog {
   /** Asks the keyring whether it holds a password for the profile edited, once there is one. */
   void lookUp(State s) {
     boolean unknown;
-    switch (lookup) {
+    switch (passwordLookup) {
       case Lookup.NotAsked _ -> unknown = false;
       case Lookup.Unknown _ -> unknown = true;
       case Lookup.Asking _, Lookup.Known _ -> {
@@ -318,26 +316,26 @@ final class ConnectionDialog {
           return secret.isPresent();
         },
         found -> {
-          lookup = new Lookup.Known(found);
+          passwordLookup = new Lookup.Known(found);
           savePassword = found;
         },
         error -> {
-          lookup = new Lookup.Unknown();
+          passwordLookup = new Lookup.Unknown();
           keyringError = State.messageOf(error);
         });
     var asking = new Lookup.Asking(work, unknown);
-    lookup = asking;
+    passwordLookup = asking;
     s.app.after(State.KEYRING_SECONDS, () -> {
-      if (lookup == asking) { // a late patience of an earlier lookup is dropped
+      if (passwordLookup == asking) { // a late patience of an earlier lookup is dropped
         work.cancel(); // stops waiting: the keyring does not answer, and it stays unknown
-        lookup = new Lookup.Unknown();
+        passwordLookup = new Lookup.Unknown();
       }
     });
   }
 
   /** Whether the keyring is being asked whether it holds a password. */
   private boolean asking() {
-    return switch (lookup) {
+    return switch (passwordLookup) {
       case Lookup.Asking _ -> true;
       case Lookup.NotAsked _, Lookup.Unknown _, Lookup.Known _ -> false;
     };
@@ -345,7 +343,7 @@ final class ConnectionDialog {
 
   /** Whether the keyring holds a password for the profile, as far as is known. */
   private boolean holds() {
-    return switch (lookup) {
+    return switch (passwordLookup) {
       case Lookup.Known(var stored) -> stored;
       case Lookup.NotAsked _, Lookup.Asking _, Lookup.Unknown _ -> false;
     };
@@ -353,7 +351,7 @@ final class ConnectionDialog {
 
   /** Whether the keyring may hold a password for the profile: unknown is not absent. */
   boolean mayHold() {
-    return switch (lookup) {
+    return switch (passwordLookup) {
       case Lookup.Known(var stored) -> stored;
       case Lookup.NotAsked _, Lookup.Asking _, Lookup.Unknown _ -> true;
     };
@@ -381,7 +379,7 @@ final class ConnectionDialog {
         || portTyped()
         || !password.isEmpty()
         || !isNew
-            && switch (lookup) {
+            && switch (passwordLookup) {
               case Lookup.Known(var stored) -> savePassword != stored;
               // Not known to match: the choice is one to carry out.
               case Lookup.Unknown _ -> true;
@@ -436,7 +434,7 @@ final class ConnectionDialog {
       return;
     }
     if (profile.provider().fileBased()) {
-      saved(s, profile, null, false);
+      finishSave(s, profile, null, false);
       return;
     }
     var secrets = s.secrets();
@@ -447,7 +445,7 @@ final class ConnectionDialog {
     boolean takeOut = !keep && secrets != null && mayHold();
     keyringError = null;
     if (put == null && !takeOut) {
-      saved(s, profile, keep ? null : typed, false);
+      finishSave(s, profile, keep ? null : typed, false);
       return;
     }
     move(s, profile, secrets, put, typed);
@@ -518,12 +516,12 @@ final class ConnectionDialog {
 
   /** The keyring did as asked: the profile is saved, with the password this session keeps. */
   private void moved(State s, ConnectionProfile profile, char[] put, char[] typed, char[] old) {
-    lookup = new Lookup.Known(put != null); // where the password is now, as was done
+    passwordLookup = new Lookup.Known(put != null); // where the password is now, as was done
     char[] session = null;
     if (put == null) {
       session = typed != null ? typed : old;
     }
-    saved(s, profile, session, put != null);
+    finishSave(s, profile, session, put != null);
   }
 
   /** The keyring failed: nothing is saved, and the dialog says what it answered. */
@@ -541,7 +539,7 @@ final class ConnectionDialog {
    * @param session the password to keep for this session, or null
    * @param inKeyring whether the keyring has the password now
    */
-  private void saved(State s, ConnectionProfile profile, char[] session, boolean inKeyring) {
+  private void finishSave(State s, ConnectionProfile profile, char[] session, boolean inKeyring) {
     change = new Change.None();
     if (session != null) {
       s.rememberPassword(profile.id(), session);
@@ -569,7 +567,7 @@ final class ConnectionDialog {
     }
     s.keyringWorker.cancel(work); // before the read below: its delete is queued before, or never
     change = new Change.None();
-    lookup = new Lookup.Unknown(); // not known now, and asked again before it counts
+    passwordLookup = new Lookup.Unknown(); // not known now, and asked again before it counts
     if (held != null) {
       Arrays.fill(held, '\0');
     }
@@ -643,7 +641,7 @@ final class ConnectionDialog {
   void close(State s) {
     s.guard.drop(act); // the way out a Save asked for goes with the dialog
     colorPopover.close();
-    if (lookup instanceof Lookup.Asking a) {
+    if (passwordLookup instanceof Lookup.Asking a) {
       a.work().cancel();
     }
     probe.close();
@@ -655,7 +653,7 @@ final class ConnectionDialog {
 
   // Writes that let another field follow, as long as the user has not set that one by hand.
 
-  private void provider(State s, Provider provider) {
+  private void changeProvider(State s, Provider provider) {
     if (provider == editing.value().provider()) {
       return;
     }
@@ -681,15 +679,9 @@ final class ConnectionDialog {
       password("");
     }
     editing.at(DRIVER_VERSION).set(null); // a version of the other kind's driver
-    switch (provider.traits()) {
-      case Dialect _ -> {
-        // SRV and the auth database are a server of documents' alone.
-        srv(false);
-        editing.at(AUTH_DATABASE).set("");
-      }
-      case DocumentDialect _ -> {
-        // It keeps both.
-      }
+    if (provider.traits() instanceof Dialect) {
+      changeSrv(false);
+      editing.at(AUTH_DATABASE).set("");
     }
     if (!portByHand && !portTyped()) {
       editing.at(PORT).set(provider.defaultPort());
@@ -698,46 +690,26 @@ final class ConnectionDialog {
     driver(s);
   }
 
-  private void port(Integer port) {
+  private void changePort(Integer port) {
     portByHand = true;
     editing.at(PORT).set(port);
   }
 
-  private void host(State s, String text) {
-    var inserted = pasted(editing.value().host(), text);
-    if (inserted != null) {
-      // What was pasted, not only the field's whole text: pasted after a host, that would not
-      // parse, and the field would show the pasted string with its password. The clipboard's text
-      // where the field took it as it is, else the part the edit put in, else the whole text.
-      var read = s.app.clipboard().read();
-      var clip = read == null ? "" : read.strip();
-      var candidates = new LinkedHashSet<String>();
-      // Compared without spaces and control characters, which the field may turn into others.
-      if (!clip.isEmpty() && squeezed(text).contains(squeezed(clip))) {
-        candidates.add(clip);
-      }
-      candidates.add(inserted.strip());
-      candidates.add(text.strip());
-      for (var candidate : candidates) {
-        for (var provider : PROVIDERS) {
-          Optional<ConnectionString> parsed;
-          try {
-            parsed = provider.traits().connectionString(candidate);
-          } catch (IllegalArgumentException e) {
-            // Host stays as it was: a broken string's credentials never enter the element tree.
-            pastedNote = null;
-            pastedError = e.getMessage();
-            return;
-          }
-          if (parsed.isPresent()) {
-            apply(s, provider, parsed.get());
-            return;
-          }
-        }
-      }
-    }
+  private void changeHost(State s, String text) {
     pastedNote = null;
     pastedError = null;
+    Optional<ConnectionPaste> paste;
+    try {
+      paste = ConnectionPaste.parse(
+          editing.value().host(), text, () -> s.app.clipboard().read());
+    } catch (IllegalArgumentException e) {
+      pastedError = e.getMessage();
+      return;
+    }
+    if (paste.isPresent()) {
+      apply(s, paste.get());
+      return;
+    }
     hostTyped = true;
     editing.at(HOST).set(text);
     if (!tlsByHand) {
@@ -745,61 +717,24 @@ final class ConnectionDialog {
     }
   }
 
-  private static String squeezed(String text) {
-    return text.replaceAll("[\\s\\p{Z}\\p{Cntrl}]", "");
-  }
-
-  /** What one edit put in where it was more than one character, as a paste does; else null. */
-  private static String pasted(String before, String after) {
-    int prefix = 0;
-    int limit = Math.min(before.length(), after.length());
-    while (prefix < limit && before.charAt(prefix) == after.charAt(prefix)) {
-      prefix++;
-    }
-    int suffix = 0;
-    while (suffix < limit - prefix
-        && before.charAt(before.length() - 1 - suffix)
-            == after.charAt(after.length() - 1 - suffix)) {
-      suffix++;
-    }
-    return after.length() - prefix - suffix > 1
-        ? after.substring(prefix, after.length() - suffix)
-        : null;
-  }
-
-  private void apply(State s, Provider provider, ConnectionString cs) {
-    provider(s, provider);
+  private void apply(State s, ConnectionPaste paste) {
+    changeProvider(s, paste.provider());
+    var cs = paste.value();
     hostTyped = true;
     editing.at(HOST).set(cs.host());
     editing.at(PORT).draft().clear();
-    port(cs.port());
-    srv(cs.srv());
-    tls(cs.tls());
+    changePort(cs.port());
+    changeSrv(cs.srv());
+    changeTls(cs.tls());
     editing.at(USER).set(cs.user());
     editing.at(DATABASE).set(cs.database());
     editing.at(AUTH_DATABASE).set(cs.authDatabase());
     password(cs.password()); // an earlier string's password is not this server's
     pastedError = null;
-    pastedNote = pastedNote(cs);
+    pastedNote = paste.note();
   }
 
-  private static String pastedNote(ConnectionString cs) {
-    if (cs.unused().isEmpty() && cs.otherHosts().isEmpty()) {
-      return null;
-    }
-    if (cs.otherHosts().isEmpty()) {
-      return "Not used: " + String.join(", ", cs.unused());
-    }
-    if (cs.unused().isEmpty()) {
-      return "Other hosts not used: " + String.join(", ", cs.otherHosts());
-    }
-    return "Other hosts not used: "
-        + String.join(", ", cs.otherHosts())
-        + ". Not used: "
-        + String.join(", ", cs.unused());
-  }
-
-  private void srv(boolean srv) {
+  private void changeSrv(boolean srv) {
     editing.at(SRV).set(srv);
     if (srv) {
       editing.at(PORT).draft().clear(); // hidden now: a text that is no port keeps nothing back
@@ -828,7 +763,7 @@ final class ConnectionDialog {
     return first != null ? first : second;
   }
 
-  private void tls(Tls tls) {
+  private void changeTls(Tls tls) {
     tlsByHand = true;
     editing.at(TLS).set(tls);
   }
@@ -894,7 +829,7 @@ final class ConnectionDialog {
           }
           + " The password is kept until HooriDB closes.";
     }
-    return switch (lookup) {
+    return switch (passwordLookup) {
       case Lookup.Asking _ -> "Looking for a saved password…";
       case Lookup.NotAsked _, Lookup.Unknown _ ->
         "Whether the system keyring holds a password for this connection is not known.";
@@ -1005,7 +940,7 @@ final class ConnectionDialog {
             p.tls(),
             ConnectionDialog::tlsLabel,
             tlsMenu,
-            open ? this::tls : null)
+            open ? this::changeTls : null)
         .key("tls");
     if (tlsError != null) {
       tlsControl.invalid(true).errorMessage(tlsError);
@@ -1238,7 +1173,7 @@ final class ConnectionDialog {
     var p = editing.value();
     return field(
             "SRV",
-            checkbox(Prop.of(() -> p.srv(), open ? this::srv : null), "Servers from DNS")
+            checkbox(Prop.of(() -> p.srv(), open ? this::changeSrv : null), "Servers from DNS")
                 .key("srv"))
         .help("The host of a mongodb+srv:// address, such as cluster0.example.net, for which DNS"
             + " lists the servers and their ports.");
@@ -1254,7 +1189,7 @@ final class ConnectionDialog {
                     p.provider(),
                     ConnectionDialog::type,
                     providerBox,
-                    open ? v -> provider(s, v) : null)
+                    open ? v -> changeProvider(s, v) : null)
                 .key("type")
                 .label("Type")
                 .wFull())
@@ -1272,7 +1207,7 @@ final class ConnectionDialog {
                 textField(
                         p.host(),
                         p.srv() ? "As in mongodb+srv://" : "Name or address",
-                        open ? v -> host(s, v) : null)
+                        open ? v -> changeHost(s, v) : null)
                     .key("host")
                     .wFull()))
         .required()
@@ -1292,7 +1227,7 @@ final class ConnectionDialog {
                         p.port(),
                         String.valueOf(p.provider().defaultPort()),
                         editing.at(PORT).draft(),
-                        open ? this::port : null)
+                        open ? this::changePort : null)
                     .key("port")
                     .maxLength(5)
                     .w(3 * t.size().control()))

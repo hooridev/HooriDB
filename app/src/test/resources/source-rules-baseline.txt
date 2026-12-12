@@ -22,13 +22,6 @@ S1192 app/src/main/java/dev/hoori/db/app/ConsoleTab.java "it switches to "
 S1192 app/src/main/java/dev/hoori/db/app/ConsoleTab.java " so far"
 S1845 app/src/main/java/dev/hoori/db/app/Cells.java#Cells preview/PREVIEW
 S1845 app/src/main/java/dev/hoori/db/app/ConnectionColors.java#ConnectionColors choices/CHOICES
-S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog host/HOST
-S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog lookUp/lookup
-S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog port/PORT
-S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog provider/PROVIDER
-S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog saved/SAVED
-S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog srv/SRV
-S1845 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog tls/TLS
 S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab ends/ENDS
 S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab gone/GONE
 S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab partly/PARTLY
@@ -49,7 +42,6 @@ S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.read
 S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.refresh
 S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.scanPaths
 S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.tablesRead
-S3776 app/src/main/java/dev/hoori/db/app/ConnectionDialog.java#ConnectionDialog.host
 S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.answer
 S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.explain
 S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.ran

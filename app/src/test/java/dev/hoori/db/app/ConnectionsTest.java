@@ -1513,38 +1513,8 @@ class ConnectionsTest {
         frame
         snap saved
         """);
-    String srv = tree("srv");
-    assertTrue(srv.contains("text \"MongoDB\""), srv);
-    assertTrue(line(srv, "#host").contains("\"cluster0.example.net\""), srv);
-    assertFalse(srv.contains("#port"), srv);
-    assertFalse(
-        line(srv, "role=checkbox label=\"Servers from DNS\"").contains("checked=false"), srv);
-    assertTrue(line(srv, "#user").contains("\"ann\""), srv);
-    assertTrue(line(srv, "#database").contains("\"app\""), srv);
-    assertTrue(line(srv, "#auth-database").contains("\"app\""), srv);
-    assertTrue(
-        line(tree("srv-tls"), "#tls").contains("label=\"Encrypted and verified\""),
-        tree("srv-tls"));
-    assertTrue(line(srv, "#password").contains("\"" + "•".repeat(6) + "\""), srv);
-    assertTrue(
-        line(srv, "#host").contains("warning=\"Not used: replicaSet, readPreference\""), srv);
-    assertFalse(srv.contains("s@cret"), srv);
-    assertFalse(srv.contains("s%40cret"), srv);
-
-    String hosts = tree("hosts");
-    assertTrue(line(hosts, "#host").contains("\"a.example.net\""), hosts);
-    assertTrue(line(hosts, "#port").contains("\"27018\""), hosts);
-    assertTrue(
-        line(hosts, "role=checkbox label=\"Servers from DNS\"").contains("checked=false"), hosts);
-    assertTrue(line(hosts, "#database").contains("\"shop\""), hosts);
-    assertTrue(line(hosts, "#password").contains("\"" + "•".repeat(4) + "\""), hosts);
-    assertFalse(hosts.contains("pw/2"), hosts);
-    assertTrue(
-        line(tree("hosts-tls"), "#tls").contains("label=\"Encrypted, any certificate\""),
-        tree("hosts-tls"));
-    assertTrue(
-        line(hosts, "#host").contains("warning=\"Other hosts not used: b.example.net:27017\""),
-        hosts);
+    assertSrvPaste();
+    assertHostListPaste();
 
     String invalid = tree("invalid");
     assertTrue(line(invalid, "#host").contains("\"db.mongo.example.net\""), invalid);
@@ -1565,6 +1535,45 @@ class ConnectionsTest {
     String workspace = Files.readString(dir.resolve("config").resolve(WorkspaceStore.FILE));
     assertFalse(workspace.contains("s@cret"), workspace);
     assertFalse(workspace.contains("s%40cret"), workspace);
+    assertFalse(workspace.contains("pw/2"), workspace);
+  }
+
+  private void assertSrvPaste() throws IOException {
+    String srv = tree("srv");
+    assertTrue(srv.contains("text \"MongoDB\""), srv);
+    assertTrue(line(srv, "#host").contains("\"cluster0.example.net\""), srv);
+    assertFalse(srv.contains("#port"), srv);
+    assertFalse(
+        line(srv, "role=checkbox label=\"Servers from DNS\"").contains("checked=false"), srv);
+    assertTrue(line(srv, "#user").contains("\"ann\""), srv);
+    assertTrue(line(srv, "#database").contains("\"app\""), srv);
+    assertTrue(line(srv, "#auth-database").contains("\"app\""), srv);
+    assertTrue(
+        line(tree("srv-tls"), "#tls").contains("label=\"Encrypted and verified\""),
+        tree("srv-tls"));
+    assertTrue(line(srv, "#password").contains("\"" + "•".repeat(6) + "\""), srv);
+    assertTrue(
+        line(srv, "#host").contains("warning=\"Not used: replicaSet, readPreference\""), srv);
+    assertFalse(srv.contains("s@cret"), srv);
+    assertFalse(srv.contains("s%40cret"), srv);
+  }
+
+  private void assertHostListPaste() throws IOException {
+    String hosts = tree("hosts");
+    assertTrue(line(hosts, "#host").contains("\"a.example.net\""), hosts);
+    assertTrue(line(hosts, "#port").contains("\"27018\""), hosts);
+    assertTrue(
+        line(hosts, "role=checkbox label=\"Servers from DNS\"").contains("checked=false"), hosts);
+    assertTrue(line(hosts, "#database").contains("\"shop\""), hosts);
+    assertTrue(line(hosts, "#password").contains("\"" + "•".repeat(4) + "\""), hosts);
+    assertFalse(hosts.contains("pw/2"), hosts);
+    assertFalse(hosts.contains("pw%2F2"), hosts);
+    assertTrue(
+        line(tree("hosts-tls"), "#tls").contains("label=\"Encrypted, any certificate\""),
+        tree("hosts-tls"));
+    assertTrue(
+        line(hosts, "#host").contains("warning=\"Other hosts not used: b.example.net:27017\""),
+        hosts);
   }
 
   /** The lines of the tree from the first that contains the text to the next row. */
