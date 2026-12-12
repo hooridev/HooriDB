@@ -108,7 +108,7 @@ final class AgentCatalog {
       onDone.accept(McpTools.ToolResult.error("The connection is not connected."));
       return null;
     }
-    String targetDb = blankToNull(op.database());
+    String targetDb = name(op.database());
     var lane = s.catalog.lane(s, connectionId, targetDb);
     if (lane == null) {
       onDone.accept(McpTools.ToolResult.error("The connection is not connected."));
@@ -133,9 +133,9 @@ final class AgentCatalog {
       Operation op, boolean hasSchemas, boolean documents) {
     return switch (op) {
       case Operation.ListObjects(var db, var schema) ->
-        link -> listObjects(link, hasSchemas, documents, blankToNull(db), blankToNull(schema));
+        link -> listObjects(link, hasSchemas, documents, name(db), name(schema));
       case Operation.Describe(var db, var schema, var table) ->
-        link -> describe(link, hasSchemas, documents, db, blankToNull(schema), table);
+        link -> describe(link, hasSchemas, documents, db, name(schema), table);
     };
   }
 
@@ -391,7 +391,7 @@ final class AgentCatalog {
     return masked;
   }
 
-  private static String blankToNull(String value) {
+  static String name(String value) {
     return value == null || value.isEmpty() ? null : value; // " " is a name on PostgreSQL
   }
 }

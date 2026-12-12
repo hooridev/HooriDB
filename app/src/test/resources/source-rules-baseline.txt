@@ -12,8 +12,6 @@ S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Target.aft
 S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Target.beforeStage
 S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Target.onCleared
 S1192 app/src/main/java/dev/hoori/db/app/AgentWrites.java "Agent rollback failed: "
-S1192 app/src/main/java/dev/hoori/db/app/AgentWrites.java "Execution failed."
-S1192 app/src/main/java/dev/hoori/db/app/AgentWrites.java "The connection was lost."
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Duplicate"
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Refresh"
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Rename…"

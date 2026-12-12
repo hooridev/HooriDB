@@ -87,8 +87,6 @@ final class Agents implements Guard.Guarded {
   private static final String REQUEST_CANCELLED = "Request cancelled by client.";
   private static final String REQUEST_EXPIRED =
       "Request expired after 10 minutes without approval.";
-  private static final String OUTCOME_FAILED = "Failed";
-  private static final String OUTCOME_CANCELLED = "Cancelled";
   private static final String OUTCOME_REVOKED = "Revoked";
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final HexFormat HEX = HexFormat.of();
@@ -1075,7 +1073,7 @@ final class Agents implements Guard.Guarded {
     for (var req : List.copyOf(connecting)) {
       if (connectionId.equals(req.connectionId)) {
         connecting.remove(req);
-        recordAction(s, req, OUTCOME_FAILED, Duration.ZERO);
+        recordAction(s, req, AgentHistory.FAILED, Duration.ZERO);
         finishRequest(s, req, McpTools.ToolResult.error(connectFailureMessage(s, connectionId)));
       }
     }
@@ -2187,7 +2185,7 @@ final class Agents implements Guard.Guarded {
     }
     var live = s.catalog.live(req.connectionId);
     if (live == null || CatalogTree.ended(live.phase)) {
-      recordAction(s, req, OUTCOME_FAILED, Duration.ZERO);
+      recordAction(s, req, AgentHistory.FAILED, Duration.ZERO);
       finishRequest(s, req, McpTools.ToolResult.error(connectFailureMessage(s, req.connectionId)));
       return;
     }
@@ -2287,7 +2285,7 @@ final class Agents implements Guard.Guarded {
     req.runningRead = AgentCatalog.run(s, req.connectionId, req.operation, result -> {
       if (req.state == RequestState.RUNNING) {
         var duration = elapsed(req);
-        recordAction(s, req, result.isError() ? OUTCOME_FAILED : "OK", duration);
+        recordAction(s, req, result.isError() ? AgentHistory.FAILED : "OK", duration);
         finishRequest(s, req, result);
       }
     });
@@ -2520,7 +2518,7 @@ final class Agents implements Guard.Guarded {
           return;
         }
         stopRunning(s, active);
-        recordAction(s, active, OUTCOME_CANCELLED, elapsed(active));
+        recordAction(s, active, AgentHistory.CANCELLED, elapsed(active));
         finishRequest(s, active, McpTools.ToolResult.error(REQUEST_CANCELLED));
         return;
       }
@@ -2533,7 +2531,7 @@ final class Agents implements Guard.Guarded {
       if (transportSessionId.equals(req.transportSessionId)
           && requestId.equals(req.transportRequestId)) {
         list.remove(req);
-        recordAction(s, req, OUTCOME_CANCELLED, elapsed(req));
+        recordAction(s, req, AgentHistory.CANCELLED, elapsed(req));
         finishRequest(s, req, McpTools.ToolResult.error(REQUEST_CANCELLED));
         return true;
       }

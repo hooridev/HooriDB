@@ -10,6 +10,10 @@ import tools.jackson.databind.node.ObjectNode;
 
 /** A query or execute reply and the part kept in the user's action history. */
 record AgentRun(ToolResult result, Summary summary, Rows rows, String loss) {
+  static AgentRun notConnected() {
+    return failed("The connection is not connected.", AgentHistory.FAILED, Duration.ZERO);
+  }
+
   static AgentRun failed(String message, String label, Duration took) {
     return new AgentRun(ToolResult.error(message), new Summary(label, took), null, null);
   }

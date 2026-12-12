@@ -16,6 +16,8 @@ import java.util.UUID;
 final class AgentHistory {
   private static final int KEPT_ROWS = 20;
   private static final int KEPT_ACTIONS = 200;
+  static final String FAILED = "Failed";
+  static final String CANCELLED = "Cancelled";
   static final String REJECTED = "Rejected";
   static final String EXPIRED = "Expired";
   static final String WITHDRAWN = "Withdrawn";
