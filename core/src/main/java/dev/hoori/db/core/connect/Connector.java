@@ -72,8 +72,8 @@ public final class Connector {
     return connect(profile, password, driver, timeout, noLocalFiles, connection -> {
       // Not JDBC's setReadOnly, with which MySQL Connector/J refuses by its own reading of the
       // text, in place of the server's error.
-      if (profile.readOnly()) {
-        var readOnly = profile.provider().dialect().connecting().readOnly();
+      var readOnly = profile.provider().dialect().connecting().readOnly();
+      if (profile.readOnly() && !readOnly.isEmpty()) {
         try (var statement = connection.createStatement()) {
           Journal.sql(
               profile.provider(),
@@ -166,6 +166,7 @@ public final class Connector {
           try {
             connection = driver.connect(url, properties);
             refuseOtherServer(provider, connection);
+            checkAccess(profile, connection);
             if (result.complete(step.apply(connection))) {
               connection = null;
             }
@@ -188,6 +189,18 @@ public final class Connector {
         timeout.plus(GRACE),
         thrown ->
             thrown instanceof ConnectionException e ? e : Failures.of(profile, secret, thrown));
+  }
+
+  private static void checkAccess(ConnectionProfile profile, Connection connection)
+      throws SQLException {
+    // An embedded database may already be open for writing in this JVM. In that case
+    // the first connection's access mode wins, even with a read-only URL.
+    if (profile.readOnly()
+        && profile.provider().dialect().connecting().readOnly().isEmpty()
+        && !connection.isReadOnly()) {
+      throw new SQLException(
+          "The database is already open for writing. Close it before opening it read-only.");
+    }
   }
 
   // Before the session is set up: the provider's SQL is not the other server's, as MySQL 9 answers

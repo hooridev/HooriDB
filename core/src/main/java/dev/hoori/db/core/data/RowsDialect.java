@@ -185,6 +185,11 @@ public abstract class RowsDialect {
     return scriptLiteral(value);
   }
 
+  /** A JSON value from a table or query result, supplied as its serialized text. */
+  String copiedJson(String text) {
+    return copiedLiteral(text);
+  }
+
   /**
    * What a script of changes begins with, before its transaction, so that its literals read back
    * as {@link #scriptLiteral} wrote them whatever the session's settings; none where they do.

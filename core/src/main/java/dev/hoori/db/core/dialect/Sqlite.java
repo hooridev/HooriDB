@@ -10,45 +10,30 @@ import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.ConnectionParameters;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.ServerVersion;
-import dev.hoori.db.core.connection.Tls;
-import dev.hoori.db.core.data.RowsDialect;
 import dev.hoori.db.core.data.SqliteRows;
-import dev.hoori.db.core.definition.DefinitionDialect;
 import dev.hoori.db.core.definition.TableDialect;
-import dev.hoori.db.core.definition.ViewDialect;
 import dev.hoori.db.core.driver.Driver;
-import dev.hoori.db.core.dump.DumpDialect;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.execution.Transaction;
 import dev.hoori.db.core.log.Journal;
 import dev.hoori.db.core.log.Outcome;
 import dev.hoori.db.core.log.Purpose;
-import dev.hoori.db.core.nullability.NullabilityDialect;
 import dev.hoori.db.core.sql.Statements;
 import dev.hoori.db.core.types.SqliteTypes;
-import dev.hoori.db.core.types.TypesDialect;
-import java.io.Reader;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
-import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
-import java.util.OptionalLong;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.util.function.Supplier;
 import java.util.stream.IntStream;
 
 /** SQLite embedded in Xerial's JDBC driver. Each lane opens the same file as main. */
-public final class Sqlite implements Dialect {
-  private static final String BEGIN = "BEGIN";
-  private static final String ROLLBACK = "ROLLBACK";
+public final class Sqlite extends EmbeddedSql {
   private static final String SCHEME = "sqlite";
   private static final String EXPLAIN_PREFIX = "EXPLAIN QUERY PLAN ";
   private static final ServerVersion OLDEST_ENGINE = new ServerVersion(3, 54, 1);
@@ -64,17 +49,17 @@ public final class Sqlite implements Dialect {
       always(),
       EXPLAIN,
       always(EXPLAIN_PREFIX));
-  private final ConnectDialect connecting = new Connect();
-  private final SqliteCatalog catalog = new SqliteCatalog();
-  private final SyntaxDialect syntax = new Syntax();
-  private final ClientDialect client = new Client();
-  private final SessionDialect session = new Session();
-  private final ErrorDialect errors = new Errors();
-  private final PlanDialect plan = new Plan();
-  private final RowsDialect rows = new SqliteRows();
-  private final TypesDialect types = new SqliteTypes();
 
-  private Sqlite() {}
+  private Sqlite() {
+    super(
+        new Connect(),
+        new Syntax(),
+        new Client(),
+        new Session(),
+        new Errors(),
+        new Plan(),
+        new Storage(new SqliteCatalog(), new SqliteRows(), new SqliteTypes(), TableDialect.FILE));
+  }
 
   @Override
   public String displayName() {
@@ -111,97 +96,7 @@ public final class Sqlite implements Dialect {
     return capabilities;
   }
 
-  @Override
-  public ConnectDialect connecting() {
-    return connecting;
-  }
-
-  @Override
-  public CatalogDialect catalog() {
-    return catalog;
-  }
-
-  @Override
-  public FindDialect find() {
-    return catalog;
-  }
-
-  @Override
-  public SyntaxDialect syntax() {
-    return syntax;
-  }
-
-  @Override
-  public ClientDialect client() {
-    return client;
-  }
-
-  @Override
-  public SessionDialect session() {
-    return session;
-  }
-
-  @Override
-  public ErrorDialect errors() {
-    return errors;
-  }
-
-  @Override
-  public PlanDialect plan() {
-    return plan;
-  }
-
-  @Override
-  public RowsDialect rows() {
-    return rows;
-  }
-
-  @Override
-  public TypesDialect types() {
-    return types;
-  }
-
-  @Override
-  public RoutineDialect routines() {
-    throw new UnsupportedOperationException("No stored routines");
-  }
-
-  @Override
-  public MonitorDialect monitor() {
-    throw new UnsupportedOperationException("No server sessions");
-  }
-
-  @Override
-  public DefinitionDialect definitions() {
-    throw new UnsupportedOperationException();
-  }
-
-  @Override
-  public TableDialect tables() {
-    return TableDialect.FILE;
-  }
-
-  @Override
-  public ViewDialect views() {
-    throw new UnsupportedOperationException();
-  }
-
-  @Override
-  public TransferDialect transfer() {
-    throw new UnsupportedOperationException();
-  }
-
-  @Override
-  public DumpDialect dump() {
-    throw new UnsupportedOperationException();
-  }
-
-  @Override
-  public NullabilityDialect nullability() {
-    throw new UnsupportedOperationException();
-  }
-
-  private static final class Connect implements ConnectDialect {
+  private static final class Connect extends EmbeddedSql.Connect {
     @Override
     public String scheme() {
       return SCHEME;
@@ -222,41 +117,11 @@ public final class Sqlite implements Dialect {
     }
 
     @Override
-    public String ipv6(String address) {
-      throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public Map<String, String> tls(Tls tls) {
-      return Map.of();
-    }
-
-    @Override
-    public Map<String, String> properties() {
-      return Map.of();
-    }
-
-    @Override
-    public Optional<String> databaseProperty() {
-      return Optional.empty();
-    }
-
-    @Override
-    public Map<String, String> timeouts(Duration timeout) {
-      return Map.of();
-    }
-
-    @Override
     public ConnectionException.Failure refusal(
         SQLException e, String state, String message, boolean tls) {
       return e.getErrorCode() == 14
           ? ConnectionException.Failure.NO_SUCH_DATABASE
           : ConnectionException.Failure.OTHER;
-    }
-
-    @Override
-    public boolean defaultDatabaseIsUser() {
-      return false;
     }
 
     @Override
@@ -297,45 +162,10 @@ public final class Sqlite implements Dialect {
     }
   }
 
-  private static final class Plan implements PlanDialect {
-    @Override
-    public String beginReadOnly() {
-      return BEGIN;
-    }
-
-    @Override
-    public String beginReadWrite() {
-      return BEGIN;
-    }
-
-    @Override
-    public String rollback() {
-      return ROLLBACK;
-    }
-
-    @Override
-    public String commit() {
-      return "COMMIT";
-    }
-
-    @Override
-    public String callsOut() {
-      return "SELECT 1 WHERE FALSE";
-    }
-
-    @Override
-    public Optional<String> writesWhilePlanning() {
-      return Optional.empty();
-    }
-
+  private static final class Plan extends EmbeddedSql.Plan {
     @Override
     public String explain(String sql) {
       return EXPLAIN_PREFIX + sql;
-    }
-
-    @Override
-    public String explainJson(String sql) {
-      return explain(sql);
     }
 
     @Override
@@ -349,11 +179,6 @@ public final class Sqlite implements Dialect {
     }
 
     @Override
-    public boolean estimatesRows() {
-      return false;
-    }
-
-    @Override
     public String line(ResultSet result) throws SQLException {
       // QUERY PLAN gives id, parent, auxiliary and detail. Plain EXPLAIN gives VM instructions.
       var line = new java.util.StringJoiner("  ");
@@ -363,70 +188,9 @@ public final class Sqlite implements Dialect {
       }
       return line.toString();
     }
-
-    @Override
-    public OptionalLong rows(ResultSet result, String sql, Provider provider) {
-      return OptionalLong.empty();
-    }
   }
 
-  private static final class Client implements ClientDialect {
-    @Override
-    public boolean backslashCommands() {
-      return false;
-    }
-
-    @Override
-    public Set<String> skippedCommands() {
-      return Set.of();
-    }
-
-    @Override
-    public boolean controlsTransaction(List<String> words) {
-      return !words.isEmpty()
-          && switch (words.getFirst()) {
-            case "begin", "commit", "end", "rollback", "savepoint", "release" -> true;
-            default -> false;
-          };
-    }
-
-    @Override
-    public boolean commitsImplicitly(List<String> words) {
-      return false;
-    }
-
-    @Override
-    public boolean mayEndUnseen(List<String> words) {
-      return false;
-    }
-
-    @Override
-    public TableLocks tableLocks(List<String> words) {
-      return TableLocks.KEEPS;
-    }
-
-    @Override
-    public boolean copiesFromClient(String first, Supplier<List<String>> words) {
-      return false;
-    }
-
-    @Override
-    public String endOfRows() {
-      throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public long copyIn(Connection connection, String sql, Reader rows) {
-      throw new UnsupportedOperationException();
-    }
-  }
-
-  private static final class Session implements SessionDialect {
-    @Override
-    public int status(Connection connection) {
-      return -1;
-    }
-
+  private static final class Session extends EmbeddedSql.Session {
     // Xerial reports the JDBC mode even after an explicit BEGIN or SAVEPOINT in Auto.
     private final Set<Connection> explicit =
         Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
@@ -482,69 +246,6 @@ public final class Sqlite implements Dialect {
           return null;
         }
       });
-    }
-
-    @Override
-    public Boolean autoCommit(Connection connection, int status) {
-      return jdbcAutoCommit(connection).orElse(null);
-    }
-
-    private static Optional<Boolean> jdbcAutoCommit(Connection connection) {
-      try {
-        return Optional.of(connection.getAutoCommit());
-      } catch (SQLException _) {
-        return Optional.empty();
-      }
-    }
-
-    @Override
-    public Optional<String> statusQuery() {
-      return Optional.empty();
-    }
-
-    @Override
-    public void followAutoCommit(Connection connection, int status) {
-      // JDBC keeps the mode.
-    }
-
-    @Override
-    public void keepWriteTimeout(Connection connection) {
-      // There is no network timeout.
-    }
-
-    @Override
-    public void cancel(Connection connection, Statement statement) throws SQLException {
-      statement.cancel();
-    }
-
-    @Override
-    public boolean cancelAnswered() {
-      return true;
-    }
-
-    @Override
-    public int fetchSize(int count) {
-      return 0;
-    }
-
-    @Override
-    public Set<String> queriesInOwnTransaction() {
-      return Set.of();
-    }
-
-    @Override
-    public boolean warningsKeptByDriver() {
-      return false;
-    }
-
-    @Override
-    public boolean pendingRowsHoldConnection() {
-      return false;
-    }
-
-    @Override
-    public boolean streamedRowsClosedLast() {
-      return false;
     }
   }
 

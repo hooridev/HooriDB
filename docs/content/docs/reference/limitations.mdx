@@ -14,8 +14,14 @@ HooriDB is in early development. The list below covers what it cannot do yet.
 
 ## Databases and platforms
 
-- Only PostgreSQL, MySQL, MariaDB, SQLite, and MongoDB are supported.
+- Only PostgreSQL, MySQL, MariaDB, SQLite, H2, and MongoDB are supported.
 - Only Windows 11 or later (x64, Direct3D 12) and Linux (x64, glibc 2.38 or later, Vulkan) are supported. macOS, ARM builds, web, and mobile are not supported.
+
+## H2
+
+- HooriDB targets H2 2.x in regular mode. Additional JDBC URL settings, anonymous in-memory databases and encrypted files are unsupported. Completion assumes the default `PUBLIC` schema.
+- **Read-only** is available for existing local files. Close other writable connections to the file before opening it read-only.
+- Edit rows in a table tab. Console results are read-only. Use SQL for views and aliases. Server monitoring, AI agent access, **Check NOT NULL**, **Compare data**, **Copy tables** and **Export to SQL** are unavailable.
 
 ## SQLite
 
@@ -25,7 +31,7 @@ HooriDB is in early development. The list below covers what it cannot do yet.
 
 ## Browsing and schema management
 
-- The Workspace tree shows databases, schemas (on PostgreSQL), tables, views, columns, and [functions and procedures](/docs/features/routines). It does not list constraints, sequences, triggers, events, or other objects.
+- The Workspace tree shows databases, schemas (on PostgreSQL and H2), tables, views, columns, and [functions and procedures](/docs/features/routines). It does not list constraints, sequences, triggers, events, or other objects.
 - Routines are not found by the command palette's `@` search or offered by completion. Routine tabs are not reopened at the next start. PostgreSQL gives no source for an aggregate function, and HooriDB does not change only a routine's characteristics with `ALTER`. MariaDB's packages are not listed.
 - On MySQL, Save drops a routine and creates it again: the privileges granted on that routine alone are gone afterwards and must be granted again by hand. The routine's `character_set_client` is not kept. If the connection is lost between the `DROP` and the `CREATE`, the routine is gone, and its source stays in the tab. A connection lost while Save tries the text under its own name may leave a `hooridb_check_…` routine behind.
 - Run cannot call PostgreSQL's aggregate, window and trigger functions, functions of polymorphic arguments, or functions that return `record` without OUT arguments; call them in a console.
@@ -45,7 +51,7 @@ HooriDB is in early development. The list below covers what it cannot do yet.
 
 ## Import and export
 
-- [Import and export](/docs/features/import-export) handle tables and views of PostgreSQL, MySQL, MariaDB and SQLite only, not MongoDB collections, and not a console's query.
+- [Import and export](/docs/features/import-export) handle tables and views of PostgreSQL, MySQL, MariaDB, SQLite and H2 only, not MongoDB collections, and not a console's query.
 - Export writes CSV, TSV and JSON, one file per table. Import reads CSV and TSV into a table that exists. A table's rows go to SQL `INSERT`s only with a database's or schema's [Export to SQL](#export-to-sql); there is no XML or `xlsx` format, no table created from a file, no update of rows by their key, and no saved settings to run again.
 - With several tables checked, every column is exported, in the table's order.
 - An export reads the table's columns as its tab does, so it needs the privilege to read every column, also where you choose only some.

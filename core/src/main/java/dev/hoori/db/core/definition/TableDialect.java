@@ -16,6 +16,7 @@ import java.util.regex.Pattern;
 public enum TableDialect {
   POSTGRES,
   MYSQL_FAMILY,
+  STANDARD,
   FILE;
 
   /** SQLite changes nullability in place, but not a type or default. */
@@ -23,30 +24,45 @@ public enum TableDialect {
     return this != FILE;
   }
 
+  boolean separateActions() {
+    return this == FILE || this == STANDARD;
+  }
+
   String key(String name) {
-    return this == POSTGRES ? name : name.toLowerCase(Locale.ROOT);
+    return this == POSTGRES || this == STANDARD ? name : name.toLowerCase(Locale.ROOT);
   }
 
   record Structure(List<Field> fields, String stamp) {}
 
   Structure read(Sql sql, Table table, List<Column> columns) throws QueryException {
-    if (this == MYSQL_FAMILY) {
-      return mysql(sql, table, columns);
-    }
-    // A row even for a table with no computed or identity columns. Excludes views, foreign
-    // tables and SQLite virtual tables even where the browser calls the latter tables.
-    String query = this == POSTGRES ? """
+    return switch (this) {
+      case MYSQL_FAMILY -> mysql(sql, table, columns);
+      case POSTGRES -> regular(sql, table, columns, """
         SELECT c.oid, a.attname FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
         LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
           AND NOT a.attisdropped AND (a.attgenerated <> '' OR a.attidentity <> '')
         WHERE n.nspname = ? AND c.relname = ? AND c.relkind IN ('r','p')
-        """ : """
+        """);
+      case STANDARD -> regular(sql, table, columns, """
+        SELECT t.table_name, c.column_name FROM information_schema.tables t
+        LEFT JOIN information_schema.columns c ON c.table_schema=t.table_schema
+          AND c.table_name=t.table_name AND (c.is_generated <> 'NEVER' OR c.is_identity='YES')
+        WHERE t.table_schema=? AND t.table_name=? AND t.table_type='BASE TABLE'
+        """);
+      case FILE -> regular(sql, table, columns, """
         SELECT s.sql, c.name FROM pragma_table_list t
         JOIN main.sqlite_schema s ON s.name = t.name AND s.type = 'table'
         LEFT JOIN pragma_table_xinfo(t.name,t.schema) c ON c.hidden <> 0
         WHERE t.schema = ? AND t.name = ? AND t.type = 'table'
-        """;
+        """);
+    };
+  }
+
+  private static Structure regular(Sql sql, Table table, List<Column> columns, String query)
+      throws QueryException {
+    // A row even for a table with no computed or identity columns. Excludes views, foreign
+    // tables and SQLite virtual tables even where the browser calls the latter tables.
     record Stored(String stamp, String generated) {}
     var rows = sql.rows(
         query,

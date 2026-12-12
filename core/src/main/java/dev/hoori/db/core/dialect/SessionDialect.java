@@ -34,13 +34,17 @@ public interface SessionDialect {
    * The statement that does nothing and starts no transaction, whose answer carries the server's
    * status; empty where the driver keeps the status itself, current without a round trip.
    */
-  Optional<String> statusQuery();
+  default Optional<String> statusQuery() {
+    return Optional.empty();
+  }
 
   /**
    * Has the driver's own idea of auto-commit say what the status says, where a statement may
    * change it on the server behind the driver's back.
    */
-  void followAutoCommit(Connection connection, int status) throws SQLException;
+  default void followAutoCommit(Connection connection, int status) throws SQLException {
+    // Most drivers track auto-commit themselves.
+  }
 
   /** Follows transaction changes only after the statement and all its rows have closed. */
   default void afterStatement(Connection connection, int status, String sql, boolean succeeded)
@@ -49,13 +53,17 @@ public interface SessionDialect {
   }
 
   /** Keeps the driver from changing the session's time limits as it streams rows. */
-  void keepWriteTimeout(Connection connection);
+  default void keepWriteTimeout(Connection connection) {
+    // Most drivers leave the session timeouts alone.
+  }
 
   /**
    * Cancels on the server what runs on the connection for the statement, also while its rows are
    * read.
    */
-  void cancel(Connection connection, Statement statement) throws SQLException;
+  default void cancel(Connection connection, Statement statement) throws SQLException {
+    statement.cancel();
+  }
 
   /**
    * Whether the driver's cancel returns only once the server has answered it, so that a cancel

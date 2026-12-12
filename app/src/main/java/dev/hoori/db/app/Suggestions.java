@@ -528,9 +528,7 @@ final class Suggestions {
     final Provider provider;
     final Settings.KeywordCase keywordCase;
     final boolean schemas; // whether the server has schemas within its databases
-    // Where PostgreSQL looks for a name without a schema, in order.
-    // shortcut: the search path is taken to be PostgreSQL's default, "$user", public; read the
-    // session's search_path once a console can change it or users set another.
+    // Default schema search path, before any session-specific changes.
     final List<String> path;
     private final State s;
     private final boolean exact;
@@ -558,7 +556,9 @@ final class Suggestions {
       schemas = connected != null && connected.schemas();
       named = !database.isEmpty() || connected == null ? database : connected.database();
       var profile = connection == null ? null : s.profile(connection);
-      path = profile == null ? List.of("public") : List.of(profile.user(), "public");
+      path = provider != null && !provider.keepsDocuments()
+          ? provider.dialect().catalog().searchPath(profile == null ? "" : profile.user())
+          : List.of();
       wanted = null;
       wantedPaths = null;
     }

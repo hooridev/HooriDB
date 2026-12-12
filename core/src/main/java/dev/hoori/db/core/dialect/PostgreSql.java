@@ -235,24 +235,6 @@ public final class PostgreSql implements Dialect {
       };
     }
 
-    // Only a statement that ends the transaction commits it.
-    @Override
-    public boolean commitsImplicitly(List<String> words) {
-      return false;
-    }
-
-    // A procedure that a CALL runs in a transaction block cannot commit, nor can a DO block.
-    @Override
-    public boolean mayEndUnseen(List<String> words) {
-      return false;
-    }
-
-    // Its LOCK TABLE holds until the transaction ends, which commits nothing by itself.
-    @Override
-    public TableLocks tableLocks(List<String> words) {
-      return TableLocks.KEEPS;
-    }
-
     // COPY … FROM STDIN, as psql reads it: the first FROM names the source, and a later one is
     // of its WHERE.
     @Override
@@ -458,6 +440,11 @@ public final class PostgreSql implements Dialect {
         + " UNION ALL SELECT t.typbasetype, t.typnotnull FROM pg_catalog.pg_type t"
         + " JOIN d ON t.oid" + EQ + "d.base)"
         + " SELECT FROM d WHERE d.required";
+
+    @Override
+    public List<String> searchPath(String user) {
+      return user.isEmpty() ? List.of("public") : List.of(user, "public");
+    }
 
     @Override
     public String databases() {
@@ -1240,21 +1227,6 @@ public final class PostgreSql implements Dialect {
       } catch (SQLException | RuntimeException _) {
         return null;
       }
-    }
-
-    @Override
-    public Optional<String> statusQuery() {
-      return Optional.empty();
-    }
-
-    @Override
-    public void followAutoCommit(Connection connection, int status) {
-      // pgjdbc keeps auto-commit itself: no statement changes it behind its back.
-    }
-
-    @Override
-    public void keepWriteTimeout(Connection connection) {
-      // pgjdbc changes none of the session's time limits as it reads rows.
     }
 
     // pgjdbc's Statement.cancel() does nothing once the statement has returned its first rows; its

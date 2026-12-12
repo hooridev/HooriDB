@@ -3,7 +3,7 @@ title: ER diagrams
 description: See a table with the tables around it, or a whole schema or database, joined by their foreign keys, and keep the diagram in Workspace.
 ---
 
-An ER diagram shows either a table with the tables around it, or the regular tables of a whole schema or database, each as a card with its columns and indexes, joined by lines for their foreign keys. HooriDB reads them from the database each time the diagram opens. You can keep a diagram in [Workspace](/docs/features/workspace) like a [query](/docs/features/saved-queries), with the tables where you put them. This works on PostgreSQL, MySQL and MariaDB.
+An ER diagram shows either a table with the tables around it, or the regular tables of a whole schema or database, each as a card with its columns and indexes, joined by lines for their foreign keys. HooriDB reads them from the database each time the diagram opens. You can keep a diagram in [Workspace](/docs/features/workspace) like a [query](/docs/features/saved-queries), with the tables where you put them. This works on PostgreSQL, MySQL, MariaDB, SQLite and H2.
 
 <Shot
   name="er-diagram"
@@ -12,7 +12,7 @@ An ER diagram shows either a table with the tables around it, or the regular tab
 
 ## Open a diagram
 
-- Right-click a table, a schema (PostgreSQL), or a database (MySQL, MariaDB) in Workspace and choose **ER diagram**.
+- Right-click a table, a schema (PostgreSQL or H2), or a database (MySQL, MariaDB) in Workspace and choose **ER diagram**.
 - Select a table, schema or schemaless database, or have a table's rows tab in front, and choose **File > ER diagram**, or run **ER diagram** from the [command palette](/docs/features/command-palette).
 
 Views, PostgreSQL's foreign tables and MongoDB collections have no foreign keys of their own, so they have no diagram. Choosing the same table, schema or database again goes to the tab that is already open.
@@ -24,9 +24,9 @@ For a **table**, HooriDB follows its foreign keys:
 - **Depth 1:** the tables the start table refers to, and the tables that refer to it.
 - **Depth 2 and 3:** also the tables that those refer to, one step further each. Tables that refer to them are not added, so a table that many others point at, such as `customers`, brings them in only when you start from it.
 
-Choose the depth above the diagram; it starts at 2. A table diagram holds at most 50 tables. Tables of other schemas (PostgreSQL) or other databases (MySQL, MariaDB) come along where a key leads to them, each in a frame of its own.
+Choose the depth above the diagram; it starts at 2. A table diagram holds at most 50 tables. Tables of other schemas (PostgreSQL or H2) or other databases (MySQL, MariaDB) come along where a key leads to them, each in a frame of its own.
 
-For a **schema** (PostgreSQL) or a **database** (MySQL, MariaDB), HooriDB shows its regular tables in name order, up to 100 tables, with the foreign keys among them and no depth control.
+For a **schema** (PostgreSQL or H2) or a **database** (MySQL, MariaDB), HooriDB shows its regular tables in name order, up to 100 tables, with the foreign keys among them and no depth control.
 
 <Shot
   name="er-diagram-schema"

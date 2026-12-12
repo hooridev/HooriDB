@@ -661,8 +661,15 @@ final class ConnectionDialog {
     }
     pastedNote = null;
     pastedError = null;
-    boolean changeEndpoint = provider.fileBased() || editing.value().provider().fileBased();
+    var old = editing.value().provider();
+    boolean changeEndpoint = provider.fileBased()
+        || old.fileBased()
+        || provider.usesDatabaseUrl()
+        || old.usesDatabaseUrl();
     editing.at(PROVIDER).set(provider);
+    if (provider.usesDatabaseUrl() || old.usesDatabaseUrl()) {
+      editing.at(USER).set(provider.traits().defaultUser());
+    }
     if (changeEndpoint) {
       editing.at(HOST).set("");
       editing.at(DATABASE).set("");
@@ -836,6 +843,11 @@ final class ConnectionDialog {
 
   /** Off where the host is not one that is off by default: on a network others may listen to. */
   private static String tlsWarning(ConnectionProfile p) {
+    if (p.provider().usesDatabaseUrl()) {
+      return p.host().startsWith("tcp://") || p.host().startsWith("jdbc:h2:tcp://")
+          ? "TCP sends data unencrypted. Use ssl:// for a TLS server."
+          : null;
+    }
     return !p.provider().fileBased()
             && p.tls() == Tls.OFF
             && !p.host().isBlank()
@@ -847,6 +859,8 @@ final class ConnectionDialog {
   /** What keeps the profile from connecting, in words for the field it concerns. */
   private static String text(ConnectionProfile.Problem problem) {
     return switch (problem) {
+      case DATABASE_URL_INVALID ->
+        "Enter a file path or named H2 URL without settings. Read-only requires a local file.";
       case FILE_PATH_INVALID -> "Choose a database file or enter its full path.";
       case HOST_MISSING -> "Enter the server's name or address.";
       case HOST_INVALID -> "Enter one host name or IP address, without port or protocol.";
@@ -971,14 +985,16 @@ final class ConnectionDialog {
   private El securityTab(boolean open) {
     Theme t = Theme.CURRENT.get();
     var p = editing.value();
-    if (p.provider().fileBased()) {
+    if (p.provider().fileBased() || p.provider().usesDatabaseUrl()) {
       return col()
           .wFull()
           .key("page-security")
           .padding(t.space().l(), 0, 0, 0)
           .child(Group.group(Group.switchRow(
                   READ_ONLY_LABEL,
-                  "Open the database file for reading only.",
+                  p.provider().usesDatabaseUrl()
+                      ? "Available for existing local database files only."
+                      : "Open the database file for reading only.",
                   Prop.of(() -> p.readOnly(), open ? v -> editing.at(READ_ONLY).set(v) : null))
               .key("read-only")));
     }
@@ -1110,6 +1126,24 @@ final class ConnectionDialog {
     if (p.provider().fileBased()) {
       return new Form.Entry[] {type, fileField(s, open, p)};
     }
+    if (p.provider().usesDatabaseUrl()) {
+      var control = row()
+          .wFull()
+          .gap(Theme.CURRENT.get().space().s())
+          .align(Style.Align.CENTER)
+          .child(textField(p.host(), "File path or jdbc:h2:…", open ? this::databaseAddress : null)
+              .key("host")
+              .grow(1))
+          .child(button(SECONDARY, "Browse…", open ? () -> chooseH2(s, false) : null))
+          .child(button(SECONDARY, "New…", open && !p.readOnly() ? () -> chooseH2(s, true) : null));
+      var problem = hostTyped || triedToSave ? error(problems, ConnectionProfile.Field.HOST) : null;
+      var database = field("Database", control)
+          .required()
+          .error(or(pastedError, or(problem, probe.error(Probe.At.HOST))))
+          .help(
+              "Open a .mv.db file, or enter mem:demo or tcp://localhost/~/demo. A new file is created on first connection or test.");
+      return new Form.Entry[] {type, database};
+    }
     var address = address(s, open, problems);
     var database = field(
             "Database",
@@ -1146,6 +1180,30 @@ final class ConnectionDialog {
     hostTyped = true;
     pastedError = null;
     editing.at(HOST).set(path);
+  }
+
+  private void databaseAddress(String text) {
+    if (text.indexOf(';') >= 0) {
+      pastedError = "Omit URL settings and enter credentials in the login fields.";
+      return;
+    }
+    file(text);
+  }
+
+  private void chooseH2(State s, boolean create) {
+    var picker = create
+        ? FileDialog.save("New H2 database").fileName("database.mv.db")
+        : FileDialog.open("Open H2 database");
+    s.app.fileDialog(
+        picker.filter("H2 databases", "mv.db").filter("All files", "*"),
+        choice -> {
+          if (choice.cancelled()) return;
+          var path = choice.path().toAbsolutePath().toString();
+          if (create && path.endsWith(".mv.db"))
+            path = path.substring(0, path.length() - ".mv.db".length());
+          databaseAddress(path);
+        },
+        error -> pastedError = "Could not choose file: " + error);
   }
 
   private void chooseFile(State s, boolean create) {

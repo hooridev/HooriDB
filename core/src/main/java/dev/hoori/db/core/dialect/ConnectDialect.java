@@ -14,6 +14,11 @@ import java.util.Set;
 /** How a provider's driver is told where and how to connect, and why it could not. */
 public interface ConnectDialect {
 
+  /** A complete database address, or empty when the address or access mode is invalid. */
+  default Optional<ConnectionParameters> address(String address, boolean readOnly) {
+    return Optional.empty();
+  }
+
   /** A local database file, where the provider opens one. */
   default ConnectionParameters file(String path, boolean readOnly) {
     throw new UnsupportedOperationException();
@@ -81,7 +86,7 @@ public interface ConnectDialect {
 
   /**
    * The statement that makes every later transaction of the session read-only at the server, run
-   * as a read-only connection opens.
+   * as a read-only connection opens. Empty when the driver opens it read-only itself.
    */
   String readOnly();
 

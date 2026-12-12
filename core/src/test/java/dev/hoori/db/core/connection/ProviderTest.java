@@ -292,6 +292,14 @@ class ProviderTest {
   private static final String ALWAYS = "0";
 
   private static final List<Cell> TABLE = List.of(
+      new Cell(Provider.H2, SCHEMAS, null, ALWAYS),
+      new Cell(Provider.H2, CONNECTION_PER_DATABASE, null, ALWAYS),
+      new Cell(Provider.H2, TRANSACTIONAL_DDL, NEVER, null),
+      new Cell(Provider.H2, ERROR_POSITION, null, ALWAYS),
+      new Cell(Provider.H2, EXPLAIN, null, ALWAYS),
+      new Cell(Provider.H2, EXPLAIN_JSON, NEVER, null),
+      new Cell(Provider.H2, EXPLAIN_ANALYZE, null, ALWAYS),
+      new Cell(Provider.H2, IDENTITY_OVERRIDE, null, ALWAYS),
       new Cell(SQLITE, SCHEMAS, NEVER, null),
       new Cell(SQLITE, CONNECTION_PER_DATABASE, null, ALWAYS),
       new Cell(SQLITE, TRANSACTIONAL_DDL, null, ALWAYS),

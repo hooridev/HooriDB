@@ -42,7 +42,9 @@ public interface ClientDialect {
    * runs it, and says that what ran up to it stays. Not {@code UNLOCK TABLES}, which commits only
    * where the session locked tables, as {@link #tableLocks} tells.
    */
-  boolean commitsImplicitly(List<String> words);
+  default boolean commitsImplicitly(List<String> words) {
+    return false;
+  }
 
   /**
    * Whether a statement runs SQL that its words do not show and that may end the open
@@ -50,7 +52,9 @@ public interface ClientDialect {
    * procedure whose body commits, or an {@code EXECUTE} of a prepared {@code COMMIT}. A run of a
    * file in one transaction refuses it, as it could not tell what the rollback still undoes.
    */
-  boolean mayEndUnseen(List<String> words);
+  default boolean mayEndUnseen(List<String> words) {
+    return false;
+  }
 
   /** What a statement does to the tables that the session locked, as MySQL's LOCK TABLES. */
   enum TableLocks {
@@ -66,7 +70,9 @@ public interface ClientDialect {
    * What the statement does to the tables the session locked, by its words as for {@link
    * #controlsTransaction}; {@link TableLocks#KEEPS} where locking them commits nothing.
    */
-  TableLocks tableLocks(List<String> words);
+  default TableLocks tableLocks(List<String> words) {
+    return TableLocks.KEEPS;
+  }
 
   /**
    * Whether a statement copies rows from the client, as PostgreSQL's {@code COPY … FROM STDIN}, by

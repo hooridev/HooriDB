@@ -1,14 +1,11 @@
 package dev.hoori.db.core.dialect;
 
-import dev.hoori.db.core.catalog.Database;
 import dev.hoori.db.core.data.SqliteRows;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.util.Collections;
 
 /** Only main is shared between the browser, console and other connections to this file.
  * The temp schema and ATTACHed databases belong to the session that created them. */
-final class SqliteCatalog implements CatalogDialect, FindDialect {
+final class SqliteCatalog implements EmbeddedSql.Catalog {
   private static final String OBJECTS = """
       FROM pragma_table_list AS t
       WHERE t.schema = ? AND t.type IN ('table', 'view', 'virtual')
@@ -24,16 +21,6 @@ final class SqliteCatalog implements CatalogDialect, FindDialect {
   @Override
   public String databases() {
     return "SELECT 'main'";
-  }
-
-  @Override
-  public Database database(ResultSet rows) throws SQLException {
-    return new Database(rows.getString(1), false);
-  }
-
-  @Override
-  public boolean systemDatabase(String name) {
-    return false;
   }
 
   @Override

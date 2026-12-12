@@ -13,6 +13,11 @@ import java.sql.SQLException;
  */
 public interface CatalogDialect {
 
+  /** Default lookup order for unqualified names in a database with schemas. */
+  default java.util.List<String> searchPath(String user) {
+    return java.util.List.of();
+  }
+
   /** The server's databases, by name. */
   String databases();
 

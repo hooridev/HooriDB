@@ -228,7 +228,7 @@ class RowsServerTest {
             typed("integer[]", "'{1,2,NULL}'", Kind.OTHER, "{1,2,NULL}"),
             typed("bit(4)", "B'1010'", Kind.OTHER, "1010"),
             typed("money", "12.5", Kind.OTHER, "$12.50"));
-      case MONGODB, SQLITE -> throw new IllegalArgumentException("No SQL server");
+      case MONGODB, SQLITE, H2 -> throw new IllegalArgumentException("No SQL server");
       case MARIADB, MYSQL -> {
         var types = new ArrayList<>(List.of(
             typed("tinyint", "-128", Kind.INTEGER, -128L),

@@ -3,18 +3,30 @@ package dev.hoori.db.app;
 import com.rethinkj.ui.Highlighter;
 import com.rethinkj.ui.Spans;
 import com.rethinkj.ui.kit.Theme;
+import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.dialect.SyntaxDialect;
+import dev.hoori.db.core.sql.Functions;
 import dev.hoori.db.core.sql.Statements;
 import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
 
-/**
- * Colors standard SQL for an untargeted query, or the file dialect's SQL with its extra
- * quotes, parameters, and hex literals. Both share strings in single
- * quotes with doubled quotes, identifiers in double quotes in the text's color, numbers, {@code --}
- * comments and block comments that do not nest, operators and brackets. A string, a quoted
- * identifier and a block comment go on over lines, which the state of a line carries.
- */
-record StandardSyntax(Theme.Code colors, SyntaxDialect syntax) implements Highlighter {
+/** Line-oriented SQL highlighting using the same lexical rules as the statement splitter. */
+record StandardSyntax(Theme.Code colors, SyntaxDialect syntax, Set<String> functions)
+    implements Highlighter {
+
+  StandardSyntax(Theme.Code colors, SyntaxDialect syntax) {
+    this(colors, syntax, Set.of());
+  }
+
+  StandardSyntax(Theme.Code colors, Provider provider) {
+    this(
+        colors,
+        provider.dialect().syntax(),
+        Functions.of(provider).stream()
+            .map(f -> f.name().toUpperCase(Locale.ROOT))
+            .collect(Collectors.toUnmodifiableSet()));
+  }
 
   StandardSyntax(Theme.Code colors) {
     this(colors, SyntaxDialect.STANDARD);
@@ -23,14 +35,14 @@ record StandardSyntax(Theme.Code colors, SyntaxDialect syntax) implements Highli
   private static final String OPERATORS = "+-*/%<>=!~^&|#@:;,.()[]{}";
   private static final String BRACKETS = "()[]{}";
 
-  /** What a line ends inside of: a string, a quoted identifier or a block comment. */
+  /** The quote still open at the line end. A block comment carries its depth instead. */
   private enum Open {
     STRING(1),
     BLOB(2),
     QUOTED(1),
     BACKTICK(1),
     BRACKET(1),
-    COMMENT(2);
+    DOLLAR(2);
 
     final int opening; // the length of what opens it
 
@@ -46,34 +58,57 @@ record StandardSyntax(Theme.Code colors, SyntaxDialect syntax) implements Highli
 
   @Override
   public Object line(String line, Object state, Spans out) {
-    int n = line.length();
     int i = 0;
-    var open = (Open) state;
-    if (open != null) {
-      i = close(line, 0, open);
-      color(out, 0, i < 0 ? n : i, open);
-      if (i < 0) {
-        return open;
-      }
-    }
-    while (i < n) {
-      open = opens(line, i);
-      if (open == null) {
-        i = code(line, i, out);
-      } else {
-        int end = close(line, i + open.opening, open);
-        color(out, i, end < 0 ? n : end, open);
-        if (end < 0) {
-          return open;
+    while (i < line.length()) {
+      var token = state == null ? opens(line, i) : state;
+      switch (token) {
+        case null -> i = code(line, i, out);
+        case Integer depth -> {
+          var block = comment(line, i, depth);
+          out.color(i, block.end(), colors.comment());
+          if (block.depth() > 0) return block.depth();
+          i = block.end();
         }
-        i = end;
+        case Open open -> {
+          int end = quoted(line, i, state != null, open, out);
+          if (end < 0) return open;
+          i = end;
+        }
+        default -> throw new IllegalArgumentException("Invalid highlighting state");
       }
+      state = null;
     }
-    return null;
+    return state;
+  }
+
+  private int quoted(String line, int start, boolean continued, Open open, Spans out) {
+    int end = close(line, continued ? start : start + open.opening, open);
+    color(out, start, end < 0 ? line.length() : end, open);
+    return end;
+  }
+
+  private record Block(int end, int depth) {}
+
+  private Block comment(String line, int i, int depth) {
+    if (depth == 0) {
+      depth++;
+      i += 2;
+    }
+    while (i < line.length() && depth > 0) {
+      if (line.startsWith("*/", i)) {
+        depth--;
+        i += 2;
+      } else if (syntax.nestedComments() && line.startsWith("/*", i)) {
+        depth++;
+        i += 2;
+      } else i++;
+    }
+    return new Block(i, depth);
   }
 
   // What starts at the offset and may go on over lines; null for anything else.
-  private Open opens(String line, int at) {
+  private Object opens(String line, int at) {
+    if (line.startsWith("/*", at)) return 0;
     char c = line.charAt(at);
     if (c == '\'') {
       return Open.STRING;
@@ -82,18 +117,16 @@ record StandardSyntax(Theme.Code colors, SyntaxDialect syntax) implements Highli
     }
     if (syntax.hexLiterals() && (c == 'x' || c == 'X') && line.startsWith("'", at + 1))
       return Open.BLOB;
-    if (syntax.extraIdentifierQuotes()) {
-      if (c == '[') return Open.BRACKET;
-      if (c == '`') return Open.BACKTICK;
-    }
-    return c == '/' && line.startsWith("/*", at) ? Open.COMMENT : null;
+    if (c == '[' && syntax.extraIdentifierQuotes()) return Open.BRACKET;
+    if (c == '`' && syntax.backtickNames()) return Open.BACKTICK;
+    if (c == '$' && syntax.dollarQuotedStrings() && line.startsWith("$$", at)) return Open.DOLLAR;
+    return null;
   }
 
   // A quoted identifier keeps the text's color.
   private void color(Spans out, int from, int to, Open open) {
     switch (open) {
-      case STRING, BLOB -> out.color(from, to, colors.string());
-      case COMMENT -> out.color(from, to, colors.comment());
+      case STRING, BLOB, DOLLAR -> out.color(from, to, colors.string());
       case QUOTED, BACKTICK, BRACKET -> {
         // the text's color
       }
@@ -105,11 +138,11 @@ record StandardSyntax(Theme.Code colors, SyntaxDialect syntax) implements Highli
     int n = line.length();
     char c = line.charAt(at);
     char next = at + 1 < n ? line.charAt(at + 1) : 0;
-    if (c == '-' && next == '-') {
+    if (c == '-' && next == '-' || c == '/' && next == '/' && syntax.slashComments()) {
       out.color(at, n, colors.comment());
       return n;
     }
-    var parameter = syntax.nativeParameters() ? Statements.nativeParameter(line, at) : null;
+    var parameter = Statements.parameter(line, at, syntax);
     if (parameter != null) {
       out.color(at, parameter.end(), colors.number());
       return parameter.end();
@@ -127,15 +160,7 @@ record StandardSyntax(Theme.Code colors, SyntaxDialect syntax) implements Highli
       return end;
     }
     if (Character.isLetter(c) || c == '_') {
-      int end = at + 1;
-      while (end < n && (Character.isLetterOrDigit(line.charAt(end)) || line.charAt(end) == '_')) {
-        end++;
-      }
-      var word = line.substring(at, end).toUpperCase(Locale.ROOT);
-      if (syntax.offeredWords().contains(word)) {
-        out.color(at, end, colors.keyword());
-      }
-      return end;
+      return word(line, at, out);
     }
     if (OPERATORS.indexOf(c) >= 0) {
       out.color(at, at + 1, colors.operator());
@@ -146,10 +171,27 @@ record StandardSyntax(Theme.Code colors, SyntaxDialect syntax) implements Highli
     return at + 1;
   }
 
-  /** The end of what is open, after its closing quote or {@code *}{@code /}; -1 for none here. */
+  private int word(String line, int at, Spans out) {
+    int n = line.length();
+    int end = at + 1;
+    while (end < n
+        && (Character.isLetterOrDigit(line.charAt(end))
+            || line.charAt(end) == '_'
+            || syntax.dollarQuotedStrings() && line.charAt(end) == '$')) {
+      end++;
+    }
+    var word = line.substring(at, end).toUpperCase(Locale.ROOT);
+    if (syntax.offeredWords().contains(word)
+        || end < n && line.charAt(end) == '(' && functions.contains(word)) {
+      out.color(at, end, colors.keyword());
+    }
+    return end;
+  }
+
+  /** The end of what is open, after its closing quote, or -1 for none here. */
   private static int close(String line, int from, Open open) {
-    if (open == Open.COMMENT) {
-      int end = line.indexOf("*/", from);
+    if (open == Open.DOLLAR) {
+      int end = line.indexOf("$$", from);
       return end < 0 ? -1 : end + 2;
     }
     char quote = switch (open) {

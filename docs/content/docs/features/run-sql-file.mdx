@@ -3,7 +3,7 @@ title: Run SQL file
 description: Run a file of SQL, such as a dump, against a connection without opening it in a console.
 ---
 
-**Run SQL file** runs a file of SQL statements against a PostgreSQL, MySQL, or MariaDB connection, for example a dump written by `pg_dump`, `mysqldump`, or `mariadb-dump`. The file is read while it runs and never loaded whole, so files of several gigabytes run too.
+**Run SQL file** runs a file of SQL statements against a PostgreSQL, MySQL, MariaDB, SQLite or H2 connection, for example a dump written by `pg_dump`, `mysqldump`, or `mariadb-dump`. The file is read while it runs and never loaded whole, so files of several gigabytes run too.
 
 <Shot
   name="run-sql-file"
@@ -33,6 +33,8 @@ When the run ends, the dialog says how it went and lists the statements that fai
 The file runs on a session of its own, so it does not hold up the Workspace tree, tables, or consoles. Its statements appear in the statement log, each with its first 4,096 characters and its length, as a dump's may run to megabytes, but not in a console's [history](/docs/features/history). Disconnecting, editing, or deleting the connection, or closing HooriDB, cancels the run. Where it runs in one transaction, HooriDB asks first, as cancelling it rolls back what it ran, and the status line counts it among the work that may be uncommitted. When the end of its transaction fails, or its session does not close cleanly, the notices in Workspace say so, and closing HooriDB then stays open, as for a console.
 
 ## Transactions and DDL
+
+On H2, most DDL statements such as `CREATE TABLE` and `ALTER TABLE` commit the transaction. If a later statement fails, earlier committed changes remain, even with **In one transaction**.
 
 PostgreSQL rolls back everything a transaction ran, including `CREATE`, `ALTER`, and `DROP`. MySQL and MariaDB commit such statements (DDL) on their own, together with what ran before them, so **In one transaction** does not undo them; the dialog says so for these connections. They also commit what ran before at `LOCK TABLES`, and at `UNLOCK TABLES` where tables were locked, which `mysqldump` and `mariadb-dump` write around each table's rows, at `GRANT`, `REVOKE`, and the statements that create, change, or drop users and roles, and at `ANALYZE TABLE`, `OPTIMIZE TABLE`, `REPAIR TABLE`, `CHECK TABLE`, and `FLUSH`. Such statements, DDL among them, run in one transaction too; when the run then stops or is cancelled, the dialog says up to which line what ran stays.
 

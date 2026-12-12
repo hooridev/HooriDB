@@ -1128,9 +1128,11 @@ final class CatalogTree {
     return lane;
   }
 
-  /** The profile for the tree's and counts' lanes: read-only on SQL servers, as-is for documents. */
+  /** The tree and counts use read-only sessions where the access mode is per session. */
   private static ConnectionProfile browsing(ConnectionProfile profile) {
-    return profile.provider().keepsDocuments() ? profile : profile.withReadOnly(true);
+    return profile.provider().keepsDocuments() || profile.provider().usesDatabaseUrl()
+        ? profile
+        : profile.withReadOnly(true);
   }
 
   /** Whether the connection is connected, so that its lanes can be used. */

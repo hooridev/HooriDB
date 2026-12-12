@@ -178,7 +178,19 @@ public final class Export {
       List<String> columns,
       List<List<Object>> rows,
       Function<Object, String> format) {
-    var colList = columns.stream()
+    var fields = columns.stream().map(name -> new Field(name, null, Kind.OTHER)).toList();
+    return sqlInsertsForFields(target, provider, fields, rows, format);
+  }
+
+  /** Copies a table page or query result with the type information needed to restore JSON. */
+  public static String sqlInsertsForFields(
+      String target,
+      Provider provider,
+      List<Field> fields,
+      List<List<Object>> rows,
+      Function<Object, String> format) {
+    var colList = fields.stream()
+        .map(Field::name)
         .map(c -> provider == null ? c : Names.quoted(c, provider))
         .collect(java.util.stream.Collectors.joining(", "));
     boolean escapeBackslash = provider != null && provider.dialect().syntax().backslashEscapes();
@@ -190,12 +202,12 @@ public final class Export {
       }
       var row = rows.get(r);
       sb.append("INSERT INTO ").append(target).append(" (").append(colList).append(") VALUES (");
-      for (int c = 0; c < columns.size(); c++) {
+      for (int c = 0; c < fields.size(); c++) {
         if (c > 0) {
           sb.append(", ");
         }
         Object val = c < row.size() ? row.get(c) : null;
-        sb.append(sqlValue(val, format, escapeBackslash, literals));
+        sb.append(sqlValue(val, fields.get(c).kind(), format, escapeBackslash, literals));
       }
       sb.append(");");
     }
@@ -203,11 +215,16 @@ public final class Export {
   }
 
   private static String sqlValue(
-      Object val, Function<Object, String> format, boolean escapeBackslash, RowsDialect literals) {
+      Object val,
+      Kind kind,
+      Function<Object, String> format,
+      boolean escapeBackslash,
+      RowsDialect literals) {
     return switch (val) {
       case null -> "NULL";
       // Not the grid's text, in a zone of its own and with an offset the server may not read.
       case OffsetDateTime moment when literals != null -> literals.copiedLiteral(moment);
+      case String text when kind == Kind.JSON && literals != null -> literals.copiedJson(text);
       case Boolean b -> b ? "TRUE" : "FALSE";
       // Infinity and NaN are no SQL numbers; PostgreSQL takes them as quoted text.
       case Double d when !Double.isFinite(d) -> "'" + d + "'";

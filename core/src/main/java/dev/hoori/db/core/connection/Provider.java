@@ -6,6 +6,7 @@ import static dev.hoori.db.core.connection.Capability.EXPLAIN_JSON;
 
 import dev.hoori.db.core.dialect.Dialect;
 import dev.hoori.db.core.dialect.DocumentDialect;
+import dev.hoori.db.core.dialect.H2Database;
 import dev.hoori.db.core.dialect.MariaDb;
 import dev.hoori.db.core.dialect.MongoDb;
 import dev.hoori.db.core.dialect.MySql;
@@ -27,7 +28,8 @@ public enum Provider {
   MARIADB,
   MYSQL,
   MONGODB,
-  SQLITE;
+  SQLITE,
+  H2;
 
   /** The providers whose servers speak SQL, each with its {@link #dialect}. */
   public static final List<Provider> SQL =
@@ -38,9 +40,14 @@ public enum Provider {
     return traits().fileBased();
   }
 
+  /** A single database address (file, memory or server), with a separate login. */
+  public boolean usesDatabaseUrl() {
+    return traits().usesDatabaseUrl();
+  }
+
   /** A SQL server with routines, server-side administration and schema management. */
   public boolean sqlServer() {
-    return !keepsDocuments() && !fileBased();
+    return !keepsDocuments() && !fileBased() && !usesDatabaseUrl();
   }
 
   public String displayName() {
@@ -59,6 +66,7 @@ public enum Provider {
       case MYSQL -> MySql.INSTANCE;
       case MONGODB -> MongoDb.INSTANCE;
       case SQLITE -> Sqlite.INSTANCE;
+      case H2 -> H2Database.INSTANCE;
     };
   }
 
@@ -106,6 +114,9 @@ public enum Provider {
       throw new ConnectionProfile.UnfitException(problems);
     }
     var connecting = dialect().connecting();
+    if (usesDatabaseUrl()) {
+      return connecting.address(profile.host(), profile.readOnly()).orElseThrow();
+    }
     if (fileBased()) {
       return connecting.file(profile.host(), profile.readOnly());
     }

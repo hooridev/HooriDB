@@ -16,6 +16,7 @@ Workspace connects to a database server when you open a connection in the tree a
 2. Expand each level to load its children from the server:
    - PostgreSQL: Connection, then databases, schemas, tables and views, and columns.
    - MySQL and MariaDB: Connection, then databases, tables and views, and columns.
+   - On H2, expand the database and a schema such as `PUBLIC` to see tables and views, then expand a table to see its columns.
    - SQLite: Connection, then `main`, tables and views, and columns.
    - MongoDB: Connection, then databases, collections and views, and fields from a sample of documents. See [MongoDB](/docs/features/mongodb#browse-databases-and-collections).
 
@@ -49,7 +50,7 @@ Right-click a table in **Workspace** and choose **Edit table…**. This command 
 5. Choose **Preview DDL** to inspect the generated SQL. **Back** returns to the draft. **Copy SQL** lets you use the statements elsewhere without running them.
 6. Check the target connection and table. Changing a type can alter existing values. Dropping a column deletes its values and requires an extra confirmation. Only **Execute DDL** sends the changes.
 
-The editor uses its own session. It checks the current columns, indexes and outgoing foreign keys again before applying the preview. If they have changed, reopen the editor. PostgreSQL and SQLite run the changes in one transaction. MySQL and MariaDB run a single `ALTER TABLE` that commits immediately. After success, Workspace and the open table tab reload their columns.
+The editor uses its own session. It checks the current columns, indexes and outgoing foreign keys again before applying the preview. If they have changed, reopen the editor. PostgreSQL and SQLite run the changes in one transaction. MySQL and MariaDB run a single `ALTER TABLE` that commits immediately. H2 commits each statement separately, so earlier changes remain if a later statement fails. After success, Workspace and the open table tab reload their columns.
 
 Existing keys and indexes are shown for reference. You cannot drop a primary key column here. Generated columns and special definitions have limited editing. On SQLite, the type and default of an existing column stay read-only. Adding a `NOT NULL` column there requires a non-NULL default. SQLite uses unique indexes for unique keys. A foreign key can be added to one new nullable column with no default or a NULL default.
 

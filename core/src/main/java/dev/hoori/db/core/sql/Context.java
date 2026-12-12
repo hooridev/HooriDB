@@ -110,7 +110,7 @@ public record Context(
    * A table the statement names after {@code FROM}, {@code JOIN}, {@code INTO} or {@code UPDATE},
    * with its schema and alias where it has them, else null; in {@link Context#parenthesized()}, a
    * parenthesized group's alias has null {@code schema} and {@code name}. Names are as the server
-   * takes them: a quoted one as quoted, an unquoted one on PostgreSQL in lower case. It is
+   * takes them: unquoted names in lower case on PostgreSQL and in upper case on H2. It is
    * {@code derived} where its columns are a derived {@link Virtual}'s of its alias (or name): a
    * derived table's, or those a column alias list gives a table, as in {@code orders AS o(n)}.
    */
@@ -2168,7 +2168,7 @@ public record Context(
   // are left out, or kept as OTHER where they stand between tokens.
   private static List<Token> tokens(String text, List<Piece> pieces, SyntaxDialect syntax) {
     var tokens = new ArrayList<Token>();
-    boolean folds = syntax.foldsNamesToLowerCase();
+
     int k = 0;
     while (k < pieces.size()) {
       var piece = pieces.get(k);
@@ -2179,14 +2179,14 @@ public record Context(
         }
         case STRING, PARAMETER ->
           tokens.add(new Token(Kind.OTHER, "", null, piece.start(), piece.end()));
-        case QUOTED -> tokens.add(quoted(text, piece));
+        case QUOTED -> tokens.add(quoted(text, piece, syntax));
         case CODE -> {
           char c = text.charAt(piece.start());
           if (part(c)) {
             next = wordEnd(text, pieces, k);
             int end = pieces.get(next - 1).end();
             var word = text.substring(piece.start(), end);
-            var name = folds ? word.toLowerCase(Locale.ROOT) : word;
+            var name = syntax.foldName(word);
             tokens.add(new Token(Kind.WORD, word, name, piece.start(), end));
           } else {
             tokens.add(new Token(kind(c), String.valueOf(c), null, piece.start(), piece.end()));
@@ -2198,12 +2198,11 @@ public record Context(
     return tokens;
   }
 
-  private static Token quoted(String text, Piece piece) {
+  private static Token quoted(String text, Piece piece, SyntaxDialect syntax) {
     var quoted = text.substring(piece.start(), piece.end());
     String name = null;
     if (!piece.open() && quoted.length() >= 2) {
-      var quote = quoted.substring(0, 1);
-      name = quoted.substring(1, quoted.length() - 1).replace(quote + quote, quote);
+      name = Names.unquote(quoted, syntax);
     }
     return new Token(Kind.QUOTED, quoted, name, piece.start(), piece.end());
   }

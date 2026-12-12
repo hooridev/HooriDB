@@ -79,7 +79,7 @@ public final class SourceRules {
   private static final int LITERAL_TIMES = 3;
 
   private static final Set<String> PROVIDERS =
-      Set.of("POSTGRESQL", "MARIADB", "MYSQL", "MONGODB", "SQLITE");
+      Set.of("POSTGRESQL", "MARIADB", "MYSQL", "MONGODB", "SQLITE", "H2");
 
   /** Where code names a provider: its dialect and the few places that map each one. */
   private static final List<String> NAMES_PROVIDERS = List.of(

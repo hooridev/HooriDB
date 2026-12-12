@@ -708,11 +708,11 @@ public final class Statements {
     if (c == '/' && next == '*') {
       return skipBlockComment();
     }
-    if (c == '#' && syntax.hashComments()) {
+    if (c == '#' && syntax.hashComments() || c == '/' && next == '/' && syntax.slashComments()) {
       skipLine();
       return false;
     }
-    var parameter = syntax.nativeParameters() ? nativeParameter(text, i) : null;
+    var parameter = parameter(text, i, syntax);
     if (parameter != null) {
       kind = parameter.kind();
       open = parameter.open();
@@ -723,14 +723,29 @@ public final class Statements {
     return true;
   }
 
+  /** A parameter the server recognizes at the offset, or null if none starts there. */
+  public static Piece parameter(String text, int at, SyntaxDialect syntax) {
+    if (syntax.nativeParameters()) return nativeParameter(text, at);
+    if (!syntax.numberedParameters()) return null;
+    char c = text.charAt(at);
+    if (c == '?') return numberedParameter(text, at);
+    if (c == '$'
+        && at + 1 < text.length()
+        && digit(text.charAt(at + 1))
+        && (at == 0 || !identifierPart(text.charAt(at - 1)))) return numberedParameter(text, at);
+    return null;
+  }
+
+  private static Piece numberedParameter(String text, int at) {
+    int end = at + 1;
+    while (end < text.length() && digit(text.charAt(end))) end++;
+    return new Piece(Piece.Kind.PARAMETER, at, end, false);
+  }
+
   /** The SQLite parameter beginning at the offset, or null if none starts there. */
   public static Piece nativeParameter(String text, int at) {
     char prefix = text.charAt(at);
-    if (prefix == '?') {
-      int end = at + 1;
-      while (end < text.length() && digit(text.charAt(end))) end++;
-      return new Piece(Piece.Kind.PARAMETER, at, end, false);
-    }
+    if (prefix == '?') return numberedParameter(text, at);
     if (":@$".indexOf(prefix) < 0 || at > 0 && identifierPart(text.charAt(at - 1))) return null;
     return namedParameter(text, at);
   }
@@ -823,7 +838,7 @@ public final class Statements {
     }
     if (c == syntax.identifierQuote()
         || c == '"' && quotedNames
-        || c == '`' && syntax.extraIdentifierQuotes()) {
+        || c == '`' && syntax.backtickNames()) {
       close = c;
     } else if (c == '[' && brackets) {
       close = ']';
@@ -908,7 +923,7 @@ public final class Statements {
   private boolean skipDollarQuoted() {
     int n = text.length();
     int j = i + 1;
-    if (j < n && tagStart(text.charAt(j))) {
+    if (syntax.taggedDollarQuotes() && j < n && tagStart(text.charAt(j))) {
       j++;
       while (j < n && (tagStart(text.charAt(j)) || digit(text.charAt(j)))) {
         j++;

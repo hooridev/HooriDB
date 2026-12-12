@@ -84,12 +84,17 @@ public final class Parameters {
       return nativeBinds(sql, pieces);
     }
     var found = new ArrayList<Occurrence>();
+    var slots = new Slots();
     // Whether each bracket open is an array's subscript, as vals[…], not a constructor's.
     var brackets = new ArrayDeque<Boolean>();
     int n = pieces.size();
     int i = 0;
     while (i < n) {
       var piece = pieces.get(i);
+      if (piece.kind() == Piece.Kind.PARAMETER) {
+        var name = slots.numbered(sql, piece.start() + 1, piece.end());
+        found.add(new Occurrence(name, piece.start(), piece.end()));
+      }
       if (piece.kind() != Piece.Kind.CODE) {
         i++;
         continue;

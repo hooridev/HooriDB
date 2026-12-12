@@ -18,7 +18,7 @@ import java.util.Optional;
  * @param state the SQLSTATE
  * @param code the server's error code: MariaDB's and MySQL's, such as 1064 for a syntax error; 0 on
  *     PostgreSQL, whose code is the SQLSTATE
- * @param position on PostgreSQL, where in the statement the error is, in characters as code points
+ * @param position on PostgreSQL and H2, where in the statement the error is, in characters as code points
  *     from 1; {@code text.offsetByCodePoints(0, position - 1)} is its offset in the statement's
  *     text
  * @param internalQuery on PostgreSQL, the query that a function or procedure ran and that failed,
@@ -130,8 +130,8 @@ public record Failure(
 
   /**
    * Where in the statement, as it was sent, the server says the failure is: the word, string or
-   * quoted name there, or the last one for the end of the statement. PostgreSQL names the
-   * character. MariaDB and MySQL name a line and the statement's text from the failing token on,
+   * quoted name there, or the last one for the end of the statement. PostgreSQL and H2 name
+   * the character. MariaDB and MySQL name a line and the statement's text from the failing token on,
    * cut short: the place is its last occurrence on or after that line outside strings and
    * comments, or the whole line where there is none; text that begins with a space follows the
    * token that failed. Empty where the server names no place, or a place the statement does not
