@@ -112,7 +112,7 @@ public final class H2Database extends EmbeddedSql {
   private static final class Connect extends EmbeddedSql.Connect {
     private static final String IF_EXISTS = "IFEXISTS";
     private static final Pattern SERVER =
-        Pattern.compile("(?:tcp|ssl)://(\\[[^]]+]|[^/:]+)(?::([0-9]{1,5}))?/(.+)");
+        Pattern.compile("(?:tcp|ssl)://(\\[[^]]+]|[^/:]+)(?::(\\d{1,5}))?/(.+)");
 
     @Override
     public String scheme() {

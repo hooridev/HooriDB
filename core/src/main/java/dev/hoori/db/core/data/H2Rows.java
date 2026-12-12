@@ -107,6 +107,11 @@ public final class H2Rows extends EmbeddedRows {
   }
 
   @Override
+  String copiedJson(String text) {
+    return literal(new Json(text));
+  }
+
+  @Override
   void bind(PreparedStatement statement, int index, Object value) throws SQLException {
     switch (value) {
       case Binary data -> statement.setBytes(index, data.bytes());

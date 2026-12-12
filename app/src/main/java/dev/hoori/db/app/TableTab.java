@@ -2146,8 +2146,8 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
                 () -> copyExport(
                     s,
                     "SQL INSERT",
-                    loaded -> Export.sqlInserts(
-                        target, provider, cols, loaded, v -> Cells.text(v, moments)))))
+                    loaded -> Export.sqlInsertsForFields(
+                        target, provider, fields, loaded, v -> Cells.text(v, moments)))))
         : List.<Menu.Item>of();
     return Toolbar.menu(Symbol.ARROW_EXPORT_LTR, "Export", exportMenu, items)
         .options(Button.options()

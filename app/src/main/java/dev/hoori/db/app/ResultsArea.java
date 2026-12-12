@@ -569,7 +569,7 @@ final class ResultsArea {
                 app,
                 o,
                 "SQL INSERT",
-                () -> Export.sqlInserts("results", o.provider, cols, o.rows, text))));
+                () -> Export.sqlInsertsForFields("results", o.provider, o.fields, o.rows, text))));
     El trigger = Button.icon(
             Button.Variant.GHOST, Symbol.ARROW_EXPORT_LTR, "Export", o.exportMenu::toggle)
         .expanded(o.exportMenu.isOpen())

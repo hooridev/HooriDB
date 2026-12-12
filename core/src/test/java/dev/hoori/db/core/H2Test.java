@@ -13,6 +13,7 @@ import dev.hoori.db.core.connection.ConnectionProfile;
 import dev.hoori.db.core.connection.ServerVersion;
 import dev.hoori.db.core.data.Binary;
 import dev.hoori.db.core.data.Changes;
+import dev.hoori.db.core.data.Export;
 import dev.hoori.db.core.data.Rows;
 import dev.hoori.db.core.execution.Execution;
 import dev.hoori.db.core.execution.Failure;
@@ -222,6 +223,32 @@ class H2Test {
           rows(c, "SELECT label,doc FROM items WHERE id=1"));
       assertEquals(
           "new", Rows.read(c, H2, table, columns, 1, 2).rows().getFirst().get(1));
+    }
+  }
+
+  @Test
+  void copiedInsertsPreserveJsonAndOrdinaryTextInTablesAndQueryResults() throws Exception {
+    try (var c = open(MEMORY)) {
+      execute(c, "CREATE TABLE items(id INT PRIMARY KEY, doc JSON, label VARCHAR)");
+      execute(c, """
+          INSERT INTO items VALUES
+            (1, JSON '{"name":"O''Brien"}', '{"id":1}'),
+            (2, JSON '[1,2]', 'plain'),
+            (3, JSON '"text"', NULL),
+            (4, JSON 'null', 'null'),
+            (5, NULL, 'none')
+          """);
+      var table = Catalog.tables(c, H2, PUBLIC).getFirst();
+      var page = Rows.read(c, H2, table, Catalog.columns(c, H2, table), 0, 10);
+      var query = assertInstanceOf(Result.Rows.class, run(c, "SELECT * FROM items ORDER BY id"));
+      var fromTable =
+          Export.sqlInsertsForFields("items", H2, page.fields(), page.rows(), Object::toString);
+      var fromQuery =
+          Export.sqlInsertsForFields("items", H2, query.fields(), query.rows(), Object::toString);
+      assertEquals(fromTable, fromQuery);
+      execute(c, "DELETE FROM items");
+      for (var insert : fromTable.lines().toList()) execute(c, insert);
+      assertEquals(query.rows(), rows(c, "SELECT * FROM items ORDER BY id"));
     }
   }
 
