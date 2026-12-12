@@ -1071,12 +1071,6 @@ final class ViewTab implements Tab, Guard.Guarded {
     };
   }
 
-  private Guard.Pending.Question asked(State s) {
-    return s.guard.pending instanceof Guard.Pending.Question question && question.tab() == this
-        ? question
-        : null;
-  }
-
   /** What becomes of the edits, while the guard asks this tab before what it asks for. */
   @Override
   public El question(State s) {
@@ -1091,7 +1085,7 @@ final class ViewTab implements Tab, Guard.Guarded {
         .child(Label.label(s.title(this) + " has edits of its definition that are not saved."
                 + " Discard them before " + question.what() + "?")
             .wrapText());
-    Runnable cancel = () -> s.guard.pending = null;
+    Runnable cancel = () -> s.guard.dismiss(question);
     return Dialog.dialog(
             "Discard the edits?",
             content,
@@ -1100,7 +1094,7 @@ final class ViewTab implements Tab, Guard.Guarded {
                 button(
                         PRIMARY,
                         "Discard",
-                        () -> discard(s),
+                        () -> discard(s, question),
                         Button.options().tone(Button.Tone.DANGER))
                     .key("answer-discard")),
             cancel)
@@ -1108,9 +1102,8 @@ final class ViewTab implements Tab, Guard.Guarded {
   }
 
   // The edits go, and what waited on them goes on.
-  private void discard(State s) {
-    var question = asked(s);
-    if (question == null) {
+  private void discard(State s, Guard.Pending.Question question) {
+    if (asked(s) != question) {
       return;
     }
     if (creating()) {
@@ -1119,9 +1112,6 @@ final class ViewTab implements Tab, Guard.Guarded {
     } else {
       revert();
     }
-    if (!atStake(question.scope())) {
-      s.guard.pending = null;
-      question.then().run();
-    }
+    settle(s);
   }
 }

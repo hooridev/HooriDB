@@ -572,9 +572,11 @@ final class Agents implements Guard.Guarded {
    */
   void confirmGuard(State s, Guard.Pending.Question asked) {
     var scope = scopeOf(s, asked.owner()).orElse(null);
+    if (asked(s) != asked
+        || !s.guard.lock(s, asked.owner(), "Rolling back agent transactions", scope)) {
+      return;
+    }
     rejectPendingInScope(s, scope, "The operation was cancelled by HooriDB.");
-    s.guard.pending =
-        new Guard.Pending.Locked(asked.owner(), "Rolling back agent transactions", scope);
     var affected = takeAtStake(scope);
     if (affected.isEmpty()) {
       s.guard.drop(asked.owner());
@@ -715,7 +717,7 @@ final class Agents implements Guard.Guarded {
 
   /** Whether all agent requests are currently paused (Exit, server off, Regenerate, global lock). */
   boolean allPaused(State s) {
-    return switch (s.guard.pending) {
+    return switch (s.guard.pending()) {
       case null -> false;
       case Guard.Pending.Locked locked -> locked.scope() == null;
       case Guard.Pending.Question q -> scopeOf(s, q.owner()).isEmpty();
@@ -735,7 +737,7 @@ final class Agents implements Guard.Guarded {
   }
 
   private static boolean guardPauses(State s, UUID id) {
-    return switch (s.guard.pending) {
+    return switch (s.guard.pending()) {
       case null -> false;
       case Guard.Pending.Locked locked ->
         locked.scope() == null || locked.scope().contains(id);

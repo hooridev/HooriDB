@@ -46,6 +46,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -308,8 +309,11 @@ final class ResultEdits {
     }
   }
 
-  /** What a discard or cancel-commit question says and the action buttons it adds to Cancel. */
-  record DiscardWording(String title, String text, List<El> buttons) {}
+  enum EditAction {
+    CANCEL,
+    STOP_WRITES,
+    DISCARD
+  }
 
   /** Stops any in-flight editability check or write on the write lane. */
   void stop() {
@@ -1106,68 +1110,44 @@ final class ResultEdits {
     };
   }
 
-  /** Wording and action buttons for the Discard / Cancel commit question dialog. */
-  static DiscardWording discardWording(
-      String name,
-      String before,
-      boolean writing,
-      int count,
-      boolean unsure,
-      Runnable onCancelCommit,
-      Runnable onDiscard) {
-    if (writing) {
-      return new DiscardWording(
-          "Waiting for changes to commit",
-          "Changes are being committed on " + name + ". Wait until the commit finishes, or"
-              + " cancel it: whether it took effect is then not known, and the changes stay.",
-          List.of(button(
-                  SECONDARY,
-                  "Cancel commit",
-                  onCancelCommit,
-                  Button.options().tone(Button.Tone.DANGER))
-              .key("answer-cancel-commit")));
-    }
-    String changes = count == 1 ? "1 change" : count + " changes";
-    return new DiscardWording(
-        "Discard " + changes + "?",
-        name + " has " + (count == 1 ? "1 uncommitted change" : count + " uncommitted changes")
-            + ". Discard " + (count == 1 ? "it" : "them") + " before " + before + "?"
-            + (unsure
-                ? " Whether the last commit took effect is not known: discarding drops the changes"
-                    + " here and undoes nothing on the server."
-                : ""),
-        List.of(button(PRIMARY, "Discard", onDiscard, Button.options().tone(Button.Tone.DANGER))
-            .key("answer-discard")));
-  }
-
-  /** Complete Discard / Cancel commit question dialog for a tab that has no console transaction. */
+  /** Ask about grid edits independently of any open transaction in the console. */
   static El discardDialog(
       String name,
       String before,
       boolean writing,
       int count,
       boolean unsure,
-      Runnable onCancel,
-      Runnable onCancelCommit,
-      Runnable onDiscard) {
-    Theme t = Theme.CURRENT.get();
-    var wording = discardWording(name, before, writing, count, unsure, onCancelCommit, onDiscard);
-    var buttons = new ArrayList<El>();
-    buttons.add(button(SECONDARY, ConsoleTab.CANCEL_BUTTON, onCancel).key("answer-cancel"));
-    buttons.addAll(wording.buttons());
-    El content = col()
-        .w(ConnectionDialog.width())
-        .gap(t.space().m())
-        .child(Label.label(wording.text()).wrapText())
-        .child(
-            writing
-                ? row()
-                    .gap(t.space().s())
-                    .align(Style.Align.CENTER)
-                    .child(Progress.spinner().label("Waiting"))
-                    .child(Label.label(Label.Variant.MUTED, "Waiting for the server…"))
-                : null);
-    return Dialog.dialog(wording.title(), content, buttons, onCancel).key("transaction-question");
+      Consumer<EditAction> answer) {
+    Runnable cancel = () -> answer.accept(EditAction.CANCEL);
+    if (writing) {
+      return new CommitQuestion(
+              "Waiting for changes to commit",
+              "Changes are being committed on " + name + ". Wait until the commit finishes, or"
+                  + " cancel it: whether it took effect is then not known, and the changes stay.",
+              List.of(button(
+                      SECONDARY,
+                      "Cancel commit",
+                      () -> answer.accept(EditAction.STOP_WRITES),
+                      Button.options().tone(Button.Tone.DANGER))
+                  .key("answer-cancel-commit")))
+          .dialog(cancel, true, null);
+    }
+    String changes = count == 1 ? "1 change" : count + " changes";
+    return new CommitQuestion(
+            "Discard " + changes + "?",
+            name + " has " + (count == 1 ? "1 uncommitted change" : count + " uncommitted changes")
+                + ". Discard " + (count == 1 ? "it" : "them") + " before " + before + "?"
+                + (unsure
+                    ? " Whether the last commit took effect is not known: discarding drops the changes"
+                        + " here and undoes nothing on the server."
+                    : ""),
+            List.of(button(
+                    PRIMARY,
+                    "Discard",
+                    () -> answer.accept(EditAction.DISCARD),
+                    Button.options().tone(Button.Tone.DANGER))
+                .key("answer-discard")))
+        .dialog(cancel, false, null);
   }
 
   // The write lane signs in with the tree's password, which its messages are checked against.

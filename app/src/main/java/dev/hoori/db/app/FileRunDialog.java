@@ -348,19 +348,16 @@ final class FileRunDialog implements Guard.Guarded {
   /** What an act that would end the run asks first: cancel it, and go on, or keep it running. */
   @Override
   public El question(State s) {
-    if (!(s.guard.pending instanceof Guard.Pending.Question asked) || asked.tab() != this) {
+    var asked = asked(s);
+    if (asked == null) {
       return null;
     }
-    Runnable keep = () -> s.guard.pending = null;
+    Runnable keep = () -> s.guard.dismiss(asked);
     El keeping = button(SECONDARY, "Keep running", keep).key("answer-keep");
     El cancelRun = button(
             SECONDARY,
             "Cancel the run",
-            () -> {
-              s.guard.pending = null;
-              cancel(s);
-              asked.then().run();
-            },
+            () -> s.guard.proceed(asked, () -> cancel(s)),
             Button.options().tone(Button.Tone.DANGER))
         .key("answer-cancel");
     // Enter keeps it running, as a cancel cannot be taken back.
@@ -398,7 +395,7 @@ final class FileRunDialog implements Guard.Guarded {
 
   El view(State s) {
     // Its question shows alone, as a dialog of its own in its place.
-    if (hidden || s.guard.pending instanceof Guard.Pending.Question asked && asked.tab() == this) {
+    if (hidden || asked(s) != null) {
       return null;
     }
     return switch (phase()) {

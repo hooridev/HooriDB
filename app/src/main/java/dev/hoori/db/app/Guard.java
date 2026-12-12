@@ -14,7 +14,29 @@ import java.util.UUID;
  */
 final class Guard {
 
-  Pending pending; // the one act that waits, or null
+  private Pending pending;
+
+  /** The current question or lock, or null while no action is waiting. */
+  Pending pending() {
+    return pending;
+  }
+
+  /** A callback from a dismissed dialog cannot release a newer question or lock. */
+  boolean dismiss(Pending.Question question) {
+    if (question == null || pending != question) {
+      return false;
+    }
+    pending = null;
+    return true;
+  }
+
+  /** Release the question before running work which can itself ask another question. */
+  void proceed(Pending.Question question, Runnable before) {
+    if (dismiss(question)) {
+      before.run();
+      question.then().run();
+    }
+  }
 
   /**
    * A tab that may hold uncommitted work, or does work that must not end unasked, and asks before
@@ -50,6 +72,20 @@ final class Guard {
       }
       if (window != null) {
         window.raise();
+      }
+    }
+
+    default Pending.Question asked(State s) {
+      return s.guard.pending instanceof Pending.Question question && question.tab() == this
+          ? question
+          : null;
+    }
+
+    /** Continue the waiting action when this tab has resolved everything in its scope. */
+    default void settle(State s) {
+      var question = asked(s);
+      if (question != null && !atStake(question.scope()) && s.guard.dismiss(question)) {
+        question.then().run();
       }
     }
 

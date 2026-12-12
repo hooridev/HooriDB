@@ -214,19 +214,16 @@ final class RoutineTab implements Tab, Guard.Guarded {
   /** What an act that would lose the edits asks first: discard them, and go on, or keep them. */
   @Override
   public El question(State s) {
-    if (!(s.guard.pending instanceof Guard.Pending.Question pending) || pending.tab() != this) {
+    var pending = asked(s);
+    if (pending == null) {
       return null;
     }
-    Runnable keep = () -> s.guard.pending = null;
+    Runnable keep = () -> s.guard.dismiss(pending);
     El keeping = button(SECONDARY, "Keep editing", keep).key("answer-keep");
     El discard = button(
             SECONDARY,
             "Discard",
-            () -> {
-              s.guard.pending = null;
-              discard();
-              pending.then().run();
-            },
+            () -> s.guard.proceed(pending, this::discard),
             Button.options().tone(Button.Tone.DANGER))
         .key("answer-discard");
     var what = lost

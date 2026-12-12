@@ -33,7 +33,6 @@ S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.read
 S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.refresh
 S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.scanPaths
 S3776 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.tablesRead
-S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.answer
 S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.explain
 S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.ran
 S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.start

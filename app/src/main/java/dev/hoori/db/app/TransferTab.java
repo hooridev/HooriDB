@@ -723,12 +723,6 @@ final class TransferTab implements Tab, Guard.Guarded {
     return scope != Guard.Scope.TRANSACTION && running != null;
   }
 
-  private Guard.Pending.Question asked(State s) {
-    return s.guard.pending instanceof Guard.Pending.Question question && question.tab() == this
-        ? question
-        : null;
-  }
-
   @Override
   public El question(State s) {
     var asked = asked(s);
@@ -751,38 +745,25 @@ final class TransferTab implements Tab, Guard.Guarded {
                     .child(label(Label.Variant.MUTED, "Stopping the copy…"))
                 : null);
     var buttons = List.of(
-        button(SECONDARY, ConsoleTab.CANCEL_BUTTON, () -> answer(s, false)).key("answer-cancel"),
+        button(SECONDARY, ConsoleTab.CANCEL_BUTTON, () -> s.guard.dismiss(asked))
+            .key("answer-cancel"),
         button(
                 PRIMARY,
                 "Stop the copy",
-                cancelling ? null : () -> answer(s, true),
+                cancelling ? null : () -> stopFor(s, asked),
                 Button.options().tone(Button.Tone.DANGER))
             .key("answer-stop"));
-    return Dialog.dialog("Stop the copy?", content, buttons, () -> answer(s, false))
+    return Dialog.dialog("Stop the copy?", content, buttons, () -> s.guard.dismiss(asked))
         .key("transfer-question");
   }
 
-  // The question's answer: the copy stops, and the act goes on once it has ended; or it runs on,
-  // and the act is given up.
-  private void answer(State s, boolean stop) {
-    if (asked(s) == null) {
-      return;
-    }
-    if (!stop) {
-      s.guard.pending = null;
+  // Continue the guarded action only when the copy has actually stopped.
+  private void stopFor(State s, Guard.Pending.Question asked) {
+    if (asked(s) != asked) {
       return;
     }
     cancel();
     settle(s);
-  }
-
-  // The copy ended: an act that asked goes on.
-  private void settle(State s) {
-    var asked = asked(s);
-    if (asked != null && !atStake(asked.scope())) {
-      s.guard.pending = null;
-      asked.then().run();
-    }
   }
 
   // The view

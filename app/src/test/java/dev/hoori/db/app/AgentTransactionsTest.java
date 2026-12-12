@@ -18,6 +18,7 @@ import static dev.hoori.db.app.AgentRig.pumpUntil;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.rethinkj.ui.Script;
@@ -152,6 +153,7 @@ class AgentTransactionsTest {
       s.choose(s.settings.withMcpServer(false));
       assertTrue(s.settings.mcpServer(), "MCP server must stay on while Guard asks");
       assertTrue(s.agents.allPaused(s), "Guard question must pause all agent requests");
+      var turningOff = s.agents.asked(s);
       var pausedCall = call(s, "list_connections", "{}");
       assertTrue(pausedCall.at(POINTER_IS_ERROR).asBoolean(), "requests refused while paused");
       Script.run(OPENED + "press #answer-cancel\nframe\n", rig.app, rig.out);
@@ -159,6 +161,11 @@ class AgentTransactionsTest {
       assertFalse(call(s, "list_connections", "{}").at(POINTER_IS_ERROR).asBoolean());
 
       s.agents.regenerateToken(s);
+      var regenerating = s.agents.asked(s);
+      s.agents.confirmGuard(s, turningOff);
+      assertSame(
+          regenerating, s.agents.asked(s), "a late confirmation cannot replace the next question");
+      assertEquals(1, s.agents.openTransactionCount());
       assertTrue(s.agents.allPaused(s));
       Script.run(OPENED + "press #answer-cancel\nframe\n", rig.app, rig.out);
       assertFalse(s.agents.allPaused(s));
