@@ -195,12 +195,19 @@ final class AgentRig implements AutoCloseable {
     }
   }
 
-  void approveExecute(String session, UUID connectionId, String database, String sql)
+  JsonNode approveExecute(String session, UUID connectionId, String database, String sql)
       throws Exception {
     var s = app.state();
     var reply =
         call(s, McpProtocol.TOOL_EXECUTE, executeArgs(session, connectionId, database, sql));
     assertFalse(reply.at(POINTER_IS_ERROR).asBoolean(), reply.toString());
+    var outcome = approve(session, reply);
+    assertFalse(outcome.at(POINTER_IS_ERROR).asBoolean(), outcome.toString());
+    return outcome;
+  }
+
+  JsonNode approve(String session, JsonNode reply) throws Exception {
+    var s = app.state();
     int req = reply.at(POINTER_REQUEST).intValue();
     boolean alreadyOpen = s.tabs.groups().stream()
         .flatMap(g -> g.tabs().stream())
@@ -210,8 +217,7 @@ final class AgentRig implements AutoCloseable {
         openCmd + "press #approve-request-" + req + "\nframe\n" + SETTLE_CONNECT + AWAIT_FRAME,
         app,
         out);
-    var outcome = awaitDone(session, reply);
-    assertFalse(outcome.at(POINTER_IS_ERROR).asBoolean(), outcome.toString());
+    return awaitDone(session, reply);
   }
 
   JsonNode awaitDone(String session, JsonNode initial) throws InterruptedException {
