@@ -519,9 +519,9 @@ final class DataExportDialog {
     // when the advanced fields are open or the window cannot fit two rows in each pane.
     float full =
         (ExportPreview.ROWS + 1) * t.grid().rowHeight() + t.scrollbars().strip() + 74;
-    float height = window == null
-        ? full
-        : Math.clamp(window.height() - sides - (width < 775 ? 285 : 245), 190, full);
+    float reserved = width < 775 ? 285 : 245;
+    float height =
+        window == null ? full : Math.clamp(window.height() - sides - reserved, 190, full);
     boolean busy = running();
     var content = col().w(width).gap(14);
     if (problem != null) {
@@ -564,7 +564,7 @@ final class DataExportDialog {
           .gap(14)
           .children(sources(s, width, 200), sample(s, name, width).h(250));
     }
-    float left = Math.min(280, Math.max(250, width * .40f));
+    float left = Math.clamp(width * .40f, 250, 280);
     return row()
         .gap(16)
         .h(height)
@@ -675,6 +675,10 @@ final class DataExportDialog {
                 group, Callout.callout(Callout.Kind.WARNING, "Invalid NULL marker", INVALID_NULL));
   }
 
+  private void filterTables(String value) {
+    filter = value;
+  }
+
   private El sources(State s, float width, float height) {
     var heading = line()
         .gap(4)
@@ -685,7 +689,7 @@ final class DataExportDialog {
         .child(el().grow(1))
         .child(button(GHOST, "All", running() ? null : () -> all(s, true)).key("tables-all"))
         .child(button(GHOST, "None", running() ? null : () -> all(s, false)).key("tables-none"));
-    var search = TextField.searchField(filter, "Filter tables and views", v -> filter = v)
+    var search = TextField.searchField(filter, "Filter tables and views", this::filterTables)
         .key("export-search")
         .wFull();
     var query = filter.strip().toLowerCase(Locale.ROOT);
