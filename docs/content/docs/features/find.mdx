@@ -7,7 +7,7 @@ Use **Find** to locate a table, see where a name occurs in a definition, or look
 
 <Shot
   name="find"
-  alt="The Find tab lists a table, two columns, a procedure and a view matching customer in shop.public"
+  alt="Find lists six matches for customer in shop.public and highlights customer in the SQL definition of the order_totals view"
 />
 
 ## Open Find
@@ -27,7 +27,11 @@ Select **Objects**, enter a search term and press Enter or **Find**. Choose **Co
 - SQL results include table, view and column names. Depending on the database and your permissions, you can also find view definitions, routines and triggers. A view can appear twice if both its name and its definition match.
 - MongoDB results include collection and view names and field paths found in a sample of up to 100 documents per collection or view. Rare fields can be missing.
 
-Double-click a result or press Enter to reveal it in Workspace or open its definition in a console. If the definition itself matched, HooriDB selects the matching text.
+Use **Names** or **Definitions** to narrow the list without running another search. **All** brings back every match. Select a result or use the arrow keys to see its location or read its definition. When the definition matched, the preview highlights the matching text.
+
+Choose **Show in tree** to reveal the object in Workspace or **Open definition** to read the SQL in a read-only console. Double-clicking a result or pressing Enter in the list does the same thing.
+
+Use **Copy SQL** to copy the whole definition. To copy several results with their names, kinds, locations and match excerpts, select them in the list and press `Ctrl+C`.
 
 ## Find values in the data
 

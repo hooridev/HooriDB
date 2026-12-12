@@ -10,17 +10,21 @@ import com.rethinkj.ui.kit.DataGrid;
 import com.rethinkj.ui.kit.Theme;
 import java.util.List;
 
-/** Selection, navigation and copying in the history and failed statement lists. */
+/** Selection, navigation and copying in lists with a preview beside them. */
 final class StatementList {
   final DataGrid.Selection selection = new DataGrid.Selection(DataGrid.Mode.ROWS);
   private int page = 1;
 
-  /** The statement to preview. Control-click can leave the cursor on a deselected row. */
-  <T> T chosen(List<T> statements) {
-    if (selection.isEmpty()) return null;
+  /** Control-click can leave the cursor on a deselected row. */
+  int chosenIndex() {
+    if (selection.isEmpty()) return -1;
     int row = selection.row();
-    return statements.get(
-        selection.isRowSelected(row) ? row : selection.ranges().getFirst().top());
+    return selection.isRowSelected(row) ? row : selection.ranges().getFirst().top();
+  }
+
+  <T> T chosen(List<T> items) {
+    int index = chosenIndex();
+    return index < 0 ? null : items.get(index);
   }
 
   El view(Theme t, int count, Runnable copy) {
