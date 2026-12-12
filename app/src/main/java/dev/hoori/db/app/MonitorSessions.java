@@ -215,7 +215,7 @@ final class MonitorSessions {
     float side = Math.clamp(width * .425f, 355, 490);
     room = split ? width - side - 1 : width;
     El grid = Theme.CURRENT.with(
-        GridColumns.spaced(split ? 33 : 20),
+        GridColumns.spaced(split ? 33f : 20f),
         () -> MonitorGrids.grid(
             page,
             app,
