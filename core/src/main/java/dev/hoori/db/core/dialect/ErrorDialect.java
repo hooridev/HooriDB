@@ -43,15 +43,15 @@ public interface ErrorDialect {
      * say so.
      */
     public boolean in(Provider provider, String state, int code) {
-      return States.ANY.get(this).contains(state)
+      return States.BY_CONDITION.get(this).contains(state)
           || provider.dialect().errors().codes(this).contains(code);
     }
 
     // Every provider's states, gathered at the first use rather than as the dialects are made.
     private static final class States {
-      static final Map<Condition, Set<String>> ANY = any();
+      static final Map<Condition, Set<String>> BY_CONDITION = collect();
 
-      private static Map<Condition, Set<String>> any() {
+      private static Map<Condition, Set<String>> collect() {
         var any = new EnumMap<Condition, Set<String>>(Condition.class);
         for (var condition : values()) {
           var states = new HashSet<String>();

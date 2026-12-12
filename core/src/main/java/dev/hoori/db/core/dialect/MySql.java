@@ -92,7 +92,7 @@ public final class MySql extends MySqlFamily {
           "datetime",
           "decimal",
           "double",
-          "float",
+          FLOAT,
           "json",
           "signed",
           "time",
@@ -258,7 +258,7 @@ public final class MySql extends MySqlFamily {
   static final class Connect extends MySqlFamily.Connect {
 
     private static final String SSL_MODE = "sslMode";
-    private static final Map<Tls, Map<String, String>> TLS = Map.of(
+    private static final Map<Tls, Map<String, String>> TLS_PROPERTIES = Map.of(
         // Without TLS, a first login with caching_sha2_password fails unless the client may ask
         // for the server's public key. Whoever can alter the traffic can hand it a key of their
         // own and read the password; OFF already accepts an unprotected link, and does not work
@@ -279,7 +279,7 @@ public final class MySql extends MySqlFamily {
 
     @Override
     public Map<String, String> tls(Tls tls) {
-      return TLS.get(tls);
+      return TLS_PROPERTIES.get(tls);
     }
 
     // MariaDB Connector/J does not decode the path of the URL and MySQL Connector/J trims it, so

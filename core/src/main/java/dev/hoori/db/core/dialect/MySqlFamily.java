@@ -35,6 +35,8 @@ import java.util.stream.IntStream;
 abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
 
   // What MariaDB and MySQL write alike.
+  private static final String NO_SCHEMAS = "No schemas";
+  static final String FLOAT = "float";
   static final String PLAN = "EXPLAIN ";
   static final String PLAN_JSON = "EXPLAIN FORMAT=JSON ";
 
@@ -609,12 +611,12 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
 
     @Override
     public String schemas() {
-      throw new UnsupportedOperationException("No schemas");
+      throw new UnsupportedOperationException(NO_SCHEMAS);
     }
 
     @Override
     public boolean systemSchema(String name) {
-      throw new UnsupportedOperationException("No schemas");
+      throw new UnsupportedOperationException(NO_SCHEMAS);
     }
 
     // MariaDB's sequences are tables to the server; they come later, with PostgreSQL's.
@@ -632,7 +634,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
 
     @Override
     public String allTables() {
-      throw new UnsupportedOperationException("No schemas");
+      throw new UnsupportedOperationException(NO_SCHEMAS);
     }
 
     // shortcut: a temporary table of the session hides a persistent one of the same name from
@@ -1165,7 +1167,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
     @Override
     public String read(Column column, String name) {
       var base = base(column);
-      if (base.equals("float")) {
+      if (base.equals(FLOAT)) {
         return "(" + name + " + 0e0)";
       }
       return NUMBERS.contains(base) || TIMES.contains(base) ? "CAST(" + name + " AS CHAR)" : name;
@@ -1390,7 +1392,7 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
 
     private static String of(Scope scope, String sql) {
       if (scope != Scope.CONTAINER) {
-        throw new UnsupportedOperationException("No schemas");
+        throw new UnsupportedOperationException(NO_SCHEMAS);
       }
       return sql;
     }
@@ -1450,7 +1452,6 @@ abstract sealed class MySqlFamily implements Dialect permits MariaDb, MySql {
         Set.of("char", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "set");
     private static final Set<String> NUMBERS = Set.of(
         "tinyint", "smallint", "mediumint", "int", "integer", "bigint", "decimal", "numeric");
-    private static final String FLOAT = "float";
 
     // As COLUMN_TYPE writes it, with a length, the values of an enum or unsigned after the name.
     @Override
