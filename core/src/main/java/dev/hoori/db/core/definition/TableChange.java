@@ -307,28 +307,11 @@ public final class TableChange {
           "The table has changed. Reopen the editor to load its current columns.");
     }
     for (var statement : statements) sql.send(statement);
-    if (dialect() == TableDialect.FILE) checkSqliteReferences(sql);
-  }
-
-  // SQLite accepts references to missing or non-unique parent columns at DDL time. Check
-  // inside the write transaction, after any new unique index on the table itself exists.
-  private void checkSqliteReferences(Sql sql) throws QueryException {
-    for (var key : keys) {
-      var target = key.reference();
-      if (target == null) continue;
-      var parent = TableDefinition.read(sql.connection(), sql.provider(), target.table());
-      var primary = parent.fields().stream()
-          .map(Field::column)
-          .filter(c -> c.keyPosition() > 0)
-          .map(c -> c.name())
-          .toList();
-      if (!primary.equals(target.columns())
-          && parent.indexes().stream()
-              .noneMatch(i -> i.unique() && !i.partial() && i.columns().equals(target.columns()))) {
-        throw QueryException.of(
-            QueryException.Failure.OTHER,
-            "Choose a primary or unique key as the target of “" + key.name() + "”.");
-      }
+    if (dialect() == TableDialect.FILE && keys.stream().anyMatch(k -> k.reference() != null)) {
+      // SQLite resolves parent keys (including index collations) when compiling DML. Ask it to
+      // compile an insert after all indexes exist, without writing a row or running triggers.
+      sql.send(
+          "EXPLAIN INSERT INTO " + Rows.qualified(sql.provider(), table()) + " DEFAULT VALUES");
     }
   }
 }

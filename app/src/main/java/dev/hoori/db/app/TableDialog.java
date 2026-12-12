@@ -182,6 +182,10 @@ final class TableDialog {
     }
   }
 
+  private void selectPage(TableKeys.Page next) {
+    page = next;
+  }
+
   private String blocked(State s) {
     if (!profile.equals(s.profile(id))
         || !s.catalog.connected(id)
@@ -293,11 +297,11 @@ final class TableDialog {
       if (!askDiscard(s, null)) close(s);
     };
     var count = changed();
-    if (definition != null) {
-      content.child(
-          Segmented.segmented(List.of(TableKeys.Page.values()), page, p -> p.title, p -> page = p)
-              .alignSelf(Style.Align.START)
-              .key("table-sections"));
+    if (keys != null) {
+      content.child(Segmented.segmented(
+              List.of(TableKeys.Page.values()), page, p -> p.title, this::selectPage)
+          .alignSelf(Style.Align.START)
+          .key("table-sections"));
       if (page == TableKeys.Page.COLUMNS) {
         var body = row().gap(t.space().xl()).child(columnList(t));
         if (!columns.isEmpty()) body.child(fields(t, columns.get(selected)));
@@ -463,12 +467,12 @@ final class TableDialog {
     var copy = button(
             SECONDARY, Symbol.COPY, "Copy SQL", () -> s.app.clipboard().write(sql))
         .key("copy-ddl");
-    content.child(heading(summary(changed()), copy));
+    content.child(heading(summary(preview.changes().size() + preview.keys().size()), copy));
     content.child(CodeEditor.embedded(
             CodeEditor.codeEditor(s.app, sql, editor, Syntax.of(profile.provider()), null)
                 .key("table-ddl")
                 .label("DDL preview"))
-        .h(t.size().control() * (keys.count() == 0 ? 6 : 10))
+        .h(t.size().control() * (preview.keys().isEmpty() ? 6 : 10))
         .wFull());
     boolean danger = drops();
     if (preview.changes().stream().anyMatch(Edit::changesType)) {

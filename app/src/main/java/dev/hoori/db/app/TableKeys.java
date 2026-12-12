@@ -148,6 +148,34 @@ final class TableKeys {
       return pair.other == null ? "" : pair.other;
     }
 
+    private String chosen(Draft draft) {
+      if (draft == null || !columns.contains(draft) || draft.dropped || draft.name.isBlank()) {
+        throw new IllegalArgumentException(
+            "Select a column for each position in the index or key.");
+      }
+      return draft.name;
+    }
+
+    El targetColumn(Pair pair, List<Draft> available) {
+      if (table.equals(target)) {
+        return ComboBox.comboBox(available, pair.self, d -> d.name, pair.targetBox, d -> {
+          pair.self = d;
+          problem.accept(null);
+        });
+      }
+      return ComboBox.comboBox(
+          remote,
+          pair.other,
+          name -> name,
+          pair.targetBox,
+          remote.isEmpty()
+              ? null
+              : name -> {
+                pair.other = name;
+                problem.accept(null);
+              });
+    }
+
     void choose(State s, Table choice) {
       target = choice;
       remote = List.of();
@@ -172,13 +200,6 @@ final class TableKeys {
             }
           });
     }
-  }
-
-  private String chosen(Draft draft) {
-    if (draft == null || !columns.contains(draft) || draft.dropped || draft.name.isBlank()) {
-      throw new IllegalArgumentException("Select a column for each position in the index or key.");
-    }
-    return draft.name;
   }
 
   private void loadTargets(State s) {
@@ -356,21 +377,7 @@ final class TableKeys {
             .w(0)
             .grow(1));
     if (key.page == Page.FOREIGN) {
-      var to = table.equals(key.target)
-          ? ComboBox.comboBox(available, pair.self, d -> d.name, pair.targetBox, d -> {
-            pair.self = d;
-            problem.accept(null);
-          })
-          : ComboBox.comboBox(
-              key.remote,
-              key.remote.indexOf(pair.other == null ? "" : pair.other),
-              pair.targetBox,
-              key.remote.isEmpty()
-                  ? null
-                  : i -> {
-                    pair.other = key.remote.get(i);
-                    problem.accept(null);
-                  });
+      var to = key.targetColumn(pair, available);
       line.child(label(Label.Variant.MUTED, "→"))
           .child(to.key("key-target-" + index).label("Referenced column").w(0).grow(1));
     }

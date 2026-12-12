@@ -103,10 +103,11 @@ public enum TableDialect {
   // Only rebuild declarations we understand in full. Strings are masked to keep quotes,
   // commas, keywords and newlines in defaults or comments out of the match.
   private static final Pattern ATTRIBUTES = Pattern.compile(
-      "(?<collation>(?: CHARACTER SET \\w+)?(?: COLLATE \\w+)?)"
-          + "(?: NOT NULL| NULL)?(?: DEFAULT (?<value>#+|NULL|[+-]?[0-9.]+|CURRENT_TIMESTAMP(?:\\(\\d*\\))?))?"
-          + "(?<extra>(?: ON UPDATE CURRENT_TIMESTAMP(?:\\(\\d*\\))?)?(?: COMMENT #+)?)",
-      Pattern.CASE_INSENSITIVE);
+      "((?: CHARACTER SET \\w+)?(?: COLLATE \\w+)?)(?: NOT NULL| NULL)?", Pattern.CASE_INSENSITIVE);
+  private static final Pattern DEFAULT = Pattern.compile(
+      " DEFAULT (#+|NULL|[+-]?[0-9.]+|CURRENT_TIMESTAMP(?:\\(\\d*\\))?)", Pattern.CASE_INSENSITIVE);
+  private static final Pattern EXTRA = Pattern.compile(
+      "(?: ON UPDATE CURRENT_TIMESTAMP(?:\\(\\d*\\))?)?(?: COMMENT #+)?", Pattern.CASE_INSENSITIVE);
 
   private static Field mysqlField(Sql sql, Column column, String declaration) {
     var type = column.type();
@@ -118,12 +119,19 @@ public enum TableDialect {
         masked.replace(piece.start(), piece.end(), "#".repeat(piece.end() - piece.start()));
       }
     }
-    var match = ATTRIBUTES.matcher(masked);
-    if (!match.matches()) return new Field(column, true);
-    int at = match.start("value");
-    var value = at < 0 ? "" : rest.substring(at, match.end("value"));
+    var attributes = ATTRIBUTES.matcher(masked);
+    if (!attributes.lookingAt()) return new Field(column, true);
+    int from = attributes.end();
+    var defaultValue = DEFAULT.matcher(masked).region(from, masked.length());
+    String value = "";
+    if (defaultValue.lookingAt()) {
+      value = rest.substring(defaultValue.start(1), defaultValue.end(1));
+      from = defaultValue.end();
+    }
+    if (!EXTRA.matcher(masked).region(from, masked.length()).matches()) {
+      return new Field(column, true);
+    }
     if (value.equalsIgnoreCase("NULL")) value = "";
-    return new Field(
-        column, value, false, match.group("collation"), rest.substring(match.start("extra")));
+    return new Field(column, value, false, attributes.group(1), rest.substring(from));
   }
 }

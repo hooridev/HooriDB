@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.catalog.Column;
 import dev.hoori.db.core.catalog.Database;
+import dev.hoori.db.core.catalog.ForeignKey;
 import dev.hoori.db.core.catalog.ForeignKey.Rule;
+import dev.hoori.db.core.catalog.Index;
 import dev.hoori.db.core.catalog.Schema;
 import dev.hoori.db.core.catalog.Table;
 import dev.hoori.db.core.connect.Connector;
@@ -74,20 +76,17 @@ class TableChangeTest {
         new Edit(NAME, "name", "text", true, "0, DROP COLUMN id", false),
         new Edit(NAME, "name", "text", true, "1 --", false),
         new Edit(NAME, "name", "text", true, "1; SELECT 2", false))) {
+      var edits = List.of(edit);
       assertThrows(
-          IllegalArgumentException.class,
-          () -> new TableChange(BEFORE, List.of(edit)),
-          edit.toString());
+          IllegalArgumentException.class, () -> new TableChange(BEFORE, edits), edit.toString());
     }
+    var view = new Table(PUBLIC, "orders", Table.Kind.VIEW);
+    var fields = List.<Field>of();
+    var indexes = List.<Index>of();
+    var keys = List.<ForeignKey>of();
     assertThrows(
         IllegalArgumentException.class,
-        () -> new TableDefinition(
-            Provider.POSTGRESQL,
-            new Table(PUBLIC, "orders", Table.Kind.VIEW),
-            List.of(),
-            "",
-            List.of(),
-            List.of()));
+        () -> new TableDefinition(Provider.POSTGRESQL, view, fields, "", indexes, keys));
   }
 
   @Test
@@ -132,9 +131,8 @@ class TableChangeTest {
         statement.execute("INSERT INTO " + name + " (id) VALUES (1)");
         var read = TableDefinition.read(connection, provider, table);
         var id = read.fields().getFirst();
-        assertThrows(
-            IllegalArgumentException.class,
-            () -> new TableChange(read, List.of(new Edit(id, "id", "", false, "", true))));
+        var dropPrimary = List.of(new Edit(id, "id", "", false, "", true));
+        assertThrows(IllegalArgumentException.class, () -> new TableChange(read, dropPrimary));
         var label = read.fields().get(1);
         assertFalse(label.fixed(), read.toString());
         var type = provider.fileBased() ? label.column().type() : "varchar(80)";
@@ -254,21 +252,16 @@ class TableChangeTest {
 
   @Test
   void keysRequireDistinctCurrentColumnsAndMatchingPairs() {
+    var repeated = List.of("name", "name");
     assertThrows(
-        IllegalArgumentException.class,
-        () -> new TableKey(Kind.UNIQUE, "dup", List.of("name", "name"), null));
+        IllegalArgumentException.class, () -> new TableKey(Kind.UNIQUE, "dup", repeated, null));
+    var local = List.of("name");
+    var target = new Reference(ORDERS, List.of("a", "b"), Rule.CASCADE, Rule.SET_NULL);
     assertThrows(
-        IllegalArgumentException.class,
-        () -> new TableKey(
-            Kind.FOREIGN,
-            "fk",
-            List.of("name"),
-            new Reference(ORDERS, List.of("a", "b"), Rule.CASCADE, Rule.SET_NULL)));
-    var oldName = new TableKey(Kind.INDEX, "ix", List.of("name"), null);
-    assertThrows(
-        IllegalArgumentException.class,
-        () -> new TableChange(
-            BEFORE, List.of(new Edit(NAME, "title", "text", true, "", false)), List.of(oldName)));
+        IllegalArgumentException.class, () -> new TableKey(Kind.FOREIGN, "fk", local, target));
+    var oldName = List.of(new TableKey(Kind.INDEX, "ix", local, null));
+    var rename = List.of(new Edit(NAME, "title", "text", true, "", false));
+    assertThrows(IllegalArgumentException.class, () -> new TableChange(BEFORE, rename, oldName));
   }
 
   @ParameterizedTest
@@ -289,12 +282,13 @@ class TableChangeTest {
             "tree_parent",
             List.of("parent_tenant", "parent_id"),
             new Reference(table, List.of("tenant", "id"), Rule.CASCADE, Rule.NO_ACTION));
+        var edits = List.<Edit>of();
+        var keys = List.of(fk);
         if (provider.fileBased()) {
-          assertThrows(
-              IllegalArgumentException.class, () -> new TableChange(read, List.of(), List.of(fk)));
+          assertThrows(IllegalArgumentException.class, () -> new TableChange(read, edits, keys));
           return;
         }
-        new TableChange(read, List.of(), List.of(fk)).apply(connection, provider, false);
+        new TableChange(read, edits, keys).apply(connection, provider, false);
         var stored =
             TableDefinition.read(connection, provider, table).foreignKeys().getFirst();
         assertEquals(fk.columns(), stored.columns());
@@ -348,6 +342,38 @@ class TableChangeTest {
   }
 
   @Test
+  void sqliteChecksTheParentCollationBeforeCommittingTheReference() throws Exception {
+    var provider = Provider.SQLITE;
+    var table = new Table(MAIN, "child", Table.Kind.TABLE);
+    var parent = new Table(MAIN, "parent", Table.Kind.TABLE);
+    try (var connection = open(provider);
+        var statement = connection.createStatement()) {
+      statement.execute("CREATE TABLE parent (id TEXT)");
+      statement.execute("CREATE UNIQUE INDEX uq_id ON parent (id COLLATE NOCASE)");
+      statement.execute("CREATE TABLE child (label TEXT)");
+      var read = TableDefinition.read(connection, provider, table);
+      var reference = new TableKey(
+          Kind.FOREIGN,
+          "fk",
+          List.of("parent_id"),
+          new Reference(parent, List.of("id"), Rule.NO_ACTION, Rule.NO_ACTION));
+      var change = new TableChange(
+          read, List.of(new Edit(null, "parent_id", "text", true, "", false)), List.of(reference));
+      var failure =
+          assertThrows(QueryException.class, () -> change.apply(connection, provider, false));
+      assertTrue(failure.detail().contains("foreign key mismatch"), failure::getMessage);
+      assertEquals(read, TableDefinition.read(connection, provider, table));
+      statement.execute("DROP INDEX uq_id");
+      statement.execute("CREATE UNIQUE INDEX uq_id ON parent (id)");
+      change.apply(connection, provider, false);
+      try (var result = statement.executeQuery("SELECT count(*) FROM child")) {
+        assertTrue(result.next());
+        assertEquals(0, result.getInt(1));
+      }
+    }
+  }
+
+  @Test
   void sqliteCanReplaceTheOnlyColumnWithoutLosingRows() throws Exception {
     var provider = Provider.SQLITE;
     var table = new Table(MAIN, "items", Table.Kind.TABLE);
@@ -382,9 +408,8 @@ class TableChangeTest {
       var read = TableDefinition.read(connection, provider, table);
       assertTrue(read.fields().getLast().fixed());
       var label = read.fields().get(1);
-      assertThrows(
-          IllegalArgumentException.class,
-          () -> new TableChange(read, List.of(new Edit(label, "label", "int", true, "", false))));
+      var retype = List.of(new Edit(label, "label", "int", true, "", false));
+      assertThrows(IllegalArgumentException.class, () -> new TableChange(read, retype));
       var change = new TableChange(
           read,
           List.of(
