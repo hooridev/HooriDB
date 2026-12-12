@@ -12,10 +12,13 @@ package dev.hoori.db.core.sql;
  */
 public record Quoting(boolean escapes, boolean brackets, boolean quotedNames) {
 
-  // The closing quote or the end of the range for an unfinished string or identifier.
-  // A doubled quote stands for itself. SQL comments can contain a shorter range of quoted text.
-  static int closingQuote(String text, int start, int end, char quote, boolean backslash) {
-    int i = start + 1;
+  /**
+   * Finds the closing quote in {@code [from, end)}, or returns {@code end} for unfinished text.
+   * Start just after the opening quote or at the start of a continuation line. A doubled quote
+   * stands for itself.
+   */
+  public static int closingQuote(String text, int from, int end, char quote, boolean backslash) {
+    int i = from;
     while (i < end) {
       char c = text.charAt(i++);
       if (backslash && c == '\\' && i < end) {

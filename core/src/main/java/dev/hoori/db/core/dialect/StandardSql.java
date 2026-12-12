@@ -24,13 +24,13 @@ class StandardSql implements SyntaxDialect {
         """));
 
     static final Set<String> OFFERED = Words.union(RESERVED, Words.TYPED);
-  }
 
-  private static Set<String> shared() {
-    var all = new HashSet<>(PostgreSql.INSTANCE.syntax().reservedWords());
-    all.retainAll(MariaDb.INSTANCE.syntax().reservedWords());
-    all.retainAll(MySql.INSTANCE.syntax().reservedWords());
-    return Set.copyOf(all);
+    private static Set<String> shared() {
+      var all = new HashSet<>(PostgreSql.INSTANCE.syntax().reservedWords());
+      all.retainAll(MariaDb.INSTANCE.syntax().reservedWords());
+      all.retainAll(MySql.INSTANCE.syntax().reservedWords());
+      return Set.copyOf(all);
+    }
   }
 
   @Override

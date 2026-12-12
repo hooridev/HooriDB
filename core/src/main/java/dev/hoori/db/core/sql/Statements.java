@@ -900,7 +900,7 @@ public final class Statements {
   }
 
   private void skipQuoted(char quote, boolean backslash) {
-    int close = Quoting.closingQuote(text, i, text.length(), quote, backslash);
+    int close = Quoting.closingQuote(text, i + 1, text.length(), quote, backslash);
     if (close == text.length()) {
       open = true;
       i = close;

@@ -210,7 +210,7 @@ public final class Secrets {
     while (at < to) {
       char quote = sql.charAt(at);
       if (quote == '\'' || quote == '"') {
-        int close = Quoting.closingQuote(sql, at, to, quote, escapes);
+        int close = Quoting.closingQuote(sql, at + 1, to, quote, escapes);
         int next = close == to ? to : close + 1;
         hidden.set(at, next);
         at = next;

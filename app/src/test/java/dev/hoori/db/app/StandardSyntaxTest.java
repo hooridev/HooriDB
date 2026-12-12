@@ -108,7 +108,7 @@ class StandardSyntaxTest {
   @Test
   void stringsAndBlockCommentsGoOnOverLines() {
     assertEquals(
-        List.of("string 'a", "string b'", "comment /* c", "comment d */", "keyword SELECT"),
-        colored(SYNTAX, "'a", "b' /* c", "d */ SELECT"));
+        List.of("string 'a", "string ''b'", "comment /* c", "comment d */", "keyword SELECT"),
+        colored(SYNTAX, "'a", "''b' /* c", "d */ SELECT"));
   }
 }
