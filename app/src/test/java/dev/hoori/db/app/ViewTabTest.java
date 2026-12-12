@@ -103,8 +103,7 @@ class ViewTabTest {
   @Test
   void aViewsDefinitionOpensReadOnlyOnTheTreesConnectionWithWhatItUses() throws Exception {
     var app = opened(SHOP);
-    c.run(app, menu("order_totals", "Definition") + SETTLE + "snap opened\n");
-    var tree = c.tree("opened");
+    var tree = c.view(app, menu("order_totals", "Definition") + SETTLE);
     var tab = tab(app);
     assertTrue(tab.text.startsWith(CREATE.substring(0, 20)), tab.text);
     assertTrue(tab.text.contains("COMMENT ON VIEW"), tab.text);
@@ -141,12 +140,10 @@ class ViewTabTest {
   void anEditedDefinitionIsShownAsItsReplaceBeforeItRunsAndTheTreeReadsAgain() throws Exception {
     var app = opened(SHOP);
     var edited = CREATE.replace("GROUP BY", "WHERE total > 0\nGROUP BY") + ";\n";
-    c.run(
+    var preview = c.view(
         app,
-        menu("order_totals", "Definition") + SETTLE
-            + "press role=button label=\"Edit\"\nframe\n" + replace(edited) + SAVE
-            + "snap preview\n");
-    var preview = c.tree("preview");
+        menu("order_totals", "Definition") + SETTLE + "press role=button label=\"Edit\"\nframe\n"
+            + replace(edited) + SAVE);
     assertTrue(line(preview, "#view-summary").contains("Replaces the definition"), preview);
     var change = tab(app).asked.change();
     assertEquals(ViewChange.Kind.REPLACE, change.kind());
@@ -178,9 +175,9 @@ class ViewTabTest {
         "CREATE OR REPLACE VIEW public.order_totals AS\nSELECT customer_id\nFROM public.orders");
     var save = "press role=button label=\"Edit\"\nframe\n" + replace(edited) + SAVE
         + "press role=button label=\"Save\"\nframe\n" + SETTLE;
-    c.run(app, menu("order_totals", "Definition") + SETTLE + save + "snap kept\n");
+    var keptTree = c.view(app, menu("order_totals", "Definition") + SETTLE + save);
     // A view uses it, which a drop would take with it: the tab says so, and asks nothing.
-    var kept = c.tree("kept");
+    var kept = keptTree;
     assertTrue(kept.contains("#problem"), kept);
     var problem = tab(app).problem;
     assertEquals("The view's columns cannot change in place", problem.title());
@@ -188,11 +185,10 @@ class ViewTabTest {
     assertEquals(null, tab(app).asked);
     // Once nothing uses it, read anew.
     c.servers.view(TOTALS, List.of(CREATE), References.NONE, false);
-    c.run(
+    var asked = c.view(
         app,
         "press role=button label=\"Revert\"\nframe\npress role=button label=\"Reload\"\nframe\n"
-            + SETTLE + save + "snap asked\n");
-    var asked = c.tree("asked");
+            + SETTLE + save);
     assertTrue(line(asked, "#view-summary").contains("cannot change the view's columns"), asked);
     assertTrue(line(asked, "#view-summary").contains("must be granted again"), asked);
     assertEquals("cannot drop columns from view", tab(app).asked.refused());
@@ -207,15 +203,13 @@ class ViewTabTest {
   @Test
   void aDropGoesAloneFirstAndWithWhatDependsOnItAsTheServerNamesIt() throws Exception {
     var app = opened(SHOP);
-    c.run(app, menu("order_totals", "Drop view…") + SETTLE + "snap asked\n");
-    var asked = c.tree("asked");
+    var asked = c.view(app, menu("order_totals", "Drop view…") + SETTLE);
     assertTrue(line(asked, "#view-summary").contains("public.big_spenders"), asked);
     // Never a CASCADE from what was read before: the server says what it would take, now.
     assertEquals(
         List.of("DROP VIEW \"public\".\"order_totals\""),
         tab(app).asked.change().statements());
-    c.run(app, "press role=button label=\"Drop\"\nframe\n" + SETTLE + "snap refused\n");
-    var refused = c.tree("refused");
+    var refused = c.view(app, "press role=button label=\"Drop\"\nframe\n" + SETTLE);
     assertTrue(line(refused, "role=dialog").contains("Drop with what depends on it?"), refused);
     assertTrue(line(refused, "#view-summary").contains("Something depends on"), refused);
     assertEquals(
@@ -224,8 +218,7 @@ class ViewTabTest {
     assertEquals(
         List.of("DROP VIEW \"public\".\"order_totals\" CASCADE"),
         tab(app).asked.change().statements());
-    c.run(app, "press role=button label=\"Drop all\"\nframe\n" + SETTLE + "snap dropped\n");
-    var dropped = c.tree("dropped");
+    var dropped = c.view(app, "press role=button label=\"Drop all\"\nframe\n" + SETTLE);
     assertEquals(List.of(), app.state().views(null), "Its tab closes");
     assertFalse(dropped.contains("label=\"order_totals\""), dropped);
     assertTrue(TreeText.message(dropped).contains("Dropped order_totals"), dropped);
@@ -244,8 +237,7 @@ class ViewTabTest {
     assertEquals(
         List.of("CREATE VIEW \"public\".\"recent_orders\" AS\nSELECT id FROM public.orders"),
         change.statements());
-    c.run(app, "press role=button label=\"Create\"\nframe\n" + SETTLE + "snap created\n");
-    var created = c.tree("created");
+    var created = c.view(app, "press role=button label=\"Create\"\nframe\n" + SETTLE);
     assertTrue(created.contains("label=\"recent_orders\""), created);
     var tab = tab(app);
     assertFalse(tab.creating());
@@ -290,12 +282,13 @@ class ViewTabTest {
   @Test
   void theQueryCompletesTheTablesOfTheViewsDatabase() throws Exception {
     var app = opened(SHOP);
-    c.run(
+    var completedTree = c.view(
         app,
-        menu("public", "New view…") + replace("SELECT id FROM public.ord")
-            + (ConsoleEditorTest.COMPLETE + SETTLE).repeat(2) + ConsoleEditorTest.COMPLETE
-            + "snap completed\n");
-    var options = ConsoleEditorTest.options(c.tree("completed"));
+        menu("public", "New view…")
+            + replace("SELECT id FROM public.ord")
+            + (ConsoleEditorTest.COMPLETE + SETTLE).repeat(2)
+            + ConsoleEditorTest.COMPLETE);
+    var options = ConsoleEditorTest.options(completedTree);
     assertTrue(options.contains("orders"), options.toString());
   }
 
@@ -303,13 +296,12 @@ class ViewTabTest {
   void controlSSavesOnlyWhatTheSaveButtonWould() throws Exception {
     var app = opened(SHOP);
     // A materialized view not edited: Save would drop and create it anew.
-    c.run(
+    var unchangedTree = c.view(
         app,
         menu("recent", "Definition") + SETTLE + "press #definition\nkey S control\nframe\n"
-            + "press role=button label=\"Edit\"\nframe\nkey S control\nframe\nadvance 1\nframe\n"
-            + "snap unchanged\n");
+            + "press role=button label=\"Edit\"\nframe\nkey S control\nframe\nadvance 1\nframe\n");
     assertEquals(null, tab(app).asked, "Nothing to save");
-    var unchanged = c.tree("unchanged");
+    var unchanged = unchangedTree;
     assertFalse(unchanged.contains("role=dialog"), unchanged);
     var edited = tab(app).text.replace("SELECT id", "SELECT id + 0 AS id");
     c.run(app, replace(edited) + "key S control\nframe\nadvance 1\nframe\n");
@@ -335,12 +327,11 @@ class ViewTabTest {
   void anEditedViewAsksBeforeItsTabClosesAndKeepsItsEditsOnCancel() throws Exception {
     var app = opened(SHOP);
     var edited = CREATE.replace("GROUP BY", "WHERE total > 0\nGROUP BY") + ";\n";
-    c.run(
+    var asked = c.view(
         app,
         menu("order_totals", "Definition") + SETTLE
             + "press role=button label=\"Edit\"\nframe\n" + replace(edited)
-            + "key W control\nframe\nadvance 1\nframe\nsnap asked\n");
-    var asked = c.tree("asked");
+            + "key W control\nframe\nadvance 1\nframe\n");
     assertTrue(line(asked, "role=dialog").contains("Discard the edits?"), asked);
     c.run(app, "press role=button label=\"Cancel\"\nframe\nadvance 1\nframe\n");
     assertEquals(1, app.state().views(null).size(), "Cancel keeps the tab");
@@ -394,11 +385,10 @@ class ViewTabTest {
     var refresh = "ddl " + PG + " REFRESH MATERIALIZED VIEW CONCURRENTLY \"public\".\"recent\"";
     var gate = c.servers.hold(refresh);
     try {
-      c.run(
+      var running = c.view(
           app,
           menu("recent", "Refresh rows…") + SETTLE
-              + "press role=button label=\"Refresh\"\nframe\nadvance 1\nframe\nsnap running\n");
-      var running = c.tree("running");
+              + "press role=button label=\"Refresh\"\nframe\nadvance 1\nframe\n");
       assertTrue(running.contains("#cancel-change"), running);
       var link = c.servers.linked.stream()
           .filter(l -> l.endsWith(refresh))
@@ -407,11 +397,11 @@ class ViewTabTest {
           .orElseThrow();
       assertTrue(link > 1, "Not the tree's connection: " + c.servers.linked);
       assertFalse(c.servers.readOnly(link), "One that writes");
-      c.run(app, "press #cancel-change\nframe\n" + SETTLE + "snap cancelled\n");
+      var cancelledTree = c.view(app, "press #cancel-change\nframe\n" + SETTLE);
       assertEquals(ConsoleTab.UNSURE, tab(app).problem.title());
       assertEquals(null, tab(app).changing);
       assertTrue(c.servers.interrupted.contains(refresh), c.servers.interrupted.toString());
-      assertTrue(c.tree("cancelled").contains("#problem"), c.tree("cancelled"));
+      assertTrue(cancelledTree.contains("#problem"), cancelledTree);
     } finally {
       gate.countDown();
     }
@@ -476,12 +466,10 @@ class ViewTabTest {
   @Test
   void aRefreshWaitsForTheEditsOfTheDefinitionToBeSavedOrReverted() throws Exception {
     var app = opened(SHOP);
-    c.run(
+    var edited = c.view(
         app,
         menu("recent", "Definition") + SETTLE + "press role=button label=\"Edit\"\nframe\n"
-            + replace(RECENT.replace("SELECT id", "SELECT id, 1 AS n") + ";\n")
-            + "snap edited\n");
-    var edited = c.tree("edited");
+            + replace(RECENT.replace("SELECT id", "SELECT id, 1 AS n") + ";\n"));
     assertTrue(line(edited, "role=button label=\"Refresh rows…\"").contains("disabled"), edited);
     c.run(app, menu("recent", "Refresh rows…") + SETTLE);
     assertEquals(null, tab(app).asked, "The read after it would replace the edits");
@@ -531,15 +519,12 @@ class ViewTabTest {
     c.run(app, "frame\npress #definition\nframe\n");
     tab.editor.select(ordersAt, ordersAt);
     app.invalidate();
-    c.run(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap view-doc\n");
-    var doc = c.tree("view-doc");
+    var doc = c.view(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertTrue(doc.contains("#documentation"), doc);
     assertTrue(doc.contains("Table public.orders"), doc);
 
     // Ctrl+B opens the referenced table even while the view definition is read-only.
-    c.run(app, "key Escape\nframe\nkey B control\nframe\n" + SETTLE + "snap view-goto\n");
-    assertTrue(
-        line(c.tree("view-goto"), "role=tab label=\"orders\"").contains("selected"),
-        c.tree("view-goto"));
+    var viewGoto = c.view(app, "key Escape\nframe\nkey B control\nframe\n" + SETTLE);
+    assertTrue(line(viewGoto, "role=tab label=\"orders\"").contains("selected"), viewGoto);
   }
 }

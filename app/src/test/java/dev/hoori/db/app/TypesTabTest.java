@@ -92,8 +92,7 @@ class TypesTabTest {
   @Test
   void aSchemasMenuDeclaresItsTablesAndViewsOnASessionOfItsOwn() throws Exception {
     var app = types();
-    c.run(app, "snap types\n");
-    var tree = c.tree("types");
+    var tree = app.tree().dump();
     assertTrue(tree.contains("label=\"shop-prod: Types of shop.public\""), tree);
     assertTrue(tree.contains("\"2 tables and 1 view · TypeScript\""), tree);
     // The permanent options bar is gone; TypeScript formatting lives in Settings.
@@ -203,9 +202,9 @@ class TypesTabTest {
   @Test
   void copyPutsTheDeclarationsOnTheClipboard() throws Exception {
     var app = types();
-    c.run(app, "press role=button label=\"Copy\"\nframe\nsnap copied\n");
+    var copiedTree = c.view(app, "press role=button label=\"Copy\"\nframe\n");
     assertEquals(text(app), app.clipboard().read());
-    assertTrue(c.tree("copied").contains("Copied to the clipboard"), c.tree("copied"));
+    assertTrue(copiedTree.contains("Copied to the clipboard"), copiedTree);
   }
 
   @Test
@@ -213,8 +212,7 @@ class TypesTabTest {
     var app = types();
     tab(app).found = List.of();
     app.invalidate();
-    c.run(app, "frame\nsnap empty\n");
-    var empty = c.tree("empty");
+    var empty = c.view(app, "frame\n");
     assertTrue(empty.contains("Nothing to declare"), empty);
     assertTrue(line(empty, "role=button label=\"Copy\"").contains("disabled"), empty);
     assertTrue(line(empty, "role=button label=\"Save as…\"").contains("disabled"), empty);
@@ -259,14 +257,13 @@ class TypesTabTest {
     var app = c.app(SHOP, LEGACY);
     c.ready(app, SHOP, LEGACY);
     // The connection's row is named legacy too; the database's is the one below it.
-    c.run(
+    var mysqlTree = c.view(
         app,
         START + open("legacy") + SETTLE
             + "press role=treeitem label=\"legacy\" level=2 right\nframe\nadvance 1\nframe\n"
-            + CatalogRig.menuPath("Structure", TYPES) + SETTLE
-            + "snap mysql\n");
+            + CatalogRig.menuPath("Structure", TYPES) + SETTLE);
     var types = openTypes(app);
-    assertEquals(1, types.size(), c.tree("mysql"));
+    assertEquals(1, types.size(), mysqlTree);
     assertEquals("""
         export interface Accounts {
           id: number;
@@ -287,8 +284,7 @@ class TypesTabTest {
     c.servers.fail(
         "types " + PG + "/shop.public", FakeServers.queryFailure(QueryException.Failure.OTHER));
     var app = types();
-    c.run(app, "snap failed\n");
-    var failed = c.tree("failed");
+    var failed = app.tree().dump();
     assertTrue(failed.contains("The types could not be read"), failed);
     assertTrue(line(failed, "role=button label=\"Copy\"").contains("disabled"), failed);
     c.servers.heal("types " + PG + "/shop.public");
@@ -307,24 +303,22 @@ class TypesTabTest {
 
     c.run(app, menu("shop-prod", "Disconnect") + SETTLE);
     c.servers.heal("types " + PG + "/shop.public");
-    c.run(app, open("shop-prod") + SETTLE + SETTLE + "snap reconnected\n");
+    var reconnectedTree = c.view(app, open("shop-prod") + SETTLE + SETTLE);
     assertTrue(text(app).contains("export interface Customers {"), text(app));
     assertEquals(1, c.servers.calls.stream().filter(query::equals).count());
-    assertTrue(FindTabTest.results(c.tree("reconnected")).contains("customers"));
+    assertTrue(FindTabTest.results(reconnectedTree).contains("customers"));
   }
 
   @Test
   void theFileMenuDeclaresTheTableSelectedInTheTree() throws Exception {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(
+    var tree = c.view(
         app,
         START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE
             + "press role=treeitem label=\"orders\"\nframe\n"
             + "key P control shift\nframe\nadvance 1\nframe\n"
-            + "type \"TypeScript\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n" + SETTLE
-            + "snap palette\n");
-    var tree = c.tree("palette");
+            + "type \"TypeScript\"\nframe\nkey Enter\nframe\nadvance 1\nframe\n" + SETTLE);
     assertTrue(tree.contains("label=\"shop-prod: Types of orders\""), tree);
     assertTrue(text(app).startsWith("export interface Orders {"), text(app));
   }

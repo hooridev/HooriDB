@@ -102,8 +102,8 @@ class RoutineTabTest {
   @Test
   void routinesShowAfterTheTablesOfTheirSchemaWithTheirOverloadsApart() throws Exception {
     var app = shop();
-    c.run(app, "snap tree\n");
-    var rows = rows(c.tree("tree"));
+    var treeTree = app.tree().dump();
+    var rows = rows(treeTree);
     int at = rows.indexOf("      Routines");
     assertTrue(at > 0, rows.toString());
     assertEquals("      order_totals", rows.get(at - 1), rows.toString());
@@ -113,7 +113,7 @@ class RoutineTabTest {
             "        add(text)",
             "        fill(integer, OUT integer)"),
         rows.subList(at + 1, at + 4));
-    var tree = c.tree("tree");
+    var tree = treeTree;
     assertTrue(row(tree, "add(integer, integer)").contains("integer"), tree);
     assertTrue(row(tree, "fill(integer, OUT integer)").contains("procedure"), tree);
     assertTrue(
@@ -128,27 +128,22 @@ class RoutineTabTest {
       c.servers.forget(PG, ADD);
       c.servers.routine(PG, ADD, changed);
     });
-    c.run(
-        app,
-        "press role=treeitem label=\"add(integer, integer)\"\nkey Enter\n" + SETTLE
-            + "snap opened\n");
-    var opened = c.tree("opened");
+    var opened =
+        c.view(app, "press role=treeitem label=\"add(integer, integer)\"\nkey Enter\n" + SETTLE);
     assertTrue(opened.contains("$function$ SELECT a + b $function$"), opened);
     assertTrue(opened.contains("label=\"Edit\""), opened);
     assertTrue(
         c.servers.calls.contains("source " + PG + "/shop.public add(integer, integer)"),
         c.servers.calls.toString());
-    c.run(
+    var preview = c.view(
         app,
         "press role=button label=\"Edit\"\n" + OPENS + "press #source\nkey A control\n"
             + "clipboard \"" + escaped(changed) + "\"\nkey V control\nframe\n"
-            + "press role=button label=\"Save…\"\n" + OPENS + "snap preview\n");
-    var preview = c.tree("preview");
+            + "press role=button label=\"Save…\"\n" + OPENS);
     assertTrue(preview.contains("role=dialog label=\"Save routine\""), preview);
     assertTrue(preview.contains("a + b + 1"), preview);
     int links = c.servers.linked.size();
-    c.run(app, "press role=button label=\"Save\"\n" + OPENS + SETTLE + "snap saved\n");
-    var saved = c.tree("saved");
+    var saved = c.view(app, "press role=button label=\"Save\"\n" + OPENS + SETTLE);
     assertFalse(saved.contains("role=dialog"), saved);
     assertTrue(saved.contains("Saved"), saved);
     // Not on the tree's link, the first, but on one opened for it.
@@ -183,16 +178,16 @@ class RoutineTabTest {
       c.servers.routine(PG, ADD, changed);
       c.servers.routine(PG, theirs, "CREATE FUNCTION public.theirs() …");
     });
-    c.run(
+    var savedTree = c.view(
         app,
         "press role=treeitem label=\"add(integer, integer)\"\nkey Enter\n" + SETTLE
             + "press role=button label=\"Edit\"\n" + OPENS + edit(changed)
             + "press role=button label=\"Save…\"\n" + OPENS + "press role=button label=\"Save\"\n"
-            + OPENS + SETTLE + "snap saved\n");
+            + OPENS + SETTLE);
     var tab = app.state().routines(null).getFirst();
     assertEquals(ADD, tab.routine);
     assertEquals("add(integer, integer)", app.state().title(tab));
-    var saved = c.tree("saved");
+    var saved = savedTree;
     assertTrue(saved.contains("a + b + 1"), saved);
     assertFalse(saved.contains("public.theirs"), saved);
   }
@@ -233,8 +228,7 @@ class RoutineTabTest {
   @Test
   void whereTheServerCannotReplaceARoutineSaveTriesTheTextBeforeItDropsIt() throws Exception {
     var app = mySave();
-    c.run(app, "snap preview\n");
-    var preview = c.tree("preview");
+    var preview = app.tree().dump();
     assertTrue(preview.contains("role=dialog label=\"Save routine\""), preview);
     // The tree cuts the statements short; the preview shows them all.
     var tab = app.state().routines(null).getFirst();
@@ -244,7 +238,7 @@ class RoutineTabTest {
     assertTrue(shown.get(1).contains("hooridb_check_"), shown.toString());
     assertEquals("DROP FUNCTION IF EXISTS legacy.`add`", shown.get(3));
     assertTrue(ConsoleRig.near(preview, "#preview-grants").contains("Privileges"), preview);
-    c.run(app, "press role=button label=\"Save\"\n" + OPENS + SETTLE + "snap saved\n");
+    var savedTree = c.view(app, "press role=button label=\"Save\"\n" + OPENS + SETTLE);
     var defined = c.servers.calls.stream()
         .filter(k -> k.startsWith("define "))
         .map(k -> k.substring(("define " + MYSQL + " ").length()))
@@ -259,22 +253,21 @@ class RoutineTabTest {
         defined.toString());
     assertEquals("DROP FUNCTION IF EXISTS legacy.`add`", defined.get(3));
     assertEquals(MY_CHANGED, defined.get(4));
-    assertTrue(c.tree("saved").contains("Saved"), c.tree("saved"));
+    assertTrue(savedTree.contains("Saved"), savedTree);
   }
 
   @Test
   void saveNeedsAnEditAndControlSAsksAsItsButtonDoes() throws Exception {
     var app = shop();
-    c.run(
+    var unedited = c.view(
         app,
         "press role=treeitem label=\"add(integer, integer)\"\nkey Enter\n" + SETTLE
             + "press role=button label=\"Edit\"\n" + OPENS
-            + "press #source\nkey S control\n" + OPENS + "snap unedited\n");
-    var unedited = c.tree("unedited");
+            + "press #source\nkey S control\n" + OPENS);
     assertTrue(line(unedited, "label=\"Save…\"").contains("disabled"), unedited);
     assertFalse(unedited.contains("role=dialog"), unedited);
-    c.run(app, "press #source\ntype \" \"\nkey S control\n" + OPENS + "snap edited\n");
-    assertTrue(c.tree("edited").contains("role=dialog label=\"Save routine\""), c.tree("edited"));
+    var editedTree = c.view(app, "press #source\ntype \" \"\nkey S control\n" + OPENS);
+    assertTrue(editedTree.contains("role=dialog label=\"Save routine\""), editedTree);
   }
 
   @Test
@@ -288,8 +281,7 @@ class RoutineTabTest {
         .definitionFails(MYSQL, MY_SOURCE, refused)
         .definitionFails(MYSQL, withoutDefiner, refused);
     var app = mySave();
-    c.run(app, "press role=button label=\"Save\"\n" + OPENS + SETTLE + "snap lost\n");
-    var lost = c.tree("lost");
+    var lost = c.view(app, "press role=button label=\"Save\"\n" + OPENS + SETTLE);
     // The tree cuts the callout's text short.
     var tab = app.state().routines(null).getFirst();
     var said = tab.problem.text();
@@ -301,13 +293,12 @@ class RoutineTabTest {
     assertTrue(c.servers.calls.contains("define " + MYSQL + " " + withoutDefiner));
     assertEquals(null, tab.routine);
     assertTrue(lost.contains("1 routine has unsaved edits"), lost);
-    c.run(app, "press role=button label=\"Revert\"\n" + OPENS + "snap reverted\n");
+    var revertedTree = c.view(app, "press role=button label=\"Revert\"\n" + OPENS);
     assertEquals(MY_SOURCE, tab.text);
-    var reverted = c.tree("reverted");
+    var reverted = revertedTree;
     assertFalse(line(reverted, "label=\"Save…\"").contains("disabled"), reverted);
     // Its source is at stake: closing the tab asks.
-    c.run(app, "press #source\nkey W control\n" + OPENS + "snap close\n");
-    var close = c.tree("close");
+    var close = c.view(app, "press #source\nkey W control\n" + OPENS);
     assertTrue(close.contains("role=dialog label=\"Discard the edits?\""), close);
     assertTrue(close.contains("no longer on the server"), close);
   }
@@ -360,8 +351,7 @@ class RoutineTabTest {
     } finally {
       gate.countDown();
     }
-    c.run(app, SETTLE + "snap cancelled\n");
-    var cancelled = c.tree("cancelled");
+    var cancelled = c.view(app, SETTLE);
     assertTrue(cancelled.contains("nothing of it changed"), cancelled);
     assertFalse(
         c.servers.calls.contains("define " + MYSQL + " DROP FUNCTION IF EXISTS legacy.`add`"),
@@ -373,13 +363,12 @@ class RoutineTabTest {
   void whereTheServerDropsFirstATextOfAnotherRoutineIsNotSaved() throws Exception {
     c.servers.routine(MYSQL, MY_ADD, MY_SOURCE);
     var app = routines(LEGACY.withName("legacy-prod"), "legacy");
-    c.run(
+    var refused = c.view(
         app,
         "press role=treeitem label=\"add(int, int)\"\nkey Enter\n" + SETTLE
             + "press role=button label=\"Edit\"\n" + OPENS
             + edit(MY_SOURCE.replace("`add`", "`plus`"))
-            + "press role=button label=\"Save…\"\n" + OPENS + "snap refused\n");
-    var refused = c.tree("refused");
+            + "press role=button label=\"Save…\"\n" + OPENS);
     assertFalse(refused.contains("role=dialog"), refused);
     assertTrue(refused.contains("creates the function plus, not add(int, int)"), refused);
     assertTrue(c.servers.calls.stream().noneMatch(k -> k.startsWith("define ")));
@@ -388,18 +377,16 @@ class RoutineTabTest {
   @Test
   void anEditedTabAsksBeforeItClosesButNotBeforeItsConnectionDisconnects() throws Exception {
     var app = shop();
-    c.run(
+    var asked = c.view(
         app,
         "press role=treeitem label=\"add(integer, integer)\"\nkey Enter\n" + SETTLE
             + "press role=button label=\"Edit\"\n" + OPENS + "press #source\ntype \" \"\n"
-            + "frame\nkey W control\n" + OPENS + "snap asked\n");
-    var asked = c.tree("asked");
+            + "frame\nkey W control\n" + OPENS);
     assertTrue(asked.contains("role=dialog label=\"Discard the edits?\""), asked);
-    c.run(app, "press role=button label=\"Keep editing\"\n" + OPENS + "snap kept\n");
+    var keptTree = c.view(app, "press role=button label=\"Keep editing\"\n" + OPENS);
     assertEquals(1, app.state().routines(null).size());
-    assertTrue(c.tree("kept").contains("1 routine has unsaved edits"), c.tree("kept"));
-    c.run(app, menu("shop-prod", "Disconnect") + SETTLE + "snap disconnected\n");
-    var disconnected = c.tree("disconnected");
+    assertTrue(keptTree.contains("1 routine has unsaved edits"), keptTree);
+    var disconnected = c.view(app, menu("shop-prod", "Disconnect") + SETTLE);
     assertFalse(disconnected.contains("Discard the edits?"), disconnected);
     assertEquals(1, app.state().routines(null).size());
     c.run(
@@ -411,11 +398,10 @@ class RoutineTabTest {
   @Test
   void runAsksAValueOfEachArgumentWhoseTypeHasNoEmptyOne() throws Exception {
     var app = shop();
-    c.run(
+    var empty = c.view(
         app,
         menu("add(integer, integer)", "Run…") + SETTLE
-            + "press role=button label=\"Run\"\nframe\nsnap empty\n");
-    var empty = c.tree("empty");
+            + "press role=button label=\"Run\"\nframe\n");
     assertTrue(empty.contains("role=dialog label=\"Run add(integer, integer)\""), empty);
     assertTrue(empty.contains("Enter a value of integer, or check NULL."), empty);
     assertTrue(app.state().consoles(null).isEmpty());
@@ -451,10 +437,8 @@ class RoutineTabTest {
       var menu = c.tree("menu");
       assertFalse(menu.contains("role=menuitem label=\"Run…\""), label + "\n" + menu);
     }
-    c.run(
-        app,
-        "press role=treeitem label=\"total(integer)\"\nkey Enter\n" + SETTLE + "snap aggregate\n");
-    var aggregate = c.tree("aggregate");
+    var aggregate =
+        c.view(app, "press role=treeitem label=\"total(integer)\"\nkey Enter\n" + SETTLE);
     assertTrue(aggregate.contains("does not write the source of an aggregate"), aggregate);
     assertFalse(aggregate.contains("Source not read"), aggregate);
     assertTrue(c.servers.calls.stream()
@@ -469,12 +453,10 @@ class RoutineTabTest {
   @Test
   void dropAsksFirstAndTheTreeLosesTheRoutine() throws Exception {
     var app = shop();
-    c.run(app, menu("add(integer, integer)", "Drop…") + SETTLE + "snap asked\n");
-    var asked = c.tree("asked");
+    var asked = c.view(app, menu("add(integer, integer)", "Drop…") + SETTLE);
     assertTrue(asked.contains("role=dialog label=\"Drop routine\""), asked);
     assertTrue(asked.contains("DROP FUNCTION public.add(a integer, b integer)"), asked);
-    c.run(app, "press role=button label=\"Drop\"\n" + OPENS + SETTLE + "snap dropped\n");
-    var dropped = c.tree("dropped");
+    var dropped = c.view(app, "press role=button label=\"Drop\"\n" + OPENS + SETTLE);
     assertFalse(dropped.contains("role=dialog"), dropped);
     assertTrue(
         c.servers.calls.contains(
@@ -490,14 +472,12 @@ class RoutineTabTest {
     var call = "SELECT * FROM public.add(CAST(? AS integer), CAST(? AS integer))";
     c.servers.statement(call, List.of(FakeServers.made(1, "add: integer")));
     var app = shop();
-    c.run(app, menu("add(integer, integer)", "Run…") + SETTLE + "snap form\n");
-    var form = c.tree("form");
+    var form = c.view(app, menu("add(integer, integer)", "Run…") + SETTLE);
     assertTrue(form.contains("role=dialog label=\"Run add(integer, integer)\""), form);
-    c.run(
+    var ran = c.view(
         app,
         "press label=\"a (integer)\"\ntype \"2\"\npress label=\"NULL b\"\nframe\n"
-            + "press role=button label=\"Run\"\n" + OPENS + SETTLE + "snap ran\n");
-    var ran = c.tree("ran");
+            + "press role=button label=\"Run\"\n" + OPENS + SETTLE);
     assertTrue(c.servers.calls.contains("bind " + PG + " 2, NULL"), c.servers.calls.toString());
     assertTrue(c.servers.calls.contains("run " + PG + " " + call), c.servers.calls.toString());
     var console = app.state().consoles(null).getFirst();
@@ -513,14 +493,12 @@ class RoutineTabTest {
   @Test
   void aReadOnlyConnectionRunsRoutinesButChangesNone() throws Exception {
     var app = routines(SHOP.withReadOnly(true), "shop", "public");
-    c.run(app, "press role=treeitem label=\"Routines\" right\n" + OPENS + "snap menu\n");
-    var menu = c.tree("menu");
+    var menu = c.view(app, "press role=treeitem label=\"Routines\" right\n" + OPENS);
     assertTrue(line(menu, "label=\"New function…\"").contains("disabled"), menu);
-    c.run(
+    var opened = c.view(
         app,
         "key Escape\n" + OPENS + "press role=treeitem label=\"add(integer, integer)\"\nkey Enter\n"
-            + SETTLE + "snap opened\n");
-    var opened = c.tree("opened");
+            + SETTLE);
     assertTrue(line(opened, "label=\"Edit\"").contains("disabled"), opened);
     assertTrue(line(opened, "label=\"Drop…\"").contains("disabled"), opened);
     assertFalse(line(opened, "label=\"Run…\"").contains("disabled"), opened);
@@ -533,19 +511,18 @@ class RoutineTabTest {
         PUBLIC, "new_function", "a integer, b integer", Kind.FUNCTION, "integer", ADD.parameters());
     c.servers.defines(PG, template, () -> c.servers.routine(PG, made, template));
     var app = shop();
-    c.run(app, menu("Routines", "New function…") + SETTLE + "snap new\n");
-    var created = c.tree("new");
+    var created = c.view(app, menu("Routines", "New function…") + SETTLE);
     assertTrue(created.contains("CREATE FUNCTION public.new_function"), created);
-    c.run(
+    var savedTree = c.view(
         app,
         "press role=button label=\"Save…\"\n" + OPENS + "press role=button label=\"Save\"\n" + OPENS
-            + SETTLE + "snap saved\n");
+            + SETTLE);
     assertTrue(
         c.servers.calls.contains("define " + PG + " " + template), c.servers.calls.toString());
     var tab = app.state().routines(null).getFirst();
     assertEquals(made, tab.routine);
     assertEquals("new_function(integer, integer)", app.state().title(tab));
-    assertTrue(rows(c.tree("saved")).contains("        new_function(integer, integer)"));
+    assertTrue(rows(savedTree).contains("        new_function(integer, integer)"));
   }
 
   @Test
@@ -573,8 +550,7 @@ class RoutineTabTest {
     int ordersAt = tab.text.indexOf("orders") + 2;
     tab.editor.select(ordersAt, ordersAt);
     app.invalidate();
-    c.run(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\nsnap routine-doc\n");
-    var doc = c.tree("routine-doc");
+    var doc = c.view(app, "frame\nkey Q control\nframe\nawait\nframe\nadvance 1\nframe\n");
     assertTrue(doc.contains("#documentation"), doc);
     assertTrue(doc.contains("Table public.orders"), doc);
 
@@ -583,8 +559,8 @@ class RoutineTabTest {
     c.run(app, "key Escape\nframe\n");
     tab.editor.select(afterDot, afterDot);
     app.invalidate();
-    c.run(app, "frame\nkey Space control\nframe\nadvance 1\nframe\nsnap routine-comp\n");
-    var offered = ConsoleEditorTest.options(c.tree("routine-comp"));
+    var routineComp = c.view(app, "frame\nkey Space control\nframe\nadvance 1\nframe\n");
+    var offered = ConsoleEditorTest.options(routineComp);
     assertTrue(offered.containsAll(List.of("id", "total")), offered.toString());
   }
 

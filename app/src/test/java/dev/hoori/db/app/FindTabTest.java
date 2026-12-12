@@ -94,8 +94,7 @@ class FindTabTest {
   @Test
   void aSchemasMenuOpensFindWhichFindsObjectsByNameOnASessionOfItsOwn() throws Exception {
     var app = find();
-    c.run(app, search("cust") + "snap found\n");
-    var tree = c.tree("found");
+    var tree = c.view(app, search("cust"));
     assertTrue(tree.contains("label=\"" + TAB + "\""), tree);
     // The table and two columns by name, the view by its definition.
     assertTrue(tree.contains("\"4 objects\""), tree);
@@ -122,11 +121,10 @@ class FindTabTest {
   @Test
   void openingATableOrAColumnSelectsItInTheTree() throws Exception {
     var app = find();
-    c.run(app, search("cust") + "press #cell-0-0 clicks 2\nframe\n" + SETTLE + "snap table\n");
-    assertTrue(line(c.tree("table"), "role=treeitem label=\"customers\"").contains("selected"));
+    var tableTree = c.view(app, search("cust") + "press #cell-0-0 clicks 2\nframe\n" + SETTLE);
+    assertTrue(line(tableTree, "role=treeitem label=\"customers\"").contains("selected"));
     // A column: its table opens, and once its columns are read the column is selected.
-    c.run(app, "press #cell-1-0 clicks 2\nframe\n" + SETTLE + "snap column\n");
-    var tree = c.tree("column");
+    var tree = c.view(app, "press #cell-1-0 clicks 2\nframe\n" + SETTLE);
     assertTrue(line(tree, "role=treeitem label=\"orders\"").contains("expanded"), tree);
     assertTrue(line(tree, "role=treeitem label=\"customer_id\"").contains("selected"), tree);
   }
@@ -141,8 +139,7 @@ class FindTabTest {
         "16.4",
         CatalogRig.PG_OUTLINE.replace(
             "\n    orders\n", "\n    archive\n      *id: integer\n    orders\n"));
-    c.run(app, search("archive") + "press #cell-0-0 clicks 2\nframe\n" + SETTLE + "snap made\n");
-    var tree = c.tree("made");
+    var tree = c.view(app, search("archive") + "press #cell-0-0 clicks 2\nframe\n" + SETTLE);
     assertTrue(line(tree, "role=treeitem label=\"archive\"").contains("selected"), tree);
   }
 
@@ -168,8 +165,7 @@ class FindTabTest {
     var app = c.app(docs);
     c.ready(app, docs);
     c.run(app, START + open(docs.name()) + SETTLE + menu("hoori", "Find…") + SETTLE);
-    c.run(app, search("city") + "press #cell-0-0 clicks 2\nframe\n" + SETTLE + "snap field\n");
-    var tree = c.tree("field");
+    var tree = c.view(app, search("city") + "press #cell-0-0 clicks 2\nframe\n" + SETTLE);
     assertTrue(line(tree, "role=treeitem label=\"customers\"").contains("expanded"), tree);
     assertTrue(line(tree, "role=treeitem label=\"address\"").contains("selected"), tree);
   }
@@ -182,8 +178,7 @@ class FindTabTest {
     c.run(app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE);
     c.run(app, menu("public", "Find…") + SETTLE);
     app.state().openFolder(team.id(), false);
-    c.run(app, search("cust") + "press #cell-0-0 clicks 2\nframe\n" + SETTLE + "snap table\n");
-    var tree = c.tree("table");
+    var tree = c.view(app, search("cust") + "press #cell-0-0 clicks 2\nframe\n" + SETTLE);
     assertTrue(line(tree, "role=treeitem label=\"team\"").contains("expanded"), tree);
     assertTrue(line(tree, "role=treeitem label=\"customers\"").contains("selected"), tree);
   }
@@ -217,12 +212,11 @@ class FindTabTest {
   @Test
   void aDefinitionOpensReadOnlyInAConsoleAtTheMatch() throws Exception {
     var app = find();
-    c.run(app, search("needle") + "snap found\n");
-    var found = results(c.tree("found"));
+    var foundTree = c.view(app, search("needle"));
+    var found = results(foundTree);
     assertTrue(row(found, 0).contains("\"Function\""), found);
     assertTrue(row(found, 0).contains("Definition: …"), row(found, 0));
-    c.run(app, "press #cell-0-0 clicks 2\nframe\n" + SETTLE + "snap console\n");
-    var tree = c.tree("console");
+    var tree = c.view(app, "press #cell-0-0 clicks 2\nframe\n" + SETTLE);
     assertTrue(tree.contains("label=\"shop-prod: shop\""), tree);
     var editor = line(tree, "role=textbox label=\"SQL\"");
     assertTrue(editor.contains("readonly"), editor);
@@ -233,8 +227,8 @@ class FindTabTest {
     assertTrue(line(tree, "role=button label=\"Run all\"").contains("disabled"), tree);
     assertTrue(line(tree, "role=button label=\"Explain\"").contains("disabled"), tree);
     c.run(app, "key Enter control\nframe\nkey Enter control shift\nframe\n" + SETTLE);
-    c.run(app, "snap ran\n");
-    assertTrue(c.tree("ran").contains("A definition to read is not run"), c.tree("ran"));
+    var ranTree = app.tree().dump();
+    assertTrue(ranTree.contains("A definition to read is not run"), ranTree);
     assertFalse(
         c.servers.calls.stream().anyMatch(x -> x.startsWith("run ")), c.servers.calls.toString());
     // Nor is it kept for the next start.
@@ -251,8 +245,8 @@ class FindTabTest {
     // The view's text is found too, where its name does not match.
     c.run(app, "press role=tab label=\"" + TAB + "\"\nframe\nadvance 1\nframe\n");
     c.run(app, "press #find-text\nkey A control\ntype \"sum(\"\nkey Enter\nframe\n" + SETTLE);
-    c.run(app, "snap view\n");
-    var view = results(c.tree("view"));
+    var viewTree = app.tree().dump();
+    var view = results(viewTree);
     assertTrue(row(view, 0).contains("\"order_totals\""), view);
     assertTrue(row(view, 0).contains("\"View\""), view);
   }
@@ -269,14 +263,13 @@ class FindTabTest {
     var app = c.app(docs);
     c.ready(app, docs);
     c.run(app, START + open(docs.name()) + SETTLE + menu("hoori", "Find…") + SETTLE);
-    c.run(app, "press role=radio label=\"Data\"\nframe\n" + SETTLE + search("2") + "snap hits\n");
-    var hits = results(c.tree("hits"));
+    var hitsTree = c.view(app, "press role=radio label=\"Data\"\nframe\n" + SETTLE + search("2"));
+    var hits = results(hitsTree);
     assertTrue(row(hits, 0).contains("\"name\""), hits);
     // Opened, the hit applies the filter that counted it, as text where the sample held text,
     // not one made anew that would find a number 2 too.
     c.run(app, "press text=\"name\" clicks 2\nframe\n" + SETTLE + "frame\n" + SETTLE);
-    c.run(app, "snap rows\n");
-    var rows = c.tree("rows");
+    var rows = app.tree().dump();
     var filter = line(rows, "role=textbox label=\"Filter\"");
     assertTrue(filter.contains("{ name: { $regex: '2' } }"), rows);
     assertFalse(filter.contains("Long("), filter);
@@ -303,18 +296,16 @@ class FindTabTest {
   @Test
   void dataShowsTheTablesAndTheirSizeThenSearchesEachInTurn() throws Exception {
     var app = find();
-    c.run(app, "press role=radio label=\"Data\"\nframe\n" + SETTLE + "snap tables\n");
-    var tables = c.tree("tables");
+    var tables = c.view(app, "press role=radio label=\"Data\"\nframe\n" + SETTLE);
     // The tables are chosen, the view not.
     assertTrue(tables.contains("2 of 3 tables chosen, about 6 rows in 16 kB"), tables);
     // A table's checkbox in the grid chooses it or not.
     assertTrue(
         List.of(line(tables, "label=\"Search customers\"").split(" ")).contains("checked"), tables);
-    c.run(app, "press label=\"Search customers\"\nframe\nsnap one\n");
-    assertTrue(c.tree("one").contains("1 of 3 tables chosen"), c.tree("one"));
+    var oneTree = c.view(app, "press label=\"Search customers\"\nframe\n");
+    assertTrue(oneTree.contains("1 of 3 tables chosen"), oneTree);
     c.run(app, "press label=\"Search customers\"\nframe\n");
-    c.run(app, search("name 2") + "snap hits\n");
-    var hits = c.tree("hits");
+    var hits = c.view(app, search("name 2"));
     assertTrue(hits.contains("\"1 column with hits, 2 of 2 tables searched\""), hits);
     var results = results(hits);
     assertTrue(row(results, 0).contains("\"customers\""), results);
@@ -336,8 +327,7 @@ class FindTabTest {
     var customers = PG + "/shop.public.customers";
     c.servers.values(customers + " WHERE " + where, List.of(List.of(2L, "name 2", "e")));
     c.run(app, "press text=\"name\" clicks 2\nframe\n" + SETTLE + "frame\n" + SETTLE);
-    c.run(app, "snap rows\n");
-    var rows = c.tree("rows");
+    var rows = app.tree().dump();
     assertTrue(rows.contains("role=tab label=\"customers\""), rows);
     assertTrue(
         c.servers.calls.contains("read " + customers + " 0-200 WHERE " + where),
@@ -353,16 +343,15 @@ class FindTabTest {
     c.run(app, "press role=radio label=\"Data\"\nframe\n" + SETTLE);
     var key = "search " + PG + "/shop.public.customers";
     var gate = c.servers.hold(key);
-    c.run(app, "press #find-text\ntype \"42\"\nkey Enter\nframe\nadvance 1\nframe\nsnap running\n");
-    var running = c.tree("running");
+    var running =
+        c.view(app, "press #find-text\ntype \"42\"\nkey Enter\nframe\nadvance 1\nframe\n");
     assertTrue(running.contains("role=progressbar label=\"Searching customers\""), running);
     assertTrue(running.contains("value=\"0%\""), running);
     // Once the search has its call, which a cancel before it would take off the lane unrun.
     CatalogRig.eventually(() -> c.servers.calls.contains(key));
     c.run(app, "press role=button label=\"Cancel\"\nframe\n");
     gate.countDown();
-    c.run(app, SETTLE + "snap cancelled\n");
-    var cancelled = c.tree("cancelled");
+    var cancelled = c.view(app, SETTLE);
     assertTrue(c.servers.interrupted.contains(key), c.servers.interrupted.toString());
     assertFalse(c.servers.calls.contains("search " + PG + "/shop.public.orders"));
     assertTrue(cancelled.contains("0 of 2 tables searched, cancelled"), cancelled);
@@ -376,8 +365,7 @@ class FindTabTest {
     c.servers.fail(
         "search " + PG + "/shop.public.customers",
         QueryException.of(QueryException.Failure.ACCESS_DENIED, "denied: " + PASSWORD));
-    c.run(app, search("name 2") + "snap skipped\n");
-    var skipped = c.tree("skipped");
+    var skipped = c.view(app, search("name 2"));
     assertTrue(skipped.contains("Not searched: " + ConnectionException.WITHHELD), skipped);
     assertFalse(skipped.contains(PASSWORD), skipped);
   }
@@ -393,8 +381,7 @@ class FindTabTest {
     CatalogRig.eventually(() -> c.servers.calls.contains(key));
     c.run(app, "press role=button label=\"Cancel\"\nframe\n");
     gate.countDown();
-    c.run(app, SETTLE + "press role=radio label=\"Data\"\nframe\nadvance 1\nframe\nsnap data\n");
-    var data = c.tree("data");
+    var data = c.view(app, SETTLE + "press role=radio label=\"Data\"\nframe\nadvance 1\nframe\n");
     assertTrue(c.servers.interrupted.contains(key), c.servers.interrupted.toString());
     assertTrue(data.contains("0 of 2 tables searched, cancelled"), data);
   }
@@ -408,10 +395,9 @@ class FindTabTest {
         app,
         "press role=treeitem level=2 label=\"legacy\" right\nframe\nadvance 1\nframe\n"
             + "press role=menuitem label=\"Find…\"\nframe\nadvance 1\nframe\n" + SETTLE);
-    c.run(app, "snap objects\n");
-    assertFalse(line(c.tree("objects"), "label=\"Match case\"").contains("disabled"));
-    c.run(app, "press role=radio label=\"Data\"\nframe\n" + SETTLE + "snap data\n");
-    var data = c.tree("data");
+    var objectsTree = app.tree().dump();
+    assertFalse(line(objectsTree, "label=\"Match case\"").contains("disabled"));
+    var data = c.view(app, "press role=radio label=\"Data\"\nframe\n" + SETTLE);
     assertFalse(line(data, "label=\"Match case\"").contains("disabled"), data);
     assertTrue(
         c.servers.calls.contains("candidates " + MYSQL + "/legacy"), c.servers.calls.toString());
@@ -425,8 +411,7 @@ class FindTabTest {
     c.run(
         app,
         "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"File\"\nframe\nadvance 1\nframe\n");
-    c.run(app, "press role=menuitem label=\"Find…\"\nframe\n" + SETTLE + "snap again\n");
-    var tree = c.tree("again");
+    var tree = c.view(app, "press role=menuitem label=\"Find…\"\nframe\n" + SETTLE);
     assertEquals(1, tree.split("role=tab label=\"" + TAB, -1).length - 1, tree);
   }
 
@@ -462,8 +447,7 @@ class FindTabTest {
     c.run(app, menu("shop-prod", "New console") + SETTLE + INVENTORY_ROW);
     // The console's database, as the tree read it: on PostgreSQL every schema of it.
     assertEquals(new State.FindScope(SHOP.id(), new Database("shop", false)), scope(app));
-    c.run(app, "key F control shift\nframe\n" + SETTLE + "snap find\n");
-    var tree = c.tree("find");
+    var tree = c.view(app, "key F control shift\nframe\n" + SETTLE);
     assertTrue(tree.contains("role=tab label=\"shop-prod: Find in shop\""), tree);
     assertFalse(tree.contains("label=\"Command palette\""), tree);
   }
@@ -512,11 +496,10 @@ class FindTabTest {
   @Test
   void thePalettesTextIsSearchedForInTheScopeAtOnceAndAgainInTheSameTab() throws Exception {
     var app = both();
-    c.run(
+    var typed = c.view(
         app,
         "press role=treeitem label=\"public\"\nframe\n" + PaletteTest.PALETTE
-            + "type \"cust\"\nframe\nsnap typed\n");
-    var typed = c.tree("typed");
+            + "type \"cust\"\nframe\n");
     var options = PaletteTest.options(typed);
     var entry = "Find “cust” in shop.public";
     // After the tables, under a heading of its own.
@@ -524,23 +507,19 @@ class FindTabTest {
     assertTrue(options.indexOf("customers") < options.indexOf(entry), typed);
     assertTrue(typed.contains("role=group label=\"" + FindIn.GROUP + "\""), typed);
     assertTrue(PaletteTest.option(typed, entry).contains("\"shop-prod\""), typed);
-    c.run(
-        app,
-        "press role=option label=\"" + entry + "\"\n" + PaletteTest.SHOWN + SETTLE
-            + "snap found\n");
-    var found = c.tree("found");
+    var found =
+        c.view(app, "press role=option label=\"" + entry + "\"\n" + PaletteTest.SHOWN + SETTLE);
     assertTrue(found.contains("role=tab label=\"" + TAB + "\""), found);
     assertTrue(line(found, "role=textbox label=\"Find\"").contains("\"cust\""), found);
     assertTrue(found.contains("\"4 objects\""), found);
     assertTrue(
         c.servers.calls.contains("objects " + PG + "/shop.public"), c.servers.calls.toString());
     // Again, from the Find tab itself: the same tab searches the new text.
-    c.run(
+    var again = c.view(
         app,
         PaletteTest.PALETTE + "type \"order_t\"\nframe\n"
             + "press role=option label=\"Find “order_t” in shop.public\"\n" + PaletteTest.SHOWN
-            + SETTLE + "snap again\n");
-    var again = c.tree("again");
+            + SETTLE);
     assertEquals(1, again.split("role=tab label=\"" + TAB, -1).length - 1, again);
     assertTrue(line(again, "role=textbox label=\"Find\"").contains("\"order_t\""), again);
     assertFalse(again.contains("\"4 objects\""), again);
@@ -550,21 +529,19 @@ class FindTabTest {
   void thePalettesSearchWaitsWhileItsTabSearches() throws Exception {
     var app = both();
     var gate = c.servers.hold("objects " + PG + "/shop.public");
-    c.run(
+    var busy = c.view(
         app,
         "press role=treeitem label=\"public\"\nframe\n" + PaletteTest.PALETTE
             + "type \"cust\"\nframe\npress role=option label=\"Find “cust” in shop.public\"\n"
-            + PaletteTest.SHOWN + PaletteTest.PALETTE + "type \"order_t\"\nframe\nsnap busy\n");
-    var busy = c.tree("busy");
+            + PaletteTest.SHOWN + PaletteTest.PALETTE + "type \"order_t\"\nframe\n");
     var entry = "Find “order_t” in shop.public";
     assertTrue(line(busy, "role=option label=\"" + entry + "\"").contains("disabled"), busy);
     assertTrue(PaletteTest.option(busy, entry).contains("\"" + FindIn.BUSY + "\""), busy);
     gate.countDown();
-    c.run(
+    var idle = c.view(
         app,
         "key Escape\n" + PaletteTest.SHOWN + SETTLE + PaletteTest.PALETTE
-            + "type \"order_t\"\nframe\nsnap idle\n");
-    var idle = c.tree("idle");
+            + "type \"order_t\"\nframe\n");
     assertFalse(line(idle, "role=option label=\"" + entry + "\"").contains("disabled"), idle);
     assertTrue(PaletteTest.option(idle, entry).contains("\"shop-prod\""), idle);
   }

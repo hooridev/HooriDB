@@ -123,8 +123,7 @@ class SyncTabTest {
   @Test
   void aTablesMenuComparesItWithAnotherByTheKeyBothShare() throws Exception {
     var app = compared(SHOP);
-    c.run(app, "snap paired\n");
-    var paired = c.tree("paired");
+    var paired = app.tree().dump();
     assertTrue(paired.contains("label=\"" + TAB + "\""), paired);
     assertTrue(
         paired.contains("Rows are paired by the primary key (id), and 3 columns of the same name"
@@ -132,8 +131,7 @@ class SyncTabTest {
             + " they are: kept."),
         paired);
 
-    c.run(app, COMPARE + "frame\nframe\nsnap compared\n");
-    var tree = c.tree("compared");
+    var tree = c.view(app, COMPARE + "frame\nframe\n");
     assertTrue(tree.contains("1 row only in the source"), tree);
     assertTrue(tree.contains("1 row only in the target"), tree);
     assertTrue(tree.contains("1 row different"), tree);
@@ -168,11 +166,8 @@ class SyncTabTest {
     c.ready(app, SHOP);
     c.run(app, START + open("store") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE);
     c.run(app, "press role=treeitem label=\"orders\"\nframe\n");
-    c.run(
-        app,
-        PaletteTest.PALETTE + "type \"compare d\"\nframe\nkey Enter\n" + PaletteTest.SHOWN
-            + "snap palette\n");
-    var tree = c.tree("palette");
+    var tree = c.view(
+        app, PaletteTest.PALETTE + "type \"compare d\"\nframe\nkey Enter\n" + PaletteTest.SHOWN);
     assertTrue(tree.contains("label=\"" + TAB + "\""), tree);
     assertTrue(tree.contains("Choose the table to compare orders with."), tree);
   }
@@ -183,16 +178,14 @@ class SyncTabTest {
     c.run(app, COMPARE);
     // Without deleting the row only in the target.
     c.run(app, "press role=checkbox label=\"Delete rows only in the target\"\nframe\n");
-    c.run(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\nsnap preview\n");
-    var preview = c.tree("preview");
+    var preview = c.view(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\n");
     assertTrue(preview.contains("2 changes will be written to orders_copy"), preview);
     assertTrue(preview.contains("UPDATE"), preview);
     assertTrue(preview.contains("INSERT INTO"), preview);
     assertFalse(preview.contains("DELETE FROM"), preview);
 
     c.run(app, "press role=button label=\"Apply\"\nframe\nadvance 1\nframe\n" + SETTLE);
-    c.run(app, "frame\nframe\nsnap applied\n");
-    var tree = c.tree("applied");
+    var tree = c.view(app, "frame\nframe\n");
     assertTrue(tree.contains("Wrote 2 changes to orders_copy."), tree);
     assertTrue(tree.contains("1 row only in the target"), tree);
     assertTrue(tree.contains("4 rows equal"), tree);
@@ -231,8 +224,7 @@ class SyncTabTest {
   @Test
   void aReadOnlyTargetIsComparedButNotChanged() throws Exception {
     var app = compared(SHOP.withReadOnly(true));
-    c.run(app, COMPARE + "snap read-only\n");
-    var tree = c.tree("read-only");
+    var tree = c.view(app, COMPARE);
     assertTrue(tree.contains("1 row different"), tree);
     assertTrue(line(tree, "label=\"Apply…\"").endsWith("disabled"), tree);
     assertTrue(c.servers.linked.stream().noneMatch(l -> l.contains(" writer ")));
@@ -242,8 +234,7 @@ class SyncTabTest {
   @Test
   void tablesWithoutAKeyBothShareCannotBeCompared() throws Exception {
     var app = compared(SHOP);
-    c.run(app, choose("store · shop.public.unkeyed") + SETTLE + "snap unpaired\n");
-    var tree = c.tree("unpaired");
+    var tree = c.view(app, choose("store · shop.public.unkeyed") + SETTLE);
     assertTrue(tree.contains("These tables cannot be compared"), tree);
     assertFalse(line(tree, "label=\"Compare\"").endsWith("disabled"), tree);
 
@@ -251,8 +242,7 @@ class SyncTabTest {
     assertNotEquals(OUTLINE, keyedOutline);
     c.servers.serve(HOST, Provider.POSTGRESQL, "16.4", keyedOutline);
     c.servers.values(HOST + "/shop.public.unkeyed", List.of(Arrays.asList(1L, "new")));
-    c.run(app, COMPARE + "frame\nframe\nsnap keyed\n");
-    var keyed = c.tree("keyed");
+    var keyed = c.view(app, COMPARE + "frame\nframe\n");
     assertFalse(keyed.contains("These tables cannot be compared"), keyed);
     assertTrue(keyed.contains("3 rows only in the source"), keyed);
     assertTrue(keyed.contains("1 row equal"), keyed);
@@ -279,8 +269,7 @@ class SyncTabTest {
     var s = app.state();
     var tab = s.syncs(null).getFirst();
     app.post(() -> tab.choose(s, new SyncTab.Target(mirror.id(), tab.table)));
-    c.run(app, "await\nframe\n" + SETTLE + COMPARE + "frame\nframe\nsnap mirrored\n");
-    var mirrored = c.tree("mirrored");
+    var mirrored = c.view(app, "await\nframe\n" + SETTLE + COMPARE + "frame\nframe\n");
     assertTrue(mirrored.contains("Rows are paired by the primary key (id)"), mirrored);
     assertTrue(mirrored.contains("2 rows only in the source"), mirrored);
     assertTrue(mirrored.contains("1 row different"), mirrored);
@@ -288,26 +277,23 @@ class SyncTabTest {
 
     c.run(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\n");
     app.post(() -> s.put(s.profile(mirror.id()).withUser("mirror_app")));
-    c.run(app, "await\nframe\n" + SETTLE + "snap anew\n");
-    var anew = c.tree("anew");
+    var anew = c.view(app, "await\nframe\n" + SETTLE);
     assertTrue(anew.contains("1 row equal"), anew);
     assertTrue(anew.contains("will be written to orders"), anew);
 
     app.post(() -> s.put(s.profile(mirror.id()).withHost("elsewhere.example.com")));
-    c.run(app, "await\nframe\n" + SETTLE + "snap moved\n");
-    var moved = c.tree("moved");
+    var moved = c.view(app, "await\nframe\n" + SETTLE);
     assertFalse(moved.contains("1 row equal"), moved);
     assertFalse(moved.contains("will be written to"), moved);
     assertTrue(moved.contains("Choose a target"), moved);
-    c.run(app, choose("store · shop.public.orders_copy") + SETTLE + COMPARE + "snap again\n");
-    var again = c.tree("again");
+    var again = c.view(app, choose("store · shop.public.orders_copy") + SETTLE + COMPARE);
     assertTrue(again.contains("1 row only in the target"), again);
     assertFalse(again.contains("will be written to"), again);
 
     app.post(() -> s.put(s.profile(SHOP.id()).withHost("elsewhere.example.com")));
-    c.run(app, "await\nframe\n" + SETTLE + "snap closed\n");
+    var closedTree = c.view(app, "await\nframe\n" + SETTLE);
     assertEquals(List.of(), s.syncs(null));
-    assertFalse(c.tree("closed").contains("label=\"" + TAB + "\""), c.tree("closed"));
+    assertFalse(closedTree.contains("label=\"" + TAB + "\""), closedTree);
   }
 
   @Test
@@ -362,16 +348,14 @@ class SyncTabTest {
     c.run(app, APPLY);
     CatalogRig.eventually(() -> c.servers.calls.contains("commit " + COPY));
     // Pressed in a frame built before the commit began, or after, where it is disabled.
-    c.run(app, "frame\npress role=button label=\"Cancel\"\nframe\nsnap pressed\n");
-    var pressed = c.tree("pressed");
+    var pressed = c.view(app, "frame\npress role=button label=\"Cancel\"\nframe\n");
     assertFalse(pressed.contains("was cancelled"), pressed);
     assertTrue(
         pressed.contains("The changes are being committed")
             || line(pressed, "label=\"Cancel\"").endsWith("disabled"),
         pressed);
     gate.countDown();
-    c.run(app, SETTLE + "frame\nframe\nsnap committed\n");
-    var tree = c.tree("committed");
+    var tree = c.view(app, SETTLE + "frame\nframe\n");
     assertTrue(tree.contains("Wrote 3 changes to orders_copy."), tree);
     assertTrue(tree.contains("4 rows equal"), tree);
     assertApplied();
@@ -389,8 +373,7 @@ class SyncTabTest {
     var scans = c.servers.calls.stream().filter(l -> l.startsWith("scan ")).count();
     c.run(app, "frame\n" + menu("store", "Disconnect"));
     gate.countDown();
-    c.run(app, SETTLE + "frame\nframe\nsnap ended\n");
-    var tree = c.tree("ended");
+    var tree = c.view(app, SETTLE + "frame\nframe\n");
     assertTrue(tree.contains("Wrote 3 changes to orders_copy."), tree);
     assertFalse(tree.contains("A connection of the comparison ended."), tree);
     assertEquals(
@@ -436,8 +419,7 @@ class SyncTabTest {
         row(5L, "gone", "50.000", "w"));
     c.servers.values(COPY, changed);
     gate.countDown();
-    c.run(app, SETTLE + "snap missed\n");
-    var tree = c.tree("missed");
+    var tree = c.view(app, SETTLE);
     assertTrue(tree.contains("Nothing was written"), tree);
     assertTrue(tree.contains("changed while the changes were written"), tree);
     assertEquals(changed, c.servers.rowsOf(COPY));
@@ -449,8 +431,7 @@ class SyncTabTest {
     var app = compared(SHOP);
     c.run(app, COMPARE);
     c.servers.refuses(COPY);
-    c.run(app, APPLY + SETTLE + "snap refused\n");
-    var tree = c.tree("refused");
+    var tree = c.view(app, APPLY + SETTLE);
     assertTrue(tree.contains("cannot take the changes all or nothing"), tree);
     assertEquals(4, c.servers.rowsOf(COPY).size());
   }
@@ -460,8 +441,7 @@ class SyncTabTest {
     var app = compared(SHOP);
     c.run(app, COMPARE);
     c.servers.fail("batch " + COPY, FakeServers.queryFailure(QueryException.Failure.OTHER));
-    c.run(app, APPLY + SETTLE + "snap failed\n");
-    var tree = c.tree("failed");
+    var tree = c.view(app, APPLY + SETTLE);
     assertTrue(tree.contains("It failed"), tree);
     assertTrue(tree.contains("the server's words for OTHER"), tree);
     assertEquals(4, c.servers.rowsOf(COPY).size());
@@ -498,8 +478,7 @@ class SyncTabTest {
         "scan " + ORDERS,
         QueryException.of(
             QueryException.Failure.OTHER, "role shop_app with " + FakeSecrets.PASSWORD));
-    c.run(app, COMPARE + "snap withheld\n");
-    var tree = c.tree("withheld");
+    var tree = c.view(app, COMPARE);
     assertTrue(tree.contains(ConnectionException.WITHHELD), tree);
     assertFalse(tree.contains(FakeSecrets.PASSWORD), tree);
   }
@@ -514,12 +493,10 @@ class SyncTabTest {
     c.servers.values(ORDERS, many);
     c.servers.values(COPY, List.of());
     var app = compared(SHOP);
-    c.run(app, COMPARE + "snap many\n");
-    var tree = c.tree("many");
+    var tree = c.view(app, COMPARE);
     assertTrue(tree.contains("1,200 rows only in the source"), tree);
     assertTrue(tree.contains("showing the first 1,000 differences of 1,200"), tree);
-    c.run(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\nsnap preview\n");
-    var preview = c.tree("preview");
+    var preview = c.view(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\n");
     assertTrue(preview.contains("1,200 changes will be written to orders_copy"), preview);
     assertTrue(preview.contains("Those of the first 1,000 differences are shown."), preview);
     c.run(app, "press role=button label=\"Apply\"\nframe\nadvance 1\nframe\n" + SETTLE);
@@ -540,8 +517,7 @@ class SyncTabTest {
     c.servers.failsAtGiveUp(
         "scan " + ORDERS, FakeServers.serverError(Failure.Kind.OTHER, "could not end the read"));
     var app = compared(SHOP);
-    c.run(app, COMPARE + "snap repeated\n");
-    var tree = c.tree("repeated");
+    var tree = c.view(app, COMPARE);
     assertTrue(tree.contains("The rows cannot be paired"), tree);
     assertTrue(tree.contains("The key (id) is not unique in the source"), tree);
     // Told from the lane as the read is given up, behind the failure.
@@ -566,9 +542,9 @@ class SyncTabTest {
     c.run(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\n");
     c.run(app, "press role=button label=\"Apply\"\nframe\nadvance 1\nframe\n");
     CatalogRig.eventually(() -> c.servers.calls.contains("batch " + COPY));
-    c.run(app, "frame\npress role=button label=\"Cancel\"\nframe\n" + SETTLE + "snap cancelled\n");
+    var cancelledTree = c.view(app, "frame\npress role=button label=\"Cancel\"\nframe\n" + SETTLE);
     gate.countDown();
-    var tree = c.tree("cancelled");
+    var tree = cancelledTree;
     assertTrue(tree.contains("Writing the changes was cancelled."), tree);
     assertEquals(4, c.servers.rowsOf(COPY).size());
     assertTrue(c.servers.calls.stream().noneMatch(l -> l.startsWith("commit ")));
@@ -637,8 +613,7 @@ class SyncTabTest {
   @Test
   void aConditionOfMoreThanOneStatementIsNotSent() throws Exception {
     var app = compared(SHOP);
-    c.run(app, where("id = 1; DELETE FROM orders") + COMPARE + "snap refused\n");
-    var tree = c.tree("refused");
+    var tree = c.view(app, where("id = 1; DELETE FROM orders") + COMPARE);
     assertTrue(tree.contains("The condition was not sent"), tree);
     assertTrue(
         c.servers.calls.stream().noneMatch(l -> l.startsWith("scan ")), c.servers.calls.toString());
@@ -649,8 +624,7 @@ class SyncTabTest {
   void aColumnTheTargetGeneratesIsLeftOut() throws Exception {
     c.servers.generated(COPY, java.util.Set.of("status"), java.util.Set.of());
     var app = compared(SHOP);
-    c.run(app, COMPARE + "frame\nframe\nsnap generated\n");
-    var tree = c.tree("generated");
+    var tree = c.view(app, COMPARE + "frame\nframe\n");
     // The tree keeps the start of a long text, the note's whole is the tab's.
     var tab = app.state().syncs(null).getFirst();
     var paired = assertInstanceOf(Pairing.Paired.class, tab.found).pairing();
@@ -659,8 +633,7 @@ class SyncTabTest {
     // Row 3 differs only in its status, which is not compared.
     assertTrue(tree.contains("0 rows different"), tree);
     assertTrue(tree.contains("3 rows equal"), tree);
-    c.run(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\nsnap preview\n");
-    var preview = c.tree("preview");
+    var preview = c.view(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\n");
     assertTrue(preview.contains("INSERT INTO"), preview);
     assertFalse(preview.contains("\\\"status\\\""), preview);
   }
@@ -676,45 +649,35 @@ class SyncTabTest {
     c.servers.values(ORDERS, many);
     c.servers.values(COPY, List.of());
     var app = compared(SHOP);
-    c.run(app, COMPARE + "snap first\n");
-    var first = c.tree("first");
+    var first = c.view(app, COMPARE);
     assertTrue(first.contains("showing the first 1,000 differences of 2,500"), first);
     assertTrue(line(first, "label=\"Previous page\"").endsWith("disabled"), first);
     long scans =
         c.servers.calls.stream().filter(l -> l.equals("scan " + ORDERS)).count();
 
-    c.run(
-        app,
-        "press role=button label=\"Next page\"\nframe\n" + SETTLE + "frame\nframe\nsnap second\n");
-    var second = c.tree("second");
+    var second =
+        c.view(app, "press role=button label=\"Next page\"\nframe\n" + SETTLE + "frame\nframe\n");
     assertTrue(second.contains("showing differences 1,001 to 2,000 of 2,500"), second);
     assertEquals(
         scans + 1,
         c.servers.calls.stream().filter(l -> l.equals("scan " + ORDERS)).count());
     assertFalse(
         line(second, "role=checkbox label=\"Apply id 1001\"").contains("checked=false"), second);
-    c.run(app, "press role=checkbox label=\"Apply id 1001\"\nframe\nsnap unchecked\n");
+    var uncheckedTree = c.view(app, "press role=checkbox label=\"Apply id 1001\"\nframe\n");
     assertTrue(
-        line(c.tree("unchecked"), "role=checkbox label=\"Apply id 1001\"")
-            .contains("checked=false"),
-        c.tree("unchecked"));
+        line(uncheckedTree, "role=checkbox label=\"Apply id 1001\"").contains("checked=false"),
+        uncheckedTree);
 
-    c.run(
-        app,
-        "press role=button label=\"Next page\"\nframe\n" + SETTLE + "frame\nframe\nsnap third\n");
-    var third = c.tree("third");
+    var third =
+        c.view(app, "press role=button label=\"Next page\"\nframe\n" + SETTLE + "frame\nframe\n");
     assertTrue(third.contains("showing differences 2,001 to 2,500 of 2,500"), third);
     assertTrue(line(third, "label=\"Next page\"").endsWith("disabled"), third);
-    c.run(
-        app,
-        "press role=button label=\"Previous page\"\nframe\n" + SETTLE
-            + "frame\nframe\nsnap back\n");
-    var back = c.tree("back");
+    var back = c.view(
+        app, "press role=button label=\"Previous page\"\nframe\n" + SETTLE + "frame\nframe\n");
     assertTrue(back.contains("showing differences 1,001 to 2,000 of 2,500"), back);
     assertTrue(line(back, "role=checkbox label=\"Apply id 1001\"").contains("checked=false"), back);
 
-    c.run(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\nsnap preview\n");
-    var preview = c.tree("preview");
+    var preview = c.view(app, "press role=button label=\"Apply…\"\nframe\nadvance 1\nframe\n");
     assertTrue(preview.contains("2,499 changes will be written to orders_copy"), preview);
     assertTrue(preview.contains("Those of the differences shown are shown."), preview);
     c.run(app, "press role=button label=\"Apply\"\nframe\nadvance 1\nframe\n" + SETTLE);
@@ -727,8 +690,7 @@ class SyncTabTest {
   @Test
   void noneAndOneRowChosenWritesThatRowAlone() throws Exception {
     var app = compared(SHOP);
-    c.run(app, COMPARE + "press role=button label=\"Choose none\"\nframe\nsnap none\n");
-    var none = c.tree("none");
+    var none = c.view(app, COMPARE + "press role=button label=\"Choose none\"\nframe\n");
     assertTrue(line(none, "label=\"Apply…\"").endsWith("disabled"), none);
     assertTrue(line(none, "role=checkbox label=\"Apply id 5\"").contains("checked=false"), none);
     c.run(app, "press role=checkbox label=\"Apply id 5\"\nframe\n" + APPLY + SETTLE);
@@ -753,8 +715,7 @@ class SyncTabTest {
             connection,
             Provider.POSTGRESQL,
             new java.sql.SQLException("duplicate key value violates unique constraint", "23505")));
-    c.run(app, APPLY + SETTLE + "snap broken\n");
-    var tree = c.tree("broken");
+    var tree = c.view(app, APPLY + SETTLE);
     assertTrue(tree.contains("A change broke a key or constraint of orders_copy"), tree);
     assertTrue(
         app.state().syncs(null).getFirst().problem.text().contains("swap a unique value"), tree);
