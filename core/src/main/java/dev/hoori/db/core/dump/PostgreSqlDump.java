@@ -254,7 +254,7 @@ public final class PostgreSqlDump extends DumpDialect {
         "INSERT INTO " + name + " DEFAULT VALUES",
         true,
         true,
-        metadata -> List.of(),
+        _ -> List.of(),
         around);
   }
 

@@ -300,7 +300,7 @@ final class DataExportDialog {
           }
           return null;
         },
-        done -> {
+        _ -> {
           if (run == runs) {
             running = null;
           }

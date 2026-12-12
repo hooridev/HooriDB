@@ -4135,7 +4135,7 @@ final class FakeServers implements Servers {
             long n = 0;
             for (var item : choice.items()) {
               progress.at(item, 0);
-              if (choice.content().data() && item.kind() == Item.Kind.TABLE) {
+              if (choice.content().includesData() && item.kind() == Item.Kind.TABLE) {
                 var at = path(new Table(item.container(), item.name(), Table.Kind.TABLE));
                 var count = counts.getOrDefault(at, 3L);
                 progress.at(item, count);

@@ -27,9 +27,6 @@ S1845 core/src/main/java/dev/hoori/db/core/dialect/MariaDb.java#MariaDb.Connect 
 S1845 core/src/main/java/dev/hoori/db/core/dialect/MySql.java#MySql.Connect tls/TLS
 S1845 core/src/main/java/dev/hoori/db/core/dialect/PostgreSql.java#PostgreSql.Connect tls/TLS
 S1845 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore uncached/UNCACHED
-S1845 core/src/main/java/dev/hoori/db/core/dump/Dump.java#Dump.Content data/DATA
-S1845 core/src/main/java/dev/hoori/db/core/dump/Dump.java#Dump.Content structure/STRUCTURE
-S1845 core/src/main/java/dev/hoori/db/core/execution/FileRun.java#FileRun told/TOLD
 S1845 core/src/main/java/dev/hoori/db/core/mcp/McpServer.java#McpServer credential/CREDENTIAL
 S1845 core/src/main/java/dev/hoori/db/core/nullability/MySqlFamilyNullability.java#MySqlFamilyNullability mariadb/mariaDb
 S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads locks/LOCKS
@@ -60,10 +57,6 @@ S7467 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore.l
 S7467 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore.Progress.NONE
 S7467 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore.Progress.NONE
 S7467 core/src/main/java/dev/hoori/db/core/driver/DriverStore.java#DriverStore.transfer
-S7467 core/src/main/java/dev/hoori/db/core/dump/MySqlFamilyDump.java#MySqlFamilyDump.data
-S7467 core/src/main/java/dev/hoori/db/core/dump/Order.java#Order.Sorting.Sorting
-S7467 core/src/main/java/dev/hoori/db/core/dump/Order.java#Order.Sorting.Sorting
-S7467 core/src/main/java/dev/hoori/db/core/dump/PostgreSqlDump.java#PostgreSqlDump.defaults
 S7467 core/src/main/java/dev/hoori/db/core/execution/Status.java#Status.of
 S7467 core/src/main/java/dev/hoori/db/core/find/DocumentFinder.java#DocumentFinder.held
 S7467 core/src/main/java/dev/hoori/db/core/find/Finder.java#Finder.candidates

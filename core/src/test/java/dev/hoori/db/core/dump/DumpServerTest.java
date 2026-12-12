@@ -614,7 +614,7 @@ class DumpServerTest {
       // Of each kind, but triggers where the data alone go without them.
       var some = new ArrayList<>(
           List.of(Item.Kind.TABLE, Item.Kind.VIEW, Item.Kind.FUNCTION, Item.Kind.PROCEDURE));
-      if (content.structure()) {
+      if (content.includesStructure()) {
         some.add(Item.Kind.TRIGGER);
       }
       assertTrue(kinds.containsAll(some), listed.toString());

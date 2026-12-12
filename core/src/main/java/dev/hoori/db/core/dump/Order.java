@@ -105,10 +105,10 @@ final class Order {
         needs.add(given(i, definition.needs(), index, Set.of()));
         refers.add(given(i, definition.refers(), index, needs.get(i)));
         for (var at : needs.get(i)) {
-          waiting.computeIfAbsent(at, k -> new ArrayList<>()).add(i);
+          waiting.computeIfAbsent(at, _ -> new ArrayList<>()).add(i);
         }
         for (var at : refers.get(i)) {
-          waiting.computeIfAbsent(at, k -> new ArrayList<>()).add(i);
+          waiting.computeIfAbsent(at, _ -> new ArrayList<>()).add(i);
         }
       }
     }

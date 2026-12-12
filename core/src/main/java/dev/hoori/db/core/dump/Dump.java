@@ -89,12 +89,12 @@ public final class Dump {
     DATA;
 
     /** Whether what creates the objects goes. */
-    public boolean structure() {
+    public boolean includesStructure() {
       return this != DATA;
     }
 
     /** Whether the rows go. */
-    public boolean data() {
+    public boolean includesData() {
       return this != STRUCTURE;
     }
   }
@@ -191,7 +191,7 @@ public final class Dump {
 
     // What is defined: of data alone, what has rows, a value or a refresh.
     List<Item> defined() {
-      return content.structure()
+      return content.includesStructure()
           ? items
           : items.stream()
               .filter(i -> switch (i.kind()) {
@@ -387,7 +387,7 @@ public final class Dump {
       dialect.lock(
           sql, defined.stream().filter(i -> i.kind() == Item.Kind.TABLE).toList());
       var sorted = Order.sorted(provider.dialect().definitions().define(sql, defined, Mode.EXPORT));
-      var tables = content.data() ? tables(sorted) : List.<TableData>of();
+      var tables = content.includesData() ? tables(sorted) : List.<TableData>of();
       heading(tables);
       statements(dialect.header(options));
       if (options.create()) {
@@ -397,15 +397,16 @@ public final class Dump {
       var created =
           sorted.stream().filter(d -> d.item().kind() != Item.Kind.TRIGGER).toList();
       // Keys that no order of the rows suits wait for them, whenever the rows go.
-      var late =
-          content.data() && !options.keysAfterData() ? Order.circular(created) : Set.<Item>of();
-      if (content.structure()) {
+      var late = content.includesData() && !options.keysAfterData()
+          ? Order.circular(created)
+          : Set.<Item>of();
+      if (content.includesStructure()) {
         structure(sorted, created, late);
       }
-      if (content.data()) {
+      if (content.includesData()) {
         data(sorted, tables);
       }
-      if (content.structure()) {
+      if (content.includesStructure()) {
         afterData(sorted, created, late);
       }
       out.write('\n');
@@ -471,7 +472,7 @@ public final class Dump {
       } else {
         foreignKeys(created.stream().filter(d -> late.contains(d.item())).toList());
       }
-      if (choice.content().data()) {
+      if (choice.content().includesData()) {
         refreshes(created);
       }
       for (var definition : created) {
@@ -527,7 +528,7 @@ public final class Dump {
     // How each table's rows go, which may refuse the data alone, before anything is written;
     // those of engines without transactions first, which refer to no other.
     private List<TableData> tables(List<Definition> sorted) throws QueryException {
-      var alone = !choice.content().structure();
+      var alone = !choice.content().includesStructure();
       var tables = new ArrayList<TableData>();
       for (var definition : sorted) {
         var item = definition.item();
@@ -545,7 +546,7 @@ public final class Dump {
     // so that the tables take them as they are, and the refresh of materialized views.
     private void data(List<Definition> sorted, List<TableData> tables)
         throws QueryException, IOException {
-      var alone = !choice.content().structure();
+      var alone = !choice.content().includesStructure();
       var around = new ArrayList<DumpDialect.Around>();
       if (alone) {
         var circular = Order.circular(sorted);
@@ -595,7 +596,7 @@ public final class Dump {
     private void refreshes(List<Definition> definitions) throws IOException {
       for (var definition : definitions) {
         if (definition.item().kind() == Item.Kind.VIEW && !definition.restore().isEmpty()) {
-          if (!choice.content().structure()) {
+          if (!choice.content().includesStructure()) {
             objects++;
           }
           section("Refresh of " + title(definition.item()) + ", from its tables as they are");
@@ -609,7 +610,7 @@ public final class Dump {
         var kind = definition.item().kind();
         if ((kind == Item.Kind.TABLE || kind == Item.Kind.SEQUENCE)
             && !definition.restore().isEmpty()) {
-          if (kind == Item.Kind.SEQUENCE && !choice.content().structure()) {
+          if (kind == Item.Kind.SEQUENCE && !choice.content().includesStructure()) {
             objects++;
           }
           section("Value of " + title(definition.item()));

@@ -37,7 +37,6 @@ S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab gone/GONE
 S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab partly/PARTLY
 S1845 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab unsure/UNSURE
 S1845 app/src/main/java/dev/hoori/db/app/Delivery.java#Delivery done/DONE
-S1845 app/src/main/java/dev/hoori/db/app/ExportDialog.java#ExportDialog export/EXPORT
 S1845 app/src/main/java/dev/hoori/db/app/Frame.java#Frame notices/NOTICES
 S1845 app/src/main/java/dev/hoori/db/app/Frame.java#Frame workspace/WORKSPACE
 S1845 app/src/main/java/dev/hoori/db/app/Logos.java#Logos plain/PLAIN
@@ -233,15 +232,12 @@ S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.openSessio
 S7467 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.password
 S7467 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.giveUp
 S7467 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.want
-S7467 app/src/main/java/dev/hoori/db/app/DataExportDialog.java#DataExportDialog.export
 S7467 app/src/main/java/dev/hoori/db/app/DriversPanel.java#DriversPanel.delete
 S7467 app/src/main/java/dev/hoori/db/app/DriversPanel.java#DriversPanel.download
-S7467 app/src/main/java/dev/hoori/db/app/ExportDialog.java#ExportDialog.chosen
 S7467 app/src/main/java/dev/hoori/db/app/FileRunDialog.java#FileRunDialog.finish
 S7467 app/src/main/java/dev/hoori/db/app/HistoryDialog.java#HistoryDialog.view
 S7467 app/src/main/java/dev/hoori/db/app/HooriDb.java#HooriDb.main
 S7467 app/src/main/java/dev/hoori/db/app/HooriDb.java#HooriDb.main
-S7467 app/src/main/java/dev/hoori/db/app/ImportDialog.java#ImportDialog.mappingFields
 S7467 app/src/main/java/dev/hoori/db/app/InstalledUpdater.java#InstalledUpdater.download
 S7467 app/src/main/java/dev/hoori/db/app/Keeping.java#Keeping.save
 S7467 app/src/main/java/dev/hoori/db/app/Keeping.java#Keeping.saveUiState

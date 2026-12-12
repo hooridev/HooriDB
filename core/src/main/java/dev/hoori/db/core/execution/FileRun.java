@@ -62,7 +62,7 @@ public final class FileRun {
   private static final int ROWS = 1_000;
 
   // The chars of a copy's rows after which it tells how far it came.
-  private static final int TOLD = 1 << 20;
+  private static final int PROGRESS_INTERVAL = 1 << 20;
 
   /**
    * How a run goes.
@@ -381,7 +381,7 @@ public final class FileRun {
       public int read(char[] into, int from, int length) throws IOException {
         int read = super.read(into, from, length);
         since += Math.max(read, 0);
-        if (since >= TOLD) {
+        if (since >= PROGRESS_INTERVAL) {
           since = 0;
           progress.accept(progress(file));
         }

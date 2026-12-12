@@ -590,7 +590,7 @@ final class ImportDialog {
     for (int i = 0; i < columns.size(); i++) {
       int index = i;
       var column = columns.get(i);
-      var menu = mappingMenus.computeIfAbsent(i, k -> new Menu.State());
+      var menu = mappingMenus.computeIfAbsent(i, _ -> new Menu.State());
       fields[i] = Form.field(
           column.name(),
           Select.select(
