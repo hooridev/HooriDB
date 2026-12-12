@@ -71,7 +71,7 @@ final class DriversPanel {
       return read != null && read.sizes().containsKey(version);
     }
 
-    void download(State s) {
+    void startDownload(State s) {
       var version = target();
       if (version == null || work != null || s.drivers == null) {
         return;
@@ -271,7 +271,7 @@ final class DriversPanel {
           ? null
           : () -> {
             kind.pick = p.download();
-            kind.download(s);
+            kind.startDownload(s);
           };
       parts.add(
           p.download() == null
@@ -348,7 +348,7 @@ final class DriversPanel {
         .label(kind.name() + " version")
         .w(t.size().field());
     boolean can = !locked && target != null && !kind.downloaded(target) && kind.work == null;
-    El download = button(SECONDARY, "Download", can ? () -> kind.download(s) : null)
+    El download = button(SECONDARY, "Download", can ? () -> kind.startDownload(s) : null)
         .label("Download " + kind.name());
     El controls = row().gap(t.space().s()).align(Style.Align.CENTER);
     if (versions.readingChoices()) {
