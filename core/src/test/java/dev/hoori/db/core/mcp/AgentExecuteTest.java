@@ -181,8 +181,11 @@ class AgentExecuteTest {
     assertFalse(alone.connectionLost());
 
     // A COMMIT's or ROLLBACK's portion is judged the same way: a loss behind its error is told.
-    assertTrue(AgentExecute.lost(portion(List.of(sqlError, Failure.connectionLost()), false)));
-    assertFalse(AgentExecute.lost(portion(List.of(sqlError), false)));
+    var lost = Failure.connectionLost();
+    var ending = portion(List.of(Failure.cancelled(), sqlError, lost), false);
+    assertEquals(sqlError, ending.failure());
+    assertEquals(lost, ending.connectionLoss());
+    assertNull(portion(List.of(sqlError), false).connectionLoss());
   }
 
   @Test

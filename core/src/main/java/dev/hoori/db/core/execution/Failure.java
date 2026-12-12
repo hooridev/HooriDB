@@ -3,6 +3,7 @@ package dev.hoori.db.core.execution;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.dialect.ErrorDialect.Condition;
 import dev.hoori.db.core.query.Query;
+import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.Statements;
 import java.io.IOException;
 import java.sql.Connection;
@@ -82,6 +83,18 @@ public record Failure(
   // A failure of HooriDB's own words, without any of the server's parts.
   public static Failure of(Kind kind, String message) {
     return new Failure(kind, message, "", 0, 0, "", 0, 0, "", "", "", "");
+  }
+
+  /** Report a query failure, preserving a driver's details when available. */
+  public static Failure fromQuery(Connection connection, Provider provider, QueryException e) {
+    return switch (e.failure()) {
+      case CONNECTION_LOST, ABORTED -> Failure.connectionLost();
+      case CANCELLED -> Failure.cancelled();
+      default ->
+        e.getCause() != null
+            ? Failure.of(connection, provider, e.getCause())
+            : Failure.of(Failure.Kind.OTHER, e.getMessage());
+    };
   }
 
   /** The failure that the driver's exception means, from a statement that was not cancelled. */

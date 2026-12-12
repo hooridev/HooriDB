@@ -1419,9 +1419,7 @@ final class ResultEdits {
   private static void handleFailure(
       State s, Host host, Target t, Live live, Lane lane, Exception error) {
     var edits = t.edits();
-    if (error instanceof QueryException qe
-        && (qe.failure() == QueryException.Failure.CONNECTION_LOST
-            || qe.failure() == QueryException.Failure.ABORTED)) {
+    if (error instanceof QueryException qe && qe.connectionLost()) {
       String detail = scrubbed(live, qe.detail());
       String body = "The connection was lost while committing changes: whether the commit took"
           + " effect is not known. Check the data before committing again; your changes are kept.";

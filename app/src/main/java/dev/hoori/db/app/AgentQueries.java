@@ -321,8 +321,7 @@ final class AgentQueries {
       return;
     }
     if (error instanceof QueryException qe) {
-      if (qe.failure() == QueryException.Failure.CONNECTION_LOST
-          || qe.failure() == QueryException.Failure.ABORTED) {
+      if (qe.connectionLost()) {
         closeLane(s, readLanes, key);
       }
       String label =

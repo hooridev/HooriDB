@@ -408,7 +408,7 @@ final class Session {
    * the server's warnings, goes to the app's notices at once, from the lane.
    */
   private static void told(Portion portion, String sql, Delivery.Tell tell) {
-    var failure = failure(portion);
+    var failure = portion.failure();
     if (failure != null) {
       tell.tell(
           sql,
@@ -420,37 +420,5 @@ final class Session {
       var matter = Delivery.matter(m);
       tell.tell(sql, matter.what(), matter.failure());
     }
-  }
-
-  /**
-   * The portion's failure, or null where it has none: its first that is not a cancel, as a
-   * connection lost while a cancelled read ended, else the cancel.
-   */
-  static Failure failure(Portion portion) {
-    Failure cancel = null;
-    for (var result : portion.results()) {
-      if (result instanceof Failure f) {
-        if (f.kind() != Failure.Kind.CANCELLED) {
-          return f;
-        }
-        if (cancel == null) {
-          cancel = f;
-        }
-      }
-    }
-    return cancel;
-  }
-
-  /**
-   * The portion's lost connection, or null where it has none: also where it follows the
-   * statement's own failure, as ending its transaction then lost the connection.
-   */
-  static Failure lost(Portion portion) {
-    for (var result : portion.results()) {
-      if (result instanceof Failure f && f.kind() == Failure.Kind.CONNECTION_LOST) {
-        return f;
-      }
-    }
-    return null;
   }
 }

@@ -56,6 +56,11 @@ public final class QueryException extends Exception {
     return new QueryException(failure, detail, null);
   }
 
+  /** Whether the session must be replaced, including after an unsuccessful cancellation. */
+  public boolean connectionLost() {
+    return failure == Failure.CONNECTION_LOST || failure == Failure.ABORTED;
+  }
+
   public Failure failure() {
     return failure;
   }

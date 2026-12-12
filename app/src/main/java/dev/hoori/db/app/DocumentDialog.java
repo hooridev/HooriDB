@@ -489,9 +489,7 @@ final class DocumentDialog {
 
   private static boolean lost(QueryException e) {
     // A cancel the user did not ask for, as when its connection closed, may follow a sent command.
-    return e.failure() == QueryException.Failure.CONNECTION_LOST
-        || e.failure() == QueryException.Failure.ABORTED
-        || e.failure() == QueryException.Failure.CANCELLED;
+    return e.connectionLost() || e.failure() == QueryException.Failure.CANCELLED;
   }
 
   private static ConsoleTab.Problem lostProblem(String detail) {

@@ -31,4 +31,36 @@ public record Portion(
     results = List.copyOf(results);
     messages = List.copyOf(messages);
   }
+
+  /**
+   * The portion's failure, or null where it has none: its first that is not a cancel, as a
+   * connection lost while a cancelled read ended, else the cancel.
+   */
+  public Failure failure() {
+    Failure cancel = null;
+    for (var result : results) {
+      if (result instanceof Failure f) {
+        if (f.kind() != Failure.Kind.CANCELLED) {
+          return f;
+        }
+        if (cancel == null) {
+          cancel = f;
+        }
+      }
+    }
+    return cancel;
+  }
+
+  /**
+   * The portion's lost connection, or null where it has none: also where it follows the
+   * statement's own failure, as ending its transaction then lost the connection.
+   */
+  public Failure connectionLoss() {
+    for (var result : results) {
+      if (result instanceof Failure f && f.kind() == Failure.Kind.CONNECTION_LOST) {
+        return f;
+      }
+    }
+    return null;
+  }
 }

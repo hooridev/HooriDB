@@ -17,6 +17,11 @@ public record Abandoned(Optional<Failure> failure, List<Message> messages) {
     messages = List.copyOf(messages);
   }
 
+  /** Whether closing the cursor lost the connection. */
+  public boolean connectionLost() {
+    return failure.isPresent() && failure.get().kind() == Failure.Kind.CONNECTION_LOST;
+  }
+
   /** Whether it ended well and the server said nothing of it. */
   public boolean quiet() {
     return failure.isEmpty() && messages.isEmpty();

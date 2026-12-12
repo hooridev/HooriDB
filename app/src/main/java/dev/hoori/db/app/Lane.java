@@ -204,15 +204,17 @@ final class Lane {
     }
   }
 
+  /** A query session could not be opened or stopped being usable during a call. */
+  static boolean disconnected(Exception error) {
+    return error instanceof ConnectionException
+        || error instanceof QueryException e && e.connectionLost();
+  }
+
   /** Whether the failure says that the connection is gone: lost, or given up by core. */
   private static boolean gone(Exception e) {
     return switch (e) {
-      case CatalogException c ->
-        c.failure() == CatalogException.Failure.CONNECTION_LOST
-            || c.failure() == CatalogException.Failure.ABORTED;
-      case QueryException q ->
-        q.failure() == QueryException.Failure.CONNECTION_LOST
-            || q.failure() == QueryException.Failure.ABORTED;
+      case CatalogException c -> c.connectionLost();
+      case QueryException q -> q.connectionLost();
       default -> false;
     };
   }
