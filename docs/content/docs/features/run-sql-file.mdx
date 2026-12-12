@@ -1,51 +1,53 @@
 ---
 title: Run SQL file
-description: Run a file of SQL, such as a dump, against a connection without opening it in a console.
+description: Run a UTF-8 script or plain SQL dump, choose how to handle errors and check which changes may remain.
 ---
 
-**Run SQL file** runs a file of SQL statements against a PostgreSQL, MySQL, MariaDB, SQLite or H2 connection, for example a dump written by `pg_dump`, `mysqldump`, or `mariadb-dump`. The file is read while it runs and never loaded whole, so files of several gigabytes run too.
+Use **Run SQL file** for a script or plain SQL dump on PostgreSQL, MySQL, MariaDB, SQLite or H2. It runs in its own session and discards query results. To inspect the rows returned by a query, use a [console](/docs/features/console).
 
 <Shot
   name="run-sql-file"
   alt="The Run SQL file dialog after a run that went on past an error, listing the statement that failed with its line and the server's error"
 />
 
-## Open Run SQL file
+## Choose the destination
 
-The connection must be connected. Open the dialog in any of these ways:
+1. Connect to the destination. Right-click a database in Workspace and choose **Run SQL file…**. You can also use **File > Run SQL file…** or the [command palette](/docs/features/command-palette).
+2. Press **Choose…** and select a UTF-8 file. HooriDB reads one statement at a time, so the file can be several gigabytes. A single statement can contain up to 16,777,216 characters.
+3. Check **Connection** and **Database**. Review any `DROP` statements and database switches in the file before you press **Run**.
 
-- Right-click a connection in Workspace and choose **Server tools > Run SQL file…**. On SQLite and H2, choose **Run SQL file…** directly.
-- Right-click a database in Workspace and choose **Run SQL file…**; the file then runs on that database.
-- Choose **File > Run SQL file…**, or run it from the [command palette](/docs/features/command-palette).
+From the connection's menu, choose **Server tools > Run SQL file…**. On SQLite and H2, choose **Run SQL file…** directly. A read-only connection still enforces its write restrictions.
 
-## Run a file
+## Choose what happens on error
 
-1. Press **Choose…** and pick the file.
-2. Check the **Connection** and the **Database** the file runs on. The connections are listed as when a query asks where it runs: the one chosen first, then the connected ones, each with its color, folder and whether it is read-only or not connected.
-3. Under **On an error**, choose **Stop** to end the run at the first error, or **Go on** to run the rest of the file.
-4. Check **In one transaction** to run the whole file in a single transaction: HooriDB commits it at the end of the file, and rolls it back on an error or when you cancel. In one transaction an error always stops the run.
-5. Press **Run**.
+| Setting                | Effect                                                                                                                                                      |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Stop**               | Stop at the first error. Earlier commits remain.                                                                                                            |
+| **Go on**              | Continue after a statement fails and review the errors at the end. Losing the connection or encountering an unsupported client command still stops the run. |
+| **In one transaction** | Commit at the end. On the first error or cancellation, stop and roll back uncommitted changes.                                                              |
 
-The dialog shows how much of the file has run, in bytes and statements. Press **Cancel run** to stop it at any point, also in the middle of a statement or while its session still connects, or **Hide** to keep working while it runs; the status line then shows its progress, and pressing it shows the dialog again. When a hidden run ends, a desktop notification says how it went, and clicking it shows the dialog.
+**Does the file already contain transaction statements?** Leave **In one transaction** off for scripts with `BEGIN`, `START TRANSACTION`, `COMMIT`, `ROLLBACK` or statements that change autocommit. This includes [SQL exports](/docs/features/export-sql) created with **One transaction around the rows**. HooriDB stops before sending a conflicting transaction statement when **In one transaction** is on.
 
-When the run ends, the dialog says how it went and lists the statements that failed, each with its line in the file and the server's error. Passwords in the listed statements are masked.
+With the option off, each statement normally commits separately. A script can manage its own transactions. If it stops with a transaction open, the database rolls back uncommitted work when the session closes.
 
-The file runs on a session of its own, so it does not hold up the Workspace tree, tables, or consoles. Its statements appear in the statement log, each with its first 4,096 characters and its length, as a dump's may run to megabytes, but not in a console's [history](/docs/features/history). Disconnecting, editing, or deleting the connection, or closing HooriDB, cancels the run. Where it runs in one transaction, HooriDB asks first, as cancelling it rolls back what it ran, and the status line counts it among the work that may be uncommitted. When the end of its transaction fails, or its session does not close cleanly, the notices in Workspace say so, and closing HooriDB then stays open, as for a console.
+### What can survive a rollback?
 
-## Transactions and DDL
+- PostgreSQL and SQLite support transactional table changes such as `CREATE TABLE`, `ALTER TABLE` and `DROP TABLE`.
+- H2, MySQL and MariaDB can commit earlier work automatically when a statement changes the schema. On MySQL and MariaDB, `LOCK TABLES`, a corresponding `UNLOCK TABLES`, many privilege changes and maintenance statements can also commit work. Dumps often include table locks. Nontransactional tables cannot roll back changes.
+- In one transaction, HooriDB rejects statements that might commit indirectly. Examples include `CALL` and `EXECUTE` on MySQL and MariaDB, transaction control inside MariaDB compound statements, and `CALL`, `EXECUTE` and `RUNSCRIPT` on H2.
 
-On H2, most DDL statements such as `CREATE TABLE` and `ALTER TABLE` commit the transaction. If a later statement fails, earlier committed changes remain, even with **In one transaction**.
+If the report points to a possible automatic commit, check the destination before retrying. Replaying a script can insert the same rows twice.
 
-PostgreSQL rolls back everything a transaction ran, including `CREATE`, `ALTER`, and `DROP`. MySQL and MariaDB commit such statements (DDL) on their own, together with what ran before them, so **In one transaction** does not undo them; the dialog says so for these connections. They also commit what ran before at `LOCK TABLES`, and at `UNLOCK TABLES` where tables were locked, which `mysqldump` and `mariadb-dump` write around each table's rows, at `GRANT`, `REVOKE`, and the statements that create, change, or drop users and roles, and at `ANALYZE TABLE`, `OPTIMIZE TABLE`, `REPAIR TABLE`, `CHECK TABLE`, and `FLUSH`. Such statements, DDL among them, run in one transaction too; when the run then stops or is cancelled, the dialog says up to which line what ran stays.
+## Monitor or cancel a run
 
-In one transaction, a statement of the file that begins or ends a transaction, such as `BEGIN`, `START TRANSACTION`, `COMMIT`, `ROLLBACK`, or MySQL's `SET autocommit`, stops the run with an error at its line, and what ran is rolled back: it would have committed what ran before it. So does one of MariaDB's compound statements, `BEGIN NOT ATOMIC … END`, `IF`, `CASE`, `LOOP`, `REPEAT`, `WHILE` or `FOR`, where its body holds such a statement. On MySQL and MariaDB, so do a `CALL` of a procedure and an `EXECUTE` of a prepared statement, or a compound statement that holds one, as what they run may commit by itself, which HooriDB could not see, and the rollback would then not undo what ran before. Run such a file without **In one transaction**, so that it keeps its own.
+Press **Run**. The dialog shows progress in bytes and statements. **Hide** keeps it running while you work. Click the status line to return, or open the desktop notification when a hidden run ends. **Cancel run** requests cancellation even during connection setup or a long statement.
 
-Without **In one transaction**, each statement commits on its own, and what ran before an error or a cancel stays. A file that opens a transaction of its own, with `BEGIN` or `START TRANSACTION`, is the exception: what runs after that is committed by a `COMMIT` in the file, and on MySQL and MariaDB also by most DDL, which commits it with the work before it (`CREATE TEMPORARY TABLE` and `DROP TEMPORARY TABLE` do not, but are not rolled back either); what is not committed when a run stops or is cancelled stays uncommitted, so that the server rolls it back as the run's session closes, apart from such statements that no rollback undoes.
+Disconnecting, editing or deleting the connection, or closing HooriDB, also cancels the run. HooriDB asks for confirmation if the run has a transaction open. If the connection drops during a commit, check the destination before retrying.
 
-## Dumps and client commands
+The report counts all failures and lists the first 1,000. It shows the line number, a statement excerpt and the error when available. When enabled, the [statement log](/docs/features/statement-log) keeps up to 4,096 characters per file statement. These statements stay out of [console history](/docs/features/history).
 
-- **MySQL and MariaDB dumps**: `DELIMITER` lines are handled as the `mysql` client handles them, so triggers and routines run whole, and version comments such as `/*!40101 … */` are sent to the server as they are.
-- **PostgreSQL plain dumps**: the rows after `COPY … FROM stdin`, up to the line `\.`, are sent through the driver's copy interface as they are read. A `COPY … FROM stdin` with more than a comment after it on its line fails, as its rows begin on the next line. Functions and procedures whose body is `BEGIN ATOMIC … END` run whole, as in `psql`.
-- **psql commands**: `\restrict` and `\unrestrict`, which newer versions of `pg_dump` write, are skipped. Every other backslash command, such as `\connect`, stops the run with an error that names its line, because the statements after it may depend on it. To run a dump made with `pg_dump --create`, remove its `CREATE DATABASE` and `\connect` lines and choose the database in the dialog.
+## Restore a plain SQL dump
 
-Read-only connections run the file as a console would: the server refuses the statements that write.
+- For `mysqldump` and `mariadb-dump`, HooriDB understands `DELIMITER` lines so triggers and routines run whole. It passes version comments such as `/*!40101 … */` to the server.
+- For `pg_dump`, use the plain SQL format. After `COPY … FROM stdin;`, put the data on the next line and end it with `\.` on a line of its own. Only a comment may follow the statement on the same line.
+- HooriDB skips `\restrict` and `\unrestrict`. Other `psql` commands such as `\connect` stop the run. For a dump made with `pg_dump --create`, prepare the destination database first, remove the `CREATE DATABASE` and `\connect` lines from a copy of the script, and select that database in the dialog.
