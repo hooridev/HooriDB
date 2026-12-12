@@ -132,6 +132,43 @@ final class AgentWrites {
       return !documents && !busy() && laneSession != null && atStake();
     }
 
+    void recordExecution(String maskedStatement, AgentExecute.Outcome outcome) {
+      serverTx = outcome.transaction();
+      switch (outcome) {
+        case AgentExecute.Outcome.Rows _, AgentExecute.Outcome.Count _ -> {
+          if (serverTx == Transaction.NONE) {
+            clearTransaction();
+          } else {
+            addStatement(maskedStatement);
+          }
+        }
+        case AgentExecute.Outcome.Failed failed ->
+          failedStatement(maskedStatement, failed.failure().kind());
+        case AgentExecute.Outcome.Refused _ -> releaseUnusedPin();
+      }
+    }
+
+    private void failedStatement(String maskedStatement, Failure.Kind reason) {
+      if (serverTx == Transaction.NONE) {
+        clearTransaction();
+      } else if (serverTx == Transaction.UNKNOWN
+          || reason == Failure.Kind.CANCELLED
+          || reason == Failure.Kind.TIMEOUT) {
+        addStatement(maskedStatement);
+      } else if (serverTx == Transaction.FAILED) {
+        empty = false;
+      } else if (statements.isEmpty()) {
+        // The first statement failed without changing rows.
+        pinnedDatabase = null;
+      }
+    }
+
+    private void releaseUnusedPin() {
+      if (statements.isEmpty() && !atStake()) {
+        pinnedDatabase = null;
+      }
+    }
+
     void addStatement(String maskedSql) {
       statements.add(maskedSql);
       statementVersion++;
@@ -195,7 +232,7 @@ final class AgentWrites {
     if (ws == null || ws.pinnedDatabase == null) {
       return null;
     }
-    String req = AgentCatalog.name(requestedDatabase);
+    String req = AgentCatalog.optionalName(requestedDatabase);
     if (req == null || req.equals(ws.pinnedDatabase)) {
       return null;
     }
@@ -214,7 +251,7 @@ final class AgentWrites {
     if (ws != null && ws.pinnedDatabase != null) {
       return ws.pinnedDatabase;
     }
-    String req = AgentCatalog.name(requestedDatabase);
+    String req = AgentCatalog.optionalName(requestedDatabase);
     if (req != null) {
       return req;
     }
@@ -384,35 +421,7 @@ final class AgentWrites {
     if (ws.documents) {
       return;
     }
-    ws.serverTx = outcome.transaction();
-    switch (outcome) {
-      case AgentExecute.Outcome.Rows _, AgentExecute.Outcome.Count _ -> {
-        if (outcome.transaction() == Transaction.NONE) {
-          ws.clearTransaction();
-        } else {
-          ws.addStatement(maskedStatement);
-        }
-      }
-      case AgentExecute.Outcome.Failed(var failure, var tx, var _, var _, var _) -> {
-        if (tx == Transaction.NONE) {
-          ws.clearTransaction();
-        } else if (tx == Transaction.UNKNOWN
-            || failure.kind() == Failure.Kind.CANCELLED
-            || failure.kind() == Failure.Kind.TIMEOUT) {
-          ws.addStatement(maskedStatement);
-        } else if (tx == Transaction.FAILED) {
-          ws.empty = false;
-        } else if (ws.statements.isEmpty()) {
-          // Failed on first statement without changing rows; clear pin if nothing uncommitted.
-          ws.pinnedDatabase = null;
-        }
-      }
-      case AgentExecute.Outcome.Refused _ -> {
-        if (ws.statements.isEmpty() && !ws.atStake()) {
-          ws.pinnedDatabase = null;
-        }
-      }
-    }
+    ws.recordExecution(maskedStatement, outcome);
   }
 
   private static AgentRun toRun(Live live, AgentExecute.Outcome outcome, List<Message> messages) {
@@ -792,7 +801,7 @@ final class AgentWrites {
         }
       }
       String detail = AgentErrors.EXECUTE.message(live, failed.failure());
-      s.notice(connName, AgentExecute.ROLLBACK_SQL, "Agent rollback failed: " + detail, true, null);
+      rollbackNotice(s, connName, detail, true);
       onDone.accept(new EndRun(
           McpTools.ToolResult.error(detail), AgentHistory.FAILED, finished.took(), false, false));
       return;
@@ -833,7 +842,7 @@ final class AgentWrites {
       }
     }
     String detail = AgentErrors.EXECUTE.message(live, error, "Rollback failed.");
-    s.notice(connName, AgentExecute.ROLLBACK_SQL, "Agent rollback failed: " + detail, !lost, null);
+    rollbackNotice(s, connName, detail, !lost);
     onDone.accept(new EndRun(
         McpTools.ToolResult.error(detail), AgentHistory.FAILED, Duration.ZERO, lost, false));
   }
@@ -875,6 +884,16 @@ final class AgentWrites {
       tornDown(waiting, true, ended(), onDone);
       return;
     }
+    rollbackBeforeClose(s, connId, laneSession, statements, waiting, onDone);
+  }
+
+  private static void rollbackBeforeClose(
+      State s,
+      UUID connId,
+      CatalogTree.Session laneSession,
+      int statements,
+      List<Consumer<EndRun>> waiting,
+      Consumer<Boolean> onDone) {
     var live = s.catalog.live(connId);
     String connName = connectionName(s, connId);
     var sql = endSql(s, connId, false);
@@ -902,12 +921,7 @@ final class AgentWrites {
               if (settled.compareAndSet(false, true)) {
                 boolean lost = Lane.disconnected(error);
                 String detail = AgentErrors.EXECUTE.message(live, error, "Rollback failed.");
-                s.notice(
-                    connName,
-                    AgentExecute.ROLLBACK_SQL,
-                    "Agent rollback failed: " + detail,
-                    !lost,
-                    null);
+                rollbackNotice(s, connName, detail, !lost);
                 closeSession(s, connId, laneSession);
                 s.closed();
                 tornDown(waiting, lost, ended(), onDone);
@@ -1077,7 +1091,7 @@ final class AgentWrites {
       return true;
     }
     String detail = AgentErrors.EXECUTE.message(live, failed.failure());
-    s.notice(connName, AgentExecute.ROLLBACK_SQL, "Agent rollback failed: " + detail, true, null);
+    rollbackNotice(s, connName, detail, true);
     return false;
   }
 
@@ -1142,6 +1156,11 @@ final class AgentWrites {
       var arr = json.putArray(FIELD_WARNINGS);
       texts.forEach(arr::add);
     }
+  }
+
+  private static void rollbackNotice(State s, String connection, String detail, boolean error) {
+    s.notice(
+        connection, AgentExecute.ROLLBACK_SQL, "Agent rollback failed: " + detail, error, null);
   }
 
   private static String connectionName(State s, UUID connectionId) {

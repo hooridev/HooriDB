@@ -167,7 +167,7 @@ final class AgentQueries {
       onDone.accept(AgentRun.notConnected());
       return null;
     }
-    String reqDb = AgentCatalog.name(requestedDatabase);
+    String reqDb = AgentCatalog.optionalName(requestedDatabase);
     boolean perDb = connected.database() != null;
     String openDb = "";
     if (perDb) {
@@ -207,7 +207,7 @@ final class AgentQueries {
     if (live == null || !(live.phase instanceof Live.Connected connected)) {
       return null;
     }
-    String reqDb = AgentCatalog.name(requestedDatabase);
+    String reqDb = AgentCatalog.optionalName(requestedDatabase);
     if (connected.database() != null) {
       return keyFor(connectionId, reqDb != null ? reqDb : connected.database(), null);
     }
