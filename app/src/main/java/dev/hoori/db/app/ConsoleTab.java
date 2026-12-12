@@ -336,8 +336,6 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
 
   /** How long an open read stays open without a portion read before it is given up by itself. */
   static final double IDLE_SECONDS = 30;
-  // IDLE_SECONDS, shortened in tests that check the idle give-up against a real server's timeout.
-  static double idleSeconds = IDLE_SECONDS;
 
   static final String COMMIT = "COMMIT";
   static final String ROLLBACK = "ROLLBACK";
@@ -1818,11 +1816,11 @@ final class ConsoleTab implements Tab, Guard.Guarded, ResultEdits.Host {
     watchIdle(s);
   }
 
-  /** Gives up the open read on its own once no portion has been read for {@link #idleSeconds}. */
+  /** Gives up the open read on its own once no portion has been read for {@link #IDLE_SECONDS}. */
   private void watchIdle(State s) {
     var target = reading;
     int at = ++idleReads;
-    s.app.after(idleSeconds, () -> {
+    s.app.after(IDLE_SECONDS, () -> {
       if (idleReads != at
           || reading != target
           || target == null

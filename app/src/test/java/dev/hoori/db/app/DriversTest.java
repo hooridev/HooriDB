@@ -564,20 +564,25 @@ class DriversTest {
     s.rememberPassword(shop.id(), ConnectionsTest.PASSWORD.toCharArray());
     s.drivers.load(app, FakeDrivers.DRIVER, OLD, d -> {}, e -> {});
     run(app, SETTLE);
+    var loaded = s.drivers.loaded(FakeDrivers.DRIVER, OLD);
     servers.dead = true; // the read ignores the interrupt, so the closing waits for it
     var gate = servers.hold("databases " + CatalogTreeTest.PG);
-    run(app, CatalogTreeTest.open("shop-prod"));
-    CatalogTreeTest.eventually(() -> servers.calls.contains("databases " + CatalogTreeTest.PG));
-    run(app, CatalogTreeTest.menu("shop-prod", "Disconnect"));
-    assertEquals(List.of(), s.users(FakeDrivers.DRIVER, OLD));
-    run(app, OPEN_DRIVERS + DELETE_OLD + CONFIRM_DELETE_OLD);
-    Thread.sleep(500);
-    assertEquals(List.of(FakeDrivers.VERSION, OLD), store().downloaded(FakeDrivers.DRIVER));
-    // Closing Settings stays blocked until the delete ends, so no new window lets it go again.
-    run(app, "window \"Settings\"\nclose\nframe\nsnap waiting\n");
-    assertNotNull(s.dialogs.settings, "close left the Settings window open while deleting");
-    assertTrue(s.dialogs.settings.deletingDriver());
-    gate.countDown();
+    try {
+      run(app, CatalogTreeTest.open("shop-prod"));
+      CatalogTreeTest.eventually(() -> servers.calls.contains("databases " + CatalogTreeTest.PG));
+      run(app, CatalogTreeTest.menu("shop-prod", "Disconnect"));
+      assertEquals(List.of(), s.users(FakeDrivers.DRIVER, OLD));
+      run(app, OPEN_DRIVERS + DELETE_OLD + CONFIRM_DELETE_OLD);
+      assertNull(s.drivers.loaded(FakeDrivers.DRIVER, OLD));
+      assertFalse(loaded.released(Duration.ZERO), "the closing connection still holds the driver");
+      assertEquals(List.of(FakeDrivers.VERSION, OLD), store().downloaded(FakeDrivers.DRIVER));
+      // Closing Settings stays blocked until the delete ends, so no new window lets it go again.
+      run(app, "window \"Settings\"\nclose\nframe\nsnap waiting\n");
+      assertNotNull(s.dialogs.settings, "close left the Settings window open while deleting");
+      assertTrue(s.dialogs.settings.deletingDriver());
+    } finally {
+      gate.countDown();
+    }
     run(app, "window \"Settings\"\n" + SETTLE + SETTLE + "snap deleted\n");
     assertTrue(servers.closed.contains(CatalogTreeTest.PG + "/shop"), servers.closed.toString());
     assertTrue(tree("deleted").contains("\"PostgreSQL JDBC 42.7.10 deleted\""), tree("deleted"));

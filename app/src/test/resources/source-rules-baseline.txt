@@ -50,12 +50,6 @@ S1845 app/src/main/java/dev/hoori/db/app/SqlAssist.java#SqlAssist documentation/
 S1845 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab refresh/REFRESH
 S1845 app/src/main/java/dev/hoori/db/app/TransferTab.java#TransferTab tables/TABLES
 S1845 app/src/main/java/dev/hoori/db/app/Updates.java#Updates dismiss/DISMISS
-S2925 app/src/test/java/dev/hoori/db/app/BudgetTest.java#BudgetTest.startAndIdleMemory
-S2925 app/src/test/java/dev/hoori/db/app/BudgetTest.java#BudgetTest.startAndIdleMemory
-S2925 app/src/test/java/dev/hoori/db/app/CatalogTreeTest.java#CatalogTreeTest.eventually
-S2925 app/src/test/java/dev/hoori/db/app/ConsoleOpenReadServerTest.java#ConsoleOpenReadServerTest.idleGiveUpOnMySqlKeepsTheSessionPastNetWriteTimeout
-S2925 app/src/test/java/dev/hoori/db/app/DriversTest.java#DriversTest.aDeleteWaitsForAConnectionThatCloses
-S2925 app/src/test/java/dev/hoori/db/app/TestConnectionTest.java#TestConnectionTest.assertNothingIn
 S3358 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.explain
 S3358 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.send
 S3358 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.pendingCount

@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.window.Window;
+import dev.hoori.db.core.Await;
 import dev.hoori.db.core.connect.ConnectionException.Failure;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.SettingsStore;
@@ -29,7 +30,6 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -479,22 +479,18 @@ class TestConnectionTest {
 
   /** The download's thread cleans up after it was cancelled, which takes a moment. */
   static void assertNothingIn(Path folder) throws Exception {
-    for (int i = 0; ; i++) {
-      if (!Files.exists(folder)) {
-        return;
-      }
-      List<Path> files;
-      try (Stream<Path> paths = Files.walk(folder)) {
-        files = paths.filter(Files::isRegularFile).toList();
-      }
-      if (files.isEmpty()) {
-        return;
-      }
-      if (i == 100) {
-        throw new AssertionError("Left behind: " + files);
-      }
-      Thread.sleep(20);
-    }
+    Await.until(
+        Duration.ofSeconds(2),
+        "the download to clean up " + folder,
+        () -> {
+          if (!Files.exists(folder)) {
+            return List.<Path>of();
+          }
+          try (var paths = Files.walk(folder)) {
+            return paths.filter(Files::isRegularFile).toList();
+          }
+        },
+        List::isEmpty);
   }
 
   @Test

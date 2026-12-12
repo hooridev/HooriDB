@@ -12,6 +12,7 @@ import com.rethinkj.ui.App;
 import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Split;
 import com.rethinkj.ui.kit.Symbol;
+import dev.hoori.db.core.Await;
 import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.connect.ConnectionException;
@@ -308,12 +309,11 @@ class CatalogTreeTest {
   }
 
   static void eventually(BooleanSupplier condition) throws InterruptedException {
-    for (int i = 0; !condition.getAsBoolean(); i++) {
-      if (i == 250) {
-        throw new AssertionError("It did not happen");
-      }
-      Thread.sleep(20);
-    }
+    Await.until(
+        Duration.ofSeconds(5),
+        "the application condition",
+        condition::getAsBoolean,
+        Boolean.TRUE::equals);
   }
 
   /** The drivers loaded and the passwords kept for this session, so that opening connects. */
