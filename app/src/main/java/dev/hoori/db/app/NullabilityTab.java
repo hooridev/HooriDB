@@ -59,8 +59,8 @@ final class NullabilityTab implements Tab {
 
   static final String TITLE = "Check NOT NULL";
 
-  private static final DataGrid.Align LEFT = MonitorGrids.LEFT;
-  private static final DataGrid.Align RIGHT = MonitorGrids.RIGHT;
+  private static final DataGrid.Align LEFT = DataGrid.Align.LEFT;
+  private static final DataGrid.Align RIGHT = DataGrid.Align.RIGHT;
   private static final String TABLE = "Table";
   private static final String TIMED_OUT = "Timed out";
   private static final String CANCELLED = "Cancelled";
@@ -140,8 +140,8 @@ final class NullabilityTab implements Tab {
 
   final DataGrid.Selection tableSelection = new DataGrid.Selection(DataGrid.Mode.CELLS);
   final DataGrid.Selection resultSelection = new DataGrid.Selection(DataGrid.Mode.ROWS);
-  private final MonitorGrids.GridState tableWidths = new MonitorGrids.GridState();
-  private final MonitorGrids.GridState resultWidths = new MonitorGrids.GridState();
+  private final GridColumns tableWidths = new GridColumns();
+  private final GridColumns resultWidths = new GridColumns();
 
   private Lane lane;
   private char[] password;
@@ -331,7 +331,7 @@ final class NullabilityTab implements Tab {
             }
             tableSelection.reset();
           },
-          error -> failed(s, error, "Could not read tables"));
+          error -> reportFailure(s, error, "Could not read tables"));
     });
   }
 
@@ -490,10 +490,10 @@ final class NullabilityTab implements Tab {
     for (int i = done + 1; i < queue.size(); i++) {
       tableStatus.put(queue.get(i).table(), "Not checked");
     }
-    failed(s, error, "Check failed on " + tableName(current.table()));
+    reportFailure(s, error, "Check failed on " + tableName(current.table()));
   }
 
-  private void failed(State s, Exception error, String title) {
+  private void reportFailure(State s, Exception error, String title) {
     asked = null;
     checking = null;
     if (error instanceof InterruptedException
@@ -620,7 +620,7 @@ final class NullabilityTab implements Tab {
     var shown = List.copyOf(candidates);
     var w = tableWidths.size(6);
     var columns = new ArrayList<DataGrid.Column>();
-    columns.add(MonitorGrids.column(w, 0, "Check", 4, LEFT, shown, _ -> "").view(i -> {
+    columns.add(w.column(0, "Check", 4, LEFT, shown, _ -> "").view(i -> {
       var c = shown.get(i);
       boolean canToggle = asked == null && !c.columns().isEmpty();
       return Checkbox.checkbox(
@@ -633,13 +633,12 @@ final class NullabilityTab implements Tab {
                   : null)
           .label("Check " + tableName(c.table()));
     }));
-    columns.add(MonitorGrids.column(w, 1, TABLE, 12, LEFT, shown, x -> tableName(x.table()))
+    columns.add(w.column(1, TABLE, 12, LEFT, shown, x -> tableName(x.table()))
         .cellIcon(i -> DataGrid.CellIcon.before(
             CatalogModel.tableIcon(s, id, shown.get(i).table()), Icon.Variant.MUTED)));
-    columns.add(MonitorGrids.column(
-        w, 2, "Nullable", 6, RIGHT, shown, x -> Integer.toString(x.columns().size())));
-    columns.add(MonitorGrids.column(
-        w,
+    columns.add(w.column(
+        2, "Nullable", 6, RIGHT, shown, x -> Integer.toString(x.columns().size())));
+    columns.add(w.column(
         3,
         "Est. rows",
         7,
@@ -649,17 +648,16 @@ final class NullabilityTab implements Tab {
             .mapToObj(NullabilityTab::count)
             .findFirst()
             .orElse("")));
-    columns.add(MonitorGrids.column(
-        w,
+    columns.add(w.column(
         4,
         "Size",
         5,
         RIGHT,
         shown,
         x -> x.estimatedBytes().stream().mapToObj(Fetch::size).findFirst().orElse("")));
-    columns.add(MonitorGrids.column(
-        w, 5, "Status", 10, LEFT, shown, x -> tableStatus.getOrDefault(x.table(), "")));
-    var options = MonitorGrids.options(w, tableSelection, app, shown, x -> tableName(x.table()));
+    columns.add(
+        w.column(5, "Status", 10, LEFT, shown, x -> tableStatus.getOrDefault(x.table(), "")));
+    var options = w.options(tableSelection, app, shown, x -> tableName(x.table()));
     return col()
         .grow(1)
         .minSize(0, 0)
@@ -726,19 +724,14 @@ final class NullabilityTab implements Tab {
     }
     var h = resultWidths.size(5);
     var columns = new ArrayList<DataGrid.Column>();
-    columns.add(MonitorGrids.column(h, 0, TABLE, 12, LEFT, filtered, x -> tableName(x.table())));
-    columns.add(
-        MonitorGrids.column(h, 1, "Column", 12, LEFT, filtered, x -> x.column().name()));
-    columns.add(
-        MonitorGrids.column(h, 2, "Type", 10, LEFT, filtered, x -> x.column().type()));
-    columns.add(
-        MonitorGrids.column(h, 3, "Default", 10, LEFT, filtered, NullabilityTab::defaultText)
-            .cellIcon(i -> defaultIcon(filtered.get(i))));
-    columns.add(MonitorGrids.column(
-            h, 4, "Result", 18, LEFT, filtered, x -> verdictText(x.verdict(), s.zone))
+    columns.add(h.column(0, TABLE, 12, LEFT, filtered, x -> tableName(x.table())));
+    columns.add(h.column(1, "Column", 12, LEFT, filtered, x -> x.column().name()));
+    columns.add(h.column(2, "Type", 10, LEFT, filtered, x -> x.column().type()));
+    columns.add(h.column(3, "Default", 10, LEFT, filtered, NullabilityTab::defaultText)
+        .cellIcon(i -> defaultIcon(filtered.get(i))));
+    columns.add(h.column(4, "Result", 18, LEFT, filtered, x -> verdictText(x.verdict(), s.zone))
         .cellIcon(i -> verdictIcon(filtered.get(i).verdict())));
-    var options = MonitorGrids.options(
-        h,
+    var options = h.options(
         resultSelection,
         app,
         filtered,

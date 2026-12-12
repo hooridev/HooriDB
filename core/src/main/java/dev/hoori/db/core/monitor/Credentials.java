@@ -17,16 +17,18 @@ import java.util.regex.Pattern;
 public final class Credentials {
 
   /** What stands in place of a value that may be a credential. */
-  public static final String MASK = "•••";
+  public static final String REDACTED = "•••";
 
   // Words that name a credential or bring one along: PASSWORD and its kin (ENCRYPTED PASSWORD,
   // MASTER_PASSWORD, SOURCE_PASSWORD, password_hash), IDENTIFIED BY, a SECRET.
-  private static final Pattern WORD =
-      Pattern.compile("(?i)[a-z_]*(password|passwd|secret)[a-z_]*|identified|pwd");
+  private static final Pattern PART = Pattern.compile("(?i)password|passwd|secret");
+  private static final Pattern WHOLE = Pattern.compile("(?i)identified|pwd");
+  private static final Pattern IDENTIFIER = Pattern.compile("(?i)[a-z_]+");
+  private static final Pattern WORDS = Pattern.compile("[\\p{L}\\p{N}_$]+");
 
-  // A string that holds one: a connection string's password=, or a URL with a user and password.
-  private static final Pattern HOLDS =
-      Pattern.compile("(?i)(password|passwd|pwd|secret)\\s*[=:]|://[^/@\\s]*:[^/@\\s]*@");
+  // Stop the user at the first colon. The password may contain additional colons.
+  private static final Pattern VALUE =
+      Pattern.compile("(?i)(password|passwd|pwd|secret)\\s*+[=:]|://[^/:@\\s]*+:[^/@\\s]*+@");
 
   private Credentials() {}
 
@@ -45,6 +47,26 @@ public final class Credentials {
     var openings = provider.keepsDocuments()
         ? List.<String>of()
         : provider.dialect().syntax().executableComments();
+    boolean all = namesCredential(sql, pieces, openings);
+    var out = new StringBuilder(sql.length());
+    int at = 0;
+    for (var piece : pieces) {
+      boolean string = piece.kind() == Statements.Piece.Kind.STRING;
+      if (!string && !executes(sql, piece, openings)) {
+        continue;
+      }
+      var text = sql.substring(piece.start(), piece.end());
+      if (all || VALUE.matcher(text).find()) {
+        out.append(sql, at, piece.start());
+        out.append(string ? "'" + REDACTED + "'" : "/*" + REDACTED + "*/");
+        at = piece.end();
+      }
+    }
+    return out.append(sql, at, sql.length()).toString();
+  }
+
+  private static boolean namesCredential(
+      String sql, List<Statements.Piece> pieces, List<String> openings) {
     // The code where it stands, with its white space, and blanks in place of all else. A quoted
     // name counts as code, as an option may be named "password".
     var code = new StringBuilder(sql);
@@ -59,22 +81,7 @@ public final class Credentials {
     }
     // A name written with Unicode escapes (U&"\0070assword") may spell a credential that its
     // text does not: all strings go.
-    boolean all = names(code.toString()) || escapesAName(sql, pieces);
-    var out = new StringBuilder(sql.length());
-    int at = 0;
-    for (var piece : pieces) {
-      boolean string = piece.kind() == Statements.Piece.Kind.STRING;
-      if (!string && !executes(sql, piece, openings)) {
-        continue;
-      }
-      var text = sql.substring(piece.start(), piece.end());
-      if (all || HOLDS.matcher(text).find()) {
-        out.append(sql, at, piece.start());
-        out.append(string ? "'" + MASK + "'" : "/*" + MASK + "*/");
-        at = piece.end();
-      }
-    }
-    return out.append(sql, at, sql.length()).toString();
+    return names(code) || escapesAName(sql, pieces);
   }
 
   // Whether a quoted name of the statement is written with Unicode escapes, after U&.
@@ -109,7 +116,7 @@ public final class Credentials {
   public static Document mask(Document document) {
     var entries = new ArrayList<Document.Entry>(document.size());
     for (var entry : document.entries()) {
-      var value = WORD.matcher(entry.name()).matches() ? MASK : masked(entry.value());
+      var value = credential(entry.name()) ? REDACTED : masked(entry.value());
       entries.add(new Document.Entry(entry.name(), value));
     }
     return new Document(entries);
@@ -119,7 +126,7 @@ public final class Credentials {
     return switch (value) {
       case Document d -> mask(d);
       case List<?> list -> list.stream().map(Credentials::masked).toList();
-      case String s -> HOLDS.matcher(s).find() ? MASK : s;
+      case String s -> VALUE.matcher(s).find() ? REDACTED : s;
       case null, default -> value;
     };
   }
@@ -130,9 +137,10 @@ public final class Credentials {
    */
   public static ServerVariable mask(ServerVariable variable) {
     var value = variable.value();
-    return WORD.matcher(variable.name()).find()
-            || value != null && HOLDS.matcher(value).find()
-        ? new ServerVariable(variable.name(), MASK, variable.source())
+    return PART.matcher(variable.name()).find()
+            || WHOLE.matcher(variable.name()).find()
+            || value != null && VALUE.matcher(value).find()
+        ? new ServerVariable(variable.name(), REDACTED, variable.source())
         : variable;
   }
 
@@ -157,10 +165,13 @@ public final class Credentials {
     // The escaped forms first, as they may hold the password as it is.
     for (var escape : ESCAPES) {
       var escaped = escaped(password, escape);
-      if (escaped.length > password.length) {
-        text = exactly(text, escaped);
+      try {
+        if (escaped.length > password.length) {
+          text = exactly(text, escaped);
+        }
+      } finally {
+        Arrays.fill(escaped, '\0');
       }
-      Arrays.fill(escaped, '\0');
     }
     return exactly(text, password);
   }
@@ -185,12 +196,15 @@ public final class Credentials {
   private static String exactly(String text, char[] password) {
     StringBuilder out = null;
     int at = 0;
-    for (int i = 0; i + password.length <= text.length(); i++) {
+    int i = 0;
+    while (i + password.length <= text.length()) {
       if (holds(text, i, password)) {
         out = out == null ? new StringBuilder(text.length()) : out;
-        out.append(text, at, i).append(MASK);
+        out.append(text, at, i).append(REDACTED);
         at = i + password.length;
-        i = at - 1;
+        i = at;
+      } else {
+        i++;
       }
     }
     return out == null ? text : out.append(text, at, text.length()).toString();
@@ -205,11 +219,17 @@ public final class Credentials {
     return true;
   }
 
+  // Compound names use letters and underscores. The two short forms stand alone.
+  private static boolean credential(String name) {
+    return WHOLE.matcher(name).matches()
+        || IDENTIFIER.matcher(name).matches() && PART.matcher(name).find();
+  }
+
   // Whether a word of the code names a credential.
-  private static boolean names(String code) {
-    var words = Pattern.compile("[\\p{L}\\p{N}_$]+").matcher(code);
+  private static boolean names(CharSequence code) {
+    var words = WORDS.matcher(code);
     while (words.find()) {
-      if (WORD.matcher(words.group().toLowerCase(Locale.ROOT)).matches()) {
+      if (credential(words.group().toLowerCase(Locale.ROOT))) {
         return true;
       }
     }

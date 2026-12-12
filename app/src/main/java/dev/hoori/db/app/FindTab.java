@@ -54,8 +54,8 @@ import java.util.function.Function;
  */
 final class FindTab implements Tab {
 
-  private static final DataGrid.Align LEFT = MonitorGrids.LEFT;
-  private static final DataGrid.Align RIGHT = MonitorGrids.RIGHT;
+  private static final DataGrid.Align LEFT = DataGrid.Align.LEFT;
+  private static final DataGrid.Align RIGHT = DataGrid.Align.RIGHT;
 
   /** What is searched. */
   enum In {
@@ -120,9 +120,9 @@ final class FindTab implements Tab {
 
   final DataGrid.Selection results = new DataGrid.Selection(DataGrid.Mode.ROWS);
   final DataGrid.Selection tables = new DataGrid.Selection(DataGrid.Mode.CELLS);
-  private final MonitorGrids.GridState objectWidths = new MonitorGrids.GridState();
-  private final MonitorGrids.GridState hitWidths = new MonitorGrids.GridState();
-  private final MonitorGrids.GridState tableWidths = new MonitorGrids.GridState();
+  private final GridColumns objectWidths = new GridColumns();
+  private final GridColumns hitWidths = new GridColumns();
+  private final GridColumns tableWidths = new GridColumns();
 
   private Lane lane; // the search's own session, or null while it has none
   private char[] password; // a copy, for masking it in what the server says; wiped as it ends
@@ -628,11 +628,11 @@ final class FindTab implements Tab {
     var shown = List.copyOf(found);
     var w = objectWidths.size(4);
     var columns = new ArrayList<DataGrid.Column>();
-    columns.add(MonitorGrids.column(w, 0, "Name", 10, LEFT, shown, Found::name)
+    columns.add(w.column(0, "Name", 10, LEFT, shown, Found::name)
         .cellIcon(i -> DataGrid.CellIcon.before(icon(s, shown.get(i).kind()), Icon.Variant.MUTED)));
-    columns.add(MonitorGrids.column(w, 1, "Kind", 5, LEFT, shown, f -> kind(f.kind())));
-    columns.add(MonitorGrids.column(w, 2, "In", 8, LEFT, shown, this::in));
-    columns.add(MonitorGrids.column(w, 3, "Match", 18, LEFT, shown, FindTab::matchText));
+    columns.add(w.column(1, "Kind", 5, LEFT, shown, f -> kind(f.kind())));
+    columns.add(w.column(2, "In", 8, LEFT, shown, this::in));
+    columns.add(w.column(3, "Match", 18, LEFT, shown, FindTab::matchText));
     Function<Found, String> key = f -> String.join(
         "\n",
         f.kind().name(),
@@ -640,7 +640,7 @@ final class FindTab implements Tab {
         f.table() == null ? "" : f.table().name(),
         f.name(),
         String.valueOf(f.inDefinition()));
-    var options = MonitorGrids.options(w, results, app, shown, key).onActivate(r -> open(s, r));
+    var options = w.options(results, app, shown, key).onActivate(r -> open(s, r));
     return DataGrid.dataGrid(columns, shown.size(), options)
         .key("results")
         .label("Results")
@@ -717,15 +717,14 @@ final class FindTab implements Tab {
     var shown = List.copyOf(candidates);
     var w = tableWidths.size(4);
     var columns = new ArrayList<DataGrid.Column>();
-    columns.add(MonitorGrids.column(w, 0, "Search", 4, LEFT, shown, x -> "")
+    columns.add(w.column(0, "Search", 4, LEFT, shown, _ -> "")
         .view(i -> Checkbox.checkbox(
                 i < chosen.length && chosen[i], asked == null ? () -> chosen[i] = !chosen[i] : null)
             .label("Search " + name(shown.get(i).table()))));
-    columns.add(MonitorGrids.column(w, 1, tableTitle(s), 12, LEFT, shown, x -> name(x.table()))
+    columns.add(w.column(1, tableTitle(s), 12, LEFT, shown, x -> name(x.table()))
         .cellIcon(i -> DataGrid.CellIcon.before(
             CatalogModel.tableIcon(s, id, shown.get(i).table()), Icon.Variant.MUTED)));
-    columns.add(MonitorGrids.column(
-        w,
+    columns.add(w.column(
         2,
         "Rows",
         5,
@@ -735,15 +734,14 @@ final class FindTab implements Tab {
             .mapToObj(n -> String.format(Locale.ROOT, "%,d", n))
             .findFirst()
             .orElse("")));
-    columns.add(MonitorGrids.column(
-        w,
+    columns.add(w.column(
         3,
         "Size",
         4,
         RIGHT,
         shown,
         x -> x.bytes().stream().mapToObj(Fetch::size).findFirst().orElse("")));
-    var options = MonitorGrids.options(w, tables, app, shown, x -> name(x.table()));
+    var options = w.options(tables, app, shown, x -> name(x.table()));
     return col()
         .grow(1)
         .minSize(0, 0)
@@ -792,23 +790,21 @@ final class FindTab implements Tab {
     var shown = List.copyOf(hits);
     var h = hitWidths.size(3);
     var columns = new ArrayList<DataGrid.Column>();
-    columns.add(MonitorGrids.column(
-        h, 0, tableTitle(s), 12, LEFT, shown, x -> name(x.table().table())));
-    columns.add(MonitorGrids.column(
-            h, 1, documents(s) ? "Field" : "Column", 10, LEFT, shown, x -> switch (x) {
-              case Hit hit -> hit.column();
-              case Skipped skipped -> "Not searched: " + skipped.why();
-            })
+    columns.add(h.column(0, tableTitle(s), 12, LEFT, shown, x -> name(x.table().table())));
+    columns.add(h.column(1, documents(s) ? "Field" : "Column", 10, LEFT, shown, x -> switch (x) {
+          case Hit hit -> hit.column();
+          case Skipped skipped -> "Not searched: " + skipped.why();
+        })
         .cellIcon(i -> shown.get(i) instanceof Skipped
             ? DataGrid.CellIcon.before(Symbol.WARNING, Icon.Variant.WARNING)
             : null));
-    columns.add(MonitorGrids.column(h, 2, "Hits", 4, RIGHT, shown, FindTab::hitText));
+    columns.add(h.column(2, "Hits", 4, RIGHT, shown, FindTab::hitText));
     Function<Result, String> key = x -> name(x.table().table()) + "\n"
         + switch (x) {
           case Hit hit -> hit.column();
           case Skipped _ -> "";
         };
-    var options = MonitorGrids.options(h, results, app, shown, key).onActivate(r -> open(s, r));
+    var options = h.options(results, app, shown, key).onActivate(r -> open(s, r));
     return DataGrid.dataGrid(columns, shown.size(), options)
         .key("results")
         .label("Results")

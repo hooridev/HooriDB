@@ -9,6 +9,7 @@ import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
@@ -49,26 +50,31 @@ public record SqlMonitor(Connection connection, Provider provider) implements Mo
   /** By the first of the dialect's queries that the server answers. */
   @Override
   public List<ServerVariable> variables() throws QueryException {
-    QueryException failed = null;
-    for (var sql : provider.dialect().monitor().variables()) {
+    var queries = provider.dialect().monitor().variables().iterator();
+    QueryException first = null;
+    do {
       try {
-        return Query.query(connection, provider, sql, rows -> {
-          boolean sourced = rows.getMetaData().getColumnCount() >= 3;
-          var variables = new ArrayList<ServerVariable>();
-          while (rows.next()) {
-            variables.add(Credentials.mask(new ServerVariable(
-                rows.getString(1), rows.getString(2), sourced ? rows.getString(3) : "")));
-          }
-          return List.copyOf(variables);
-        });
+        return Query.query(connection, provider, queries.next(), SqlMonitor::readVariables);
       } catch (QueryException e) {
         if (!fallsBack(e)) {
           throw e;
         }
-        failed = failed == null ? e : failed;
+        if (first == null) {
+          first = e;
+        }
       }
+    } while (queries.hasNext());
+    throw first;
+  }
+
+  private static List<ServerVariable> readVariables(ResultSet rows) throws SQLException {
+    boolean sourced = rows.getMetaData().getColumnCount() >= 3;
+    var variables = new ArrayList<ServerVariable>();
+    while (rows.next()) {
+      variables.add(Credentials.mask(new ServerVariable(
+          rows.getString(1), rows.getString(2), sourced ? rows.getString(3) : "")));
     }
-    throw failed;
+    return List.copyOf(variables);
   }
 
   // Whether the next query may answer where this one failed: not where the connection is gone or
@@ -112,7 +118,7 @@ public record SqlMonitor(Connection connection, Provider provider) implements Mo
           provider,
           Purpose.MONITOR,
           stop.sql(),
-          found -> Outcome.DONE,
+          _ -> Outcome.DONE,
           () -> Query.run(connection, provider, stop.sql(), statement -> {
             for (int i = 0; i < stop.values().size(); i++) {
               statement.setString(i + 1, stop.values().get(i));

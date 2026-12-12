@@ -47,7 +47,7 @@ class DocumentMonitorServerTest {
         assertFalse(found.ends());
         assertNotNull(found.elapsed());
         assertFalse(found.statement().contains("Pw-secret"), found.statement());
-        assertTrue(found.statement().contains(Credentials.MASK), found.statement());
+        assertTrue(found.statement().contains(Credentials.REDACTED), found.statement());
         assertFalse(found.statement().contains("lsid"), found.statement());
         // The idle connections of clients show too.
         assertTrue(sessions.stream().anyMatch(s -> s.state().equals("idle")), sessions.toString());
@@ -119,7 +119,7 @@ class DocumentMonitorServerTest {
                 seconds * 1000,
                 "comment",
                 Document.of("mark", mark, "pwd", "Pw-secret")));
-      } catch (DocumentException e) {
+      } catch (DocumentException _) {
         // Stopped at its time limit, or killed.
       }
     });

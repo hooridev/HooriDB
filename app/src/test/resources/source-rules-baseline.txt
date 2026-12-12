@@ -8,7 +8,6 @@ S1117 app/src/main/java/dev/hoori/db/app/SqlAssist.java#SqlAssist.Described.of e
 S1117 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.changesKey value
 S1168 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.columns
 S1168 app/src/main/java/dev/hoori/db/app/CatalogTree.java#CatalogTree.routines
-S1168 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.rows
 S1168 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab.pageRow
 S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Host.onLogged
 S1186 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.Target.afterChange
@@ -23,7 +22,6 @@ S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "Rename…"
 S1192 app/src/main/java/dev/hoori/db/app/CatalogTree.java "The connection was lost."
 S1192 app/src/main/java/dev/hoori/db/app/ConsoleTab.java "it switches to "
 S1192 app/src/main/java/dev/hoori/db/app/ConsoleTab.java " so far"
-S1192 app/src/main/java/dev/hoori/db/app/MonitorTab.java "Refresh"
 S135 app/src/main/java/dev/hoori/db/app/SqlCompletion.java#SqlCompletion.joins
 S1845 app/src/main/java/dev/hoori/db/app/Cells.java#Cells preview/PREVIEW
 S1845 app/src/main/java/dev/hoori/db/app/ConnectionColors.java#ConnectionColors choices/CHOICES
@@ -43,15 +41,12 @@ S1845 app/src/main/java/dev/hoori/db/app/ExportDialog.java#ExportDialog export/E
 S1845 app/src/main/java/dev/hoori/db/app/Frame.java#Frame notices/NOTICES
 S1845 app/src/main/java/dev/hoori/db/app/Frame.java#Frame workspace/WORKSPACE
 S1845 app/src/main/java/dev/hoori/db/app/Logos.java#Logos plain/PLAIN
-S1845 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab brief/BRIEF
-S1845 app/src/main/java/dev/hoori/db/app/NullabilityTab.java#NullabilityTab failed/FAILED
 S1845 app/src/main/java/dev/hoori/db/app/RoutineTab.java#RoutineTab cancel/CANCEL
 S1845 app/src/main/java/dev/hoori/db/app/SqlAssist.java#SqlAssist documentation/DOCUMENTATION
 S1845 app/src/main/java/dev/hoori/db/app/TableTab.java#TableTab refresh/REFRESH
 S1845 app/src/main/java/dev/hoori/db/app/TransferTab.java#TransferTab tables/TABLES
 S1845 app/src/main/java/dev/hoori/db/app/Updates.java#Updates dismiss/DISMISS
 S3358 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.explain
-S3358 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.send
 S3358 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.pendingCount
 S3776 app/src/main/java/dev/hoori/db/app/AgentWrites.java#AgentWrites.rollBackAndClose
 S3776 app/src/main/java/dev/hoori/db/app/CatalogModel.java#CatalogModel.children
@@ -70,8 +65,6 @@ S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.switchMode
 S3776 app/src/main/java/dev/hoori/db/app/ConsoleTab.java#ConsoleTab.want
 S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.asks
 S3776 app/src/main/java/dev/hoori/db/app/Frame.java#Frame.menus
-S3776 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.footer
-S3776 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.send
 S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.buildPreview
 S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.cellReadOnlyReason
 S3776 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.configureGrid
@@ -246,7 +239,6 @@ S7467 app/src/main/java/dev/hoori/db/app/DriversPanel.java#DriversPanel.delete
 S7467 app/src/main/java/dev/hoori/db/app/DriversPanel.java#DriversPanel.download
 S7467 app/src/main/java/dev/hoori/db/app/ExportDialog.java#ExportDialog.chosen
 S7467 app/src/main/java/dev/hoori/db/app/FileRunDialog.java#FileRunDialog.finish
-S7467 app/src/main/java/dev/hoori/db/app/FindTab.java#FindTab.chooser
 S7467 app/src/main/java/dev/hoori/db/app/HistoryDialog.java#HistoryDialog.view
 S7467 app/src/main/java/dev/hoori/db/app/HooriDb.java#HooriDb.main
 S7467 app/src/main/java/dev/hoori/db/app/HooriDb.java#HooriDb.main
@@ -257,7 +249,6 @@ S7467 app/src/main/java/dev/hoori/db/app/Keeping.java#Keeping.saveUiState
 S7467 app/src/main/java/dev/hoori/db/app/Keeping.java#Keeping.saveUiState
 S7467 app/src/main/java/dev/hoori/db/app/KeyringWorker.java#KeyringWorker.gaveUp
 S7467 app/src/main/java/dev/hoori/db/app/Lane.java#Lane.close
-S7467 app/src/main/java/dev/hoori/db/app/MonitorTab.java#MonitorTab.grid
 S7467 app/src/main/java/dev/hoori/db/app/Removal.java#Removal.next
 S7467 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.buildPreview
 S7467 app/src/main/java/dev/hoori/db/app/ResultEdits.java#ResultEdits.buildPreview

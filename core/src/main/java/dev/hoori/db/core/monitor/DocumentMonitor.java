@@ -1,5 +1,6 @@
 package dev.hoori.db.core.monitor;
 
+import dev.hoori.db.core.dialect.DocumentMonitorDialect;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentException;
 import dev.hoori.db.core.document.DocumentSession;
@@ -26,20 +27,22 @@ public record DocumentMonitor(DocumentSession session) implements Monitor {
     // A mark on the read, so that its own entry tells the monitor's session among the others.
     var mark = "HooriDB monitor " + UUID.randomUUID();
     try {
-      List<Document> entries;
-      try {
-        entries = all(monitor.database(), monitor.sessions(true, mark));
-      } catch (DocumentException e) {
-        if (e.kind() != DocumentException.Kind.SERVER
-            || e.code() != DocumentException.UNAUTHORIZED) {
-          throw e;
-        }
-        entries = all(monitor.database(), monitor.sessions(false, mark));
-      }
-      var masked = entries.stream().map(Credentials::mask).toList();
+      var masked = entries(monitor, mark).stream().map(Credentials::mask).toList();
       return List.copyOf(monitor.sessions(masked, mark));
     } catch (DocumentException e) {
       throw DocumentSession.query(e);
+    }
+  }
+
+  private List<Document> entries(DocumentMonitorDialect monitor, String mark)
+      throws DocumentException {
+    try {
+      return all(monitor.database(), monitor.sessions(true, mark));
+    } catch (DocumentException e) {
+      if (e.kind() != DocumentException.Kind.SERVER || e.code() != DocumentException.UNAUTHORIZED) {
+        throw e;
+      }
+      return all(monitor.database(), monitor.sessions(false, mark));
     }
   }
 

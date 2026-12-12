@@ -48,8 +48,6 @@ S1845 core/src/main/java/dev/hoori/db/core/dump/Dump.java#Dump.Content data/DATA
 S1845 core/src/main/java/dev/hoori/db/core/dump/Dump.java#Dump.Content structure/STRUCTURE
 S1845 core/src/main/java/dev/hoori/db/core/execution/FileRun.java#FileRun told/TOLD
 S1845 core/src/main/java/dev/hoori/db/core/mcp/McpServer.java#McpServer credential/CREDENTIAL
-S1845 core/src/main/java/dev/hoori/db/core/monitor/Credentials.java#Credentials holds/HOLDS
-S1845 core/src/main/java/dev/hoori/db/core/monitor/Credentials.java#Credentials mask/MASK
 S1845 core/src/main/java/dev/hoori/db/core/nullability/MySqlFamilyNullability.java#MySqlFamilyNullability mariadb/mariaDb
 S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads locks/LOCKS
 S1845 core/src/main/java/dev/hoori/db/core/sql/Reads.java#Reads query/QUERY
@@ -64,8 +62,6 @@ S3776 core/src/main/java/dev/hoori/db/core/data/PostgreSqlRows.java#PostgreSqlRo
 S3776 core/src/main/java/dev/hoori/db/core/data/Rows.java#Rows.each
 S3776 core/src/main/java/dev/hoori/db/core/data/Rows.java#Rows.read
 S3776 core/src/main/java/dev/hoori/db/core/data/Rows.java#Rows.render
-S3776 core/src/main/java/dev/hoori/db/core/monitor/Credentials.java#Credentials.mask
-S3776 core/src/main/java/dev/hoori/db/core/monitor/SqlMonitor.java#SqlMonitor.variables
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.givesUriPassword
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.masked
 S3776 core/src/main/java/dev/hoori/db/core/sql/Secrets.java#Secrets.namesPassword
@@ -107,7 +103,6 @@ S7467 core/src/main/java/dev/hoori/db/core/dump/PostgreSqlDump.java#PostgreSqlDu
 S7467 core/src/main/java/dev/hoori/db/core/execution/Status.java#Status.of
 S7467 core/src/main/java/dev/hoori/db/core/find/DocumentFinder.java#DocumentFinder.held
 S7467 core/src/main/java/dev/hoori/db/core/find/Finder.java#Finder.candidates
-S7467 core/src/main/java/dev/hoori/db/core/monitor/SqlMonitor.java#SqlMonitor.stop
 S7467 core/src/main/java/dev/hoori/db/core/transfer/Copier.java#Copier.circles
 S7467 core/src/main/java/dev/hoori/db/core/transfer/Order.java#Order.of
 S7467 core/src/main/java/dev/hoori/db/core/transfer/SqlSource.java#SqlSource.count
