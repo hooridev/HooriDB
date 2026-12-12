@@ -95,6 +95,11 @@ public final class Bson {
       bytes = bytes.clone();
     }
 
+    /** The same value if it fits, otherwise a prefix with the original subtype. */
+    public Binary prefix(int limit) {
+      return bytes.length <= limit ? this : new Binary(subtype, Arrays.copyOf(bytes, limit));
+    }
+
     /** A UUID, as subtype 4 holds it: its 16 bytes, most significant first. */
     public static Binary of(UUID uuid) {
       var buffer = ByteBuffer.allocate(16);

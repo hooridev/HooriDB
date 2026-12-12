@@ -1,13 +1,9 @@
 package dev.hoori.db.core.mcp;
 
-import dev.hoori.db.core.Texts;
 import dev.hoori.db.core.connect.Connector;
 import dev.hoori.db.core.connection.Provider;
-import dev.hoori.db.core.data.Binary;
-import dev.hoori.db.core.data.Cut;
 import dev.hoori.db.core.data.Field;
 import dev.hoori.db.core.data.Kind;
-import dev.hoori.db.core.document.Bson;
 import dev.hoori.db.core.document.Commands;
 import dev.hoori.db.core.document.Document;
 import dev.hoori.db.core.document.DocumentRun;
@@ -25,19 +21,10 @@ import dev.hoori.db.core.log.Purpose;
 import dev.hoori.db.core.query.Query;
 import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.sql.Reads;
-import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.OffsetDateTime;
-import java.time.OffsetTime;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import tools.jackson.databind.json.JsonMapper;
@@ -64,11 +51,6 @@ public final class AgentQuery {
 
   private static final int PORTION_SIZE = 100;
   static final int MAX_GRID_FIELDS = 50;
-  private static final int MAX_BINARY_BYTES = (MAX_CELL_CHARS / 4) * 3;
-  private static final long MAX_SAFE_INTEGER = (1L << 53) - 1;
-  private static final BigInteger MAX_SAFE_BIG = BigInteger.valueOf(MAX_SAFE_INTEGER);
-  private static final BigInteger MIN_SAFE_BIG = BigInteger.valueOf(-MAX_SAFE_INTEGER);
-  private static final HexFormat HEX = HexFormat.of();
   private static final JsonMapper COMPACT = JsonMapper.builder().build();
 
   private static final String EMPTY_STATEMENT = "Statement must not be empty.";
@@ -543,10 +525,9 @@ public final class AgentQuery {
         return false;
       }
       var rowNode = COMPACT.createArrayNode();
-      boolean rowHadCut = false;
-      for (var value : row) {
-        rowHadCut |= appendValue(rowNode, value);
-      }
+      var values = new AgentValues();
+      var cells = values.row(row);
+      values.write(rowNode, cells);
       byte[] encoded = COMPACT.writeValueAsBytes(rowNode);
       int delta = (rowsNode.isEmpty() ? 0 : 1) + encoded.length;
       if (usedBytes + delta > maxResponseBytes) {
@@ -555,8 +536,8 @@ public final class AgentQuery {
       }
       usedBytes += delta;
       rowsNode.add(rowNode);
-      rawRows.add(bounded(row)); // the grid shows what the agent got, no more
-      cellsTruncated |= rowHadCut;
+      rawRows.add(cells);
+      cellsTruncated |= values.truncated();
       return true;
     }
 
@@ -650,8 +631,8 @@ public final class AgentQuery {
         markTruncated(REASON_MAX_ROWS);
         return false;
       }
-      var cut = new boolean[1];
-      var boundedDoc = boundDocument(document, cut);
+      var values = new AgentValues();
+      var boundedDoc = values.document(document);
       var node = COMPACT.readTree(ExtendedJson.of(boundedDoc));
       byte[] encoded = COMPACT.writeValueAsBytes(node);
       int delta = (documentsNode.isEmpty() ? 0 : 1) + encoded.length;
@@ -662,7 +643,7 @@ public final class AgentQuery {
       usedBytes += delta;
       documentsNode.add(node);
       kept.add(boundedDoc);
-      cellsTruncated |= cut[0];
+      cellsTruncated |= values.truncated();
       return true;
     }
 
@@ -691,7 +672,7 @@ public final class AgentQuery {
       var gridFields = gridFields(kept);
       var gridRows = new ArrayList<List<Object>>(kept.size());
       for (var doc : kept) {
-        gridRows.add(bounded(Values.row(gridFields, doc)));
+        gridRows.add(new AgentValues().row(Values.row(gridFields, doc)));
       }
       return new Outcome.Rows(
           gridFields,
@@ -727,193 +708,5 @@ public final class AgentQuery {
     fields.add(new Field(
         "(" + more + " more field" + (more == 1 ? "" : "s") + " not shown)", "", Kind.TEXT));
     return fields;
-  }
-
-  private static Document boundDocument(Document document, boolean[] cut) {
-    var entries = new ArrayList<Document.Entry>(document.size());
-    for (var entry : document.entries()) {
-      entries.add(new Document.Entry(entry.name(), boundField(entry.value(), cut)));
-    }
-    return new Document(entries);
-  }
-
-  // A document or an array in a field is one cell, as the grid shows it: cut as a whole by its
-  // Relaxed Extended JSON text, which then goes as a string.
-  private static Object boundField(Object value, boolean[] cut) {
-    if (!(value instanceof Document) && !(value instanceof List<?>)) {
-      return boundBson(value, cut);
-    }
-    var json = ExtendedJson.of(value);
-    if (json.length() <= MAX_CELL_CHARS) {
-      return value;
-    }
-    cut[0] = true;
-    return Texts.start(json, MAX_CELL_CHARS) + TRUNCATED_MARKER;
-  }
-
-  private static Object boundBson(Object value, boolean[] cut) {
-    return switch (value) {
-      case String s -> boundString(s, cut);
-      case Bson.Binary b
-      when b.bytes().length > MAX_BINARY_BYTES -> {
-        cut[0] = true;
-        yield new Bson.Binary(b.subtype(), Arrays.copyOf(b.bytes(), MAX_BINARY_BYTES));
-      }
-      case Bson.Code(var code, var scope) ->
-        new Bson.Code(boundString(code, cut), scope == null ? null : boundDocument(scope, cut));
-      case Bson.Regex(var pattern, var options) ->
-        new Bson.Regex(boundString(pattern, cut), boundString(options, cut));
-      case Bson.Symbol(var symbol) -> new Bson.Symbol(boundString(symbol, cut));
-      case Bson.DbPointer(var ns, var id) -> new Bson.DbPointer(boundString(ns, cut), id);
-      case null, default -> value;
-    };
-  }
-
-  private static String boundString(String text, boolean[] cut) {
-    if (text.length() <= MAX_CELL_CHARS) {
-      return text;
-    }
-    cut[0] = true;
-    return Texts.start(text, MAX_CELL_CHARS) + TRUNCATED_MARKER;
-  }
-
-  // A row's values cut as the response cuts them, for what is kept beside it.
-  static List<Object> bounded(List<Object> row) {
-    var out = new ArrayList<Object>(row.size());
-    for (var value : row) {
-      out.add(boundedValue(value));
-    }
-    return out;
-  }
-
-  private static Object boundedValue(Object value) {
-    return switch (value) {
-      case null -> null;
-      case Cut c -> Texts.start(c.start(), MAX_CELL_CHARS) + TRUNCATED_MARKER;
-      case String text
-      when text.length() > MAX_CELL_CHARS -> Texts.start(text, MAX_CELL_CHARS) + TRUNCATED_MARKER;
-      case Binary b
-      when b.bytes().length > MAX_CELL_CHARS / 2 ->
-        new Binary(Arrays.copyOf(b.bytes(), MAX_CELL_CHARS / 2), b.length());
-      // The string the response sends where it sends one, as 1E-15000, cut as it cuts it.
-      case BigDecimal n when !sentAsNumber(n) -> cutText(decimalString(n));
-      // By its digits, as the response cuts it.
-      case BigInteger n when n.toString().length() > MAX_CELL_CHARS -> cutText(n.toString());
-      default -> value;
-    };
-  }
-
-  /** Appends one core value as JSON; returns {@code true} if the cell was cut. */
-  static boolean appendValue(ArrayNode out, Object value) {
-    return switch (value) {
-      case null -> {
-        out.addNull();
-        yield false;
-      }
-      case Boolean b -> {
-        out.add(b);
-        yield false;
-      }
-      case Long n -> appendLong(out, n);
-      case BigInteger n -> appendBigInteger(out, n);
-      case BigDecimal n -> appendBigDecimal(out, n);
-      case Float f -> appendFloat(out, f);
-      case Double d -> appendDouble(out, d);
-      case LocalDate _, LocalTime _, OffsetTime _, LocalDateTime _, OffsetDateTime _ -> {
-        out.add(dev.hoori.db.core.file.Texts.of(value));
-        yield false;
-      }
-      case Binary b -> appendBinary(out, b);
-      case Cut c -> {
-        out.add(Texts.start(c.start(), MAX_CELL_CHARS) + TRUNCATED_MARKER);
-        yield true;
-      }
-      case String s -> appendString(out, s);
-      default -> appendString(out, value.toString());
-    };
-  }
-
-  private static boolean appendLong(ArrayNode out, long value) {
-    if (value >= -MAX_SAFE_INTEGER && value <= MAX_SAFE_INTEGER) {
-      out.add(value);
-    } else {
-      out.add(Long.toString(value));
-    }
-    return false;
-  }
-
-  private static boolean appendBigInteger(ArrayNode out, BigInteger value) {
-    if (value.compareTo(MIN_SAFE_BIG) >= 0 && value.compareTo(MAX_SAFE_BIG) <= 0) {
-      out.add(value.longValueExact());
-      return false;
-    }
-    return appendString(out, value.toString());
-  }
-
-  private static boolean appendBigDecimal(ArrayNode out, BigDecimal value) {
-    // As a number only where it fits a double and its digits a cell: 1 with 1,500 zeros is cut too.
-    if (sentAsNumber(value)) {
-      out.add(value);
-      return false;
-    }
-    return appendString(out, decimalString(value));
-  }
-
-  private static boolean sentAsNumber(BigDecimal value) {
-    return fitsDouble(value) && decimalString(value).length() <= MAX_CELL_CHARS;
-  }
-
-  private static String cutText(String text) {
-    return text.length() <= MAX_CELL_CHARS
-        ? text
-        : Texts.start(text, MAX_CELL_CHARS) + TRUNCATED_MARKER;
-  }
-
-  private static boolean fitsDouble(BigDecimal value) {
-    double asDouble = value.doubleValue();
-    return Double.isFinite(asDouble)
-        && new BigDecimal(Double.toString(asDouble)).compareTo(value) == 0;
-  }
-
-  // Avoids OOM from toPlainString() on extreme exponents (e.g. 1E1000000).
-  private static String decimalString(BigDecimal value) {
-    long plainLength = Math.max((long) value.precision(), Math.abs((long) value.scale()));
-    return plainLength > MAX_CELL_CHARS + 16L ? value.toString() : value.toPlainString();
-  }
-
-  private static boolean appendFloat(ArrayNode out, float value) {
-    if (Float.isFinite(value)) {
-      out.add(value);
-    } else {
-      out.add(Float.toString(value));
-    }
-    return false;
-  }
-
-  private static boolean appendDouble(ArrayNode out, double value) {
-    if (Double.isFinite(value)) {
-      out.add(value);
-    } else {
-      out.add(Double.toString(value));
-    }
-    return false;
-  }
-
-  private static boolean appendBinary(ArrayNode out, Binary binary) {
-    int maxBytes = MAX_CELL_CHARS / 2;
-    byte[] bytes = binary.bytes();
-    boolean cut = binary.cut() || bytes.length > maxBytes;
-    String hex = HEX.formatHex(bytes, 0, Math.min(bytes.length, maxBytes));
-    out.add(cut ? hex + TRUNCATED_MARKER : hex);
-    return cut;
-  }
-
-  private static boolean appendString(ArrayNode out, String text) {
-    if (text.length() <= MAX_CELL_CHARS) {
-      out.add(text);
-      return false;
-    }
-    out.add(Texts.start(text, MAX_CELL_CHARS) + TRUNCATED_MARKER);
-    return true;
   }
 }

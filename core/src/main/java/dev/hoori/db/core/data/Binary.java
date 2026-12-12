@@ -19,6 +19,11 @@ public record Binary(byte[] bytes, long length) {
     return bytes.clone();
   }
 
+  /** At most the first given number of bytes, retaining the original length. */
+  public Binary prefix(int limit) {
+    return bytes.length <= limit ? this : new Binary(Arrays.copyOf(bytes, limit), length);
+  }
+
   /** Whether the data is longer than what was read. */
   public boolean cut() {
     return bytes.length < length;
