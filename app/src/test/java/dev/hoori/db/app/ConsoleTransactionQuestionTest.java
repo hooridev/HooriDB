@@ -1,12 +1,12 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.ConsoleTest.COUNT;
 import static dev.hoori.db.app.ConsoleTest.ORDERS;
 import static dev.hoori.db.app.ConsoleTest.PAY;
@@ -57,13 +57,13 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
    */
   @Test
   void theStatusBarLeavesAWindowAskingForAPasswordAsItIs() throws Exception {
-    servers.serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", CatalogTreeTest.MARIA_OUTLINE, "x");
+    servers.serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", CatalogRig.MARIA_OUTLINE, "x");
     var app = c.app(SHOP, INVENTORY);
     c.ready(app, SHOP, INVENTORY);
     String item = "1 console may hold uncommitted work";
     c.run(
         app,
-        CatalogTreeTest.START + menu(SHOP.name(), "New console") + SETTLE + MANUAL + type(PAY)
+        CatalogRig.START + menu(SHOP.name(), "New console") + SETTLE + MANUAL + type(PAY)
             + RUN
             + "press #main-menu\nframe\nadvance 1\nframe\npress role=menuitem label=\"Help\"\nframe\nadvance 1\nframe\n"
             + "press role=menuitem label=\"About HooriDB\"\nframe\nadvance 1\nframe\n"
@@ -397,7 +397,7 @@ class ConsoleTransactionQuestionTest extends ConsoleTransactions {
     servers.fail(
         "tables " + PG + "/shop.public",
         FakeServers.notRead(CatalogException.Failure.CONNECTION_LOST));
-    c.run(app, CatalogTreeTest.open("shop") + SETTLE + CatalogTreeTest.open("public") + SETTLE);
+    c.run(app, CatalogRig.open("shop") + SETTLE + CatalogRig.open("public") + SETTLE);
     assertFalse(app.state().catalog.active(SHOP.id()), "the tree's connection is lost");
     app.state().put(SHOP.withColor(Color.RED));
     // And as the tree's connection is given up, as when its password is not given.

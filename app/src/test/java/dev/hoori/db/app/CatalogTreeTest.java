@@ -1,5 +1,21 @@
 package dev.hoori.db.app;
 
+import static dev.hoori.db.app.CatalogRig.FK_OUTLINE;
+import static dev.hoori.db.app.CatalogRig.INDEX_OUTLINE;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.LEGACY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.MONGO_INDEX_OUTLINE;
+import static dev.hoori.db.app.CatalogRig.MYSQL;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.PG_OUTLINE;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.menuPath;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.FakeSecrets.PASSWORD;
 import static dev.hoori.db.app.TreeText.line;
 import static dev.hoori.db.app.TreeText.message;
@@ -10,367 +26,88 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.rethinkj.ui.App;
-import com.rethinkj.ui.Script;
 import com.rethinkj.ui.kit.Symbol;
-import dev.hoori.db.core.Await;
-import dev.hoori.db.core.TestServer;
 import dev.hoori.db.core.catalog.CatalogException;
 import dev.hoori.db.core.connect.ConnectionException;
 import dev.hoori.db.core.connect.ConnectionException.Failure;
 import dev.hoori.db.core.connection.ConnectionProfile;
-import dev.hoori.db.core.connection.ConsoleStore;
-import dev.hoori.db.core.connection.HistoryStore;
 import dev.hoori.db.core.connection.Provider;
 import dev.hoori.db.core.connection.Settings;
 import dev.hoori.db.core.connection.SettingsStore;
-import dev.hoori.db.core.connection.Workspace;
-import dev.hoori.db.core.connection.WorkspaceStore;
 import dev.hoori.db.core.driver.Driver;
-import dev.hoori.db.core.driver.DriverStore;
-import dev.hoori.db.core.secret.Keyring;
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.ZoneId;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.function.BooleanSupplier;
-import java.util.stream.Stream;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The catalog: connections that open onto what their servers hold. */
 class CatalogTreeTest {
-
-  static final String PG = "pg.example.com";
-  static final String MARIA = "maria.example.com";
-  static final String MYSQL = "mysql.example.com";
-
-  static final String PG_OUTLINE = """
-      shop
-        public
-          customers
-            *id: integer
-            name: text
-            email: character varying(255)
-          orders
-            *id: bigint
-            customer_id: integer
-            placed_at: timestamp with time zone
-            total: numeric(12,2)
-          @order_totals
-            customer_id: integer
-            total: numeric
-        sales
-          invoices
-            *id: integer
-            amount: numeric(12,2)
-        ~information_schema
-          @columns
-            table_name: name
-        ~pg_catalog
-          pg_class
-            oid: oid
-        ~pg_toast
-      analytics
-        tracking
-          events
-            *id: bigint
-            kind: text
-      postgres
-        reports
-      ~template0
-      ~template1
-      """;
-
-  static final String MARIA_OUTLINE = """
-      inventory
-        items
-          *id: int(11)
-          sku: varchar(32)
-          name: varchar(200)
-        stock
-          *item_id: int(11)
-          *warehouse: varchar(8)
-          quantity: int(11)
-        @low_stock
-          item_id: int(11)
-      ~information_schema
-      ~mysql
-      ~performance_schema
-      """;
-
-  static final String MYSQL_OUTLINE = """
-      legacy
-        accounts
-          *id: int
-          login: varchar(64)
-      ~mysql
-      ~sys
-      """;
-
   @TempDir
   Path dir;
 
-  final FakeSecrets secrets = new FakeSecrets();
-  final FakeServers servers = new FakeServers()
-      .serve(PG, Provider.POSTGRESQL, "16.4", PG_OUTLINE)
-      .serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", MARIA_OUTLINE)
-      .serve(MYSQL, Provider.MYSQL, "8.4.3", MYSQL_OUTLINE);
-  FakeDrivers repository;
-  final List<App<State>> apps = new ArrayList<>();
-  Updater updater; // what the next app updates itself with, or null for none
-  String version = HooriDb.version(); // the version the next app runs as
-
-  static final ConnectionProfile SHOP = ConnectionProfile.of(Provider.POSTGRESQL)
-      .withName("shop-prod")
-      .withHost(PG)
-      .withDatabase("shop")
-      .withUser("shop_app");
-  static final ConnectionProfile INVENTORY = ConnectionProfile.of(Provider.MARIADB)
-      .withName("inventory")
-      .withHost(MARIA)
-      .withUser("inv");
-  static final ConnectionProfile LEGACY =
-      ConnectionProfile.of(Provider.MYSQL).withName("legacy").withHost(MYSQL).withUser("app");
+  @AutoClose
+  private CatalogRig rig;
 
   @BeforeEach
   void setUp() throws Exception {
-    repository = new FakeDrivers(Files.createDirectories(dir.resolve("repository"))).publishAll();
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    servers.openAll();
-    secrets.release();
-    for (var app : apps) {
-      app.await(Duration.ofSeconds(10));
-      app.state().catalog.closeAll(app.state());
-      app.state().drivers.close();
-    }
-  }
-
-  /** The drivers in the folder, as an earlier session would have left them. */
-  void downloaded() throws Exception {
-    var store = new DriverStore(dir.resolve("drivers"), repository);
-    for (var provider : Provider.values()) {
-      store.download(Driver.of(provider), FakeDrivers.VERSION, DriverStore.Progress.NONE);
-    }
-  }
-
-  /** The app with these connections, the made-up servers and the keyring in memory. */
-  App<State> app(ConnectionProfile... profiles) throws IOException {
-    return app(servers, () -> new Keyring.Available(secrets), profiles);
-  }
-
-  /** The app with these connections, servers and way of finding the keyring. */
-  App<State> app(
-      Servers servers,
-      java.util.concurrent.Callable<Keyring> keyring,
-      ConnectionProfile... profiles)
-      throws IOException {
-    fresh();
-    return again(servers, keyring, profiles);
-  }
-
-  /** The app with this workspace, the made-up servers and the keyring in memory. */
-  App<State> app(Workspace workspace) throws IOException {
-    fresh();
-    new WorkspaceStore(dir.resolve("config")).save(workspace);
-    return start(servers, () -> new Keyring.Available(secrets));
-  }
-
-  /** The app started again with what the apps before it saved, once they are done. */
-  App<State> restarted() throws IOException {
-    settled();
-    return start(servers, () -> new Keyring.Available(secrets));
-  }
-
-  // A start of its own: what an app before it kept of its consoles is not restored.
-  private void fresh() throws IOException {
-    settled();
-    Files.deleteIfExists(dir.resolve("config").resolve(ConsoleStore.FILE));
-    Files.deleteIfExists(dir.resolve("config").resolve(HistoryStore.FILE));
-  }
-
-  private void settled() throws IOException {
-    try {
-      for (var earlier : apps) {
-        earlier.await(Duration.ofSeconds(10));
-      }
-    } catch (InterruptedException _) {
-      Thread.currentThread().interrupt();
-      throw new java.io.InterruptedIOException();
-    }
-  }
-
-  /** The app started again with these connections, and the consoles and history kept before. */
-  App<State> again(ConnectionProfile... profiles) throws IOException {
-    return again(servers, () -> new Keyring.Available(secrets), profiles);
-  }
-
-  private App<State> again(
-      Servers servers,
-      java.util.concurrent.Callable<Keyring> keyring,
-      ConnectionProfile... profiles)
-      throws IOException {
-    new WorkspaceStore(dir.resolve("config")).save(new Workspace(List.of(profiles)));
-    return start(servers, keyring);
-  }
-
-  private App<State> start(Servers servers, java.util.concurrent.Callable<Keyring> keyring) {
-    var app = HooriDb.app(
-        dir.resolve("config"),
-        keyring,
-        repository.drivers(dir.resolve("drivers")),
-        Tester.SERVER,
-        servers,
-        updater,
-        version);
-    app.state().zone = ZONE;
-    apps.add(app);
-    return app;
-  }
-
-  /** The zone in which moments show, whatever the machine's: an hour from UTC, two in summer. */
-  static final ZoneId ZONE = ZoneId.of("Europe/Berlin");
-
-  static final String START = """
-      size 1200 760
-      frame
-      await
-      frame
-      await
-      frame
-      advance 1
-      frame
-      """;
-
-  /** Lets in what the work delivers, and what that starts, several times over. */
-  static final String SETTLE = "await\nframe\n".repeat(6) + "advance 1\nframe\n";
-
-  /** Selects the row and opens it. */
-  static String open(String label) {
-    return "press role=treeitem label=\"" + label + "\"\nkey ArrowRight\nframe\n";
-  }
-
-  static String menu(String row, String... path) {
-    return "press role=treeitem label=\"" + row + "\" right\nframe\nadvance 1\nframe\n"
-        + menuPath(path);
-  }
-
-  static String menuPath(String... path) {
-    var script = new StringBuilder();
-    for (String item : path) {
-      script
-          .append("press role=menuitem label=\"")
-          .append(item)
-          .append("\"\nframe\nadvance 1\nframe\n");
-    }
-    return script.toString();
-  }
-
-  void run(App<State> app, String script) throws IOException {
-    Script.run(script, app, dir.resolve("out"));
-  }
-
-  String tree(String snap) throws IOException {
-    return Files.readString(dir.resolve("out").resolve(snap + ".tree.txt"));
-  }
-
-  void noPassword() throws IOException {
-    try (Stream<Path> files = Files.list(dir.resolve("out"))) {
-      for (var file : files.filter(f -> f.toString().endsWith(".tree.txt")).toList()) {
-        assertFalse(Files.readString(file).contains(PASSWORD), file.toString());
-      }
-    }
-  }
-
-  static void eventually(BooleanSupplier condition) throws InterruptedException {
-    Await.until(
-        Duration.ofSeconds(5),
-        "the application condition",
-        condition::getAsBoolean,
-        Boolean.TRUE::equals);
-  }
-
-  /** The drivers loaded and the passwords kept for this session, so that opening connects. */
-  void ready(App<State> app, ConnectionProfile... profiles) throws Exception {
-    downloaded();
-    var s = app.state();
-    for (var p : profiles) {
-      // As after the lookup of a connection opened earlier in this session.
-      s.drivers.recommend(Driver.of(p.provider()), FakeDrivers.VERSION);
-      s.drivers.load(app, Driver.of(p.provider()), FakeDrivers.VERSION, d -> {}, e -> {});
-      s.rememberPassword(p.id(), PASSWORD.toCharArray());
-    }
+    rig = new CatalogRig(dir);
   }
 
   @Test
   void openingAConnectionShowsItsDatabases() throws Exception {
-    downloaded();
-    secrets.stored.put(SHOP.id(), PASSWORD);
-    var app = app(SHOP);
-    var held = servers.hold("open " + PG + "/shop");
-    run(app, START + open("shop-prod") + "await\nframe\n".repeat(3) + "snap connecting\n");
-    String connecting = tree("connecting");
+    rig.downloaded();
+    rig.secrets.stored.put(SHOP.id(), PASSWORD);
+    var app = rig.app(SHOP);
+    var held = rig.servers.hold("open " + PG + "/shop");
+    rig.run(app, START + open("shop-prod") + "await\nframe\n".repeat(3) + "snap connecting\n");
+    String connecting = rig.tree("connecting");
     assertTrue(row(connecting, "shop-prod").contains("role=progressbar label=\"Connecting\""));
     assertTrue(connecting.contains("\"Connecting…\""), connecting);
     String bar = line(connecting, "#connected"); // the status bar's part
     assertTrue(bar.contains("label=\"Connecting…\"") && bar.contains("value=\"busy\""), bar);
     held.countDown();
-    run(app, SETTLE + "snap connected\n");
-    var connected = tree("connected");
+    rig.run(app, SETTLE + "snap connected\n");
+    var connected = rig.tree("connected");
     assertEquals(
         List.of("shop-prod", "  shop", "  analytics", "  postgres", "  template0", "  template1"),
         rows(connected));
     assertFalse(row(connected, "shop-prod").contains("progressbar"), connected);
     assertTrue(message(connected).contains("\"Connected to shop-prod\""), connected);
-    assertEquals(List.of(PASSWORD), servers.passwords);
-    noPassword();
-  }
-
-  App<State> connectedH2(String database) throws Exception {
-    var profile = ConnectionProfile.of(Provider.H2).withHost("mem:" + database).withName("local");
-    Servers real = (p, password, driver, timeout) ->
-        Servers.SERVER.open(p, password, TestServer.driver(Provider.H2), timeout);
-    var app = app(real, () -> new Keyring.Available(secrets), profile);
-    ready(app, profile);
-    run(app, START + open("local") + SETTLE);
-    return app;
+    assertEquals(List.of(PASSWORD), rig.servers.passwords);
+    rig.noPassword();
   }
 
   @Test
   void h2ConsoleAndBrowserShareTheNamedDatabaseAndCompleteItsColumns() throws Exception {
-    var app = connectedH2("orders");
-    run(
+    var app = rig.connectedH2("orders");
+    rig.run(
         app,
         menu("local", "New console") + SETTLE
             + ConsoleTest.type(
                 "CREATE TABLE items(item_id BIGINT PRIMARY KEY); INSERT INTO items VALUES (42);")
             + ConsoleTest.RUN_ALL + "snap created\n");
-    assertTrue(rows(tree("created")).contains("  ORDERS"), tree("created"));
-    run(
+    assertTrue(rows(rig.tree("created")).contains("  ORDERS"), rig.tree("created"));
+    rig.run(
         app,
         open("ORDERS") + SETTLE + open("PUBLIC") + SETTLE + open("ITEMS") + SETTLE
             + "press #sql\nkey A control\n" + ConsoleTest.type("SELECT * FROM items i WHERE i.")
             + ConsoleEditorTest.COMPLETE + SETTLE + "snap columns\n");
-    var options = ConsoleEditorTest.options(tree("columns"));
+    var options = ConsoleEditorTest.options(rig.tree("columns"));
     assertTrue(options.contains("ITEM_ID"), options.toString());
 
-    run(
+    rig.run(
         app,
         "key Escape\nframe\n" + menu("ORDERS") + "snap database\nkey Escape\nframe\n"
             + menu("PUBLIC") + "snap schema\n");
-    var database = tree("database");
+    var database = rig.tree("database");
     assertTrue(database.contains("role=menuitem label=\"Run SQL file…\""), database);
     assertFalse(database.contains("role=menuitem label=\"Data\""), database);
     assertFalse(database.contains("role=menuitem label=\"Structure\""), database);
-    var schema = tree("schema");
+    var schema = rig.tree("schema");
     assertTrue(schema.contains("role=menuitem label=\"Export data…\""), schema);
     assertTrue(schema.contains("role=menuitem label=\"Structure\""), schema);
     assertFalse(schema.contains("role=menuitem label=\"Data\""), schema);
@@ -378,20 +115,20 @@ class CatalogTreeTest {
 
   @Test
   void thePasswordKeptForTheSessionComesFirst() throws Exception {
-    downloaded();
-    secrets.stored.put(SHOP.id(), "from-the-keyring");
-    var app = app(SHOP);
+    rig.downloaded();
+    rig.secrets.stored.put(SHOP.id(), "from-the-keyring");
+    var app = rig.app(SHOP);
     app.state().rememberPassword(SHOP.id(), PASSWORD.toCharArray());
-    run(app, START + open("shop-prod") + SETTLE + "snap end\n");
-    assertEquals(List.of(PASSWORD), servers.passwords);
-    assertTrue(rows(tree("end")).contains("  shop"));
+    rig.run(app, START + open("shop-prod") + SETTLE + "snap end\n");
+    assertEquals(List.of(PASSWORD), rig.servers.passwords);
+    assertTrue(rows(rig.tree("end")).contains("  shop"));
   }
 
   @Test
   void withoutAPasswordTheAppAsksForIt() throws Exception {
-    downloaded();
-    var app = app(SHOP);
-    run(app, START + open("shop-prod") + SETTLE + """
+    rig.downloaded();
+    var app = rig.app(SHOP);
+    rig.run(app, START + open("shop-prod") + SETTLE + """
         snap asked
         press role=textbox label="Password"
         type "hunter2"
@@ -406,26 +143,26 @@ class CatalogTreeTest {
         advance 1
         frame
         """ + SETTLE + "snap end\n");
-    String asked = tree("asked");
+    String asked = rig.tree("asked");
     assertTrue(line(asked, "role=dialog").contains("label=\"Password for shop-prod\""), asked);
     assertTrue(asked.contains("\"Enter the password of shop_app on pg.example.com.\""), asked);
     assertTrue(row(asked, "shop-prod").contains("progressbar"), "it waits: " + asked);
     assertTrue(asked.contains("\"Waiting for the password…\""), asked);
-    assertTrue(tree("typed").contains("\"" + "•".repeat(7) + "\""), tree("typed"));
-    var shown = line(tree("shown"), "label=\"Password\"");
+    assertTrue(rig.tree("typed").contains("\"" + "•".repeat(7) + "\""), rig.tree("typed"));
+    var shown = line(rig.tree("shown"), "label=\"Password\"");
     assertTrue(shown.contains("\"" + "•".repeat(7) + "\"") && shown.contains("password revealed"));
-    assertEquals(List.of(PASSWORD), servers.passwords);
-    assertTrue(rows(tree("end")).contains("  shop"), tree("end"));
+    assertEquals(List.of(PASSWORD), rig.servers.passwords);
+    assertTrue(rows(rig.tree("end")).contains("  shop"), rig.tree("end"));
     assertTrue(app.state().remembers(SHOP.id()), "kept for this session");
-    assertTrue(secrets.stored.isEmpty(), "the keyring was not written");
-    noPassword();
+    assertTrue(rig.secrets.stored.isEmpty(), "the keyring was not written");
+    rig.noPassword();
   }
 
   @Test
   void aPasswordNotKeptIsAskedForAgain() throws Exception {
-    downloaded();
-    var app = app(SHOP);
-    run(
+    rig.downloaded();
+    var app = rig.app(SHOP);
+    rig.run(
         app,
         START + open("shop-prod") + SETTLE + """
         press role=textbox label="Password"
@@ -437,15 +174,15 @@ class CatalogTreeTest {
         """ + SETTLE + menu("shop-prod", "Disconnect")
             + open("shop-prod") + SETTLE + "snap end\n");
     assertFalse(app.state().remembers(SHOP.id()));
-    assertTrue(line(tree("end"), "role=dialog").contains("\"Password for shop-prod\""));
+    assertTrue(line(rig.tree("end"), "role=dialog").contains("\"Password for shop-prod\""));
   }
 
   @Test
   void aMissingDriverIsAskedAboutAndDownloaded() throws Exception {
-    secrets.stored.put(SHOP.id(), PASSWORD);
-    secrets.stored.put(LEGACY.id(), PASSWORD);
-    var app = app(SHOP, LEGACY);
-    run(
+    rig.secrets.stored.put(SHOP.id(), PASSWORD);
+    rig.secrets.stored.put(LEGACY.id(), PASSWORD);
+    var app = rig.app(SHOP, LEGACY);
+    rig.run(
         app,
         START + open("shop-prod") + SETTLE + """
         snap asked
@@ -461,20 +198,20 @@ class CatalogTreeTest {
         frame
         snap declined
         """);
-    String asked = tree("asked");
+    String asked = rig.tree("asked");
     assertTrue(line(asked, "role=dialog").contains("label=\"Driver needed\""), asked);
     assertTrue(
         line(asked, "role=note").contains("label=\"Download PostgreSQL JDBC 42.7.14?\""), asked);
     assertTrue(asked.contains("\"Waiting for the driver…\""), asked);
-    String downloading = tree("downloading");
+    String downloading = rig.tree("downloading");
     assertTrue(line(downloading, "role=dialog").contains("label=\"Driver needed\""), downloading);
     assertTrue(downloading.contains("label=\"Downloading PostgreSQL JDBC\""), downloading);
-    String downloaded = tree("downloaded");
+    String downloaded = rig.tree("downloaded");
     assertFalse(downloaded.contains("role=dialog"), downloaded);
     assertTrue(rows(downloaded).contains("  shop"), downloaded);
     assertTrue(
-        line(tree("mysql"), "role=note").contains("\"Download MySQL Connector/J 42.7.14?\""));
-    String declined = tree("declined");
+        line(rig.tree("mysql"), "role=note").contains("\"Download MySQL Connector/J 42.7.14?\""));
+    String declined = rig.tree("declined");
     assertFalse(declined.contains("role=dialog"), declined);
     assertTrue(row(declined, "legacy").contains("expanded=false"), declined);
     assertTrue(
@@ -487,8 +224,8 @@ class CatalogTreeTest {
 
   @Test
   void eachConnectFailureShowsAtTheNode() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
     var key = "open " + PG + "/shop";
     var cases = List.of(
         new Case(
@@ -524,17 +261,17 @@ class CatalogTreeTest {
             "The connection failed",
             "Its settings cannot connect as they are. Edit the connection to complete them."),
         new Case(Failure.OTHER, "The connection failed", "FATAL: the server's words for OTHER"));
-    run(app, START);
+    rig.run(app, START);
     boolean first = true;
     for (var c : cases) {
-      servers.fail(key, FakeServers.notConnected(c.failure()));
+      rig.servers.fail(key, FakeServers.notConnected(c.failure()));
       String name = c.failure().name().toLowerCase();
-      run(
+      rig.run(
           app,
           (first ? open("shop-prod") : "press role=button label=\"Try again\"\nframe\n") + SETTLE
               + "snap " + name + "\n");
       first = false;
-      String tree = tree(name);
+      String tree = rig.tree(name);
       assertEquals(List.of("shop-prod", "  " + c.title()), rows(tree), tree);
       assertTrue(row(tree, c.title()).contains("label=\"error_circle\""), tree);
       assertTrue(line(tree, "role=note").contains("label=\"" + c.title() + "\""), tree);
@@ -546,22 +283,22 @@ class CatalogTreeTest {
           tree);
       String toast = message(tree);
       assertTrue(toast.contains("shop-prod") && toast.contains(c.title()), tree);
-      run(app, "advance 5\nframe\nadvance 1\nframe\n");
+      rig.run(app, "advance 5\nframe\nadvance 1\nframe\n");
     }
-    servers.heal(key);
-    run(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
-    assertTrue(rows(tree("end")).contains("  shop"), tree("end"));
-    assertFalse(tree("end").contains("role=note"), tree("end"));
-    noPassword();
+    rig.servers.heal(key);
+    rig.run(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
+    assertTrue(rows(rig.tree("end")).contains("  shop"), rig.tree("end"));
+    assertFalse(rig.tree("end").contains("role=note"), rig.tree("end"));
+    rig.noPassword();
   }
 
   @Test
   void aRefusedLoginLeadsBackToThePassword() throws Exception {
-    downloaded();
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", PG_OUTLINE, "s3cret");
-    secrets.stored.put(SHOP.id(), PASSWORD);
-    var app = app(SHOP);
-    run(app, START + open("shop-prod") + SETTLE + """
+    rig.downloaded();
+    rig.servers.serve(PG, Provider.POSTGRESQL, "16.4", PG_OUTLINE, "s3cret");
+    rig.secrets.stored.put(SHOP.id(), PASSWORD);
+    var app = rig.app(SHOP);
+    rig.run(app, START + open("shop-prod") + SETTLE + """
         snap refused
         press role=button label="Enter password…"
         frame
@@ -574,24 +311,24 @@ class CatalogTreeTest {
         advance 1
         frame
         """ + SETTLE + "snap end\n");
-    assertTrue(tree("refused").contains("\"Login refused\""), tree("refused"));
-    assertEquals(List.of(PASSWORD, "s3cret"), servers.passwords);
-    assertTrue(rows(tree("end")).contains("  shop"), tree("end"));
-    assertFalse(tree("end").contains("s3cret"));
-    noPassword();
+    assertTrue(rig.tree("refused").contains("\"Login refused\""), rig.tree("refused"));
+    assertEquals(List.of(PASSWORD, "s3cret"), rig.servers.passwords);
+    assertTrue(rows(rig.tree("end")).contains("  shop"), rig.tree("end"));
+    assertFalse(rig.tree("end").contains("s3cret"));
+    rig.noPassword();
   }
 
   @Test
   void eachLevelOpensWithItsLoadingRow() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(app, START + open("shop-prod") + SETTLE);
-    var schemas = servers.hold("schemas " + PG + "/shop");
-    run(app, open("shop") + "snap loading\n");
-    String loading = tree("loading");
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(app, START + open("shop-prod") + SETTLE);
+    var schemas = rig.servers.hold("schemas " + PG + "/shop");
+    rig.run(app, open("shop") + "snap loading\n");
+    String loading = rig.tree("loading");
     assertTrue(loading.contains("\"Loading…\""), loading);
     schemas.countDown();
-    run(
+    rig.run(
         app,
         SETTLE + "snap schemas\n" + open("public") + SETTLE + "snap tables\n" + open("orders")
             + SETTLE + "snap columns\n");
@@ -608,8 +345,8 @@ class CatalogTreeTest {
             "  postgres",
             "  template0",
             "  template1"),
-        rows(tree("schemas")));
-    String tables = tree("tables");
+        rows(rig.tree("schemas")));
+    String tables = rig.tree("tables");
     assertEquals(
         List.of("      customers", "      orders", "      order_totals"),
         rows(tables).subList(3, 6));
@@ -617,7 +354,7 @@ class CatalogTreeTest {
     assertTrue(row(tables, "order_totals").contains("label=\"view\""), tables);
     assertTrue(row(tables, "shop").contains("label=\"database\""), tables);
     assertTrue(row(tables, "public").contains("label=\"schema\""), tables);
-    String columns = tree("columns");
+    String columns = rig.tree("columns");
     assertEquals(
         List.of("        id", "        customer_id", "        placed_at", "        total"),
         rows(columns).subList(5, 9));
@@ -633,9 +370,9 @@ class CatalogTreeTest {
 
   @Test
   void typingOnATableSkipsColumnsAndOtherSchemasUntilEnterOpensTheMatch() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(
         app,
         START
             + open("shop-prod")
@@ -648,20 +385,20 @@ class CatalogTreeTest {
             + SETTLE
             + open("orders")
             + SETTLE);
-    var calls = List.copyOf(servers.calls);
+    var calls = List.copyOf(rig.servers.calls);
     assertNotNull(app.inputArea(), "The window needs text input before the first key arrives");
     // The next C in the tree is orders.customer_id. The table is above orders.
-    run(app, "type \"C\"\nframe\nsnap wrapped\n");
-    assertTrue(line(tree("wrapped"), "label=\"customers\"").contains("selected"));
+    rig.run(app, "type \"C\"\nframe\nsnap wrapped\n");
+    assertTrue(line(rig.tree("wrapped"), "label=\"customers\"").contains("selected"));
     // Only sales has invoices. A miss leaves the selection where it was.
-    run(app, "key Escape\ntype \"inv\"\nframe\nsnap missed\n");
-    assertTrue(line(tree("missed"), "label=\"customers\"").contains("selected"));
-    run(app, "advance 1\ntype \"o\"\nframe\nsnap first\ntype \"O\"\nframe\nsnap next\n");
-    assertTrue(line(tree("first"), "label=\"orders\"").contains("selected"));
-    assertTrue(line(tree("next"), "label=\"order_totals\"").contains("selected"));
+    rig.run(app, "key Escape\ntype \"inv\"\nframe\nsnap missed\n");
+    assertTrue(line(rig.tree("missed"), "label=\"customers\"").contains("selected"));
+    rig.run(app, "advance 1\ntype \"o\"\nframe\nsnap first\ntype \"O\"\nframe\nsnap next\n");
+    assertTrue(line(rig.tree("first"), "label=\"orders\"").contains("selected"));
+    assertTrue(line(rig.tree("next"), "label=\"order_totals\"").contains("selected"));
     assertTrue(app.state().tables(null).isEmpty());
-    assertEquals(calls, servers.calls);
-    run(app, "key Enter\nframe\n" + SETTLE);
+    assertEquals(calls, rig.servers.calls);
+    rig.run(app, "key Enter\nframe\n" + SETTLE);
     assertEquals("order_totals", app.state().tables(null).getFirst().table.name());
   }
 
@@ -671,10 +408,10 @@ class CatalogTreeTest {
     for (int i = 0; i < 50; i++) {
       outline.append("  item_").append(i).append('\n');
     }
-    servers.serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", outline + "  archives\n");
-    var app = app(INVENTORY);
-    ready(app, INVENTORY);
-    run(app, START + open("inventory") + SETTLE + open("store") + SETTLE + """
+    rig.servers.serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", outline + "  archives\n");
+    var app = rig.app(INVENTORY);
+    rig.ready(app, INVENTORY);
+    rig.run(app, START + open("inventory") + SETTLE + open("store") + SETTLE + """
             press role=treeitem label="accounts"
             frame
             type "a"
@@ -689,27 +426,27 @@ class CatalogTreeTest {
             frame
             snap part
             """);
-    assertTrue(line(tree("prefix"), "label=\"active\"").contains("selected"));
-    assertFalse(tree("prefix").contains("label=\"archives\""));
-    assertTrue(line(tree("refined"), "label=\"archives\"").contains("selected"));
-    assertTrue(line(tree("part"), "label=\"saved_archives\"").contains("selected"));
-    run(app, "key Tab\nframe\nkey 0 control\nframe\ntype \"a\"\nframe\nsnap back\n");
-    assertTrue(line(tree("back"), "label=\"active\"").contains("selected"));
+    assertTrue(line(rig.tree("prefix"), "label=\"active\"").contains("selected"));
+    assertFalse(rig.tree("prefix").contains("label=\"archives\""));
+    assertTrue(line(rig.tree("refined"), "label=\"archives\"").contains("selected"));
+    assertTrue(line(rig.tree("part"), "label=\"saved_archives\"").contains("selected"));
+    rig.run(app, "key Tab\nframe\nkey 0 control\nframe\ntype \"a\"\nframe\nsnap back\n");
+    assertTrue(line(rig.tree("back"), "label=\"active\"").contains("selected"));
   }
 
   @Test
   void aServerWithoutSchemasHasItsTablesUnderTheDatabase() throws Exception {
-    var app = app(INVENTORY);
-    ready(app, INVENTORY);
-    run(app, START + open("inventory") + SETTLE + "snap databases\n");
+    var app = rig.app(INVENTORY);
+    rig.ready(app, INVENTORY);
+    rig.run(app, START + open("inventory") + SETTLE + "snap databases\n");
     // The connection and its database share the name: the database is the second row.
-    run(
+    rig.run(
         app,
         "press #row-1\nkey ArrowRight\nframe\n" + SETTLE + open("stock") + SETTLE + "snap end\n");
     assertEquals(
         List.of(
             "inventory", "  inventory", "  information_schema", "  mysql", "  performance_schema"),
-        rows(tree("databases")));
+        rows(rig.tree("databases")));
     assertEquals(
         List.of(
             "inventory",
@@ -724,18 +461,18 @@ class CatalogTreeTest {
             "  information_schema",
             "  mysql",
             "  performance_schema"),
-        rows(tree("end")));
-    String end = tree("end");
+        rows(rig.tree("end")));
+    String end = rig.tree("end");
     assertTrue(row(end, "warehouse").contains("label=\"key\""), end);
     assertTrue(row(end, "low_stock").contains("label=\"view\""), end);
-    assertFalse(servers.calls.stream().anyMatch(c -> c.startsWith("schemas")), "no schemas");
+    assertFalse(rig.servers.calls.stream().anyMatch(c -> c.startsWith("schemas")), "no schemas");
   }
 
   @Test
   void aSecondDatabaseOpensASecondConnection() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(
         app,
         START + open("shop-prod") + SETTLE + open("analytics") + SETTLE + open("tracking") + SETTLE
             + "snap end\n");
@@ -750,7 +487,7 @@ class CatalogTreeTest {
             "  postgres",
             "  template0",
             "  template1"),
-        rows(tree("end")));
+        rows(rig.tree("end")));
     assertEquals(
         List.of(
             "open " + PG + "/shop",
@@ -758,21 +495,22 @@ class CatalogTreeTest {
             "open " + PG + "/analytics",
             "schemas " + PG + "/analytics",
             "tables " + PG + "/analytics.tracking"),
-        servers.calls);
-    assertEquals(List.of(PASSWORD, PASSWORD), servers.passwords);
+        rig.servers.calls);
+    assertEquals(List.of(PASSWORD, PASSWORD), rig.servers.passwords);
   }
 
   @Test
   void aDatabaseThatCannotBeOpenedFailsAlone() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    servers.fail("open " + PG + "/postgres", FakeServers.notConnected(Failure.NO_SUCH_DATABASE));
-    run(
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.servers.fail(
+        "open " + PG + "/postgres", FakeServers.notConnected(Failure.NO_SUCH_DATABASE));
+    rig.run(
         app,
         START + open("shop-prod") + SETTLE + open("postgres") + SETTLE
             + "press role=treeitem label=\"The database could not be opened\"\nframe\nsnap failed\n"
             + open("analytics") + SETTLE + open("shop") + SETTLE + "snap end\n");
-    String failed = tree("failed");
+    String failed = rig.tree("failed");
     assertTrue(
         line(failed, "role=note").contains("label=\"The database could not be opened\""), failed);
     assertTrue(
@@ -782,30 +520,30 @@ class CatalogTreeTest {
     assertTrue(
         failed.contains("The server has no database named postgres, or this user may not open it."),
         failed);
-    List<String> end = rows(tree("end"));
-    assertTrue(end.contains("    tracking"), tree("end"));
-    assertTrue(end.contains("    public"), tree("end"));
-    assertTrue(end.contains("    The database could not be opened"), tree("end"));
-    servers.heal("open " + PG + "/postgres");
-    run(
+    List<String> end = rows(rig.tree("end"));
+    assertTrue(end.contains("    tracking"), rig.tree("end"));
+    assertTrue(end.contains("    public"), rig.tree("end"));
+    assertTrue(end.contains("    The database could not be opened"), rig.tree("end"));
+    rig.servers.heal("open " + PG + "/postgres");
+    rig.run(
         app,
         "press role=treeitem label=\"The database could not be opened\"\nframe\n"
             + "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap again\n");
-    assertTrue(rows(tree("again")).contains("    reports"), tree("again"));
+    assertTrue(rows(rig.tree("again")).contains("    reports"), rig.tree("again"));
   }
 
   @Test
   void twoConnectionsDoNotWaitForEachOther() throws Exception {
-    var app = app(SHOP, LEGACY);
-    ready(app, SHOP, LEGACY);
-    var slow = servers.hold("databases " + PG);
-    run(app, START + open("shop-prod") + open("legacy") + "snap both\n");
+    var app = rig.app(SHOP, LEGACY);
+    rig.ready(app, SHOP, LEGACY);
+    var slow = rig.servers.hold("databases " + PG);
+    rig.run(app, START + open("shop-prod") + open("legacy") + "snap both\n");
     // The other server's databases were read while the first still had not answered.
-    eventually(() -> servers.done.contains("databases " + MYSQL));
+    eventually(() -> rig.servers.done.contains("databases " + MYSQL));
     assertEquals(1, slow.getCount());
-    assertFalse(servers.done.contains("databases " + PG));
+    assertFalse(rig.servers.done.contains("databases " + PG));
     slow.countDown();
-    run(app, SETTLE + "snap end\n");
+    rig.run(app, SETTLE + "snap end\n");
     assertEquals(
         List.of(
             "shop-prod",
@@ -818,14 +556,14 @@ class CatalogTreeTest {
             "  legacy",
             "  mysql",
             "  sys"),
-        rows(tree("end")));
+        rows(rig.tree("end")));
   }
 
   @Test
   void readsOnOneConnectionNeverOverlapAndKeepTheirOrder() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(
         app,
         START
             + open("shop-prod")
@@ -836,17 +574,18 @@ class CatalogTreeTest {
             + SETTLE
             + open("public")
             + SETTLE);
-    var first = servers.hold("columns " + PG + "/shop.public.customers");
-    run(
+    var first = rig.servers.hold("columns " + PG + "/shop.public.customers");
+    rig.run(
         app,
         open("customers") + open("orders") + open("order_totals") + open("invoices")
             + "snap asked\n");
     // The first call is in the server, held, while the others are asked for behind it.
-    eventually(() -> servers.calls.contains("columns " + PG + "/shop.public.customers"));
+    eventually(() -> rig.servers.calls.contains("columns " + PG + "/shop.public.customers"));
     first.countDown();
-    run(app, SETTLE + "snap end\n");
-    assertFalse(servers.overlapped, "two calls ran at once on one connection");
-    var columns = servers.calls.stream().filter(c -> c.startsWith("columns")).toList();
+    rig.run(app, SETTLE + "snap end\n");
+    assertFalse(rig.servers.overlapped, "two calls ran at once on one connection");
+    var columns =
+        rig.servers.calls.stream().filter(c -> c.startsWith("columns")).toList();
     assertEquals(
         List.of(
             "columns " + PG + "/shop.public.customers",
@@ -854,13 +593,13 @@ class CatalogTreeTest {
             "columns " + PG + "/shop.public.order_totals",
             "columns " + PG + "/shop.sales.invoices"),
         columns);
-    assertTrue(rows(tree("end")).contains("        amount"), tree("end"));
+    assertTrue(rows(rig.tree("end")).contains("        amount"), rig.tree("end"));
   }
 
   @Test
   void eachCatalogFailureShowsAtItsNode() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
     var key = "tables " + PG + "/shop.sales";
     var cases = List.of(
         new String[] {"NOT_FOUND", "Not found", "sales is no longer there, or this user may not"},
@@ -868,59 +607,59 @@ class CatalogTreeTest {
         new String[] {"WRONG_DATABASE", "Wrong database", "The connection is to another database"},
         new String[] {"CANCELLED", "Cancelled", "The server cancelled the read."},
         new String[] {"OTHER", "Could not be read", "The server could not tell what sales holds."});
-    run(app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE);
+    rig.run(app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE);
     boolean first = true;
     for (var c : cases) {
       var failure = dev.hoori.db.core.catalog.CatalogException.Failure.valueOf(c[0]);
-      servers.fail(key, FakeServers.notRead(failure));
+      rig.servers.fail(key, FakeServers.notRead(failure));
       String name = c[0].toLowerCase();
-      run(
+      rig.run(
           app,
           (first
                   ? open("sales") + SETTLE + "press role=treeitem label=\"" + c[1] + "\"\nframe\n"
                   : "press role=button label=\"Try again\"\nframe\n" + SETTLE)
               + "snap " + name + "\n");
       first = false;
-      String tree = tree(name);
+      String tree = rig.tree(name);
       assertTrue(rows(tree).contains("      " + c[1]), tree);
       assertTrue(line(tree, "role=note").contains("label=\"" + c[1] + "\""), tree);
       assertTrue(tree.contains(c[2]), tree);
       assertTrue(tree.contains("the server's words for " + c[0]), tree);
       assertTrue(rows(tree).contains("    public"), "the rest stays: " + tree);
     }
-    servers.heal(key);
-    run(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
-    assertTrue(rows(tree("end")).contains("      invoices"), tree("end"));
+    rig.servers.heal(key);
+    rig.run(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
+    assertTrue(rows(rig.tree("end")).contains("      invoices"), rig.tree("end"));
   }
 
   @Test
   void aLostConnectionMarksTheConnectionDisconnected() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
     var key = "tables " + PG + "/shop.public";
-    servers.fail(key, FakeServers.notRead(CatalogException.Failure.CONNECTION_LOST));
-    run(
+    rig.servers.fail(key, FakeServers.notRead(CatalogException.Failure.CONNECTION_LOST));
+    rig.run(
         app,
         START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("analytics") + SETTLE
             + open("public") + SETTLE + "snap lost\n");
-    String lost = tree("lost");
+    String lost = rig.tree("lost");
     assertEquals(List.of("shop-prod", "  Disconnected"), rows(lost));
     String lostToast = message(lost);
     assertTrue(
         lostToast.contains("shop-prod") && lostToast.contains("The connection was lost."), lost);
     assertTrue(
         lost.contains("The connection was lost: the server closed it, or the network to it"), lost);
-    eventually(() -> servers.closed.containsAll(List.of(PG + "/shop", PG + "/analytics")));
-    servers.heal(key);
-    run(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
-    assertTrue(rows(tree("end")).contains("  shop"), tree("end"));
+    eventually(() -> rig.servers.closed.containsAll(List.of(PG + "/shop", PG + "/analytics")));
+    rig.servers.heal(key);
+    rig.run(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
+    assertTrue(rows(rig.tree("end")).contains("  shop"), rig.tree("end"));
   }
 
   @Test
   void refreshReadsAgainAndForgetsWhatWasBelow() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(
         app,
         START
             + open("shop-prod")
@@ -931,12 +670,12 @@ class CatalogTreeTest {
             + SETTLE
             + open("orders")
             + SETTLE);
-    servers.serve(
+    rig.servers.serve(
         PG, Provider.POSTGRESQL, "16.4", PG_OUTLINE.replace("    orders\n", "    refunds\n"));
-    run(app, menu("public", "Refresh") + SETTLE + "snap end\n");
-    var end = rows(tree("end"));
-    assertTrue(end.contains("      refunds"), tree("end"));
-    assertFalse(end.contains("      orders"), tree("end"));
+    rig.run(app, menu("public", "Refresh") + SETTLE + "snap end\n");
+    var end = rows(rig.tree("end"));
+    assertTrue(end.contains("      refunds"), rig.tree("end"));
+    assertFalse(end.contains("      orders"), rig.tree("end"));
     assertFalse(end.stream().anyMatch(r -> r.contains("bigint")), "what was below went");
   }
 
@@ -946,12 +685,12 @@ class CatalogTreeTest {
         .withName("local")
         .withHost(dir.resolve("local.sqlite").toString())
         .withDatabase("main");
-    var app = app(local, DocumentConsoleTest.DOCS);
-    run(
+    var app = rig.app(local, DocumentConsoleTest.DOCS);
+    rig.run(
         app,
         START + menu("local") + "snap file\nkey Escape\nframe\n" + menu("docs") + "snap docs\n");
-    var file = tree("file");
-    var docs = tree("docs");
+    var file = rig.tree("file");
+    var docs = rig.tree("docs");
     assertTrue(file.contains("role=menuitem label=\"Run SQL file…\""), file);
     assertFalse(file.contains("role=menuitem label=\"Server monitor\""), file);
     assertTrue(docs.contains("role=menuitem label=\"Server monitor\""), docs);
@@ -964,15 +703,15 @@ class CatalogTreeTest {
 
   @Test
   void aClosedConnectionCanConnectFromItsMenuAndTheSwitcherUsesTheSameProfile() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(
         app,
         START + menu("shop-prod", "Connect") + SETTLE
             + menu("shop-prod", "New console") + SETTLE
             + "press #connection-switcher\nframe\nadvance 1\nframe\nsnap connected\n"
             + menuPath("Profile", "Copy name") + "snap copied\n");
-    String connected = tree("connected");
+    String connected = rig.tree("connected");
     assertTrue(connected.contains("role=menuitem label=\"Disconnect\""), connected);
     assertFalse(connected.contains("role=menuitem label=\"Connect\""), connected);
     assertEquals(
@@ -981,9 +720,9 @@ class CatalogTreeTest {
 
   @Test
   void copyNameCopiesTheNameAlone() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(
         app,
         START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE
             + open("orders") + SETTLE + menu("placed_at", "Copy name")
@@ -999,166 +738,169 @@ class CatalogTreeTest {
   /** The status bar counts the connections open, and turns while one more connects. */
   @Test
   void theStatusBarCountsTheConnectionsAndTurnsWhileOneConnects() throws Exception {
-    var app = app(SHOP, INVENTORY);
-    ready(app, SHOP, INVENTORY);
-    var held = servers.hold("open " + MARIA);
-    run(
+    var app = rig.app(SHOP, INVENTORY);
+    rig.ready(app, SHOP, INVENTORY);
+    var held = rig.servers.hold("open " + MARIA);
+    rig.run(
         app,
         START + open("shop-prod") + SETTLE + open("inventory") + "frame\n".repeat(3)
             + "snap one\n");
-    String one = line(tree("one"), "#connected");
+    String one = line(rig.tree("one"), "#connected");
     assertTrue(one.contains("label=\"1 connected\"") && one.contains("value=\"busy\""), one);
     held.countDown();
-    run(app, SETTLE + "snap two\n");
-    String two = line(tree("two"), "#connected");
+    rig.run(app, SETTLE + "snap two\n");
+    String two = line(rig.tree("two"), "#connected");
     assertTrue(two.contains("label=\"2 connected\"") && two.contains("value=\"ok\""), two);
   }
 
   @Test
   void disconnectClosesTheConnectionsAndFoldsTheNode() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(app, START + open("shop-prod") + SETTLE + open("analytics") + SETTLE + "snap menu\n");
-    run(app, menu("shop-prod", "Disconnect") + "snap end\n");
-    String end = tree("end");
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(app, START + open("shop-prod") + SETTLE + open("analytics") + SETTLE + "snap menu\n");
+    rig.run(app, menu("shop-prod", "Disconnect") + "snap end\n");
+    String end = rig.tree("end");
     assertEquals(List.of("shop-prod"), rows(end));
     assertTrue(row(end, "shop-prod").contains("expanded=false"), end);
     assertTrue(message(end).contains("Disconnected from shop-prod"), end);
-    eventually(() -> servers.closed.containsAll(List.of(PG + "/shop", PG + "/analytics")));
+    eventually(() -> rig.servers.closed.containsAll(List.of(PG + "/shop", PG + "/analytics")));
     assertFalse(app.state().catalog.active(SHOP.id()));
   }
 
   @Test
   void editingOrDeletingAConnectedConnectionAsksToDisconnectFirst() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(
         app,
         START + open("shop-prod") + SETTLE + menu("shop-prod", "Profile", "Edit…") + "snap asked\n"
             + "press role=button label=\"Disconnect\"\nframe\nadvance 1\nframe\nawait\nframe\n"
             + "snap editing\nkey Escape\nframe\nadvance 1\nframe\n" + open("shop-prod") + SETTLE
             + menu("shop-prod", "Delete…") + "snap delete\n"
             + "press role=button label=\"Disconnect\"\nframe\nadvance 1\nframe\nsnap deleting\n");
-    String asked = tree("asked");
+    String asked = rig.tree("asked");
     assertTrue(line(asked, "role=dialog").contains("label=\"Disconnect shop-prod?\""), asked);
     assertTrue(asked.contains("shop-prod is connected. To edit it, HooriDB disconnects it first."));
-    String editing = tree("editing");
+    String editing = rig.tree("editing");
     assertTrue(line(editing, "role=dialog").contains("\"Edit connection\""), editing);
     assertEquals(List.of("shop-prod"), rows(editing));
-    assertTrue(tree("delete").contains("To delete it, HooriDB disconnects it first."));
-    assertTrue(line(tree("deleting"), "role=dialog").contains("\"Delete connection\""));
+    assertTrue(rig.tree("delete").contains("To delete it, HooriDB disconnects it first."));
+    assertTrue(line(rig.tree("deleting"), "role=dialog").contains("\"Delete connection\""));
     assertFalse(app.state().catalog.active(SHOP.id()));
   }
 
   @Test
   void aResultForANodeRefreshedMeanwhileIsIgnored() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE);
-    servers.dead = true; // the first read answers once the gate opens, cancelled or not
-    var gate = servers.hold("tables " + PG + "/shop.public");
-    run(app, open("public"));
-    eventually(() -> servers.calls.contains("tables " + PG + "/shop.public"));
-    servers.serve(
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE);
+    rig.servers.dead = true; // the first read answers once the gate opens, cancelled or not
+    var gate = rig.servers.hold("tables " + PG + "/shop.public");
+    rig.run(app, open("public"));
+    eventually(() -> rig.servers.calls.contains("tables " + PG + "/shop.public"));
+    rig.servers.serve(
         PG, Provider.POSTGRESQL, "16.4", PG_OUTLINE.replace("    orders\n", "    refunds\n"));
-    run(app, menu("public", "Refresh"));
+    rig.run(app, menu("public", "Refresh"));
     gate.countDown();
-    run(app, SETTLE + "snap end\n");
-    var end = rows(tree("end"));
+    rig.run(app, SETTLE + "snap end\n");
+    var end = rows(rig.tree("end"));
     // The first read answered with orders, after the refresh; only the second one counts.
-    assertEquals(2, servers.done.stream().filter(c -> c.startsWith("tables")).count());
-    assertTrue(end.contains("      refunds"), tree("end"));
-    assertFalse(end.contains("      orders"), tree("end"));
-    assertFalse(servers.overlapped);
+    assertEquals(
+        2, rig.servers.done.stream().filter(c -> c.startsWith("tables")).count());
+    assertTrue(end.contains("      refunds"), rig.tree("end"));
+    assertFalse(end.contains("      orders"), rig.tree("end"));
+    assertFalse(rig.servers.overlapped);
   }
 
   @Test
   void aRefreshNeverStartsTheReadsItGivesUp() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(
+        app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE);
     var customers = "columns " + PG + "/shop.public.customers";
-    var gate = servers.hold(customers);
-    run(app, open("customers"));
-    eventually(() -> servers.calls.contains(customers));
-    run(app, open("orders") + menu("public", "Refresh"));
+    var gate = rig.servers.hold(customers);
+    rig.run(app, open("customers"));
+    eventually(() -> rig.servers.calls.contains(customers));
+    rig.run(app, open("orders") + menu("public", "Refresh"));
     // The read that runs is interrupted, which lets the lane go on at once: the one behind it has
     // left the lane by then.
-    eventually(() -> servers.interrupted.contains(customers));
+    eventually(() -> rig.servers.interrupted.contains(customers));
     gate.countDown();
-    run(app, SETTLE);
+    rig.run(app, SETTLE);
     assertFalse(
-        servers.calls.contains("columns " + PG + "/shop.public.orders"), servers.calls.toString());
+        rig.servers.calls.contains("columns " + PG + "/shop.public.orders"),
+        rig.servers.calls.toString());
   }
 
   @Test
   void closingTheWindowDoesNotWaitForAServer() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    servers.dead = true; // the read does not even end when it is interrupted
-    servers.hold("databases " + PG);
-    run(app, START + open("shop-prod"));
-    eventually(() -> servers.calls.contains("databases " + PG)); // the read is in the server
-    run(app, "close\nframe\n");
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.servers.dead = true; // the read does not even end when it is interrupted
+    rig.servers.hold("databases " + PG);
+    rig.run(app, START + open("shop-prod"));
+    eventually(() -> rig.servers.calls.contains("databases " + PG)); // the read is in the server
+    rig.run(app, "close\nframe\n");
     assertTrue(app.windows().all().isEmpty());
     app.await(Duration.ofSeconds(1)); // nothing of the app waits for the server
-    assertTrue(servers.closed.isEmpty(), "the connection closes once the read has ended");
+    assertTrue(rig.servers.closed.isEmpty(), "the connection closes once the read has ended");
   }
 
   /**
    * Shows that a cancel interrupts the lane's thread in the call, which the made-up server sees.
    * It does not show that a cancel goes through core to the server: the made-up server stands
-   * where {@code Catalog} would, and core's own tests show its cancel against real servers.
+   * where {@code Catalog} would, and core's own tests show its cancel against real rig.servers.
    */
   @Test
   void aRunningReadIsCancelledOnTheServer() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(app, START + open("shop-prod") + SETTLE);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(app, START + open("shop-prod") + SETTLE);
     var schemas = "schemas " + PG + "/shop";
-    servers.hold(schemas);
-    run(app, open("shop"));
-    assertTrue(servers.awaitCall(schemas, Duration.ofSeconds(5)), "the schema read started");
-    run(app, menu("shop-prod", "Disconnect"));
-    eventually(() -> servers.interrupted.contains(schemas));
-    eventually(() -> servers.closed.contains(PG + "/shop"));
+    rig.servers.hold(schemas);
+    rig.run(app, open("shop"));
+    assertTrue(rig.servers.awaitCall(schemas, Duration.ofSeconds(5)), "the schema read started");
+    rig.run(app, menu("shop-prod", "Disconnect"));
+    eventually(() -> rig.servers.interrupted.contains(schemas));
+    eventually(() -> rig.servers.closed.contains(PG + "/shop"));
   }
 
   /** Every node that cannot be read shows why, the connection's own databases too. */
   @Test
   void aFailedReadOfTheDatabasesShowsAtTheConnection() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
     var key = "databases " + PG;
-    servers.fail(key, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
-    run(app, START + open("shop-prod") + SETTLE + "snap denied\n");
-    String denied = tree("denied");
+    rig.servers.fail(key, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
+    rig.run(app, START + open("shop-prod") + SETTLE + "snap denied\n");
+    String denied = rig.tree("denied");
     assertEquals(List.of("shop-prod", "  Access denied"), rows(denied));
     assertTrue(line(denied, "role=note").contains("label=\"Access denied\""), denied);
     assertTrue(denied.contains("The server does not let this user read what shop-prod holds."));
-    servers.heal(key);
-    run(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
-    assertTrue(rows(tree("end")).contains("  shop"), tree("end"));
+    rig.servers.heal(key);
+    rig.run(app, "press role=button label=\"Try again\"\nframe\n" + SETTLE + "snap end\n");
+    assertTrue(rows(rig.tree("end")).contains("  shop"), rig.tree("end"));
   }
 
   /** What a server says is checked against the password before anything of it is kept. */
   @Test
   void noFailureKeepsThePassword() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
     var words = "the server repeats " + PASSWORD;
-    servers.fail(
+    rig.servers.fail(
         "tables " + PG + "/shop.public",
         dev.hoori.db.core.catalog.CatalogException.of(
             CatalogException.Failure.ACCESS_DENIED, words));
-    servers.fail(
+    rig.servers.fail(
         "open " + PG + "/analytics",
         dev.hoori.db.core.connect.ConnectionException.of(Failure.NO_SUCH_DATABASE, words));
-    servers.fail(
+    rig.servers.fail(
         "tables " + PG + "/shop.sales",
         dev.hoori.db.core.catalog.CatalogException.of(
             CatalogException.Failure.CONNECTION_LOST, words));
-    run(
+    rig.run(
         app,
         START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE
             + "press role=treeitem label=\"Access denied\"\nframe\nsnap denied\n"
@@ -1169,71 +911,73 @@ class CatalogTreeTest {
     for (var live : app.state().catalog.lives.values()) {
       kept.append(live.phase).append(live.levels);
     }
-    run(app, open("sales") + SETTLE + "snap lost\n");
+    rig.run(app, open("sales") + SETTLE + "snap lost\n");
     for (var live : app.state().catalog.lives.values()) {
       kept.append(live.phase).append(live.levels);
     }
-    assertTrue(tree("denied").contains(ConnectionException.WITHHELD), tree("denied"));
-    assertTrue(tree("unopened").contains(ConnectionException.WITHHELD), tree("unopened"));
-    assertTrue(tree("lost").contains(ConnectionException.WITHHELD), tree("lost"));
+    assertTrue(rig.tree("denied").contains(ConnectionException.WITHHELD), rig.tree("denied"));
+    assertTrue(rig.tree("unopened").contains(ConnectionException.WITHHELD), rig.tree("unopened"));
+    assertTrue(rig.tree("lost").contains(ConnectionException.WITHHELD), rig.tree("lost"));
     assertTrue(kept.toString().contains("Lost["), kept.toString());
     assertFalse(kept.toString().contains(PASSWORD), kept.toString());
-    noPassword();
+    rig.noPassword();
   }
 
   /** A refresh closes the connections to the databases it throws away, openings included. */
   @Test
   void aRefreshClosesAConnectionStillOpening() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
     var key = "open " + PG + "/analytics";
-    var opening = servers.hold(key);
-    servers.fail(key, FakeServers.notConnected(Failure.NO_SUCH_DATABASE));
-    run(app, START + open("shop-prod") + SETTLE + open("analytics"));
-    eventually(() -> servers.calls.contains(key));
-    run(app, menu("shop-prod", "Refresh"));
-    eventually(() -> servers.interrupted.contains(key));
+    var opening = rig.servers.hold(key);
+    rig.servers.fail(key, FakeServers.notConnected(Failure.NO_SUCH_DATABASE));
+    rig.run(app, START + open("shop-prod") + SETTLE + open("analytics"));
+    eventually(() -> rig.servers.calls.contains(key));
+    rig.run(app, menu("shop-prod", "Refresh"));
+    eventually(() -> rig.servers.interrupted.contains(key));
     opening.countDown();
-    servers.heal(key);
-    run(app, SETTLE + open("analytics") + SETTLE + "snap end\n");
-    assertTrue(rows(tree("end")).contains("    tracking"), tree("end"));
-    assertEquals(2, servers.calls.stream().filter(key::equals).count());
+    rig.servers.heal(key);
+    rig.run(app, SETTLE + open("analytics") + SETTLE + "snap end\n");
+    assertTrue(rows(rig.tree("end")).contains("    tracking"), rig.tree("end"));
+    assertEquals(2, rig.servers.calls.stream().filter(key::equals).count());
   }
 
   /** A password from the keyring is wiped also when its delivery is cancelled. */
   @Test
   void aPasswordReadForADisconnectedConnectionIsWiped() throws Exception {
-    downloaded();
-    secrets.stored.put(SHOP.id(), PASSWORD);
-    var app = app(SHOP);
+    rig.downloaded();
+    rig.secrets.stored.put(SHOP.id(), PASSWORD);
+    var app = rig.app(SHOP);
     app.state().drivers.recommend(Driver.of(Provider.POSTGRESQL), FakeDrivers.VERSION);
     app.state()
         .drivers
         .load(app, Driver.of(Provider.POSTGRESQL), FakeDrivers.VERSION, d -> {}, e -> {});
-    run(app, START + open("shop-prod"));
-    eventually(() -> secrets.given.size() == 1); // the keyring answered; the app has not taken it
-    run(app, menu("shop-prod", "Disconnect") + SETTLE);
-    var given = secrets.given.getFirst();
+    rig.run(app, START + open("shop-prod"));
+    eventually(
+        () -> rig.secrets.given.size() == 1); // the keyring answered; the app has not taken it
+    rig.run(app, menu("shop-prod", "Disconnect") + SETTLE);
+    var given = rig.secrets.given.getFirst();
     eventually(() -> new String(given).equals("\0".repeat(PASSWORD.length())));
-    assertTrue(servers.passwords.isEmpty(), "nothing connected");
+    assertTrue(rig.servers.passwords.isEmpty(), "nothing connected");
   }
 
   /** A connection reported as gone is not used again, not even by the calls asked for behind. */
   @Test
   void aConnectionReportedAsGoneIsNotUsedAgain() throws Exception {
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(
+        app, START + open("shop-prod") + SETTLE + open("shop") + SETTLE + open("public") + SETTLE);
     var first = "columns " + PG + "/shop.public.customers";
-    var gate = servers.hold(first);
-    servers.fail(first, FakeServers.notRead(CatalogException.Failure.CONNECTION_LOST));
-    run(app, open("customers") + open("orders"));
-    eventually(() -> servers.calls.contains(first));
+    var gate = rig.servers.hold(first);
+    rig.servers.fail(first, FakeServers.notRead(CatalogException.Failure.CONNECTION_LOST));
+    rig.run(app, open("customers") + open("orders"));
+    eventually(() -> rig.servers.calls.contains(first));
     gate.countDown();
-    run(app, SETTLE + "snap end\n");
-    assertEquals(List.of("shop-prod", "  Disconnected"), rows(tree("end")));
-    assertFalse(servers.calls.contains("columns " + PG + "/shop.public.orders"), "used again");
-    eventually(() -> servers.closed.contains(PG + "/shop"));
+    rig.run(app, SETTLE + "snap end\n");
+    assertEquals(List.of("shop-prod", "  Disconnected"), rows(rig.tree("end")));
+    assertFalse(rig.servers.calls.contains("columns " + PG + "/shop.public.orders"), "used again");
+    eventually(() -> rig.servers.closed.contains(PG + "/shop"));
   }
 
   /** A held open fails after the configured connect timeout, and the note names it. */
@@ -1241,47 +985,22 @@ class CatalogTreeTest {
   void aHeldOpenFailsAfterTheConfiguredConnectTimeout() throws Exception {
     new SettingsStore(dir.resolve("config"))
         .save(Settings.DEFAULT.withConnectTimeout(Duration.ofSeconds(1)));
-    var app = app(SHOP);
-    ready(app, SHOP);
-    servers.hold("open " + PG + "/shop");
-    run(app, START + open("shop-prod") + SETTLE + "snap timed\n");
-    String timed = tree("timed");
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.servers.hold("open " + PG + "/shop");
+    rig.run(app, START + open("shop-prod") + SETTLE + "snap timed\n");
+    String timed = rig.tree("timed");
     assertTrue(timed.contains("No answer in time"), timed);
     assertTrue(timed.contains("did not answer on port 5432 within 1 second."), timed);
-    assertEquals(List.of(Duration.ofSeconds(1)), servers.timeouts);
+    assertEquals(List.of(Duration.ofSeconds(1)), rig.servers.timeouts);
   }
-
-  static final String FK_OUTLINE = """
-      shop
-        public
-          customers
-            *id: integer
-            name: text
-          orders
-            *id: bigint
-            customer_id: integer > customers.id on delete cascade
-            parent_id: bigint > orders.id on update set null
-            region_a: integer > region_fk: billing.regions.a on delete restrict
-            region_b: integer > region_fk: billing.regions.b
-            total: numeric(12,2)
-          order_items
-            *order_id: bigint > orders.id on delete cascade
-            *line: integer
-          @order_totals
-            customer_id: integer
-            total: numeric
-        billing
-          regions
-            *a: integer
-            *b: integer
-      """;
 
   @Test
   void foreignKeysShowOnColumnsAndUnderForeignKeysNodeAndEnterOpensRelatedTable() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", FK_OUTLINE);
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(
+    rig.servers.serve(PG, Provider.POSTGRESQL, "16.4", FK_OUTLINE);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(
         app,
         START
             + open("shop-prod")
@@ -1296,7 +1015,7 @@ class CatalogTreeTest {
             + open("References")
             + open("Referenced by")
             + "snap foreign-keys-tree\n");
-    var fkTree = tree("foreign-keys-tree");
+    var fkTree = rig.tree("foreign-keys-tree");
     assertEquals(
         List.of(
             "shop-prod",
@@ -1376,44 +1095,44 @@ class CatalogTreeTest {
         row(fkTree, "order_items_order_id_fkey"));
 
     // Enter on an outgoing entry opens the referenced table; Enter on incoming opens referencing.
-    run(
+    rig.run(
         app,
         "press role=treeitem label=\"orders_customer_id_fkey\"\nkey Enter\nframe\n"
             + SETTLE
             + "snap opened-ref\n");
     assertTrue(
-        line(tree("opened-ref"), "role=tab label=\"customers\"").contains("selected"),
-        tree("opened-ref"));
+        line(rig.tree("opened-ref"), "role=tab label=\"customers\"").contains("selected"),
+        rig.tree("opened-ref"));
 
-    run(
+    rig.run(
         app,
         "press role=treeitem label=\"order_items_order_id_fkey\"\nkey Enter\nframe\n"
             + SETTLE
             + "snap opened-inc\n");
     assertTrue(
-        line(tree("opened-inc"), "role=tab label=\"order_items\"").contains("selected"),
-        tree("opened-inc"));
+        line(rig.tree("opened-inc"), "role=tab label=\"order_items\"").contains("selected"),
+        rig.tree("opened-inc"));
 
     // A column that is both primary key and foreign key shows the foreign key's icon, in the
     // primary key's color, and its target.
-    run(app, open("order_items") + SETTLE + "snap pk-fk\n");
-    var pkFk = tree("pk-fk");
+    rig.run(app, open("order_items") + SETTLE + "snap pk-fk\n");
+    var pkFk = rig.tree("pk-fk");
     assertTrue(row(pkFk, "order_id").contains("label=\"foreign key\""), row(pkFk, "order_id"));
     assertTrue(row(pkFk, "order_id").contains("\"bigint → orders.id\""), row(pkFk, "order_id"));
   }
 
   @Test
   void mariadbHidesRestrictRuleAsDefaultInTree() throws Exception {
-    servers.serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", """
+    rig.servers.serve(MARIA, Provider.MARIADB, "11.4.2-MariaDB", """
         warehouse
           items
             *id: int(11)
           stock
             *item_id: int(11) > items.id on delete restrict on update cascade
         """);
-    var app = app(INVENTORY);
-    ready(app, INVENTORY);
-    run(
+    var app = rig.app(INVENTORY);
+    rig.ready(app, INVENTORY);
+    rig.run(
         app,
         START
             + open("inventory")
@@ -1425,20 +1144,20 @@ class CatalogTreeTest {
             + open("Foreign keys")
             + open("References")
             + "snap maria-fk\n");
-    var mariaFk = row(tree("maria-fk"), "stock_item_id_fkey");
+    var mariaFk = row(rig.tree("maria-fk"), "stock_item_id_fkey");
     assertTrue(mariaFk.contains("\"(item_id) → items(id) · ON UPDATE CASCADE\""), mariaFk);
     assertFalse(mariaFk.contains("RESTRICT"), mariaFk);
   }
 
   @Test
   void refreshReadsForeignKeysAgainAndKeyFailureKeepsColumns() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", FK_OUTLINE);
-    var app = app(SHOP);
-    ready(app, SHOP);
+    rig.servers.serve(PG, Provider.POSTGRESQL, "16.4", FK_OUTLINE);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
     var ordersKey = "foreign keys " + PG + "/shop.public.orders";
     var customersKey = "foreign keys " + PG + "/shop.public.customers";
-    servers.fail(customersKey, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
-    run(
+    rig.servers.fail(customersKey, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
+    rig.run(
         app,
         START
             + open("shop-prod")
@@ -1453,10 +1172,12 @@ class CatalogTreeTest {
             + SETTLE
             + "snap initial\n");
     assertEquals(
-        1, servers.calls.stream().filter(ordersKey::equals).count(), servers.calls.toString());
+        1,
+        rig.servers.calls.stream().filter(ordersKey::equals).count(),
+        rig.servers.calls.toString());
     // customers' key read failed alone: its columns are still shown, no Foreign keys node, not
     // cached.
-    var initial = tree("initial");
+    var initial = rig.tree("initial");
     assertTrue(rows(initial).contains("        name"), initial);
     assertEquals(
         1, rows(initial).stream().filter("        Foreign keys"::equals).count(), initial);
@@ -1467,22 +1188,24 @@ class CatalogTreeTest {
     assertEquals(null, app.state().catalog.foreignKeys(SHOP.id(), customers));
 
     // Refresh on orders reads its foreign keys again.
-    run(app, menu("orders", "Refresh") + SETTLE);
+    rig.run(app, menu("orders", "Refresh") + SETTLE);
     assertEquals(
-        2, servers.calls.stream().filter(ordersKey::equals).count(), servers.calls.toString());
+        2,
+        rig.servers.calls.stream().filter(ordersKey::equals).count(),
+        rig.servers.calls.toString());
 
     // Healing customers and refreshing it reads and caches its keys.
-    servers.heal(customersKey);
-    run(app, menu("customers", "Refresh") + SETTLE);
+    rig.servers.heal(customersKey);
+    rig.run(app, menu("customers", "Refresh") + SETTLE);
     assertEquals(1, app.state().catalog.foreignKeys(SHOP.id(), customers).size());
   }
 
   @Test
   void openingATableTabAndExpandingAViewReadNoForeignKeys() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", FK_OUTLINE);
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(
+    rig.servers.serve(PG, Provider.POSTGRESQL, "16.4", FK_OUTLINE);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(
         app,
         START
             + open("shop-prod")
@@ -1500,48 +1223,30 @@ class CatalogTreeTest {
             + SETTLE
             + "snap end\n");
     assertTrue(
-        servers.calls.stream().anyMatch(c -> c.startsWith("read " + PG + "/shop.public.orders ")),
-        servers.calls.toString());
+        rig.servers.calls.stream()
+            .anyMatch(c -> c.startsWith("read " + PG + "/shop.public.orders ")),
+        rig.servers.calls.toString());
     assertTrue(
-        servers.calls.stream()
+        rig.servers.calls.stream()
             .anyMatch(c -> c.startsWith("read " + PG + "/shop.public.customers ")),
-        servers.calls.toString());
+        rig.servers.calls.toString());
     assertTrue(
-        servers.calls.contains("columns " + PG + "/shop.public.order_totals"),
-        servers.calls.toString());
+        rig.servers.calls.contains("columns " + PG + "/shop.public.order_totals"),
+        rig.servers.calls.toString());
     assertFalse(
-        servers.calls.stream().anyMatch(c -> c.startsWith("foreign keys ")),
-        servers.calls.toString());
+        rig.servers.calls.stream().anyMatch(c -> c.startsWith("foreign keys ")),
+        rig.servers.calls.toString());
     assertFalse(
-        servers.calls.stream().anyMatch(c -> c.startsWith("indexes ")), servers.calls.toString());
+        rig.servers.calls.stream().anyMatch(c -> c.startsWith("indexes ")),
+        rig.servers.calls.toString());
   }
-
-  static final String INDEX_OUTLINE = """
-      shop
-        public
-          customers
-            *id: integer
-            email: text
-            #customers_email_uidx (email) unique
-            #customers_pkey (id) primary
-          orders
-            *id: bigint
-            customer_id: integer > customers.id on delete cascade
-            placed_at: timestamp
-            code: text
-            #orders_customer_placed_idx (customer_id, placed_at)
-            #orders_code_expr_idx (lower(code)) unique
-            #orders_pkey (id) primary
-          notes
-            body: text
-      """;
 
   @Test
   void indexesShowUnderIndexesNodeBesideForeignKeysWithDetailsIconsAndCopyName() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", INDEX_OUTLINE);
-    var app = app(SHOP);
-    ready(app, SHOP);
-    run(
+    rig.servers.serve(PG, Provider.POSTGRESQL, "16.4", INDEX_OUTLINE);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
+    rig.run(
         app,
         START
             + open("shop-prod")
@@ -1556,7 +1261,7 @@ class CatalogTreeTest {
             + open("notes")
             + SETTLE
             + "snap indexes-tree\n");
-    var idxTree = tree("indexes-tree");
+    var idxTree = rig.tree("indexes-tree");
     assertEquals(
         List.of(
             "shop-prod",
@@ -1601,7 +1306,7 @@ class CatalogTreeTest {
 
     // Enter on an index row opens no tab; Copy name copies the index name.
     int tabsBefore = app.state().tabs.main().active().tabs().size();
-    run(
+    rig.run(
         app,
         "press role=treeitem label=\"orders_customer_placed_idx\"\nkey Enter\nframe\n"
             + menu("orders_customer_placed_idx", "Copy name"));
@@ -1611,20 +1316,24 @@ class CatalogTreeTest {
     // Refresh on Indexes refreshes the parent table and re-reads its indexes.
     var ordersIdx = "indexes " + PG + "/shop.public.orders";
     assertEquals(
-        1, servers.calls.stream().filter(ordersIdx::equals).count(), servers.calls.toString());
-    run(app, menu("Indexes", "Refresh") + SETTLE);
+        1,
+        rig.servers.calls.stream().filter(ordersIdx::equals).count(),
+        rig.servers.calls.toString());
+    rig.run(app, menu("Indexes", "Refresh") + SETTLE);
     assertEquals(
-        2, servers.calls.stream().filter(ordersIdx::equals).count(), servers.calls.toString());
+        2,
+        rig.servers.calls.stream().filter(ordersIdx::equals).count(),
+        rig.servers.calls.toString());
   }
 
   @Test
   void refreshReadsIndexesAgainAndIndexFailureKeepsColumnsAndForeignKeys() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", INDEX_OUTLINE);
-    var app = app(SHOP);
-    ready(app, SHOP);
+    rig.servers.serve(PG, Provider.POSTGRESQL, "16.4", INDEX_OUTLINE);
+    var app = rig.app(SHOP);
+    rig.ready(app, SHOP);
     var customersIdx = "indexes " + PG + "/shop.public.customers";
-    servers.fail(customersIdx, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
-    run(
+    rig.servers.fail(customersIdx, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
+    rig.run(
         app,
         START
             + open("shop-prod")
@@ -1636,7 +1345,7 @@ class CatalogTreeTest {
             + open("customers")
             + SETTLE
             + "snap initial\n");
-    var initial = tree("initial");
+    var initial = rig.tree("initial");
     assertTrue(rows(initial).contains("        email"), initial);
     assertTrue(rows(initial).contains("        Foreign keys"), initial);
     assertFalse(rows(initial).contains("        Indexes"), initial);
@@ -1646,44 +1355,21 @@ class CatalogTreeTest {
         pub, "customers", dev.hoori.db.core.catalog.Table.Kind.TABLE);
     assertEquals(null, app.state().catalog.indexes(SHOP.id(), customers));
 
-    servers.heal(customersIdx);
-    run(app, menu("customers", "Refresh") + SETTLE + "snap healed\n");
+    rig.servers.heal(customersIdx);
+    rig.run(app, menu("customers", "Refresh") + SETTLE + "snap healed\n");
     assertEquals(2, app.state().catalog.indexes(SHOP.id(), customers).size());
-    assertTrue(rows(tree("healed")).contains("        Indexes"), tree("healed"));
+    assertTrue(rows(rig.tree("healed")).contains("        Indexes"), rig.tree("healed"));
   }
-
-  static final String MONGO_INDEX_OUTLINE = """
-      hoori
-        orders
-          *_id: objectId
-          customer: int
-          total: decimal
-          expiresAt: date
-          #customer_1_total_-1 (customer: 1, total: -1) | partial
-          #expiresAt_1 (expiresAt: 1) | TTL 3600 s
-          #_id_ (_id: 1) primary
-        customers
-          *_id: objectId
-          name: string
-          email: string
-          tags: array
-          #email_1 (email: 1) unique | sparse
-          #name_text_tags_text (name: text, tags: text)
-          #_id_ (_id: 1) primary
-        @paid_orders
-          _id: objectId
-          total: decimal
-      """;
 
   @Test
   void mongoDbIndexesShowUnderIndexesNodeWithDetailsAndRefusedReadKeepsFields() throws Exception {
-    servers.serve(DocumentConsoleTest.MONGO, Provider.MONGODB, "8.0.4", MONGO_INDEX_OUTLINE);
+    rig.servers.serve(DocumentConsoleTest.MONGO, Provider.MONGODB, "8.0.4", MONGO_INDEX_OUTLINE);
     var customersIdx = "indexes " + DocumentConsoleTest.MONGO + "/hoori.customers";
-    servers.fail(customersIdx, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
+    rig.servers.fail(customersIdx, FakeServers.notRead(CatalogException.Failure.ACCESS_DENIED));
     var docs = DocumentConsoleTest.DOCS;
-    var app = app(docs);
-    ready(app, docs);
-    run(
+    var app = rig.app(docs);
+    rig.ready(app, docs);
+    rig.run(
         app,
         START
             + open(docs.name())
@@ -1698,7 +1384,7 @@ class CatalogTreeTest {
             + open("paid_orders")
             + SETTLE
             + "snap mongo-indexes\n");
-    var idxTree = tree("mongo-indexes");
+    var idxTree = rig.tree("mongo-indexes");
     assertEquals(
         List.of(
             "docs",
@@ -1733,19 +1419,19 @@ class CatalogTreeTest {
         row(idxTree, "expiresAt_1").contains("\"(expiresAt: 1) · TTL 3600 s\""),
         row(idxTree, "expiresAt_1"));
     assertFalse(
-        servers.calls.contains("indexes " + DocumentConsoleTest.MONGO + "/hoori.paid_orders"),
-        servers.calls.toString());
+        rig.servers.calls.contains("indexes " + DocumentConsoleTest.MONGO + "/hoori.paid_orders"),
+        rig.servers.calls.toString());
 
     // Healing customers' index read and refreshing shows unique, sparse and text indexes.
-    servers.heal(customersIdx);
-    run(
+    rig.servers.heal(customersIdx);
+    rig.run(
         app,
         "press role=treeitem label=\"orders\"\nkey ArrowLeft\nframe\n"
             + menu("customers", "Refresh")
             + SETTLE
             + open("Indexes")
             + "snap healed\n");
-    var healed = tree("healed");
+    var healed = rig.tree("healed");
     assertTrue(
         row(healed, "email_1").contains("\"(email: 1) · unique · sparse\""),
         row(healed, "email_1"));

@@ -1,9 +1,9 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -52,7 +52,7 @@ class TableFilesTest {
   Path dir;
 
   private final TableTabTest t = new TableTabTest();
-  private CatalogTreeTest c;
+  private CatalogRig c;
   private FakeServers servers;
   private Path out;
 
@@ -213,7 +213,7 @@ class TableFilesTest {
     var cancelled = c.tree("cancelled");
     assertTrue(line(cancelled, "#export-outcome").contains("Export cancelled"), cancelled);
     assertTrue(servers.interrupted.contains("export " + CUSTOMERS), servers.interrupted.toString());
-    CatalogTreeTest.eventually(() -> {
+    CatalogRig.eventually(() -> {
       try {
         return files().isEmpty();
       } catch (Exception _) {
@@ -365,7 +365,7 @@ class TableFilesTest {
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Dan\n5,Eve\n");
     var app = importing(file, ONE_ROW_BATCH);
     c.run(app, press("import") + SHOWN);
-    CatalogTreeTest.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " 2"));
+    CatalogRig.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " 2"));
     c.run(app, press("import-cancel") + "snap cancelling\n");
     var cancelling = c.tree("cancelling");
     assertTrue(cancelling.contains("label=\"Cancelling the import\""), cancelling);
@@ -386,7 +386,7 @@ class TableFilesTest {
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Dan\n5,Eve\n");
     var app = importing(file, ONE_ROW_BATCH);
     c.run(app, press("import") + SHOWN);
-    CatalogTreeTest.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " 2"));
+    CatalogRig.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " 2"));
     c.run(app, "key Escape\nframe\n" + SETTLE + SHOWN + "snap cancelled\n");
     gate.countDown();
     var cancelled = c.tree("cancelled");
@@ -403,7 +403,7 @@ class TableFilesTest {
     var file = Files.writeString(out.resolve("people.csv"), "id,name\n3,Carol\n4,Dan\n");
     importing(app, file, "");
     c.run(app, press("import") + SHOWN);
-    CatalogTreeTest.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " commit"));
+    CatalogRig.eventually(() -> servers.calls.contains("import " + CUSTOMERS + " commit"));
     var reads = reads();
     c.run(app, press("import-cancel") + "snap cancelling\n");
     assertTrue(c.tree("cancelling").contains("label=\"Cancelling the import\""));
@@ -431,8 +431,8 @@ class TableFilesTest {
     c.ready(app, readOnly);
     c.run(
         app,
-        CatalogTreeTest.START + CatalogTreeTest.open("shop-prod") + SETTLE
-            + CatalogTreeTest.open("shop") + SETTLE + CatalogTreeTest.open("public") + SETTLE
+        CatalogRig.START + CatalogRig.open("shop-prod") + SETTLE
+            + CatalogRig.open("shop") + SETTLE + CatalogRig.open("public") + SETTLE
             + menu("customers", "Data", CatalogTree.IMPORT) + SETTLE + "snap refused\n");
     var refused = c.tree("refused");
     assertTrue(line(refused, "#read-only").contains("The connection is read-only"), refused);

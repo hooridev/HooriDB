@@ -1,10 +1,10 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.MONGO_INDEX_OUTLINE;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.MONGO_INDEX_OUTLINE;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.DocumentConsoleTest.DOCS;
 import static dev.hoori.db.app.DocumentConsoleTest.MONGO;
 import static dev.hoori.db.app.TypesTabTest.TYPES;
@@ -24,7 +24,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -38,12 +38,12 @@ class DocumentTypesTabTest {
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  @AutoClose
+  private CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
+    c = new CatalogRig(dir);
     c.servers.serve(MONGO, Provider.MONGODB, "8.0.4", MONGO_INDEX_OUTLINE);
     // The first 500 orders have no note, the later ones have one: a batch adds it.
     var orders = new ArrayList<Document>();
@@ -57,11 +57,6 @@ class DocumentTypesTabTest {
         List.of(
             Document.of("_id", id(1), "name", "Ada", "address", Document.of("city", "London")),
             Document.of("_id", id(2), "name", "Grace", "email", null)));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
   }
 
   private static Bson.ObjectId id(int n) {
@@ -127,7 +122,7 @@ class DocumentTypesTabTest {
     var gate = c.servers.hold("sample " + ORDERS + " 500");
     // Stop while the second batch is held. The first is already visible at that point.
     c.run(app, menu("orders", TYPES) + "await\nframe\nadvance 1\nframe\nsnap first\n");
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains("sample " + ORDERS + " 500"));
+    CatalogRig.eventually(() -> c.servers.calls.contains("sample " + ORDERS + " 500"));
     var first = c.tree("first");
     // The first batch shows while the second is read.
     assertTrue(first.contains("Sampling orders"), first);
@@ -158,7 +153,7 @@ class DocumentTypesTabTest {
     var app = app();
     var gate = c.servers.hold("sample " + ORDERS + " 0");
     c.run(app, menu("orders", TYPES) + "frame\nadvance 1\nframe\n");
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains("sample " + ORDERS + " 0"));
+    CatalogRig.eventually(() -> c.servers.calls.contains("sample " + ORDERS + " 0"));
     c.run(app, "press role=button label=\"Stop\"\nframe\nadvance 1\nframe\n");
     gate.countDown();
     c.run(app, SETTLE + "snap stopped\n");

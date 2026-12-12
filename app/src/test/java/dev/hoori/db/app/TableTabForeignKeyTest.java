@@ -1,13 +1,13 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.ConsoleTransactions.OPENED;
 import static dev.hoori.db.app.TableTabTest.cell;
 import static dev.hoori.db.app.TableTabTest.table;
@@ -89,7 +89,7 @@ class TableTabForeignKeyTest {
   Path dir;
 
   private final TableTabTest t = new TableTabTest();
-  private CatalogTreeTest c;
+  private CatalogRig c;
   private FakeServers servers;
 
   @BeforeEach

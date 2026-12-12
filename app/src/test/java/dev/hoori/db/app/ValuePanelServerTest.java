@@ -1,8 +1,8 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.TableTabTest.table;
 import static dev.hoori.db.app.ValuePanelTest.LONG;
 import static dev.hoori.db.app.ValuePanelTest.dumped;
@@ -34,9 +34,7 @@ class ValuePanelServerTest {
   void aLongJsonValueShowsWholeAndFormatted(Provider provider) throws Exception {
     var server = TestServer.of(provider);
     boolean pg = provider == Provider.POSTGRESQL;
-    var c = new CatalogTreeTest();
-    c.dir = dir;
-    c.setUp();
+    var c = new CatalogRig(dir);
     try (var connection = Connector.open(
             server.profile(), TestServer.password(), server.driver(), Duration.ofSeconds(10))
         .connection()) {
@@ -67,7 +65,7 @@ class ValuePanelServerTest {
                 + formatted.length() + " "),
             editor);
       } finally {
-        c.tearDown();
+        c.close();
         try (var statement = connection.createStatement()) {
           statement.execute("DROP TABLE value_panel");
         }

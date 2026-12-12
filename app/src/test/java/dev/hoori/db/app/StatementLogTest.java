@@ -1,11 +1,11 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.ConsoleTest.COUNT;
 import static dev.hoori.db.app.ConsoleTest.MISSING;
 import static dev.hoori.db.app.ConsoleTest.RUN;
@@ -54,7 +54,7 @@ class StatementLogTest {
   Path dir;
 
   final ConsoleTest k = new ConsoleTest();
-  CatalogTreeTest c;
+  CatalogRig c;
   FakeServers servers;
 
   @BeforeEach
@@ -97,7 +97,7 @@ class StatementLogTest {
     assertTrue(line(open, "#statement-log-toggle").contains("expanded"), open);
     assertTrue(line(open, "#statement-log ").contains("label=\"Statement log\""), open);
     assertTrue(open.contains("\"Tree\""), open);
-    assertTrue(open.contains("\"tables " + CatalogTreeTest.PG + "/shop.public\""), open);
+    assertTrue(open.contains("\"tables " + CatalogRig.PG + "/shop.public\""), open);
     assertTrue(open.contains("\"shop-prod\""), open);
 
     c.run(app, "press #statement-log-close\nframe\nadvance 1\nframe\nsnap closed\n");
@@ -147,7 +147,7 @@ class StatementLogTest {
     c.run(app, table("orders") + SETTLE + TOGGLE + "snap log\n");
     var log = c.tree("log");
     assertTrue(log.contains("\"Grid\""), log);
-    assertTrue(log.contains("\"read " + CatalogTreeTest.PG + "/shop.public.orders 0-200\""), log);
+    assertTrue(log.contains("\"read " + CatalogRig.PG + "/shop.public.orders 0-200\""), log);
     // The newest is chosen, its statement whole beside the rows.
     var last = app.state().statements.entries().getLast();
     assertTrue(line(log, "#statement-log-statement").contains(last.sent().text()), log);

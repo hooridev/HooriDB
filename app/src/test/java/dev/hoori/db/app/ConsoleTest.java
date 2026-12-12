@@ -1,15 +1,15 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA_OUTLINE;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.MARIA_OUTLINE;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.FakeSecrets.PASSWORD;
 import static dev.hoori.db.app.TableTabTest.cell;
 import static dev.hoori.db.app.TableTabTest.tabs;
@@ -54,13 +54,12 @@ class ConsoleTest {
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  CatalogRig c;
   FakeServers servers;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
+    c = new CatalogRig(dir);
     servers = c.servers
         .statement(COUNT, List.of(FakeServers.made(1, "count: bigint")))
         .statement(ORDERS, List.of(FakeServers.made(1000, "id: bigint", "total: numeric(12,2)")))
@@ -74,7 +73,7 @@ class ConsoleTest {
 
   @AfterEach
   void tearDown() throws Exception {
-    c.tearDown();
+    c.close();
   }
 
   /** The app with a console open on the connection, which is not connected yet. */
@@ -821,7 +820,7 @@ class ConsoleTest {
 
   @Test
   void aConsoleTornOffSaysWhyItCouldNotConnectAndTriesAgainItself() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogTreeTest.PG_OUTLINE, "another");
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogRig.PG_OUTLINE, "another");
     var app = console(SHOP);
     c.run(
         app,
@@ -846,7 +845,7 @@ class ConsoleTest {
     String main = c.tree("main");
     assertTrue(line(main, "role=treeitem").contains("selected"), main);
     assertFalse(main.contains("role=note label=\"Login refused\""), main);
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogTreeTest.PG_OUTLINE, PASSWORD);
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogRig.PG_OUTLINE, PASSWORD);
     c.run(
         app,
         "window \"shop-prod: shop\"\npress role=button label=\"Try again\"\nframe\n" + SETTLE
@@ -858,7 +857,7 @@ class ConsoleTest {
 
   @Test
   void aTornOffConsoleAsksForThePasswordInItsOwnWindow() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogTreeTest.PG_OUTLINE, "another");
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogRig.PG_OUTLINE, "another");
     var app = console(SHOP);
     c.run(
         app,
@@ -880,7 +879,7 @@ class ConsoleTest {
 
   @Test
   void thePasswordAskedInAWindowThatClosesIsAskedInTheMainOne() throws Exception {
-    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogTreeTest.PG_OUTLINE, "another");
+    servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogRig.PG_OUTLINE, "another");
     var app = console(SHOP);
     c.run(
         app,

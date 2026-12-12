@@ -1,12 +1,12 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.ConsoleTransactions.OPENED;
 import static dev.hoori.db.app.TableTabTest.BIG;
 import static dev.hoori.db.app.TableTabTest.KINDS;
@@ -50,7 +50,7 @@ class TableTabEditTest {
   Path dir;
 
   private final TableTabTest t = new TableTabTest();
-  private CatalogTreeTest c;
+  private CatalogRig c;
   private FakeServers servers;
 
   @BeforeEach
@@ -233,7 +233,7 @@ class TableTabEditTest {
     assertEquals(0, servers.writeCount(), servers.calls.toString());
   }
 
-  static void revertCustomerEdits(CatalogTreeTest c, App<State> app) throws IOException {
+  static void revertCustomerEdits(CatalogRig c, App<State> app) throws IOException {
     c.run(app, """
         press #cell-0-1
         type "Alicia"

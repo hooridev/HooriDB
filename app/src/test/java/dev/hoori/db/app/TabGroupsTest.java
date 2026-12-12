@@ -1,9 +1,9 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.ConsoleHistoryTest.EXIT;
 import static dev.hoori.db.app.ConsoleHistoryTest.SAVED;
 import static dev.hoori.db.app.ConsoleTest.type;
@@ -28,7 +28,7 @@ class TabGroupsTest {
   Path dir;
 
   final ConsoleTest k = new ConsoleTest();
-  CatalogTreeTest c;
+  CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {

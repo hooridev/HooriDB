@@ -1,6 +1,6 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.menu;
+import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.FakeSecrets.PASSWORD;
 import static dev.hoori.db.app.TreeText.after;
 import static dev.hoori.db.app.TreeText.line;

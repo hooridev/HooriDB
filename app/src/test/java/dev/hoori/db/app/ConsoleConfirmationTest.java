@@ -1,13 +1,13 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.LEGACY;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.LEGACY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.ConsoleTest.COUNT;
 import static dev.hoori.db.app.ConsoleTest.ORDERS;
 import static dev.hoori.db.app.ConsoleTest.PAY;
@@ -57,7 +57,7 @@ class ConsoleConfirmationTest {
   Path dir;
 
   final ConsoleTransactions t = new ConsoleTransactions() {};
-  CatalogTreeTest c;
+  CatalogRig c;
   FakeServers servers;
 
   @BeforeEach
@@ -600,7 +600,7 @@ class ConsoleConfirmationTest {
   void disconnectingWhileAReadForcedWholeRunsAsks() throws Exception {
     servers.cannotReport(MARIA);
     var app = t.k.console(INVENTORY);
-    c.run(app, CatalogTreeTest.open(INVENTORY.name()) + SETTLE);
+    c.run(app, CatalogRig.open(INVENTORY.name()) + SETTLE);
     var key = "run " + MARIA + " " + ORDERS;
     var gate = servers.hold(key);
     c.run(app, type(ORDERS) + "key Enter control\nframe\nframe\n");

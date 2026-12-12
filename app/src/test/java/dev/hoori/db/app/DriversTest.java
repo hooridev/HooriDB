@@ -56,7 +56,7 @@ class DriversTest {
   final FakeSecrets secrets = new FakeSecrets();
   final FakeDrivers.FakeServer server = new FakeDrivers.FakeServer();
   final FakeServers servers =
-      new FakeServers().serve(CatalogTreeTest.PG, Provider.POSTGRESQL, "16.4", "shop\n  public\n");
+      new FakeServers().serve(CatalogRig.PG, Provider.POSTGRESQL, "16.4", "shop\n  public\n");
   FakeDrivers repository;
   final List<App<State>> apps = new ArrayList<>();
 
@@ -400,7 +400,7 @@ class DriversTest {
         frame
         """);
     app.await("read the downloaded versions of a driver", Duration.ofSeconds(10));
-    CatalogTreeTest.eventually(() -> repository.listings(Provider.POSTGRESQL) == 1);
+    CatalogRig.eventually(() -> repository.listings(Provider.POSTGRESQL) == 1);
     run(app, "window \"Settings\"\nframe\nadvance 1\nframe\nsnap held\n");
     assertEquals(1, repository.opening.getCount(), "the repository read is still held");
     String held = settingsTree("held");
@@ -522,15 +522,15 @@ class DriversTest {
   @Test
   void aVersionUsedBeforeIsDeletedWithNothingOpen() throws Exception {
     downloaded(FakeDrivers.VERSION, OLD);
-    var shop = CatalogTreeTest.SHOP.withDriverVersion(OLD);
+    var shop = CatalogRig.SHOP.withDriverVersion(OLD);
     var app = app(shop);
     run(app, START);
     var s = app.state();
     s.rememberPassword(shop.id(), FakeSecrets.PASSWORD.toCharArray());
-    run(app, CatalogTreeTest.open("shop-prod") + SETTLE + SETTLE);
+    run(app, CatalogRig.open("shop-prod") + SETTLE + SETTLE);
     var used = s.drivers.loaded(FakeDrivers.DRIVER, OLD);
     assertSame(used, s.catalog.lives.get(shop.id()).driver);
-    run(app, CatalogTreeTest.menu("shop-prod", "Disconnect") + SETTLE);
+    run(app, CatalogRig.menu("shop-prod", "Disconnect") + SETTLE);
     assertEquals(List.of(), s.users(FakeDrivers.DRIVER, OLD));
     run(app, OPEN_DRIVERS + DELETE_OLD + CONFIRM_DELETE_OLD + SETTLE + SETTLE + "snap deleted\n");
     assertTrue(tree("deleted").contains("\"PostgreSQL JDBC 42.7.10 deleted\""), tree("deleted"));
@@ -543,7 +543,7 @@ class DriversTest {
   @Test
   void aDeleteWaitsForAConnectionThatCloses() throws Exception {
     downloaded(FakeDrivers.VERSION, OLD);
-    var shop = CatalogTreeTest.SHOP.withDriverVersion(OLD);
+    var shop = CatalogRig.SHOP.withDriverVersion(OLD);
     var app = app(shop);
     run(app, START);
     var s = app.state();
@@ -552,11 +552,11 @@ class DriversTest {
     run(app, SETTLE);
     var loaded = s.drivers.loaded(FakeDrivers.DRIVER, OLD);
     servers.dead = true; // the read ignores the interrupt, so the closing waits for it
-    var gate = servers.hold("databases " + CatalogTreeTest.PG);
+    var gate = servers.hold("databases " + CatalogRig.PG);
     try {
-      run(app, CatalogTreeTest.open("shop-prod"));
-      CatalogTreeTest.eventually(() -> servers.calls.contains("databases " + CatalogTreeTest.PG));
-      run(app, CatalogTreeTest.menu("shop-prod", "Disconnect"));
+      run(app, CatalogRig.open("shop-prod"));
+      CatalogRig.eventually(() -> servers.calls.contains("databases " + CatalogRig.PG));
+      run(app, CatalogRig.menu("shop-prod", "Disconnect"));
       assertEquals(List.of(), s.users(FakeDrivers.DRIVER, OLD));
       run(app, OPEN_DRIVERS + DELETE_OLD + CONFIRM_DELETE_OLD);
       assertNull(s.drivers.loaded(FakeDrivers.DRIVER, OLD));
@@ -570,7 +570,7 @@ class DriversTest {
       gate.countDown();
     }
     run(app, "window \"Settings\"\n" + SETTLE + SETTLE + "snap deleted\n");
-    assertTrue(servers.closed.contains(CatalogTreeTest.PG + "/shop"), servers.closed.toString());
+    assertTrue(servers.closed.contains(CatalogRig.PG + "/shop"), servers.closed.toString());
     assertTrue(tree("deleted").contains("\"PostgreSQL JDBC 42.7.10 deleted\""), tree("deleted"));
     assertEquals(List.of(FakeDrivers.VERSION), store().downloaded(FakeDrivers.DRIVER));
     assertEquals(List.of(), DriverStoreTest.openBelow(dir));
@@ -583,15 +583,15 @@ class DriversTest {
   @Test
   void thePasswordAskedAfterADeleteFindsTheDriverAnew() throws Exception {
     downloaded(FakeDrivers.VERSION, OLD);
-    var shop = CatalogTreeTest.SHOP.withDriverVersion(OLD);
+    var shop = CatalogRig.SHOP.withDriverVersion(OLD);
     var app = app(shop);
     run(app, START);
     var s = app.state();
     secrets.stored.put(shop.id(), FakeSecrets.PASSWORD);
     servers.fail(
-        "open " + CatalogTreeTest.PG + "/shop",
+        "open " + CatalogRig.PG + "/shop",
         FakeServers.notConnected(ConnectionException.Failure.LOGIN_REFUSED));
-    run(app, CatalogTreeTest.open("shop-prod") + SETTLE + SETTLE + SETTLE);
+    run(app, CatalogRig.open("shop-prod") + SETTLE + SETTLE + SETTLE);
     var refused = s.catalog.lives.get(shop.id()).driver;
     assertSame(s.drivers.loaded(FakeDrivers.DRIVER, OLD), refused);
     run(
@@ -625,11 +625,11 @@ class DriversTest {
   @Test
   void aVersionAConnectionUsesCannotBeDeleted() throws Exception {
     downloaded(FakeDrivers.VERSION, OLD);
-    var shop = CatalogTreeTest.SHOP.withDriverVersion(OLD);
+    var shop = CatalogRig.SHOP.withDriverVersion(OLD);
     var app = app(shop);
     run(app, START);
     app.state().rememberPassword(shop.id(), FakeSecrets.PASSWORD.toCharArray());
-    run(app, CatalogTreeTest.open("shop-prod") + SETTLE + SETTLE + OPEN_DRIVERS + "snap used\n");
+    run(app, CatalogRig.open("shop-prod") + SETTLE + SETTLE + OPEN_DRIVERS + "snap used\n");
     String used = settingsTree("used");
     assertTrue(
         block(used, "\"" + OLD + "\"")
@@ -646,15 +646,15 @@ class DriversTest {
   @Test
   void aVersionOnlyAConsoleUsesCannotBeDeleted() throws Exception {
     downloaded(FakeDrivers.VERSION, OLD);
-    var shop = CatalogTreeTest.SHOP.withDriverVersion(OLD);
+    var shop = CatalogRig.SHOP.withDriverVersion(OLD);
     var app = app(shop);
     run(app, START);
     var s = app.state();
     s.rememberPassword(shop.id(), FakeSecrets.PASSWORD.toCharArray());
     run(
         app,
-        CatalogTreeTest.menu("shop-prod", "New console") + SETTLE
-            + "press #sql\ntype \"SELECT 1\"\nkey Enter control\n" + CatalogTreeTest.SETTLE);
+        CatalogRig.menu("shop-prod", "New console") + SETTLE
+            + "press #sql\ntype \"SELECT 1\"\nkey Enter control\n" + CatalogRig.SETTLE);
     var console = s.consoles(null).getFirst();
     // The console's own connection has the version the connection chose, as the tree's has.
     assertSame(s.drivers.loaded(FakeDrivers.DRIVER, OLD), console.driver);
@@ -734,14 +734,14 @@ class DriversTest {
   @Test
   void aVersionBeingLoadedCannotBeDeleted() throws Exception {
     downloaded(FakeDrivers.VERSION, OLD);
-    var shop = CatalogTreeTest.SHOP.withDriverVersion(OLD);
+    var shop = CatalogRig.SHOP.withDriverVersion(OLD);
     var app = app(shop);
     run(app, START);
     app.state().rememberPassword(shop.id(), FakeSecrets.PASSWORD.toCharArray());
     Files.writeString(jarFolder(OLD).resolve(FakeDrivers.HOLD), "");
     // The lookup decides on the version; its load then waits at the hold.
-    run(app, CatalogTreeTest.open("shop-prod") + "await\nframe\n");
-    CatalogTreeTest.eventually(() -> app.state().drivers.loading(FakeDrivers.DRIVER, OLD));
+    run(app, CatalogRig.open("shop-prod") + "await\nframe\n");
+    CatalogRig.eventually(() -> app.state().drivers.loading(FakeDrivers.DRIVER, OLD));
     // An await would wait for the load, so the Drivers dialog cannot show its rows meanwhile;
     // it asks the same question.
     assertEquals(List.of("shop-prod"), app.state().users(FakeDrivers.DRIVER, OLD));
@@ -758,13 +758,13 @@ class DriversTest {
   @Test
   void aConnectionDuringADeleteAsksForTheDriver() throws Exception {
     downloaded(OLD);
-    var shop = CatalogTreeTest.SHOP.withDriverVersion(OLD);
+    var shop = CatalogRig.SHOP.withDriverVersion(OLD);
     var app = app(shop);
     run(app, START);
     var s = app.state();
     s.rememberPassword(shop.id(), FakeSecrets.PASSWORD.toCharArray());
     assertTrue(s.claimForDelete(FakeDrivers.DRIVER, OLD));
-    run(app, CatalogTreeTest.open("shop-prod") + SETTLE + SETTLE + "snap asked\n");
+    run(app, CatalogRig.open("shop-prod") + SETTLE + SETTLE + "snap asked\n");
     String asked = tree("asked");
     assertTrue(
         line(asked, "role=note").contains("\"Download PostgreSQL JDBC " + OLD + "?\""), asked);
@@ -972,13 +972,13 @@ class DriversTest {
         advance 1
         frame
         """);
-    CatalogTreeTest.eventually(() -> repository.listings(Provider.POSTGRESQL) == 2);
+    CatalogRig.eventually(() -> repository.listings(Provider.POSTGRESQL) == 2);
     assertTrue(app.state().dialogs.dialog.versions.reading(), "held by the repository");
     app.state().requestClose();
     run(app, "frame\n");
     assertNull(app.state().dialogs.dialog);
     // Cancelled work counts as ended at once: its thread sees the interrupt a moment later.
-    CatalogTreeTest.eventually(() -> repository.interrupted.get() == 2);
+    CatalogRig.eventually(() -> repository.interrupted.get() == 2);
     assertEquals(1, repository.opening.getCount(), "the gate stayed shut");
   }
 
@@ -1020,10 +1020,10 @@ class DriversTest {
     repository.opening = new CountDownLatch(1);
     long before = repository.listings(Provider.POSTGRESQL);
     run(app, "press role=tab label=\"Driver\"\nframe\nadvance 1\nframe\n");
-    CatalogTreeTest.eventually(() -> repository.listings(Provider.POSTGRESQL) == before + 1);
+    CatalogRig.eventually(() -> repository.listings(Provider.POSTGRESQL) == before + 1);
     run(app, CLOSE_DRIVER);
     // Cancelled work counts as ended at once: its thread sees the interrupt a moment later.
-    CatalogTreeTest.eventually(() -> repository.interrupted.get() == 1);
+    CatalogRig.eventually(() -> repository.interrupted.get() == 1);
     repository.opening.countDown();
     run(app, SETTLE + "snap after\n");
     assertTrue(tree("after").contains(connected), "the outcome stays: " + tree("after"));

@@ -1,13 +1,13 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.LEGACY;
-import static dev.hoori.db.app.CatalogTreeTest.MYSQL;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.LEGACY;
+import static dev.hoori.db.app.CatalogRig.MYSQL;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.MonitorTabTest.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -26,7 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalLong;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,23 +41,18 @@ class ExportDialogTest {
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  @AutoClose
+  private CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
+    c = new CatalogRig(dir);
     c.servers
         .rows(PG + "/shop.public.orders", 1200, OptionalLong.of(1000))
         .objects(
             PG,
             Listed.of(new Item(PUBLIC, Item.Kind.FUNCTION, "total_of", "integer", "")),
             Listed.of(new Item(PUBLIC, Item.Kind.TRIGGER, "stamp", "", "orders")));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
   }
 
   /** The app with shop-prod connected, its database open, and the dialog of public open. */
@@ -157,16 +152,16 @@ class ExportDialogTest {
     assertTrue(line(running, "role=button label=\"Cancel\"").contains("button"), running);
     assertTrue(line(running, "role=button label=\"Export\"").contains("busy"), running);
     // Cancelled where it reached the server, not while it waits for the lane.
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains(EXPORT));
+    CatalogRig.eventually(() -> c.servers.calls.contains(EXPORT));
     c.run(app, "press role=button label=\"Cancel\"\nframe\n" + SETTLE + "snap cancelled\n");
-    CatalogTreeTest.eventually(() -> c.servers.interrupted.contains(EXPORT));
+    CatalogRig.eventually(() -> c.servers.interrupted.contains(EXPORT));
     gate.countDown();
     var cancelled = c.tree("cancelled");
     assertTrue(line(cancelled, "#export-cancelled").contains("Cancelled"), cancelled);
     assertFalse(Files.exists(file));
     c.run(app, "press #export-close\nframe\n" + SETTLE + "snap closed\n");
     assertFalse(c.tree("closed").contains("export-dialog"), c.tree("closed"));
-    CatalogTreeTest.eventually(
+    CatalogRig.eventually(
         () -> c.servers.closed.stream().filter((PG + "/shop")::equals).count() >= 1);
   }
 
@@ -178,9 +173,9 @@ class ExportDialogTest {
     c.servers.fail(EXPORT, FakeServers.queryFailure(QueryException.Failure.ABORTED));
     var gate = c.servers.hold(EXPORT);
     c.run(app, choose(file) + EXPORT_IT + "frame\n");
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains(EXPORT));
+    CatalogRig.eventually(() -> c.servers.calls.contains(EXPORT));
     c.run(app, "press role=button label=\"Cancel\"\nframe\n" + SETTLE);
-    CatalogTreeTest.eventually(() -> c.servers.interrupted.contains(EXPORT));
+    CatalogRig.eventually(() -> c.servers.interrupted.contains(EXPORT));
     gate.countDown();
     c.servers.heal(EXPORT);
     c.run(app, "frame\n" + EXPORT_IT + SETTLE + "snap again\n");
@@ -189,7 +184,7 @@ class ExportDialogTest {
     assertTrue(Files.exists(file));
     // On a session of its own again, the third connection, as the second was given up.
     assertTrue(c.servers.linked.contains("3 " + EXPORT), c.servers.linked.toString());
-    CatalogTreeTest.eventually(() -> c.servers.closed.contains(PG + "/shop"));
+    CatalogRig.eventually(() -> c.servers.closed.contains(PG + "/shop"));
   }
 
   @Test
@@ -255,7 +250,7 @@ class ExportDialogTest {
     c.servers.failsAtClose(
         PG + "/shop", FakeServers.serverError(Failure.Kind.CONNECTION_LOST, "it did not end"));
     c.run(app, "press #export-close\nframe\n" + SETTLE + "snap closed\n");
-    CatalogTreeTest.eventually(() -> !app.state().notices.isEmpty());
+    CatalogRig.eventually(() -> !app.state().notices.isEmpty());
     var notice = app.state().notices.getFirst();
     assertEquals("shop-prod", notice.connection());
     assertTrue(notice.what().contains("Closing the export's session failed: it did not end"));
@@ -264,7 +259,7 @@ class ExportDialogTest {
 
   @Test
   void theFileMenuExportsTheSchemaOfAnyNodeUnderIt() throws Exception {
-    c.servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogTreeTest.INDEX_OUTLINE);
+    c.servers.serve(PG, Provider.POSTGRESQL, "16.4", CatalogRig.INDEX_OUTLINE);
     var app = c.app(SHOP);
     c.ready(app, SHOP);
     c.run(

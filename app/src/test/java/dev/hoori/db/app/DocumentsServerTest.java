@@ -1,8 +1,8 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.TableTabTest.cell;
 import static dev.hoori.db.app.TableTabTest.table;
 import static dev.hoori.db.app.TreeText.line;
@@ -24,7 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -38,15 +38,16 @@ class DocumentsServerTest {
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  @AutoClose
+  private CatalogRig c;
+
   ConnectionProfile profile;
   App<State> app;
 
   @BeforeEach
   void setUp() throws Exception {
     var server = TestServer.of(Provider.MONGODB);
-    c.dir = dir;
-    c.setUp();
+    c = new CatalogRig(dir);
     profile = server.profile().withName("docs");
     // The app's tests load made-up drivers; its connections go through the real one.
     Servers real = (p, password, driver, timeout) ->
@@ -54,11 +55,6 @@ class DocumentsServerTest {
     app = c.app(real, () -> new Keyring.Available(c.secrets), profile);
     c.ready(app, profile);
     app.state().rememberPassword(profile.id(), TestServer.password());
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
   }
 
   private static final Pattern ROW_LEVEL = Pattern.compile(" role=row .* level=(\\d+)");

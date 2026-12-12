@@ -1,7 +1,7 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
 import static dev.hoori.db.app.ConsoleTest.PAY;
 import static dev.hoori.db.app.ConsoleTest.RUN;
 import static dev.hoori.db.app.ConsoleTest.near;
@@ -71,7 +71,7 @@ abstract class ConsoleTransactions {
   Path dir;
 
   final ConsoleTest k = new ConsoleTest();
-  CatalogTreeTest c;
+  CatalogRig c;
   FakeServers servers;
 
   @BeforeEach

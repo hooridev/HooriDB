@@ -1,12 +1,12 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.ConsoleTest.RUN;
 import static dev.hoori.db.app.ConsoleTest.type;
 import static dev.hoori.db.app.ConsoleTransactions.MANUAL;
@@ -53,7 +53,7 @@ class ConsoleEditTest {
   Path dir;
 
   private final ConsoleTest k = new ConsoleTest();
-  private CatalogTreeTest c;
+  private CatalogRig c;
   private FakeServers servers;
 
   @BeforeEach
@@ -432,7 +432,7 @@ class ConsoleEditTest {
   void aResultOfAConnectionOpenedAgainIsReadOnly() throws Exception {
     var app = openCustomers();
     c.run(app, menu("shop-prod", "Disconnect") + OPENED + SETTLE);
-    c.run(app, CatalogTreeTest.open("shop-prod") + SETTLE + "snap again\n");
+    c.run(app, CatalogRig.open("shop-prod") + SETTLE + "snap again\n");
     assertTrue(app.state().catalog.connected(SHOP.id()));
     String again = c.tree("again");
     assertTrue(line(again, "#edit-status").contains(ResultEdits.CONNECTION_CHANGED), again);

@@ -1,12 +1,12 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.ConsoleTest.COUNT;
 import static dev.hoori.db.app.ConsoleTest.MISSING;
 import static dev.hoori.db.app.ConsoleTest.ORDERS;
@@ -200,7 +200,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
   void aKeyringThatDoesNotAnswerCanBeGivenUp() throws Exception {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(app, CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
+    c.run(app, CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
     c.secrets.gate = new CountDownLatch(1);
     c.run(app, """
             press role=textbox label="User"
@@ -293,7 +293,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
   void aKeyringChangeGivenUpRunsBeforeTheNextOne() throws Exception {
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(app, CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
+    c.run(app, CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
     var late = new CountDownLatch(1);
     c.secrets.late = late;
     c.run(
@@ -582,8 +582,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.ready(app, SHOP);
     c.run(
         app,
-        CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE
-            + "snap kept\n");
+        CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE + "snap kept\n");
     assertTrue(line(c.tree("kept"), "role=checkbox").contains("checked"), "it says it holds one");
     var late = new CountDownLatch(1);
     c.secrets.late = late;
@@ -619,8 +618,8 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.secrets.late = never;
     c.run(
         app,
-        CatalogTreeTest.START + CatalogTreeTest.open("shop-prod") + "frame\nadvance "
-            + State.KEYRING_SECONDS + "\nframe\n" + OPENED + "snap asked\n");
+        CatalogRig.START + CatalogRig.open("shop-prod") + "frame\nadvance " + State.KEYRING_SECONDS
+            + "\nframe\n" + OPENED + "snap asked\n");
     String asked = c.tree("asked");
     assertTrue(asked.contains("The system keyring did not answer"), asked);
     c.run(
@@ -641,7 +640,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.ready(app, SHOP);
     c.run(
         app,
-        CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED
+        CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED
             + "press role=textbox label=\"User\"\ntype \"2\"\nframe\nadvance "
             + State.KEYRING_SECONDS + "\nframe\nadvance 1\nframe\nsnap ready\n");
     String ready = c.tree("ready");
@@ -712,8 +711,8 @@ class ConsoleNoticeTest extends ConsoleTransactions {
       c.ready(app, SHOP);
       c.run(
           app,
-          CatalogTreeTest.START
-              + CatalogTreeTest.open("shop-prod")
+          CatalogRig.START
+              + CatalogRig.open("shop-prod")
               + SETTLE
               + menu("shop-prod", "New console")
               + SETTLE);
@@ -803,7 +802,7 @@ class ConsoleNoticeTest extends ConsoleTransactions {
     c.secrets.stored.put(SHOP.id(), "old");
     var app = c.app(SHOP);
     c.ready(app, SHOP);
-    c.run(app, CatalogTreeTest.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
+    c.run(app, CatalogRig.START + menu("shop-prod", "Profile", "Edit…") + OPENED + SETTLE);
     var late = new CountDownLatch(1);
     c.secrets.late = late;
     c.run(app, """

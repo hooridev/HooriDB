@@ -1,10 +1,10 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.TableTabTest.KINDS;
 import static dev.hoori.db.app.TableTabTest.table;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -184,7 +184,7 @@ class ValuePanelTest {
 
   @Test
   void aTableWithoutAKeyShowsWhatThePageHolds() throws Exception {
-    var logs = CatalogTreeTest.PG + "/shop.public.logs";
+    var logs = CatalogRig.PG + "/shop.public.logs";
     t.servers.values(logs, List.of(List.of(new Cut("x".repeat(1024), OptionalLong.of(5_000)))));
     var app = t.shop();
     t.c.run(

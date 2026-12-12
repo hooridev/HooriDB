@@ -1,12 +1,12 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.LEGACY;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
+import static dev.hoori.db.app.CatalogRig.LEGACY;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.ConsoleTest.COUNT;
 import static dev.hoori.db.app.ConsoleTest.MISSING;
 import static dev.hoori.db.app.ConsoleTest.ORDERS;
@@ -72,7 +72,7 @@ class ConsoleHistoryTest {
   Path dir;
 
   final ConsoleTest k = new ConsoleTest();
-  CatalogTreeTest c;
+  CatalogRig c;
   FakeServers servers;
 
   @BeforeEach
@@ -175,11 +175,11 @@ class ConsoleHistoryTest {
     c.run(
         app,
         START
-            + CatalogTreeTest.open("shop-prod")
+            + CatalogRig.open("shop-prod")
             + SETTLE
-            + CatalogTreeTest.open("shop")
+            + CatalogRig.open("shop")
             + SETTLE
-            + CatalogTreeTest.open("public")
+            + CatalogRig.open("public")
             + SETTLE
             + TableTabTest.table("orders")
             + SETTLE

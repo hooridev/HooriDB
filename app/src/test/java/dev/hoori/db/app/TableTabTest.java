@@ -1,14 +1,14 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.ZONE;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.ZONE;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.LayoutTest.widthOf;
 import static dev.hoori.db.app.TreeText.line;
 import static dev.hoori.db.app.TreeText.rows;
@@ -123,19 +123,18 @@ class TableTabTest {
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  CatalogRig c;
   FakeServers servers;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
+    c = new CatalogRig(dir);
     servers = c.servers.serve(PG, Provider.POSTGRESQL, "16.4", OUTLINE);
   }
 
   @AfterEach
   void tearDown() throws Exception {
-    c.tearDown();
+    c.close();
   }
 
   /** Selects the table's row in the tree and opens its rows with Enter. */
@@ -790,7 +789,7 @@ class TableTabTest {
   /** Chooses an item of the context menu of the header cell of the grid's column shown at. */
   static String header(int shown, String... path) {
     return "press #column-" + shown + " right\nframe\nadvance 1\nframe\n"
-        + CatalogTreeTest.menuPath(path);
+        + CatalogRig.menuPath(path);
   }
 
   @Test

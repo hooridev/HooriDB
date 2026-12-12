@@ -1,9 +1,9 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.ConsoleHistoryTest.EXIT;
 import static dev.hoori.db.app.ConsoleHistoryTest.SAVED;
 import static dev.hoori.db.app.StatementLogTest.TOGGLE;
@@ -36,7 +36,7 @@ class LayoutTest {
   Path dir;
 
   final ConsoleTest k = new ConsoleTest();
-  CatalogTreeTest c;
+  CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {

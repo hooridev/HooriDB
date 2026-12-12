@@ -1,12 +1,12 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.INVENTORY;
-import static dev.hoori.db.app.CatalogTreeTest.MARIA;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.eventually;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
+import static dev.hoori.db.app.CatalogRig.INVENTORY;
+import static dev.hoori.db.app.CatalogRig.MARIA;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.eventually;
+import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.ConsoleTest.COUNT;
 import static dev.hoori.db.app.ConsoleTest.MISSING;
 import static dev.hoori.db.app.ConsoleTest.ORDERS;
@@ -154,7 +154,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
     new ConsoleStore(config).save(List.of(new StoredConsole(SHOP.id(), "shop", COUNT)));
     var app = c.again(SHOP);
     c.ready(app, SHOP);
-    c.run(app, CatalogTreeTest.START + "snap restored\n");
+    c.run(app, CatalogRig.START + "snap restored\n");
     String restored = c.tree("restored");
     assertTrue(line(restored, "role=radio label=\"Manual\"").contains("checked"), restored);
     assertTrue(badge(restored).contains("No transaction"), restored);
@@ -589,7 +589,7 @@ class ConsoleTransactionTest extends ConsoleTransactions {
   @Test
   void aCancelledFirstSetupStillLeavesTheNextStatementInManual() throws Exception {
     var app = k.console(SHOP);
-    c.run(app, CatalogTreeTest.open("shop-prod") + SETTLE + "press #sql\n" + MANUAL);
+    c.run(app, CatalogRig.open("shop-prod") + SETTLE + "press #sql\n" + MANUAL);
     var open = "open " + PG + "/shop";
     var opening = servers.hold(open);
     c.run(app, type(PAY) + "key Enter control\nframe\nframe\n");

@@ -1,13 +1,13 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.LEGACY;
-import static dev.hoori.db.app.CatalogTreeTest.MYSQL;
-import static dev.hoori.db.app.CatalogTreeTest.PG;
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.LEGACY;
+import static dev.hoori.db.app.CatalogRig.MYSQL;
+import static dev.hoori.db.app.CatalogRig.PG;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.SHOP;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
+import static dev.hoori.db.app.CatalogRig.open;
 import static dev.hoori.db.app.FakeSecrets.PASSWORD;
 import static dev.hoori.db.app.MonitorTabTest.line;
 import static dev.hoori.db.app.MonitorTabTest.row;
@@ -32,7 +32,7 @@ import dev.hoori.db.core.query.QueryException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -46,12 +46,12 @@ class FindTabTest {
   @TempDir
   Path dir;
 
-  final CatalogTreeTest c = new CatalogTreeTest();
+  @AutoClose
+  private CatalogRig c;
 
   @BeforeEach
   void setUp() throws Exception {
-    c.dir = dir;
-    c.setUp();
+    c = new CatalogRig(dir);
     c.servers.defined(
         PG,
         new FakeServers.Defined(
@@ -66,11 +66,6 @@ class FindTabTest {
             new Table(PUBLIC, "order_totals", Table.Kind.VIEW),
             "order_totals",
             " SELECT customer_id, sum(total) AS total FROM orders GROUP BY customer_id"));
-  }
-
-  @AfterEach
-  void tearDown() throws Exception {
-    c.tearDown();
   }
 
   /** The app with shop-prod connected and Find open from the menu of its schema public. */
@@ -144,7 +139,7 @@ class FindTabTest {
         PG,
         Provider.POSTGRESQL,
         "16.4",
-        CatalogTreeTest.PG_OUTLINE.replace(
+        CatalogRig.PG_OUTLINE.replace(
             "\n    orders\n", "\n    archive\n      *id: integer\n    orders\n"));
     c.run(app, search("archive") + "press #cell-0-0 clicks 2\nframe\n" + SETTLE + "snap made\n");
     var tree = c.tree("made");
@@ -363,7 +358,7 @@ class FindTabTest {
     assertTrue(running.contains("role=progressbar label=\"Searching customers\""), running);
     assertTrue(running.contains("value=\"0%\""), running);
     // Once the search has its call, which a cancel before it would take off the lane unrun.
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains(key));
+    CatalogRig.eventually(() -> c.servers.calls.contains(key));
     c.run(app, "press role=button label=\"Cancel\"\nframe\n");
     gate.countDown();
     c.run(app, SETTLE + "snap cancelled\n");
@@ -395,7 +390,7 @@ class FindTabTest {
     var gate = c.servers.hold(key);
     c.run(app, "press #find-text\ntype \"42\"\nkey Enter\nframe\nadvance 1\nframe\n");
     c.run(app, "press role=radio label=\"Objects\"\nframe\nadvance 1\nframe\n");
-    CatalogTreeTest.eventually(() -> c.servers.calls.contains(key));
+    CatalogRig.eventually(() -> c.servers.calls.contains(key));
     c.run(app, "press role=button label=\"Cancel\"\nframe\n");
     gate.countDown();
     c.run(app, SETTLE + "press role=radio label=\"Data\"\nframe\nadvance 1\nframe\nsnap data\n");
@@ -440,8 +435,8 @@ class FindTabTest {
 
   /** The app with shop-prod's schema public and inventory read in the tree. */
   private App<State> both() throws Exception {
-    var app = c.app(SHOP, CatalogTreeTest.INVENTORY);
-    c.ready(app, SHOP, CatalogTreeTest.INVENTORY);
+    var app = c.app(SHOP, CatalogRig.INVENTORY);
+    c.ready(app, SHOP, CatalogRig.INVENTORY);
     c.run(
         app,
         START

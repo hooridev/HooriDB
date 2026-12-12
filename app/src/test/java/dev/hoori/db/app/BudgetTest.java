@@ -1,8 +1,8 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.open;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.open;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -140,9 +140,7 @@ class BudgetTest {
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void firstRowsOfAMillion(Provider provider) throws Exception {
     var server = TestServer.of(provider);
-    var c = new CatalogTreeTest();
-    c.dir = dir;
-    c.setUp();
+    var c = new CatalogRig(dir);
     boolean postgres = provider == Provider.POSTGRESQL;
     // The table in a schema or database of its own; MariaDB and MySQL need root for that.
     try (var admin = Connector.open(
@@ -202,7 +200,7 @@ class BudgetTest {
         }
         print("First rows of 1,000,000 on " + provider.displayName(), times, 300, "ms", status);
       } finally {
-        c.tearDown();
+        c.close();
         drop(admin, provider);
       }
     }

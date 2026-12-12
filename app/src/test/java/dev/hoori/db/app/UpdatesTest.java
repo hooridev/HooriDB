@@ -1,6 +1,6 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SHOP;
+import static dev.hoori.db.app.CatalogRig.SHOP;
 import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -179,14 +179,14 @@ class UpdatesTest {
       assertTrue(app.state().updates.ready != null, "the update was downloaded meanwhile");
       k.c.run(app, "press #update-act\nframe\n" + OPENED + "snap asked\n");
       assertTrue(k.c.tree("asked").contains("role=dialog"), k.c.tree("asked"));
-      k.c.run(app, "press #answer-cancel\nframe\n" + OPENED + CatalogTreeTest.SETTLE);
+      k.c.run(app, "press #answer-cancel\nframe\n" + OPENED + CatalogRig.SETTLE);
       assertFalse(app.windows().all().isEmpty());
       assertEquals(List.of(), updater.restarts);
       // Exit asks again, as the console still holds the change; Rollback lets it go.
       k.c.run(
           app,
           ConsoleTransactions.EXIT + "press #answer-rollback\nframe\n" + OPENED
-              + CatalogTreeTest.SETTLE);
+              + CatalogRig.SETTLE);
       assertTrue(app.windows().all().isEmpty());
       assertEquals(List.of(), updater.restarts, "a plain Exit does not restart");
       assertEquals(null, stored().attempt());
@@ -338,7 +338,7 @@ class UpdatesTest {
           tried,
           "press #update-act\nframe\nawait\nframe\n" + OPENED + "press #answer-cancel\nframe\n"
               + OPENED
-              + CatalogTreeTest.SETTLE + hover + "snap again-tip\n");
+              + CatalogRig.SETTLE + hover + "snap again-tip\n");
       assertEquals(List.of(), again.restarts);
       var againTip = k.c.tree("again-tip");
       assertTrue(againTip.contains("role=tooltip"), againTip);

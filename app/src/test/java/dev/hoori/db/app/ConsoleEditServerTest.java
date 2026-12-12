@@ -1,8 +1,8 @@
 package dev.hoori.db.app;
 
-import static dev.hoori.db.app.CatalogTreeTest.SETTLE;
-import static dev.hoori.db.app.CatalogTreeTest.START;
-import static dev.hoori.db.app.CatalogTreeTest.menu;
+import static dev.hoori.db.app.CatalogRig.SETTLE;
+import static dev.hoori.db.app.CatalogRig.START;
+import static dev.hoori.db.app.CatalogRig.menu;
 import static dev.hoori.db.app.ConsoleEditTest.TOAST_GONE;
 import static dev.hoori.db.app.ConsoleTest.RUN;
 import static dev.hoori.db.app.ConsoleTest.type;
@@ -37,9 +37,7 @@ class ConsoleEditServerTest {
   @MethodSource("dev.hoori.db.core.TestServer#sql")
   void editPreviewAndCommitUpdatesRealServer(Provider provider) throws Exception {
     var server = TestServer.of(provider);
-    var c = new CatalogTreeTest();
-    c.dir = dir;
-    c.setUp();
+    var c = new CatalogRig(dir);
     try (var connection = Connector.open(
             server.profile(), TestServer.password(), server.driver(), Duration.ofSeconds(10))
         .connection()) {
@@ -101,7 +99,7 @@ class ConsoleEditServerTest {
         }
       } finally {
         try {
-          c.tearDown();
+          c.close();
         } finally {
           try (var statement = connection.createStatement()) {
             statement.execute("DROP TABLE console_edit_test");
