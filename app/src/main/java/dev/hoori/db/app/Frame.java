@@ -61,6 +61,8 @@ final class Frame {
 
   /** The sidebar's title, the tree's label, and the item that focuses it. */
   private static final String WORKSPACE = "Workspace";
+
+  private static final String TAB_LIST = "tablist";
   // A launchpad card is at least this wide, for its title beside its keys; two fit in its 540.
   private static final int WELCOME_CARD = 240;
 
@@ -238,8 +240,11 @@ final class Frame {
     // A console needs room for its database and transaction controls. Below this width the
     // title bar would squeeze the tab list to zero, so keep it above the content instead.
     var window = app == null ? null : app.windows().of(app);
-    boolean inTitle = window != null && window.width() >= (s.inMain(group) ? 960 : 720);
-    return s.tabs.tabs(
+    boolean single = group.frame().groups().size() == 1;
+    boolean inTitle = single && window != null && window.width() >= (s.inMain(group) ? 960 : 720);
+    // The title bar has no active indicator, so keep the connection's tick on the active tab.
+    s.tabs.hueIndicator(!inTitle);
+    El tabs = s.tabs.tabs(
         group.frame(),
         tab -> switch (tab) {
           case TableTab x ->
@@ -355,6 +360,24 @@ final class Frame {
           case AgentsTab x -> x.view(s, modal);
         },
         inTitle ? start::add : null);
+    if (single && group.active() >= 0) {
+      followTabFocus(app, inTitle, inTitle ? start.getLast() : tabs);
+    }
+    return tabs;
+  }
+
+  /** Moving the strip between parents loses its focus path. Leave nested result tabs alone. */
+  private static void followTabFocus(App<State> app, boolean inTitle, El target) {
+    El focused = app == null ? null : app.focused();
+    if (focused == null
+        || !TAB_LIST.equals(focused.key())
+        || focused != find(app.tree(), TAB_LIST)) {
+      return;
+    }
+    boolean wasInline = find(find(app.tree(), "tabs"), TAB_LIST) == focused;
+    if (wasInline == inTitle) {
+      find(target, TAB_LIST).autofocus();
+    }
   }
 
   /**

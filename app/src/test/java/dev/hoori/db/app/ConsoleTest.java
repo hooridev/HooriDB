@@ -107,6 +107,25 @@ class ConsoleTest {
   }
 
   @Test
+  void movingTheTabStripKeepsConnectionColorAndKeyboardFocus() throws Exception {
+    var app = console(RED);
+    c.run(app, menu(SHOP.name(), "New console") + SETTLE);
+    var group = app.state().tabs.main().active();
+    int red =
+        app.state().theme.withAccent(ConnectionColors.hue(Color.RED)).accent().edge();
+    assertEquals(red, Frame.find(app.tree(), "hue-1").fill());
+    app.focus(Frame.find(app.tree(), "tablist"));
+    c.run(app, "frame\nsize 760 640\nframe\nkey ArrowLeft\nframe\n");
+    assertEquals(0, group.active());
+    assertEquals(red, Frame.find(Frame.find(app.tree(), "tab-0"), "indicator").fill());
+    // Selecting a console focuses its editor. Return to the strip before resizing back.
+    app.focus(Frame.find(app.tree(), "tablist"));
+    c.run(app, "frame\nsize 1200 760\nframe\nkey ArrowRight\nframe\n");
+    assertEquals(1, group.active());
+    assertEquals(red, Frame.find(app.tree(), "hue-1").fill());
+  }
+
+  @Test
   void aNarrowWindowMovesWhatDoesNotFitIntoMoreButKeepsRun() throws Exception {
     var app = console(SHOP);
     c.run(app, "snap wide\n");

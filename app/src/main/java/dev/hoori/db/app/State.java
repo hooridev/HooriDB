@@ -73,7 +73,6 @@ final class State {
   final Menu.State connectionMenu = new Menu.State(); // the title bar's switcher
   // The tabs of every window: the first window's, and those torn off into windows of their own.
   final TabGroups<Tab> tabs = new TabGroups<Tab>(List.of(), this::openWindow)
-      .hueIndicator(true)
       .hideEmptyBar(true)
       .splits(true)
       .compactMenus(true)
