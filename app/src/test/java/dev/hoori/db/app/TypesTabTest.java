@@ -20,6 +20,7 @@ import dev.hoori.db.core.query.QueryException;
 import dev.hoori.db.core.types.TypeScript;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -231,6 +232,11 @@ class TypesTabTest {
     // A name without an extension gets .ts; where that file exists, it waits to be let replace it.
     var named = dir.resolve("models.ts");
     Files.writeString(named, "old");
+    boolean posix = dir.getFileSystem().supportedFileAttributeViews().contains("posix");
+    var shared = PosixFilePermissions.fromString("rw-r-----");
+    if (posix) {
+      Files.setPosixFilePermissions(named, shared);
+    }
     c.run(
         app,
         "dialog \"" + path(dir.resolve("models")) + "\"\npress role=button label=\"Save as…\"\n"
@@ -240,6 +246,11 @@ class TypesTabTest {
     assertEquals("old", Files.readString(named));
     c.run(app, "press role=button label=\"Replace it\"\nframe\n" + SETTLE + "snap replaced\n");
     assertEquals(text(app), Files.readString(named));
+    if (posix) {
+      assertEquals(shared, Files.getPosixFilePermissions(named));
+      var regular = Files.createFile(dir.resolve("regular"));
+      assertEquals(Files.getPosixFilePermissions(regular), Files.getPosixFilePermissions(file));
+    }
   }
 
   @Test

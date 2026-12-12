@@ -380,7 +380,7 @@ final class TypesTab implements Tab {
     saving = s.app.background(
         "save the types",
         () -> {
-          try (var pending = AtomicFile.beside(path)) {
+          try (var pending = AtomicFile.withDefaultPermissions(path)) {
             Files.writeString(pending.path(), content, StandardCharsets.UTF_8);
             if (Thread.currentThread().isInterrupted()) {
               throw new InterruptedException("The tab closed before the types were saved");

@@ -9,17 +9,12 @@ import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -60,7 +55,6 @@ public final class Export {
       throws IOException, QueryException {
     try (var pending = AtomicFile.withDefaultPermissions(file)) {
       var part = pending.path();
-      var made = ownerOnly(part);
       long rows;
       try (var out = new BufferedOutputStream(
           Files.newOutputStream(part, StandardOpenOption.WRITE), 64 * 1024)) {
@@ -68,34 +62,8 @@ public final class Export {
         rows = reading.read(writer);
         writer.finish();
       }
-      if (made.isPresent()) {
-        Files.setPosixFilePermissions(part, given(file, made.get()));
-      }
       replace(pending, file);
       return rows;
-    }
-  }
-
-  // Where the file system has POSIX permissions, the part is made readable and writable by its
-  // owner alone before a row goes into it: the permissions it was made with, which are those a
-  // new file gets there; none elsewhere.
-  private static Optional<Set<PosixFilePermission>> ownerOnly(Path part) throws IOException {
-    if (!part.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-      return Optional.empty();
-    }
-    var made = Files.getPosixFilePermissions(part);
-    Files.setPosixFilePermissions(part, PosixFilePermissions.fromString("rw-------"));
-    return Optional.of(made);
-  }
-
-  // The permissions the whole file goes into place with: those of the file it replaces, so that a
-  // private file stays private, else those a new file gets.
-  private static Set<PosixFilePermission> given(Path file, Set<PosixFilePermission> made)
-      throws IOException {
-    try {
-      return Files.getPosixFilePermissions(file);
-    } catch (NoSuchFileException _) {
-      return made;
     }
   }
 
