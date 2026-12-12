@@ -7,20 +7,29 @@ Use **Export to SQL** to recreate tables, views, sequences, functions, procedure
 
 <Shot
   name="export-sql"
-  alt="The Export shop.public to SQL dialog with tables, a view, a function and a procedure checked, their estimated rows and sizes, the options, and a file chosen"
+  alt="Choose objects in the public schema, with filters for object type and name, estimated table sizes and a total of nine selected objects"
 />
 
 ## Select objects
 
 1. Connect to PostgreSQL, MySQL or MariaDB. Right-click a database or schema in Workspace and choose **Data > Export to SQL…**. You can also select it and choose **File > Export to SQL…**.
-2. Review the objects and estimated table sizes. Everything starts selected. **Filter by name** changes what you see. **All** and **None** affect the visible objects in that group. Check the selection total before you export.
-3. Choose what to include.
+2. Review the objects and estimated table sizes. Everything starts selected. Choose an object type or use **Filter by name** to narrow the list. These filters leave your selection intact.
+3. Use **All** or **None** to change the selection for the filtered list. When exporting a database with several schemas, use the buttons on a schema heading to change just that schema.
+4. Turn on **Selected only** to review your selection. Choose **All objects** and clear the name filter to see every selected object. The total at the bottom always includes selected objects hidden by filters.
+5. Press **Next** to choose the script contents and file. **Back** returns to the list and keeps your settings.
 
-| Option                       | What the script does                                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| **Structure and data**       | Creates the selected objects and loads the rows.                                                                         |
-| **Structure only**           | Creates the objects without loading rows.                                                                                |
-| **Data only, of the tables** | Inserts rows into existing tables, restores sequence values and refreshes populated materialized views where applicable. |
+## Choose the script contents
+
+<Shot
+  name="export-sql-options"
+  alt="Options and file for a structure and data export to shop-public.sql, with script options and the rows per INSERT setting"
+/>
+
+| Option                 | What the script does                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| **Structure and data** | Creates the selected objects and loads the rows.                                                                         |
+| **Structure only**     | Creates the objects without loading rows.                                                                                |
+| **Data only**          | Inserts rows into existing tables, restores sequence values and refreshes populated materialized views where applicable. |
 
 If a MySQL or MariaDB table has triggers, loading its rows into an existing table can fire them. HooriDB asks you to include the structure or deselect that table. The export omits the original `DEFINER` of MySQL and MariaDB views so the account running the script becomes the definer.
 
