@@ -218,14 +218,9 @@ final class DiagramTab extends BrowsingTab {
 
   private static TabGroups.Group<Tab> openUnsaved(
       State s, UUID id, String db, String sch, String tbl, TabGroups.Group<Tab> group) {
-    for (var each : s.tabs.groups()) {
-      for (int i = 0; i < each.tabs().size(); i++) {
-        if (each.tabs().get(i) instanceof DiagramTab x && x.matchesUnsaved(id, db, sch, tbl)) {
-          s.tabs.select(each, i);
-          s.raise(each);
-          return each;
-        }
-      }
+    var existing = s.findTab(DiagramTab.class, tab -> tab.matchesUnsaved(id, db, sch, tbl));
+    if (existing != null) {
+      return s.showTab(existing);
     }
     String suggested;
     if (!tbl.isEmpty()) {
@@ -284,9 +279,7 @@ final class DiagramTab extends BrowsingTab {
     boolean sql = profile != null && !profile.provider().keepsDocuments();
     var existing = s.diagramTab(savedId);
     if (existing != null) {
-      var in = s.tabs.groupOf(existing);
-      s.tabs.select(in, in.tabs().indexOf(existing));
-      s.raise(in);
+      var in = s.showTab(existing);
       // An open tab of a connection ended since reads again once Open connects it.
       if (connect && sql && !s.catalog.connected(conn) && !s.catalog.active(conn)) {
         s.catalog.connect(s, conn);

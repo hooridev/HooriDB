@@ -48,6 +48,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * The workspace as a tree: its folders, which the user opens, closes and moves, and its
@@ -301,28 +302,21 @@ final class CatalogTree {
     }
   }
 
-  /** The fetch that shows something for a connection that waits for it, or null. */
-  Fetch asking() {
+  /** A download is shown only while a connection is still waiting for that driver. */
+  private Supplier<El> driverDialog(State s) {
     for (var entry : fetches.entrySet()) {
-      if (!entry.getValue().shows()) {
+      var fetch = entry.getValue();
+      if (!fetch.shows()) {
         continue;
       }
+      var want = entry.getKey();
       for (var live : lives.values()) {
-        if (live.phase instanceof Live.ForDriver && Want.of(live.profile).equals(entry.getKey())) {
-          return entry.getValue();
+        if (live.phase instanceof Live.ForDriver && Want.of(live.profile).equals(want)) {
+          return () -> CatalogDialogs.driver(s, fetch, want);
         }
       }
     }
     return null;
-  }
-
-  Want want(Fetch fetch) {
-    for (var entry : fetches.entrySet()) {
-      if (entry.getValue() == fetch) {
-        return entry.getKey();
-      }
-    }
-    throw new IllegalArgumentException("Not a fetch of the catalog");
   }
 
   /**
@@ -2661,24 +2655,20 @@ final class CatalogTree {
         .toList();
   }
 
-  /** The dialog that asks something for the catalog, or null: one at a time. */
-  El dialog(State s, TabGroups.Group<Tab> group) {
-    boolean main = s.inMain(group);
-    if (main && disconnecting != null) {
-      return CatalogDialogs.disconnect(s, disconnecting);
-    }
-    var fetch = main ? asking() : null;
-    if (fetch != null) {
-      return CatalogDialogs.driver(s, fetch, want(fetch));
+  /** Select the next question without building controls while another dialog takes priority. */
+  Supplier<El> dialog(State s, TabGroups.Group<Tab> group) {
+    if (s.inMain(group)) {
+      var disconnect = disconnecting;
+      if (disconnect != null) {
+        return () -> CatalogDialogs.disconnect(s, disconnect);
+      }
+      var driver = driverDialog(s);
+      if (driver != null) {
+        return driver;
+      }
     }
     var live = forPassword(s, group);
-    return live == null ? null : CatalogDialogs.password(s, live);
-  }
-
-  /** Whether {@link #dialog} shows one in the window of these tabs, without making it. */
-  boolean asks(State s, TabGroups.Group<Tab> group) {
-    boolean main = s.inMain(group);
-    return main && (disconnecting != null || asking() != null) || forPassword(s, group) != null;
+    return live == null ? null : () -> CatalogDialogs.password(s, live);
   }
 
   /** The connection whose password the window of these tabs asks for, or null. */

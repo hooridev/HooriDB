@@ -54,7 +54,7 @@ import java.util.UUID;
  * closes, and Exit waits for it; what it ends with then goes to the notices. Where the server
  * drops the routine before it creates it again, Cancel stops the change only until the DROP.
  */
-final class RoutineTab implements Tab, Guard.Guarded {
+final class RoutineTab implements Tab.Guarded {
 
   private static final String ERROR_LAYER = "error";
   private static final String NOT_SAVED = "Not saved";
@@ -924,11 +924,12 @@ final class RoutineTab implements Tab, Guard.Guarded {
   }
 
   /** The question before Save or Drop, or the form of Run, over the tab's window; or null. */
-  El dialog(State s, App<State> app) {
+  @Override
+  public Overlay overlay() {
     return switch (asked) {
       case null -> null;
-      case Preview p -> preview(s, app, p);
-      case Arguments f -> form(s, f);
+      case Preview p -> (s, app) -> preview(s, app, p);
+      case Arguments f -> (s, _) -> form(s, f);
     };
   }
 

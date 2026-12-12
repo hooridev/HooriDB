@@ -23,6 +23,7 @@ import com.rethinkj.ui.kit.Progress;
 import com.rethinkj.ui.kit.Prop;
 import com.rethinkj.ui.kit.Segmented;
 import com.rethinkj.ui.kit.StatusBar;
+import com.rethinkj.ui.kit.TabGroups;
 import com.rethinkj.ui.kit.Theme;
 import dev.hoori.db.core.connection.Capability;
 import dev.hoori.db.core.connection.ConnectionProfile;
@@ -335,14 +336,15 @@ final class FileRunDialog implements Guard.Guarded {
     return scope != Guard.Scope.CHANGES && busy() && transaction && !cancelling;
   }
 
-  /** Shows the dialog, raised in the main window, where its question is. */
+  @Override
+  public TabGroups.Group<Tab> group(State s) {
+    return s.tabs.main().active();
+  }
+
   @Override
   public void show(State s) {
     hidden = false;
-    var window = s.app == null ? null : s.app.windows().of(s.app);
-    if (window != null) {
-      window.raise();
-    }
+    s.raise(group(s));
   }
 
   /** What an act that would end the run asks first: cancel it, and go on, or keep it running. */

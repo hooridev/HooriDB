@@ -28,8 +28,10 @@ import static dev.hoori.db.app.TableRig.tabs;
 import static dev.hoori.db.app.TreeText.line;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.hoori.db.core.connect.ConnectionException;
@@ -1080,6 +1082,19 @@ class ConsoleTest {
     return tree.lines()
         .filter(l -> l.contains("role=note label=\"The server cannot be reached\""))
         .count();
+  }
+
+  @Test
+  void anAgentNotificationCannotHideARequestForParameters() throws Exception {
+    var app = rig.console(SHOP);
+    var tab = rig.tab(app);
+    c.run(app, type("SELECT :id") + "key Enter control\nframe\nadvance 1\nframe\n");
+
+    // The target of a click on the desktop notification for a pending approval.
+    var group = AgentsTab.open(app.state());
+    assertSame(tab, group.activeTab());
+    c.run(app, "press #parameters-cancel\nframe\nadvance 1\nframe\n");
+    assertInstanceOf(AgentsTab.class, AgentsTab.open(app.state()).activeTab());
   }
 
   @Test

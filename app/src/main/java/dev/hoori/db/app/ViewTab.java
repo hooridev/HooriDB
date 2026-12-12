@@ -61,7 +61,7 @@ import java.util.stream.Collectors;
  * tab, its window, its connection's deletion and Exit ask first. A read-only connection changes
  * nothing here: its buttons are off, and core would send nothing. Only the app's thread uses it.
  */
-final class ViewTab implements Tab, Guard.Guarded {
+final class ViewTab implements Tab.Guarded {
 
   static final String READ_ONLY = "The connection is read-only, which changes no view";
   static final String NOT_CONNECTED = "The connection is not connected.";
@@ -924,11 +924,13 @@ final class ViewTab implements Tab, Guard.Guarded {
   }
 
   /** The statements shown before they run, while they are; in the tab's window. */
-  El preview(State s, App<State> app) {
-    var preview = asked;
-    if (preview == null) {
-      return null;
-    }
+  @Override
+  public Overlay overlay() {
+    var change = asked;
+    return change == null ? null : (s, app) -> preview(s, app, change);
+  }
+
+  private El preview(State s, App<State> app, Preview preview) {
     Theme t = Theme.CURRENT.get();
     var provider = provider(s);
     var change = preview.change();

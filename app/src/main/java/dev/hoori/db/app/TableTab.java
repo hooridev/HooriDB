@@ -75,7 +75,7 @@ import java.util.stream.Collectors;
  * <p>A collection of documents shows as a grid of their fields, as a table does, or a page of
  * them at a time, whole: as Extended JSON, or as a tree of their fields.
  */
-final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdits.Target {
+final class TableTab implements ResultEdits.Host, ResultEdits.Target {
 
   /**
    * Pages read beyond those in view, on each side, so that scrolling on finds them read; none for a
@@ -1070,10 +1070,7 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
   }
 
   /** The condition builder dialog while it is open, or null. */
-  El conditionsDialog(State s) {
-    if (!conditions.open) {
-      return null;
-    }
+  private El conditionsDialog(State s) {
     var profile = s.profile(id);
     if (!canApply(s) || profile == null || columns == null) {
       closeConditions();
@@ -2318,9 +2315,15 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
     }
   }
 
-  /** The edit, insert, copy, preview, or delete dialog for a collection, while open; or null. */
-  El documentView(State s, App<State> app) {
-    return documentDialog == null ? null : documentDialog.view(s, app);
+  @Override
+  public Overlay overlay() {
+    if (documentDialog != null) {
+      return documentDialog::view;
+    }
+    if (preview != null) {
+      return preview.dialog(this);
+    }
+    return conditions.open ? (s, _) -> conditionsDialog(s) : null;
   }
 
   boolean atStake() {
@@ -2382,16 +2385,6 @@ final class TableTab implements Tab, Guard.Guarded, ResultEdits.Host, ResultEdit
       }
     }
     settle(s);
-  }
-
-  /** The DML Preview dialog before committing table edits, while it is open; or null. */
-  El previewDialog(State s, App<State> app) {
-    return ResultEdits.previewDialog(s, this, app);
-  }
-
-  @Override
-  public Guard.Guarded guarded() {
-    return this;
   }
 
   @Override

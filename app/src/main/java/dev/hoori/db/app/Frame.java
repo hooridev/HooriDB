@@ -84,9 +84,9 @@ final class Frame {
     Theme t = Theme.CURRENT.get();
     var main = s.tabs.main().active();
     // One dialog at a time: what the catalog asks waits for the others to close.
-    El asked = ownDialog(s) ? null : s.catalog.dialog(s, main);
+    El asked = s.dialogs.blocksCatalog() ? null : catalogDialog(s, main);
     El question = question(s, main);
-    boolean before = ownDialog(s) || asked != null || s.dialogs.export != null || question != null;
+    boolean before = s.dialogs.anyOpen() || asked != null || question != null;
     El confirmation = before ? null : confirmation(s, main);
     boolean modal = before || confirmation != null;
     closePalette(s, main, modal);
@@ -150,7 +150,10 @@ final class Frame {
   // Export to SQL, while neither the window's own dialog, what the catalog asks nor what a console
   // asks, as before HooriDB closes, is open.
   private static El exportDialog(State s, El asked, El question) {
-    return s.dialogs.export != null && !ownDialog(s) && asked == null && question == null
+    return s.dialogs.export != null
+            && !s.dialogs.blocksCatalog()
+            && asked == null
+            && question == null
         ? s.dialogs.export.view(s)
         : null;
   }
@@ -163,20 +166,9 @@ final class Frame {
     }
   }
 
-  /**
-   * Whether a dialog of the window's own is open: a connection's, a delete's, a folder's or About,
-   * which what the catalog asks, the drivers and the confirmations wait for.
-   */
-  private static boolean ownDialog(State s) {
-    return s.dialogs.dialog != null
-        || s.dialogs.deleting != null
-        || s.dialogs.folderDialog != null
-        || s.dialogs.queryDialog != null
-        || s.dialogs.about
-        || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
-        || s.dialogs.dataExport != null
-        || s.dialogs.table != null
-        || s.dialogs.importing != null;
+  private static El catalogDialog(State s, TabGroups.Group<Tab> group) {
+    var dialog = s.catalog.dialog(s, group);
+    return dialog == null ? null : dialog.get();
   }
 
   /**
@@ -313,9 +305,9 @@ final class Frame {
       case TransferTab x ->
         new Tabs.Tab(s.title(x))
             .icon(Symbol.COPY)
-            .hue(ConnectionColors.hue(s.color(x.id())))
+            .hue(ConnectionColors.hue(s.color(x.connectionId())))
             .busy(x.busy())
-            .tooltip(tip(s, x.id(), x.source.database, x.source.schema));
+            .tooltip(tip(s, x.connectionId(), x.source.database, x.source.schema));
       case SyncTab x ->
         new Tabs.Tab(s.title(x))
             .icon(Symbol.ARROW_SYNC)
@@ -625,12 +617,12 @@ final class Frame {
   static El window(State s, TabGroups.Group<Tab> group) {
     App<State> app = app(s, group);
     // What a console of this window asked for, such as a password.
-    El asked = s.catalog.dialog(s, group);
+    El asked = catalogDialog(s, group);
     // What its console asks about what may be open in it.
     El question = question(s, group);
     El confirmation = asked == null && question == null ? confirmation(s, group) : null;
     // The menus' commands without the bar, acting on this window's tabs.
-    boolean modal = asks(s, group);
+    boolean modal = asked != null || question != null || confirmation != null;
     var start = new ArrayList<>(database(s, group));
     El tabs = tabs(s, group, app, modal, start).key("tabs");
     List<Menu.Item> menus = menus(s, group, modal);
@@ -642,25 +634,6 @@ final class Frame {
         .overlay(question)
         .overlay(confirmation)
         .overlay(modal ? null : palette(s, group, menus));
-  }
-
-  /** The connection of a tab, null for none, as a workspace query's before its first run. */
-  private static UUID connection(Tab tab) {
-    return switch (tab) {
-      case null -> null;
-      case TableTab x -> x.id;
-      case ConsoleTab x -> x.id;
-      case MonitorTab x -> x.id;
-      case ViewTab x -> x.id;
-      case TransferTab x -> x.id();
-      case SyncTab x -> x.id;
-      case RoutineTab x -> x.id;
-      case FindTab x -> x.id;
-      case TypesTab x -> x.id;
-      case DiagramTab x -> x.id;
-      case NullabilityTab x -> x.id;
-      case AgentsTab _ -> null;
-    };
   }
 
   /** The database of the window's console in front, to switch to; none for another tab. */
@@ -704,7 +677,7 @@ final class Frame {
   /** The active connection and database between the main menu and the tabs. */
   private static void addSwitcher(
       State s, TabGroups.Group<Tab> group, boolean modal, List<El> start) {
-    var id = connection(group.activeTab());
+    var id = Tab.connectionOf(group.activeTab());
     var profile = id == null ? null : s.profile(id);
     if (profile == null) {
       s.connectionMenu.close();
@@ -739,7 +712,7 @@ final class Frame {
    */
   private static Guard.Pending.Question questioned(State s, TabGroups.Group<Tab> group) {
     return s.guard.pending() instanceof Guard.Pending.Question question
-            && sameWindow(group(s, question.tab()), group)
+            && sameWindow(question.tab().group(s), group)
         ? question
         : null;
   }
@@ -749,34 +722,16 @@ final class Frame {
     return a != null && b != null && a.frame() == b.frame();
   }
 
-  // The tabs of the window where what is guarded asks.
-  private static TabGroups.Group<Tab> group(State s, Guard.Guarded guarded) {
-    if (guarded instanceof Tab tab) {
-      return s.tabs.groupOf(tab);
-    }
-    if (guarded instanceof Agents) {
-      return AgentsTab.group(s);
-    }
-    return s.tabs.main().active();
+  /** Whether this window is waiting for a dialog, without building any of its controls. */
+  private static boolean asks(State s, TabGroups.Group<Tab> group) {
+    return questioned(s, group) != null
+        || tabDialog(group) != null
+        || s.catalog.dialog(s, group) != null;
   }
 
-  /**
-   * Whether the window of these tabs shows a dialog of its own, without making it: a tab's
-   * question, a DML preview, what its console in front asks before a statement or its History, or
-   * what the catalog asks there.
-   */
-  static boolean asks(State s, TabGroups.Group<Tab> group) {
-    return questioned(s, group) != null
-        || group.activeTab() instanceof TableTab table
-            && (table.preview != null || table.documentDialog != null || table.conditions.open)
-        || group.activeTab() instanceof ConsoleTab console
-            && (console.confirming != null || console.preview != null || console.history != null)
-        || group.activeTab() instanceof MonitorTab monitor && monitor.asked != null
-        || group.activeTab() instanceof ViewTab view && view.asked != null
-        || group.activeTab() instanceof SyncTab sync && sync.preview != null
-        || group.activeTab() instanceof TransferTab transfer && transfer.dropping != null
-        || group.activeTab() instanceof RoutineTab routine && routine.asked != null
-        || s.catalog.asks(s, group);
+  private static Tab.Overlay tabDialog(TabGroups.Group<Tab> group) {
+    var tab = group.activeTab();
+    return tab == null ? null : tab.overlay();
   }
 
   /**
@@ -785,11 +740,7 @@ final class Frame {
    */
   static boolean waits(State s, TabGroups.Group<Tab> group) {
     var front = group.frame().active(); // the group in front, whose questions the window shows
-    if (asks(s, front)) {
-      return true;
-    }
-    return s.inMain(front)
-        && (ownDialog(s) || s.dialogs.export != null || s.catalog.dialog(s, front) != null);
+    return asks(s, front) || s.inMain(front) && s.dialogs.anyOpen();
   }
 
   /**
@@ -797,41 +748,8 @@ final class Frame {
    * is shown.
    */
   private static El confirmation(State s, TabGroups.Group<Tab> group) {
-    if (group.activeTab() instanceof MonitorTab monitor) {
-      return monitor.question(s);
-    }
-    if (group.activeTab() instanceof ViewTab view) {
-      return view.preview(s, app(s, group));
-    }
-    if (group.activeTab() instanceof SyncTab sync) {
-      return sync.previewDialog(s, app(s, group));
-    }
-    if (group.activeTab() instanceof TransferTab transfer) {
-      return transfer.dropQuestion(s);
-    }
-    if (group.activeTab() instanceof RoutineTab routine) {
-      return routine.dialog(s, app(s, group));
-    }
-    if (group.activeTab() instanceof TableTab table) {
-      El document = table.documentView(s, app(s, group));
-      if (document != null) {
-        return document;
-      }
-      El preview = table.previewDialog(s, app(s, group));
-      return preview != null ? preview : table.conditionsDialog(s);
-    }
-    if (!(group.activeTab() instanceof ConsoleTab console)) {
-      return null;
-    }
-    El asked = console.confirmation(s);
-    if (asked != null) {
-      return asked;
-    }
-    El preview = console.preview(s, app(s, group));
-    if (preview != null) {
-      return preview;
-    }
-    return console.history == null ? null : console.history.view(s, console, app(s, group));
+    var dialog = tabDialog(group);
+    return dialog == null ? null : dialog.view(s, app(s, group));
   }
 
   /** The app of the window of these tabs. */
@@ -1250,7 +1168,7 @@ final class Frame {
       }
     }
     var first = tabs.getFirst();
-    boolean asking = modal || asks(s, group(s, first));
+    boolean asking = modal || asks(s, first.group(s));
     return StatusBar.item(
             Badge.Kind.WARNING,
             Symbol.LOCK_OPEN,
@@ -1538,17 +1456,7 @@ final class Frame {
    * asks there.
    */
   private static boolean mainDialog(State s) {
-    return s.dialogs.dialog != null
-        || s.dialogs.deleting != null
-        || s.dialogs.folderDialog != null
-        || s.dialogs.queryDialog != null
-        || s.dialogs.about
-        || s.dialogs.fileRun != null && s.dialogs.fileRun.shown()
-        || s.dialogs.export != null
-        || s.dialogs.dataExport != null
-        || s.dialogs.table != null
-        || s.dialogs.importing != null
-        || asks(s, s.tabs.main().active());
+    return s.dialogs.anyOpen() || asks(s, s.tabs.main().active());
   }
 
   /** Gives the focus to the tree of the workspace. */
@@ -1586,7 +1494,7 @@ final class Frame {
     if (tab instanceof ViewTab view && view.view != null) {
       return new Node.OfTable(view.id, view.view);
     }
-    var id = State.connectionOf(tab);
+    var id = Tab.connectionOf(tab);
     return id == null ? null : new Node.Connection(id);
   }
 

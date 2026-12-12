@@ -44,7 +44,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -132,9 +131,8 @@ final class ResultEdits {
 
     /** Recheck at input time since writes, guards and reconnections can invalidate the grid. */
     default BooleanSupplier freeToEdit(State s, Host host) {
-      return () -> edits().writing == null
-          && s.guard.locked(host.guarded()) == null
-          && current(s, host, this);
+      return () ->
+          edits().writing == null && s.guard.locked(host) == null && current(s, host, this);
     }
 
     /** The original row as read (or kept) at {@code position}, in field order; null if unloaded. */
@@ -187,10 +185,7 @@ final class ResultEdits {
   }
 
   /** The tab hosting an editable grid: owns the preview dialog, write outcomes, and guard state. */
-  interface Host {
-    UUID connectionId();
-
-    Guard.Guarded guarded();
+  sealed interface Host extends Tab.Guarded permits ConsoleTab, TableTab {
 
     boolean owns(Target target);
 
@@ -263,6 +258,56 @@ final class ResultEdits {
       this.positionByKey = positionByKey;
       this.applied = applied;
       this.structural = structural;
+    }
+
+    Tab.Overlay dialog(Host host) {
+      return (s, app) -> view(s, host, app);
+    }
+
+    private El view(State s, Host host, App<State> app) {
+      Theme t = Theme.CURRENT.get();
+      var profile = s.profile(host.connectionId());
+      var provider = profile == null ? null : profile.provider();
+      int n = statements.size();
+      var table =
+          provider == null ? changes.table().name() : Rows.qualified(provider, changes.table());
+      var summary = (n == 1 ? "1 statement" : n + " statements")
+          + " will run in one transaction on " + table + ".";
+      // An update or delete checks its row again, a new row cannot: it may be there already.
+      boolean unsure = target.edits().unknown
+          && changes.changes().stream().anyMatch(Change.Insert.class::isInstance);
+      if (unsure) {
+        summary += " " + INSERT_UNSURE;
+      }
+      El code = CodeEditor.embedded(CodeEditor.codeEditor(
+              app, sql, editor, provider == null ? null : Syntax.of(provider), null)
+          .key("preview-sql")
+          .label("SQL preview"));
+      El content = col()
+          // Statements are long and the editor does not wrap them.
+          .w(2 * ConnectionDialog.width())
+          .gap(t.space().m())
+          .child(Label.label(
+                  Label.Variant.STRONG,
+                  connectionName(s, host) + " · "
+                      + changes.table().container().database().name())
+              .key("preview-target")
+              .wrapText())
+          .child(Label.label(summary).wrapText())
+          .child(differences(Cells.Moments.of(s)))
+          .child(code.h(Math.clamp(n + 1L, 3, 10) * t.size().control()).wFull());
+      content.style().maxWidth = Len.percent(1);
+      El commit = button(PRIMARY, "Commit", () -> commitPreview(s, host)).key("preview-commit");
+      Runnable dismiss = () -> host.preview(null);
+      El cancel = button(SECONDARY, ConsoleTab.CANCEL_BUTTON, dismiss).key("preview-cancel");
+      return Dialog.dialog(
+              "DML Preview",
+              content,
+              List.of(cancel, commit),
+              dismiss,
+              // Where rows may be inserted twice, Enter does not commit: Commit is pressed.
+              unsure ? Dialog.options() : Dialog.options().defaultButton(commit))
+          .key("dml-preview");
     }
 
     private static final int LIMIT = 4;
@@ -640,7 +685,7 @@ final class ResultEdits {
    */
   static void askCommit(State s, Host host, Target t) {
     var edits = t.edits();
-    if (!edits.acceptsInput() || s.guard.locked(host.guarded()) != null || !current(s, host, t)) {
+    if (!edits.acceptsInput() || s.guard.locked(host) != null || !current(s, host, t)) {
       return;
     }
     if (!t.selection().commitEdit()) {
@@ -657,57 +702,6 @@ final class ResultEdits {
       return;
     }
     EditPlan.preview(t, profile.provider(), s.zone).ifPresent(host::preview);
-  }
-
-  /** The DML Preview dialog while open in the host's window, or null. */
-  static El previewDialog(State s, Host host, App<State> app) {
-    var p = host.preview();
-    if (p == null) {
-      return null;
-    }
-    Theme t = Theme.CURRENT.get();
-    var profile = s.profile(host.connectionId());
-    var provider = profile == null ? null : profile.provider();
-    int n = p.statements.size();
-    var table =
-        provider == null ? p.changes.table().name() : Rows.qualified(provider, p.changes.table());
-    var summary = (n == 1 ? "1 statement" : n + " statements") + " will run in one transaction on "
-        + table + ".";
-    // An update or delete checks its row again, a new row cannot: it may be there already.
-    boolean unsure = p.target.edits().unknown
-        && p.changes.changes().stream().anyMatch(Change.Insert.class::isInstance);
-    if (unsure) {
-      summary += " " + INSERT_UNSURE;
-    }
-    El code = CodeEditor.embedded(CodeEditor.codeEditor(
-            app, p.sql, p.editor, provider == null ? null : Syntax.of(provider), null)
-        .key("preview-sql")
-        .label("SQL preview"));
-    El content = col()
-        // Statements are long and the editor does not wrap them.
-        .w(2 * ConnectionDialog.width())
-        .gap(t.space().m())
-        .child(Label.label(
-                Label.Variant.STRONG,
-                connectionName(s, host) + " · "
-                    + p.changes.table().container().database().name())
-            .key("preview-target")
-            .wrapText())
-        .child(Label.label(summary).wrapText())
-        .child(p.differences(Cells.Moments.of(s)))
-        .child(code.h(Math.clamp(n + 1L, 3, 10) * t.size().control()).wFull());
-    content.style().maxWidth = Len.percent(1);
-    El commit = button(PRIMARY, "Commit", () -> commitPreview(s, host)).key("preview-commit");
-    El cancel =
-        button(SECONDARY, ConsoleTab.CANCEL_BUTTON, () -> host.preview(null)).key("preview-cancel");
-    return Dialog.dialog(
-            "DML Preview",
-            content,
-            List.of(cancel, commit),
-            () -> host.preview(null),
-            // Where rows may be inserted twice, Enter does not commit: Commit is pressed.
-            unsure ? Dialog.options() : Dialog.options().defaultButton(commit))
-        .key("dml-preview");
   }
 
   /** Runs {@link Changes#write} on the write lane once the user confirms Commit in the preview. */
@@ -996,7 +990,7 @@ final class ResultEdits {
               Badge.options().toolbar().kind(Badge.Kind.WARNING))
           .key("pending-changes"));
     }
-    boolean locked = s.guard.locked(host.guarded()) != null;
+    boolean locked = s.guard.locked(host) != null;
     boolean selectedChanges = count > 0 && hasSelectedChanges(target);
     actions.add(Button.icon(
             SECONDARY,

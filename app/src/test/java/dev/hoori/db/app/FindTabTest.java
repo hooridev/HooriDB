@@ -29,6 +29,7 @@ import dev.hoori.db.core.connection.Workspace;
 import dev.hoori.db.core.execution.Failure;
 import dev.hoori.db.core.find.Found;
 import dev.hoori.db.core.query.QueryException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
@@ -276,17 +277,31 @@ class FindTabTest {
   }
 
   @Test
-  void aDefinitionFoundInAWindowOfItsOwnOpensBesideTheSearch() throws Exception {
+  void reopeningADetachedSearchRaisesItsWindowAndOpensDefinitionsBesideIt() throws Exception {
     var app = find();
-    c.run(
-        app,
-        "press #tab-0 right\nframe\nadvance 1\nframe\n"
-            + "press role=menuitem label=\"Move to new window\"\nframe\nadvance 1\nframe\n"
-            + "window \"" + TAB + "\"\n" + search("needle") + "press #cell-0-0 clicks 2\nframe\n"
-            + SETTLE);
+    c.run(app, """
+        press #tab-0 right
+        frame
+        advance 1
+        frame
+        press role=menuitem label="Move to new window"
+        frame
+        advance 1
+        frame
+        """);
     var s = app.state();
     var group = s.tabs.groupOf(s.finds(null).getFirst());
     assertNotNull(group.window(), "The search is in a window of its own");
+    s.raise(s.tabs.main().active());
+    c.run(app, menu("public", "Find…") + SETTLE + "snap reopened\n");
+    var windows = Files.readString(dir.resolve("out/reopened.windows.txt"));
+    assertTrue(windows.startsWith("\"" + TAB + "\" "), windows);
+    assertEquals(1, s.finds(null).size());
+
+    c.run(
+        app,
+        "window \"" + TAB + "\"\n" + search("needle") + "press #cell-0-0 clicks 2\nframe\n"
+            + SETTLE);
     var consoles = s.consoles(null);
     assertEquals(1, consoles.size(), consoles.toString());
     assertSame(group, s.tabs.groupOf(consoles.getFirst()));

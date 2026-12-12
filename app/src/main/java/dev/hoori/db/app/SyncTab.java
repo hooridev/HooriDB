@@ -732,7 +732,8 @@ final class SyncTab implements Tab {
   }
 
   /** Whether it uses the connection, for the source or the target. */
-  boolean uses(UUID connection) {
+  @Override
+  public boolean on(UUID connection) {
     return id.equals(connection) || target != null && target.id().equals(connection);
   }
 
@@ -783,6 +784,11 @@ final class SyncTab implements Tab {
   /** Whether a commit of the changes has begun and not ended. */
   boolean committing() {
     return commit != null && commit.begun();
+  }
+
+  @Override
+  public UUID connectionId() {
+    return id;
   }
 
   @Override
@@ -1363,10 +1369,12 @@ final class SyncTab implements Tab {
   }
 
   /** The dialog of the statements before they are applied, while it is open; or null. */
-  El previewDialog(State s, App<State> app) {
-    if (preview == null || compared == null) {
-      return null;
-    }
+  @Override
+  public Overlay overlay() {
+    return preview == null || compared == null ? null : this::previewDialog;
+  }
+
+  private El previewDialog(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
     var provider = provider(s);
     long all = compared.tally().taken(choice);

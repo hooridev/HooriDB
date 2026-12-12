@@ -378,10 +378,7 @@ final class FindTab extends BrowsingTab {
     s.catalog.reveal(
         s, new Node.OfTable(id, f.table()), f.kind() == Found.Kind.COLUMN ? f.name() : null);
     // The tree is the main window's, which may lie behind.
-    var window = s.app.windows().of(s.app);
-    if (window != null) {
-      window.raise();
-    }
+    s.raise(s.tabs.main().active());
   }
 
   // Its table's tab, filtered to the rows the search counted, beside the search.

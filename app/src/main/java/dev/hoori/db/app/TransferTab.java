@@ -65,7 +65,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * once the copy has ended; ending a session cancels the copy, and the server rolls back what was
  * not committed. Only the app's thread uses it.
  */
-final class TransferTab implements Tab, Guard.Guarded {
+final class TransferTab implements Tab.Guarded {
 
   static final String COPY_LABEL = "Copy";
 
@@ -183,11 +183,6 @@ final class TransferTab implements Tab, Guard.Guarded {
         source.schema = schema.name();
       }
     }
-  }
-
-  /** The connection the tab was opened on, which colors it. */
-  UUID id() {
-    return source.id;
   }
 
   /** Whether a copy runs, or the reads before it. */
@@ -666,11 +661,13 @@ final class TransferTab implements Tab, Guard.Guarded {
   }
 
   /** The question before a copy that drops tables of the target, while it asks; or null. */
-  El dropQuestion(State s) {
+  @Override
+  public Overlay overlay() {
     var dropped = dropping;
-    if (dropped == null) {
-      return null;
-    }
+    return dropped == null ? null : (s, _) -> dropQuestion(s, dropped);
+  }
+
+  private El dropQuestion(State s, List<String> dropped) {
     Theme t = Theme.CURRENT.get();
     var provider = provider(s, target);
     var named = dropped.size() <= NAMED + 1
@@ -712,6 +709,7 @@ final class TransferTab implements Tab, Guard.Guarded {
 
   // The question
 
+  /** The connection the tab was opened on, which colors it. */
   @Override
   public UUID connectionId() {
     return source.id;
