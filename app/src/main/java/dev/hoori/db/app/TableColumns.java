@@ -41,7 +41,7 @@ import java.util.regex.Pattern;
 /** The columns of the table editor. Filtering and expanding rows leave the drafts in table order. */
 final class TableColumns {
   private static final Pattern SIZED = Pattern.compile(
-      "(?i)(varchar|character varying|char|character|nvarchar|nchar|binary|varbinary)\\(([1-9][0-9]{0,8})\\)");
+      "(?i)(varchar|character varying|char|character|nvarchar|nchar|binary|varbinary)\\(([1-9]\\d{0,8})\\)");
   private final Dialect dialect;
   final List<Draft> drafts = new ArrayList<>();
   private final Runnable changed;
