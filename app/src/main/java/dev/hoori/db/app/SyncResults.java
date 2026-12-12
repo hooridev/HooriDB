@@ -18,7 +18,6 @@ import static dev.hoori.db.app.SyncTab.paired;
 import static dev.hoori.db.app.SyncTab.strong;
 
 import com.rethinkj.ui.App;
-import com.rethinkj.ui.Colors;
 import com.rethinkj.ui.Cursor;
 import com.rethinkj.ui.El;
 import com.rethinkj.ui.Style;
@@ -497,7 +496,9 @@ final class SyncResults {
                 ? DataGrid.Status.CHANGED
                 : DataGrid.Status.UNCHANGED);
     return grow(Theme.CURRENT
-        .with(gridTheme(), () -> DataGrid.dataGrid(columns, shown.size(), options))
+        .with(
+            GridColumns.spaced(height < 440 ? 2f : 16f),
+            () -> DataGrid.dataGrid(columns, shown.size(), options))
         .key("differences-grid")
         .label("Differences"));
   }
@@ -515,30 +516,6 @@ final class SyncResults {
       }
     }
     return FIRST + keysCount;
-  }
-
-  // Give a comparison more space than the data editor, retaining the user's density and accent.
-  private Theme gridTheme() {
-    var t = Theme.CURRENT.get();
-    var g = t.grid();
-    float extra = height < 440 ? 2f : 16f;
-    return t.withGrid(new Theme.Grid(
-        g.rowHeight() + extra,
-        g.minColumn(),
-        g.maxColumn(),
-        g.handle(),
-        g.mark(),
-        t.surface().band(),
-        t.surface().panel(),
-        t.surface().panel(),
-        g.selected(),
-        g.selectedInactive(),
-        g.cursor(),
-        g.cursorWidth(),
-        Colors.alpha(t.accent().edge(), .045f),
-        0,
-        0,
-        g.error()));
   }
 
   private El check(Change d) {

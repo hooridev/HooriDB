@@ -105,8 +105,9 @@ final class MonitorTab implements Tab {
 
   final UUID id;
   final Refresh refresh;
-  final MonitorPage<ServerSession> sessions = new MonitorPage<>(
-      Kind.SESSIONS, DataGrid.Mode.ROWS, MonitorGrids::sessionColumns, MonitorGrids::key);
+  private final MonitorSessions inspector = new MonitorSessions(this);
+  final MonitorPage<ServerSession> sessions = inspector.page;
+  private float width;
   final MonitorPage<ServerVariable> variables = new MonitorPage<>(
       Kind.VARIABLES, DataGrid.Mode.CELLS, MonitorGrids::variableColumns, ServerVariable::name);
   final MonitorPage<Counter> status = new MonitorPage<>(
@@ -355,11 +356,18 @@ final class MonitorTab implements Tab {
     }
   }
 
+  void filterSessions(MonitorSessions.Group group) {
+    var before = sessions.selectedRows(sessions.shown(state.theme));
+    sessions.group(
+        group == MonitorSessions.Group.ALL ? null : v -> MonitorSessions.Group.of(v) == group);
+    keepSelection(state, before);
+  }
+
   /** Selects the session, as read last, where the grid shows it; filters that hide it go. */
   private void select(State s, ServerSession session) {
     int row = sessions.shown(s.theme).indexOf(session);
     if (row < 0) {
-      sessions.filterBy(List.of());
+      inspector.clearFilters();
       row = sessions.shown(s.theme).indexOf(session);
     }
     sessions.selection.select(row, Math.max(0, sessions.selection.column()));
@@ -489,9 +497,12 @@ final class MonitorTab implements Tab {
    * now; null for none.
    */
   ServerSession chosen() {
-    return sessions.loaded() && lane != null && sessions.selection.rowCount() == 1
-        ? findSession(selected)
-        : null;
+    return lane == null ? null : inspected();
+  }
+
+  // What was read can still be inspected after disconnecting, with both actions disabled.
+  ServerSession inspected() {
+    return sessions.loaded() && sessions.selection.rowCount() == 1 ? findSession(selected) : null;
   }
 
   /**
@@ -654,33 +665,39 @@ final class MonitorTab implements Tab {
     if (due && shown(s)) {
       open(s, false); // shown again after a tick or a connect it missed
     }
-    var profile = s.profile(id);
-    String where = profile == null ? null : State.name(profile);
-    boolean can = lane != null;
-    // The view's switch at the start, so that it stays in place while the actions change by view.
-    var actions = new ArrayList<El>();
-    actions.add(Segmented.segmented(pages, page, v -> v.kind.title, v -> show(s, v))
-        .key("view")
-        .label("Show"));
-    actions.add(Card.spacer());
-    if (page == sessions) {
-      actions.add(action(Action.CANCEL, Symbol.DISMISS_CIRCLE).key("cancel-statement"));
-      actions.add(action(Action.END, Symbol.PROHIBITED).key("end-session"));
-    }
-    actions.add(button(
-            SECONDARY,
-            REFRESH_LABEL,
-            can ? () -> read(s) : null,
-            Button.options()
-                .icon(Symbol.ARROW_CLOCKWISE)
-                .state(reading != null && loud ? Button.State.BUSY : Button.State.READY))
-        .key("refresh"));
-    // The view's name is on its switch: the toolbar names the connection.
-    El top = Card.toolbar(where, null, actions.toArray(El[]::new));
     El line = ConnectionColors.line(s.color(id));
-    // Each part keyed, so that a callout that comes or goes leaves the others as they are.
-    El content =
-        col().grow(1).minSize(0, 0).child(top).child(line == null ? Divider.divider() : line);
+    // Keep the grid mounted when a notice appears or goes away.
+    El content = col()
+        .grow(1)
+        .minSize(0, 0)
+        .key("monitor")
+        .fill(t.surface().panel())
+        .onResize((w, _) -> width = w)
+        .children(toolbar(s, t), line == null ? Divider.divider() : line);
+    El count = Label.label(Label.Variant.MUTED, page.count(t)).key("count").ellipsis();
+    El[] statusLine = footer(s, t);
+    if (page == sessions && page.loaded()) {
+      content.child(inspector.filters(width, count, statusLine));
+    }
+    notices(s, t, content);
+    if (page.loaded()) {
+      content.child(shown(s, app));
+    } else {
+      El placeholder = reading != null && problem() == null
+          ? Skeletons.grid("Reading the " + page.kind.what).key("reading")
+          : col().grow(1).key("nothing");
+      content.child(placeholder);
+      if (page == sessions) {
+        content.child(sessionActions());
+      }
+    }
+    if (page != sessions || !page.loaded()) {
+      content.child(Card.footer(count, statusLine).key("footer"));
+    }
+    return content;
+  }
+
+  private void notices(State s, Theme t, El content) {
     El note = note(s);
     if (note != null) {
       content.child(col().padding(t.space().m()).shrink(0).child(note).key("note"));
@@ -696,22 +713,58 @@ final class MonitorTab implements Tab {
                   Callout.options().text(refused.text()).onClose(() -> refused = null))
               .key("refused")));
     }
-    if (page.loaded()) {
-      content.child(shown(s, app));
-    } else if (reading != null && problem() == null) {
-      content.child(Skeletons.grid("Reading the " + page.kind.what).key("reading"));
-    } else {
-      content.child(col().grow(1).key("nothing"));
-    }
-    El count = Label.label(Label.Variant.MUTED, page.count(t)).key("count").ellipsis();
-    return content.child(Card.footer(count, footer(s, t)).key("footer"));
   }
 
-  /** The end of the status line: what it says, when the view was read, and how often. */
+  private El toolbar(State s, Theme t) {
+    var profile = s.profile(id);
+    var top = MonitorSessions.line()
+        .padding(0, 16)
+        .h(58)
+        .shrink(0)
+        .gap(12)
+        .fill(t.surface().raised());
+    if (profile != null) {
+      String name = State.name(profile);
+      top.children(
+          Icon.icon(Logos.plain(profile.provider()), Icon.Variant.MUTED, 24),
+          Tooltip.whenShortened(
+              Label.label(Label.Variant.STRONG, name).fontSize(16).minSize(0, 0).ellipsis(), name));
+    }
+    var views = Segmented.segmented(pages, page, v -> v.kind.title, v -> show(s, v))
+        .key("view")
+        .label("Show")
+        .shrink(0);
+    boolean narrow = width < 765;
+    if (!narrow) {
+      top.child(views);
+    }
+    var schedule = new ArrayList<El>();
+    addSchedule(s, t, schedule);
+    top.child(Card.spacer()).children(schedule.toArray(El[]::new));
+    top.child(button(
+            SECONDARY,
+            REFRESH_LABEL,
+            lane != null ? () -> read(s) : null,
+            Button.options()
+                .icon(Symbol.ARROW_CLOCKWISE)
+                .state(reading != null && loud ? Button.State.BUSY : Button.State.READY))
+        .key("refresh"));
+    if (!narrow) {
+      return top;
+    }
+    return col()
+        .shrink(0)
+        .fill(t.surface().raised())
+        .children(top.h(44), MonitorSessions.line().padding(0, 12).h(38).child(views));
+  }
+
+  /** The end of the status line: what it says and when the view was read. */
   private El[] footer(State s, Theme t) {
     var end = new ArrayList<El>();
     if (said != null) {
-      end.add(Label.label(Label.Variant.MUTED, said).key("said"));
+      end.add(Tooltip.whenShortened(
+              Label.label(Label.Variant.MUTED, said).minSize(0, 0).ellipsis(), said)
+          .key("said"));
     }
     if (refresh.paused()) {
       end.add(Badge.badge("Paused", Badge.options().kind(Badge.Kind.WARNING).icon(Symbol.PAUSE))
@@ -741,7 +794,6 @@ final class MonitorTab implements Tab {
           .minSize(5 * t.size().control(), 0)
           .key("read-status"));
     }
-    addSchedule(s, t, end);
     return end.toArray(El[]::new);
   }
 
@@ -767,24 +819,32 @@ final class MonitorTab implements Tab {
     end.add(off == null ? pause : Tooltip.tooltip(pause, off));
   }
 
+  private void selectedSession() {
+    var at = sessions.onlySelected(sessions.shown(state.theme));
+    selected = at == null ? null : at.id();
+    selectedStart = at == null ? null : at.started();
+    went = false;
+  }
+
+  El sessionActions() {
+    return MonitorSessions.line()
+        .shrink(0)
+        .padding(10, 12)
+        .children(
+            Card.spacer(),
+            action(Action.CANCEL, Symbol.DISMISS_CIRCLE).key("cancel-statement"),
+            action(Action.END, Symbol.PROHIBITED).key("end-session"));
+  }
+
   /** The view as read. */
   private El shown(State s, App<State> app) {
     Theme t = Theme.CURRENT.get();
     return switch (page.kind) {
-      case SESSIONS -> {
-        var shown = sessions.shown(t);
-        yield MonitorGrids.grid(
-            sessions,
+      case SESSIONS ->
+        inspector.view(
             app,
-            options -> options
-                .onSelect(() -> {
-                  var at = sessions.onlySelected(shown);
-                  selected = at == null ? null : at.id();
-                  selectedStart = at == null ? null : at.started();
-                  went = false;
-                })
-                .contextMenu(menu, menuItems(s)));
-      }
+            width,
+            options -> options.onSelect(this::selectedSession).contextMenu(menu, menuItems(s)));
       case VARIABLES, STATUS -> MonitorGrids.grid(page, app);
       case LOCKS -> {
         if (locks.unsupported()) {

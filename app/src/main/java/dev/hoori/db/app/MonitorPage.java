@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /** A monitor grid and the last successful read on its connection. Only the app thread changes it. */
 final class MonitorPage<T> {
@@ -56,6 +57,8 @@ final class MonitorPage<T> {
   private final Function<T, String> key;
   private List<DataGrid.SortKey> sort = List.of();
   private List<DataGrid.Filter> filters = List.of();
+  private Predicate<T> group;
+  private List<T> matching;
   private List<T> arranged;
   private List<T> rows = List.of();
   private Instant updated;
@@ -73,6 +76,7 @@ final class MonitorPage<T> {
   /** A new connection can point at a different server. Keep the grid layout and filters. */
   void reset() {
     rows = List.of();
+    matching = null;
     arranged = null;
     selection.clear();
     updated = null;
@@ -83,6 +87,7 @@ final class MonitorPage<T> {
 
   void received(List<T> result) {
     rows = List.copyOf(result);
+    matching = null;
     arranged = null;
     updated = Instant.now();
     problem = null;
@@ -156,14 +161,28 @@ final class MonitorPage<T> {
     return rows;
   }
 
-  List<T> shown(Theme theme) {
-    if (arranged == null) {
+  /** Rows matching the column filters, before the session group narrows them. */
+  List<T> matching(Theme theme) {
+    if (matching == null) {
       var table = DataGrid.table(rows::get);
       var columns = build.of(table, grid, theme);
-      arranged = rows.stream()
+      matching = rows.stream()
           .filter(table.filter(columns, filters))
           .sorted(table.comparator(columns, sort))
           .toList();
+    }
+    return matching;
+  }
+
+  void group(Predicate<T> include) {
+    group = include;
+    arranged = null;
+  }
+
+  List<T> shown(Theme theme) {
+    if (arranged == null) {
+      var sorted = matching(theme);
+      arranged = group == null ? sorted : sorted.stream().filter(group).toList();
     }
     return arranged;
   }
@@ -173,13 +192,15 @@ final class MonitorPage<T> {
   }
 
   DataGrid.Options options(App<State> app, List<T> shown) {
-    return grid.options(selection, app, shown, key)
-        .sort(sort, this::sortBy)
-        .filters(filters, this::filterBy);
+    var options = kind == Kind.SESSIONS
+        ? grid.resizable(selection, app, shown, key)
+        : grid.options(selection, app, shown, key);
+    return options.sort(sort, this::sortBy).filters(filters, this::filterBy);
   }
 
   private void sortBy(List<DataGrid.SortKey> keys) {
     sort = keys;
+    matching = null;
     arranged = null;
   }
 
@@ -189,6 +210,7 @@ final class MonitorPage<T> {
 
   void filterBy(List<DataGrid.Filter> selected) {
     filters = selected;
+    matching = null;
     arranged = null;
   }
 
